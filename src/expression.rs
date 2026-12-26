@@ -59,6 +59,9 @@ pub struct EvalEnv<'a> {
     pub filename: &'a str,
     /// Default confidence level set by `set level` (`c(level)`).
     pub level: f64,
+    pub rng_kind: &'a str,
+    pub rngstream: u32,
+    pub rngseed_mt64s: &'a str,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -82,6 +85,9 @@ impl<'a> EvalEnv<'a> {
             b_coefs: None,
             se_coefs: None,
             rng_state: None,
+            rng_kind: "mt64",
+            rngstream: 1,
+            rngseed_mt64s: "",
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -123,6 +129,9 @@ impl<'a> EvalEnv<'a> {
             b_coefs: None,
             se_coefs: None,
             rng_state: None,
+            rng_kind: "mt64",
+            rngstream: 1,
+            rngseed_mt64s: "",
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -172,6 +181,9 @@ impl<'a> EvalEnv<'a> {
             b_coefs: None,
             se_coefs: None,
             rng_state: None,
+            rng_kind: "mt64",
+            rngstream: 1,
+            rngseed_mt64s: "",
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -1119,12 +1131,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                         .unwrap_or_else(|| std::env::temp_dir().display().to_string());
                     Ok(Cell::String(dir))
                 }
-                "rngstate" | "rngstate_mt64" => Ok(Cell::String(
+                "rngstate" | "rngstate_mt64" | "rngstate_mt64s" => Ok(Cell::String(
                     env.rng_state
                         .map(|r| r.borrow().to_state_string())
                         .unwrap_or_default(),
                 )),
-                "rng" | "rng_current" => Ok(Cell::String("mt64".to_string())),
+                "rng" | "rng_current" => Ok(Cell::String(env.rng_kind.to_string())),
+                "rngstream" => Ok(Cell::Number(env.rngstream as f64)),
+                "rngseed_mt64s" => Ok(Cell::String(env.rngseed_mt64s.to_string())),
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
@@ -2999,6 +3013,17 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
                 (Some(a), Some(b)) if a > 0.0 && b > 0.0 => {
                     Ok(Cell::Number(sample_gamma(env.rng_state, a) * b))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rchi2" => {
+            if values.len() != 1 {
+                return Err("rchi2() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(df) if df > 0.0 => {
+                    Ok(Cell::Number(sample_gamma(env.rng_state, 0.5 * df) * 2.0))
                 }
                 _ => Ok(Cell::Missing),
             }

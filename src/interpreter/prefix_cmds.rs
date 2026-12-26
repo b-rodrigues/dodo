@@ -3198,6 +3198,32 @@ impl Interpreter {
         }
 
         let (cmd_main, cmd_opts) = split_comma(cmd_line);
+        if use_lr {
+            for opt in split_option_tokens(cmd_opts) {
+                let low = opt.to_ascii_lowercase();
+                if low == "robust" || low == "rob" {
+                    return Err(rc_err(198, "lrtable is not allowed with vce(robust)"));
+                }
+                if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                    let vce_tok = inner
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if vce_tok == "r"
+                        || vce_tok.starts_with("rob")
+                        || vce_tok.starts_with("cl")
+                        || vce_tok == "hc2"
+                        || vce_tok == "hc3"
+                    {
+                        return Err(rc_err(198, format!("lrtable is not allowed with vce({inner})")));
+                    }
+                }
+                if parse_paren_option(&opt, &["cluster", "cl"]).is_some() {
+                    return Err(rc_err(198, "lrtable is not allowed with vce(cluster)"));
+                }
+            }
+        }
         let (est_cmd, after_cmd) = split_word(cmd_main.trim());
         let (depvar, after_dep) = split_word(after_cmd.trim());
         if depvar.is_empty() {
@@ -3222,6 +3248,16 @@ impl Interpreter {
         };
         let full_cmd = format!("{est_cmd} {depvar} {}{tail_suffix}{opts_suffix}", all_rhs.join(" "));
         self.exec_command(&full_cmd, true)?;
+        if use_lr {
+            if let Some(ref reg) = self.last_regression {
+                if matches!(
+                    reg.vce,
+                    VceMode::Robust | VceMode::Cluster(_) | VceMode::Hc2 | VceMode::Hc3
+                ) {
+                    return Err(rc_err(198, "lrtable is not allowed with robust/cluster VCE"));
+                }
+            }
+        }
         let full_mask = self
             .last_regression
             .as_ref()
@@ -3263,8 +3299,26 @@ impl Interpreter {
             let cur_names = reg.param_names();
 
             if use_lr {
-                let ll = reg.ll.unwrap_or(f64::NAN);
-                let ll_base = if b_num == 1 { reg.ll_0.unwrap_or(f64::NAN) } else { prev_ll };
+                let is_ols = matches!(reg.kind, ModelKind::Ols | ModelKind::Areg);
+                let (ll, ll_0) = if is_ols && reg.n_obs > 0 && reg.rss > 0.0 {
+                    let n_f = reg.n_obs as f64;
+                    let gaussian_ll = |ss: f64| {
+                        -0.5 * n_f * ((2.0 * std::f64::consts::PI * ss / n_f).ln() + 1.0)
+                    };
+                    let tss = reg.mss + reg.rss;
+                    let ll_v = reg.ll.unwrap_or_else(|| gaussian_ll(reg.rss));
+                    let ll0_v = reg.ll_0.unwrap_or_else(|| {
+                        if tss > 0.0 {
+                            gaussian_ll(tss)
+                        } else {
+                            f64::NAN
+                        }
+                    });
+                    (ll_v, ll0_v)
+                } else {
+                    (reg.ll.unwrap_or(f64::NAN), reg.ll_0.unwrap_or(f64::NAN))
+                };
+                let ll_base = if b_num == 1 { ll_0 } else { prev_ll };
                 let lr_stat = (2.0 * (ll - ll_base)).max(0.0);
                 let df = if b_num == 1 {
                     reg.df_m
@@ -3272,7 +3326,9 @@ impl Interpreter {
                     reg.df_m.saturating_sub(prev_df_m)
                 };
                 let pr_lr = chi2_sf(lr_stat, df as f64);
-                let k_p = (reg.df_m + if reg.noconstant { 0 } else { 1 }) as f64;
+                let k_p = (reg.df_m
+                    + if reg.noconstant { 0 } else { 1 }
+                    + if is_ols { 1 } else { 0 }) as f64;
                 let aic = -2.0 * ll + 2.0 * k_p;
                 let bic = -2.0 * ll + k_p * (est_n as f64).ln();
                 lr_rows.push((b_num, ll, lr_stat, df, pr_lr, aic, bic));
@@ -3377,11 +3433,16 @@ impl Interpreter {
                 println!("{}", "-".repeat(70));
             }
         } else {
+            let is_chi2 = wald_rows.iter().all(|r| r.3 == 0);
             let mut data = Vec::with_capacity(wald_rows.len() * 6);
             let mut rnames = Vec::with_capacity(wald_rows.len());
-            for &(b, f, dfb, dfr, pr, r2, chg) in &wald_rows {
+            for &(b, stat, dfb, dfr, pr, r2, chg) in &wald_rows {
                 rnames.push(format!("block{b}"));
-                data.extend_from_slice(&[f, dfb as f64, dfr as f64, pr, r2, chg.unwrap_or(f64::NAN)]);
+                if is_chi2 {
+                    data.extend_from_slice(&[stat, dfb as f64, f64::NAN, pr, f64::NAN, f64::NAN]);
+                } else {
+                    data.extend_from_slice(&[stat, dfb as f64, dfr as f64, pr, r2, chg.unwrap_or(f64::NAN)]);
+                }
             }
             self.r_matrices.insert(
                 "wald".to_string(),
@@ -3391,23 +3452,37 @@ impl Interpreter {
                     data,
                     row_names: rnames,
                     row_eqs: vec![String::new(); wald_rows.len()],
-                    col_names: vec!["F".into(), "df".into(), "df_r".into(), "p".into(), "R2".into(), "dR2".into()],
+                    col_names: if is_chi2 {
+                        vec!["chi2".into(), "df".into(), "df_r".into(), "p".into(), "R2".into(), "dR2".into()]
+                    } else {
+                        vec!["F".into(), "df".into(), "df_r".into(), "p".into(), "R2".into(), "dR2".into()]
+                    },
                     col_eqs: vec![String::new(); 6],
                 },
             );
             if !quiet {
                 println!();
-                println!("                      Block   Residual                         Change");
-                println!("   Block          F      df         df    Pr > F        R2      in R2");
-                println!("{}", "-".repeat(70));
-                for &(b, f, dfb, dfr, pr, r2, chg) in &wald_rows {
-                    let chg_s = chg.map(|c| format!("{c:>10.4}")).unwrap_or_default();
-                    println!(
-                        "{b:>8} {:>10.2} {dfb:>7} {dfr:>10} {:>9.4} {:>9.4} {chg_s}",
-                        f, pr, r2
-                    );
+                if is_chi2 {
+                    println!("                      Block");
+                    println!("   Block       chi2      df    Pr > chi2");
+                    println!("{}", "-".repeat(42));
+                    for &(b, chi2, dfb, _dfr, pr, _r2, _chg) in &wald_rows {
+                        println!("{b:>8} {:>10.2} {dfb:>7} {:>12.4}", chi2, pr);
+                    }
+                    println!("{}", "-".repeat(42));
+                } else {
+                    println!("                      Block   Residual                         Change");
+                    println!("   Block          F      df         df    Pr > F        R2      in R2");
+                    println!("{}", "-".repeat(70));
+                    for &(b, f, dfb, dfr, pr, r2, chg) in &wald_rows {
+                        let chg_s = chg.map(|c| format!("{c:>10.4}")).unwrap_or_default();
+                        println!(
+                            "{b:>8} {:>10.2} {dfb:>7} {dfr:>10} {:>9.4} {:>9.4} {chg_s}",
+                            f, pr, r2
+                        );
+                    }
+                    println!("{}", "-".repeat(70));
                 }
-                println!("{}", "-".repeat(70));
             }
         }
         Ok(())

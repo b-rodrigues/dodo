@@ -1639,22 +1639,39 @@ impl Interpreter {
             let mask = self.selected_mask(dataset, &qualifiers)?;
             fit_rreg(dataset, depvar, rhs_tokens, &mask, tol, max_iter)?
         };
+        let genwt_saved = genwt.clone();
         if let Some(wt_var) = genwt {
-            self.dataset
-                .as_mut()
-                .unwrap()
-                .add_variable(wt_var, VariableType::Double, wt_cells)?;
+            let ds = self.dataset.as_mut().unwrap();
+            ds.add_variable(wt_var.clone(), VariableType::Double, wt_cells)?;
+            if let Ok(idx) = ds.column_index(&wt_var) {
+                ds.variables[idx].label = "Robust Regression Weight".to_string();
+            }
         }
         self.e_results = fitted.to_e_results();
+        self.e_results.insert("cmdline".to_string(), Cell::String(format!("rreg {rest}")));
+        self.e_results.insert("title".to_string(), Cell::String("Robust regression".to_string()));
+        self.e_results.insert("model".to_string(), Cell::String("rreg".to_string()));
+        self.e_results.insert("predict".to_string(), Cell::String("regres_p".to_string()));
+        if let Some(wt_var) = genwt_saved {
+            self.e_results.insert("genwt".to_string(), Cell::String(wt_var));
+        }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             println!("Robust regression                                Number of obs = {:>9}", coef_table::fmt_int_commas(fitted.n_obs));
             if let Some(f) = fitted.f_stat {
-                let p = crate::regression::f_sf(f, fitted.df_m as f64, fitted.df_r as f64);
+                let p = if fitted.df_m > 0 {
+                    crate::regression::f_sf(f, fitted.df_m as f64, fitted.df_r as f64)
+                } else {
+                    f64::NAN
+                };
+                let p_str = if p.is_finite() { format!("{p:>9.4}") } else { format!("{:>9}", ".") };
                 println!("                                                 F({}, {})   = {:>9.2}", fitted.df_m, fitted.df_r, f);
-                println!("                                                 Prob > F      = {:>9.4}", p);
+                println!("                                                 Prob > F      = {p_str}");
+            } else {
+                println!("                                                 F( 0, {:>2})    = {:>9.2}", fitted.df_r, 0.0);
+                println!("                                                 Prob > F      = {:>9}", ".");
             }
             coef_table::print_stata_coef_table(
                 &fitted,

@@ -359,7 +359,7 @@ impl Interpreter {
                 }
                 continue;
             }
-            let kind = match ptype_low.as_str() {
+            let mut kind = match ptype_low.as_str() {
                 "scatter" | "sc" => crate::graphics::PlotKind::Scatter,
                 "line" => crate::graphics::PlotKind::Line,
                 "connected" | "con" | "conn" => crate::graphics::PlotKind::Connected,
@@ -376,6 +376,17 @@ impl Interpreter {
                     ));
                 }
             };
+            if kind == crate::graphics::PlotKind::Scatter {
+                for opt in split_option_tokens(l_opts).into_iter().chain(split_option_tokens(&trailing_opts)) {
+                    if let Some(inner) = parse_paren_option(&opt, &["connect", "c"]) {
+                        let c = inner.trim().to_ascii_lowercase();
+                        if !c.is_empty() && c != "i" && c != "none" {
+                            kind = crate::graphics::PlotKind::Connected;
+                            break;
+                        }
+                    }
+                }
+            }
             let (var_str, qualifiers) = split_qualifiers(l_rest)?;
             let ds = self
                 .dataset
@@ -387,7 +398,8 @@ impl Interpreter {
             }
             let x_col = *cols.last().unwrap();
             if x_label.is_empty() {
-                x_label = ds.variables[x_col].name.clone();
+                let xv = &ds.variables[x_col];
+                x_label = if !xv.label.is_empty() { xv.label.clone() } else { xv.name.clone() };
             }
             let mask = self.selected_mask(ds, &qualifiers)?;
             for &y_col in &cols[..cols.len() - 1] {
@@ -404,8 +416,10 @@ impl Interpreter {
                         ys.push(yv);
                     }
                 }
+                let yv = &ds.variables[y_col];
+                let ylbl = if !yv.label.is_empty() { yv.label.clone() } else { yv.name.clone() };
                 all_series.push(crate::graphics::Series {
-                    label: ds.variables[y_col].name.clone(),
+                    label: ylbl,
                     kind,
                     xs,
                     ys,

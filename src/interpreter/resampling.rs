@@ -332,7 +332,11 @@ impl Interpreter {
             let vars: Vec<VariableMeta> = names
                 .iter()
                 .map(|nm| VariableMeta {
-                    name: sanitize_stat_varname("_b", nm),
+                    name: if exprs_opt.is_some() {
+                        nm.clone()
+                    } else {
+                        sanitize_stat_varname("_b", nm)
+                    },
                     storage_type: VariableType::Float,
                     format: "%9.0g".to_string(),
                     label: String::new(),
@@ -374,10 +378,14 @@ impl Interpreter {
                         "observed",
                         &format!("{:.17e}", obs_vals[j]),
                     );
+                    let exp_val = match &exprs_opt {
+                        Some(exprs) => exprs[j].clone(),
+                        None => format!("_b[{nm}]"),
+                    };
                     let _ = bs_ds.set_characteristic(
                         CharacteristicTarget::Variable(vn.clone()),
                         "exp",
-                        &format!("_b[{nm}]"),
+                        &exp_val,
                     );
                     let _ = bs_ds.set_characteristic(
                         CharacteristicTarget::Variable(vn),
@@ -666,6 +674,24 @@ impl Interpreter {
         } else {
             None
         };
+        let cmd_char: Option<String> = ds
+            .characteristics
+            .iter()
+            .find(|c| c.target() == &CharacteristicTarget::Dataset && c.name() == "command")
+            .map(|c| c.value().trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.e_results.get("command").and_then(|c| match c {
+                    Cell::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    _ => None,
+                })
+            })
+            .or_else(|| {
+                self.e_results.get("cmdline").and_then(|c| match c {
+                    Cell::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    _ => None,
+                })
+            });
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};
             println!("{:<48}Number of obs   = {:>9}", "Bootstrap results", fmt_int_commas(n_obs));
@@ -674,6 +700,10 @@ impl Interpreter {
                 let wp = crate::regression::chi2_sf(w, wald_df as f64);
                 println!("{:<48}Wald chi2({})    = {:>9.2}", "", wald_df, w);
                 println!("{:<48}Prob > chi2     = {:>9.4}", "", wp);
+            }
+            if let Some(ref cstr) = cmd_char {
+                println!();
+                println!("{:>12}: {cstr}", "Command");
             }
             println!("{}", "-".repeat(78));
             println!(
@@ -822,6 +852,11 @@ impl Interpreter {
         let (exp_str, options) = split_comma(sim_part);
         let mut reps: usize = 50;
         let mut seed_opt: Option<u64> = None;
+        let mut nodots = false;
+        let mut noisily = false;
+        let mut saving_path: Option<String> = None;
+        let mut saving_replace = false;
+        let mut saving_double = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["reps", "rep", "r"]) {
                 reps = inner
@@ -835,48 +870,119 @@ impl Interpreter {
                         .parse::<u64>()
                         .map_err(|_| format!("invalid seed({inner})"))?,
                 );
-            } else if opt.eq_ignore_ascii_case("nodots")
-                || opt.eq_ignore_ascii_case("dots")
-                || opt.eq_ignore_ascii_case("noisily")
-                || parse_paren_option(&opt, &["saving"]).is_some()
-            {
-                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
+                let (p, sopts) = split_comma(&inner);
+                saving_path = Some(strip_quotes(p.trim()).to_string());
+                for sopt in split_option_tokens(sopts) {
+                    if sopt.eq_ignore_ascii_case("replace") {
+                        saving_replace = true;
+                    } else if sopt.eq_ignore_ascii_case("double") {
+                        saving_double = true;
+                    }
+                }
+            } else if opt.eq_ignore_ascii_case("nodots") {
+                nodots = true;
+            } else if opt.eq_ignore_ascii_case("dots") {
+                nodots = false;
+            } else if opt.eq_ignore_ascii_case("noisily") {
+                noisily = true;
             } else {
                 return Err(format!("simulate option is not implemented: {opt}"));
             }
         }
+        let saving_full_path = if let Some(ref spath) = saving_path {
+            let fname = if spath.to_ascii_lowercase().ends_with(".dta") {
+                spath.clone()
+            } else {
+                format!("{spath}.dta")
+            };
+            let full_path = self.resolve_path(&fname)?;
+            if full_path.exists() && !saving_replace {
+                return Err(crate::errors::rc_err(
+                    602,
+                    format!("file {} already exists; specify replace", full_path.display()),
+                ));
+            }
+            Some(full_path)
+        } else {
+            None
+        };
         if let Some(s) = seed_opt {
             self.rng_state.borrow_mut().reseed(s);
         }
-        let exp_specs = if exp_str.trim().is_empty() {
+        let exp_trimmed = exp_str.trim();
+        let needs_pilot = exp_trimmed.is_empty()
+            || exp_trimmed
+                .split_whitespace()
+                .any(|t| t == "_b" || t == "_se");
+        let exp_specs = if needs_pilot {
             let saved_ds = self.dataset.clone();
             let saved_rng = self.rng_state.borrow().clone();
-            self.exec_command(cmd, true)?;
-            let specs = self.collect_prefix_specs("")?;
+            let saved_reg = self.last_regression.clone();
+            let saved_b = self.b_coefs.clone();
+            let saved_se = self.se_coefs.clone();
+            let saved_e = self.e_results.clone();
+            let saved_em = self.e_matrices.clone();
+            let saved_r = self.r_results.clone();
+            let saved_rm = self.r_matrices.clone();
+            let pilot_res = self.exec_command(cmd, true);
+            let specs_res = pilot_res.and_then(|_| self.collect_prefix_specs(exp_trimmed));
             *self.rng_state.borrow_mut() = saved_rng;
             self.dataset = saved_ds;
-            specs
+            self.last_regression = saved_reg;
+            self.b_coefs = saved_b;
+            self.se_coefs = saved_se;
+            self.e_results = saved_e;
+            self.e_matrices = saved_em;
+            self.r_results = saved_r;
+            self.r_matrices = saved_rm;
+            specs_res?
         } else {
-            parse_exp_list(exp_str.trim())?
+            parse_exp_list(exp_trimmed)?
         };
         if exp_specs.is_empty() {
             return Err("simulate requires at least one expression in exp_list".to_string());
         }
 
+        if !quiet {
+            use super::coef_table::fmt_int_commas;
+            let label_w = exp_specs
+                .iter()
+                .map(|(n, _)| n.len())
+                .max()
+                .unwrap_or(0)
+                .max("Command".len())
+                .max(12);
+            println!();
+            println!("{:>label_w$}: {cmd}", "Command");
+            for (name, expr) in &exp_specs {
+                println!("{name:>label_w$}: {expr}");
+            }
+            println!();
+            if !nodots {
+                println!("Simulations ({}):", fmt_int_commas(reps));
+            }
+        }
+
+        let storage_type = if saving_double {
+            VariableType::Double
+        } else {
+            VariableType::Float
+        };
         let vars: Vec<VariableMeta> = exp_specs
             .iter()
             .map(|(name, expr)| VariableMeta {
                 name: name.clone(),
-                storage_type: VariableType::Float,
-                format: default_format(VariableType::Float).to_string(),
+                storage_type,
+                format: default_format(storage_type).to_string(),
                 value_label: String::new(),
                 label: expr.clone(),
             })
             .collect();
         let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(reps);
         let mut ok_reps = 0usize;
-        for _ in 0..reps {
-            self.exec_command(cmd, true)?;
+        for rep_idx in 0..reps {
+            self.exec_command(cmd, !noisily)?;
             ok_reps += 1;
             let env = self.scalar_env();
             let mut row = Vec::with_capacity(vars.len());
@@ -885,8 +991,16 @@ impl Interpreter {
                 row.push(cell);
             }
             rows.push(row);
+            if !quiet && !nodots {
+                print!(".");
+                let done = rep_idx + 1;
+                if done % 50 == 0 || done == reps {
+                    let pad = if done % 50 == 0 { 0 } else { 50 - (done % 50) };
+                    println!("{}{done:>6}", " ".repeat(pad));
+                }
+            }
         }
-        self.dataset = Some(Dataset {
+        let mut sim_ds = Dataset {
             release: Release::V118,
             byte_order: ByteOrder::LittleEndian,
             dataset_label: String::new(),
@@ -897,7 +1011,23 @@ impl Interpreter {
             characteristics: Vec::new(),
             sort_order: Vec::new(),
             sort_preserve_tags: Vec::new(),
-        });
+        };
+        {
+            use dta::stata::dta::characteristic::CharacteristicTarget;
+            let _ = sim_ds.set_characteristic(CharacteristicTarget::Dataset, "command", cmd);
+            let _ = sim_ds.set_characteristic(CharacteristicTarget::Dataset, "prefix", "simulate");
+            for (name, expr) in &exp_specs {
+                let _ = sim_ds.set_characteristic(
+                    CharacteristicTarget::Variable(name.clone()),
+                    "exp",
+                    expr,
+                );
+            }
+        }
+        if let Some(ref full_path) = saving_full_path {
+            sim_ds.to_dta(full_path)?;
+        }
+        self.dataset = Some(sim_ds);
         self.r_results.clear();
         self.r_results
             .insert("N_reps".to_string(), Cell::Number(ok_reps as f64));
@@ -1124,11 +1254,25 @@ impl Interpreter {
                         let vname = sanitize_stat_varname("_b", &name);
                         specs.push((vname, format!("_b[{name}]")));
                     }
+                } else if let Some(ref bmap) = self.b_coefs {
+                    let mut keys: Vec<&String> = bmap.keys().collect();
+                    keys.sort();
+                    for name in keys {
+                        let vname = sanitize_stat_varname("_b", name);
+                        specs.push((vname, format!("_b[{name}]")));
+                    }
                 }
             } else if tok == "_se" {
                 if let Some(ref reg) = self.last_regression {
                     for name in reg.param_names() {
                         let vname = sanitize_stat_varname("_se", &name);
+                        specs.push((vname, format!("_se[{name}]")));
+                    }
+                } else if let Some(ref semap) = self.se_coefs {
+                    let mut keys: Vec<&String> = semap.keys().collect();
+                    keys.sort();
+                    for name in keys {
+                        let vname = sanitize_stat_varname("_se", name);
                         specs.push((vname, format!("_se[{name}]")));
                     }
                 }

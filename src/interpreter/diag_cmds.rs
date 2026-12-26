@@ -653,6 +653,18 @@ fn diag_default_roc_graph_svg(
     ytitle: &str,
     norefline: bool,
 ) -> Result<String, String> {
+    diag_default_roc_graph_svg_ex(pos, neg, title, None, xtitle, ytitle, norefline)
+}
+
+fn diag_default_roc_graph_svg_ex(
+    pos: &[f64],
+    neg: &[f64],
+    title: &str,
+    note: Option<&str>,
+    xtitle: &str,
+    ytitle: &str,
+    norefline: bool,
+) -> Result<String, String> {
     let (fpr, tpr) = diag_roc_curve_points(pos, neg);
     let mut series = vec![crate::graphics::Series {
         label: "ROC curve".to_string(),
@@ -670,6 +682,7 @@ fn diag_default_roc_graph_svg(
     }
     let gopts = crate::graphics::GraphOptions {
         title: Some(title.to_string()),
+        note: note.map(|s| s.to_string()),
         xtitle: Some(xtitle.to_string()),
         ytitle: Some(ytitle.to_string()),
         ..Default::default()
@@ -1977,25 +1990,48 @@ impl Interpreter {
     }
 
     // =======================================================================
-    // 7. symmetry — Symmetry and marginal homogeneity tests
+    // 7. symmetry / symmi — Symmetry and marginal homogeneity tests
     // =======================================================================
-    pub(super) fn exec_symmetry(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
+    fn parse_symmetry_options(
+        options: &str,
+    ) -> Result<(bool, bool, bool, bool, bool, bool), String> {
         let mut contrib = false;
         let mut exact = false;
         let mut mh = false;
         let mut notable = false;
+        let mut trend = false;
+        let mut cc = false;
         for opt in split_option_tokens(options) {
             match opt.to_ascii_lowercase().as_str() {
                 "contrib" => contrib = true,
                 "exact" => exact = true,
                 "mh" => mh = true,
                 "notable" => notable = true,
+                "trend" => trend = true,
+                "cc" => cc = true,
                 _ => return Err(rc_err(198, format!("option {opt} not allowed"))),
             }
         }
-        let (var_str, qualifiers) = split_qualifiers(main)?;
-        let (rname, cname, levels, counts): (String, String, Vec<String>, Vec<Vec<usize>>) = {
+        Ok((contrib, exact, mh, notable, trend, cc))
+    }
+
+    pub(super) fn exec_symmetry(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (contrib, exact, mh, notable, trend, cc) = Self::parse_symmetry_options(options)?;
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        if let Some((wkind, _)) = &weight_spec {
+            if *wkind != WeightKind::FWeight {
+                return Err(rc_err(101, "only fweights are allowed"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let (rname, cname, levels, numeric_scores, counts): (
+            String,
+            String,
+            Vec<String>,
+            Option<Vec<f64>>,
+            Vec<Vec<usize>>,
+        ) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -2004,40 +2040,188 @@ impl Interpreter {
             if cols.len() != 2 {
                 return Err(rc_err(198, "symmetry requires two variables"));
             }
-            let (rc, cc) = (cols[0], cols[1]);
+            let (rc, cc_col) = (cols[0], cols[1]);
+            let r_is_str = is_string_type(ds.variables[rc].storage_type);
+            let c_is_str = is_string_type(ds.variables[cc_col].storage_type);
+            if r_is_str != c_is_str {
+                return Err(rc_err(109, "type mismatch"));
+            }
+            if r_is_str && trend {
+                return Err(rc_err(109, "trend requires numeric variables"));
+            }
+            let w_col = match &weight_spec {
+                Some((_, wvar)) => Some(ds.column_index(wvar)?),
+                None => None,
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut lset = BTreeSet::<u64>::new();
-            let mut obs = Vec::new();
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel {
-                    continue;
-                }
-                if let (Some(a), Some(b)) =
-                    (ds.rows[r][rc].as_number(), ds.rows[r][cc].as_number())
-                {
-                    lset.insert(a.to_bits());
-                    lset.insert(b.to_bits());
-                    obs.push((a, b));
-                }
-            }
-            let mut lvals: Vec<f64> = lset.into_iter().map(f64::from_bits).collect();
-            lvals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            let k = lvals.len();
-            let mut tab = vec![vec![0usize; k]; k];
-            for (a, b) in obs {
-                let i = lvals.iter().position(|&v| (v - a).abs() == 0.0).unwrap();
-                let j = lvals.iter().position(|&v| (v - b).abs() == 0.0).unwrap();
-                tab[i][j] += 1;
-            }
             let rn = ds.variables[rc].name.clone();
-            let cn = ds.variables[cc].name.clone();
-            let lbls: Vec<String> = lvals
-                .iter()
-                .map(|&v| diag_fmt_val_label(ds, &rn, v, false))
-                .collect();
-            (rn, cn, lbls, tab)
+            let cn = ds.variables[cc_col].name.clone();
+
+            let row_weight = |r: usize| -> Result<Option<usize>, String> {
+                match w_col {
+                    None => Ok(Some(1usize)),
+                    Some(wc) => match ds.rows[r][wc].as_number() {
+                        Some(w) => {
+                            if !w.is_finite() || w < 0.0 || (w - w.round()).abs() > 1e-9 {
+                                return Err(rc_err(401, "may not use noninteger frequency weights"));
+                            }
+                            let wi = w.round() as usize;
+                            if wi == 0 { Ok(None) } else { Ok(Some(wi)) }
+                        }
+                        None => Ok(None),
+                    },
+                }
+            };
+
+            if r_is_str {
+                let mut lset = BTreeSet::<String>::new();
+                let mut obs: Vec<(String, String, usize)> = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let Some(w) = row_weight(r)? else { continue };
+                    if let (Cell::String(a), Cell::String(b)) =
+                        (&ds.rows[r][rc], &ds.rows[r][cc_col])
+                    {
+                        if a.is_empty() || b.is_empty() {
+                            continue;
+                        }
+                        lset.insert(a.clone());
+                        lset.insert(b.clone());
+                        obs.push((a.clone(), b.clone(), w));
+                    }
+                }
+                let lbls: Vec<String> = lset.into_iter().collect();
+                let k = lbls.len();
+                let mut tab = vec![vec![0usize; k]; k];
+                for (a, b, w) in obs {
+                    let i = lbls.iter().position(|v| v == &a).unwrap();
+                    let j = lbls.iter().position(|v| v == &b).unwrap();
+                    tab[i][j] += w;
+                }
+                (rn, cn, lbls, None, tab)
+            } else {
+                let mut lset = BTreeSet::<u64>::new();
+                let mut obs: Vec<(f64, f64, usize)> = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let Some(w) = row_weight(r)? else { continue };
+                    if let (Some(a), Some(b)) = (
+                        ds.rows[r][rc].as_number(),
+                        ds.rows[r][cc_col].as_number(),
+                    ) {
+                        lset.insert(a.to_bits());
+                        lset.insert(b.to_bits());
+                        obs.push((a, b, w));
+                    }
+                }
+                let mut lvals: Vec<f64> = lset.into_iter().map(f64::from_bits).collect();
+                lvals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let k = lvals.len();
+                let mut tab = vec![vec![0usize; k]; k];
+                for (a, b, w) in obs {
+                    let i = lvals.iter().position(|&v| (v - a).abs() == 0.0).unwrap();
+                    let j = lvals.iter().position(|&v| (v - b).abs() == 0.0).unwrap();
+                    tab[i][j] += w;
+                }
+                let lbls: Vec<String> = lvals
+                    .iter()
+                    .map(|&v| diag_fmt_val_label(ds, &rn, v, false))
+                    .collect();
+                (rn, cn, lbls, Some(lvals), tab)
+            }
         };
 
+        self.run_symmetry_table(
+            &rname,
+            &cname,
+            &levels,
+            numeric_scores.as_deref(),
+            &counts,
+            contrib,
+            exact,
+            mh,
+            notable,
+            trend,
+            cc,
+            quiet,
+        )
+    }
+
+    pub(super) fn exec_symmi(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (contrib, exact, mh, notable, trend, cc) = Self::parse_symmetry_options(options)?;
+        let raw_rows: Vec<&str> = main.split('\\').collect();
+        if raw_rows.len() < 2 {
+            return Err(rc_err(198, "symmi requires at least a 2x2 table"));
+        }
+        let mut counts: Vec<Vec<usize>> = Vec::with_capacity(raw_rows.len());
+        let mut expected_cols: Option<usize> = None;
+        for row_str in raw_rows {
+            let toks: Vec<&str> = row_str.split_whitespace().collect();
+            if toks.is_empty() {
+                return Err(rc_err(198, "empty row in symmi table"));
+            }
+            match expected_cols {
+                None => expected_cols = Some(toks.len()),
+                Some(n) if toks.len() != n => {
+                    return Err(rc_err(503, "matrix must be square"));
+                }
+                _ => {}
+            }
+            let mut row = Vec::with_capacity(toks.len());
+            for tok in toks {
+                let v: f64 = tok
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid count '{tok}' in symmi")))?;
+                if !v.is_finite() || v < 0.0 || (v - v.round()).abs() > 1e-9 {
+                    return Err(rc_err(198, format!("invalid count '{tok}' in symmi")));
+                }
+                row.push(v.round() as usize);
+            }
+            counts.push(row);
+        }
+        let k = counts.len();
+        if expected_cols != Some(k) {
+            return Err(rc_err(503, "matrix must be square"));
+        }
+        let levels: Vec<String> = (1..=k).map(|i| i.to_string()).collect();
+        let scores: Vec<f64> = (1..=k).map(|i| i as f64).collect();
+        self.run_symmetry_table(
+            "Row",
+            "Col",
+            &levels,
+            Some(&scores),
+            &counts,
+            contrib,
+            exact,
+            mh,
+            notable,
+            trend,
+            cc,
+            quiet,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_symmetry_table(
+        &mut self,
+        rname: &str,
+        cname: &str,
+        levels: &[String],
+        numeric_scores: Option<&[f64]>,
+        counts: &[Vec<usize>],
+        contrib: bool,
+        exact: bool,
+        mh: bool,
+        notable: bool,
+        trend: bool,
+        cc: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
         let k = levels.len();
         if k < 2 {
             return Err(rc_err(420, "table must be at least 2x2"));
@@ -2072,7 +2256,9 @@ impl Interpreter {
         };
 
         // Stuart-Maxwell marginal homogeneity
-        let d: Vec<f64> = (0..k).map(|i| row_tot[i] as f64 - col_tot[i] as f64).collect();
+        let d: Vec<f64> = (0..k)
+            .map(|i| row_tot[i] as f64 - col_tot[i] as f64)
+            .collect();
         let mut vmat = vec![vec![0.0; k]; k];
         for i in 0..k {
             vmat[i][i] = row_tot[i] as f64 + col_tot[i] as f64 - 2.0 * counts[i][i] as f64;
@@ -2114,6 +2300,51 @@ impl Interpreter {
         let chi2_nod = ((k - 1) as f64 / k as f64) * chi2_nod_raw;
         let p_bick = chi2_sf(chi2_bick, (k - 1) as f64);
         let p_nod = chi2_sf(chi2_nod, (k - 1) as f64);
+
+        // Breslow-Day test for linear trend in the (log) RR
+        let (chi2_t, p_trend) = if trend {
+            let scores = numeric_scores
+                .ok_or_else(|| rc_err(109, "trend requires numeric variables"))?;
+            let mut num = 0.0_f64;
+            let mut den = 0.0_f64;
+            for i in 0..k {
+                for j in (i + 1)..k {
+                    let n1 = counts[i][j] as f64;
+                    let n2 = counts[j][i] as f64;
+                    let dx = scores[j] - scores[i];
+                    num += (n1 - n2) * dx;
+                    den += (n1 + n2) * dx * dx;
+                }
+            }
+            let cc_val = if cc {
+                let step = scores[1] - scores[0];
+                let eq_spaced = step > 0.0
+                    && (1..k - 1).all(|i| {
+                        ((scores[i + 1] - scores[i]) - step).abs()
+                            <= 1e-9 * step.abs().max(1.0)
+                    });
+                if eq_spaced {
+                    0.5 * step
+                } else {
+                    return Err(rc_err(198, "cc requires equally spaced exposure levels"));
+                }
+            } else {
+                0.0
+            };
+            let ct = if den > 0.0 {
+                (num.abs() - cc_val).max(0.0).powi(2) / den
+            } else {
+                f64::NAN
+            };
+            let pt = if ct.is_finite() {
+                chi2_sf(ct, 1.0)
+            } else {
+                f64::NAN
+            };
+            (ct, pt)
+        } else {
+            (f64::NAN, f64::NAN)
+        };
 
         // Exact symmetry test: product of Binomial(N_ij, 0.5)
         let p_exact = if exact {
@@ -2216,7 +2447,7 @@ impl Interpreter {
                 println!();
                 println!("             {cname}");
                 print!("{rname:>10}  ");
-                for lbl in &levels {
+                for lbl in levels {
                     print!(" {lbl:>9}");
                 }
                 println!("       Total");
@@ -2259,6 +2490,12 @@ impl Interpreter {
                     k - 1
                 );
             }
+            if trend {
+                println!(
+                    "Linear trend in the (log) RR          {chi2_t:>8.2}   {:>4}   {p_trend:>6.4}",
+                    1
+                );
+            }
             if exact && p_exact.is_finite() {
                 println!(
                     "Symmetry (exact significance probability)            {p_exact:>6.4}"
@@ -2267,6 +2504,8 @@ impl Interpreter {
         }
 
         self.r_results.clear();
+        self.r_results
+            .insert("N_pair".to_string(), Cell::Number(total as f64));
         self.r_results
             .insert("N".to_string(), Cell::Number(total as f64));
         self.r_results
@@ -2282,17 +2521,23 @@ impl Interpreter {
             .insert("p_sm".to_string(), Cell::Number(p_sm));
         if mh {
             self.r_results
-                .insert("chi2_bick".to_string(), Cell::Number(chi2_bick));
+                .insert("chi2_b".to_string(), Cell::Number(chi2_bick));
             self.r_results
-                .insert("df_bick".to_string(), Cell::Number((k - 1) as f64));
+                .insert("df_b".to_string(), Cell::Number((k - 1) as f64));
             self.r_results
-                .insert("p_bick".to_string(), Cell::Number(p_bick));
+                .insert("p_b".to_string(), Cell::Number(p_bick));
             self.r_results
-                .insert("chi2_nod".to_string(), Cell::Number(chi2_nod));
+                .insert("chi2_nd".to_string(), Cell::Number(chi2_nod));
             self.r_results
-                .insert("df_nod".to_string(), Cell::Number((k - 1) as f64));
+                .insert("df_nd".to_string(), Cell::Number((k - 1) as f64));
             self.r_results
-                .insert("p_nod".to_string(), Cell::Number(p_nod));
+                .insert("p_nd".to_string(), Cell::Number(p_nod));
+        }
+        if trend {
+            self.r_results
+                .insert("chi2_t".to_string(), Cell::Number(chi2_t));
+            self.r_results
+                .insert("p_trend".to_string(), Cell::Number(p_trend));
         }
         if exact && p_exact.is_finite() {
             self.r_results
@@ -4567,22 +4812,29 @@ impl Interpreter {
 
         let (main, options) = split_comma(after_basis);
         let mut n_knots_opt: Option<usize> = None;
-        let mut knots_list: Option<Vec<f64>> = None;
+        let mut knots_list_per_var: Option<Vec<Vec<f64>>> = None;
         let mut order: usize = if basis_kind == "linear" { 1 } else { 3 };
         let mut basis_opt: Option<Vec<String>> = None;
+        let mut rescale_opt: Option<Vec<String>> = None;
         let mut replace = false;
+        let mut use_float = false;
         let mut bsepsilon = 0.01_f64;
         let mut uniform_knots = false;
         let mut norescale = basis_kind == "linear";
+        let mut is_local = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "replace" {
                 replace = true;
+            } else if low == "float" {
+                use_float = true;
             } else if low == "uniformknots" {
                 uniform_knots = true;
             } else if low == "norescalevars" {
                 norescale = true;
-            } else if low == "local" || low == "harrell" {
+            } else if low == "local" {
+                is_local = true;
+            } else if low == "harrell" {
                 // recognized
             } else if let Some(inner) = parse_paren_option(&opt, &["knots"]) {
                 n_knots_opt = Some(
@@ -4592,7 +4844,11 @@ impl Interpreter {
                         .map_err(|_| rc_err(198, format!("invalid knots({inner})")))?,
                 );
             } else if let Some(inner) = parse_paren_option(&opt, &["knotslist"]) {
-                knots_list = Some(diag_parse_numlist(&inner)?);
+                let groups: Result<Vec<Vec<f64>>, String> = inner
+                    .split('\\')
+                    .map(|g| diag_parse_numlist(g.trim()))
+                    .collect();
+                knots_list_per_var = Some(groups?);
             } else if let Some(inner) = parse_paren_option(&opt, &["order"]) {
                 order = inner
                     .trim()
@@ -4600,11 +4856,15 @@ impl Interpreter {
                     .map_err(|_| rc_err(198, format!("invalid order({inner})")))?;
             } else if let Some(inner) = parse_paren_option(&opt, &["basis"]) {
                 basis_opt = Some(split_names(&inner));
+            } else if let Some(inner) = parse_paren_option(&opt, &["rescale"]) {
+                rescale_opt = Some(split_names(&inner));
             } else if let Some(inner) = parse_paren_option(&opt, &["bsepsilon"]) {
                 bsepsilon = inner
                     .trim()
                     .parse()
                     .map_err(|_| rc_err(198, format!("invalid bsepsilon({inner})")))?;
+            } else if parse_paren_option(&opt, &["distinct"]).is_some() {
+                // recognized
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -4639,9 +4899,19 @@ impl Interpreter {
         let default_stub = match basis_kind.as_str() {
             "bspline" => "_bsp",
             "rcs" => "_rcs",
-            _ => "_rs_sp",
+            _ => "_sp",
+        };
+        let storage_type = if use_float {
+            VariableType::Float
+        } else {
+            VariableType::Double
         };
         let mut all_new_vars: Vec<(String, Vec<Cell>, String)> = Vec::new();
+        let mut basisnames_per_var: Vec<Vec<String>> = Vec::with_capacity(n_vars);
+        let mut reg_exprs: Vec<String> = Vec::with_capacity(n_vars);
+        let mut minmax_rows: Vec<(String, f64, f64)> = Vec::with_capacity(n_vars);
+        let mut knots_rows: Vec<(String, Vec<f64>)> = Vec::with_capacity(n_vars);
+        let mut last_n_knots: usize = 0;
 
         for (vi, (vname, col_opt)) in ds_info.iter().enumerate() {
             let mut sorted: Vec<f64> = col_opt.iter().filter_map(|&v| v).collect();
@@ -4652,12 +4922,14 @@ impl Interpreter {
             let xmin = sorted[0];
             let xmax = sorted[sorted.len() - 1];
             let range = (xmax - xmin).max(1e-12);
-            let n_int = knots_list
+            let var_kl = knots_list_per_var
                 .as_ref()
+                .and_then(|gs| gs.get(vi).or_else(|| gs.first()));
+            let n_int = var_kl
                 .map(|k| k.len())
                 .unwrap_or_else(|| n_knots_opt.unwrap_or(if basis_kind == "rcs" { 5 } else { 1 }));
 
-            let interior_knots: Vec<f64> = if let Some(ref kl) = knots_list {
+            let interior_knots: Vec<f64> = if let Some(kl) = var_kl {
                 kl.clone()
             } else if uniform_knots {
                 (1..=n_int)
@@ -4679,6 +4951,31 @@ impl Interpreter {
                     .collect()
             };
 
+            last_n_knots = interior_knots.len();
+            minmax_rows.push((vname.clone(), xmin, xmax));
+            knots_rows.push((vname.clone(), interior_knots.clone()));
+
+            let rescale_var_name = |idx: usize| -> String {
+                match &rescale_opt {
+                    Some(rs) if rs.len() == n_vars => rs[idx].clone(),
+                    Some(rs) if rs.len() == 1 => {
+                        if n_vars == 1 {
+                            rs[0].clone()
+                        } else {
+                            format!("{}_{}", rs[0], idx + 1)
+                        }
+                    }
+                    _ => {
+                        if basis_kind == "rcs" {
+                            format!("_rs_rcs_{}", idx + 1)
+                        } else {
+                            format!("_rs_sp_{}", idx + 1)
+                        }
+                    }
+                }
+            };
+
+            let mut rs_var_for_reg: Option<String> = None;
             let (n_terms, basis_vals, label_prefix): (usize, Vec<Vec<Cell>>, &str) =
                 match basis_kind.as_str() {
                     "bspline" => {
@@ -4709,6 +5006,22 @@ impl Interpreter {
                     }
                     "rcs" => {
                         let nb = interior_knots.len().saturating_sub(1).max(1);
+                        let scale = |x: f64| if norescale { x } else { (x - xmin) / range };
+                        if rescale_opt.is_some() && !norescale {
+                            let rsn = rescale_var_name(vi);
+                            let rs_vals: Vec<Cell> = col_opt
+                                .iter()
+                                .map(|&xo| match xo {
+                                    Some(x) => Cell::Number(scale(x)),
+                                    None => Cell::Missing,
+                                })
+                                .collect();
+                            all_new_vars.push((
+                                rsn,
+                                rs_vals,
+                                format!("{vname} rescaled to [0,1]"),
+                            ));
+                        }
                         let mut cols_out = vec![vec![Cell::Missing; col_opt.len()]; nb];
                         for (r, &xo) in col_opt.iter().enumerate() {
                             if let Some(x) = xo {
@@ -4720,43 +5033,129 @@ impl Interpreter {
                         }
                         (nb, cols_out, "Restricted cubic spline term")
                     }
-                    _ => {
-                        // piecewise / linear polynomial spline
-                        let p = order;
-                        let scale = |x: f64| if norescale { x } else { (x - xmin) / range };
-                        let sc_knots: Vec<f64> = interior_knots.iter().map(|&k| scale(k)).collect();
-                        let nb = p + sc_knots.len();
+                    "linear" => {
+                        // Linear spline: drop the redundant un-truncated 1st term; keep
+                        // only the truncated hinges (x - k_j)_+ for each knot.
+                        let nb = interior_knots.len();
                         let mut cols_out = vec![vec![Cell::Missing; col_opt.len()]; nb];
                         for (r, &xo) in col_opt.iter().enumerate() {
                             if let Some(x) = xo {
-                                let xs = scale(x);
-                                for d in 1..=p {
-                                    cols_out[d - 1][r] = Cell::Number(xs.powi(d as i32));
-                                }
-                                for (ki, &kv) in sc_knots.iter().enumerate() {
-                                    let diff = (xs - kv).max(0.0);
-                                    cols_out[p + ki][r] = Cell::Number(diff.powi(p as i32));
+                                if is_local && !interior_knots.is_empty() {
+                                    for (ki, &kv) in interior_knots.iter().enumerate() {
+                                        let v = if ki == 0 {
+                                            x.min(kv)
+                                        } else {
+                                            x.min(kv).max(interior_knots[ki - 1])
+                                                - interior_knots[ki - 1]
+                                        };
+                                        cols_out[ki][r] = Cell::Number(v);
+                                    }
+                                } else {
+                                    for (ki, &kv) in interior_knots.iter().enumerate() {
+                                        cols_out[ki][r] = Cell::Number((x - kv).max(0.0));
+                                    }
                                 }
                             }
                         }
-                        (nb, cols_out, "Piecewise spline term")
+                        (nb, cols_out, "Piecewise polynomial basis term")
+                    }
+                    _ => {
+                        // piecewise polynomial spline
+                        let p = order;
+                        let scale = |x: f64| if norescale { x } else { (x - xmin) / range };
+                        let sc_knots: Vec<f64> =
+                            interior_knots.iter().map(|&k| scale(k)).collect();
+                        if !norescale && !is_local {
+                            let rsn = rescale_var_name(vi);
+                            let rs_vals: Vec<Cell> = col_opt
+                                .iter()
+                                .map(|&xo| match xo {
+                                    Some(x) => Cell::Number(scale(x)),
+                                    None => Cell::Missing,
+                                })
+                                .collect();
+                            all_new_vars.push((
+                                rsn.clone(),
+                                rs_vals,
+                                format!("{vname} rescaled to [0,1]"),
+                            ));
+                            rs_var_for_reg = Some(rsn);
+                        }
+                        if is_local && !sc_knots.is_empty() {
+                            let nb = sc_knots.len() + 1;
+                            let mut cols_out = vec![vec![Cell::Missing; col_opt.len()]; nb];
+                            for (r, &xo) in col_opt.iter().enumerate() {
+                                if let Some(x) = xo {
+                                    let xs = scale(x);
+                                    cols_out[0][r] = Cell::Number(xs.min(sc_knots[0]));
+                                    for ki in 1..sc_knots.len() {
+                                        cols_out[ki][r] = Cell::Number(
+                                            xs.min(sc_knots[ki]).max(sc_knots[ki - 1])
+                                                - sc_knots[ki - 1],
+                                        );
+                                    }
+                                    let kl = *sc_knots.last().unwrap();
+                                    cols_out[nb - 1][r] = Cell::Number(xs.max(kl) - kl);
+                                }
+                            }
+                            (nb, cols_out, "Piecewise polynomial basis term")
+                        } else {
+                            let nb = sc_knots.len();
+                            let mut cols_out = vec![vec![Cell::Missing; col_opt.len()]; nb];
+                            for (r, &xo) in col_opt.iter().enumerate() {
+                                if let Some(x) = xo {
+                                    let xs = scale(x);
+                                    for (ki, &kv) in sc_knots.iter().enumerate() {
+                                        let diff = (xs - kv).max(0.0);
+                                        cols_out[ki][r] = Cell::Number(diff.powi(p as i32));
+                                    }
+                                }
+                            }
+                            (nb, cols_out, "Piecewise polynomial basis term")
+                        }
                     }
                 };
 
-            let explicit_names = matches!(&basis_opt, Some(bs) if bs.len() == n_terms && n_vars == 1);
+            let explicit_all = matches!(&basis_opt, Some(bs) if bs.len() == n_vars * n_terms);
             let stub = match &basis_opt {
                 Some(bs) if bs.len() == 1 => bs[0].as_str(),
                 _ => default_stub,
             };
+            let mut this_var_names: Vec<String> = Vec::with_capacity(n_terms);
             for (j, vals) in basis_vals.into_iter().enumerate() {
-                let nm = if explicit_names {
-                    basis_opt.as_ref().unwrap()[j].clone()
+                let nm = if explicit_all {
+                    basis_opt.as_ref().unwrap()[vi * n_terms + j].clone()
                 } else {
                     format!("{stub}_{}_{}", vi + 1, j + 1)
                 };
                 let lbl = format!("{label_prefix} {} for {vname}", j + 1);
+                this_var_names.push(nm.clone());
                 all_new_vars.push((nm, vals, lbl));
             }
+            let reg_expr = match basis_kind.as_str() {
+                "piecewise" if !is_local => {
+                    let base_var = rs_var_for_reg.as_deref().unwrap_or(vname.as_str());
+                    let poly = (0..order)
+                        .map(|_| format!("c.{base_var}"))
+                        .collect::<Vec<_>>()
+                        .join("##");
+                    if this_var_names.is_empty() {
+                        format!("c.({poly})")
+                    } else {
+                        format!("c.({poly} {})", this_var_names.join(" "))
+                    }
+                }
+                "linear" if !is_local => {
+                    if this_var_names.is_empty() {
+                        format!("c.{vname}")
+                    } else {
+                        format!("c.(c.{vname} {})", this_var_names.join(" "))
+                    }
+                }
+                _ => format!("c.({})", this_var_names.join(" ")),
+            };
+            reg_exprs.push(reg_expr);
+            basisnames_per_var.push(this_var_names);
         }
 
         let ds = self
@@ -4767,12 +5166,61 @@ impl Interpreter {
             diag_set_or_add_var(
                 ds,
                 &nm,
-                VariableType::Double,
+                storage_type,
                 vals,
                 Some("%10.0g"),
                 Some(&lbl),
                 replace,
             )?;
+        }
+
+        self.r_results.clear();
+        self.r_matrices.clear();
+        self.r_results
+            .insert("N_knots".to_string(), Cell::Number(last_n_knots as f64));
+        self.r_results.insert(
+            "local".to_string(),
+            Cell::Number(if is_local { 1.0 } else { 0.0 }),
+        );
+        if basis_kind == "bspline" {
+            self.r_results
+                .insert("bsepsilon".to_string(), Cell::Number(bsepsilon));
+        }
+        self.r_results
+            .insert("basis".to_string(), Cell::String(basis_kind));
+        self.r_results
+            .insert("regressors".to_string(), Cell::String(reg_exprs.join("##")));
+        for (vi, bnames) in basisnames_per_var.iter().enumerate() {
+            self.r_results.insert(
+                format!("basisnames{}", vi + 1),
+                Cell::String(bnames.join(" ")),
+            );
+        }
+
+        let mut mm_flat = Vec::with_capacity(n_vars * 2);
+        let mut mm_rnames = Vec::with_capacity(n_vars);
+        for (vn, mn, mx) in &minmax_rows {
+            mm_rnames.push(vn.clone());
+            mm_flat.push(*mn);
+            mm_flat.push(*mx);
+        }
+        let mut mm_mat = StataMatrix::new(n_vars, 2, mm_flat);
+        mm_mat.row_names = mm_rnames.clone();
+        mm_mat.col_names = vec!["min".to_string(), "max".to_string()];
+        self.r_matrices.insert("minmax".to_string(), mm_mat);
+
+        if let Some((_, first_k)) = knots_rows.first() {
+            let nk = first_k.len();
+            if nk > 0 && knots_rows.iter().all(|(_, kr)| kr.len() == nk) {
+                let mut k_flat = Vec::with_capacity(n_vars * nk);
+                for (_, kr) in &knots_rows {
+                    k_flat.extend_from_slice(kr);
+                }
+                let mut k_mat = StataMatrix::new(n_vars, nk, k_flat);
+                k_mat.row_names = mm_rnames;
+                k_mat.col_names = (1..=nk).map(|j| format!("k{j}")).collect();
+                self.r_matrices.insert("knots".to_string(), k_mat);
+            }
         }
         Ok(())
     }
@@ -5074,6 +5522,7 @@ impl Interpreter {
         let mut nograph = false;
         let mut all_obs = false;
         let mut beta_mat: Option<String> = None;
+        let mut title_opt: Option<String> = None;
         for opt in split_option_tokens(opts) {
             let low = opt.to_ascii_lowercase();
             if low == "nograph" {
@@ -5082,6 +5531,8 @@ impl Interpreter {
                 all_obs = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["beta"]) {
                 beta_mat = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["title", "ti"]) {
+                title_opt = Some(strip_quotes(inner.trim()).to_string());
             }
         }
         let saving = diag_parse_saving(opts);
@@ -5157,10 +5608,16 @@ impl Interpreter {
         let (area, _, _) = diag_roc_delong(&pos, &neg);
 
         if !nograph {
-            let svg = diag_default_roc_graph_svg(
+            let auc_label = format!("Area under ROC curve = {area:.4}");
+            let (graph_title, graph_note) = match title_opt.as_deref() {
+                Some(t) => (t, Some(auc_label.as_str())),
+                None => (auc_label.as_str(), None),
+            };
+            let svg = diag_default_roc_graph_svg_ex(
                 &pos,
                 &neg,
-                &format!("Area under ROC curve = {area:.4}"),
+                graph_title,
+                graph_note,
                 "1 - Specificity",
                 "Sensitivity",
                 false,

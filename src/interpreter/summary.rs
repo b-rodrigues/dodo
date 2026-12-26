@@ -4959,109 +4959,1047 @@ impl Interpreter {
     pub(super) fn exec_misstable(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main_all, options) = split_comma(rest.trim());
         let (sub, after) = split_word(main_all.trim());
-        if !sub.eq_ignore_ascii_case("summarize") && !sub.eq_ignore_ascii_case("sum") {
+        let sub_lc = sub.to_ascii_lowercase();
+        let is_sum = sub_lc.len() >= 2 && "summarize".starts_with(&sub_lc);
+        let is_pat = sub_lc.len() >= 3 && "patterns".starts_with(&sub_lc);
+        let is_tree = sub_lc.len() >= 2 && "tree".starts_with(&sub_lc);
+        let is_nest = sub_lc.len() >= 3 && "nested".starts_with(&sub_lc);
+        if sub_lc.is_empty() {
+            return Err(crate::errors::rc_err(198, "misstable subcommand required"));
+        }
+        if !is_sum && !is_pat && !is_tree && !is_nest {
             return Err(format!("misstable {sub} is not implemented"));
         }
-        let mut gen_prefix: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
-                gen_prefix = Some(inner.trim().to_string());
+
+        let (varlist_str, qualifiers) = split_qualifiers(after.trim())?;
+
+        fn is_miss_cell(cell: &Cell, exok: bool) -> bool {
+            match cell {
+                Cell::Missing => true,
+                Cell::ExtendedMissing(_) => !exok,
+                Cell::Number(_) => false,
+                Cell::String(s) => s.is_empty(),
             }
         }
-        let (varlist_str, qualifiers) = split_qualifiers(after.trim())?;
-        let mut to_add: Vec<(String, String, Vec<Cell>)> = Vec::new();
-        {
+
+        fn build_tree_rows(
+            rows: &[usize],
+            depth: usize,
+            miss_flags: &[Vec<bool>],
+            skip_empty: bool,
+            cur_line: &mut Vec<Option<usize>>,
+            out: &mut Vec<Vec<Option<usize>>>,
+        ) {
+            let k = miss_flags.len();
+            if depth == k {
+                out.push(cur_line.clone());
+                cur_line.fill(None);
+                return;
+            }
+            if skip_empty && rows.is_empty() {
+                cur_line[depth] = Some(0);
+                out.push(cur_line.clone());
+                cur_line.fill(None);
+                return;
+            }
+            let mut miss_rows = Vec::new();
+            let mut obs_rows = Vec::new();
+            for &ri in rows {
+                if miss_flags[depth][ri] {
+                    miss_rows.push(ri);
+                } else {
+                    obs_rows.push(ri);
+                }
+            }
+            cur_line[depth] = Some(miss_rows.len());
+            build_tree_rows(&miss_rows, depth + 1, miss_flags, skip_empty, cur_line, out);
+            cur_line[depth] = Some(obs_rows.len());
+            build_tree_rows(&obs_rows, depth + 1, miss_flags, skip_empty, cur_line, out);
+        }
+
+        if is_sum {
+            let mut gen_spec: Option<(String, bool)> = None;
+            let mut show_all = false;
+            let mut show_zeros = false;
+            for opt in split_option_tokens(options) {
+                let low = opt.to_ascii_lowercase();
+                if let Some(inner) = parse_paren_option(
+                    &opt,
+                    &["generate", "gen", "gene", "gener", "genera", "generat"],
+                ) {
+                    let (stub_part, gopts) = split_comma(&inner);
+                    let stub = stub_part.trim().to_string();
+                    if stub.is_empty() {
+                        return Err(crate::errors::rc_err(198, "generate() requires a stub"));
+                    }
+                    let mut g_exok = false;
+                    if !gopts.trim().is_empty() {
+                        for gopt in split_option_tokens(gopts) {
+                            if gopt.eq_ignore_ascii_case("exok") {
+                                g_exok = true;
+                            } else {
+                                return Err(crate::errors::rc_err(
+                                    198,
+                                    format!("option {gopt} not allowed in generate()"),
+                                ));
+                            }
+                        }
+                    }
+                    gen_spec = Some((stub, g_exok));
+                } else if low == "all" {
+                    show_all = true;
+                } else if low == "showzeros" || low == "showzero" {
+                    show_zeros = true;
+                } else if low == "nopreserve" {
+                    // accepted programmer option
+                } else {
+                    return Err(crate::errors::rc_err(
+                        198,
+                        format!("option {opt} not allowed"),
+                    ));
+                }
+            }
+
+            struct LastSumStats {
+                n_dot: usize,
+                n_ext: usize,
+                n_obs: usize,
+                k_uniq: Option<usize>,
+                min_v: Option<f64>,
+                max_v: Option<f64>,
+                vartype: &'static str,
+            }
+
+            let mut to_add: Vec<(String, String, Vec<Cell>)> = Vec::new();
+            let mut last_stats: Option<LastSumStats> = None;
+            {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
+                let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+                    (0..dataset.variables.len()).collect()
+                } else {
+                    expand_varlist_columns(dataset, varlist_str.trim())?
+                };
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let mut printed_hdr = false;
+                for col in cols {
+                    let vmeta = &dataset.variables[col];
+                    let is_str = is_string_type(vmeta.storage_type);
+                    if is_str && !show_all {
+                        continue;
+                    }
+                    let mut n_dot = 0usize;
+                    let mut n_ext = 0usize;
+                    let mut n_obs = 0usize;
+                    let mut uniq_num: std::collections::HashSet<u64> =
+                        std::collections::HashSet::new();
+                    let mut uniq_str: std::collections::HashSet<&str> =
+                        std::collections::HashSet::new();
+                    let mut min_v = f64::INFINITY;
+                    let mut max_v = f64::NEG_INFINITY;
+                    let gen_exok = gen_spec.as_ref().map(|&(_, ex)| ex).unwrap_or(false);
+                    let mut ind_vals: Vec<Cell> = if gen_spec.is_some() && !is_str {
+                        Vec::with_capacity(dataset.row_count())
+                    } else {
+                        Vec::new()
+                    };
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            if gen_spec.is_some() && !is_str {
+                                ind_vals.push(Cell::Missing);
+                            }
+                            continue;
+                        }
+                        match &dataset.rows[r][col] {
+                            Cell::Missing => {
+                                n_dot += 1;
+                                if gen_spec.is_some() && !is_str {
+                                    ind_vals.push(Cell::Number(1.0));
+                                }
+                            }
+                            Cell::ExtendedMissing(_) => {
+                                n_ext += 1;
+                                if gen_spec.is_some() && !is_str {
+                                    ind_vals.push(Cell::Number(if gen_exok { 0.0 } else { 1.0 }));
+                                }
+                            }
+                            Cell::Number(v) => {
+                                n_obs += 1;
+                                if uniq_num.len() <= 500 {
+                                    let bits = if *v == 0.0 {
+                                        0.0_f64.to_bits()
+                                    } else {
+                                        v.to_bits()
+                                    };
+                                    uniq_num.insert(bits);
+                                }
+                                if *v < min_v {
+                                    min_v = *v;
+                                }
+                                if *v > max_v {
+                                    max_v = *v;
+                                }
+                                if gen_spec.is_some() && !is_str {
+                                    ind_vals.push(Cell::Number(0.0));
+                                }
+                            }
+                            Cell::String(s) => {
+                                if s.is_empty() {
+                                    n_dot += 1;
+                                } else {
+                                    n_obs += 1;
+                                    if uniq_str.len() <= 500 {
+                                        uniq_str.insert(s.as_str());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let include = if show_all { true } else { n_dot + n_ext > 0 };
+                    if !include {
+                        continue;
+                    }
+                    let uniq_len = if is_str { uniq_str.len() } else { uniq_num.len() };
+                    let k_uniq = if uniq_len > 500 { None } else { Some(uniq_len) };
+                    last_stats = Some(LastSumStats {
+                        n_dot,
+                        n_ext,
+                        n_obs,
+                        k_uniq,
+                        min_v: if !is_str && min_v.is_finite() {
+                            Some(min_v)
+                        } else {
+                            None
+                        },
+                        max_v: if !is_str && max_v.is_finite() {
+                            Some(max_v)
+                        } else {
+                            None
+                        },
+                        vartype: if is_str { "string" } else { "numeric" },
+                    });
+                    if !quiet {
+                        if !printed_hdr {
+                            println!(
+                                "                                                               Obs<."
+                            );
+                            println!(
+                                "                                                +------------------------------"
+                            );
+                            println!(
+                                "               |                                | Unique"
+                            );
+                            println!(
+                                "      Variable |     Obs=.     Obs>.     Obs<.  | values        Min         Max"
+                            );
+                            println!(
+                                "  -------------+--------------------------------+------------------------------"
+                            );
+                            printed_hdr = true;
+                        }
+                        let vname = &vmeta.name;
+                        let dot_str = if n_dot > 0 || show_zeros {
+                            n_dot.to_string()
+                        } else {
+                            String::new()
+                        };
+                        let ext_str = if !is_str && (n_ext > 0 || show_zeros) {
+                            n_ext.to_string()
+                        } else {
+                            String::new()
+                        };
+                        let obs_str = if n_obs > 0 || show_zeros {
+                            n_obs.to_string()
+                        } else {
+                            String::new()
+                        };
+                        let u_str = match k_uniq {
+                            Some(u) => u.to_string(),
+                            None => ">500".to_string(),
+                        };
+                        let min_str = if is_str {
+                            String::new()
+                        } else if min_v.is_finite() {
+                            coef_table::fmt_g(min_v, 9)
+                        } else {
+                            ".".to_string()
+                        };
+                        let max_str = if is_str {
+                            String::new()
+                        } else if max_v.is_finite() {
+                            coef_table::fmt_g(max_v, 9)
+                        } else {
+                            ".".to_string()
+                        };
+                        println!(
+                            "  {:>12}   {:>9} {:>9} {:>9}    {:>6} {:>10} {:>11}",
+                            vname, dot_str, ext_str, obs_str, u_str, min_str, max_str,
+                        );
+                    }
+                    if let Some((ref pfx, g_exok)) = gen_spec {
+                        if !is_str {
+                            let vname = &vmeta.name;
+                            let mut new_name = format!("{pfx}{vname}");
+                            if new_name.len() > 32 {
+                                new_name.truncate(32);
+                            }
+                            let lbl = if g_exok {
+                                format!("({vname}==.)")
+                            } else {
+                                format!("({vname}>=.)")
+                            };
+                            to_add.push((new_name, lbl, ind_vals));
+                        }
+                    }
+                }
+                if !quiet && !printed_hdr {
+                    println!("(all observations complete)");
+                }
+            }
+            self.r_results.clear();
+            if let Some(st) = last_stats {
+                self.r_results
+                    .insert("N_eq_dot".to_string(), Cell::Number(st.n_dot as f64));
+                self.r_results
+                    .insert("N_gt_dot".to_string(), Cell::Number(st.n_ext as f64));
+                self.r_results
+                    .insert("N_lt_dot".to_string(), Cell::Number(st.n_obs as f64));
+                self.r_results.insert(
+                    "K_uniq".to_string(),
+                    match st.k_uniq {
+                        Some(u) => Cell::Number(u as f64),
+                        None => Cell::Missing,
+                    },
+                );
+                self.r_results.insert(
+                    "min".to_string(),
+                    match st.min_v {
+                        Some(v) => Cell::Number(v),
+                        None => Cell::Missing,
+                    },
+                );
+                self.r_results.insert(
+                    "max".to_string(),
+                    match st.max_v {
+                        Some(v) => Cell::Number(v),
+                        None => Cell::Missing,
+                    },
+                );
+                self.r_results
+                    .insert("vartype".to_string(), Cell::String(st.vartype.to_string()));
+            } else {
+                self.r_results.insert("N_eq_dot".to_string(), Cell::Missing);
+                self.r_results.insert("N_gt_dot".to_string(), Cell::Missing);
+                self.r_results.insert("N_lt_dot".to_string(), Cell::Missing);
+                self.r_results.insert("K_uniq".to_string(), Cell::Missing);
+                self.r_results.insert("min".to_string(), Cell::Missing);
+                self.r_results.insert("max".to_string(), Cell::Missing);
+                self.r_results
+                    .insert("vartype".to_string(), Cell::String("none".to_string()));
+            }
+            if !to_add.is_empty() {
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
+                for (nm, lbl, vals) in to_add {
+                    ds.add_variable(nm.clone(), VariableType::Byte, vals)?;
+                    if let Ok(c) = ds.column_index(&nm) {
+                        ds.variables[c].label = lbl;
+                        ds.variables[c].format = "%8.0g".to_string();
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        if is_pat {
+            let mut asis = false;
+            let mut frequency = false;
+            let mut exok = false;
+            let mut replace = false;
+            let mut clear = false;
+            let mut bypatterns = false;
+            for opt in split_option_tokens(options) {
+                let low = opt.to_ascii_lowercase();
+                if low == "asis" {
+                    asis = true;
+                } else if low.len() >= 4 && "frequency".starts_with(&low) {
+                    frequency = true;
+                } else if low == "exok" {
+                    exok = true;
+                } else if low.len() >= 3 && "replace".starts_with(&low) {
+                    replace = true;
+                } else if low == "clear" {
+                    clear = true;
+                } else if low.len() >= 5 && "bypatterns".starts_with(&low) {
+                    bypatterns = true;
+                } else if low == "nopreserve" {
+                    // accepted programmer option
+                } else {
+                    return Err(crate::errors::rc_err(
+                        198,
+                        format!("option {opt} not allowed"),
+                    ));
+                }
+            }
+            if replace && !clear {
+                return Err(crate::errors::rc_err(4, "no; data in memory would be lost"));
+            }
+
+            let (n_total, n_complete, var_names, patterns, replace_ds) = {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
+                let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+                    (0..dataset.variables.len()).collect()
+                } else {
+                    expand_varlist_columns(dataset, varlist_str.trim())?
+                };
+                let numeric_cols: Vec<usize> = cols
+                    .into_iter()
+                    .filter(|&c| !is_string_type(dataset.variables[c].storage_type))
+                    .collect();
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let sel_rows: Vec<usize> = mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, &s)| if s { Some(r) } else { None })
+                    .collect();
+                let n_total = sel_rows.len();
+                let mut n_complete = 0usize;
+                for &r in &sel_rows {
+                    if numeric_cols
+                        .iter()
+                        .all(|&c| !is_miss_cell(&dataset.rows[r][c], exok))
+                    {
+                        n_complete += 1;
+                    }
+                }
+                let mut miss_info: Vec<(usize, usize, usize)> = Vec::new(); // (col, n_miss, orig_idx)
+                for (idx, &c) in numeric_cols.iter().enumerate() {
+                    let n_miss = sel_rows
+                        .iter()
+                        .filter(|&&r| is_miss_cell(&dataset.rows[r][c], exok))
+                        .count();
+                    if n_miss > 0 {
+                        miss_info.push((c, n_miss, idx));
+                    }
+                }
+                if !asis {
+                    // Ascending by missing count, then original order
+                    miss_info.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)));
+                }
+                let ordered_cols: Vec<usize> = miss_info.iter().map(|&(c, _, _)| c).collect();
+                let var_names: Vec<String> = ordered_cols
+                    .iter()
+                    .map(|&c| dataset.variables[c].name.clone())
+                    .collect();
+
+                let mut pat_counts: std::collections::HashMap<Vec<u8>, usize> =
+                    std::collections::HashMap::new();
+                if !ordered_cols.is_empty() {
+                    for &r in &sel_rows {
+                        let pat: Vec<u8> = ordered_cols
+                            .iter()
+                            .map(|&c| {
+                                if is_miss_cell(&dataset.rows[r][c], exok) {
+                                    0
+                                } else {
+                                    1
+                                }
+                            })
+                            .collect();
+                        *pat_counts.entry(pat).or_insert(0) += 1;
+                    }
+                }
+                let mut patterns: Vec<(Vec<u8>, usize)> = pat_counts.into_iter().collect();
+                if bypatterns {
+                    patterns.sort_by(|a, b| {
+                        let miss_a = a.0.iter().filter(|&&x| x == 0).count();
+                        let miss_b = b.0.iter().filter(|&&x| x == 0).count();
+                        miss_a.cmp(&miss_b).then_with(|| b.0.cmp(&a.0))
+                    });
+                } else {
+                    patterns.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+                }
+
+                let replace_ds = if replace {
+                    let max_freq = patterns.iter().map(|&(_, f)| f).max().unwrap_or(n_total);
+                    let freq_type = if max_freq <= i32::MAX as usize {
+                        VariableType::Long
+                    } else {
+                        VariableType::Double
+                    };
+                    let mut new_vars = Vec::with_capacity(1 + ordered_cols.len());
+                    new_vars.push(VariableMeta {
+                        name: "_freq".to_string(),
+                        storage_type: freq_type,
+                        format: crate::dataset::default_format(freq_type).to_string(),
+                        label: String::new(),
+                        value_label: String::new(),
+                    });
+                    for &c in &ordered_cols {
+                        let orig = &dataset.variables[c];
+                        new_vars.push(VariableMeta {
+                            name: orig.name.clone(),
+                            storage_type: VariableType::Byte,
+                            format: if orig.format.is_empty() {
+                                "%8.0g".to_string()
+                            } else {
+                                orig.format.clone()
+                            },
+                            label: orig.label.clone(),
+                            value_label: orig.value_label.clone(),
+                        });
+                    }
+                    let used_vl: std::collections::HashSet<&str> = new_vars
+                        .iter()
+                        .filter(|v| !v.value_label.is_empty())
+                        .map(|v| v.value_label.as_str())
+                        .collect();
+                    let new_vls: Vec<_> = dataset
+                        .value_labels
+                        .iter()
+                        .filter(|vl| used_vl.contains(vl.name()))
+                        .cloned()
+                        .collect();
+                    let mut new_rows = Vec::with_capacity(patterns.len());
+                    if patterns.is_empty() && n_total > 0 {
+                        new_rows.push(vec![Cell::Number(n_total as f64)]);
+                    } else {
+                        for (pat, freq) in patterns.iter().rev() {
+                            let mut row = Vec::with_capacity(1 + pat.len());
+                            row.push(Cell::Number(*freq as f64));
+                            for &bit in pat {
+                                row.push(Cell::Number(bit as f64));
+                            }
+                            new_rows.push(row);
+                        }
+                    }
+                    let n_obs = new_rows.len();
+                    Some(Dataset {
+                        release: Release::V118,
+                        byte_order: ByteOrder::LittleEndian,
+                        dataset_label: String::new(),
+                        timestamp: None,
+                        variables: new_vars,
+                        rows: new_rows,
+                        value_labels: new_vls,
+                        characteristics: Vec::new(),
+                        sort_order: (0..n_obs as u32).collect(),
+                        sort_preserve_tags: Vec::new(),
+                    })
+                } else {
+                    None
+                };
+
+                (n_total, n_complete, var_names, patterns, replace_ds)
+            };
+
+            let n_incomplete = n_total - n_complete;
+            if !quiet {
+                if var_names.is_empty() {
+                    println!("  (all observations complete)");
+                } else {
+                    let k = var_names.len();
+                    let col_w = if k < 10 { 3usize } else { 4usize };
+                    let count_w = if frequency {
+                        n_total.to_string().len().max(9)
+                    } else {
+                        9usize
+                    };
+                    println!("  Missing-value patterns");
+                    println!("    (1 means complete)");
+                    println!();
+                    let pat_hdr_w = k * col_w;
+                    println!(
+                        "  {:>count_w$}   {:^pat_hdr_w$}",
+                        "",
+                        "Pattern"
+                    );
+                    let mut idx_hdr = format!(
+                        "  {:>count_w$}  ",
+                        if frequency { "Frequency" } else { "Percent" }
+                    );
+                    for i in 1..=k {
+                        idx_hdr.push_str(&format!("{i:>col_w$}"));
+                    }
+                    println!("{idx_hdr}");
+                    println!(
+                        "  {}+{}",
+                        "-".repeat(count_w + 1),
+                        "-".repeat(pat_hdr_w + 1)
+                    );
+                    for (ri, (pat, freq)) in patterns.iter().enumerate() {
+                        let label_cell = if frequency {
+                            format!("{freq:>count_w$}")
+                        } else if n_total == 0 {
+                            format!("{:>count_w$}", "0")
+                        } else {
+                            let pct = ((*freq as f64) * 100.0 / (n_total as f64)).round() as usize;
+                            let pct_str = if *freq > 0 && pct == 0 {
+                                "<1".to_string()
+                            } else {
+                                pct.to_string()
+                            };
+                            if ri == 0 && !pct_str.starts_with('<') {
+                                format!("{:>count_w$}", format!("{pct_str}%"))
+                            } else {
+                                format!("{:>width$} ", pct_str, width = count_w - 1)
+                            }
+                        };
+                        let mut line = format!("  {label_cell}  ");
+                        for &bit in pat {
+                            line.push_str(&format!("{bit:>col_w$}"));
+                        }
+                        println!("{line}");
+                        if ri == 0 && pat.iter().all(|&b| b == 1) && patterns.len() > 1 {
+                            println!();
+                        }
+                    }
+                    println!(
+                        "  {}+{}",
+                        "-".repeat(count_w + 1),
+                        "-".repeat(pat_hdr_w + 1)
+                    );
+                    if frequency {
+                        println!("  {:>count_w$}", n_total);
+                    } else if n_total > 0 {
+                        println!("  {:>count_w$}", "100%");
+                    }
+                    let mut legend = "  Variables are".to_string();
+                    for (i, nm) in var_names.iter().enumerate() {
+                        legend.push_str(&format!("  ({}) {nm}", i + 1));
+                    }
+                    println!("{legend}");
+                }
+            }
+
+            if let Some(new_ds) = replace_ds {
+                self.dataset = Some(new_ds);
+                self.active_groups = None;
+                if !quiet {
+                    println!("(summary data now in memory)");
+                }
+            }
+
+            self.r_results.clear();
+            self.r_results
+                .insert("N_complete".to_string(), Cell::Number(n_complete as f64));
+            self.r_results.insert(
+                "N_incomplete".to_string(),
+                Cell::Number(n_incomplete as f64),
+            );
+            self.r_results
+                .insert("K".to_string(), Cell::Number(patterns.len() as f64));
+            self.r_results
+                .insert("vars".to_string(), Cell::String(var_names.join(" ")));
+            return Ok(());
+        }
+
+        if is_tree {
+            let mut asis = false;
+            let mut frequency = false;
+            let mut exok = false;
+            for opt in split_option_tokens(options) {
+                let low = opt.to_ascii_lowercase();
+                if low == "asis" {
+                    asis = true;
+                } else if low.len() >= 4 && "frequency".starts_with(&low) {
+                    frequency = true;
+                } else if low == "exok" {
+                    exok = true;
+                } else if low == "nopreserve" {
+                    // accepted programmer option
+                } else {
+                    return Err(crate::errors::rc_err(
+                        198,
+                        format!("option {opt} not allowed"),
+                    ));
+                }
+            }
+
+            let (n_total, var_names, tree_rows) = {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
+                let cols: Vec<usize> = if varlist_str.trim().is_empty() {
+                    (0..dataset.variables.len()).collect()
+                } else {
+                    expand_varlist_columns(dataset, varlist_str.trim())?
+                };
+                let numeric_cols: Vec<usize> = cols
+                    .into_iter()
+                    .filter(|&c| !is_string_type(dataset.variables[c].storage_type))
+                    .collect();
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let sel_rows: Vec<usize> = mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, &s)| if s { Some(r) } else { None })
+                    .collect();
+                let n_total = sel_rows.len();
+                let mut miss_info: Vec<(usize, usize, usize)> = Vec::new();
+                for (idx, &c) in numeric_cols.iter().enumerate() {
+                    let n_miss = sel_rows
+                        .iter()
+                        .filter(|&&r| is_miss_cell(&dataset.rows[r][c], exok))
+                        .count();
+                    if n_miss > 0 {
+                        miss_info.push((c, n_miss, idx));
+                    }
+                }
+                if !asis {
+                    // Descending by missing count, then original order
+                    miss_info.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
+                }
+                let ordered_cols: Vec<usize> = miss_info.iter().map(|&(c, _, _)| c).collect();
+                let var_names: Vec<String> = ordered_cols
+                    .iter()
+                    .map(|&c| dataset.variables[c].name.clone())
+                    .collect();
+                let k = ordered_cols.len();
+                let miss_flags: Vec<Vec<bool>> = ordered_cols
+                    .iter()
+                    .map(|&c| {
+                        sel_rows
+                            .iter()
+                            .map(|&r| is_miss_cell(&dataset.rows[r][c], exok))
+                            .collect()
+                    })
+                    .collect();
+                let mut tree_rows: Vec<Vec<Option<usize>>> = Vec::new();
+                if k > 0 {
+                    let all_idx: Vec<usize> = (0..n_total).collect();
+                    let mut cur_line = vec![None; k];
+                    let skip_empty = k > 8;
+                    build_tree_rows(&all_idx, 0, &miss_flags, skip_empty, &mut cur_line, &mut tree_rows);
+                }
+                (n_total, var_names, tree_rows)
+            };
+
+            if !quiet {
+                if var_names.is_empty() {
+                    println!("  (all observations complete)");
+                } else {
+                    let min_val_w = if frequency {
+                        n_total.to_string().len().max(6)
+                    } else {
+                        6usize
+                    };
+                    let widths: Vec<usize> = var_names
+                        .iter()
+                        .map(|nm| nm.len().max(min_val_w) + 2)
+                        .collect();
+                    println!("  Nested pattern of missing values");
+                    let mut hdr = "  ".to_string();
+                    for (nm, &w) in var_names.iter().zip(&widths) {
+                        hdr.push_str(&format!("{nm:>w$}"));
+                    }
+                    println!("{}", hdr.trim_end());
+                    let total_w: usize = widths.iter().sum();
+                    println!("  {}", "-".repeat(total_w));
+                    for row in &tree_rows {
+                        let mut line = "  ".to_string();
+                        for (&cell, &w) in row.iter().zip(&widths) {
+                            match cell {
+                                None => line.push_str(&" ".repeat(w)),
+                                Some(cnt) => {
+                                    let s = if frequency {
+                                        cnt.to_string()
+                                    } else if n_total == 0 || cnt == 0 {
+                                        "0".to_string()
+                                    } else {
+                                        let pct = ((cnt as f64) * 100.0 / (n_total as f64)).round()
+                                            as usize;
+                                        if pct == 0 {
+                                            "<1".to_string()
+                                        } else {
+                                            pct.to_string()
+                                        }
+                                    };
+                                    line.push_str(&format!("{s:>w$}"));
+                                }
+                            }
+                        }
+                        println!("{}", line.trim_end());
+                    }
+                    println!();
+                    println!("  (number missing listed first)");
+                }
+            }
+
+            self.r_results.clear();
+            self.r_results
+                .insert("vars".to_string(), Cell::String(var_names.join(" ")));
+            return Ok(());
+        }
+
+        // is_nest: misstable nested
+        let mut exok = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "exok" {
+                exok = true;
+            } else if low == "nopreserve" {
+                // accepted programmer option
+            } else {
+                return Err(crate::errors::rc_err(
+                    198,
+                    format!("option {opt} not allowed"),
+                ));
+            }
+        }
+
+        let (var_names, stmts, stmts_wc) = {
             let dataset = self
                 .dataset
                 .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
+                .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
             let cols: Vec<usize> = if varlist_str.trim().is_empty() {
                 (0..dataset.variables.len()).collect()
             } else {
                 expand_varlist_columns(dataset, varlist_str.trim())?
             };
+            let numeric_cols: Vec<usize> = cols
+                .into_iter()
+                .filter(|&c| !is_string_type(dataset.variables[c].storage_type))
+                .collect();
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            let mut printed_hdr = false;
-            for col in cols {
-                let mut n_dot = 0usize;
-                let mut n_ext = 0usize;
-                let mut n_obs = 0usize;
-                let mut uniq: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
-                let mut min_v = f64::INFINITY;
-                let mut max_v = f64::NEG_INFINITY;
-                let mut ind_vals: Vec<Cell> = Vec::with_capacity(dataset.row_count());
-                for (r, &sel) in mask.iter().enumerate() {
-                    if !sel {
-                        ind_vals.push(Cell::Missing);
+            let sel_rows: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(r, &s)| if s { Some(r) } else { None })
+                .collect();
+            let n_words = (sel_rows.len() + 63) / 64;
+
+            struct MissVarInfo {
+                name: String,
+                orig_idx: usize,
+                cnt: usize,
+                bits: Vec<u64>,
+            }
+            let mut mvars: Vec<MissVarInfo> = Vec::new();
+            for (idx, &c) in numeric_cols.iter().enumerate() {
+                let mut bits = vec![0u64; n_words];
+                let mut cnt = 0usize;
+                for (ri, &r) in sel_rows.iter().enumerate() {
+                    if is_miss_cell(&dataset.rows[r][c], exok) {
+                        bits[ri / 64] |= 1u64 << (ri % 64);
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    mvars.push(MissVarInfo {
+                        name: dataset.variables[c].name.clone(),
+                        orig_idx: idx,
+                        cnt,
+                        bits,
+                    });
+                }
+            }
+            let var_names: Vec<String> = mvars.iter().map(|v| v.name.clone()).collect();
+
+            // Partition into equivalence classes with identical missingness bitsets
+            struct EqClass {
+                members: Vec<usize>, // indices into mvars, ordered by orig_idx descending
+                cnt: usize,
+                bits: Vec<u64>,
+                first_orig: usize,
+            }
+            let mut classes: Vec<EqClass> = Vec::new();
+            for (vi, mv) in mvars.iter().enumerate() {
+                if let Some(cls) = classes
+                    .iter_mut()
+                    .find(|c| c.cnt == mv.cnt && c.bits == mv.bits)
+                {
+                    cls.members.push(vi);
+                } else {
+                    classes.push(EqClass {
+                        members: vec![vi],
+                        cnt: mv.cnt,
+                        bits: mv.bits.clone(),
+                        first_orig: mv.orig_idx,
+                    });
+                }
+            }
+            for cls in &mut classes {
+                cls.members
+                    .sort_by(|&a, &b| mvars[b].orig_idx.cmp(&mvars[a].orig_idx));
+                cls.first_orig = mvars[cls.members[0]].orig_idx;
+            }
+            let m = classes.len();
+            // Full strict-subset adjacency matrix
+            let mut subset = vec![vec![false; m]; m];
+            for i in 0..m {
+                for j in 0..m {
+                    if classes[i].cnt < classes[j].cnt
+                        && classes[i]
+                            .bits
+                            .iter()
+                            .zip(&classes[j].bits)
+                            .all(|(&a, &b)| (a & b) == a)
+                    {
+                        subset[i][j] = true;
+                    }
+                }
+            }
+            // Transitive reduction (Hasse diagram)
+            let mut out: Vec<Vec<usize>> = vec![Vec::new(); m];
+            let mut indeg: Vec<usize> = vec![0; m];
+            for i in 0..m {
+                for j in 0..m {
+                    if !subset[i][j] {
                         continue;
                     }
-                    match &dataset.rows[r][col] {
-                        Cell::Missing => {
-                            n_dot += 1;
-                            ind_vals.push(Cell::Number(1.0));
-                        }
-                        Cell::ExtendedMissing(_) => {
-                            n_ext += 1;
-                            ind_vals.push(Cell::Number(1.0));
-                        }
-                        Cell::Number(v) => {
-                            n_obs += 1;
-                            uniq.insert((*v * 1e6).round() as i64);
-                            if *v < min_v { min_v = *v; }
-                            if *v > max_v { max_v = *v; }
-                            ind_vals.push(Cell::Number(0.0));
-                        }
-                        Cell::String(s) => {
-                            if s.is_empty() {
-                                n_dot += 1;
-                                ind_vals.push(Cell::Number(1.0));
-                            } else {
-                                n_obs += 1;
-                                ind_vals.push(Cell::Number(0.0));
-                            }
-                        }
+                    let has_mid = (0..m).any(|w| subset[i][w] && subset[w][j]);
+                    if !has_mid {
+                        out[i].push(j);
+                        indeg[j] += 1;
                     }
                 }
-                if n_dot + n_ext > 0 {
-                    if !quiet {
-                        if !printed_hdr {
-                            println!("                                                               Obs<.");
-                            println!("                                                +------------------------------");
-                            println!("               |                                | Unique");
-                            println!("      Variable |     Obs=.     Obs>.     Obs<.  | values        Min         Max");
-                            println!("  -------------+--------------------------------+------------------------------");
-                            printed_hdr = true;
+                out[i].sort_by(|&a, &b| {
+                    classes[a]
+                        .cnt
+                        .cmp(&classes[b].cnt)
+                        .then(classes[a].first_orig.cmp(&classes[b].first_orig))
+                });
+            }
+
+            let mut sources: Vec<usize> = (0..m).filter(|&i| indeg[i] == 0).collect();
+            sources.sort_by(|&a, &b| {
+                (!out[a].is_empty())
+                    .cmp(&(!out[b].is_empty()))
+                    .reverse()
+                    .then(classes[b].cnt.cmp(&classes[a].cnt))
+                    .then(classes[a].first_orig.cmp(&classes[b].first_orig))
+            });
+
+            let fmt_class = |ci: usize, full: bool, with_counts: bool| -> String {
+                let cls = &classes[ci];
+                let slice = if full { &cls.members[..] } else { &cls.members[..1] };
+                slice
+                    .iter()
+                    .map(|&vi| {
+                        let mv = &mvars[vi];
+                        if with_counts {
+                            format!("{}({})", mv.name, mv.cnt)
+                        } else {
+                            mv.name.clone()
                         }
-                        let vname = &dataset.variables[col].name;
-                        let u_str = if uniq.len() > 500 { ">500".to_string() } else { uniq.len().to_string() };
-                        println!(
-                            "  {:>12}   {:>9} {:>9} {:>9}    {:>6} {:>10} {:>11}",
-                            vname,
-                            if n_dot > 0 { n_dot.to_string() } else { String::new() },
-                            if n_ext > 0 { n_ext.to_string() } else { String::new() },
-                            n_obs,
-                            u_str,
-                            if min_v.is_finite() { coef_table::fmt_g(min_v, 9) } else { ".".to_string() },
-                            if max_v.is_finite() { coef_table::fmt_g(max_v, 9) } else { ".".to_string() },
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" <-> ")
+            };
+
+            let mut visited_edge: std::collections::HashSet<(usize, usize)> =
+                std::collections::HashSet::new();
+            let mut expanded = vec![false; m];
+            let mut stmts: Vec<String> = Vec::new();
+            let mut stmts_wc: Vec<String> = Vec::new();
+
+            let emit_chain = |start: usize,
+                              out: &[Vec<usize>],
+                              visited_edge: &mut std::collections::HashSet<(usize, usize)>,
+                              expanded: &mut [bool],
+                              stmts: &mut Vec<String>,
+                              stmts_wc: &mut Vec<String>| {
+                let mut parts: Vec<String> = Vec::new();
+                let mut parts_wc: Vec<String> = Vec::new();
+                let mut cur = start;
+                let full_start = !expanded[cur];
+                expanded[cur] = true;
+                parts.push(fmt_class(cur, full_start, false));
+                parts_wc.push(fmt_class(cur, full_start, true));
+                loop {
+                    let next_opt = out[cur]
+                        .iter()
+                        .copied()
+                        .find(|&nxt| !visited_edge.contains(&(cur, nxt)));
+                    let Some(nxt) = next_opt else {
+                        break;
+                    };
+                    visited_edge.insert((cur, nxt));
+                    let full_nxt = !expanded[nxt];
+                    expanded[nxt] = true;
+                    parts.push(fmt_class(nxt, full_nxt, false));
+                    parts_wc.push(fmt_class(nxt, full_nxt, true));
+                    cur = nxt;
+                }
+                stmts.push(parts.join(" -> "));
+                stmts_wc.push(parts_wc.join(" -> "));
+            };
+
+            for s in sources {
+                if out[s].is_empty() {
+                    if !expanded[s] {
+                        emit_chain(
+                            s,
+                            &out,
+                            &mut visited_edge,
+                            &mut expanded,
+                            &mut stmts,
+                            &mut stmts_wc,
                         );
                     }
-                    if let Some(ref pfx) = gen_prefix {
-                        let vname = &dataset.variables[col].name;
-                        to_add.push((format!("{pfx}{vname}"), format!("({vname}>=.)"), ind_vals));
+                } else {
+                    while out[s].iter().any(|&nxt| !visited_edge.contains(&(s, nxt))) {
+                        emit_chain(
+                            s,
+                            &out,
+                            &mut visited_edge,
+                            &mut expanded,
+                            &mut stmts,
+                            &mut stmts_wc,
+                        );
                     }
                 }
             }
-        }
-        if !to_add.is_empty() {
-            let ds = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
-            for (nm, lbl, vals) in to_add {
-                ds.add_variable(nm.clone(), VariableType::Byte, vals)?;
-                if let Ok(c) = ds.column_index(&nm) {
-                    ds.variables[c].label = lbl;
-                    ds.variables[c].format = "%8.0g".to_string();
+            // Cover any remaining unvisited edges originating from internal nodes
+            for u in 0..m {
+                while out[u].iter().any(|&nxt| !visited_edge.contains(&(u, nxt))) {
+                    emit_chain(
+                        u,
+                        &out,
+                        &mut visited_edge,
+                        &mut expanded,
+                        &mut stmts,
+                        &mut stmts_wc,
+                    );
+                }
+            }
+
+            (var_names, stmts, stmts_wc)
+        };
+
+        if !quiet {
+            if stmts_wc.is_empty() {
+                println!("  (no missing values)");
+            } else {
+                for (i, s) in stmts_wc.iter().enumerate() {
+                    println!("{:>6}.  {s}", i + 1);
                 }
             }
         }
+
+        self.r_results.clear();
+        self.r_results
+            .insert("K".to_string(), Cell::Number(stmts.len() as f64));
+        for (i, s) in stmts.iter().enumerate() {
+            self.r_results
+                .insert(format!("stmt{}", i + 1), Cell::String(s.clone()));
+        }
+        if let Some(s1wc) = stmts_wc.first() {
+            self.r_results
+                .insert("stmt1wc".to_string(), Cell::String(s1wc.clone()));
+        }
+        self.r_results
+            .insert("vars".to_string(), Cell::String(var_names.join(" ")));
         Ok(())
     }
 

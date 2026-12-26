@@ -385,6 +385,9 @@ pub struct Interpreter {
     httpproxyport: u16,
     rng_kind: String,
     rngstream: u32,
+    rng_streams: HashMap<u32, crate::rng::Mt64>,
+    rng_stream_base_seed: u64,
+    rngseed_mt64s: String,
     command_history: Vec<String>,
 }
 
@@ -497,6 +500,9 @@ impl Interpreter {
             httpproxyport: 8080,
             rng_kind: "mt64".to_string(),
             rngstream: 1,
+            rng_streams: HashMap::new(),
+            rng_stream_base_seed: crate::rng::DEFAULT_SEED,
+            rngseed_mt64s: String::new(),
             command_history: Vec::new(),
         }
     }
@@ -1387,6 +1393,12 @@ impl Interpreter {
                         if let Some(m) = self.mata.as_mut() {
                             m.clear_globals();
                         }
+                    }
+                    "rngstream" => {
+                        self.rng_streams.clear();
+                        self.rngstream = 1;
+                        self.rng_kind = "mt64".to_string();
+                        self.rngseed_mt64s.clear();
                     }
                     other => {
                         return Err(rc_err(198, format!("clear {other} not allowed")));
@@ -3996,6 +4008,10 @@ impl Interpreter {
                 self.exec_symmetry(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "symmi" => {
+                self.exec_symmi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "runtest" => {
                 self.exec_runtest(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -4407,6 +4423,9 @@ impl Interpreter {
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version);
         env.caller_version = self.caller_version;
+        env.rng_kind = &self.rng_kind;
+        env.rngstream = self.rngstream;
+        env.rngseed_mt64s = &self.rngseed_mt64s;
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -4508,6 +4527,9 @@ impl Interpreter {
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version);
         env.caller_version = self.caller_version;
+        env.rng_kind = &self.rng_kind;
+        env.rngstream = self.rngstream;
+        env.rngseed_mt64s = &self.rngseed_mt64s;
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -5149,10 +5171,22 @@ impl Interpreter {
                 let seed: u64 = value
                     .parse::<u64>()
                     .map_err(|_| format!("invalid set seed value '{value}'"))?;
-                self.rng_state.borrow_mut().reseed(seed);
+                self.rng_stream_base_seed = seed;
+                self.rng_streams.clear();
+                if self.rng_kind == "mt64s" {
+                    self.rngseed_mt64s = format!("{seed}");
+                    let mixed = if self.rngstream <= 1 {
+                        seed
+                    } else {
+                        seed.wrapping_add((self.rngstream as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    };
+                    self.rng_state.borrow_mut().reseed(mixed);
+                } else {
+                    self.rng_state.borrow_mut().reseed(seed);
+                }
                 Ok(())
             }
-            "rngstate" | "rngstate_mt64" => {
+            "rngstate" | "rngstate_mt64" | "rngstate_mt64s" => {
                 self.rng_state
                     .borrow_mut()
                     .set_from_str(value)
@@ -5164,6 +5198,9 @@ impl Interpreter {
                 if low.is_empty() {
                     return Err(rc_err(198, "set rng requires a generator name"));
                 }
+                if low == "mt64s" && self.rngseed_mt64s.is_empty() {
+                    self.rngseed_mt64s = format!("{}", self.rng_stream_base_seed);
+                }
                 self.rng_kind = low;
                 Ok(())
             }
@@ -5172,7 +5209,29 @@ impl Interpreter {
                     .trim()
                     .parse::<u32>()
                     .map_err(|_| rc_err(198, format!("invalid set rngstream value '{value}'")))?;
+                if s == 0 {
+                    return Err(rc_err(198, "rngstream must be a positive integer"));
+                }
+                self.rng_streams.insert(self.rngstream, self.rng_state.borrow().clone());
+                if self.rng_kind != "mt64s" {
+                    self.rng_kind = "mt64s".to_string();
+                    if self.rngseed_mt64s.is_empty() {
+                        self.rngseed_mt64s = format!("{}", self.rng_stream_base_seed);
+                    }
+                }
                 self.rngstream = s;
+                let next_state = if let Some(saved) = self.rng_streams.get(&s) {
+                    saved.clone()
+                } else {
+                    let mixed = if s == 1 {
+                        self.rng_stream_base_seed
+                    } else {
+                        self.rng_stream_base_seed
+                            .wrapping_add((s as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    };
+                    crate::rng::Mt64::new(mixed)
+                };
+                *self.rng_state.borrow_mut() = next_state;
                 Ok(())
             }
             "more" => {
