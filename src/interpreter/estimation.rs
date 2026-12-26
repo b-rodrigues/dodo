@@ -9040,8 +9040,9 @@ impl Interpreter {
         let midp = opts.flag(&["midp"]);
         let test_mode = opts.value(&["test"]).unwrap_or_else(|| "suff".to_string()).to_ascii_lowercase();
         let mue_vars: Vec<String> = opts.value(&["mue"]).map(|s| split_names(&s)).unwrap_or_default();
+        let k_condvars = opts.value(&["condvars"]).map(|s| split_names(&s).len()).unwrap_or(0);
         opts.accept_flag(&["nolog", "log", "coef"]);
-        opts.accept_value(&["level", "l", "condvars", "offset"]);
+        opts.accept_value(&["level", "l", "offset"]);
         opts.finish()?;
         let (main_no_w, _) = split_weight_clause(main)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
@@ -9093,7 +9094,7 @@ impl Interpreter {
         let Some((depvar, rhs_toks)) = toks.split_first() else {
             return Err("expoisson requires a dependent variable".to_string());
         };
-        let (state, fitted) = {
+        let (state, fitted, sum_y) = {
             let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(ds, &qualifiers)?;
             let row_indices: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &k)| if k { Some(i) } else { None }).collect();
@@ -9194,13 +9195,32 @@ impl Interpreter {
                 term_names: rhs_names, pmfs, t_obs: t_obs_f, is_mue, midp, irr, n_obs,
                 exl_cells: Vec::new(), exl_y_tot: 0, exl_t_obs_all: Vec::new(), exl_default_x0: Vec::new(),
             };
-            (st, fitted)
+            let sum_y = cells.iter().map(|c| c.1).sum::<f64>();
+            (st, fitted, sum_y)
         };
         if !quiet {
             print_exact(&state, self.dataset.as_ref(), &test_mode, irr, self.level);
         }
+        let k_indvars = state.term_names.len();
+        let midp_flag = if state.midp { 1.0 } else { 0.0 };
+        let exposure_name = state.exposure.clone();
         self.last_exact = Some(state);
         self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("expoisson".to_string()));
+        self.e_results
+            .insert("k_indvars".to_string(), Cell::Number(k_indvars as f64));
+        self.e_results
+            .insert("k_condvars".to_string(), Cell::Number(k_condvars as f64));
+        self.e_results
+            .insert("sum_y".to_string(), Cell::Number(sum_y));
+        self.e_results
+            .insert("midp".to_string(), Cell::Number(midp_flag));
+        self.e_results
+            .insert("k_groups".to_string(), Cell::Number(1.0));
+        if let Some(ev) = exposure_name {
+            self.e_results.insert("exposure".to_string(), Cell::String(ev));
+        }
         self.store_fitted_regression(fitted);
         Ok(())
     }

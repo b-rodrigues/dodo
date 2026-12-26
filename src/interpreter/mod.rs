@@ -2201,6 +2201,10 @@ impl Interpreter {
                 self.exec_cci(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "mcc" => {
+                self.exec_mcc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "mcci" => {
                 self.exec_mcci(rest, quiet)?;
                 Ok(Flow::Normal)

@@ -6071,7 +6071,13 @@ impl Interpreter {
             show_summary = true;
         }
 
-        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        if let Some((wkind, _)) = &weight_spec {
+            if *wkind != WeightKind::FWeight {
+                return Err(rc_err(101, "only fweights are allowed"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let (pos, neg, ref_name, cls_name, cuts_with_labels): (
             Vec<f64>,
             Vec<f64>,
@@ -6088,6 +6094,25 @@ impl Interpreter {
                 return Err(rc_err(198, "roctab requires refvar and classvar"));
             }
             let (rc, cc) = (cols[0], cols[1]);
+            let w_col = match &weight_spec {
+                Some((_, wvar)) => Some(ds.column_index(wvar)?),
+                None => None,
+            };
+            let row_weight = |r: usize| -> Result<Option<usize>, String> {
+                match w_col {
+                    None => Ok(Some(1usize)),
+                    Some(wc) => match ds.rows[r][wc].as_number() {
+                        Some(w) => {
+                            if !w.is_finite() || w < 0.0 || (w - w.round()).abs() > 1e-9 {
+                                return Err(rc_err(401, "may not use noninteger frequency weights"));
+                            }
+                            let wi = w.round() as usize;
+                            if wi == 0 { Ok(None) } else { Ok(Some(wi)) }
+                        }
+                        None => Ok(None),
+                    },
+                }
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut ps = Vec::new();
             let mut ns = Vec::new();
@@ -6096,13 +6121,14 @@ impl Interpreter {
                 if !sel {
                     continue;
                 }
+                let Some(w) = row_weight(r)? else { continue };
                 if let (Some(rv), Some(cv)) =
                     (ds.rows[r][rc].as_number(), ds.rows[r][cc].as_number())
                 {
                     if rv != 0.0 {
-                        ps.push(cv);
+                        ps.extend(std::iter::repeat_n(cv, w));
                     } else {
-                        ns.push(cv);
+                        ns.extend(std::iter::repeat_n(cv, w));
                     }
                     cset.insert(cv.to_bits());
                 }
@@ -6269,6 +6295,18 @@ impl Interpreter {
                         corr * 100.0
                     );
                 }
+                if let Some(&(max_cv, _)) = cuts_with_labels.last() {
+                    let corr = nn as f64 / n as f64;
+                    println!(
+                        "( > {} )      {:>7.2}%      {:>7.2}%      {:>7.2}%    {:>8}   {:>8.4}",
+                        coef_table::fmt_g(max_cv, 6),
+                        0.0,
+                        100.0,
+                        corr * 100.0,
+                        "",
+                        1.0
+                    );
+                }
                 println!("{}", "-".repeat(78));
             }
             if show_summary {
@@ -6298,6 +6336,8 @@ impl Interpreter {
         self.r_results.insert("se".to_string(), Cell::Number(se));
         self.r_results.insert("lb".to_string(), Cell::Number(lb));
         self.r_results.insert("ub".to_string(), Cell::Number(ub));
+        self.r_results
+            .insert("level".to_string(), Cell::Number(level));
         Ok(())
     }
 

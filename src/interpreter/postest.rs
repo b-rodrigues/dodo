@@ -748,6 +748,28 @@ impl Interpreter {
             && reg.base_outcome.is_some()
             && !reg.categories.is_empty()
             && !matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c != "mlogit");
+            if is_mlogit && predict_outcome.is_none() && predict_opt_raw.is_none() {
+                let depvar_name = reg.depvar_name.clone();
+                let outcome_labels: Vec<String> = reg
+                    .categories
+                    .iter()
+                    .map(|&oc| {
+                        let oc_num = coef_table::fmt_g(oc, 9);
+                        let lbl = coef_table::lookup_value_label(Some(dataset), &depvar_name, &oc_num)
+                            .unwrap_or_else(|| oc_num.clone());
+                        if lbl.contains(' ') { oc_num } else { lbl }
+                    })
+                    .collect();
+                for oc_lbl in outcome_labels {
+                    let sub_rest = if rest.contains(',') {
+                        format!("{rest} predict(outcome({oc_lbl}))")
+                    } else {
+                        format!("{rest}, predict(outcome({oc_lbl}))")
+                    };
+                    self.exec_margins(&sub_rest, quiet)?;
+                }
+                return Ok(());
+            }
         let mlogit_target_outcome: Option<f64> = if is_mlogit {
             predict_outcome.or_else(|| reg.categories.first().copied())
         } else {
@@ -13585,6 +13607,24 @@ impl Interpreter {
                 mode = Some("hat");
             } else if opt.eq_ignore_ascii_case("rstandard") || opt.eq_ignore_ascii_case("rstand") || opt.eq_ignore_ascii_case("rs") {
                 mode = Some("rstandard");
+            } else if opt.eq_ignore_ascii_case("dx2") {
+                mode = Some("dx2");
+            } else if opt.eq_ignore_ascii_case("ddeviance")
+                || opt.eq_ignore_ascii_case("ddevianc")
+                || opt.eq_ignore_ascii_case("ddevian")
+                || opt.eq_ignore_ascii_case("ddevia")
+                || opt.eq_ignore_ascii_case("ddevi")
+                || opt.eq_ignore_ascii_case("ddev")
+                || opt.eq_ignore_ascii_case("dde")
+                || opt.eq_ignore_ascii_case("dd")
+            {
+                mode = Some("ddeviance");
+            } else if opt.eq_ignore_ascii_case("dbeta")
+                || opt.eq_ignore_ascii_case("dbet")
+                || opt.eq_ignore_ascii_case("dbe")
+                || opt.eq_ignore_ascii_case("db")
+            {
+                mode = Some("dbeta");
             } else if opt.eq_ignore_ascii_case("rstudent") || opt.eq_ignore_ascii_case("rstud") || opt.eq_ignore_ascii_case("rstu") {
                 mode = Some("rstudent");
             } else if opt.eq_ignore_ascii_case("dfits") || opt.eq_ignore_ascii_case("dffits") || opt.eq_ignore_ascii_case("dfit") {
@@ -14574,7 +14614,10 @@ impl Interpreter {
                 && !is_glm
                 && !is_hetoprobit
                 && !is_churdle
-                && matches!(effective_mode, "number" | "residuals" | "deviance" | "hat" | "rstandard")
+                && matches!(
+                    effective_mode,
+                    "number" | "residuals" | "deviance" | "hat" | "rstandard" | "dx2" | "ddeviance" | "dbeta"
+                )
                 && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(s)) if s == "scobit")
             {
                 // Covariate-pattern diagnostics for binary logit/logistic/probit (Pregibon 1981).
@@ -14647,16 +14690,23 @@ impl Interpreter {
                     let r_pear = (yj - mj * p) / var.sqrt();
                     let stdp = fitted.predict_stdp(dataset, rr).unwrap_or(0.0);
                     let hj = (var * stdp * stdp).clamp(0.0, 1.0 - 1e-12);
+                    let deviance_resid = || -> f64 {
+                        let sgn = if yj >= mj * p { 1.0 } else { -1.0 };
+                        let t1 = if yj > 0.0 { yj * (yj / (mj * p).max(1e-300)).ln() } else { 0.0 };
+                        let t2 = if mj - yj > 0.0 { (mj - yj) * ((mj - yj) / (mj * (1.0 - p)).max(1e-300)).ln() } else { 0.0 };
+                        sgn * (2.0 * (t1 + t2)).max(0.0).sqrt()
+                    };
                     let v = match effective_mode {
                         "residuals" => r_pear,
                         "hat" => hj,
                         "rstandard" => r_pear / (1.0 - hj).sqrt(),
-                        "deviance" => {
-                            let sgn = if yj >= mj * p { 1.0 } else { -1.0 };
-                            let t1 = if yj > 0.0 { yj * (yj / (mj * p).max(1e-300)).ln() } else { 0.0 };
-                            let t2 = if mj - yj > 0.0 { (mj - yj) * ((mj - yj) / (mj * (1.0 - p)).max(1e-300)).ln() } else { 0.0 };
-                            sgn * (2.0 * (t1 + t2)).max(0.0).sqrt()
+                        "deviance" => deviance_resid(),
+                        "dx2" => (r_pear * r_pear) / (1.0 - hj),
+                        "ddeviance" => {
+                            let d = deviance_resid();
+                            (d * d) / (1.0 - hj)
                         }
+                        "dbeta" => (r_pear * r_pear * hj) / ((1.0 - hj) * (1.0 - hj)),
                         _ => f64::NAN,
                     };
                     vals.push(if v.is_finite() { Cell::Number(v) } else { Cell::Missing });

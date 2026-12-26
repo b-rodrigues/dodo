@@ -193,22 +193,22 @@ test_that("tabulatetwoway: technical note N-way tables via by prefix", {
 
   expect_identical(res$status, 0L, info = res$output)
 
-  expect_manual_output_match(res, "-> agecat = 19-\\s*29")
-  expect_manual_output_match(res, "29-\\s*136\\s+11\\s+23\\s+11\\s+11\\s+56")
-  expect_manual_output_match(res, "137-\\s*195\\s+31\\s+97\\s+65\\s+46\\s+239")
-  expect_manual_output_match(res, "196-\\s*529\\s+4\\s+38\\s+59\\s+91\\s+192")
+  expect_manual_output_match(res, "-> agecat = 19[-–]\\s*29")
+  expect_manual_output_match(res, "29[-–]\\s*136\\s+11\\s+23\\s+11\\s+11\\s+56")
+  expect_manual_output_match(res, "137[-–]\\s*195\\s+31\\s+97\\s+65\\s+46\\s+239")
+  expect_manual_output_match(res, "196[-–]\\s*529\\s+4\\s+38\\s+59\\s+91\\s+192")
   expect_manual_output_match(res, "Total\\s+46\\s+158\\s+135\\s+148\\s+487")
 
-  expect_manual_output_match(res, "-> agecat = 30-\\s*34")
-  expect_manual_output_match(res, "29-\\s*136\\s+34\\s+27\\s+10\\s+8\\s+79")
-  expect_manual_output_match(res, "137-\\s*195\\s+48\\s+58\\s+45\\s+42\\s+193")
-  expect_manual_output_match(res, "196-\\s*529\\s+1\\s+3\\s+12\\s+21\\s+37")
+  expect_manual_output_match(res, "-> agecat = 30[-–]\\s*34")
+  expect_manual_output_match(res, "29[-–]\\s*136\\s+34\\s+27\\s+10\\s+8\\s+79")
+  expect_manual_output_match(res, "137[-–]\\s*195\\s+48\\s+58\\s+45\\s+42\\s+193")
+  expect_manual_output_match(res, "196[-–]\\s*529\\s+1\\s+3\\s+12\\s+21\\s+37")
   expect_manual_output_match(res, "Total\\s+83\\s+88\\s+67\\s+71\\s+309")
 
   expect_manual_output_match(res, "-> agecat = 35\\+")
-  expect_manual_output_match(res, "29-\\s*136\\s+34\\s+26\\s+27\\s+18\\s+105")
-  expect_manual_output_match(res, "137-\\s*195\\s+3\\s+4\\s+7\\s+4\\s+18")
-  expect_manual_output_match(res, "196-\\s*529\\s+0\\s+0\\s+4\\s+0\\s+4")
+  expect_manual_output_match(res, "29[-–]\\s*136\\s+34\\s+26\\s+27\\s+18\\s+105")
+  expect_manual_output_match(res, "137[-–]\\s*195\\s+3\\s+4\\s+7\\s+4\\s+18")
+  expect_manual_output_match(res, "196[-–]\\s*529\\s+0\\s+0\\s+4\\s+0\\s+4")
   expect_manual_output_match(res, "Total\\s+37\\s+30\\s+38\\s+22\\s+127")
 })
 
@@ -345,6 +345,32 @@ test_that("tabulatetwoway: technical note tabi, replace", {
   expect_equal(manual_num(res, "R_P1E"), 0.179, tolerance = 1e-3)
 })
 
+test_that("tabulatetwoway: N-way table via table command (page 12)", {
+  res <- run_manual_example(
+    c(
+      'use "birthcat.dta", clear',
+      "table (agecat birthcat) (region), nototals"
+    ),
+    data = c("birthcat")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  expect_manual_output_match(res, "19[-–]\\s*29")
+  expect_manual_output_match(res, "29[-–]\\s*136\\s+11\\s+23\\s+11\\s+11")
+  expect_manual_output_match(res, "137[-–]\\s*195\\s+31\\s+97\\s+65\\s+46")
+  expect_manual_output_match(res, "196[-–]\\s*529\\s+4\\s+38\\s+59\\s+91")
+  expect_manual_output_match(res, "30[-–]\\s*34")
+  expect_manual_output_match(res, "29[-–]\\s*136\\s+34\\s+27\\s+10\\s+8")
+  expect_manual_output_match(res, "137[-–]\\s*195\\s+48\\s+58\\s+45\\s+42")
+  expect_manual_output_match(res, "196[-–]\\s*529\\s+1\\s+3\\s+12\\s+21")
+  expect_manual_output_match(res, "35\\+")
+  expect_manual_output_match(res, "29[-–]\\s*136\\s+34\\s+26\\s+27\\s+18")
+  expect_manual_output_match(res, "137[-–]\\s*195\\s+3\\s+4\\s+7\\s+4")
+  expect_manual_output_match(res, "196[-–]\\s*529\\s+4\\b")
+})
+
 test_that("tabulatetwoway: tab2 produces all pairwise two-way tables", {
   res <- run_manual_example(
     c(
@@ -362,7 +388,43 @@ test_that("tabulatetwoway: tab2 produces all pairwise two-way tables", {
   expect_manual_output_match(res, "-> tabulation of birthcat by region")
 })
 
-test_that("tabulatetwoway: manual example 6 collect option", {
+test_that("tabulatetwoway: tab2 equivalence to pairwise tabulate commands (page 16)", {
+  res <- run_manual_example(
+    c(
+      'use "birthcat.dta", clear',
+      "clonevar myvar = agecat",
+      "clonevar thisvar = birthcat",
+      "clonevar thatvar = region",
+      "tab2 myvar thisvar thatvar, chi2",
+      'display "TAB2_LAST_N=" r(N)',
+      'display "TAB2_LAST_CHI2=" %12.6f r(chi2)',
+      "tabulate myvar thisvar, chi2",
+      'display "T12_N=" r(N)',
+      'display "T12_CHI2=" %12.6f r(chi2)',
+      "tabulate myvar thatvar, chi2",
+      'display "T13_N=" r(N)',
+      'display "T13_CHI2=" %12.6f r(chi2)',
+      "tabulate thisvar thatvar, chi2",
+      'display "T23_N=" r(N)',
+      'display "T23_CHI2=" %12.6f r(chi2)'
+    ),
+    data = c("birthcat")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  expect_manual_output_match(res, "-> tabulation of myvar by thisvar")
+  expect_manual_output_match(res, "-> tabulation of myvar by thatvar")
+  expect_manual_output_match(res, "-> tabulation of thisvar by thatvar")
+  expect_equal(manual_num(res, "TAB2_LAST_N"), manual_num(res, "T23_N"))
+  expect_equal(manual_num(res, "TAB2_LAST_CHI2"), manual_num(res, "T23_CHI2"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "T12_N"), 923)
+  expect_equal(manual_num(res, "T13_N"), 956)
+  expect_equal(manual_num(res, "T23_N"), 923)
+})
+
+test_that("tabulatetwoway: manual example 6 collect option and export", {
   res <- run_manual_example(
     c(
       'use "dose.dta", clear',
@@ -371,7 +433,8 @@ test_that("tabulatetwoway: manual example 6 collect option", {
       "collect dir",
       "collect label list dose",
       "collect label list function",
-      "collect layout"
+      "collect layout",
+      "collect export tab2.html"
     ),
     data = c("dose")
   )
@@ -385,4 +448,11 @@ test_that("tabulatetwoway: manual example 6 collect option", {
   expect_manual_output_match(res, "Dimension:\\s+dose")
   expect_manual_output_match(res, "Dimension:\\s+function")
   expect_manual_output_match(res, "Collection:\\s+Tabulate")
+  expect_manual_output_match(res, "Rows:\\s+dose#result\\s+result")
+  expect_manual_output_match(res, "Columns:\\s+function\\s+_overall")
+  expect_manual_output_match(res, "Table 1:\\s+5 x 4")
+  expect_manual_output_match(res, "Table 2:\\s+6 x 1")
+  expect_manual_output_match(res, "exported to file tab2\\.html")
+  export_path <- file.path(res$workdir, "tab2.html")
+  expect_true(file.exists(export_path) && file.info(export_path)$size > 0)
 })

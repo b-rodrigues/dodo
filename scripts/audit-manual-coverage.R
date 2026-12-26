@@ -133,6 +133,7 @@ extract_test_info <- function(path) {
         val <- substr(h, 2L, nchar(h) - 1L)
         val <- gsub("\\\\\"", "\"", val)
         val <- gsub("\\\\'", "'", val)
+        val <- gsub("\\\\\\\\", "\\\\", val)
         if (nzchar(trimws(val))) cmds <- c(cmds, val)
       }
       depth <- depth + lengths(regmatches(ln, gregexpr("[({]", ln))) -

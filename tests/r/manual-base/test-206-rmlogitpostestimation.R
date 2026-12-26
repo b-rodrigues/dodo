@@ -199,16 +199,16 @@ test_that("mlogitpostestimation: example 3 manual predictive margins (recycled p
     c(
       'use "sysdsn1.dta", clear',
       "quietly mlogit insure age i.male i.nonwhite i.site",
-      "gen byte nonwhold=nonwhite",
-      "replace nonwhite=0",
-      "predict wpind, outcome(Indemnity)",
+      "gen byte nonwhold=nonwhite                    // save real race",
+      "replace nonwhite=0                            // make everyone white",
+      "predict wpind, outcome(Indemnity)       // predict probabilities",
       "predict wpp, outcome(Prepaid)",
       "predict wpnoi, outcome(Uninsure)",
-      "replace nonwhite=1",
+      "replace nonwhite=1                            // make everyone nonwhite",
       "predict nwpind, outcome(Indemnity)",
       "predict nwpp, outcome(Prepaid)",
       "predict nwpnoi, outcome(Uninsure)",
-      "replace nonwhite=nonwhold",
+      "replace nonwhite=nonwhold                   // restore real race",
       "summarize wp* nwp*, sep(3)"
     ),
     data = c("sysdsn1")
@@ -277,20 +277,86 @@ test_that("mlogitpostestimation: example 3 margins predictive margins with noesa
   )
 })
 
+test_that("mlogitpostestimation: example 3 marginsplot and remaining outcomes noesample", {
+  res <- run_manual_example(
+    c(
+      'use "sysdsn1.dta", clear',
+      "quietly mlogit insure age i.male i.nonwhite i.site",
+      "margins nonwhite, predict(outcome(Indemnity)) noesample",
+      "marginsplot",
+      "margins nonwhite, predict(outcome(Prepaid)) noesample",
+      'display "PRE_N=" r(N)',
+      "margins nonwhite, predict(outcome(Uninsure)) noesample",
+      'display "UNI_N=" r(N)'
+    ),
+    data = c("sysdsn1")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "PRE_N"), 643)
+  expect_equal(manual_num(res, "UNI_N"), 643)
+  expect_manual_output_match(res, "Pr\\(insure==Prepaid\\)")
+  expect_manual_output_match(res, "Pr\\(insure==Uninsure\\)")
+  expect_manual_row_approx(
+    res, "^\\s*0\\s+(?=0?\\.4082)",
+    c(0.4082052),
+    tol = c(1e-6),
+    label = "Prepaid nonwhite=0"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*1\\s+(?=0?\\.6300)",
+    c(0.630078),
+    tol = c(1e-6),
+    label = "Prepaid nonwhite=1"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*0\\s+(?=0?\\.0776)",
+    c(0.0776275),
+    tol = c(1e-6),
+    label = "Uninsure nonwhite=0"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*1\\s+(?=0?\\.0586)",
+    c(0.0586411),
+    tol = c(1e-6),
+    label = "Uninsure nonwhite=1"
+  )
+})
+
+test_that("mlogitpostestimation: example 3 margins nonwhite, noesample all outcomes", {
+  res <- run_manual_example(
+    c(
+      'use "sysdsn1.dta", clear',
+      "quietly mlogit insure age i.male i.nonwhite i.site",
+      "margins nonwhite, noesample",
+      'display "ALL_N=" r(N)'
+    ),
+    data = c("sysdsn1")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "ALL_N"), 643)
+  expect_manual_output_match(res, "Pr\\(insure==Indemnity\\)")
+  expect_manual_output_match(res, "Pr\\(insure==Prepaid\\)")
+  expect_manual_output_match(res, "Pr\\(insure==Uninsure\\)")
+})
+
 test_that("mlogitpostestimation: technical note classification table", {
   res <- run_manual_example(
     c(
       'use "sysdsn1.dta", clear',
       "quietly mlogit insure age i.male i.nonwhite i.site",
-      "predict indem, outcome(Indemnity) index",
+      "predict indem, outcome(Indemnity) index                                       // obtain indexes",
       "predict prepaid, outcome(Prepaid) index",
-      "gen diff = prepaid-indem",
-      "predict sediff, outcome(Indemnity,Prepaid) stddp",
-      "gen type = 1 if diff/sediff < -1.96",
-      "replace type = 3 if diff/sediff > 1.96",
-      "replace type = 2 if type>=. & diff/sediff < .",
+      "gen diff = prepaid-indem                                                      // obtain difference",
+      "predict sediff, outcome(Indemnity,Prepaid) stddp                              // & its standard error",
+      "gen type = 1 if diff/sediff < -1.96                                           // definitely indemnity",
+      "replace type = 3 if diff/sediff > 1.96                                        // definitely prepaid",
+      "replace type = 2 if type>=. & diff/sediff < .               // ambiguous",
       'label def type 1 "Def Ind" 2 "Ambiguous" 3 "Def Prep"',
-      "label values type type",
+      "label values type type                                      // label results",
       "tabulate insure type",
       'display "TAB_N=" r(N)',
       'display "TAB_R=" r(r)',
@@ -354,6 +420,26 @@ test_that("mlogitpostestimation: example 4 average marginal effects dydx(*)", {
     tol = c(1e-6, 1e-6, 0.01, 0.001, 1e-6, 1e-6),
     label = "3.site"
   )
+})
+
+test_that("mlogitpostestimation: example 4 average marginal effects dydx(*) all outcomes", {
+  res <- run_manual_example(
+    c(
+      'use "sysdsn1.dta", clear',
+      "quietly mlogit insure age i.male i.nonwhite i.site",
+      "margins, dydx(*)",
+      'display "R_N=" r(N)'
+    ),
+    data = c("sysdsn1")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Number\\s+of\\s+obs\\s*=\\s*615")
+  expect_equal(manual_num(res, "R_N"), 615)
+  expect_manual_output_match(res, "Pr\\(insure==Indemnity\\)")
+  expect_manual_output_match(res, "Pr\\(insure==Prepaid\\)")
+  expect_manual_output_match(res, "Pr\\(insure==Uninsure\\)")
 })
 
 test_that("mlogitpostestimation: example 5 test hypotheses about coefficients", {

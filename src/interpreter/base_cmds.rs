@@ -4473,6 +4473,52 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_mcc(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (main_nw, weight_clause) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_nw)?;
+        let vars = split_names(var_str.trim());
+        if vars.len() != 2 {
+            return Err(rc_err(198, "mcc requires 2 variables: var_exposed_case var_exposed_control"));
+        }
+        let (a, b, c, d) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let c_case = ds.column_index(&vars[0])?;
+            let c_ctrl = ds.column_index(&vars[1])?;
+            let c_w = match &weight_clause {
+                Some((_, wv)) => Some(ds.column_index(wv)?),
+                None => None,
+            };
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let (mut a, mut b, mut c, mut d) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let (Some(case_v), Some(ctrl_v)) = (
+                    ds.rows[r][c_case].as_number(),
+                    ds.rows[r][c_ctrl].as_number(),
+                ) else {
+                    continue;
+                };
+                let w = c_w.and_then(|wc| ds.rows[r][wc].as_number()).unwrap_or(1.0);
+                match (case_v > 0.0, ctrl_v > 0.0) {
+                    (true, true) => a += w,
+                    (true, false) => b += w,
+                    (false, true) => c += w,
+                    (false, false) => d += w,
+                }
+            }
+            (a, b, c, d)
+        };
+        let opts_suffix = if options.trim().is_empty() {
+            String::new()
+        } else {
+            format!(", {}", options.trim())
+        };
+        self.exec_mcci(&format!("{a} {b} {c} {d}{opts_suffix}"), quiet)
+    }
+
     pub(super) fn exec_mcci(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut level = self.level;
