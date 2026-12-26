@@ -1918,7 +1918,11 @@ impl Interpreter {
             new_variables.push(VariableMeta {
                 name: target.clone(),
                 storage_type: stype,
-                format: default_format(stype).to_string(),
+                format: if dataset.variables[*src_idx].format.is_empty() {
+                    default_format(stype).to_string()
+                } else {
+                    dataset.variables[*src_idx].format.clone()
+                },
                 label: format!("({stat}) {}", dataset.variables[*src_idx].name),
                 value_label: String::new(),
             });

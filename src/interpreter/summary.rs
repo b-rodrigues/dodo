@@ -7806,12 +7806,17 @@ impl Interpreter {
             };
             println!("{:>12}   {:>10}  Std. err.     [{:.0}% conf. interval]", "", col_hdr, level);
             println!("-------------+------------------------------------------------");
+            let mut last_eq = String::new();
             for i in 0..p {
+                if over_cols.len() == 1 && col_eqs[i] != last_eq {
+                    println!("{:>12}", format!("c.{}@{}", col_eqs[i], over_vars[0]));
+                    last_eq = col_eqs[i].clone();
+                }
                 let lbl = if over_cols.is_empty() {
                     col_names[i].clone()
                 } else if over_cols.len() == 1 {
                     coef_table::lookup_value_label(self.dataset.as_ref(), &over_vars[0], &col_names[i])
-                        .unwrap_or_else(|| format!("{}:{}", col_eqs[i], col_names[i]))
+                        .unwrap_or_else(|| col_names[i].clone())
                 } else {
                     format!("{}:{}", col_eqs[i], col_names[i])
                 };

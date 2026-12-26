@@ -8468,7 +8468,7 @@ impl Interpreter {
             return Err(rc_err(198, format!("nlsur requires at least {m_eq} dependent variables")));
         }
 
-        let (dep_cols, dep_names, all_cols, sample_mask, rows_idx, y_mat, saved_y) = {
+        let (dep_cols, dep_names, all_cols, sample_mask, rows_idx, y_mat, saved_y, saved_types) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -8509,13 +8509,25 @@ impl Interpreter {
             let saved_y: Vec<Vec<Cell>> = (0..m_eq)
                 .map(|e| (0..ds.row_count()).map(|r| ds.rows[r][dcols[e]].clone()).collect())
                 .collect();
-            (dcols, dnames, acols, smask, ridx, y_mat, saved_y)
+            let saved_types: Vec<VariableType> = (0..m_eq)
+                .map(|e| ds.variables[dcols[e]].storage_type.clone())
+                .collect();
+            (dcols, dnames, acols, smask, ridx, y_mat, saved_y, saved_types)
         };
         let _ = all_cols;
         let n_obs = rows_idx.len();
 
         let mut theta = vec![0.0; p];
         self.ee_apply_nlsur_initial(initial_opt.as_deref(), &param_names, &mut theta)?;
+
+        // Match Stata's internal double tempvar copies so `replace` inside the
+        // evaluator program does not truncate `float` depvars to f32 (which
+        // corrupts finite-difference Jacobians and stalls LM convergence).
+        if let Some(ds_mut) = self.dataset.as_mut() {
+            for &dc in &dep_cols {
+                ds_mut.variables[dc].storage_type = VariableType::Double;
+            }
+        }
 
         let at_name = "__nlsur_at";
         let prev_at = self.matrices.get(at_name).cloned();
@@ -8551,6 +8563,84 @@ impl Interpreter {
                 Ok(preds)
             };
 
+            let compute_jac = |interp: &mut Interpreter,
+                               th: &[f64],
+                               base_preds: Option<&[Vec<f64>]>,
+                               central: bool|
+             -> Result<Vec<f64>, String> {
+                let mut j_flat = vec![0.0_f64; n_obs * m_eq * p];
+                let mut tp = th.to_vec();
+                let rel_step = if central { 1e-6 } else { 1e-7 };
+                for j in 0..p {
+                    let step = rel_step * th[j].abs().max(1.0);
+                    tp[j] = th[j] + step;
+                    let fp = eval_preds(interp, &tp)?;
+                    if central {
+                        tp[j] = th[j] - step;
+                        let fm = eval_preds(interp, &tp)?;
+                        let inv_2s = 1.0 / (2.0 * step);
+                        for k in 0..n_obs {
+                            let row_off = k * m_eq * p;
+                            for e in 0..m_eq {
+                                j_flat[row_off + e * p + j] = (fp[k][e] - fm[k][e]) * inv_2s;
+                            }
+                        }
+                    } else if let Some(fb) = base_preds {
+                        let inv_s = 1.0 / step;
+                        for k in 0..n_obs {
+                            let row_off = k * m_eq * p;
+                            for e in 0..m_eq {
+                                j_flat[row_off + e * p + j] = (fp[k][e] - fb[k][e]) * inv_s;
+                            }
+                        }
+                    }
+                    tp[j] = th[j];
+                }
+                Ok(j_flat)
+            };
+
+            let build_normal_eqs = |preds: &[Vec<f64>], j_flat: &[f64], si: &[Vec<f64>]| {
+                let mut h = vec![vec![0.0; p]; p];
+                let mut g = vec![0.0; p];
+                let mut r_i = vec![0.0; m_eq];
+                let mut sr = vec![0.0; m_eq];
+                let mut sj = vec![0.0; m_eq];
+                for k in 0..n_obs {
+                    let row_off = k * m_eq * p;
+                    for e in 0..m_eq {
+                        r_i[e] = y_mat[k][e] - preds[k][e];
+                    }
+                    for a in 0..m_eq {
+                        sr[a] = (0..m_eq).map(|b| si[a][b] * r_i[b]).sum();
+                    }
+                    for j in 0..p {
+                        let mut gj = 0.0;
+                        for a in 0..m_eq {
+                            gj += j_flat[row_off + a * p + j] * sr[a];
+                            let mut sja = 0.0;
+                            for b in 0..m_eq {
+                                sja += si[a][b] * j_flat[row_off + b * p + j];
+                            }
+                            sj[a] = sja;
+                        }
+                        g[j] += gj;
+                        for j2 in j..p {
+                            let mut s = 0.0;
+                            for a in 0..m_eq {
+                                s += j_flat[row_off + a * p + j2] * sj[a];
+                            }
+                            h[j][j2] += s;
+                        }
+                    }
+                }
+                for j in 0..p {
+                    for j2 in 0..j {
+                        h[j][j2] = h[j2][j];
+                    }
+                }
+                (h, g)
+            };
+
             let mut sigma_inv = vec![vec![0.0; m_eq]; m_eq];
             for e in 0..m_eq {
                 sigma_inv[e][e] = 1.0;
@@ -8583,59 +8673,50 @@ impl Interpreter {
                 s
             };
 
+            let mut cur_preds = eval_preds(self, &th)?;
+            let mut cached_jac: Option<(Vec<f64>, Vec<f64>)> = None;
+
             for outer in 0..outer_iters {
                 let prev_th = th.clone();
-                let mut cur_preds = eval_preds(self, &th)?;
                 let mut cur_obj = weighted_rss(&cur_preds, &sigma_inv);
-                let mut lambda = 1e-3_f64;
+                let mut lambda = 1e-4_f64;
+                let mut h = vec![vec![0.0; p]; p];
+                let mut g = vec![0.0; p];
+                // Reuse Jacobian when entering a new outer iteration at the same `th`
+                let mut need_normal_eqs = true;
+                let mut need_jac = match &cached_jac {
+                    Some((jth, _)) => jth != &th,
+                    None => true,
+                };
                 for _ in 0..60 {
-                    // Jacobian J[k][e][j] via central difference
-                    let mut j_all = vec![vec![vec![0.0; p]; m_eq]; n_obs];
-                    let mut tp = th.clone();
-                    for j in 0..p {
-                        let step = 1e-6 * th[j].abs().max(1.0);
-                        tp[j] = th[j] + step;
-                        let fp = eval_preds(self, &tp)?;
-                        tp[j] = th[j] - step;
-                        let fm = eval_preds(self, &tp)?;
-                        tp[j] = th[j];
-                        for k in 0..n_obs {
-                            for e in 0..m_eq {
-                                j_all[k][e][j] = (fp[k][e] - fm[k][e]) / (2.0 * step);
-                            }
-                        }
+                    if need_jac {
+                        let j_flat = compute_jac(self, &th, Some(&cur_preds), false)?;
+                        cached_jac = Some((th.clone(), j_flat));
+                        need_jac = false;
+                        need_normal_eqs = true;
                     }
-                    let mut h = vec![vec![0.0; p]; p];
-                    let mut g = vec![0.0; p];
-                    let mut r_i = vec![0.0; m_eq];
-                    let mut sr = vec![0.0; m_eq];
-                    let mut sj = vec![0.0; m_eq];
-                    for k in 0..n_obs {
-                        for e in 0..m_eq {
-                            r_i[e] = y_mat[k][e] - cur_preds[k][e];
-                        }
-                        for a in 0..m_eq {
-                            sr[a] = (0..m_eq).map(|b| sigma_inv[a][b] * r_i[b]).sum();
-                        }
-                        for j in 0..p {
-                            g[j] += (0..m_eq).map(|a| j_all[k][a][j] * sr[a]).sum::<f64>();
-                            for a in 0..m_eq {
-                                sj[a] = (0..m_eq).map(|b| sigma_inv[a][b] * j_all[k][b][j]).sum();
-                            }
-                            for j2 in 0..p {
-                                h[j][j2] += (0..m_eq).map(|a| j_all[k][a][j2] * sj[a]).sum::<f64>();
-                            }
-                        }
+                    if need_normal_eqs {
+                        let (_, j_flat) = cached_jac.as_ref().unwrap();
+                        let (nh, ng) = build_normal_eqs(&cur_preds, j_flat, &sigma_inv);
+                        h = nh;
+                        g = ng;
+                        need_normal_eqs = false;
                     }
-                    let mut ah = h;
+                    // Scale-invariant Marquardt damping; do not recompute Jacobian on rejected steps
+                    let mut ah = h.clone();
                     for i in 0..p {
-                        ah[i][i] += lambda * ah[i][i].abs().max(1.0);
+                        ah[i][i] += lambda * ah[i][i].abs().max(1e-8);
                     }
                     let Ok(delta) = solve_linear_system(&ah, &g) else {
                         lambda *= 10.0;
+                        if lambda > 1e12 {
+                            break;
+                        }
                         continue;
                     };
-                    let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+                    let max_rel_delta = (0..p)
+                        .map(|j| delta[j].abs() / th[j].abs().max(1.0))
+                        .fold(0.0_f64, f64::max);
                     let th_new: Vec<f64> = (0..p).map(|j| th[j] + delta[j]).collect();
                     let new_preds = eval_preds(self, &th_new)?;
                     let new_obj = weighted_rss(&new_preds, &sigma_inv);
@@ -8645,12 +8726,13 @@ impl Interpreter {
                         cur_preds = new_preds;
                         cur_obj = new_obj;
                         lambda = (lambda * 0.3).max(1e-12);
-                        if rel < 1e-13 && max_delta < 1e-10 {
+                        need_jac = true;
+                        if (rel < 1e-12 && max_rel_delta < 1e-8) || max_rel_delta < 1e-10 {
                             break;
                         }
                     } else {
                         lambda *= 5.0;
-                        if lambda > 1e14 {
+                        if max_rel_delta < 1e-10 || lambda > 1e12 {
                             break;
                         }
                     }
@@ -8668,51 +8750,23 @@ impl Interpreter {
                 if outer + 1 < outer_iters {
                     sigma_inv = ee_safe_invert_pos(&sigma);
                     let max_chg = (0..p)
-                        .map(|j| (th[j] - prev_th[j]).abs())
+                        .map(|j| (th[j] - prev_th[j]).abs() / th[j].abs().max(1.0))
                         .fold(0.0_f64, f64::max);
-                    if outer >= 1 && max_chg < 1e-10 {
+                    if outer >= 1 && max_chg < 1e-8 {
                         break;
                     }
                 }
             }
 
-            // Final covariance and RSS
-            let final_preds = eval_preds(self, &th)?;
-            let mut j_all = vec![vec![vec![0.0; p]; m_eq]; n_obs];
-            let mut tp = th.clone();
-            for j in 0..p {
-                let step = 1e-6 * th[j].abs().max(1.0);
-                tp[j] = th[j] + step;
-                let fp = eval_preds(self, &tp)?;
-                tp[j] = th[j] - step;
-                let fm = eval_preds(self, &tp)?;
-                tp[j] = th[j];
-                for k in 0..n_obs {
-                    for e in 0..m_eq {
-                        j_all[k][e][j] = (fp[k][e] - fm[k][e]) / (2.0 * step);
-                    }
-                }
-            }
-            let mut final_h = vec![vec![0.0; p]; p];
-            for k in 0..n_obs {
-                for j in 0..p {
-                    for j2 in 0..p {
-                        let mut s = 0.0;
-                        for a in 0..m_eq {
-                            for b in 0..m_eq {
-                                s += j_all[k][a][j] * sigma_inv[a][b] * j_all[k][b][j2];
-                            }
-                        }
-                        final_h[j][j2] += s;
-                    }
-                }
-            }
+            // Final covariance (central differences once at convergence) and RSS
+            let final_j = compute_jac(self, &th, None, true)?;
+            let (final_h, _) = build_normal_eqs(&cur_preds, &final_j, &sigma_inv);
             let vcov = ee_safe_invert_pos(&final_h);
             let eq_rss: Vec<f64> = (0..m_eq)
                 .map(|e| {
                     (0..n_obs)
                         .map(|k| {
-                            let d = y_mat[k][e] - final_preds[k][e];
+                            let d = y_mat[k][e] - cur_preds[k][e];
                             d * d
                         })
                         .sum()
@@ -8721,9 +8775,10 @@ impl Interpreter {
             Ok((th, vcov, eq_rss))
         })();
 
-        // Unconditionally restore dependent variable columns and temp matrix
+        // Unconditionally restore dependent variable columns, storage types, and temp matrix
         if let Some(ds_mut) = self.dataset.as_mut() {
             for (e, &dc) in dep_cols.iter().enumerate() {
+                ds_mut.variables[dc].storage_type = saved_types[e].clone();
                 for (r, cell) in saved_y[e].iter().enumerate() {
                     if let Some(row) = ds_mut.rows.get_mut(r) {
                         if let Some(slot) = row.get_mut(dc) {
@@ -9972,31 +10027,133 @@ impl Interpreter {
             })
             .collect();
 
-        // Compute mean, average derivatives, E(Kernel obs), and R-squared
+        // Collect sorted unique levels and value labels for discrete factor covariates
+        let has_discrete = is_discrete.iter().any(|&d| d);
+        let has_continuous = is_discrete.iter().any(|&d| !d);
+        let mut disc_levels: Vec<Vec<f64>> = vec![Vec::new(); k_x];
+        let mut disc_labels: Vec<Vec<String>> = vec![Vec::new(); k_x];
+        for j in 0..k_x {
+            if !is_discrete[j] {
+                continue;
+            }
+            let mut lvls: Vec<f64> = x_mat.iter().map(|r| r[j]).collect();
+            lvls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+            let lbls: Vec<String> = lvls
+                .iter()
+                .map(|&v| {
+                    ee_extract_value_label(Some(ds), &term_names[j], v)
+                        .unwrap_or_else(|| ee_fmt_cat_val(v))
+                })
+                .collect();
+            disc_levels[j] = lvls;
+            disc_labels[j] = lbls;
+        }
+        struct NpContrastSpec {
+            var_idx: usize,
+            base_val: f64,
+            level_val: f64,
+            base_label: String,
+            level_label: String,
+        }
+        enum NpEffectSpec {
+            Deriv(usize),
+            Contrast(NpContrastSpec),
+        }
+        let mut effect_specs: Vec<NpEffectSpec> = Vec::new();
+        let mut deriv_pos: Vec<Option<usize>> = vec![None; k_x];
+        let mut contrast_pos: Vec<Vec<usize>> = vec![Vec::new(); k_x];
+        for j in 0..k_x {
+            if is_discrete[j] {
+                if disc_levels[j].len() >= 2 {
+                    let base_val = disc_levels[j][0];
+                    let base_label = disc_labels[j][0].clone();
+                    for li in 1..disc_levels[j].len() {
+                        let ei = effect_specs.len();
+                        effect_specs.push(NpEffectSpec::Contrast(NpContrastSpec {
+                            var_idx: j,
+                            base_val,
+                            level_val: disc_levels[j][li],
+                            base_label: base_label.clone(),
+                            level_label: disc_labels[j][li].clone(),
+                        }));
+                        contrast_pos[j].push(ei);
+                    }
+                }
+            } else {
+                deriv_pos[j] = Some(effect_specs.len());
+                effect_specs.push(NpEffectSpec::Deriv(j));
+            }
+        }
+        let n_eff = effect_specs.len();
+
+        // Compute mean, average derivatives (continuous), average contrasts (factor), E(Kernel obs), and R-squared
         let eval_summary = |idxs: &[usize]| -> (Vec<f64>, f64, f64) {
             let mut sum_m = 0.0;
-            let mut sum_d = vec![0.0; k_x];
+            let mut sum_e = vec![0.0; n_eff];
+            let mut cnt_e = vec![0usize; n_eff];
             let mut sum_kobs = 0.0;
             let mut rss = 0.0;
             let mut cnt = 0usize;
+            let mut x_tmp = vec![0.0; k_x];
             for &i in idxs {
+                let mut gm_val: Option<f64> = None;
                 if let Some((gm, kobs)) = ll_fit_at(&x_mat[i], &bw_mean, None, idxs) {
+                    gm_val = Some(gm[0]);
                     sum_m += gm[0];
                     sum_kobs += kobs;
                     let e = y_vec[i] - gm[0];
                     rss += e * e;
                     cnt += 1;
                 }
-                if let Some((gd, _)) = ll_fit_at(&x_mat[i], &bw_deriv, None, idxs) {
+                if has_continuous {
+                    if let Some((gd, _)) = ll_fit_at(&x_mat[i], &bw_deriv, None, idxs) {
+                        for j in 0..k_x {
+                            if let Some(ei) = deriv_pos[j] {
+                                sum_e[ei] += gd[j + 1];
+                                cnt_e[ei] += 1;
+                            }
+                        }
+                    }
+                }
+                if has_discrete {
+                    x_tmp.copy_from_slice(&x_mat[i]);
                     for j in 0..k_x {
-                        sum_d[j] += gd[j + 1];
+                        if !is_discrete[j] || disc_levels[j].len() < 2 {
+                            continue;
+                        }
+                        let orig = x_mat[i][j];
+                        let base = disc_levels[j][0];
+                        let g_base = if (orig - base).abs() < 1e-12 {
+                            gm_val
+                        } else {
+                            x_tmp[j] = base;
+                            ll_fit_at(&x_tmp, &bw_mean, None, idxs).map(|(g, _)| g[0])
+                        };
+                        if let Some(gb) = g_base {
+                            for (off, &ei) in contrast_pos[j].iter().enumerate() {
+                                let lvl = disc_levels[j][off + 1];
+                                let g_lvl = if (orig - lvl).abs() < 1e-12 {
+                                    gm_val
+                                } else {
+                                    x_tmp[j] = lvl;
+                                    ll_fit_at(&x_tmp, &bw_mean, None, idxs).map(|(g, _)| g[0])
+                                };
+                                if let Some(gl) = g_lvl {
+                                    sum_e[ei] += gl - gb;
+                                    cnt_e[ei] += 1;
+                                }
+                            }
+                        }
+                        x_tmp[j] = orig;
                     }
                 }
             }
             let cf = cnt.max(1) as f64;
-            let mut est = vec![sum_m / cf];
-            for j in 0..k_x {
-                est.push(sum_d[j] / cf);
+            let mut est = Vec::with_capacity(1 + n_eff);
+            est.push(sum_m / cf);
+            for ei in 0..n_eff {
+                est.push(sum_e[ei] / cnt_e[ei].max(1) as f64);
             }
             let ym = idxs.iter().map(|&i| y_vec[i]).sum::<f64>() / idxs.len().max(1) as f64;
             let tss: f64 = idxs.iter().map(|&i| (y_vec[i] - ym) * (y_vec[i] - ym)).sum();
@@ -10047,8 +10204,15 @@ impl Interpreter {
         }
         let ses = ee_diag_sqrt(&vcov);
         let mut names = vec![format!("Mean:{depvar_name}")];
-        for tn in &term_names {
-            names.push(format!("Effect:{tn}"));
+        for spec in &effect_specs {
+            match spec {
+                NpEffectSpec::Deriv(j) => names.push(format!("Effect:{}", term_names[*j])),
+                NpEffectSpec::Contrast(c) => {
+                    let lv = ee_fmt_cat_val(c.level_val);
+                    let bv = ee_fmt_cat_val(c.base_val);
+                    names.push(format!("Effect:r{lv}vs{bv}.{}", term_names[c.var_idx]));
+                }
+            }
         }
 
         if !quiet {
@@ -10071,12 +10235,26 @@ impl Interpreter {
                 "{:<48}Number of obs   = {:>7}",
                 "Local-linear regression", obs_s
             );
-            println!(
-                "{:<48}E(Kernel obs)   = {:>7.0}",
-                format!("Kernel   : {kernel_opt}"),
-                e_kobs
-            );
-            println!("{:<48}R-squared       = {:>7.4}", "", r2);
+            if has_discrete {
+                println!(
+                    "{:<48}E(Kernel obs)   = {:>7.0}",
+                    format!("Continuous kernel : {kernel_opt}"),
+                    e_kobs
+                );
+                println!(
+                    "{:<48}R-squared       = {:>7.4}",
+                    "Discrete kernel   : liracine",
+                    r2
+                );
+                println!("Bandwidth         : cross-validation");
+            } else {
+                println!(
+                    "{:<48}E(Kernel obs)   = {:>7.0}",
+                    format!("Kernel   : {kernel_opt}"),
+                    e_kobs
+                );
+                println!("{:<48}R-squared       = {:>7.4}", "", r2);
+            }
             let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
             let lvl_txt = ee_fmt_level(self.level);
             println!("{}", "-".repeat(78));
@@ -10100,25 +10278,68 @@ impl Interpreter {
                 ee_fmt_num_col(coefs[0] + zcrit * ses[0], 10)
             );
             println!("Effect");
-            for j in 0..k_x {
-                let b = coefs[j + 1];
-                let se = ses[j + 1];
-                println!(
-                    "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
-                    term_names[j],
-                    ee_fmt_num_col(b, 11),
-                    ee_fmt_num_col(se, 10),
-                    if se > 0.0 { b / se } else { 0.0 },
-                    if se > 0.0 {
-                        2.0 * (1.0 - normal_cdf((b / se).abs()))
-                    } else {
-                        0.0
-                    },
-                    ee_fmt_num_col(b - zcrit * se, 10),
-                    ee_fmt_num_col(b + zcrit * se, 10)
-                );
+            let trunc_lbl = |s: &str| -> String {
+                let chars: Vec<char> = s.chars().collect();
+                if chars.len() <= 10 {
+                    s.to_string()
+                } else {
+                    let mut out: String = chars.into_iter().take(8).collect();
+                    out.push_str("..");
+                    out
+                }
+            };
+            let mut last_disc_var: Option<usize> = None;
+            for (ei, spec) in effect_specs.iter().enumerate() {
+                let b = coefs[ei + 1];
+                let se = ses[ei + 1];
+                let zv = if se > 0.0 { b / se } else { 0.0 };
+                let pv = if se > 0.0 {
+                    2.0 * (1.0 - normal_cdf(zv.abs()))
+                } else {
+                    0.0
+                };
+                match spec {
+                    NpEffectSpec::Deriv(j) => {
+                        last_disc_var = None;
+                        println!(
+                            "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                            term_names[*j],
+                            ee_fmt_num_col(b, 11),
+                            ee_fmt_num_col(se, 10),
+                            zv,
+                            pv,
+                            ee_fmt_num_col(b - zcrit * se, 10),
+                            ee_fmt_num_col(b + zcrit * se, 10)
+                        );
+                    }
+                    NpEffectSpec::Contrast(c) => {
+                        if last_disc_var != Some(c.var_idx) {
+                            println!();
+                            println!("{:>14}", term_names[c.var_idx]);
+                            last_disc_var = Some(c.var_idx);
+                        }
+                        let lvl_d = trunc_lbl(&c.level_label);
+                        let base_d = trunc_lbl(&c.base_label);
+                        println!("{:>14}", format!("({lvl_d}"));
+                        println!("{:>14}", "vs");
+                        println!(
+                            "{:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                            format!("{base_d})"),
+                            ee_fmt_num_col(b, 11),
+                            ee_fmt_num_col(se, 10),
+                            zv,
+                            pv,
+                            ee_fmt_num_col(b - zcrit * se, 10),
+                            ee_fmt_num_col(b + zcrit * se, 10)
+                        );
+                    }
+                }
             }
             println!("{}", "-".repeat(78));
+            if has_discrete {
+                println!("Note: Effect estimates are averages of derivatives for continuous covariates");
+                println!("      and averages of contrasts for factor covariates.");
+            }
         }
 
         // Parse predict() option: `predict(mean deriv)` or `predict(stub* [, replace noderivatives])`

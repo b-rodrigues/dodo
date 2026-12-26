@@ -3768,6 +3768,11 @@ impl Interpreter {
             } else {
                 0.0
             };
+            if !options.to_ascii_lowercase().contains("nolog") {
+                if let Some(ll0) = fitted.ll_0 {
+                    println!("Iteration 0:   Log likelihood = {ll0:.4}");
+                }
+            }
             println!(
                 "{:<44} {:<16} = {:>9}",
                 "Tobit regression",
