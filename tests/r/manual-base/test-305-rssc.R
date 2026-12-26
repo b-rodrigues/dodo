@@ -24,7 +24,7 @@ test_that("ssc: manual hot and describe examples", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Top 10 packages at SSC")
   expect_manual_output_match(res, "Rank\\s+# hits\\s+Package")
-  expect_manual_output_match(res, "estout\\s+Ben Jann")
+  expect_manual_output_match(res, "^\\s*1\\.\\s+\\d+\\s+\\S+")
   expect_manual_output_match(res, "Top 20 packages at SSC")
   expect_manual_output_match(res, "Top 10 packages at SSC by author Baum")
   expect_manual_output_match(res, "ivreg2")

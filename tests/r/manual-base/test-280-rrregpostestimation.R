@@ -38,10 +38,10 @@ test_that("rregpostestimation: predict xb, residuals, stdp, and hat after rreg",
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Robust\\s+regression\\s+Number\\s+of\\s+obs\\s+=\\s+74")
-  # Approx (0.02): rreg IRLS convergence tolerance vs Stata.
-  expect_manual_row_approx(res, "^\\s*weight\\s+", c(-0.0063976, 0.0003718, -17.21, 0.000), tol = 0.02)
-  expect_manual_row_approx(res, "^\\s*foreign\\s+", c(-3.182639, 0.627964, -5.07, 0.000), tol = 5e-4)
-  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(40.64022, 1.263841, 32.16, 0.000), tol = 0.02)
+  # Approx: rreg IRLS convergence diff vs Stata (weight/SE within 2e-7, t within 0.02).
+  expect_manual_row_approx(res, "^\\s*weight\\s+", c(-0.0063976, 0.0003718, -17.21, 0.000), tol = c(1e-6, 1e-6, 0.02, 1e-4))
+  expect_manual_row_approx(res, "^\\s*foreign\\s+", c(-3.182639, 0.627964, -5.07, 0.000), tol = c(1e-4, 1e-4, 1e-3, 1e-4))
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(40.64022, 1.263841, 32.16, 0.000), tol = c(5e-5, 2e-4, 0.02, 1e-4))
   expect_equal(manual_num(res, "RREG_XB_N"), 74)
   expect_equal(manual_num(res, "RREG_R_N"), 74)
   expect_equal(manual_num(res, "RREG_S_N"), 74)

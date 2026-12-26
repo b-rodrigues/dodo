@@ -73,10 +73,10 @@ test_that("logit: completely determined continuous predictors on auto.dta", {
   # 1-ulp Newton stopping diff vs Stata (-6.4874815 vs -6.4874814)
   expect_manual_row_approx(res, "Log\\s+likelihood\\s+=\\s+", c(-6.4874814), tol = 1e-6)
   expect_manual_output_match(res, "Pseudo\\s+R2\\s+=\\s+0\\.8484")
-  expect_manual_row_approx(res, "^\\s*mpg\\s+", c(-0.4944907, 0.2655508, -1.86, 0.063, -1.014961, 0.0259792), tol = 1e-3)
-  expect_manual_row_approx(res, "^\\s*weight\\s+", c(-0.0060919, 0.003101, -1.96, 0.049, -0.0121698, -0.000014), tol = 1e-4)
-  expect_manual_row_approx(res, "^\\s*gear_ratio\\s+", c(15.70509, 8.166234, 1.92, 0.054, -0.300436, 31.71061), tol = 1e-2)
-  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(-21.39527, 25.41486, -0.84, 0.400, -71.20747, 28.41694), tol = 5e-2)
+  expect_manual_row_approx(res, "^\\s*mpg\\s+", c(-0.4944907, 0.2655508, -1.86, 0.063, -1.014961, 0.0259792), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*weight\\s+", c(-0.0060919, 0.003101, -1.96, 0.049, -0.0121698, -0.000014), tol = 1e-6)
+  expect_manual_row_approx(res, "^\\s*gear_ratio\\s+", c(15.70509, 8.166234, 1.92, 0.054, -0.300436, 31.71061), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(-21.39527, 25.41486, -0.84, 0.400, -71.20747, 28.41694), tol = 1e-4)
   expect_manual_output_match(res, "4 failures and 0 successes completely determined")
 })
 
@@ -88,6 +88,9 @@ test_that("logit: collinearity and separation diagnosis on logitxmpl.dta", {
       "capture logit y x1 x2",
       "egen pattern = group(x1 x2)",
       "capture quietly logit y x1 x2, iterate(100)",
+      'display "LOGITXMPL_RC=" _rc',
+      'display "LOGITXMPL_CONV=" e(converged)',
+      'display "LOGITXMPL_NCDF=" e(N_cdf)',
       "predict p",
       "summarize p",
       "tabulate pattern if p < 1e-7",
@@ -100,6 +103,9 @@ test_that("logit: collinearity and separation diagnosis on logitxmpl.dta", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "LOGITXMPL_RC"), 430)
+  expect_equal(manual_num(res, "LOGITXMPL_CONV"), 0)
+  expect_equal(manual_num(res, "LOGITXMPL_NCDF"), 2)
   expect_manual_output_match(res, "x2 omitted because of collinearity")
   expect_manual_output_match(res, "Log\\s+likelihood\\s+=\\s+-2\\.7725887")
   expect_manual_output_match(res, "Log\\s+likelihood\\s+=\\s+-3\\.6356349")
