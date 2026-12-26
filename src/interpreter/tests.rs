@@ -3908,7 +3908,7 @@ assert r(N) == 40
 confirm new f "w18_nonexistent_tmp.csv"
 regress y i.id
 contrast id
-assert r(df) == 9 & r(F) >= 0
+assert el(r(df), 1, 1) == 9 & el(r(F), 1, 1) >= 0
 mata:
     struct w18_s {
         real scalar v

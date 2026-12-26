@@ -504,11 +504,17 @@ impl Interpreter {
         let mut gen_vars: Vec<String> = Vec::new();
         let mut at_var: Option<String> = None;
         let mut nograph = false;
-        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let mut add_normal = false;
+        let mut student_df: Option<f64> = None;
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
         for opt in split_option_tokens(opts_str) {
             let low = opt.to_ascii_lowercase();
             if low == "nograph" || low == "nogr" {
                 nograph = true;
+            } else if low == "normal" || low == "norm" {
+                add_normal = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["student", "stu"]) {
+                student_df = inner.trim().parse::<f64>().ok().filter(|&d| d > 0.0);
             } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
                 bw_opt = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid bwidth({inner})"))?);
             } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
@@ -676,21 +682,67 @@ impl Interpreter {
                 add_col(ds, &gen_vars[0], &ds_vals);
             }
         }
+        let n_eval = xs.iter().zip(&ds_vals).filter(|(a, b)| a.is_some() && b.is_some()).count();
         self.r_results.clear();
         self.r_results.insert("bwidth".to_string(), Cell::Number(bw));
-        self.r_results.insert("n".to_string(), Cell::Number(xs.len() as f64));
+        self.r_results.insert("n".to_string(), Cell::Number(n_eval as f64));
         self.r_results.insert("scale".to_string(), Cell::Number(1.0));
         self.r_results.insert("kernel".to_string(), Cell::String(kernel.clone()));
         if !nograph {
             let pxs: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(x, _)| x)).collect();
             let pys: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(_, y)| y)).collect();
             if !pxs.is_empty() {
-                let series = vec![crate::graphics::Series {
-                    label: "kdensity".to_string(),
+                if gopts.title.is_none() {
+                    gopts.title = Some("Kernel density estimate".to_string());
+                }
+                if gopts.ytitle.is_none() {
+                    gopts.ytitle = Some("Density".to_string());
+                }
+                if gopts.note.is_none() {
+                    gopts.note = Some(format!("kernel = {kernel}, bandwidth = {bw:.4}"));
+                }
+                let mut series = vec![crate::graphics::Series {
+                    label: "Density".to_string(),
                     kind: crate::graphics::PlotKind::Line,
-                    xs: pxs,
+                    xs: pxs.clone(),
                     ys: pys,
                 }];
+                if add_normal && sd > 0.0 {
+                    let nys: Vec<f64> = pxs
+                        .iter()
+                        .map(|&x| {
+                            let z = (x - mean) / sd;
+                            (-0.5 * z * z).exp() / (sd * (2.0 * std::f64::consts::PI).sqrt())
+                        })
+                        .collect();
+                    series.push(crate::graphics::Series {
+                        label: "Normal density".to_string(),
+                        kind: crate::graphics::PlotKind::Line,
+                        xs: pxs.clone(),
+                        ys: nys,
+                    });
+                }
+                if let Some(df) = student_df {
+                    if sd > 0.0 {
+                        let scale = if df > 2.0 { sd * ((df - 2.0) / df).sqrt() } else { sd };
+                        let log_c = crate::regression::ln_gamma(0.5 * (df + 1.0))
+                            - crate::regression::ln_gamma(0.5 * df)
+                            - 0.5 * (df * std::f64::consts::PI).ln();
+                        let tys: Vec<f64> = pxs
+                            .iter()
+                            .map(|&x| {
+                                let t = (x - mean) / scale;
+                                (log_c - 0.5 * (df + 1.0) * (1.0 + t * t / df).ln()).exp() / scale
+                            })
+                            .collect();
+                        series.push(crate::graphics::Series {
+                            label: format!("Student's t density (df={df})"),
+                            kind: crate::graphics::PlotKind::Line,
+                            xs: pxs,
+                            ys: tys,
+                        });
+                    }
+                }
                 if let Ok(svg) = crate::graphics::render_twoway_svg(&series, vname, &gopts) {
                     self.maybe_save_svg(&svg, saving)?;
                     self.last_graph_svg = Some(svg);

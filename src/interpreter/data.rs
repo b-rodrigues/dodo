@@ -3302,7 +3302,9 @@ impl Interpreter {
         r_map.insert("N".to_string(), Cell::Number(n as f64));
         r_map.insert("k".to_string(), Cell::Number(k as f64));
         r_map.insert("width".to_string(), Cell::Number(width as f64));
-        r_map.insert("widthmax".to_string(), Cell::Number(393_216.0));
+        r_map.insert("widthmax".to_string(), Cell::Number(1_048_576.0));
+        r_map.insert("k_max".to_string(), Cell::Number(5_000.0));
+        r_map.insert("N_max".to_string(), Cell::Number(2_147_483_619.0));
         r_map.insert("changed".to_string(), Cell::Number(0.0));
         r_map.insert(
             "datalabel".to_string(),
@@ -3325,7 +3327,15 @@ impl Interpreter {
                     .collect();
                 println!("{}", line.join("  "));
             } else {
-                println!("Observations: {:>10}", coef_table::fmt_int_commas(n));
+                if dataset.dataset_label.is_empty() {
+                    println!("Observations: {:>10}", coef_table::fmt_int_commas(n));
+                } else {
+                    println!(
+                        "Observations: {:>10}                  {}",
+                        coef_table::fmt_int_commas(n),
+                        dataset.dataset_label
+                    );
+                }
                 println!("   Variables: {:>10}", k);
                 if !short_mode {
                     println!(
@@ -3344,9 +3354,7 @@ impl Interpreter {
                         );
                     }
                 }
-                if !sortlist.is_empty() {
-                    println!("Sorted by: {sortlist}");
-                }
+                println!("Sorted by: {sortlist}");
             }
         }
         Ok(())

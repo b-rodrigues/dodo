@@ -2757,7 +2757,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_return(&mut self, rest: &str) -> Result<(), String> {
-        let mut cur = rest.trim();
+        let (main_part, opts_part) = split_comma(rest.trim());
+        let mut cur = main_part.trim();
+        let show_all = split_option_tokens(opts_part)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("all"));
         let (mut sub, mut after) = split_word(cur);
         while matches!(
             sub.to_ascii_lowercase().as_str(),
@@ -2781,6 +2785,9 @@ impl Interpreter {
                 let mut scalars: Vec<(&String, f64)> = Vec::new();
                 let mut macros: Vec<(&String, &String)> = Vec::new();
                 for (k, v) in &self.r_results {
+                    if !show_all && matches!(k.as_str(), "widthmax" | "k_max" | "N_max") {
+                        continue;
+                    }
                     match v {
                         Cell::Number(n) => scalars.push((k, *n)),
                         Cell::String(s) => macros.push((k, s)),
