@@ -1051,24 +1051,10 @@ impl Interpreter {
                             .dataset
                             .as_ref()
                             .ok_or_else(|| "no data in memory".to_string())?;
-                        let mut values = Vec::new();
-                        for name in split_names(list_arg.trim()) {
-                            if name == "_all" || name == "*" {
-                                values.extend(dataset.variables.iter().map(|v| v.name.clone()));
-                            } else if name.contains('*') || name.contains('?') {
-                                values.extend(
-                                    dataset
-                                        .variables
-                                        .iter()
-                                        .filter(|v| wildcard_match(&name, &v.name))
-                                        .map(|v| v.name.clone()),
-                                );
-                            } else {
-                                dataset.column_index(&name)?;
-                                values.push(name);
-                            }
-                        }
-                        values
+                        expand_varlist_columns(dataset, list_arg.trim())?
+                            .into_iter()
+                            .map(|c| dataset.variables[c].name.clone())
+                            .collect()
                     }
                     "num" | "numl" | "numli" | "numlis" | "numlist" => parse_numlist(list_arg.trim())?,
                     "new" | "newl" | "newli" | "newlis" | "newlist" => split_names(list_arg.trim()),
@@ -4841,6 +4827,7 @@ impl Interpreter {
         env.rng_kind = &self.rng_kind;
         env.rngstream = self.rngstream;
         env.rngseed_mt64s = &self.rngseed_mt64s;
+        env.frames = Some(&self.frames);
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -4945,6 +4932,7 @@ impl Interpreter {
         env.rng_kind = &self.rng_kind;
         env.rngstream = self.rngstream;
         env.rngseed_mt64s = &self.rngseed_mt64s;
+        env.frames = Some(&self.frames);
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();

@@ -870,10 +870,19 @@ impl Interpreter {
                     r_map.insert("sd".to_string(), Cell::Number(sd));
                     if !suppress_output && !detail {
                         let obs_s = coef_table::fmt_int_commas(count_f.round() as usize);
+                        let disp_name = if item_name.len() > 12 {
+                            format!(
+                                "{}~{}",
+                                &item_name[..10],
+                                &item_name[item_name.len() - 1..]
+                            )
+                        } else {
+                            item_name.clone()
+                        };
                         if show_weight_col {
                             println!(
                                 "{:>12}   {:>10} {:>12} {:>11} {:>11} {:>10} {:>10}",
-                                item_name,
+                                disp_name,
                                 obs_s,
                                 fmt_sum_w(stats.sum_w),
                                 fmt_val(mean),
@@ -884,7 +893,7 @@ impl Interpreter {
                         } else {
                             println!(
                                 "{:>12}   {:>10} {:>11} {:>11} {:>10} {:>10}",
-                                item_name,
+                                disp_name,
                                 obs_s,
                                 fmt_val(mean),
                                 fmt_val(sd),

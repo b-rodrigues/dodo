@@ -62,6 +62,8 @@ pub struct EvalEnv<'a> {
     pub rng_kind: &'a str,
     pub rngstream: u32,
     pub rngseed_mt64s: &'a str,
+    /// Inactive frames map for `frval()` lookups.
+    pub frames: Option<&'a HashMap<String, Option<Dataset>>>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -88,6 +90,7 @@ impl<'a> EvalEnv<'a> {
             rng_kind: "mt64",
             rngstream: 1,
             rngseed_mt64s: "",
+            frames: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -132,6 +135,7 @@ impl<'a> EvalEnv<'a> {
             rng_kind: "mt64",
             rngstream: 1,
             rngseed_mt64s: "",
+            frames: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -184,6 +188,7 @@ impl<'a> EvalEnv<'a> {
             rng_kind: "mt64",
             rngstream: 1,
             rngseed_mt64s: "",
+            frames: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -1553,6 +1558,69 @@ fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> 
 
 fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
     let lower = name.to_ascii_lowercase();
+
+    if lower == "frval" {
+        if args.len() != 2 && args.len() != 3 {
+            return Err("frval() expects 2 or 3 arguments".to_string());
+        }
+        let linkvar = match &args[0] {
+            Expr::Variable(n) => n.as_str(),
+            _ => return Err("frval(): first argument must be a link variable name".to_string()),
+        };
+        let target_var = match &args[1] {
+            Expr::Variable(n) => n.as_str(),
+            _ => return Err("frval(): second argument must be a variable name".to_string()),
+        };
+        let ds = env
+            .dataset
+            .ok_or_else(|| "frval(): no dataset in memory".to_string())?;
+        let row = env
+            .row
+            .ok_or_else(|| "frval(): requires an observation context".to_string())?;
+        let link_col = ds.column_index(linkvar)?;
+        let canonical_link = &ds.variables[link_col].name;
+        let frame_name = ds
+            .characteristics
+            .iter()
+            .find(|c| {
+                matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                        if v == canonical_link
+                ) && c.name() == "_frlink_frame"
+            })
+            .map(|c| c.value().trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(canonical_link.as_str());
+        let target_ds = env
+            .frames
+            .and_then(|fm| fm.get(frame_name))
+            .and_then(|opt| opt.as_ref())
+            .ok_or_else(|| format!("frame {frame_name} not found"))?;
+        let target_col = target_ds.column_index(target_var)?;
+        let is_str = matches!(
+            target_ds.variables[target_col].storage_type,
+            dta::stata::dta::variable_type::VariableType::FixedString(_)
+                | dta::stata::dta::variable_type::VariableType::LongString
+        );
+        let obs_num = if args.len() == 3 {
+            eval_expr(&args[2], env)?.as_number()
+        } else {
+            ds.rows[row][link_col].as_number()
+        };
+        return Ok(match obs_num {
+            Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                target_ds.rows[(pos as usize) - 1][target_col].clone()
+            }
+            _ => {
+                if is_str {
+                    Cell::String(String::new())
+                } else {
+                    Cell::Missing
+                }
+            }
+        });
+    }
 
     if lower == "scalar" {
         if args.len() != 1 {
