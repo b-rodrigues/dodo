@@ -6,21 +6,20 @@
 test_that("nlsur: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"petridish.dta\""
-    )
-    , data = c("petridish")
+      'use "petridish.dta", clear',
+      "nlsur (p1 = {b1}*{b2}^t) (p2 = {g1}*{g2}^t)"
+    ),
+    data = c("petridish")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("nlsur: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("petridish")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "\\(obs = 25\\)")
+  expect_manual_output_match(res, "p1\\s+25\\s+2\\s+\\.4337019\\s+0\\.9734\\*")
+  expect_manual_output_match(res, "p2\\s+25\\s+2\\s+\\.3783479\\s+0\\.9776\\*")
+  expect_manual_output_match(res, "/b1\\s+\\.3926631\\s+\\.064203")
+  expect_manual_output_match(res, "/b2\\s+1\\.119593\\s+\\.0088999")
+  expect_manual_output_match(res, "/g1\\s+\\.5090441\\s+\\.0669495")
+  expect_manual_output_match(res, "/g2\\s+1\\.102315\\s+\\.0072183")
 })
 

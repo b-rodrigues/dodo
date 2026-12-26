@@ -57,6 +57,8 @@ pub struct EvalEnv<'a> {
     pub adopath: &'a [std::path::PathBuf],
     /// Currently loaded dataset filename (`c(filename)`).
     pub filename: &'a str,
+    /// Default confidence level set by `set level` (`c(level)`).
+    pub level: f64,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -97,6 +99,7 @@ impl<'a> EvalEnv<'a> {
             data_changed: false,
             adopath: &[],
             filename: "",
+            level: 95.0,
         }
     }
 
@@ -137,6 +140,7 @@ impl<'a> EvalEnv<'a> {
             data_changed: false,
             adopath: &[],
             filename: "",
+            level: 95.0,
         }
     }
 
@@ -185,6 +189,7 @@ impl<'a> EvalEnv<'a> {
             data_changed: false,
             adopath: &[],
             filename: "",
+            level: 95.0,
         }
     }
 
@@ -1116,7 +1121,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "stata_version" => Ok(Cell::Number(env.stata_version)),
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
-                "level" => Ok(Cell::Number(95.0)),
+                "level" => Ok(Cell::Number(env.level)),
                 "SE" | "se" => Ok(Cell::Number(1.0)),
                 "MP" | "mp" => Ok(Cell::Number(0.0)),
                 "flavor" => Ok(Cell::String("SE".to_string())),

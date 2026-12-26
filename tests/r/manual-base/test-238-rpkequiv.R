@@ -31,11 +31,3 @@ test_that("pkequiv: manual example output", {
   expect_manual_output_match(res, "The\\s+90%\\s+CI\\s+for\\s+the\\s+ratio\\s+of\\s+arithmetic\\s+means,\\s+\\[92\\.519%,\\s+117\\.439%\\],\\s+is\\s+not\\s+exactly\\s+the\\s+same\\s+as\\s+the")
 })
 
-test_that("pkequiv: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("pkdata")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

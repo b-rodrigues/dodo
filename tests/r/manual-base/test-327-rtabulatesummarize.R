@@ -22,11 +22,3 @@ test_that("tabulatesummarize: manual example output", {
   expect_manual_output_match(res, "Foreign\\s+24\\.772727\\s+6\\.6111869\\s+22")
 })
 
-test_that("tabulatesummarize: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

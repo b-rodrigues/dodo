@@ -9,7 +9,7 @@
 test_that("pkcollapse: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"pkdata.dta\"",
+      'use "pkdata.dta", clear',
       "list, sep(0)",
       "pkcollapse time conc1 conc2, id(id) stat(auc) keep(seq)",
       "list, sep(8) abbrev(10)"
@@ -19,14 +19,9 @@ test_that("pkcollapse: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("pkcollapse: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("pkdata")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "1\\.\\s+1\\s+1\\s+150\\.9643\\s+218\\.5551")
+  expect_manual_output_match(res, "2\\.\\s+2\\s+1\\s+146\\.7606\\s+133\\.3201")
+  expect_manual_output_match(res, "9\\.\\s+9\\s+2\\s+137\\.0627\\s+139\\.7382")
+  expect_manual_output_match(res, "16\\.\\s+16\\s+2\\s+145\\.3823\\s+158\\.5146")
 })
 

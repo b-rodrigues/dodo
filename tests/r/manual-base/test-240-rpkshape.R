@@ -10,7 +10,7 @@
 test_that("pkshape: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"chowliu.dta\"",
+      'use "chowliu.dta", clear',
       "list, sep(4)",
       "pkshape id seq period1 period2, order(RT TR)",
       "sort seq id period",
@@ -21,14 +21,10 @@ test_that("pkshape: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("pkshape: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("chowliu")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "1\\.\\s+1\\s+RT\\s+74\\.675\\s+R\\s+0\\s+1")
+  expect_manual_output_match(res, "2\\.\\s+1\\s+RT\\s+73\\.675\\s+T\\s+R\\s+2")
+  expect_manual_output_match(res, "25\\.\\s+2\\s+TR\\s+74\\.825\\s+T\\s+0\\s+1")
+  expect_manual_output_match(res, "26\\.\\s+2\\s+TR\\s+37\\.35\\s+R\\s+T\\s+2")
+  expect_manual_output_match(res, "48\\.\\s+22\\s+TR\\s+114\\.05\\s+R\\s+T\\s+2")
 })
 

@@ -662,10 +662,7 @@ impl Interpreter {
         let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(reps);
         let mut ok_reps = 0usize;
         for _ in 0..reps {
-            if self.exec_command(cmd, true).is_err() {
-                rows.push(vec![Cell::Missing; vars.len()]);
-                continue;
-            }
+            self.exec_command(cmd, true)?;
             ok_reps += 1;
             let env = self.scalar_env();
             let mut row = Vec::with_capacity(vars.len());

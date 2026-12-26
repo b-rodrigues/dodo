@@ -10,25 +10,17 @@
 test_that("lnskew0: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"auto.dta\"",
+      'use "auto.dta", clear',
       "lnskew0 lnmpg = mpg",
       "describe lnmpg",
-      "use \"auto,.dta\", clear",
       "lnskew0 lnmpg = mpg, level(95)"
     )
-    , data = c("auto,")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("lnskew0: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "ln\\(mpg-k\\)\\s+5\\.383659\\s+\\(not calculated\\)\\s+-7\\.05e-06")
+  expect_manual_output_match(res, "lnmpg\\s+float\\s+%9\\.0g\\s+ln\\(mpg-5\\.383659\\)")
+  expect_manual_output_match(res, "ln\\(mpg-k\\)\\s+5\\.383659\\s+-17\\.12339\\s+9\\.892416\\s+-7\\.05e-06")
 })
 

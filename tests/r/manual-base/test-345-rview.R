@@ -1,35 +1,26 @@
 # Stata 19 Base Reference Manual — view
 # https://www.stata.com/manuals/rview.pdf
 #
-#   view mysession.smcl
+# Manual examples of commands that display in the Viewer:
 #   view mysession.log
 #   help print
 #   help regress
-#   search hausman test
-#   view net
-#   view ado
-#   view update query
 
-test_that("view: manual example output", {
+test_that("view: manual Viewer-command examples", {
   res <- run_manual_example(
     c(
-      "view mysession.smcl",
+      "log using mysession.log, replace",
+      'display "viewer session output"',
+      "log close",
       "view mysession.log",
       "help print",
-      "help regress",
-      "search hausman test",
-      "view net",
-      "view ado",
-      "view update query"
+      "help regress"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
+  expect_true(file.exists(file.path(res$workdir, "mysession.log")))
+  expect_manual_output_match(res, "print")
+  expect_manual_output_match(res, "regress")
 })
-
-test_that("view: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
-})
-

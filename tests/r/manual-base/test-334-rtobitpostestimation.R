@@ -22,12 +22,3 @@ test_that("tobitpostestimation: manual example output", {
   expect_manual_output_match(res, "Average\\s+marginal\\s+effects\\s+Number\\s+of\\s+obs\\s+=\\s+753")
 })
 
-test_that("tobitpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("mroz87")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 753L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

@@ -21,11 +21,3 @@ test_that("reg3: manual example output", {
   expect_manual_output_match(res, "wagegovt\\s+1\\.029531\\s+\\.3048424\\s+3\\.38\\s+0\\.001\\s+\\.432051\\s+1\\.627011")
 })
 
-test_that("reg3: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("klein")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

@@ -27,11 +27,3 @@ test_that("tabulatetwoway: manual example output", {
   expect_manual_output_match(res, "Above\\s+60\\s+2\\s+0\\s+0\\s+2")
 })
 
-test_that("tabulatetwoway: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("hiway2")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

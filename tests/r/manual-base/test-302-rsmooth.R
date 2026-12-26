@@ -30,16 +30,16 @@ test_that("smooth: manual example output", {
       "scatter x z time, c(l .) m(i o) ytitle(\"\")",
       "smooth 4253eh,twice z, gen(sz)",
       "label variable sz \"Smoothed series\"",
-      "scatter x z time, c(l . l) m(i o i) ytitle(\"\") || scatter sz time, c(l . l) m(i o i) ytitle(\"\") clpattern(dash_dot)"
+      "scatter x z time, c(l . l) m(i o i) ytitle(\"\") || scatter sz time, c(l . l) m(i o i) ytitle(\"\") clpattern(dash_dot)",
+      "count if !missing(sz)",
+      'display "SZ_N=" r(N)',
+      "graph export smooth.svg, replace"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("smooth: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
+  expect_equal(manual_num(res, "SZ_N"), 10)
+  expect_manual_plot_saved(res, "smooth.svg")
 })
 

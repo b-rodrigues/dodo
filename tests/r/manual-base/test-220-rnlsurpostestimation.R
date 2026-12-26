@@ -23,11 +23,3 @@ test_that("nlsurpostestimation: manual example output", {
   expect_manual_output_match(res, "_nl_1\\s+-\\.3952986\\s+\\.1083535\\s+-3\\.65\\s+0\\.000\\s+-\\.6076676\\s+-\\.1829295")
 })
 
-test_that("nlsurpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("mfgcost")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

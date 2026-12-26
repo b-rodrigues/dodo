@@ -21,12 +21,3 @@ test_that("mprobit: manual example output", {
   expect_manual_output_match(res, "nonwhite\\s+\\.8245003\\s+\\.1977582\\s+4\\.17\\s+0\\.000\\s+\\.4369013\\s+1\\.212099")
 })
 
-test_that("mprobit: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("sysdsn1")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 615L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

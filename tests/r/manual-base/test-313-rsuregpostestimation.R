@@ -26,11 +26,3 @@ test_that("suregpostestimation: manual example output", {
   expect_manual_output_match(res, "what\\s+74\\s+3019\\.459\\s+736\\.9666\\s+1481\\.199\\s+4476\\.331")
 })
 
-test_that("suregpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

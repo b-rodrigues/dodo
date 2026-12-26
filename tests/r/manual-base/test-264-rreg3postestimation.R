@@ -18,7 +18,7 @@
 test_that("reg3postestimation: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"supDem.dta\"",
+      'use "supDem.dta", clear',
       "global demand \"(qDemand: quantity price pcompete income)\"",
       "global supply \"(qSupply: quantity price praw)\"",
       "reg3 $demand $supply, endog(price)",
@@ -30,21 +30,19 @@ test_that("reg3postestimation: manual example output", {
       "replace praw = r(mean)",
       "predict demand, equation(qDemand)",
       "predict supply, equation(qSupply)",
-      "graph twoway line demand price, sort || line supply price, ytitle(\" \") legend(label(1 \"Fitted values: qDemand\") label(2 \"Fitted values: qSupply\"))"
+      "graph twoway line demand price, sort || line supply price, ytitle(\" \") legend(label(1 \"Fitted values: qDemand\") label(2 \"Fitted values: qSupply\")) saving(fitted.gph, replace)",
+      "summarize demand supply",
+      "graph export fitted.svg, replace"
     )
     , data = c("supDem")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("reg3postestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("supDem")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "\\(49 real changes made\\)")
+  expect_manual_output_match(res, "option xb assumed; fitted values")
+  expect_manual_output_match(res, "demand\\s+49")
+  expect_manual_output_match(res, "supply\\s+49")
+  expect_manual_plot_saved(res, "fitted.svg")
 })
 

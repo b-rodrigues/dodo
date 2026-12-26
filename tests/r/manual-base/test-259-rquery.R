@@ -12,10 +12,14 @@ test_that("query: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("query: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
+  expect_manual_output_match(res, "Memory settings")
+  expect_manual_output_match(res, "set maxvar\\s+5000")
+  expect_manual_output_match(res, "Output settings")
+  expect_manual_output_match(res, "set more\\s+(on|off)")
+  expect_manual_output_match(res, "set linesize\\s+80")
+  expect_manual_output_match(res, "set level\\s+95")
+  expect_manual_output_match(res, "set emptycells\\s+keep")
+  expect_manual_output_match(res, "RNG settings")
+  expect_manual_output_match(res, "Other settings")
 })
 

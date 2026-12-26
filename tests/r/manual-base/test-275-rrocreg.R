@@ -30,12 +30,3 @@ test_that("rocreg: manual example output", {
   expect_manual_output_match(res, "Bootstrap\\s+results\\s+Number\\s+of\\s+obs\\s+=\\s+109")
 })
 
-test_that("rocreg: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("hanley")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 109L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

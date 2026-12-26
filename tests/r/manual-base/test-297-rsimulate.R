@@ -9,6 +9,16 @@
 test_that("simulate: manual example output", {
   res <- run_manual_example(
     c(
+      "program drop lnsim",
+      "program lnsim, rclass",
+      "    version 19",
+      "    drop _all",
+      "    set obs 100",
+      "    generate z = exp(rnormal())",
+      "    summarize z",
+      "    return scalar mean = r(mean)",
+      "    return scalar Var = r(Var)",
+      "end",
       "set seed 1234",
       "simulate mean=r(mean) var=r(Var), reps(1000) nodots: lnsim",
       "describe *",
@@ -20,9 +30,5 @@ test_that("simulate: manual example output", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "mean\\s+1,000\\s+1\\.630648\\s+\\.2173062\\s+1\\.106372\\s+2\\.612052")
   expect_manual_output_match(res, "var\\s+1,000\\s+4\\.60798\\s+4\\.502166\\s+\\.966087\\s+70\\.5597")
-})
-
-test_that("simulate: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
 })
 

@@ -33,11 +33,3 @@ test_that("logitpostestimation: manual example output", {
   expect_manual_output_match(res, "p3\\s+58\\s+\\.2931035\\s+\\.2016268\\s+\\.1\\s+\\.5")
 })
 
-test_that("logitpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("repair")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

@@ -20,12 +20,3 @@ test_that("regress: manual example output", {
   expect_manual_output_match(res, "foreign\\s+-1\\.650029\\s+1\\.075994\\s+-1\\.53\\s+0\\.130\\s+-3\\.7955\\s+\\.4954422")
 })
 
-test_that("regress: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 74L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

@@ -31,7 +31,3 @@ test_that("setseed: manual example output", {
   expect_manual_output_match(res, "seed\\s+1073741823\\.\\s+Let's\\s+assume\\s+that\\s+you\\s+draw\\s+100,000\\s+numbers\\s+this\\s+day\\.\\s+Done\\s+for\\s+the\\s+day,\\s+you\\s+save\\s+the")
 })
 
-test_that("setseed: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
-})
-

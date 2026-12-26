@@ -9,24 +9,20 @@
 test_that("lsens: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"lbw.dta\"",
+      'use "lbw.dta", clear',
       "logistic low age i.race smoke ui",
-      "lsens",
-      "lsens, genprob(p) gensens(sens) genspec(spec) nograph"
+      "lsens, saving(lsens.gph, replace)",
+      "lsens, genprob(p) gensens(sens) genspec(spec) nograph",
+      "count if !missing(p, sens, spec)",
+      'display "N_SENS=" r(N)',
+      "graph export lsens.svg, replace"
     )
     , data = c("lbw")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("lsens: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("lbw")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_plot_saved(res, "lsens.svg")
+  expect_gt(manual_num(res, "N_SENS"), 0)
 })
 

@@ -20,11 +20,3 @@ test_that("pwmeanpostestimation: manual example output", {
   expect_manual_output_match(res, "fertilizer\\s+18-24-06\\s+instead\\s+of\\s+fertilizer\\s+29-03-04\\s+is\\s+significantly\\s+different\\s+from\\s+10%\\.")
 })
 
-test_that("pwmeanpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("yield")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

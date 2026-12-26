@@ -9,25 +9,23 @@
 test_that("qc: manual example output", {
   res <- run_manual_example(
     c(
-      "use \"ncu.dta\"",
+      'use "ncu.dta", clear',
       "describe",
       "list in 1/5",
-      "cchart defects day, title(c chart for nonconforming transistors)"
+      "cchart defects day, title(c chart for nonconforming transistors) saving(cchart.gph, replace)",
+      "graph export cchart.svg, replace"
     )
     , data = c("ncu")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("qc: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("ncu")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 30L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "1\\.\\s+1\\s+7")
+  expect_manual_output_match(res, "5\\.\\s+5\\s+9")
+  expect_manual_output_match(res, "20\\.36729")
+  expect_manual_output_match(res, "10\\.6")
+  expect_manual_output_match(res, "\\.8327076")
+  expect_manual_output_match(res, "0 units are out of control\\.")
+  expect_manual_plot_saved(res, "cchart.svg")
 })
 

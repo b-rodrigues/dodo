@@ -10,20 +10,26 @@
 test_that("setrng: manual example output", {
   res <- run_manual_example(
     c(
+      "clear",
+      "set obs 1",
       "set seed_mt64 482637",
       "generate u = runiform_mt64()",
       "local state = c(rngstate_mt64)",
       "generate l = rlogistic_mt64()",
-      "set rngstate_mt64 ‘state'"
+      "set rngstate_mt64 `state'",
+      "generate l2 = rlogistic_mt64()",
+      "generate diff = abs(l2 - l)",
+      "count if diff > 1e-12",
+      'display "RNG_MISMATCH=" r(N)',
+      "summarize u l l2"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("setrng: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
+  expect_equal(manual_num(res, "RNG_MISMATCH"), 0)
+  expect_manual_output_match(res, "u\\s+1")
+  expect_manual_output_match(res, "l\\s+1")
+  expect_manual_output_match(res, "l2\\s+1")
 })
 

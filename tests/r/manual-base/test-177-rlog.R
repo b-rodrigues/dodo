@@ -16,10 +16,10 @@ test_that("log: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("log: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
+  expect_manual_output_match(res, "name:\\s+<unnamed>")
+  expect_manual_output_match(res, "log:\\s+.*myfile\\.smcl")
+  expect_manual_output_match(res, "log type:\\s+smcl")
+  expect_true(file.exists(file.path(res$workdir, "myfile.smcl")))
+  expect_gt(file.info(file.path(res$workdir, "myfile.smcl"))$size, 0)
 })
 

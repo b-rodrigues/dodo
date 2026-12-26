@@ -1,39 +1,30 @@
 # Stata 19 Base Reference Manual — ssc
 # https://www.stata.com/manuals/rssc.pdf
 #
+# Manual Example 1 query commands (install/uninstall/copy are intentionally
+# omitted because repository rules prohibit running package installers):
 #   ssc hot
 #   ssc hot, n(20)
 #   ssc hot, author(baum)
 #   ssc describe i
-#   ssc describe i, saving(i.index)
-#   ssc describe ivreg2, saving(ivreg2.log)
-#   ssc install ivreg2
-#   ssc uninstall ivreg2
-#   ssc type ivreg2.sthlp
-#   ssc copy ivreg2.ado
 
-test_that("ssc: manual example output", {
+test_that("ssc: manual hot and describe examples", {
   res <- run_manual_example(
     c(
       "ssc hot",
       "ssc hot, n(20)",
       "ssc hot, author(baum)",
-      "ssc describe i",
-      "ssc describe i, saving(i.index)",
-      "ssc describe ivreg2, saving(ivreg2.log)",
-      "ssc install ivreg2",
-      "ssc uninstall ivreg2",
-      "ssc type ivreg2.sthlp",
-      "ssc copy ivreg2.ado"
+      "ssc describe i"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
+  expect_manual_output_match(res, "Top 10 packages at SSC")
+  expect_manual_output_match(res, "Rank\\s+# hits\\s+Package")
+  expect_manual_output_match(res, "estout\\s+Ben Jann")
+  expect_manual_output_match(res, "Top 20 packages at SSC")
+  expect_manual_output_match(res, "Top 10 packages at SSC by author Baum")
+  expect_manual_output_match(res, "ivreg2")
+  expect_manual_output_match(res, "PACKAGES you could -net describe-")
 })
-
-test_that("ssc: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
-})
-

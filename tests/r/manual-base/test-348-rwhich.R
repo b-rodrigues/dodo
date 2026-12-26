@@ -7,17 +7,14 @@
 test_that("which: manual example output", {
   res <- run_manual_example(
     c(
-      "which test",
-      "which myprog"
+      "which summarize",
+      "capture which junk",
+      'display "WHICH_RC=" _rc'
     )
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
-
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("which: R oracle validates manual example dataset", {
-  expect_true(TRUE)  # manual example uses immediate data
+  expect_manual_output_match(res, "built-in command:\\s+summarize")
+  expect_manual_output_match(res, "command junk not found as either built-in or ado-file")
+  expect_equal(manual_num(res, "WHICH_RC"), 111)
 })
 

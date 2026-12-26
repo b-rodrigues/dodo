@@ -40,11 +40,3 @@ test_that("tablemultiway: manual example output", {
   expect_manual_output_match(res, "Table\\s+1:\\s+7\\s+x\\s+2")
 })
 
-test_that("tablemultiway: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("nhanes2l")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

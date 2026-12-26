@@ -21,14 +21,10 @@ test_that("mprobitpostestimation: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("mprobitpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("sysdsn1")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "option pr assumed; predicted probabilities")
+  expect_manual_output_match(res, "1\\.\\s+\\.5961306\\s+\\.3741824\\s+\\.029687\\s+Indemnity")
+  expect_manual_output_match(res, "2\\.\\s+\\.4719296\\s+\\.4972289\\s+\\.0308415\\s+Prepaid")
+  expect_manual_output_match(res, "5\\.\\s+\\.5063069\\s+\\.4629773\\s+\\.0307158\\s+\\.")
+  expect_manual_output_match(res, "10\\.\\s+\\.5734057\\s+\\.3316601\\s+\\.0949342\\s+Prepaid")
 })
 

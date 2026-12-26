@@ -48,12 +48,3 @@ test_that("setrngstream: manual example output", {
   expect_manual_output_match(res, "foreign\\s+-2\\.221682\\s+1\\.090115\\s+-2\\.04\\s+0\\.042\\s+-4\\.358267\\s+-\\.0850957")
 })
 
-test_that("setrngstream: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 74L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

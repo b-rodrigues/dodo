@@ -387,7 +387,7 @@ impl Interpreter {
         if let Some(sum_col) = summarize_index {
             let sum_name = &dataset.variables[sum_col].name;
             for rows_in_group in &partitions {
-                let mut grouped: HashMap<String, (Vec<f64>, Vec<f64>)> = HashMap::new();
+                let mut grouped: Vec<(Cell, String, Vec<f64>, Vec<f64>)> = Vec::new();
                 let mut all_values: Vec<f64> = Vec::new();
                 let mut all_weights: Vec<f64> = Vec::new();
                 let mut total_w = 0usize;
@@ -412,12 +412,22 @@ impl Interpreter {
                     let key = match cat_cell {
                         Cell::Missing => ".".to_string(),
                         Cell::ExtendedMissing(value) => value.to_string(),
-                        Cell::Number(value) => format_stata_number(*value),
+                        Cell::Number(value) => {
+                            let raw = format_stata_number(*value);
+                            super::coef_table::lookup_value_label(Some(dataset), name, &raw)
+                                .unwrap_or(raw)
+                        }
                         Cell::String(value) => value.clone(),
                     };
-                    let entry = grouped.entry(key).or_default();
-                    entry.0.push(val);
-                    entry.1.push(w as f64);
+                    if let Some(entry) = grouped
+                        .iter_mut()
+                        .find(|(cell, _, _, _)| crate::dataset::compare_cells(cell, cat_cell) == std::cmp::Ordering::Equal)
+                    {
+                        entry.2.push(val);
+                        entry.3.push(w as f64);
+                    } else {
+                        grouped.push((cat_cell.clone(), key, vec![val], vec![w as f64]));
+                    }
                     all_values.push(val);
                     all_weights.push(w as f64);
                     total_w += w;
@@ -444,9 +454,8 @@ impl Interpreter {
                         grp_lbl.as_str()
                     };
                     println!("{:>12} |        Mean    Std. dev.       Freq.", grp_hdr);
-                    let mut entries: Vec<_> = grouped.into_iter().collect();
-                    entries.sort_by(|left, right| left.0.cmp(&right.0));
-                    for (key, (vals, ws)) in entries {
+                    grouped.sort_by(|left, right| crate::dataset::compare_cells(&left.0, &right.0));
+                    for (_, key, vals, ws) in grouped {
                         let w_opt = weight_index.map(|_| ws.as_slice());
                         print_tab_summary_row(&key, &vals, w_opt);
                     }

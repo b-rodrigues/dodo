@@ -31,12 +31,3 @@ test_that("nestreg: manual example output", {
   expect_manual_output_match(res, "_cons\\s+618\\.3935\\s+35\\.15416\\s+17\\.59\\s+0\\.000\\s+547\\.7113\\s+689\\.0756")
 })
 
-test_that("nestreg: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("census4")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 50L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

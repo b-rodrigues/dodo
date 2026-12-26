@@ -44,12 +44,3 @@ test_that("stepwise: manual example output", {
   expect_manual_output_match(res, "c\\.weight\\s+1\\.77e-06\\s+6\\.20e-07\\s+2\\.86\\s+0\\.006\\s+5\\.37e-07\\s+3\\.01e-06")
 })
 
-test_that("stepwise: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 74L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

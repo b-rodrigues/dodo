@@ -3946,6 +3946,7 @@ impl Interpreter {
         env.noisily = !self.options.quiet;
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
+        env.level = self.default_level;
         env
     }
 
@@ -4046,6 +4047,7 @@ impl Interpreter {
         env.noisily = !self.options.quiet;
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
+        env.level = self.default_level;
         env
     }
 

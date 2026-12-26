@@ -20,11 +20,3 @@ test_that("tabulateoneway: manual example output", {
   expect_manual_output_match(res, "spdlimit\\s+39\\s+55\\s+5\\.848977\\s+40\\s+70")
 })
 
-test_that("tabulateoneway: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("hiway")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

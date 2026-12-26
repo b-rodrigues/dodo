@@ -29,12 +29,3 @@ test_that("pwcompare: manual example output", {
   expect_manual_output_match(res, "fertilizers\\s+10-10-10\\s+and\\s+10-08-22\\s+are\\s+equivalent—as\\s+we\\s+would\\s+do\\s+for\\s+18-24-06\\s+vs\\s+10-10-10,\\s+29-03-")
 })
 
-test_that("pwcompare: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("yield")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 200L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

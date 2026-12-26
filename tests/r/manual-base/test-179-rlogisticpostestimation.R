@@ -51,11 +51,3 @@ test_that("logisticpostestimation: manual example output", {
   expect_manual_output_match(res, "r\\s+189\\s+-\\.0242299\\s+\\.9970949\\s+-2\\.283885\\s+3\\.126763")
 })
 
-test_that("logisticpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("lbw")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

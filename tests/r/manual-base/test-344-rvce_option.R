@@ -35,12 +35,3 @@ test_that("vce_option: manual example output", {
   expect_manual_output_match(res, "_cons\\s+55\\.82001\\s+5\\.031107\\s+11\\.09\\s+0\\.000\\s+45\\.79303\\s+65\\.84699")
 })
 
-test_that("vce_option: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 74L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

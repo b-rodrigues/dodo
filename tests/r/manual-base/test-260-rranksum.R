@@ -23,11 +23,3 @@ test_that("ranksum: manual example output", {
   expect_manual_output_match(res, "no\\s+7\\s+5\\s+12")
 })
 
-test_that("ranksum: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("fuel2")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

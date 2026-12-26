@@ -17,14 +17,10 @@ test_that("ologitpostestimation: manual example output", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # no numeric manual output pattern extracted
-})
-
-test_that("ologitpostestimation: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("fullauto")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
+  expect_manual_output_match(res, "option pr assumed; predicted probabilities")
+  expect_manual_output_match(res, "3\\.\\s+\\.0033341\\s+\\.0393056\\s+AMC\\s+Spirit")
+  expect_manual_output_match(res, "44\\.\\s+\\.015697\\s+\\.1594413\\s+Merc\\.\\s+Monarch")
+  expect_manual_output_match(res, "53\\.\\s+\\.065272\\s+\\.4165188\\s+Peugeot\\s+604")
+  expect_manual_output_match(res, "63\\.\\s+\\.0294961\\s+\\.2585825\\s+Pont\\.\\s+Phoenix")
 })
 

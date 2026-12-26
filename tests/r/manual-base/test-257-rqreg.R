@@ -22,12 +22,3 @@ test_that("qreg: manual example output", {
   expect_manual_output_match(res, "_cons\\s+3\\s+12\\.89207\\s+0\\.23\\s+0\\.822\\s+-26\\.72916\\s+32\\.72916")
 })
 
-test_that("qreg: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("twogrp")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 10L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

@@ -24,12 +24,3 @@ test_that("predict: manual example output", {
   expect_manual_output_match(res, "_cons\\s+48\\.9183\\s+5\\.871851\\s+8\\.33\\s+0\\.000\\s+36\\.66983\\s+61\\.16676")
 })
 
-test_that("predict: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 22L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

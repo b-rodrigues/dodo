@@ -1522,16 +1522,18 @@ impl Interpreter {
             });
             return Ok(());
         }
+        if main.trim() == "_all" || main.trim() == "*" {
+            if let Some(dataset) = self.dataset.as_mut() {
+                dataset.variables.clear();
+                dataset.rows.clear();
+                dataset.sort_order.clear();
+            }
+            return Ok(());
+        }
         let dataset = self
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        if main.trim() == "_all" || main.trim() == "*" {
-            dataset.variables.clear();
-            dataset.rows.clear();
-            dataset.sort_order.clear();
-            return Ok(());
-        }
         let cols = expand_varlist_columns(dataset, &main)?;
         if cols.is_empty() {
             return Err("drop requires variable names or an if/in condition".to_string());

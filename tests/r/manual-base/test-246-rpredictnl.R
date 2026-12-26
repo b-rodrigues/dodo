@@ -31,12 +31,3 @@ test_that("predictnl: manual example output", {
   expect_manual_output_match(res, "ptl\\s+\\.365667\\s+\\.1921201\\s+1\\.90\\s+0\\.057\\s+-\\.0108815\\s+\\.7422154")
 })
 
-test_that("predictnl: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("lbw")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 189L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

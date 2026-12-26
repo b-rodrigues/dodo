@@ -5311,6 +5311,50 @@ impl Interpreter {
             }
         });
 
+        let clogit_pc1: Option<Vec<Option<f64>>> = if effective_mode == "pr"
+            && fitted.kind == ModelKind::Clogit
+        {
+            self.dataset.as_ref().map(|dataset| {
+                let n = dataset.row_count();
+                let mut out = vec![None; n];
+                let group_name = fitted.extra_e.get("group").and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                });
+                if let Some(gcol) = group_name.and_then(|g| dataset.column_index(g).ok()) {
+                    let mut groups: HashMap<String, Vec<(usize, f64)>> = HashMap::new();
+                    for row_idx in 0..n {
+                        if !fitted.sample_mask.get(row_idx).copied().unwrap_or(true) {
+                            continue;
+                        }
+                        let gcell = &dataset.rows[row_idx][gcol];
+                        if gcell.is_missing() {
+                            continue;
+                        }
+                        if let Some(xb) = fitted.predict_xb(dataset, row_idx) {
+                            let key = crate::regression::cell_key_string(gcell);
+                            groups.entry(key).or_default().push((row_idx, xb));
+                        }
+                    }
+                    for entries in groups.values() {
+                        let max_xb = entries
+                            .iter()
+                            .map(|(_, xb)| *xb)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        let denom: f64 = entries.iter().map(|(_, xb)| (xb - max_xb).exp()).sum();
+                        if denom > 0.0 && denom.is_finite() {
+                            for &(row_idx, xb) in entries {
+                                out[row_idx] = Some((xb - max_xb).exp() / denom);
+                            }
+                        }
+                    }
+                }
+                out
+            })
+        } else {
+            None
+        };
+
         let values = {
             let dataset = self
                 .dataset
@@ -5513,6 +5557,11 @@ impl Interpreter {
                                 (Some(xb), true) => Some(crate::regression::normal_cdf(xb * (-zg).exp())),
                                 _ => None,
                             }
+                        }
+                        "pr" if fitted.kind == ModelKind::Clogit => {
+                            clogit_pc1
+                                .as_ref()
+                                .and_then(|v| v.get(row_idx).copied().flatten())
                         }
                         "pr" => {
                             if let Some(oc) = outcome_opt {

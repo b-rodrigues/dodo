@@ -39,11 +39,3 @@ test_that("tableregression: manual example output", {
   expect_manual_output_match(res, "Coefficient\\s+84\\.08037\\s+61\\.70456\\s+71\\.27096")
 })
 
-test_that("tableregression: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("nhanes2l")))
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

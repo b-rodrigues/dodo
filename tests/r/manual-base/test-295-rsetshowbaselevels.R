@@ -39,12 +39,3 @@ test_that("setshowbaselevels: manual example output", {
   expect_manual_output_match(res, "Other\\s+-\\.167627\\s+5\\.989703\\s+-0\\.03\\s+0\\.978\\s+-12\\.16644\\s+11\\.83119")
 })
 
-test_that("setshowbaselevels: R oracle validates manual example dataset", {
-  d <- as.data.frame(haven::read_dta(manual_data_path("cholesterol2")))
-  expect_gt(nrow(d), 0L)
-  expect_gte(nrow(d), 70L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-

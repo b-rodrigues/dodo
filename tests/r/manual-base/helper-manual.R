@@ -32,6 +32,16 @@ expect_manual_output_match <- function(res, pattern) {
   )
 }
 
+# Assert that a graph-producing manual example actually wrote the expected
+# exported graph file.
+expect_manual_plot_saved <- function(res, filename) {
+  path <- file.path(res$workdir, filename)
+  expect_true(file.exists(path), info = paste("Expected graph not found:", path, "\n", res$output))
+  if (file.exists(path)) {
+    expect_gt(file.info(path)$size, 0)
+  }
+}
+
 # Load one of the small datasets bundled with the repository.
 manual_auto_df <- function() {
   auto_path <- file.path(

@@ -28,11 +28,3 @@ test_that("tabstat: manual example output", {
   expect_manual_output_match(res, "Min\\s+3,291\\s+1,800\\s+12\\s+1")
 })
 
-test_that("tabstat: R oracle validates manual example dataset", {
-  d <- as.data.frame(manual_auto_df())
-  expect_gt(nrow(d), 0L)
-  num_cols <- vapply(d, is.numeric, logical(1))
-  expect_true(any(num_cols))
-  expect_true(all(is.finite(as.matrix(d[, num_cols, drop = FALSE])) | is.na(as.matrix(d[, num_cols, drop = FALSE]))))
-})
-
