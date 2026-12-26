@@ -2194,6 +2194,28 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(if last.is_finite() { Cell::Number(last) } else { Cell::Missing })
         }
+        "autocode" => {
+            if values.len() != 4 {
+                return Err("autocode() requires 4 arguments".to_string());
+            }
+            let (Some(x), Some(n_raw), Some(x0), Some(x1)) = (
+                values[0].as_number(),
+                values[1].as_number(),
+                values[2].as_number(),
+                values[3].as_number(),
+            ) else {
+                return Ok(Cell::Missing);
+            };
+            let n = n_raw.floor() as i64;
+            if n <= 0 || x1 <= x0 {
+                return Ok(Cell::Missing);
+            }
+            let step = (x1 - x0) / (n as f64);
+            let mut k = ((x - x0) / step).ceil() as i64;
+            if k < 1 { k = 1; }
+            if k > n { k = n; }
+            Ok(Cell::Number(x0 + (k as f64) * step))
+        }
         "inrange" => {
             if values.len() != 3 {
                 return Err("inrange() requires 3 arguments".to_string());

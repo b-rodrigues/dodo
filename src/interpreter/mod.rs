@@ -1829,6 +1829,10 @@ impl Interpreter {
                 self.exec_reshape(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "stack" => {
+                self.exec_stack(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "xpose" => {
                 self.exec_xpose(rest)?;
                 Ok(Flow::Normal)

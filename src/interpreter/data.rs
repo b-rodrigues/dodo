@@ -4454,6 +4454,96 @@ impl Interpreter {
     }
 
     /// Stata `[D] xpose`: transposes the dataset in memory (`xpose, clear [format varname promote]`).
+    pub(super) fn exec_stack(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let mut into_vars: Vec<String> = Vec::new();
+        let mut clear = false;
+        let mut group_opt: Option<usize> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "clear" {
+                clear = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["into"]) {
+                into_vars = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["group", "g"]) {
+                group_opt = inner.trim().parse::<usize>().ok();
+            }
+        }
+        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        if !clear {
+            return Err(rc_err(4, "no; data in memory would be lost"));
+        }
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let src_cols = expand_varlist_columns(ds, &var_str)?;
+        if src_cols.is_empty() {
+            return Err(rc_err(100, "varlist required"));
+        }
+        let k = if let Some(g) = group_opt {
+            g.max(1)
+        } else if !into_vars.is_empty() {
+            into_vars.len()
+        } else {
+            return Err(rc_err(198, "stack requires group(#) or into(newvarlist)"));
+        };
+        if src_cols.len() % k != 0 {
+            return Err(rc_err(198, "number of variables must be a multiple of groups"));
+        }
+        let n_groups = src_cols.len() / k;
+        let out_names: Vec<String> = if !into_vars.is_empty() {
+            if into_vars.len() != k {
+                return Err(rc_err(198, "into() length does not match number of stacked columns"));
+            }
+            into_vars
+        } else {
+            src_cols[..k].iter().map(|&c| ds.variables[c].name.clone()).collect()
+        };
+        let mut new_vars = vec![VariableMeta {
+            name: "_stack".to_string(),
+            storage_type: VariableType::Int,
+            format: "%8.0g".to_string(),
+            value_label: String::new(),
+            label: String::new(),
+        }];
+        for (j, nm) in out_names.iter().enumerate() {
+            let src_meta = &ds.variables[src_cols[j]];
+            new_vars.push(VariableMeta {
+                name: nm.clone(),
+                storage_type: src_meta.storage_type.clone(),
+                format: src_meta.format.clone(),
+                value_label: src_meta.value_label.clone(),
+                label: src_meta.label.clone(),
+            });
+        }
+        let mut new_rows = Vec::new();
+        for g in 0..n_groups {
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                let mut nr = Vec::with_capacity(k + 1);
+                nr.push(Cell::Number((g + 1) as f64));
+                for j in 0..k {
+                    nr.push(row[src_cols[g * k + j]].clone());
+                }
+                new_rows.push(nr);
+            }
+        }
+        self.dataset = Some(Dataset {
+            release: ds.release,
+            byte_order: ds.byte_order,
+            dataset_label: ds.dataset_label.clone(),
+            timestamp: ds.timestamp.clone(),
+            variables: new_vars,
+            rows: new_rows,
+            value_labels: ds.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        });
+        Ok(())
+    }
+
     pub(super) fn exec_xpose(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         if !main.trim().is_empty() {

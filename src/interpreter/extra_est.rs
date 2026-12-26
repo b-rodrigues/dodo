@@ -6453,7 +6453,7 @@ impl Interpreter {
                     if tiecorrected {
                         sum_pv += (lo as f64 + 0.5 * (hi - lo) as f64) / n0;
                     } else {
-                        sum_pv += hi as f64 / n0;
+                        sum_pv += lo as f64 / n0;
                     }
                 }
                 sum_pv / cases.len() as f64

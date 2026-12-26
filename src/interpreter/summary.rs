@@ -372,6 +372,15 @@ impl Interpreter {
         let mut matrow_name: Option<String> = None;
         let mut matcol_name: Option<String> = None;
         let mut summarize_var: Option<String> = None;
+        let mut sum_explicit_stats = false;
+        let mut sum_means = false;
+        let mut sum_sd = false;
+        let mut sum_freq = false;
+        let mut sum_obs = false;
+        let mut sum_nomeans = false;
+        let mut sum_nosd = false;
+        let mut sum_nofreq = false;
+        let mut sum_noobs = false;
         let mut generate_stub: Option<String> = None;
         for option_owned in split_option_tokens(options) {
             let option = option_owned.as_str();
@@ -420,6 +429,7 @@ impl Interpreter {
                 show_cell = true;
             } else if is_twoway && option.eq_ignore_ascii_case("nofreq") {
                 nofreq = true;
+                sum_nofreq = true;
             } else if is_twoway && option.eq_ignore_ascii_case("nokey") {
                 // accepted formatting option
             } else if is_twoway
@@ -430,18 +440,30 @@ impl Interpreter {
                 plot_opt = true;
             } else if let Some(inner) = parse_tab_summarize_option(option) {
                 summarize_var = Some(inner);
-            } else if option.eq_ignore_ascii_case("means")
-                || option.eq_ignore_ascii_case("standard")
-                || option.eq_ignore_ascii_case("freq")
-                || option.eq_ignore_ascii_case("obs")
-                || option.eq_ignore_ascii_case("nomeans")
-                || option.eq_ignore_ascii_case("nostandard")
+            } else if option.eq_ignore_ascii_case("means") || option.eq_ignore_ascii_case("mean") {
+                sum_explicit_stats = true;
+                sum_means = true;
+            } else if option.eq_ignore_ascii_case("standard") || option.eq_ignore_ascii_case("sd") || option.eq_ignore_ascii_case("st") {
+                sum_explicit_stats = true;
+                sum_sd = true;
+            } else if option.eq_ignore_ascii_case("freq") {
+                sum_explicit_stats = true;
+                sum_freq = true;
+            } else if option.eq_ignore_ascii_case("obs") {
+                sum_explicit_stats = true;
+                sum_obs = true;
+            } else if option.eq_ignore_ascii_case("nomeans") {
+                sum_nomeans = true;
+            } else if option.eq_ignore_ascii_case("nostandard")
                 || option.eq_ignore_ascii_case("nost")
                 || option.eq_ignore_ascii_case("nostd")
-                || option.eq_ignore_ascii_case("nofreq")
-                || option.eq_ignore_ascii_case("noobs")
             {
-                // tabulate, summarize() display options
+                sum_nosd = true;
+            } else if option.eq_ignore_ascii_case("nofreq") {
+                nofreq = true;
+                sum_nofreq = true;
+            } else if option.eq_ignore_ascii_case("noobs") {
+                sum_noobs = true;
             } else {
                 return Err(format!("tabulate option is not implemented: {option}"));
             }
@@ -505,7 +527,138 @@ impl Interpreter {
             .ok_or_else(|| "no data in memory".to_string())?;
 
         if let Some(sum_col) = summarize_index {
+            let show_m = if sum_explicit_stats { sum_means } else { !sum_nomeans };
+            let show_s = if sum_explicit_stats { sum_sd } else { !sum_nosd };
+            let show_f = if sum_explicit_stats { sum_freq } else { !sum_nofreq && !sum_noobs };
+            let _ = sum_obs;
             let sum_name = &dataset.variables[sum_col].name;
+            if is_twoway {
+                let col_idx2 = dataset.column_index(&names[1])?;
+                let row_name = &names[0];
+                let col_name = &names[1];
+                let sum_lbl = &dataset.variables[sum_col].label;
+                let sum_title = if sum_lbl.is_empty() { sum_name.as_str() } else { sum_lbl.as_str() };
+                for rows_in_group in &partitions {
+                    let mut row_keys: Vec<(Cell, String)> = Vec::new();
+                    let mut col_keys: Vec<(Cell, String)> = Vec::new();
+                    let mut cells_data: HashMap<(String, String), (Vec<f64>, Vec<f64>)> = HashMap::new();
+                    let mut row_totals: HashMap<String, (Vec<f64>, Vec<f64>)> = HashMap::new();
+                    let mut col_totals: HashMap<String, (Vec<f64>, Vec<f64>)> = HashMap::new();
+                    let mut grand: (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+                    let mut total_w = 0usize;
+                    let fmt_key = |cell: &Cell, vname: &str| -> String {
+                        match cell {
+                            Cell::Missing => ".".to_string(),
+                            Cell::ExtendedMissing(v) => v.to_string(),
+                            Cell::Number(v) => {
+                                let raw = format_stata_number(*v);
+                                if nolabel { raw } else {
+                                    super::coef_table::lookup_value_label(Some(dataset), vname, &raw).unwrap_or(raw)
+                                }
+                            }
+                            Cell::String(v) => v.clone(),
+                        }
+                    };
+                    for &ri in rows_in_group {
+                        if !mask[ri] { continue; }
+                        let rc = &dataset.rows[ri][index];
+                        let cc = &dataset.rows[ri][col_idx2];
+                        if !include_missing && (rc.is_missing() || cc.is_missing()) { continue; }
+                        let Cell::Number(val) = dataset.rows[ri][sum_col] else { continue; };
+                        let w = match weight_index {
+                            Some(wc) => fweight_for_row(dataset, wc, ri)?,
+                            None => 1,
+                        };
+                        if w == 0 { continue; }
+                        let rk = fmt_key(rc, row_name);
+                        let ck = fmt_key(cc, col_name);
+                        if !row_keys.iter().any(|(_, k)| k == &rk) { row_keys.push((rc.clone(), rk.clone())); }
+                        if !col_keys.iter().any(|(_, k)| k == &ck) { col_keys.push((cc.clone(), ck.clone())); }
+                        let e = cells_data.entry((rk.clone(), ck.clone())).or_default();
+                        e.0.push(val); e.1.push(w as f64);
+                        let re = row_totals.entry(rk).or_default();
+                        re.0.push(val); re.1.push(w as f64);
+                        let ce = col_totals.entry(ck).or_default();
+                        ce.0.push(val); ce.1.push(w as f64);
+                        grand.0.push(val); grand.1.push(w as f64);
+                        total_w += w;
+                    }
+                    row_keys.sort_by(|a, b| crate::dataset::compare_cells(&a.0, &b.0));
+                    col_keys.sort_by(|a, b| crate::dataset::compare_cells(&a.0, &b.0));
+                    let mut r_map = HashMap::new();
+                    r_map.insert("N".to_string(), Cell::Number(total_w as f64));
+                    r_map.insert("r".to_string(), Cell::Number(row_keys.len() as f64));
+                    r_map.insert("c".to_string(), Cell::Number(col_keys.len() as f64));
+                    last_r = Some(r_map);
+                    if !quiet {
+                        print_group_header(dataset, &key_columns, rows_in_group);
+                        let mut parts = Vec::new();
+                        if show_m { parts.push("Means"); }
+                        if show_s { parts.push("Standard Deviations"); }
+                        if show_f { parts.push("Frequencies"); }
+                        let desc = match parts.len() {
+                            0 => String::new(),
+                            1 => parts[0].to_string(),
+                            2 => format!("{} and {}", parts[0], parts[1]),
+                            _ => format!("{}, {} and {}", parts[0], parts[1], parts[2]),
+                        };
+                        println!("{desc} of {sum_title}");
+                        let mut hdr = format!("{:>10} |", row_name);
+                        for (_, ck) in &col_keys { hdr.push_str(&format!("  {ck:>10}")); }
+                        hdr.push_str("  |     Total");
+                        println!("{hdr}");
+                        println!("{}", "-".repeat(hdr.len()));
+                        let calc_msf = |pair: Option<&(Vec<f64>, Vec<f64>)>| -> (Option<f64>, Option<f64>, usize) {
+                            let Some((vs, ws)) = pair else { return (None, None, 0); };
+                            if vs.is_empty() { return (None, None, 0); }
+                            let sw: f64 = ws.iter().sum();
+                            let mean = vs.iter().zip(ws).map(|(v, w)| v * w).sum::<f64>() / sw;
+                            let sd = if sw > 1.0 {
+                                let ss = vs.iter().zip(ws).map(|(v, w)| w * (v - mean).powi(2)).sum::<f64>();
+                                Some((ss / (sw - 1.0)).sqrt())
+                            } else {
+                                Some(0.0)
+                            };
+                            (Some(mean), sd, sw.round() as usize)
+                        };
+                        let print_row = |rlbl: &str, row_pair: &(Vec<f64>, Vec<f64>), is_total: bool| {
+                            let row_stats: Vec<(Option<f64>, Option<f64>, usize)> = col_keys
+                                .iter()
+                                .map(|(_, ck)| {
+                                    if is_total { calc_msf(col_totals.get(ck)) } else { calc_msf(cells_data.get(&(rlbl.to_string(), ck.clone()))) }
+                                })
+                                .collect();
+                            let tot_stat = calc_msf(Some(row_pair));
+                            if show_m {
+                                print!("{rlbl:>10} |");
+                                for (m, _, _) in &row_stats {
+                                    print!("  {:>10}", m.map(|x| coef_table::fmt_g(x, 9)).unwrap_or_else(|| ".".to_string()));
+                                }
+                                println!("  | {:>9}", tot_stat.0.map(|x| coef_table::fmt_g(x, 9)).unwrap_or_else(|| ".".to_string()));
+                            }
+                            if show_s {
+                                print!("{:>10} |", if show_m { "" } else { rlbl });
+                                for (_, s, _) in &row_stats {
+                                    print!("  {:>10}", s.map(|x| coef_table::fmt_g(x, 9)).unwrap_or_else(|| ".".to_string()));
+                                }
+                                println!("  | {:>9}", tot_stat.1.map(|x| coef_table::fmt_g(x, 9)).unwrap_or_else(|| ".".to_string()));
+                            }
+                            if show_f {
+                                print!("{:>10} |", if show_m || show_s { "" } else { rlbl });
+                                for (_, _, f) in &row_stats { print!("  {:>10}", f); }
+                                println!("  | {:>9}", tot_stat.2);
+                            }
+                        };
+                        for (_, rk) in &row_keys {
+                            if let Some(rp) = row_totals.get(rk) {
+                                print_row(rk, rp, false);
+                            }
+                        }
+                        println!("{}", "-".repeat(hdr.len()));
+                        print_row("Total", &grand, true);
+                    }
+                }
+            } else {
             for rows_in_group in &partitions {
                 let mut grouped: Vec<(Cell, String, Vec<f64>, Vec<f64>)> = Vec::new();
                 let mut all_values: Vec<f64> = Vec::new();
@@ -584,6 +737,7 @@ impl Interpreter {
                         print_tab_summary_row("Total", &all_values, w_opt);
                     }
                 }
+            }
             }
         } else {
             for rows_in_group in &partitions {
@@ -7913,27 +8067,60 @@ impl Interpreter {
             extra_e: HashMap::new(),
         });
 
+        let t_crit = if df_r >= 1.0 {
+            crate::regression::t_inv_cdf(0.5 + level / 200.0, df_r)
+        } else {
+            1.959963984540054
+        };
+        // Populate r(table) matrix (9 x p): b, se, t, pvalue, ll, ul, df, crit, eform.
+        let mut t_data = vec![0.0_f64; 9 * p];
+        for i in 0..p {
+            let b = b_vec[i];
+            let se = ses[i];
+            let t_stat = if se > 0.0 { b / se } else { f64::NAN };
+            let pval = if t_stat.is_finite() && df_r >= 1.0 {
+                crate::regression::t_two_sided_p(t_stat.abs(), df_r)
+            } else {
+                f64::NAN
+            };
+            t_data[i] = b;
+            t_data[p + i] = se;
+            t_data[2 * p + i] = t_stat;
+            t_data[3 * p + i] = pval;
+            t_data[4 * p + i] = b - t_crit * se;
+            t_data[5 * p + i] = b + t_crit * se;
+            t_data[6 * p + i] = df_r;
+            t_data[7 * p + i] = t_crit;
+            t_data[8 * p + i] = 0.0;
+        }
+        self.r_matrices.insert(
+            "table".to_string(),
+            StataMatrix {
+                rows: 9,
+                cols: p,
+                data: t_data,
+                row_names: vec![
+                    "b".into(), "se".into(), "t".into(), "pvalue".into(),
+                    "ll".into(), "ul".into(), "df".into(), "crit".into(), "eform".into(),
+                ],
+                col_names: col_names.clone(),
+                row_eqs: vec![String::new(); 9],
+                col_eqs: col_eqs.clone(),
+            },
+        );
+
         if !quiet {
             let title = if is_total { "Total estimation" } else { "Mean estimation" };
             let col_hdr = if is_total { "Total" } else { "Mean" };
             if !noheader {
                 println!("{title:<32} Number of obs = {:>10}", coef_table::fmt_int_commas(valid_rows.len()));
             }
-            let t_crit = if df_r >= 1.0 {
-                let alpha = (1.0 - level / 100.0) / 2.0;
-                evaluate(&format!("invttail({df_r}, {alpha})"), &self.scalar_env())
-                    .ok()
-                    .and_then(|c| c.as_number())
-                    .unwrap_or(1.959963984540054)
-            } else {
-                1.959963984540054
-            };
             println!("{:>12}   {:>10}  Std. err.     [{:.0}% conf. interval]", "", col_hdr, level);
             println!("-------------+------------------------------------------------");
             let mut last_eq = String::new();
             for i in 0..p {
-                if over_cols.len() == 1 && col_eqs[i] != last_eq {
-                    println!("{:>12}", format!("c.{}@{}", col_eqs[i], over_vars[0]));
+                if !over_cols.is_empty() && col_eqs[i] != last_eq {
+                    println!("{:>12}", format!("c.{}@{}", col_eqs[i], over_vars.join("#")));
                     last_eq = col_eqs[i].clone();
                 }
                 let lbl = if over_cols.is_empty() {
@@ -7942,7 +8129,16 @@ impl Interpreter {
                     coef_table::lookup_value_label(self.dataset.as_ref(), &over_vars[0], &col_names[i])
                         .unwrap_or_else(|| col_names[i].clone())
                 } else {
-                    format!("{}:{}", col_eqs[i], col_names[i])
+                    let parts: Vec<&str> = col_names[i].split_whitespace().collect();
+                    let labeled: Vec<String> = over_vars
+                        .iter()
+                        .zip(parts.iter())
+                        .map(|(ov, pv)| {
+                            coef_table::lookup_value_label(self.dataset.as_ref(), ov, pv)
+                                .unwrap_or_else(|| (*pv).to_string())
+                        })
+                        .collect();
+                    labeled.join("#")
                 };
                 let m = b_vec[i];
                 let se = ses[i];
