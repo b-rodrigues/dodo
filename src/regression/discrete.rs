@@ -159,6 +159,7 @@ fn fit_binary_mle_impl(
     // Detect perfect-prediction indicator terms (e.g. `1.repair` predicting `foreign == 0`
     // in `repair.dta`) when not in `asis` or `fractional` mode, matching Stata's logit/probit.
     let mut pp_rules: Vec<(usize, f64)> = Vec::new();
+    let mut pp_notes: Vec<String> = Vec::new();
     let mut dropped_term_cols: Vec<usize> = Vec::new();
     if !fractional && !asis && matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
         let mut keep_row = vec![true; n];
@@ -184,6 +185,11 @@ fn fit_binary_mle_impl(
                 }
                 if cnt1 > 0 && (pos1 == 0 || pos1 == cnt1) {
                     let pred_val = if pos1 == 0 { 0.0 } else { 1.0 };
+                    let outcome_lbl = if pos1 == 0 { "failure" } else { "success" };
+                    let tname = &term_names[j];
+                    pp_notes.push(format!(
+                        "note: {tname} != 0 predicts {outcome_lbl} perfectly;\n      {tname} omitted and {cnt1} obs not used."
+                    ));
                     pp_rules.push((j, pred_val));
                     dropped_term_cols.push(j);
                     for i in 0..n {
@@ -248,17 +254,17 @@ fn fit_binary_mle_impl(
         .map(|row| col_order.iter().map(|&c| row[c]).collect())
         .collect();
     let (_, r_coll, _) = solve_ols_qr(x_ordered, vec![0.0; n]);
-    let mut active_cols: Vec<usize> = col_order
-        .iter()
-        .enumerate()
-        .filter_map(|(pos, &orig_col)| {
-            if r_coll[pos][pos] != 0.0 {
-                Some(orig_col)
-            } else {
-                None
-            }
-        })
-        .collect();
+    let mut active_cols: Vec<usize> = Vec::new();
+    for (pos, &orig_col) in col_order.iter().enumerate() {
+        if r_coll[pos][pos] != 0.0 {
+            active_cols.push(orig_col);
+        } else if orig_col < term_names.len() {
+            pp_notes.push(format!(
+                "note: {} omitted because of collinearity.",
+                term_names[orig_col]
+            ));
+        }
+    }
     active_cols.sort_unstable();
     let k_act = active_cols.len();
     if k_act == 0 {
@@ -361,6 +367,9 @@ fn fit_binary_mle_impl(
                     converged = true;
                     break;
                 }
+                if _iter > 0 && matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
+                    break;
+                }
                 return Err(e);
             }
         };
@@ -393,7 +402,7 @@ fn fit_binary_mle_impl(
         }
     }
 
-    if !converged && !asis {
+    if !converged && !asis && !matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
         return Err("maximum likelihood estimation did not converge".to_string());
     }
 
@@ -448,7 +457,7 @@ fn fit_binary_mle_impl(
     let bread_sub = match invert_matrix(&info_sub) {
         Ok(inv) => inv,
         Err(e) => {
-            if !asis {
+            if !asis && converged {
                 return Err(e);
             }
             let good: Vec<usize> = (0..k_act)
@@ -543,6 +552,34 @@ fn fit_binary_mle_impl(
             .join(";");
         extra_e.insert("pp_rules".to_string(), Cell::String(rules_str));
     }
+    if !pp_notes.is_empty() {
+        extra_e.insert("pp_notes".to_string(), Cell::String(pp_notes.join("\n")));
+    }
+    // Count completely determined failures/successes (Stata e(N_cdf) / e(N_cds)).
+    let mut n_cdf = 0usize;
+    let mut n_cds = 0usize;
+    if matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
+        for i in 0..n {
+            let mut eta = 0.0;
+            for j in 0..k_act {
+                eta += x_sub[i][j] * beta_sub[j];
+            }
+            let pr = match kind {
+                ModelKind::Logit => logistic(eta),
+                ModelKind::Probit => normal_cdf(eta),
+                _ => 1.0 - (-eta.clamp(-40.0, 40.0).exp()).exp(),
+            };
+            // Stata flags completely determined outcomes at |xb| >= 18 (p <= 1/(1+e^18) ≈ 1.523e-8).
+            if pr <= 1.523e-8 {
+                n_cdf += 1;
+            } else if pr >= 1.0 - 1.523e-8 {
+                n_cds += 1;
+            }
+        }
+    }
+    extra_e.insert("N_cdf".to_string(), Cell::Number(n_cdf as f64));
+    extra_e.insert("N_cds".to_string(), Cell::Number(n_cds as f64));
+    extra_e.insert("converged".to_string(), Cell::Number(if converged || asis { 1.0 } else { 0.0 }));
 
     Ok(FittedRegression {
         kind,

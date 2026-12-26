@@ -2454,8 +2454,8 @@ impl Interpreter {
         }
         let (eigvals, eigvecs) = crate::regression::jacobi_eigen_symmetric(&vdiff);
         let max_abs_eig = eigvals.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-        let tol = (k as f64) * 1e-12 * max_abs_eig.max(1.0);
-        let is_pd = eigvals.iter().all(|&v| v > tol);
+        let tol = (k as f64) * 1e-12 * max_abs_eig;
+        let is_pd = max_abs_eig > 0.0 && eigvals.iter().all(|&v| v > tol);
         let rank = eigvals.iter().filter(|&&v| v.abs() > tol).count();
         let chi2 = if let Ok(vdiff_inv) = invert_matrix(&vdiff) {
             let mut quad = 0.0;

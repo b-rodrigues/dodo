@@ -202,8 +202,10 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("regress", options);
         let noconstant = opts.flag(NOCONSTANT_ALIASES);
+        let hascons = opts.flag(&["hascons", "hascon"]);
         let baselevels = opts.flag(&["baselevels", "baselevel", "base"]);
-        let _beta_opt = opts.flag(&["beta", "b"]);
+        let beta_opt = opts.flag(&["beta", "b"]);
+        let clustertable = opts.flag(&["clustertable", "clustertab"]);
         let cformat_opt = opts.value(&["cformat", "cf"]);
         opts.accept_flag(&[
             "nobaselevels",
@@ -246,8 +248,10 @@ impl Interpreter {
         }
         let mut opts = ParsedOptions::parse("regress", &options_no_jk);
         let _ = opts.flag(NOCONSTANT_ALIASES);
+        let _ = opts.flag(&["hascons", "hascon"]);
         let _ = opts.flag(&["baselevels", "baselevel", "base"]);
         let _ = opts.flag(&["beta", "b"]);
+        let _ = opts.flag(&["clustertable", "clustertab"]);
         let _ = opts.value(&["cformat", "cf"]);
         opts.accept_flag(&[
             "nobaselevels",
@@ -284,15 +288,73 @@ impl Interpreter {
         if raw_tokens.is_empty() {
             if let Some(fitted) = self.last_regression.clone() {
                 if !quiet {
-                    coef_table::print_stata_coef_table(
-                        &fitted,
-                        self.dataset.as_ref(),
-                        &fitted.depvar_name,
-                        if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
-                        None,
-                        self.level,
-                        &[],
-                    );
+                    if beta_opt {
+                        let ds = self.dataset.as_ref();
+                        let t_df = if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None };
+                        let stat = if t_df.is_some() { "t" } else { "z" };
+                        let names = fitted.param_names();
+                        // Compute sample SD of y and each term over e(sample).
+                        let (sd_y, sd_x) = if let Some(d) = ds {
+                            let y_vals: Vec<f64> = fitted.sample_mask.iter().enumerate()
+                                .filter(|&(_, &k)| k)
+                                .filter_map(|(r, _)| d.rows[r][fitted.depvar_col].as_number())
+                                .collect();
+                            let n = y_vals.len().max(1) as f64;
+                            let ym = y_vals.iter().sum::<f64>() / n;
+                            let sdy = (y_vals.iter().map(|v| (v - ym) * (v - ym)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+                            let sdx: Vec<f64> = fitted.terms.iter().map(|term| {
+                                let xv: Vec<f64> = fitted.sample_mask.iter().enumerate()
+                                    .filter(|&(_, &k)| k)
+                                    .filter_map(|(r, _)| term.eval(&d.rows[r]))
+                                    .collect();
+                                let nx = xv.len().max(1) as f64;
+                                let xm = xv.iter().sum::<f64>() / nx;
+                                (xv.iter().map(|v| (v - xm) * (v - xm)).sum::<f64>() / (nx - 1.0).max(1.0)).sqrt()
+                            }).collect();
+                            (sdy, sdx)
+                        } else {
+                            (1.0, vec![1.0; fitted.terms.len()])
+                        };
+                        println!("{}", "-".repeat(78));
+                        println!(
+                            "{:>12}   {:>11} {:>10} {:>7} {:>8}               Beta",
+                            fitted.depvar_name, "Coefficient", "Std. err.", stat, format!("P>|{stat}|")
+                        );
+                        println!("{}", "-".repeat(78));
+                        for (i, nm) in names.iter().enumerate() {
+                            let b = fitted.coefs[i];
+                            let se = fitted.ses[i];
+                            let tv = if se > 0.0 { b / se } else { f64::NAN };
+                            let pv = match t_df {
+                                Some(df) => crate::regression::f_sf(tv * tv, 1.0, df),
+                                None => 2.0 * (1.0 - crate::regression::normal_cdf(tv.abs())),
+                            };
+                            let beta_s = if nm == "_cons" || sd_y <= 0.0 {
+                                ".".to_string()
+                            } else {
+                                coef_table::fmt_g(b * sd_x.get(i).copied().unwrap_or(1.0) / sd_y, 9)
+                            };
+                            println!(
+                                "{nm:>12}   {:>11} {:>10} {:>7.2} {:>8.3}         {:>10}",
+                                coef_table::fmt_g(b, 9),
+                                coef_table::fmt_g(se, 9),
+                                tv,
+                                pv,
+                                beta_s
+                            );
+                        }
+                        println!("{}", "-".repeat(78));
+                    } else {
+                        coef_table::print_stata_coef_table(
+                            &fitted,
+                            self.dataset.as_ref(),
+                            &fitted.depvar_name,
+                            if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                            None,
+                            self.level,
+                            &[],
+                        );
+                    }
                 }
                 restore_cformat(prev_cformat);
                 return Ok(());
@@ -364,7 +426,7 @@ impl Interpreter {
                 }),
                 None => None,
             };
-            fit_ols(dataset, depvar, rhs_tokens, &mask, noconstant, vce, weight)
+            crate::regression::fit_ols_with_hascons(dataset, depvar, rhs_tokens, &mask, noconstant, hascons, vce, weight)
         };
         if let Some(ds) = self.dataset.as_mut() {
             for (tmp_name, _) in &ts_temp_map {
@@ -501,6 +563,35 @@ impl Interpreter {
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
+            if let Some(Cell::String(notes)) = fitted.extra_e.get("collin_notes") {
+                for ln in notes.lines() {
+                    println!("{ln}");
+                }
+            }
+            if fitted.extra_e.get("hascons_false").is_some() {
+                println!("note: option hascons false.");
+            }
+            if let Some((wk, wv)) = &weight_clause {
+                if matches!(wk, WeightKind::AWeight | WeightKind::FWeight) {
+                    if let Some(ds) = self.dataset.as_ref() {
+                        if let Ok(wc) = ds.column_index(wv) {
+                            let wsum: f64 = fitted
+                                .sample_mask
+                                .iter()
+                                .enumerate()
+                                .filter(|&(_, &k)| k)
+                                .filter_map(|(r, _)| ds.rows[r][wc].as_number())
+                                .sum();
+                            let ws = if (wsum - wsum.round()).abs() < 1e-6 && wsum.abs() >= 1.0 {
+                                coef_table::fmt_int_commas(wsum.round() as usize)
+                            } else {
+                                coef_table::fmt_g(wsum, 12)
+                            };
+                            println!("(sum of wgt is {ws})");
+                        }
+                    }
+                }
+            }
             if matches!(fitted.vce, VceMode::Ols | VceMode::Oim) {
                 let f_str = if fitted.f_stat.is_some() {
                     format!("F({}, {})", fitted.df_m, fitted.df_r)
@@ -515,7 +606,10 @@ impl Interpreter {
                     .f_stat
                     .map(|f| format!("{:>9.4}", crate::regression::f_sf(f, fitted.df_m as f64, fitted.df_r as f64)))
                     .unwrap_or_else(|| "        .".to_string());
-                println!("      Source         SS           df       MS      Number of obs   = {:>9}", fitted.n_obs);
+                println!(
+                    "      Source         SS           df       MS      Number of obs   = {:>9}",
+                    coef_table::fmt_int_commas(fitted.n_obs)
+                );
                 println!("             ----------------------------------   {f_str:<16}= {f_val}");
                 println!(
                     "       Model   {:>11} {:>8} {:>11}   Prob > F        = {p_val}",
@@ -548,7 +642,10 @@ impl Interpreter {
             } else {
                 // Robust / cluster VCE: Stata prints a "Linear regression" header
                 // with the Wald F test instead of the (meaningless) ANOVA table.
-                println!("Linear regression                               Number of obs   = {:>9}", fitted.n_obs);
+                println!(
+                    "Linear regression                               Number of obs   = {:>9}",
+                    coef_table::fmt_int_commas(fitted.n_obs)
+                );
                 if let Some(f) = fitted.f_stat {
                     let p = crate::regression::f_sf(f, fitted.df_m as f64, fitted.df_r as f64);
                     println!(
@@ -560,7 +657,29 @@ impl Interpreter {
                 println!("                                                R-squared       = {:>9.4}", fitted.r2);
                 println!("                                                Root MSE        = {:>9.4}", fitted.rmse);
                 if let VceMode::Cluster(cv) = &fitted.vce {
-                    if let Some(g) = fitted.n_clust {
+                    let is_multiway = cv.split_whitespace().count() >= 2;
+                    if clustertable && is_multiway {
+                        if let Some(Cell::String(ct)) = fitted.extra_e.get("cluster_table") {
+                            let rows: Vec<(&str, usize)> = ct
+                                .split(';')
+                                .filter_map(|p| {
+                                    let (nm, cnt) = p.split_once('=')?;
+                                    Some((nm, cnt.parse::<usize>().ok()?))
+                                })
+                                .collect();
+                            if !rows.is_empty() {
+                                println!();
+                                println!("                          Clusters");
+                                println!("Cluster combination      per comb.");
+                                println!("{}", "-".repeat(34));
+                                for (nm, cnt) in &rows {
+                                    println!("{nm:>19}   {:>10}", coef_table::fmt_int_commas(*cnt));
+                                }
+                                println!("{}", "-".repeat(34));
+                            }
+                        }
+                        println!("(Std. err. adjusted for multiway clustering)");
+                    } else if let Some(g) = fitted.n_clust {
                         println!("(Std. err. adjusted for {g} clusters in {cv})");
                     }
                 }
@@ -1132,6 +1251,27 @@ impl Interpreter {
         opts.finish()?;
         let panel_var = panel_override
             .or_else(|| self.panel_var.clone())
+            .or_else(|| {
+                use dta::stata::dta::characteristic::CharacteristicTarget;
+                let ds = self.dataset.as_ref()?;
+                let mut iis: Option<String> = None;
+                let mut tis: Option<String> = None;
+                for ch in &ds.characteristics {
+                    if matches!(ch.target(), CharacteristicTarget::Dataset) {
+                        if ch.name() == "iis" && !ch.value().trim().is_empty() {
+                            iis = Some(ch.value().trim().to_string());
+                        } else if ch.name() == "tis" && !ch.value().trim().is_empty() {
+                            tis = Some(ch.value().trim().to_string());
+                        }
+                    }
+                }
+                if self.time_var.is_none() {
+                    if let Some(tv) = tis {
+                        let _ = tv;
+                    }
+                }
+                iis
+            })
             .ok_or_else(|| "must xtset data before xtreg".to_string())?;
         let (main_no_w, _weight_clause) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
@@ -1883,6 +2023,11 @@ impl Interpreter {
                     }
                 } else {
                     let label = if kind == ModelKind::Logit { "Logistic regression" } else { "Probit regression" };
+                    if let Some(Cell::String(notes)) = fitted.extra_e.get("pp_notes") {
+                        for ln in notes.lines() {
+                            println!("{ln}");
+                        }
+                    }
                     let chi2_val = fitted.chi2.unwrap_or(0.0);
                     let chi2_p = crate::regression::chi2_sf(chi2_val, fitted.df_m as f64);
                     let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
@@ -1952,8 +2097,34 @@ impl Interpreter {
                     );
                 }
             }
+            let n_cdf = fitted
+                .extra_e
+                .get("N_cdf")
+                .and_then(|c| c.as_number())
+                .unwrap_or(0.0) as usize;
+            let n_cds = fitted
+                .extra_e
+                .get("N_cds")
+                .and_then(|c| c.as_number())
+                .unwrap_or(0.0) as usize;
+            if n_cdf > 0 || n_cds > 0 {
+                let f_word = if n_cdf == 1 { "failure" } else { "failures" };
+                let s_word = if n_cds == 1 { "success" } else { "successes" };
+                println!("Note: {n_cdf} {f_word} and {n_cds} {s_word} completely determined.");
+            }
+        }
+        let not_converged = fitted
+            .extra_e
+            .get("converged")
+            .and_then(|c| c.as_number())
+            .is_some_and(|v| v == 0.0);
+        if not_converged && !quiet {
+            println!("convergence not achieved");
         }
         self.store_fitted_regression(fitted);
+        if not_converged {
+            return Err(rc_err(430, "convergence not achieved"));
+        }
         Ok(())
     }
 
@@ -3062,8 +3233,16 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
             let obs_s = coef_table::fmt_int_commas(fitted.n_obs);
+            let chi2_v = fitted.chi2.unwrap_or(0.0);
+            let chi2_p = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
+            let r2_p = fitted.r2_p.unwrap_or(0.0);
             println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
-            println!("{:<48}Log likelihood = {}", "", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10));
+            println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
+            println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+            println!(
+                "{:<48}Pseudo R2     = {r2_p:.4}",
+                format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+            );
             let ds_ref = self.dataset.as_ref();
             coef_table::print_stata_coef_table_opts(
                 &fitted,

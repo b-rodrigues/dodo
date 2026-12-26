@@ -4202,9 +4202,13 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut by_var: Option<String> = None;
         let mut unequal = false;
+        let mut welch = false;
         let mut unpaired = false;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("unequal") || opt.eq_ignore_ascii_case("welch") {
+            if opt.eq_ignore_ascii_case("welch") {
+                unequal = true;
+                welch = true;
+            } else if opt.eq_ignore_ascii_case("unequal") {
                 unequal = true;
             } else if opt.eq_ignore_ascii_case("unpaired") {
                 unpaired = true;
@@ -4217,10 +4221,75 @@ impl Interpreter {
             }
         }
         let (spec_str, qualifiers) = split_qualifiers(main)?;
+        let print_two_sample = |lbl1: &str, lbl2: &str, g1: &[f64], g2: &[f64], diff_expr: &str, unequal_m: bool, welch_m: bool, level: f64| -> (f64, f64, f64, f64, f64, f64, f64, f64, f64) {
+            let n1 = g1.len();
+            let n2 = g2.len();
+            let mu1 = g1.iter().sum::<f64>() / n1 as f64;
+            let mu2 = g2.iter().sum::<f64>() / n2 as f64;
+            let var1 = g1.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n1 - 1) as f64;
+            let var2 = g2.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n2 - 1) as f64;
+            let sd1 = var1.sqrt();
+            let sd2 = var2.sqrt();
+            let se1 = sd1 / (n1 as f64).sqrt();
+            let se2 = sd2 / (n2 as f64).sqrt();
+            let nc = n1 + n2;
+            let muc = (g1.iter().sum::<f64>() + g2.iter().sum::<f64>()) / nc as f64;
+            let varc = (g1.iter().chain(g2.iter()).map(|v| (v - muc).powi(2)).sum::<f64>()) / (nc - 1) as f64;
+            let sdc = varc.sqrt();
+            let sec = sdc / (nc as f64).sqrt();
+            let (se, df_t) = if unequal_m {
+                let v1 = var1 / n1 as f64;
+                let v2 = var2 / n2 as f64;
+                let se = (v1 + v2).sqrt();
+                let df = if welch_m {
+                    (v1 + v2).powi(2) / (v1 * v1 / (n1 + 1) as f64 + v2 * v2 / (n2 + 1) as f64) - 2.0
+                } else {
+                    (v1 + v2).powi(2) / (v1 * v1 / (n1 - 1) as f64 + v2 * v2 / (n2 - 1) as f64)
+                };
+                (se, df)
+            } else {
+                let df = (n1 + n2 - 2) as f64;
+                let sp2 = ((n1 - 1) as f64 * var1 + (n2 - 1) as f64 * var2) / df;
+                ((sp2 * (1.0 / n1 as f64 + 1.0 / n2 as f64)).sqrt(), df)
+            };
+            let diff = mu1 - mu2;
+            let t = diff / se;
+            let p_two = crate::regression::f_sf(t * t, 1.0, df_t);
+            let (p_lt, p_gt) = if t < 0.0 { (p_two / 2.0, 1.0 - p_two / 2.0) } else { (1.0 - p_two / 2.0, p_two / 2.0) };
+            let alpha = 1.0 - level / 100.0;
+            let t1 = crate::regression::t_inv_two_sided(alpha, (n1 - 1) as f64);
+            let t2 = crate::regression::t_inv_two_sided(alpha, (n2 - 1) as f64);
+            let tc = crate::regression::t_inv_two_sided(alpha, (nc - 1) as f64);
+            let td = crate::regression::t_inv_two_sided(alpha, df_t);
+            if !quiet {
+                let hdr = if unequal_m { "Two-sample t test with unequal variances" } else { "Two-sample t test with equal variances" };
+                println!("{hdr}");
+                println!();
+                println!("   Group     Obs        Mean    Std. err.   Std. dev.   [{}% conf. interval]", coef_table::fmt_level(level));
+                println!("-----------------------------------------------------------------------------");
+                println!("{lbl1:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", n1, coef_table::fmt_g(mu1, 9), coef_table::fmt_g(se1, 9), coef_table::fmt_g(sd1, 9), coef_table::fmt_g(mu1 - t1 * se1, 9), coef_table::fmt_g(mu1 + t1 * se1, 9));
+                println!("{lbl2:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", n2, coef_table::fmt_g(mu2, 9), coef_table::fmt_g(se2, 9), coef_table::fmt_g(sd2, 9), coef_table::fmt_g(mu2 - t2 * se2, 9), coef_table::fmt_g(mu2 + t2 * se2, 9));
+                println!("Combined   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", nc, coef_table::fmt_g(muc, 9), coef_table::fmt_g(sec, 9), coef_table::fmt_g(sdc, 9), coef_table::fmt_g(muc - tc * sec, 9), coef_table::fmt_g(muc + tc * sec, 9));
+                println!("    diff          {:>10}  {:>10}              {:>10}  {:>10}", coef_table::fmt_g(diff, 9), coef_table::fmt_g(se, 9), coef_table::fmt_g(diff - td * se, 9), coef_table::fmt_g(diff + td * se, 9));
+                println!();
+                println!("    diff = {diff_expr:<42} t = {t:>8.4}");
+                if welch_m {
+                    println!("H0: diff = 0                           Welch's degrees of freedom = {df_t:>8.4}");
+                } else if unequal_m {
+                    println!("H0: diff = 0                    Satterthwaite's degrees of freedom = {df_t:>8.4}");
+                } else {
+                    println!("H0: diff = 0                                   Degrees of freedom = {df_t:>8.0}");
+                }
+                println!();
+                println!("    Ha: diff < 0                 Ha: diff != 0                Ha: diff > 0");
+                println!("Pr(T < t) = {p_lt:.4}            Pr(|T| > |t|) = {p_two:.4}           Pr(T > t) = {p_gt:.4}");
+            }
+            (mu1, mu2, sd1, sd2, se, t, df_t, p_lt, p_two)
+        };
 
         if let Some(group_var) = by_var {
             let var_name = spec_str.trim();
-            let (g1_vals, g2_vals) = {
+            let (lbl1, lbl2, g1_vals, g2_vals) = {
                 let dataset = self
                     .dataset
                     .as_ref()
@@ -4256,46 +4325,44 @@ impl Interpreter {
                         list.len()
                     ));
                 }
-                (list[0].1.clone(), list[1].1.clone())
+                let fmt_lbl = |cell: &Cell| -> String {
+                    if let Some(v) = cell.as_number() {
+                        let code_s = if v.fract() == 0.0 {
+                            format!("{:.0}", v)
+                        } else {
+                            format!("{v}")
+                        };
+                        if let Some(lbl) = coef_table::lookup_value_label(Some(dataset), &group_var, &code_s) {
+                            return lbl;
+                        }
+                    }
+                    format_cell_for_display(cell)
+                };
+                (fmt_lbl(&list[0].0), fmt_lbl(&list[1].0), list[0].1.clone(), list[1].1.clone())
             };
             let n1 = g1_vals.len();
             let n2 = g2_vals.len();
             if n1 < 2 || n2 < 2 {
                 return Err("ttest requires at least 2 observations per group".to_string());
             }
-            let mu1 = g1_vals.iter().sum::<f64>() / n1 as f64;
-            let mu2 = g2_vals.iter().sum::<f64>() / n2 as f64;
-            let var1 = g1_vals.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n1 - 1) as f64;
-            let var2 = g2_vals.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n2 - 1) as f64;
-            let (se, df_t) = if unequal {
-                let s1_n1 = var1 / n1 as f64;
-                let s2_n2 = var2 / n2 as f64;
-                let se = (s1_n1 + s2_n2).sqrt();
-                let df = (s1_n1 + s2_n2).powi(2)
-                    / (s1_n1.powi(2) / (n1 - 1) as f64 + s2_n2.powi(2) / (n2 - 1) as f64);
-                (se, df)
-            } else {
-                let df = (n1 + n2 - 2) as f64;
-                let sp2 = ((n1 - 1) as f64 * var1 + (n2 - 1) as f64 * var2) / df;
-                let se = (sp2 * (1.0 / n1 as f64 + 1.0 / n2 as f64)).sqrt();
-                (se, df)
-            };
-            let t = (mu1 - mu2) / se;
+            let diff_expr = format!("mean({lbl1}) - mean({lbl2})");
+            let (mu1, mu2, sd1, sd2, se, t, df_t, p_l, p_two) =
+                print_two_sample(&lbl1, &lbl2, &g1_vals, &g2_vals, &diff_expr, unequal, welch, self.level);
             let mut r_map = HashMap::new();
             r_map.insert("N_1".to_string(), Cell::Number(n1 as f64));
             r_map.insert("N_2".to_string(), Cell::Number(n2 as f64));
             r_map.insert("N_combined".to_string(), Cell::Number((n1 + n2) as f64));
             r_map.insert("mu_1".to_string(), Cell::Number(mu1));
             r_map.insert("mu_2".to_string(), Cell::Number(mu2));
-            r_map.insert("sd_1".to_string(), Cell::Number(var1.sqrt()));
-            r_map.insert("sd_2".to_string(), Cell::Number(var2.sqrt()));
+            r_map.insert("sd_1".to_string(), Cell::Number(sd1));
+            r_map.insert("sd_2".to_string(), Cell::Number(sd2));
             r_map.insert("se".to_string(), Cell::Number(se));
             r_map.insert("t".to_string(), Cell::Number(t));
             r_map.insert("df_t".to_string(), Cell::Number(df_t));
+            r_map.insert("p_l".to_string(), Cell::Number(p_l));
+            r_map.insert("p".to_string(), Cell::Number(p_two));
+            r_map.insert("p_u".to_string(), Cell::Number(1.0 - p_l));
             self.r_results = r_map;
-            if !quiet {
-                println!("Two-sample t test: t = {t:.4}, df = {df_t:.2}, diff = {:.4}", mu1 - mu2);
-            }
             return Ok(());
         }
 
@@ -4326,44 +4393,33 @@ impl Interpreter {
                 if n1 < 2 || n2 < 2 {
                     return Err("ttest requires at least 2 observations per group".to_string());
                 }
-                let mu1 = g1_vals.iter().sum::<f64>() / n1 as f64;
-                let mu2 = g2_vals.iter().sum::<f64>() / n2 as f64;
-                let var1 = g1_vals.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n1 - 1) as f64;
-                let var2 = g2_vals.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n2 - 1) as f64;
-                let (se, df_t) = if unequal {
-                    let s1_n1 = var1 / n1 as f64;
-                    let s2_n2 = var2 / n2 as f64;
-                    let se = (s1_n1 + s2_n2).sqrt();
-                    let df = (s1_n1 + s2_n2).powi(2)
-                        / (s1_n1.powi(2) / (n1 - 1) as f64 + s2_n2.powi(2) / (n2 - 1) as f64);
-                    (se, df)
-                } else {
-                    let df = (n1 + n2 - 2) as f64;
-                    let sp2 = ((n1 - 1) as f64 * var1 + (n2 - 1) as f64 * var2) / df;
-                    let se = (sp2 * (1.0 / n1 as f64 + 1.0 / n2 as f64)).sqrt();
-                    (se, df)
-                };
-                let t = (mu1 - mu2) / se;
+                let diff_expr = format!("mean({var_name}) - mean({rhs})");
+                let (mu1, mu2, sd1, sd2, se, t, df_t, p_l, p_two) =
+                    print_two_sample(var_name, rhs, &g1_vals, &g2_vals, &diff_expr, unequal, welch, self.level);
                 let mut r_map = HashMap::new();
                 r_map.insert("N_1".to_string(), Cell::Number(n1 as f64));
                 r_map.insert("N_2".to_string(), Cell::Number(n2 as f64));
                 r_map.insert("N_combined".to_string(), Cell::Number((n1 + n2) as f64));
                 r_map.insert("mu_1".to_string(), Cell::Number(mu1));
                 r_map.insert("mu_2".to_string(), Cell::Number(mu2));
-                r_map.insert("sd_1".to_string(), Cell::Number(var1.sqrt()));
-                r_map.insert("sd_2".to_string(), Cell::Number(var2.sqrt()));
+                r_map.insert("sd_1".to_string(), Cell::Number(sd1));
+                r_map.insert("sd_2".to_string(), Cell::Number(sd2));
                 r_map.insert("se".to_string(), Cell::Number(se));
                 r_map.insert("t".to_string(), Cell::Number(t));
                 r_map.insert("df_t".to_string(), Cell::Number(df_t));
+                r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                r_map.insert("p".to_string(), Cell::Number(p_two));
+                r_map.insert("p_u".to_string(), Cell::Number(1.0 - p_l));
                 self.r_results = r_map;
-                if !quiet {
-                    println!("Two-sample t test: t = {t:.4}, df = {df_t:.2}, diff = {:.4}", mu1 - mu2);
-                }
             } else {
+                let mut a_vals = Vec::new();
+                let mut b_vals = Vec::new();
                 let mut diffs = Vec::new();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel { continue; }
                     if let (Some(a), Some(b)) = (dataset.rows[r][lhs_col].as_number(), dataset.rows[r][rhs_col].as_number()) {
+                        a_vals.push(a);
+                        b_vals.push(b);
                         diffs.push(a - b);
                     }
                 }
@@ -4377,6 +4433,8 @@ impl Interpreter {
                 let se = sd / (n as f64).sqrt();
                 let df_t = (n - 1) as f64;
                 let t = mu / se;
+                let p_two = crate::regression::f_sf(t * t, 1.0, df_t);
+                let (p_lt, p_gt) = if t < 0.0 { (p_two / 2.0, 1.0 - p_two / 2.0) } else { (1.0 - p_two / 2.0, p_two / 2.0) };
                 let mut r_map = HashMap::new();
                 r_map.insert("N_1".to_string(), Cell::Number(n as f64));
                 r_map.insert("mu_1".to_string(), Cell::Number(mu));
@@ -4384,9 +4442,31 @@ impl Interpreter {
                 r_map.insert("se".to_string(), Cell::Number(se));
                 r_map.insert("t".to_string(), Cell::Number(t));
                 r_map.insert("df_t".to_string(), Cell::Number(df_t));
+                r_map.insert("p_l".to_string(), Cell::Number(p_lt));
+                r_map.insert("p".to_string(), Cell::Number(p_two));
+                r_map.insert("p_u".to_string(), Cell::Number(p_gt));
                 self.r_results = r_map;
                 if !quiet {
-                    println!("Paired t test: mean diff = {mu:.4}, t = {t:.4}, df = {df_t:.0}");
+                    let mu1 = a_vals.iter().sum::<f64>() / n as f64;
+                    let mu2 = b_vals.iter().sum::<f64>() / n as f64;
+                    let sd1 = (a_vals.iter().map(|v| (v - mu1).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt();
+                    let sd2 = (b_vals.iter().map(|v| (v - mu2).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt();
+                    let se1 = sd1 / (n as f64).sqrt();
+                    let se2 = sd2 / (n as f64).sqrt();
+                    let tc = crate::regression::t_inv_two_sided(1.0 - self.level / 100.0, df_t);
+                    println!("Paired t test");
+                    println!();
+                    println!("Variable     Obs        Mean    Std. err.   Std. dev.   [{}% conf. interval]", coef_table::fmt_level(self.level));
+                    println!("-----------------------------------------------------------------------------");
+                    println!("{var_name:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", n, coef_table::fmt_g(mu1, 9), coef_table::fmt_g(se1, 9), coef_table::fmt_g(sd1, 9), coef_table::fmt_g(mu1 - tc * se1, 9), coef_table::fmt_g(mu1 + tc * se1, 9));
+                    println!("{rhs:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", n, coef_table::fmt_g(mu2, 9), coef_table::fmt_g(se2, 9), coef_table::fmt_g(sd2, 9), coef_table::fmt_g(mu2 - tc * se2, 9), coef_table::fmt_g(mu2 + tc * se2, 9));
+                    println!("    diff   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", n, coef_table::fmt_g(mu, 9), coef_table::fmt_g(se, 9), coef_table::fmt_g(sd, 9), coef_table::fmt_g(mu - tc * se, 9), coef_table::fmt_g(mu + tc * se, 9));
+                    println!();
+                    println!("    mean(diff) = mean({var_name} - {rhs})                              t = {t:>8.4}");
+                    println!("H0: mean(diff) = 0                                   Degrees of freedom = {df_t:>8.0}");
+                    println!();
+                    println!("    Ha: mean(diff) < 0          Ha: mean(diff) != 0          Ha: mean(diff) > 0");
+                    println!("Pr(T < t) = {p_lt:.4}            Pr(|T| > |t|) = {p_two:.4}           Pr(T > t) = {p_gt:.4}");
                 }
             }
             return Ok(());
@@ -7016,10 +7096,18 @@ impl Interpreter {
             self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
             self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
             if !quiet {
-                println!(
-                    "One-sample t test: N = {:.0}, mean = {:.6}, sd = {:.6}, t({:.0}) = {:.4}, p = {:.4}",
-                    n, mean, sd, df, t, p
-                );
+                let tc = crate::regression::t_inv_two_sided(1.0 - self.level / 100.0, df);
+                println!("One-sample t test");
+                println!();
+                println!("             Obs        Mean    Std. err.   Std. dev.   [{}% conf. interval]", coef_table::fmt_level(self.level));
+                println!("-----------------------------------------------------------------------------");
+                println!("{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", "x", n, coef_table::fmt_g(mean, 9), coef_table::fmt_g(se, 9), coef_table::fmt_g(sd, 9), coef_table::fmt_g(mean - tc * se, 9), coef_table::fmt_g(mean + tc * se, 9));
+                println!();
+                println!("    mean = mean(x)                                              t = {t:>8.4}");
+                println!("H0: mean = {val}                                   Degrees of freedom = {df:>8.0}");
+                println!();
+                println!("    Ha: mean < {val}            Ha: mean != {val}            Ha: mean > {val}");
+                println!("Pr(T < t) = {p_l:.4}         Pr(|T| > |t|) = {p:.4}         Pr(T > t) = {p_u:.4}");
             }
             Ok(())
         } else if nums.len() == 6 {
@@ -7066,10 +7154,39 @@ impl Interpreter {
             self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
             self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
             if !quiet {
-                println!(
-                    "Two-sample t test: N1 = {:.0}, N2 = {:.0}, diff = {:.6}, t({:.2}) = {:.4}, p = {:.4}",
-                    n1, n2, m1 - m2, df, t, p
-                );
+                let se1 = sd1 / n1.sqrt();
+                let se2 = sd2 / n2.sqrt();
+                let nc = n1 + n2;
+                let muc = (n1 * m1 + n2 * m2) / nc;
+                let sdc = (((n1 - 1.0) * sd1 * sd1 + (n2 - 1.0) * sd2 * sd2 + n1 * (m1 - muc).powi(2) + n2 * (m2 - muc).powi(2)) / (nc - 1.0)).sqrt();
+                let sec = sdc / nc.sqrt();
+                let alpha = 1.0 - self.level / 100.0;
+                let t1 = crate::regression::t_inv_two_sided(alpha, n1 - 1.0);
+                let t2 = crate::regression::t_inv_two_sided(alpha, n2 - 1.0);
+                let tc = crate::regression::t_inv_two_sided(alpha, nc - 1.0);
+                let td = crate::regression::t_inv_two_sided(alpha, df);
+                let diff = m1 - m2;
+                let hdr = if unequal { "Two-sample t test with unequal variances" } else { "Two-sample t test with equal variances" };
+                println!("{hdr}");
+                println!();
+                println!("             Obs        Mean    Std. err.   Std. dev.   [{}% conf. interval]", coef_table::fmt_level(self.level));
+                println!("-----------------------------------------------------------------------------");
+                println!("{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", "x", n1, coef_table::fmt_g(m1, 9), coef_table::fmt_g(se1, 9), coef_table::fmt_g(sd1, 9), coef_table::fmt_g(m1 - t1 * se1, 9), coef_table::fmt_g(m1 + t1 * se1, 9));
+                println!("{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", "y", n2, coef_table::fmt_g(m2, 9), coef_table::fmt_g(se2, 9), coef_table::fmt_g(sd2, 9), coef_table::fmt_g(m2 - t2 * se2, 9), coef_table::fmt_g(m2 + t2 * se2, 9));
+                println!("Combined   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}", nc, coef_table::fmt_g(muc, 9), coef_table::fmt_g(sec, 9), coef_table::fmt_g(sdc, 9), coef_table::fmt_g(muc - tc * sec, 9), coef_table::fmt_g(muc + tc * sec, 9));
+                println!("    diff          {:>10}  {:>10}              {:>10}  {:>10}", coef_table::fmt_g(diff, 9), coef_table::fmt_g(se, 9), coef_table::fmt_g(diff - td * se, 9), coef_table::fmt_g(diff + td * se, 9));
+                println!();
+                println!("    diff = mean(x) - mean(y)                                    t = {t:>8.4}");
+                if welch {
+                    println!("H0: diff = 0                           Welch's degrees of freedom = {df:>8.4}");
+                } else if unequal {
+                    println!("H0: diff = 0                    Satterthwaite's degrees of freedom = {df:>8.4}");
+                } else {
+                    println!("H0: diff = 0                                   Degrees of freedom = {df:>8.0}");
+                }
+                println!();
+                println!("    Ha: diff < 0                 Ha: diff != 0                Ha: diff > 0");
+                println!("Pr(T < t) = {p_l:.4}            Pr(|T| > |t|) = {p:.4}           Pr(T > t) = {p_u:.4}");
             }
             Ok(())
         } else {

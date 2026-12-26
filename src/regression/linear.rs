@@ -10,6 +10,20 @@ pub fn fit_ols(
     vce: VceMode,
     weight: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
+    fit_ols_with_hascons(dataset, depvar, rhs_tokens, mask, noconstant, false, vce, weight)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_ols_with_hascons(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    hascons: bool,
+    vce: VceMode,
+    weight: Option<WeightSpec>,
+) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
     let effective_vce = match (&weight, vce) {
@@ -76,11 +90,6 @@ pub fn fit_ols(
 
     let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
 
-    let p = terms.len() + if noconstant { 0 } else { 1 };
-    if p == 0 {
-        return Err("regress requires at least one regressor or constant".to_string());
-    }
-
     // Normalize weights according to weight kind.
     let (eff_n, norm_w): (usize, Vec<f64>) = match weight.map(|w| w.kind) {
         None => (n_rows, vec![1.0; n_rows]),
@@ -95,6 +104,51 @@ pub fn fit_ols(
         }
         Some(WeightKind::PWeight) | Some(WeightKind::IWeight) => (n_rows, raw_weights.clone()),
     };
+
+    // For `hascons`, test whether the constant vector lies in the column span of RHS.
+    let mut hascons_false = false;
+    let mut eff_noconstant = noconstant;
+    let mut centered_anova = !noconstant;
+    if hascons && !noconstant {
+        centered_anova = true;
+        if terms.is_empty() {
+            hascons_false = true;
+            eff_noconstant = false;
+        } else {
+            let p_rhs = terms.len();
+            let mut a_chk = vec![vec![0.0_f64; p_rhs]; n_rows];
+            let mut ones_w = vec![0.0_f64; n_rows];
+            for (i, &row_idx) in est_rows.iter().enumerate() {
+                let row = &dataset.rows[row_idx];
+                let sw = norm_w[i].sqrt();
+                ones_w[i] = sw;
+                for (j, term) in terms.iter().enumerate() {
+                    a_chk[i][j] = term.eval(row).unwrap() * sw;
+                }
+            }
+            let (c_hat, _, _) = solve_ols_qr(a_chk.clone(), ones_w.clone());
+            let mut res_sq = 0.0_f64;
+            let mut tot_sq = 0.0_f64;
+            for i in 0..n_rows {
+                let pred: f64 = (0..p_rhs).map(|j| a_chk[i][j] * c_hat[j]).sum();
+                let diff = ones_w[i] - pred;
+                res_sq += diff * diff;
+                tot_sq += ones_w[i] * ones_w[i];
+            }
+            if res_sq.sqrt() <= 1e-8 * tot_sq.sqrt().max(1.0) {
+                eff_noconstant = true;
+            } else {
+                hascons_false = true;
+                eff_noconstant = false;
+            }
+        }
+    }
+    let noconstant = eff_noconstant;
+
+    let p = terms.len() + if noconstant { 0 } else { 1 };
+    if p == 0 {
+        return Err("regress requires at least one regressor or constant".to_string());
+    }
 
     if eff_n < p {
         return Err(format!("insufficient observations ({eff_n}) for {p} parameters"));
@@ -137,8 +191,12 @@ pub fn fit_ols(
         .collect();
     let (coefs_ord, r_ord, rank) = solve_ols_qr(a_w_ord, y_w);
     let mut coefs = vec![0.0_f64; p];
+    let mut collin_notes: Vec<String> = Vec::new();
     for (pos, &orig_c) in col_order.iter().enumerate() {
         coefs[orig_c] = coefs_ord[pos];
+        if r_ord[pos][pos] == 0.0 && orig_c < term_names.len() {
+            collin_notes.push(format!("note: {} omitted because of collinearity.", term_names[orig_c]));
+        }
     }
     let xtx_inv_ord = compute_xtx_inv(&r_ord, p);
     let mut xtx_inv = vec![vec![0.0_f64; p]; p];
@@ -161,7 +219,7 @@ pub fn fit_ols(
         let resid = y[i] - xb;
         resids.push(resid);
         rss += norm_w[i] * resid * resid;
-        if noconstant {
+        if !centered_anova {
             tss += norm_w[i] * y[i] * y[i];
         } else {
             let dy = y[i] - y_mean;
@@ -169,11 +227,11 @@ pub fn fit_ols(
         }
     }
     let mss = (tss - rss).max(0.0);
-    let df_m = if noconstant { rank } else { rank.saturating_sub(1) };
+    let df_m = if !centered_anova { rank } else { rank.saturating_sub(1) };
     let df_r = eff_n.saturating_sub(rank);
     let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
     let r2_a = if df_r > 0 {
-        let denom_df = if noconstant { eff_n } else { eff_n.saturating_sub(1) };
+        let denom_df = if !centered_anova { eff_n } else { eff_n.saturating_sub(1) };
         if denom_df > 0 {
             1.0 - (1.0 - r2) * (denom_df as f64) / (df_r as f64)
         } else {
@@ -193,6 +251,7 @@ pub fn fit_ols(
         None
     };
 
+    let mut cluster_comb_counts: Vec<(String, usize)> = Vec::new();
     let (vcov, ses, n_clust) = match &effective_vce {
         VceMode::Ols | VceMode::Oim => {
             let s2 = rmse * rmse;
@@ -289,6 +348,14 @@ pub fn fit_ols(
                 if subset.len() == 1 {
                     min_g = min_g.min(g);
                 }
+                if k_cl >= 2 {
+                    let comb_label = subset
+                        .iter()
+                        .map(|&c| dataset.variables[c].name.as_str())
+                        .collect::<Vec<_>>()
+                        .join("#");
+                    cluster_comb_counts.push((comb_label, g));
+                }
                 let scale = if df_r > 0 {
                     ((g as f64) / ((g - 1) as f64)) * (((eff_n - 1) as f64) / (df_r as f64))
                 } else {
@@ -348,6 +415,21 @@ pub fn fit_ols(
         }
     };
 
+    let mut extra_e = HashMap::new();
+    if !collin_notes.is_empty() {
+        extra_e.insert("collin_notes".to_string(), Cell::String(collin_notes.join("\n")));
+    }
+    if hascons_false {
+        extra_e.insert("hascons_false".to_string(), Cell::Number(1.0));
+    }
+    if !cluster_comb_counts.is_empty() {
+        let ct = cluster_comb_counts
+            .iter()
+            .map(|(nm, cnt)| format!("{nm}={cnt}"))
+            .collect::<Vec<_>>()
+            .join(";");
+        extra_e.insert("cluster_table".to_string(), Cell::String(ct));
+    }
     Ok(FittedRegression {
         kind: ModelKind::Ols,
         depvar_col,
@@ -381,7 +463,7 @@ pub fn fit_ols(
         offset_is_log: false,
         categories: Vec::new(),
         base_outcome: None,
-        extra_e: HashMap::new(),
+        extra_e,
     })
 }
 
