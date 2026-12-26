@@ -2141,6 +2141,8 @@ impl Interpreter {
                 .insert("df".to_string(), Cell::Number(p1 as f64));
             self.r_results
                 .insert("df_r".to_string(), Cell::Number(df_r as f64));
+            self.r_results
+                .insert("wudf_r".to_string(), Cell::Number(df_r as f64));
 
             if !quiet {
                 println!("\nTests of endogeneity");
@@ -2214,6 +2216,10 @@ impl Interpreter {
                 .insert("df".to_string(), Cell::Number(p_all as f64));
             self.r_results
                 .insert("df_r".to_string(), Cell::Number(df_r as f64));
+            self.r_results
+                .insert("regFdf_n".to_string(), Cell::Number(p_all as f64));
+            self.r_results
+                .insert("regFdf_r".to_string(), Cell::Number(df_r as f64));
 
             if !quiet {
                 println!("\nTests of endogeneity");
@@ -2344,15 +2350,18 @@ impl Interpreter {
                 let yj: Vec<f64> = design.y_endog.iter().map(|r| r[j]).collect();
                 let yhat_j: Vec<f64> = y_hats.iter().map(|r| r[j]).collect();
                 let mut others = x1_mat.clone();
+                let mut others_hat = x1_mat.clone();
                 for (i, row) in others.iter_mut().enumerate() {
                     for m in 0..p {
                         if m != j {
                             row.push(design.y_endog[i][m]);
+                            others_hat[i].push(y_hats[i][m]);
                         }
                     }
                 }
                 let (_, yj_tilde, _) = iv_ols_fit(&others, &yj)?;
-                let (_, yhat_tilde, _) = iv_ols_fit(&others, &yhat_j)?;
+                // Shea (1997): regress y_j_hat on predicted Y_{-j}_hat and X1 (not actual Y_{-j}).
+                let (_, yhat_tilde, _) = iv_ols_fit(&others_hat, &yhat_j)?;
                 let denom = iv_dot(&yj_tilde, &yj_tilde) * iv_dot(&yhat_tilde, &yhat_tilde);
                 let sr2 = if denom > 0.0 {
                     iv_dot(&yj_tilde, &yhat_tilde).powi(2) / denom
@@ -2385,6 +2394,22 @@ impl Interpreter {
         if let Some(me) = mineig {
             self.r_results
                 .insert("mineig".to_string(), Cell::Number(me));
+            if let Some(crit) = iv_stock_yogo_crit(p, k2) {
+                let cv_mat = iv_matrix_from_vec_vec(
+                    &[
+                        crit.rel_bias_5_10_20_30.to_vec(),
+                        crit.tsls_size_10_15_20_25.to_vec(),
+                        crit.liml_size_10_15_20_25.to_vec(),
+                    ],
+                    vec![
+                        "b".to_string(),
+                        "s".to_string(),
+                        "l".to_string(),
+                    ],
+                    vec!["c1".to_string(), "c2".to_string(), "c3".to_string(), "c4".to_string()],
+                );
+                self.r_matrices.insert("mineigcv".to_string(), cv_mat);
+            }
         }
         if !shea_rows.is_empty() {
             let sm = iv_matrix_from_vec_vec(
@@ -2435,7 +2460,7 @@ impl Interpreter {
                 println!("{}", "-".repeat(52));
             }
             if let Some(me) = mineig {
-                println!("\n  Minimum eigenvalue statistic = {me:.4}\n");
+                println!("\n  Minimum eigenvalue statistic = {me:.5}\n");
                 if let Some(crit) = iv_stock_yogo_crit(p, k2) {
                     println!(
                         "  Critical Values                           # of endogenous regressors: {:>4}",

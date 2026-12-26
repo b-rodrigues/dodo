@@ -31,6 +31,7 @@ impl Interpreter {
         let mut k_at: usize = 0;
         let mut atmeans = false;
         let mut noesample = false;
+        let mut noatlegend = false;
         let mut coeflegend = false;
         let mut custom_expr: Option<String> = None;
         let mut predict_pr_bounds: Option<(Option<f64>, Option<f64>)> = None;
@@ -176,10 +177,38 @@ impl Interpreter {
                                 Vec::new()
                             }
                         } else {
-                            rhs.split(|c: char| c.is_whitespace() || c == ',')
+                            let mut out = Vec::new();
+                            for tok in rhs
+                                .split(|c: char| c.is_whitespace() || c == ',')
                                 .filter(|t| !t.is_empty())
-                                .filter_map(|t| t.parse::<f64>().ok())
-                                .collect()
+                            {
+                                if let Some((a_s, b_s)) = tok.split_once('/') {
+                                    if let (Ok(a), Ok(b)) =
+                                        (a_s.trim().parse::<f64>(), b_s.trim().parse::<f64>())
+                                    {
+                                        if a.is_finite() && b.is_finite() {
+                                            if a <= b {
+                                                let mut cur = a;
+                                                while cur <= b + 1e-9 {
+                                                    out.push((cur * 1e10).round() / 1e10);
+                                                    cur += 1.0;
+                                                }
+                                            } else {
+                                                let mut cur = a;
+                                                while cur >= b - 1e-9 {
+                                                    out.push((cur * 1e10).round() / 1e10);
+                                                    cur -= 1.0;
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                }
+                                if let Ok(v) = tok.parse::<f64>() {
+                                    out.push(v);
+                                }
+                            }
+                            out
                         };
                         if !vals.is_empty() {
                             at_specs.push((vname, vals));
@@ -213,45 +242,48 @@ impl Interpreter {
                         };
                         predict_pr_bounds = Some((pb(a_s), pb(b_s)));
                     }
-                } else if p_low.starts_with("outcome(") && p_raw.ends_with(')') {
-                    let o_raw = strip_quotes(p_raw[8..p_raw.len() - 1].trim());
-                    predict_outcome_label = Some(o_raw.to_string());
-                    let resolved = if let Some(idx_s) = o_raw.strip_prefix('#') {
-                        idx_s
-                            .trim()
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|k| k.checked_sub(1))
-                            .and_then(|k| reg.categories.get(k).copied())
-                    } else if let Ok(v) = o_raw.parse::<f64>() {
-                        Some(v)
-                    } else {
-                        let lname = dataset
-                            .variables
-                            .get(reg.depvar_col)
-                            .map(|v| v.value_label.as_str())
-                            .unwrap_or("");
-                        if !lname.is_empty() {
-                            dataset
-                                .value_labels
-                                .iter()
-                                .find(|s| s.name() == lname)
-                                .and_then(|sl| {
-                                    sl.entries()
-                                        .iter()
-                                        .find(|e| e.label().eq_ignore_ascii_case(o_raw))
-                                        .map(|e| e.value() as f64)
-                                })
+                } else if let Some(o_pos) = p_low.find("outcome(") {
+                    if let Some(rel_end) = p_raw[o_pos..].find(')') {
+                        let o_raw = strip_quotes(p_raw[o_pos + 8..o_pos + rel_end].trim());
+                        predict_outcome_label = Some(o_raw.to_string());
+                        let resolved = if let Some(idx_s) = o_raw.strip_prefix('#') {
+                            idx_s
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|k| k.checked_sub(1))
+                                .and_then(|k| reg.categories.get(k).copied())
+                        } else if let Ok(v) = o_raw.parse::<f64>() {
+                            Some(v)
                         } else {
-                            None
-                        }
-                    };
-                    predict_outcome = resolved;
+                            let lname = dataset
+                                .variables
+                                .get(reg.depvar_col)
+                                .map(|v| v.value_label.as_str())
+                                .unwrap_or("");
+                            if !lname.is_empty() {
+                                dataset
+                                    .value_labels
+                                    .iter()
+                                    .find(|s| s.name() == lname)
+                                    .and_then(|sl| {
+                                        sl.entries()
+                                            .iter()
+                                            .find(|e| e.label().eq_ignore_ascii_case(o_raw))
+                                            .map(|e| e.value() as f64)
+                                    })
+                            } else {
+                                None
+                            }
+                        };
+                        predict_outcome = resolved;
+                    }
                 }
+            } else if opt.eq_ignore_ascii_case("noatlegend") {
+                noatlegend = true;
             } else if parse_paren_option(&opt, &["saving", "level"]).is_some()
                 || opt.eq_ignore_ascii_case("nose")
                 || opt.eq_ignore_ascii_case("nofvlabel")
-                || opt.eq_ignore_ascii_case("noatlegend")
             {
                 // accepted options
             } else if opt.eq_ignore_ascii_case("contrast") {
@@ -515,9 +547,31 @@ impl Interpreter {
         } else {
             None
         };
-        let predict_zio_pns = (is_ziologit || is_zioprobit)
-            && matches!(predict_low.as_str(), "pns" | "pnpar" | "ps" | "ppar");
-        let predict_zio_susceptible = matches!(predict_low.as_str(), "ps" | "ppar");
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum ZioMarginsMode {
+            NonPar,
+            Par,
+            Cond1(usize),
+            Joint1(usize),
+            Margin(usize),
+        }
+        let zio_mode: Option<ZioMarginsMode> = if is_ziologit || is_zioprobit {
+            let first_tok = predict_low.split_whitespace().next().unwrap_or("");
+            let cat_idx = predict_outcome
+                .and_then(|oc| reg.categories.iter().position(|&c| (c - oc).abs() < 1e-9));
+            match first_tok {
+                "pns" | "pnpar" => Some(ZioMarginsMode::NonPar),
+                "ps" | "ppar" => Some(ZioMarginsMode::Par),
+                "pjoint1" => cat_idx.map(ZioMarginsMode::Joint1),
+                "pcond1" => cat_idx.map(ZioMarginsMode::Cond1),
+                "pmargin" | "" => cat_idx.map(ZioMarginsMode::Margin),
+                t if t.starts_with("outcome(") => cat_idx.map(ZioMarginsMode::Margin),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let predict_zio_pns = zio_mode.is_some();
         let predict_ystar_bounds: Option<(Option<f64>, Option<f64>)> = if reg.kind == ModelKind::Tobit
             && predict_low.starts_with("ystar(")
             && predict_low.ends_with(')')
@@ -659,7 +713,7 @@ impl Interpreter {
             }
         };
         let eval_special_row = |row: &[Cell], coefs: &[f64]| -> Option<f64> {
-            if predict_zio_pns {
+            if let Some(zm) = zio_mode {
                 let mut zeta = 0.0;
                 for (nm, &cf) in reg.term_names.iter().zip(coefs.iter()) {
                     if let Some(t) = nm.strip_prefix("inflate:") {
@@ -671,7 +725,57 @@ impl Interpreter {
                 } else {
                     1.0 / (1.0 + (-zeta).exp())
                 };
-                return Some(if predict_zio_susceptible { ps } else { 1.0 - ps });
+                match zm {
+                    ZioMarginsMode::NonPar => return Some(1.0 - ps),
+                    ZioMarginsMode::Par => return Some(ps),
+                    ZioMarginsMode::Cond1(idx)
+                    | ZioMarginsMode::Joint1(idx)
+                    | ZioMarginsMode::Margin(idx) => {
+                        let mut eta = match reg.offset_col {
+                            Some(oc) => row.get(oc).and_then(Cell::as_number)?,
+                            None => 0.0,
+                        };
+                        let dep_prefix = format!("{}:", reg.depvar_name);
+                        let mut cuts = Vec::new();
+                        for (nm, &cf) in reg.term_names.iter().zip(coefs.iter()) {
+                            if let Some(t) = nm.strip_prefix(&dep_prefix) {
+                                eta += cf * eval_row_named_term(row, t)?;
+                            } else if nm.starts_with("cut") && nm.ends_with(":_cons") {
+                                cuts.push(cf);
+                            }
+                        }
+                        let n_cat = reg.categories.len();
+                        if cuts.len() + 1 < n_cat || idx >= n_cat {
+                            return None;
+                        }
+                        let cdf = |u: f64| {
+                            if is_zioprobit {
+                                normal_cdf(u)
+                            } else {
+                                1.0 / (1.0 + (-u).exp())
+                            }
+                        };
+                        let p_cond = if idx == 0 {
+                            cdf(cuts[0] - eta)
+                        } else if idx + 1 < n_cat {
+                            cdf(cuts[idx] - eta) - cdf(cuts[idx - 1] - eta)
+                        } else {
+                            1.0 - cdf(cuts[idx - 1] - eta)
+                        };
+                        return Some(match zm {
+                            ZioMarginsMode::Cond1(_) => p_cond,
+                            ZioMarginsMode::Joint1(_) => ps * p_cond,
+                            ZioMarginsMode::Margin(_) => {
+                                if idx == 0 {
+                                    (1.0 - ps) + ps * p_cond
+                                } else {
+                                    ps * p_cond
+                                }
+                            }
+                            _ => unreachable!(),
+                        });
+                    }
+                }
             }
             if predict_zinb_pr {
                 let mut zeta = 0.0;
@@ -2175,13 +2279,31 @@ impl Interpreter {
                 }
             } else if predict_zinb_pr {
                 println!("Expression: Pr({}=0), predict(pr)", reg.depvar_name);
-            } else if predict_zio_pns {
+            } else if let Some(zm) = zio_mode {
                 let p_raw = predict_opt_raw.as_deref().unwrap_or("pns");
-                let lbl = match predict_low.as_str() {
-                    "ps" => "Pr(susceptible)",
-                    "ppar" => "Pr(participation)",
-                    "pnpar" => "Pr(nonparticipation)",
-                    _ => "Pr(nonsusceptible)",
+                let oc_lbl = predict_outcome_label
+                    .as_deref()
+                    .map(str::to_string)
+                    .or_else(|| predict_outcome.map(|v| coef_table::fmt_g(v, 9)))
+                    .unwrap_or_else(|| "0".to_string());
+                let lbl = match zm {
+                    ZioMarginsMode::Par => match predict_low.as_str() {
+                        "ppar" => "Pr(participation)".to_string(),
+                        _ => "Pr(susceptible)".to_string(),
+                    },
+                    ZioMarginsMode::NonPar => match predict_low.as_str() {
+                        "pnpar" => "Pr(nonparticipation)".to_string(),
+                        _ => "Pr(nonsusceptible)".to_string(),
+                    },
+                    ZioMarginsMode::Joint1(_) => {
+                        format!("Pr({}={oc_lbl}, participation=1)", reg.depvar_name)
+                    }
+                    ZioMarginsMode::Cond1(_) => {
+                        format!("Pr({}={oc_lbl}|participation=1)", reg.depvar_name)
+                    }
+                    ZioMarginsMode::Margin(_) => {
+                        format!("Pr({}={oc_lbl})", reg.depvar_name)
+                    }
                 };
                 println!("Expression: {lbl}, predict({p_raw})");
             } else if predict_cm {
@@ -2279,12 +2401,12 @@ impl Interpreter {
             let use_at_labels = (!at_specs.is_empty() || !at_gen_specs.is_empty())
                 && !has_mvars_with_atgen
                 && at_fixed_legend.is_empty();
-            if !at_gen_specs.is_empty() {
+            if !noatlegend && !at_gen_specs.is_empty() {
                 for (vi, (vn, expr)) in at_gen_specs.iter().enumerate() {
                     println!("{:>2}._at: {vn} = {expr}", vi + 1);
                 }
             }
-            if use_at_labels {
+            if !noatlegend && use_at_labels {
                 for (idx, (vn, vals)) in at_specs.iter().enumerate() {
                     let _ = idx;
                     for (vi, &v) in vals.iter().enumerate() {
@@ -8348,7 +8470,10 @@ impl Interpreter {
         }
         if let Some(Cell::String(pred_prog)) = self.e_results.get("predict").cloned() {
             let pred_prog = pred_prog.trim().to_string();
-            if !pred_prog.is_empty() {
+            // Built-in estimators set e(predict) to Stata's standard ado name (e.g. areg_p, regres_p)
+            // for metadata parity; fall through to Dodo's built-in predictor unless a user program exists.
+            let is_builtin_p = matches!(pred_prog.as_str(), "areg_p" | "regres_p" | "regress_p");
+            if !pred_prog.is_empty() && (!is_builtin_p || self.programs.contains_key(&pred_prog)) {
                 let cmd = format!("{pred_prog} {rest}");
                 self.exec_command_line(&cmd, self.options.quiet)?;
                 return Ok(());
@@ -8380,6 +8505,9 @@ impl Interpreter {
         let is_frontier = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "frontier");
         let is_zip = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "zip");
         let is_zinb = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "zinb");
+        let is_zioprobit = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "zioprobit");
+        let is_ziologit = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "ziologit");
+        let is_zio = is_zioprobit || is_ziologit;
         let mut interval_bounds: Option<(Option<f64>, Option<f64>)> = None;
         let mut interval_bound_vars: Option<(Option<String>, Option<String>)> = None;
         let mut use_rules = false;
@@ -8530,6 +8658,20 @@ impl Interpreter {
             } else if opt.eq_ignore_ascii_case("sigma") && (is_hetregress || is_hetprobit || is_hetoprobit) {
                 mode = Some("sigma");
             } else if opt.eq_ignore_ascii_case("pmargin") && is_heckprobit {
+                mode = Some("pmargin");
+            } else if is_zio
+                && (opt.eq_ignore_ascii_case("pnpar") || opt.eq_ignore_ascii_case("pns"))
+            {
+                mode = Some("pnpar");
+            } else if is_zio
+                && (opt.eq_ignore_ascii_case("ppar") || opt.eq_ignore_ascii_case("ps"))
+            {
+                mode = Some("ppar");
+            } else if is_zio && opt.eq_ignore_ascii_case("pjoint1") {
+                mode = Some("pjoint1");
+            } else if is_zio && opt.eq_ignore_ascii_case("pcond1") {
+                mode = Some("pcond1");
+            } else if is_zio && opt.eq_ignore_ascii_case("pmargin") {
                 mode = Some("pmargin");
             } else if let Some(inner) = parse_paren_option(&opt, &["e"]) {
                 let (a_s, b_s) = inner.split_once(',').ok_or_else(|| format!("invalid e({inner})"))?;
@@ -9034,7 +9176,7 @@ impl Interpreter {
                     ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog => {
                         println!("(option pr assumed; Pr({}))", fitted.depvar_name);
                     }
-                    ModelKind::Heckman | ModelKind::Ols | ModelKind::Qreg => {
+                    ModelKind::Heckman | ModelKind::Ols | ModelKind::Areg | ModelKind::Qreg => {
                         println!("(option xb assumed; fitted values)");
                     }
                     ModelKind::Nbreg | ModelKind::Poisson => {
@@ -9051,6 +9193,8 @@ impl Interpreter {
         } else if is_churdle {
             "ystar"
         } else if is_heckprobit {
+            "pmargin"
+        } else if is_zio {
             "pmargin"
         } else {
             match fitted.kind {
@@ -9800,6 +9944,19 @@ impl Interpreter {
                             clogit_pc1
                                 .as_ref()
                                 .and_then(|v| v.get(row_idx).copied().flatten())
+                        }
+                        "pnpar" | "ppar" | "pjoint1" | "pcond1" | "pmargin" | "pr" | "xb"
+                            if is_zio =>
+                        {
+                            zio_row_predict(
+                                &fitted,
+                                dataset,
+                                row_idx,
+                                is_zioprobit,
+                                effective_mode,
+                                outcome_opt,
+                                !nooffset,
+                            )
                         }
                         "pr" => {
                             if let Some(oc) = outcome_opt {
@@ -13959,6 +14116,57 @@ impl Interpreter {
         let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
         let lvl = self.level;
         let zcrit = normal_inv_cdf(1.0 - (1.0 - lvl / 100.0) / 2.0);
+        let ll = est - zcrit * se;
+        let ul = est + zcrit * se;
+        let row_lbl = mode_var.unwrap_or("_cons");
+        self.r_results
+            .insert("N".to_string(), Cell::Number(n_obs as f64));
+        self.r_matrices.insert(
+            "b".to_string(),
+            StataMatrix {
+                rows: 1,
+                cols: 1,
+                data: vec![est],
+                row_names: vec!["y1".to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: vec![row_lbl.to_string()],
+                col_eqs: vec!["_".to_string()],
+            },
+        );
+        self.r_matrices.insert(
+            "V".to_string(),
+            StataMatrix {
+                rows: 1,
+                cols: 1,
+                data: vec![var.max(0.0)],
+                row_names: vec![row_lbl.to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: vec![row_lbl.to_string()],
+                col_eqs: vec!["_".to_string()],
+            },
+        );
+        self.r_matrices.insert(
+            "table".to_string(),
+            StataMatrix {
+                rows: 9,
+                cols: 1,
+                data: vec![est, se, z, pv, ll, ul, f64::NAN, zcrit, 0.0],
+                row_names: vec![
+                    "b".into(),
+                    "se".into(),
+                    "z".into(),
+                    "pvalue".into(),
+                    "ll".into(),
+                    "ul".into(),
+                    "df".into(),
+                    "crit".into(),
+                    "eform".into(),
+                ],
+                row_eqs: vec![String::new(); 9],
+                col_names: vec![row_lbl.to_string()],
+                col_eqs: vec![String::new()],
+            },
+        );
         if !quiet {
             let title = if at_labels.is_empty() {
                 "Average marginal effects"
@@ -13969,6 +14177,7 @@ impl Interpreter {
                 "{title:<49}Number of obs = {:>6}",
                 coef_table::fmt_int_commas(n_obs)
             );
+            println!("Model VCE: GNR");
             println!("Expression: Fitted values, predict()");
             if let Some(dv) = mode_var {
                 let kind = if is_eyex { "ey/ex" } else { "dy/dx" };
@@ -13985,8 +14194,8 @@ impl Interpreter {
             } else {
                 "Margin"
             };
-            let row_lbl = mode_var.unwrap_or("_cons");
             println!("{}", "-".repeat(78));
+            println!("{:>12} | {:>10} {:>10}", "", "", "Delta-method");
             println!(
                 "{:>12} | {:>10} {:>10} {:>7} {:>8}   [{lvl:.0}% conf. interval]",
                 "", col_hdr, "std. err.", "z", "P>|z|"
@@ -13998,8 +14207,8 @@ impl Interpreter {
                 coef_table::fmt_g(se, 9),
                 z,
                 pv,
-                coef_table::fmt_g(est - zcrit * se, 9),
-                coef_table::fmt_g(est + zcrit * se, 9)
+                coef_table::fmt_g(ll, 9),
+                coef_table::fmt_g(ul, 9)
             );
             println!("{}", "-".repeat(78));
         }
@@ -14908,5 +15117,79 @@ fn zip_row_stats(
     };
     let mu = xb.clamp(-30.0, 30.0).exp();
     Some((xb, zg, p_inf, mu, use_probit))
+}
+
+fn zio_row_predict(
+    fitted: &FittedRegression,
+    dataset: &Dataset,
+    row_idx: usize,
+    is_probit: bool,
+    mode: &str,
+    outcome_opt: Option<f64>,
+    include_offset: bool,
+) -> Option<f64> {
+    let cdf = |u: f64| {
+        if is_probit {
+            normal_cdf(u)
+        } else {
+            1.0 / (1.0 + (-u).exp())
+        }
+    };
+    let mut zeta = 0.0_f64;
+    let mut eta = if include_offset {
+        match fitted.offset_col {
+            Some(oc) => dataset.rows[row_idx].get(oc).and_then(Cell::as_number)?,
+            None => 0.0,
+        }
+    } else {
+        0.0
+    };
+    let dep_prefix = format!("{}:", fitted.depvar_name);
+    let mut cuts = Vec::new();
+    for (nm, &cf) in fitted.term_names.iter().zip(fitted.coefs.iter()) {
+        if let Some(bare) = nm.strip_prefix("inflate:") {
+            zeta += cf * zip_eval_term(dataset, row_idx, bare)?;
+        } else if let Some(bare) = nm.strip_prefix(&dep_prefix) {
+            eta += cf * zip_eval_term(dataset, row_idx, bare)?;
+        } else if nm.starts_with("cut") && nm.ends_with(":_cons") {
+            cuts.push(cf);
+        }
+    }
+    let ps = cdf(zeta);
+    match mode {
+        "pnpar" => Some(1.0 - ps),
+        "ppar" => Some(ps),
+        "xb" => Some(eta),
+        "pcond1" | "pjoint1" | "pmargin" | "pr" => {
+            let n_cat = fitted.categories.len();
+            if cuts.len() + 1 < n_cat || n_cat == 0 {
+                return None;
+            }
+            let target = outcome_opt.unwrap_or(fitted.categories[0]);
+            let idx = fitted
+                .categories
+                .iter()
+                .position(|&c| (c - target).abs() < 1e-9)?;
+            let p_cond = if idx == 0 {
+                cdf(cuts[0] - eta)
+            } else if idx + 1 < n_cat {
+                cdf(cuts[idx] - eta) - cdf(cuts[idx - 1] - eta)
+            } else {
+                1.0 - cdf(cuts[idx - 1] - eta)
+            };
+            Some(match mode {
+                "pcond1" => p_cond,
+                "pjoint1" => ps * p_cond,
+                _ => {
+                    if idx == 0 {
+                        (1.0 - ps) + ps * p_cond
+                    } else {
+                        ps * p_cond
+                    }
+                }
+            })
+        }
+        _ => None,
+    }
 }
 

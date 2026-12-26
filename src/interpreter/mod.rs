@@ -1186,7 +1186,7 @@ impl Interpreter {
                 | "collapse" | "reshape" | "xpose" | "recode" | "destring" | "tostring" | "encode"
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
-                | "expand" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
+                | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
                 | "xtset" | "tsset" | "svyset" => {
                     self.data_changed = true;
                 }
@@ -1250,6 +1250,10 @@ impl Interpreter {
             }
             "expand" => {
                 self.exec_expand(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "expandcl" => {
+                self.exec_expandcl(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "drawnorm" => {

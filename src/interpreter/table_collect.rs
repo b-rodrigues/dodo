@@ -1349,14 +1349,24 @@ fn expand_col_factors(
     let levels = levels_for_factor(coll, first, is_layout);
     let show_title = coll.show_dim_title(&first.dim);
     let title = coll.get_dim_label(&first.dim);
+    let hide_single_result = !is_layout
+        && first.dim == "result"
+        && levels.len() == 1
+        && (!cur_headers.is_empty() || !rest.is_empty())
+        && coll
+            .header_styles
+            .get("result")
+            .is_none_or(|hs| hs.level_mode == LevelDisplayMode::Default);
     for lv in levels {
         let mut h = cur_headers.clone();
-        if show_title && lv != ".m" {
-            h.push(title.clone());
-        } else if show_title && lv == ".m" {
-            h.push(String::new());
+        if !hide_single_result {
+            if show_title && lv != ".m" {
+                h.push(title.clone());
+            } else if show_title && lv == ".m" {
+                h.push(String::new());
+            }
+            h.push(coll.get_level_label(&first.dim, &lv));
         }
-        h.push(coll.get_level_label(&first.dim, &lv));
         let mut t = cur_tags.clone();
         t.insert(first.dim.clone(), lv);
         expand_col_factors(coll, rest, h, t, is_layout, out);

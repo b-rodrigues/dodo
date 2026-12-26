@@ -1047,9 +1047,9 @@ impl Interpreter {
         let mut idcluster_var: Option<String> = None;
         let mut weight_var: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+            if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl", "clu", "clus", "clust", "cluste"]) {
                 cluster_var = Some(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st", "str", "stra", "strat"]) {
                 strata_var = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["idcluster", "idcl"]) {
                 idcluster_var = Some(inner.trim().to_string());
@@ -1097,30 +1097,50 @@ impl Interpreter {
             }
             if let Some(ref cvar) = cluster_var {
                 let ccol = ds.column_index(cvar)?;
-                let mut map: HashMap<String, Vec<usize>> = HashMap::new();
-                for &r in &eligible {
-                    map.entry(format!("{:?}", ds.rows[r][ccol])).or_default().push(r);
-                }
-                let mut groups: Vec<Vec<usize>> = map.into_values().collect();
-                groups.sort_by_key(|g| g[0]);
-                let g_cnt = groups.len();
-                let draw_g = if size_expr.is_empty() { g_cnt } else { eval_size_for(ds, &eligible)? };
-                if draw_g > g_cnt {
-                    return Err(crate::errors::rc_err(
-                        498,
-                        format!("sample size {draw_g} exceeds number of clusters {g_cnt}"),
-                    ));
-                }
-                for draw_num in 1..=draw_g {
-                    let g_idx = draw_idx(&self.rng_state, g_cnt);
-                    for &r in &groups[g_idx] {
-                        weights[r] += 1;
-                        if weight_var.is_none() {
-                            new_rows.push(ds.rows[r].clone());
-                            if idcluster_var.is_some() {
-                                new_idcluster.push(Cell::Number(draw_num as f64));
+                let strata_groups: Vec<Vec<usize>> = if let Some(ref svar) = strata_var {
+                    let scol = ds.column_index(svar)?;
+                    let mut smap: HashMap<String, Vec<usize>> = HashMap::new();
+                    for &r in &eligible {
+                        smap.entry(format!("{:?}", ds.rows[r][scol])).or_default().push(r);
+                    }
+                    let mut sgroups: Vec<Vec<usize>> = smap.into_values().collect();
+                    sgroups.sort_by_key(|g| g[0]);
+                    sgroups
+                } else {
+                    vec![eligible.clone()]
+                };
+                let mut next_cluster_id = 1usize;
+                for sgrp in &strata_groups {
+                    let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+                    for &r in sgrp {
+                        map.entry(format!("{:?}", ds.rows[r][ccol])).or_default().push(r);
+                    }
+                    let mut groups: Vec<Vec<usize>> = map.into_values().collect();
+                    groups.sort_by_key(|g| g[0]);
+                    let g_cnt = groups.len();
+                    let draw_g = if size_expr.is_empty() {
+                        g_cnt
+                    } else {
+                        eval_size_for(ds, sgrp)?
+                    };
+                    if draw_g > g_cnt {
+                        return Err(crate::errors::rc_err(
+                            498,
+                            "resample size must not be greater than number of clusters".to_string(),
+                        ));
+                    }
+                    for _ in 0..draw_g {
+                        let g_idx = draw_idx(&self.rng_state, g_cnt);
+                        for &r in &groups[g_idx] {
+                            weights[r] += 1;
+                            if weight_var.is_none() {
+                                new_rows.push(ds.rows[r].clone());
+                                if idcluster_var.is_some() {
+                                    new_idcluster.push(Cell::Number(next_cluster_id as f64));
+                                }
                             }
                         }
+                        next_cluster_id += 1;
                     }
                 }
             } else if let Some(ref svar) = strata_var {
@@ -1168,6 +1188,286 @@ impl Interpreter {
                 let _ = ds.drop_variable(&id_name);
             }
             ds.add_variable(id_name, VariableType::Long, new_idcluster)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_expandcl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        use super::coef_table::fmt_int_commas;
+        use std::cmp::Ordering;
+        use std::collections::BTreeMap;
+
+        #[derive(Clone, Debug)]
+        enum ClusterKey {
+            Num(f64),
+            Missing,
+            ExtMissing(i32),
+            Str(String),
+        }
+
+        impl PartialEq for ClusterKey {
+            fn eq(&self, other: &Self) -> bool {
+                self.cmp(other) == Ordering::Equal
+            }
+        }
+        impl Eq for ClusterKey {}
+        impl PartialOrd for ClusterKey {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        impl Ord for ClusterKey {
+            fn cmp(&self, other: &Self) -> Ordering {
+                match (self, other) {
+                    (ClusterKey::Num(a), ClusterKey::Num(b)) => {
+                        let a_norm = if *a == 0.0 { 0.0 } else { *a };
+                        let b_norm = if *b == 0.0 { 0.0 } else { *b };
+                        a_norm.total_cmp(&b_norm)
+                    }
+                    (ClusterKey::Num(_), _) => Ordering::Less,
+                    (_, ClusterKey::Num(_)) => Ordering::Greater,
+                    (ClusterKey::Missing, ClusterKey::Missing) => Ordering::Equal,
+                    (ClusterKey::Missing, _) => Ordering::Less,
+                    (_, ClusterKey::Missing) => Ordering::Greater,
+                    (ClusterKey::ExtMissing(a), ClusterKey::ExtMissing(b)) => a.cmp(b),
+                    (ClusterKey::ExtMissing(_), _) => Ordering::Less,
+                    (_, ClusterKey::ExtMissing(_)) => Ordering::Greater,
+                    (ClusterKey::Str(a), ClusterKey::Str(b)) => a.cmp(b),
+                }
+            }
+        }
+
+        let (main, options) = split_comma(rest);
+        let mut cluster_opt: Option<String> = None;
+        let mut gen_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["cl", "clu", "clus", "clust", "cluste", "cluster"],
+            ) {
+                cluster_opt = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner.trim().to_string());
+            } else {
+                return Err(crate::errors::rc_err(
+                    198,
+                    format!("expandcl option is not implemented: {opt}"),
+                ));
+            }
+        }
+        let cluster_raw = cluster_opt
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| crate::errors::rc_err(198, "option cluster() required"))?;
+        let gen_name = gen_var
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| crate::errors::rc_err(198, "option generate() required"))?;
+        if gen_name.split_whitespace().count() != 1 {
+            return Err(crate::errors::rc_err(
+                198,
+                "option generate() requires a single variable name",
+            ));
+        }
+
+        let main = main.trim().strip_prefix('=').unwrap_or(main.trim()).trim();
+        let (expr_str, qualifiers) = split_qualifiers(main)?;
+        let expr_str = expr_str.trim();
+        if expr_str.is_empty() {
+            return Err(crate::errors::rc_err(
+                198,
+                "expandcl requires an expression",
+            ));
+        }
+
+        let (
+            orig_count,
+            new_id_vals,
+            extra_rows,
+            extra_id_vals,
+            n_missing,
+            n_nonint,
+            n_neg,
+            n_zero,
+        ) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
+            if dataset.variable_index(&gen_name).is_some() {
+                return Err(crate::errors::rc_err(
+                    110,
+                    format!("variable {gen_name} already defined"),
+                ));
+            }
+            let cluster_cols: Vec<usize> = cluster_raw
+                .split_whitespace()
+                .map(|v| dataset.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            if cluster_cols.is_empty() {
+                return Err(crate::errors::rc_err(198, "option cluster() required"));
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let orig_count = dataset.row_count();
+
+            // Group selected observations by cluster(varlist) in sorted key order.
+            let mut groups: BTreeMap<Vec<ClusterKey>, Vec<usize>> = BTreeMap::new();
+            for (r, &selected) in mask.iter().enumerate() {
+                if !selected {
+                    continue;
+                }
+                let key: Vec<ClusterKey> = cluster_cols
+                    .iter()
+                    .map(|&c| match &dataset.rows[r][c] {
+                        Cell::Number(v) => {
+                            if v.is_nan() {
+                                ClusterKey::Missing
+                            } else {
+                                ClusterKey::Num(*v)
+                            }
+                        }
+                        Cell::Missing => ClusterKey::Missing,
+                        Cell::ExtendedMissing(mv) => ClusterKey::ExtMissing(i32::from(mv.code())),
+                        Cell::String(s) => ClusterKey::Str(s.clone()),
+                    })
+                    .collect();
+                groups.entry(key).or_default().push(r);
+            }
+
+            let mut new_id_vals = vec![Cell::Missing; orig_count];
+            let mut extra_rows: Vec<Vec<Cell>> = Vec::new();
+            let mut extra_id_vals: Vec<Cell> = Vec::new();
+            let mut n_missing = 0usize;
+            let mut n_nonint = 0usize;
+            let mut n_neg = 0usize;
+            let mut n_zero = 0usize;
+            let mut next_id = 1usize;
+
+            for grp in groups.into_values() {
+                let mut cluster_k: Option<Option<i64>> = None;
+                for &r in &grp {
+                    let env = self.row_env(dataset, r);
+                    let cell = evaluate(expr_str, &env)?;
+                    let k_opt = match cell {
+                        Cell::Number(v) if v.is_finite() => {
+                            let rounded = v.round();
+                            if v != rounded {
+                                n_nonint += 1;
+                            }
+                            let ki = rounded as i64;
+                            if ki < 0 {
+                                n_neg += 1;
+                            } else if ki == 0 {
+                                n_zero += 1;
+                            }
+                            Some(ki)
+                        }
+                        Cell::Number(_) | Cell::Missing | Cell::ExtendedMissing(_) => {
+                            n_missing += 1;
+                            None
+                        }
+                        Cell::String(_) => {
+                            return Err(crate::errors::rc_err(
+                                109,
+                                "expandcl expression must be numeric",
+                            ));
+                        }
+                    };
+                    match cluster_k {
+                        None => cluster_k = Some(k_opt),
+                        Some(prev) if prev != k_opt => {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "expression must be constant within cluster",
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let copies = match cluster_k.flatten() {
+                    Some(k) if k > 1 => k as usize,
+                    _ => 1usize,
+                };
+                let extra_needed = (copies - 1)
+                    .checked_mul(grp.len())
+                    .and_then(|n| orig_count.checked_add(extra_rows.len())?.checked_add(n));
+                if extra_needed.is_none_or(|total| total > self.options.max_obs) {
+                    return Err(format!(
+                        "expandcl would exceed observation limit ({})",
+                        self.options.max_obs
+                    ));
+                }
+                let first_id = next_id;
+                next_id += 1;
+                for &r in &grp {
+                    new_id_vals[r] = Cell::Number(first_id as f64);
+                }
+                for _ in 1..copies {
+                    let cid = next_id;
+                    next_id += 1;
+                    for &r in &grp {
+                        extra_rows.push(dataset.rows[r].clone());
+                        extra_id_vals.push(Cell::Number(cid as f64));
+                    }
+                }
+            }
+
+            (
+                orig_count,
+                new_id_vals,
+                extra_rows,
+                extra_id_vals,
+                n_missing,
+                n_nonint,
+                n_neg,
+                n_zero,
+            )
+        };
+
+        let created = extra_rows.len();
+        if orig_count + created > self.options.max_obs {
+            return Err(format!(
+                "expandcl would exceed observation limit ({})",
+                self.options.max_obs
+            ));
+        }
+
+        let dataset = self.dataset.as_mut().unwrap();
+        if created > 0 {
+            dataset.rows.extend(extra_rows);
+            dataset.sort_order.clear();
+        }
+        let mut all_ids = new_id_vals;
+        all_ids.extend(extra_id_vals);
+        dataset.add_variable(gen_name, VariableType::Long, all_ids)?;
+
+        if !quiet {
+            if n_missing > 0 {
+                println!(
+                    "({} missing counts ignored; observations not deleted)",
+                    fmt_int_commas(n_missing)
+                );
+            }
+            if n_nonint > 0 {
+                println!(
+                    "({} noninteger counts rounded to integer)",
+                    fmt_int_commas(n_nonint)
+                );
+            }
+            if n_neg > 0 {
+                println!(
+                    "({} negative counts ignored; observations not deleted)",
+                    fmt_int_commas(n_neg)
+                );
+            }
+            if n_zero > 0 {
+                println!(
+                    "({} zero counts ignored; observations not deleted)",
+                    fmt_int_commas(n_zero)
+                );
+            }
+            println!("({} observations created)", fmt_int_commas(created));
         }
         Ok(())
     }

@@ -1793,22 +1793,27 @@ impl<'a> EeExprParser<'a> {
                 }
                 let (tnames, dterms) = expand_rhs_design(parser.dataset, rhs, &all_rows)?;
                 for (tn, dt) in tnames.into_iter().zip(dterms) {
-                    let pi = parser.ensure_param(&format!("{eq}:{tn}"), None);
+                    let pi = parser.ensure_param(&format!("{eq}:{tn}"), Some(0.0));
                     out.push((pi, Some(dt)));
                 }
                 rhs.clear();
                 Ok(())
             };
+            let has_cons = toks.iter().any(|t| t.eq_ignore_ascii_case("_cons"));
             for tok in toks {
                 if tok.eq_ignore_ascii_case("_cons") {
                     flush_rhs(self, &mut pending_rhs, &mut terms)?;
-                    let pi = self.ensure_param(&format!("{eq}:_cons"), None);
+                    let pi = self.ensure_param(&format!("{eq}:_cons"), Some(0.0));
                     terms.push((pi, None));
                 } else {
                     pending_rhs.push(tok);
                 }
             }
             flush_rhs(self, &mut pending_rhs, &mut terms)?;
+            if !has_cons && !eq.eq_ignore_ascii_case("xb") {
+                let pi = self.ensure_param(&format!("{eq}:_cons"), Some(0.0));
+                terms.push((pi, None));
+            }
             self.lincombs.insert(eq.to_string(), terms.clone());
             Ok(EeExpr::LinComb(terms))
         } else if let Some((name_raw, init_raw)) = inner.split_once('=') {

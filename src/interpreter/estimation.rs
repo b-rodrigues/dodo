@@ -1156,6 +1156,40 @@ impl Interpreter {
             fit_areg(dataset, depvar, rhs_tokens, &absvar, &mask, vce, weights)?
         };
         self.e_results = fitted.to_e_results();
+        let tss = fitted.mss + fitted.rss;
+        self.e_results.insert("tss".to_string(), Cell::Number(tss));
+        if fitted.n_obs > 0 {
+            let n_f = fitted.n_obs as f64;
+            if fitted.rss > 0.0 {
+                let ll = -0.5 * n_f * ((2.0 * std::f64::consts::PI * fitted.rss / n_f).ln() + 1.0);
+                self.e_results.insert("ll".to_string(), Cell::Number(ll));
+            }
+            if tss > 0.0 {
+                let ll_0 = -0.5 * n_f * ((2.0 * std::f64::consts::PI * tss / n_f).ln() + 1.0);
+                self.e_results.insert("ll_0".to_string(), Cell::Number(ll_0));
+            }
+        }
+        if let Some(f_val) = fitted.f_stat {
+            if f_val.is_finite() {
+                let p_val = crate::regression::f_sf(f_val, fitted.df_m as f64, fitted.df_r as f64);
+                self.e_results.insert("p".to_string(), Cell::Number(p_val));
+            }
+        }
+        self.e_results.insert(
+            "title".to_string(),
+            Cell::String("Linear regression, absorbing indicators".to_string()),
+        );
+        self.e_results.insert(
+            "cmdline".to_string(),
+            Cell::String(format!("areg {}", rest.trim())),
+        );
+        self.e_results.insert(
+            "predict".to_string(),
+            Cell::String("areg_p".to_string()),
+        );
+        if matches!(fitted.vce, VceMode::Robust | VceMode::Cluster(_)) {
+            self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+        }
         // Compute absorbed-indicator F test (F test of u_i = 0) against unabsorbed OLS.
         let abs_f_info = if let Some(ds) = self.dataset.as_ref() {
             let weights_opt = match &weight_clause {
@@ -2826,6 +2860,167 @@ impl Interpreter {
                 .extra_e
                 .insert("cmd".to_string(), Cell::String("logistic".to_string()));
         }
+        // Expand e(clustvar) to the canonical full variable name.
+        if let VceMode::Cluster(ref cvar) = fitted.vce {
+            if let Some(full_name) = self
+                .dataset
+                .as_ref()
+                .and_then(|ds| ds.column_index(cvar).ok().map(|ci| ds.variables[ci].name.clone()))
+            {
+                fitted.vce = VceMode::Cluster(full_name);
+            }
+        }
+        let is_rob_vce = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
+        let is_constrained_logit = kind == ModelKind::Logit && cns_raw.is_some();
+        // For robust/cluster VCE (including pweights), compute the Wald chi2 test on active slopes
+        // instead of storing/displaying the LR chi2 statistic.
+        let mut v_modelbased_mat: Option<StataMatrix> = None;
+        if is_rob_vce && !is_constrained_logit {
+            let pnames = fitted.param_names();
+            let p = pnames.len();
+            let slope_idxs: Vec<usize> = (0..p)
+                .filter(|&j| {
+                    pnames[j] != "_cons"
+                        && fitted.vcov[j][j] > 0.0
+                        && fitted.vcov[j][j].is_finite()
+                })
+                .collect();
+            if !slope_idxs.is_empty() {
+                let mut r_mat = vec![vec![0.0; p]; slope_idxs.len()];
+                for (ri, &col) in slope_idxs.iter().enumerate() {
+                    r_mat[ri][col] = 1.0;
+                }
+                let q_vec = vec![0.0; slope_idxs.len()];
+                if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_mat, &q_vec) {
+                    fitted.chi2 = Some(w.stat);
+                    fitted.df_m = w.df;
+                }
+            }
+            fitted
+                .extra_e
+                .insert("chi2type".to_string(), Cell::String("Wald".to_string()));
+            // Compute model-based (OIM) covariance matrix for e(V_modelbased).
+            if let Some(ds) = self.dataset.as_ref() {
+                let active_cols: Vec<usize> = (0..p)
+                    .filter(|&j| fitted.vcov[j][j] > 0.0 && fitted.vcov[j][j].is_finite())
+                    .collect();
+                let k_act = active_cols.len();
+                if k_act > 0 {
+                    let w_col = weight_raw
+                        .as_ref()
+                        .and_then(|(_, wvar)| ds.column_index(wvar).ok());
+                    let mut info_sub = vec![vec![0.0; k_act]; k_act];
+                    let sqrt_2pi = (2.0 * std::f64::consts::PI).sqrt();
+                    for (r, &keep) in fitted.sample_mask.iter().enumerate() {
+                        if !keep {
+                            continue;
+                        }
+                        let Some(yv_raw) = ds.rows[r][fitted.depvar_col].as_number() else {
+                            continue;
+                        };
+                        let yv = if yv_raw != 0.0 { 1.0 } else { 0.0 };
+                        let wv = match w_col {
+                            Some(wc) => match ds.rows[r][wc].as_number() {
+                                Some(w) if w > 0.0 => w,
+                                _ => continue,
+                            },
+                            None => 1.0,
+                        };
+                        let mut x_act = Vec::with_capacity(k_act);
+                        let mut eta = 0.0;
+                        let mut ok = true;
+                        for &col in &active_cols {
+                            let val = if col < fitted.terms.len() {
+                                fitted.terms[col].eval(&ds.rows[r])
+                            } else {
+                                Some(1.0)
+                            };
+                            match val {
+                                Some(v) => {
+                                    eta += v * fitted.coefs[col];
+                                    x_act.push(v);
+                                }
+                                None => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if !ok {
+                            continue;
+                        }
+                        let w_i = match kind {
+                            ModelKind::Logit => {
+                                let pr = (1.0 / (1.0 + (-eta.clamp(-40.0, 40.0)).exp()))
+                                    .clamp(1e-15, 1.0 - 1e-15);
+                                pr * (1.0 - pr)
+                            }
+                            ModelKind::Probit => {
+                                let pr = crate::regression::normal_cdf(eta).clamp(1e-15, 1.0 - 1e-15);
+                                let phi = (-0.5 * eta * eta).exp() / sqrt_2pi;
+                                let r1 = phi / pr;
+                                let r0 = phi / (1.0 - pr);
+                                yv * r1 * (r1 + eta) + (1.0 - yv) * r0 * (r0 - eta)
+                            }
+                            ModelKind::Cloglog => {
+                                let e = eta.clamp(-30.0, 10.0).exp();
+                                let om = (-e).exp();
+                                let pr = (1.0 - om).clamp(1e-15, 1.0 - 1e-15);
+                                if yv > 0.5 {
+                                    (e * om * (e - pr) / (pr * pr)).max(1e-12)
+                                } else {
+                                    e.max(1e-12)
+                                }
+                            }
+                            _ => 1.0,
+                        };
+                        let ww = wv * w_i;
+                        for j in 0..k_act {
+                            let wx = ww * x_act[j];
+                            for k in j..k_act {
+                                info_sub[j][k] += wx * x_act[k];
+                            }
+                        }
+                    }
+                    for j in 0..k_act {
+                        for k in 0..j {
+                            info_sub[j][k] = info_sub[k][j];
+                        }
+                    }
+                    if let Ok(inv_sub) = crate::regression::invert_matrix(&info_sub) {
+                        let mut v_mb = vec![0.0; p * p];
+                        for (ai, &orig_i) in active_cols.iter().enumerate() {
+                            for (aj, &orig_j) in active_cols.iter().enumerate() {
+                                v_mb[orig_i * p + orig_j] = inv_sub[ai][aj];
+                            }
+                        }
+                        v_modelbased_mat = Some(StataMatrix {
+                            rows: p,
+                            cols: p,
+                            data: v_mb,
+                            row_names: pnames.clone(),
+                            row_eqs: vec![String::new(); p],
+                            col_names: pnames,
+                            col_eqs: vec![String::new(); p],
+                        });
+                    }
+                }
+            }
+        } else if !fitted.extra_e.contains_key("chi2type") {
+            fitted
+                .extra_e
+                .insert("chi2type".to_string(), Cell::String("LR".to_string()));
+        }
+        let title_str = match kind {
+            ModelKind::Probit => "Probit regression",
+            ModelKind::Cloglog => "Complementary log-log regression",
+            _ => "Logistic regression",
+        };
+        fitted
+            .extra_e
+            .insert("title".to_string(), Cell::String(title_str.to_string()));
+        fitted.extra_e.insert("k_eq".to_string(), Cell::Number(1.0));
+        fitted.extra_e.insert("k_dv".to_string(), Cell::Number(1.0));
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
@@ -2941,6 +3136,14 @@ impl Interpreter {
                         println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
                         println!("{:<48}Pseudo R2     = {:.4}", format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)), fitted.r2_p.unwrap_or(0.0));
                     }
+                    if let VceMode::Cluster(ref cvar) = fitted.vce {
+                        if let Some(nc) = fitted.n_clust {
+                            println!(
+                                "(Std. err. adjusted for {} clusters in {cvar})",
+                                coef_table::fmt_int_commas(nc)
+                            );
+                        }
+                    }
                 }
             }
             if !notable {
@@ -2991,6 +3194,9 @@ impl Interpreter {
                         None
                     };
                     let eform_cons = eform_hdr.is_some();
+                    if is_rob_vce {
+                        println!("{:>39}", "Robust");
+                    }
                     coef_table::print_stata_coef_table_opts(
                         &fitted,
                         ds_ref,
@@ -3031,6 +3237,10 @@ impl Interpreter {
             println!("convergence not achieved");
         }
         self.store_fitted_regression(fitted);
+        if let Some(v_mb_mat) = v_modelbased_mat {
+            self.e_matrices
+                .insert("V_modelbased".to_string(), v_mb_mat);
+        }
         if not_converged {
             return Err(rc_err(430, "convergence not achieved"));
         }

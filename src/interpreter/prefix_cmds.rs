@@ -5441,8 +5441,8 @@ impl Interpreter {
             if show_cimargins {
                 let col_hdr = if is_pwmean { "Mean" } else { "Margin" };
                 println!("{}", "-".repeat(78));
-                println!("{:>22}   {:>11} {:>10}       Unadjusted {ci_hdr}", "", "", "");
-                println!("{:>22}   {col_hdr:>11} {:>10}       {ci_hdr}", reg.depvar_name, "Std. err.");
+                println!("{:>22}   {:>11} {:>10}       Unadjusted", "", "", "");
+                println!("{:>22}   {col_hdr:>11} {:>10}       {ci_hdr}", "", "Std. err.");
                 println!("{}", "-".repeat(78));
                 println!("{term_header}");
                 for &idx in &margin_order {
