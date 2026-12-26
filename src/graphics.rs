@@ -33,6 +33,7 @@ pub struct GraphOptions {
     pub xtitle: Option<String>,
     pub ytitle: Option<String>,
     pub ylabel_map: Vec<(f64, String)>,
+    pub ylines: Vec<f64>,
     pub bins: Option<usize>,
     pub discrete: bool,
     pub hist_mode: HistMode,
@@ -355,6 +356,12 @@ pub fn render_twoway_svg(
             y_min = y_min.min(0.0);
         }
     }
+    for &yl in &opts.ylines {
+        if yl.is_finite() {
+            y_min = y_min.min(yl);
+            y_max = y_max.max(yl);
+        }
+    }
     let (x_lo, x_hi, x_ticks) = nice_ticks(x_min, x_max, 6);
     let (y_lo, y_hi, y_ticks) = nice_ticks(y_min, y_max, 5);
 
@@ -418,6 +425,18 @@ pub fn render_twoway_svg(
             mt + ph + 20.0,
             xml_escape(&format_tick(xt))
         ));
+    }
+
+    // Reference ylines
+    for &yl in &opts.ylines {
+        if yl.is_finite() {
+            let py = sy(yl);
+            svg.push_str(&format!(
+                "<line data-yline=\"{}\" x1=\"{ml}\" y1=\"{py:.2}\" x2=\"{}\" y2=\"{py:.2}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                format_tick(yl),
+                ml + pw
+            ));
+        }
     }
 
     // Series

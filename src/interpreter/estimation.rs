@@ -1071,7 +1071,9 @@ impl Interpreter {
         if quantile > 1.0 && quantile < 100.0 {
             quantile /= 100.0;
         }
-        opts.accept_value(&["vce", "level", "wlsiter"]);
+        let vce_raw = opts.value(&["vce"]).unwrap_or_default().to_ascii_lowercase();
+        let is_robust = vce_raw.starts_with("rob") || vce_raw == "r";
+        opts.accept_value(&["level", "wlsiter"]);
         opts.accept_flag(&["nolog"]);
         opts.finish()?;
         let (main_no_w, _weight_clause) = split_weight_clause(main)?;
@@ -1088,7 +1090,11 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            fit_qreg(dataset, depvar, rhs, &mask, quantile)?
+            if is_robust {
+                crate::regression::fit_qreg_robust(dataset, depvar, rhs, &mask, quantile)?
+            } else {
+                fit_qreg(dataset, depvar, rhs, &mask, quantile)?
+            }
         };
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
@@ -1098,13 +1104,313 @@ impl Interpreter {
             let hdr = if (quantile - 0.5).abs() < 1e-9 {
                 "Median regression".to_string()
             } else {
-                format!("{quantile} Quantile regression")
+                let qs = format!("{quantile:.2}");
+                format!("{} Quantile regression", qs.trim_start_matches('0'))
             };
             println!("{hdr:<48} Number of obs = {:>9}", coef_table::fmt_int_commas(fitted.n_obs));
+            let sum_rdev = fitted.extra_e.get("sum_rdev").and_then(Cell::as_number).unwrap_or(0.0);
+            let sum_adev = fitted.extra_e.get("sum_adev").and_then(Cell::as_number).unwrap_or(0.0);
+            let q_v = fitted.extra_e.get("q_v").and_then(Cell::as_number).unwrap_or(0.0);
+            let r2_p = fitted.r2_p.unwrap_or(0.0);
+            println!("  Raw sum of deviations {:>9} (about {})", coef_table::fmt_g(sum_rdev, 8), coef_table::fmt_g(q_v, 8));
+            println!("  Min sum of deviations {:>9}                Pseudo R2     = {:>9.4}", coef_table::fmt_g(sum_adev, 8), r2_p);
+            if is_robust {
+                println!("{:>24}", "Robust");
+            }
             coef_table::print_stata_coef_table(
                 &fitted,
                 self.dataset.as_ref(),
                 &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+                &[],
+            );
+        }
+        self.store_fitted_regression(fitted);
+        Ok(())
+    }
+
+    pub(super) fn exec_bsqreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("bsqreg", options);
+        let mut quantile = opts.value_f64(&["quantile", "q"])?.unwrap_or(0.5);
+        if quantile > 1.0 && quantile < 100.0 {
+            quantile /= 100.0;
+        }
+        let reps = opts.value_usize(&["reps", "r"])?.unwrap_or(20).max(2);
+        opts.accept_value(&["level", "l"]);
+        opts.accept_flag(&["nolog", "nodots"]);
+        opts.finish()?;
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.len() < 2 {
+            return Err("bsqreg requires a dependent variable and at least one regressor".to_string());
+        }
+        let depvar = &tokens[0];
+        let rhs = &tokens[1..];
+        let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut fitted = fit_qreg(ds, depvar, rhs, &mask, quantile)?;
+        let p = fitted.coefs.len();
+        let valid_rows: Vec<usize> = fitted
+            .sample_mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let n_obs = valid_rows.len();
+        let mut draws: Vec<Vec<f64>> = Vec::with_capacity(reps);
+        let mut rng = self.rng_state.borrow().clone();
+        for _ in 0..reps {
+            let mut b_rows = Vec::with_capacity(n_obs);
+            for _ in 0..n_obs {
+                let idx = (rng.next_u64() as usize) % n_obs;
+                b_rows.push(ds.rows[valid_rows[idx]].clone());
+            }
+            let b_ds = Dataset {
+                release: ds.release,
+                byte_order: ds.byte_order,
+                dataset_label: ds.dataset_label.clone(),
+                timestamp: ds.timestamp.clone(),
+                variables: ds.variables.clone(),
+                rows: b_rows,
+                value_labels: ds.value_labels.clone(),
+                characteristics: ds.characteristics.clone(),
+                sort_order: ds.sort_order.clone(),
+                sort_preserve_tags: Vec::new(),
+            };
+            let b_mask = vec![true; n_obs];
+            if let Ok(bf) = fit_qreg(&b_ds, depvar, rhs, &b_mask, quantile) {
+                if bf.coefs.len() == p {
+                    draws.push(bf.coefs);
+                }
+            }
+        }
+        *self.rng_state.borrow_mut() = rng;
+        let mut vcov = vec![vec![0.0; p]; p];
+        if draws.len() >= 2 {
+            let rf = draws.len() as f64;
+            let mut mean = vec![0.0; p];
+            for d in &draws {
+                for j in 0..p { mean[j] += d[j] / rf; }
+            }
+            for d in &draws {
+                for a in 0..p {
+                    for b in 0..p {
+                        vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (rf - 1.0);
+                    }
+                }
+            }
+        }
+        fitted.ses = (0..p).map(|j| vcov[j][j].max(0.0).sqrt()).collect();
+        fitted.vcov = vcov;
+        fitted.extra_e.insert("reps".to_string(), Cell::Number(draws.len() as f64));
+        fitted.extra_e.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
+        fitted.extra_e.insert("vcetype".to_string(), Cell::String("Bootstrap".to_string()));
+        self.e_results = fitted.to_e_results();
+        self.e_results.insert("cmd".to_string(), Cell::String("bsqreg".to_string()));
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            let hdr = if (quantile - 0.5).abs() < 1e-9 {
+                format!("Median regression, bootstrap({reps}) SEs")
+            } else {
+                format!("{quantile} Quantile regression, bootstrap({reps}) SEs")
+            };
+            println!("{hdr:<48} Number of obs = {:>9}", coef_table::fmt_int_commas(fitted.n_obs));
+            let sum_rdev = fitted.extra_e.get("sum_rdev").and_then(Cell::as_number).unwrap_or(0.0);
+            let sum_adev = fitted.extra_e.get("sum_adev").and_then(Cell::as_number).unwrap_or(0.0);
+            let q_v = fitted.extra_e.get("q_v").and_then(Cell::as_number).unwrap_or(0.0);
+            let r2_p = fitted.r2_p.unwrap_or(0.0);
+            println!("  Raw sum of deviations {:>9} (about {})", coef_table::fmt_g(sum_rdev, 8), coef_table::fmt_g(q_v, 8));
+            println!("  Min sum of deviations {:>9}                Pseudo R2     = {:>9.4}", coef_table::fmt_g(sum_adev, 8), r2_p);
+            println!("{:>26}", "Bootstrap");
+            coef_table::print_stata_coef_table(
+                &fitted,
+                self.dataset.as_ref(),
+                &fitted.depvar_name,
+                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
+                None,
+                self.level,
+                &[],
+            );
+        }
+        self.store_fitted_regression(fitted);
+        Ok(())
+    }
+
+    pub(super) fn exec_sqreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut opts = ParsedOptions::parse("sqreg", options);
+        let qs_str = opts.value(&["quantiles", "quantile", "q"]);
+        let reps = opts.value_usize(&["reps", "r"])?.unwrap_or(20).max(2);
+        opts.accept_value(&["level", "l"]);
+        opts.accept_flag(&["nolog", "nodots"]);
+        opts.finish()?;
+        let quantiles: Vec<f64> = if let Some(qs) = qs_str {
+            let v: Vec<f64> = qs
+                .split_whitespace()
+                .filter_map(|s| s.parse::<f64>().ok())
+                .map(|q| if q > 1.0 && q < 100.0 { q / 100.0 } else { q })
+                .collect();
+            if v.is_empty() { vec![0.5] } else { v }
+        } else {
+            vec![0.5]
+        };
+        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.len() < 2 {
+            return Err("sqreg requires a dependent variable and at least one regressor".to_string());
+        }
+        let depvar = &tokens[0];
+        let rhs = &tokens[1..];
+        let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let mut base_fits = Vec::with_capacity(quantiles.len());
+        for &q in &quantiles {
+            base_fits.push(fit_qreg(ds, depvar, rhs, &mask, q)?);
+        }
+        let p_eq = base_fits[0].coefs.len();
+        let n_q = quantiles.len();
+        let total_p = p_eq * n_q;
+        let eq_names: Vec<String> = quantiles
+            .iter()
+            .map(|&q| format!("q{}", (q * 100.0).round() as i64))
+            .collect();
+        let mut full_coefs = Vec::with_capacity(total_p);
+        let mut full_names = Vec::with_capacity(total_p);
+        for (qi, bf) in base_fits.iter().enumerate() {
+            let pnames = bf.param_names();
+            for (j, &c) in bf.coefs.iter().enumerate() {
+                full_coefs.push(c);
+                full_names.push(format!("{}:{}", eq_names[qi], pnames[j]));
+            }
+        }
+        let valid_rows: Vec<usize> = base_fits[0]
+            .sample_mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &k)| if k { Some(i) } else { None })
+            .collect();
+        let n_obs = valid_rows.len();
+        let mut draws: Vec<Vec<f64>> = Vec::with_capacity(reps);
+        let mut rng = self.rng_state.borrow().clone();
+        for _ in 0..reps {
+            let mut b_rows = Vec::with_capacity(n_obs);
+            for _ in 0..n_obs {
+                let idx = (rng.next_u64() as usize) % n_obs;
+                b_rows.push(ds.rows[valid_rows[idx]].clone());
+            }
+            let b_ds = Dataset {
+                release: ds.release,
+                byte_order: ds.byte_order,
+                dataset_label: ds.dataset_label.clone(),
+                timestamp: ds.timestamp.clone(),
+                variables: ds.variables.clone(),
+                rows: b_rows,
+                value_labels: ds.value_labels.clone(),
+                characteristics: ds.characteristics.clone(),
+                sort_order: ds.sort_order.clone(),
+                sort_preserve_tags: Vec::new(),
+            };
+            let b_mask = vec![true; n_obs];
+            let mut draw = Vec::with_capacity(total_p);
+            let mut ok = true;
+            for &q in &quantiles {
+                if let Ok(bf) = fit_qreg(&b_ds, depvar, rhs, &b_mask, q) {
+                    if bf.coefs.len() == p_eq {
+                        draw.extend(bf.coefs);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && draw.len() == total_p {
+                draws.push(draw);
+            }
+        }
+        *self.rng_state.borrow_mut() = rng;
+        let mut vcov = vec![vec![0.0; total_p]; total_p];
+        if draws.len() >= 2 {
+            let rf = draws.len() as f64;
+            let mut mean = vec![0.0; total_p];
+            for d in &draws {
+                for j in 0..total_p { mean[j] += d[j] / rf; }
+            }
+            for d in &draws {
+                for a in 0..total_p {
+                    for b in 0..total_p {
+                        vcov[a][b] += (d[a] - mean[a]) * (d[b] - mean[b]) / (rf - 1.0);
+                    }
+                }
+            }
+        }
+        let full_ses: Vec<f64> = (0..total_p).map(|j| vcov[j][j].max(0.0).sqrt()).collect();
+        let mut extra_e = HashMap::new();
+        extra_e.insert("eqnames".to_string(), Cell::String(eq_names.join(" ")));
+        extra_e.insert("reps".to_string(), Cell::Number(draws.len() as f64));
+        extra_e.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
+        extra_e.insert("vcetype".to_string(), Cell::String("Bootstrap".to_string()));
+        let fitted = FittedRegression {
+            kind: ModelKind::Qreg,
+            depvar_col: base_fits[0].depvar_col,
+            depvar_name: depvar.to_string(),
+            term_names: full_names,
+            terms: Vec::new(),
+            coefs: full_coefs,
+            ses: full_ses,
+            vcov,
+            noconstant: true,
+            sample_mask: base_fits[0].sample_mask.clone(),
+            n_obs,
+            df_m: base_fits[0].df_m,
+            df_r: base_fits[0].df_r,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: None,
+            r2_p: base_fits[0].r2_p,
+            rank: total_p,
+            vce: VceMode::Ols,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e,
+        };
+        self.e_results = fitted.to_e_results();
+        self.e_results.insert("cmd".to_string(), Cell::String("sqreg".to_string()));
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        if !quiet {
+            println!("Simultaneous quantile regression                 Number of obs = {:>9}", coef_table::fmt_int_commas(n_obs));
+            println!("  bootstrap({reps}) SEs");
+            for (qi, bf) in base_fits.iter().enumerate() {
+                let qs = format!("{:.2}", quantiles[qi]);
+                println!("                                                 {} Pseudo R2 = {:>9.4}", qs.trim_start_matches('0'), bf.r2_p.unwrap_or(0.0));
+            }
+            println!("{:>26}", "Bootstrap");
+            coef_table::print_stata_coef_table(
+                &fitted,
+                self.dataset.as_ref(),
+                depvar,
                 if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
                 None,
                 self.level,
@@ -10591,9 +10897,13 @@ impl Interpreter {
         if !quiet {
             if !noheader {
                 println!("Seemingly unrelated regression");
-                println!("{}", "-".repeat(70));
-                println!("Equation          Obs   Params        RMSE       \"R-sq\"      F-Stat       P");
-                println!("{}", "-".repeat(70));
+                println!("{}", "-".repeat(78));
+                if small {
+                    println!("Equation          Obs   Params        RMSE       \"R-sq\"      F-Stat       P");
+                } else {
+                    println!("Equation          Obs   Params        RMSE       \"R-squared\"      chi2   P>chi2");
+                }
+                println!("{}", "-".repeat(78));
                 let eq_n = sigma_mat.row_names.clone();
                 for (ei, en) in eq_n.iter().enumerate() {
                     let parms = fitted.param_names().iter().filter(|nm| nm.starts_with(&format!("{en}:")) && !nm.ends_with(":_cons")).count();
@@ -10618,16 +10928,26 @@ impl Interpreter {
                     let mut r_m = vec![vec![0.0; fitted.coefs.len()]; idx_list.len()];
                     for (r, &j) in idx_list.iter().enumerate() { r_m[r][j] = 1.0; }
                     let w = crate::regression::wald_stat(&fitted.coefs, &fitted.vcov, &r_m, &vec![0.0; idx_list.len()]).unwrap_or(0.0);
-                    let fval = if !idx_list.is_empty() { w / idx_list.len() as f64 } else { 0.0 };
-                    let pval = if !idx_list.is_empty() {
-                        crate::regression::f_sf(fval, idx_list.len() as f64, (fitted.n_obs.saturating_sub(parms + 1)) as f64)
-                    } else { 1.0 };
-                    println!(
-                        "{en:<12}   {:>6}   {:>6}   {:>9}   {:>8.4}   {:>8.2}   {:>6.4}",
-                        fitted.n_obs, parms, coef_table::fmt_g(rv, 9), r2v, fval, pval
-                    );
+                    if small {
+                        let fval = if !idx_list.is_empty() { w / idx_list.len() as f64 } else { 0.0 };
+                        let pval = if !idx_list.is_empty() {
+                            crate::regression::f_sf(fval, idx_list.len() as f64, (fitted.n_obs.saturating_sub(parms + 1)) as f64)
+                        } else { 1.0 };
+                        println!(
+                            "{en:<12}   {:>6}   {:>6}   {:>9}   {:>8.4}   {:>8.2}   {:>6.4}",
+                            fitted.n_obs, parms, coef_table::fmt_g(rv, 9), r2v, fval, pval
+                        );
+                    } else {
+                        let pval = if !idx_list.is_empty() {
+                            crate::regression::chi2_sf(w, idx_list.len() as f64)
+                        } else { 1.0 };
+                        println!(
+                            "{en:<12}   {:>6}   {:>6}   {:>9}     {:>8.4}   {:>7.2}   {:>6.4}",
+                            fitted.n_obs, parms, coef_table::fmt_g(rv, 9), r2v, w, pval
+                        );
+                    }
                 }
-                println!("{}", "-".repeat(70));
+                println!("{}", "-".repeat(78));
             }
             if !notable {
                 let sureg_t_df = if small {

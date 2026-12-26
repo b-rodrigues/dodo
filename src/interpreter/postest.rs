@@ -1922,8 +1922,13 @@ impl Interpreter {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
         match sub.to_ascii_lowercase().as_str() {
-            "hettest" => {}
-            "vif" => return self.exec_estat_vif(quiet),
+            "hettest" | "hett" => {}
+            "vif" => return self.exec_estat_vif(&full_after, quiet),
+            "ovtest" | "ovte" | "ovt" => return self.exec_estat_ovtest(&full_after, quiet),
+            "szroeter" | "szroete" | "szroet" | "szroe" | "szro" | "szr" => {
+                return self.exec_estat_szroeter(&full_after, quiet)
+            }
+            "imtest" | "imte" | "imt" => return self.exec_estat_imtest(&full_after, quiet),
             "dwatson" | "dwat" => return self.exec_estat_dwatson(quiet),
             "bgodfrey" | "bgod" => return self.exec_estat_bgodfrey(&full_after, quiet),
             "durbinalt" | "durbina" | "durbin" => return self.exec_estat_durbina(&full_after, quiet),
@@ -1965,10 +1970,27 @@ impl Interpreter {
         let use_rhs = opts.flag(&["rhs"]);
         let use_iid = opts.flag(&["iid"]);
         let use_normal = opts.flag(&["normal"]);
+        let mtest_flag = opts.flag(&["mtest", "mtes", "mte", "mt"]);
+        let mtest_val = opts.value(&["mtest", "mtes", "mte", "mt"]);
         if use_iid && use_normal {
             return Err(rc_err(198, "options iid and normal may not be combined"));
         }
         opts.finish()?;
+        let mtest_mode: Option<String> = if let Some(v) = mtest_val {
+            let low = v.trim().to_ascii_lowercase();
+            let canon = match low.as_str() {
+                "bonferroni" | "bonferron" | "bonferro" | "bonferr" | "bonfer" | "bonfe" | "bonf" | "bon" | "bo" | "b" => "bonferroni",
+                "holm" | "hol" | "ho" | "h" => "holm",
+                "sidak" | "sida" | "sid" | "si" | "s" => "sidak",
+                "noadjust" | "noadjus" | "noadju" | "noadj" | "noad" | "noa" | "no" | "n" => "noadjust",
+                _ => return Err(rc_err(198, format!("invalid mtest({v}) option"))),
+            };
+            Some(canon.to_string())
+        } else if mtest_flag {
+            Some("noadjust".to_string())
+        } else {
+            None
+        };
         let explicit_vars = after.trim();
         if use_rhs && !explicit_vars.is_empty() {
             return Err(rc_err(198, "option rhs may not be combined with varlist"));
@@ -1996,7 +2018,16 @@ impl Interpreter {
         } else {
             None
         };
-        let mut z_rows: Vec<Vec<f64>> = Vec::new();
+        let var_raw_names: Vec<String> = if let Some(ref cols) = explicit_cols {
+            cols.iter()
+                .map(|&c| dataset.variables[c].name.clone())
+                .collect()
+        } else if use_rhs {
+            reg.term_names.clone()
+        } else {
+            vec![format!("Fitted values of {}", reg.depvar_name)]
+        };
+        let mut z_cols_raw: Vec<Vec<f64>> = vec![Vec::new(); var_raw_names.len()];
         let mut e2: Vec<f64> = Vec::new();
         for (r, &in_s) in reg.sample_mask.iter().enumerate() {
             if !in_s {
@@ -2018,61 +2049,148 @@ impl Interpreter {
                 reg.predict_xb(dataset, r).map(|xb| vec![xb])
             };
             if let Some(zv) = row_z {
-                let mut design = Vec::with_capacity(zv.len() + 1);
-                design.push(1.0);
-                design.extend(zv);
-                z_rows.push(design);
+                for (j, val) in zv.into_iter().enumerate() {
+                    z_cols_raw[j].push(val);
+                }
                 e2.push(res * res);
             }
         }
-        let n = e2.len() as f64;
-        if n < 3.0 || z_rows.is_empty() || z_rows[0].len() < 2 {
+        let n_usize = e2.len();
+        let n = n_usize as f64;
+        if n < 3.0 || z_cols_raw.is_empty() {
             return Err("insufficient observations for estat hettest".to_string());
-        }
-        let (beta, _, rank) = crate::regression::solve_ols_qr(z_rows.clone(), e2.clone());
-        let df = rank.saturating_sub(1);
-        if df == 0 {
-            return Err(rc_err(
-                498,
-                "insufficient variation in regressors for estat hettest",
-            ));
         }
         let e2_mean = e2.iter().sum::<f64>() / n;
         let tss: f64 = e2.iter().map(|&v| (v - e2_mean) * (v - e2_mean)).sum();
-        let mut rss = 0.0;
-        for (row, &yi) in z_rows.iter().zip(&e2) {
-            let pred: f64 = row.iter().zip(&beta).map(|(x, b)| x * b).sum();
-            let u = yi - pred;
-            rss += u * u;
-        }
-        let mss = (tss - rss).max(0.0);
-        let chi2 = if use_iid {
-            if tss > 0.0 {
-                n * (mss / tss)
+        let score_test = |col_indices: &[usize]| -> Option<(f64, usize)> {
+            let mut design: Vec<Vec<f64>> = vec![vec![1.0]; n_usize];
+            for &j in col_indices {
+                let col = &z_cols_raw[j];
+                let mean = col.iter().sum::<f64>() / n;
+                let var = col.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / n;
+                let sd = var.sqrt();
+                if sd <= 1e-18 {
+                    continue;
+                }
+                for i in 0..n_usize {
+                    design[i].push((col[i] - mean) / sd);
+                }
+            }
+            if design[0].len() < 2 {
+                return None;
+            }
+            let (beta, _, rank) = crate::regression::solve_ols_qr(design.clone(), e2.clone());
+            let df = rank.saturating_sub(1);
+            if df == 0 {
+                return None;
+            }
+            let mut rss = 0.0;
+            for (row, &yi) in design.iter().zip(&e2) {
+                let pred: f64 = row.iter().zip(&beta).map(|(x, b)| x * b).sum();
+                let u = yi - pred;
+                rss += u * u;
+            }
+            let mss = (tss - rss).max(0.0);
+            let chi2 = if use_iid {
+                if tss > 0.0 {
+                    n * (mss / tss)
+                } else {
+                    0.0
+                }
+            } else if e2_mean > 0.0 {
+                mss / (2.0 * e2_mean * e2_mean)
             } else {
                 0.0
-            }
-        } else {
-            let s2 = e2_mean;
-            if s2 > 0.0 {
-                mss / (2.0 * s2 * s2)
-            } else {
-                0.0
-            }
+            };
+            Some((chi2, df))
         };
+        let all_idx: Vec<usize> = (0..z_cols_raw.len()).collect();
+        let (chi2, df) = score_test(&all_idx).ok_or_else(|| {
+            rc_err(
+                498,
+                "insufficient variation in regressors for estat hettest",
+            )
+        })?;
         let p_val = chi2_sf(chi2, df as f64);
         self.r_results.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results.insert("df".to_string(), Cell::Number(df as f64));
         self.r_results.insert("p".to_string(), Cell::Number(p_val));
         if !quiet {
-            println!("Breusch-Pagan/Cook-Weisberg test: chi2({df}) = {chi2:.2}, Prob > chi2 = {p_val:.4}");
+            let assumption = if use_iid {
+                "Assumption: i.i.d. error terms"
+            } else {
+                "Assumption: Normal error terms"
+            };
+            println!("Breusch-Pagan/Cook-Weisberg test for heteroskedasticity");
+            println!("{assumption}");
+            if let Some(ref mt) = mtest_mode {
+                let mut rows: Vec<(String, f64, usize, f64)> = Vec::new();
+                for (j, name) in var_raw_names.iter().enumerate() {
+                    if let Some((c, d)) = score_test(&[j]) {
+                        rows.push((name.clone(), c, d, chi2_sf(c, d as f64)));
+                    }
+                }
+                let raw_ps: Vec<f64> = rows.iter().map(|r| r.3).collect();
+                let adj_ps = adjust_mtest_pvalues(&raw_ps, mt);
+                let var_line = if var_raw_names.len() == 1 {
+                    format!("Variable: {}", var_raw_names[0])
+                } else {
+                    format!("Variables: {}", var_raw_names.join(" "))
+                };
+                println!("{var_line}");
+                println!();
+                println!("H0: Constant variance");
+                println!();
+                let mark = if mt == "noadjust" { "" } else { " #" };
+                println!("    Variable |       chi2     df      p");
+                println!("-------------+----------------------------");
+                for (idx, (raw_name, c, d, _)) in rows.iter().enumerate() {
+                    let (hdr, lbl) = format_diag_term_label(dataset, raw_name);
+                    if let Some(h) = hdr {
+                        println!("{h:>12} |");
+                    }
+                    println!("{lbl:>12} | {:>10.2} {:>6} {:>8.4}{mark}", c, d, adj_ps[idx]);
+                }
+                if rows.len() > 1 || use_rhs || explicit_cols.is_some() {
+                    println!("-------------+----------------------------");
+                    println!("{:>12} | {:>10.2} {:>6} {:>8.4}", "Simultaneous", chi2, df, p_val);
+                }
+                println!("------------------------------------------");
+                if let Some(note) = mtest_footnote(mt) {
+                    println!("             # {note}");
+                }
+            } else {
+                if var_raw_names.len() == 1 {
+                    println!("Variable: {}", var_raw_names[0]);
+                } else {
+                    println!("Variables: {}", var_raw_names.join(" "));
+                }
+                println!();
+                println!("H0: Constant variance");
+                println!();
+                println!("    chi2({df}) = {:>6.2}", chi2);
+                println!("Prob > chi2 = {:>6.4}", p_val);
+            }
         }
         Ok(())
     }
 
     #[allow(clippy::needless_range_loop)]
-    pub(super) fn exec_estat_vif(&mut self, quiet: bool) -> Result<(), String> {
+    pub(super) fn exec_estat_vif(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_part) = split_comma(rest.trim());
+        let mut opts = ParsedOptions::parse("estat vif", opts_part);
+        let uncentered = opts.flag(&[
+            "uncentered",
+            "uncentere",
+            "uncenter",
+            "uncente",
+            "uncent",
+            "uncen",
+            "unce",
+            "unc",
+        ]);
+        opts.finish()?;
         let reg = self
             .last_regression
             .clone()
@@ -2085,6 +2203,7 @@ impl Interpreter {
         if p == 0 {
             return Err("estat vif requires at least one predictor".to_string());
         }
+        let mut names: Vec<String> = reg.term_names.clone();
         let mut x_cols: Vec<Vec<f64>> = vec![Vec::new(); p];
         for (r, &in_s) in reg.sample_mask.iter().enumerate() {
             if !in_s {
@@ -2096,19 +2215,33 @@ impl Interpreter {
             }
         }
         let n = x_cols[0].len();
+        let use_uncentered = uncentered || reg.noconstant;
+        if use_uncentered && !reg.noconstant {
+            names.push("_cons".to_string());
+            x_cols.push(vec![1.0; n]);
+        }
+        let p_total = x_cols.len();
         if n <= p {
             return Err("insufficient observations for estat vif".to_string());
         }
-        // Standardize each non-constant active column and invert the correlation matrix
         let mut active: Vec<usize> = Vec::new();
         let mut z_cols: Vec<Vec<f64>> = Vec::new();
-        for j in 0..p {
-            let mean = x_cols[j].iter().sum::<f64>() / (n as f64);
-            let ss: f64 = x_cols[j].iter().map(|&v| (v - mean).powi(2)).sum();
-            if ss > 1e-18 {
-                let sd = ss.sqrt();
-                active.push(j);
-                z_cols.push(x_cols[j].iter().map(|&v| (v - mean) / sd).collect());
+        for j in 0..p_total {
+            if use_uncentered {
+                let ss: f64 = x_cols[j].iter().map(|&v| v * v).sum();
+                if ss > 1e-18 {
+                    let norm = ss.sqrt();
+                    active.push(j);
+                    z_cols.push(x_cols[j].iter().map(|&v| v / norm).collect());
+                }
+            } else {
+                let mean = x_cols[j].iter().sum::<f64>() / (n as f64);
+                let ss: f64 = x_cols[j].iter().map(|&v| (v - mean).powi(2)).sum();
+                if ss > 1e-18 {
+                    let sd = ss.sqrt();
+                    active.push(j);
+                    z_cols.push(x_cols[j].iter().map(|&v| (v - mean) / sd).collect());
+                }
             }
         }
         let pa = active.len();
@@ -2126,7 +2259,7 @@ impl Interpreter {
         let mut vifs: Vec<(String, f64)> = active
             .iter()
             .enumerate()
-            .map(|(a, &j)| (reg.term_names[j].clone(), inv_corr[a][a]))
+            .map(|(a, &j)| (names[j].clone(), inv_corr[a][a]))
             .collect();
         vifs.sort_by(|a, b| b.1.total_cmp(&a.1));
 
@@ -2139,11 +2272,522 @@ impl Interpreter {
         }
         if !quiet {
             println!("    Variable |       VIF       1/VIF");
+            println!("-------------+----------------------");
             for (name, vif) in &vifs {
                 println!("{name:>12} | {:>9.2}   {:>8.6}", vif, 1.0 / vif);
             }
+            println!("-------------+----------------------");
             let mean_vif: f64 = vifs.iter().map(|(_, v)| *v).sum::<f64>() / (vifs.len() as f64);
             println!("    Mean VIF | {:>9.2}", mean_vif);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_estat_ovtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_part) = split_comma(rest.trim());
+        let mut opts = ParsedOptions::parse("estat ovtest", opts_part);
+        let use_rhs = opts.flag(&["rhs"]);
+        opts.finish()?;
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let (x_mat, y_vec, _) = build_ols_sample_matrix(&reg, dataset);
+        let n = y_vec.len();
+        if n < 5 || x_mat.is_empty() {
+            return Err("insufficient observations for estat ovtest".to_string());
+        }
+        let (beta0, _, rank0) = crate::regression::solve_ols_qr(x_mat.clone(), y_vec.clone());
+        let mut rss0 = 0.0;
+        let mut yhat = Vec::with_capacity(n);
+        for (row, &yi) in x_mat.iter().zip(&y_vec) {
+            let pred: f64 = row.iter().zip(&beta0).map(|(x, b)| x * b).sum();
+            yhat.push(pred);
+            let e = yi - pred;
+            rss0 += e * e;
+        }
+        let mut extra_cols: Vec<Vec<f64>> = Vec::new();
+        if use_rhs {
+            for j in 0..reg.terms.len() {
+                let col: Vec<f64> = x_mat.iter().map(|r| r[j]).collect();
+                let mean = col.iter().sum::<f64>() / (n as f64);
+                let sd = (col.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / (n as f64)).sqrt();
+                if sd <= 1e-18 {
+                    continue;
+                }
+                let z: Vec<f64> = col.iter().map(|&v| (v - mean) / sd).collect();
+                extra_cols.push(z.iter().map(|&v| v * v).collect());
+                extra_cols.push(z.iter().map(|&v| v * v * v).collect());
+                extra_cols.push(z.iter().map(|&v| v * v * v * v).collect());
+            }
+        } else {
+            let yh_mean = yhat.iter().sum::<f64>() / (n as f64);
+            let yh_sd = (yhat.iter().map(|&v| (v - yh_mean) * (v - yh_mean)).sum::<f64>() / (n as f64)).sqrt();
+            if yh_sd <= 1e-18 {
+                return Err(rc_err(498, "insufficient variation in fitted values for estat ovtest"));
+            }
+            let z: Vec<f64> = yhat.iter().map(|&v| (v - yh_mean) / yh_sd).collect();
+            extra_cols.push(z.iter().map(|&v| v * v).collect());
+            extra_cols.push(z.iter().map(|&v| v * v * v).collect());
+            extra_cols.push(z.iter().map(|&v| v * v * v * v).collect());
+        }
+        let mut x_aug = x_mat.clone();
+        for col in &extra_cols {
+            let mean = col.iter().sum::<f64>() / (n as f64);
+            let sd = (col.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / (n as f64)).sqrt();
+            if sd <= 1e-18 {
+                continue;
+            }
+            for i in 0..n {
+                x_aug[i].push((col[i] - mean) / sd);
+            }
+        }
+        let (beta1, _, rank1) = crate::regression::solve_ols_qr(x_aug.clone(), y_vec.clone());
+        let df1 = rank1.saturating_sub(rank0);
+        let df2 = n.saturating_sub(rank1);
+        if df1 == 0 || df2 == 0 {
+            return Err(rc_err(498, "insufficient degrees of freedom for estat ovtest"));
+        }
+        let mut rss1 = 0.0;
+        for (row, &yi) in x_aug.iter().zip(&y_vec) {
+            let pred: f64 = row.iter().zip(&beta1).map(|(x, b)| x * b).sum();
+            let e = yi - pred;
+            rss1 += e * e;
+        }
+        let f_stat = if rss1 > 0.0 {
+            (((rss0 - rss1).max(0.0)) / (df1 as f64)) / (rss1 / (df2 as f64))
+        } else {
+            0.0
+        };
+        let p_val = crate::regression::f_sf(f_stat, df1 as f64, df2 as f64);
+        self.r_results.clear();
+        self.r_results.insert("F".to_string(), Cell::Number(f_stat));
+        self.r_results.insert("df".to_string(), Cell::Number(df1 as f64));
+        self.r_results.insert("df_r".to_string(), Cell::Number(df2 as f64));
+        self.r_results.insert("p".to_string(), Cell::Number(p_val));
+        if !quiet {
+            println!("Ramsey RESET test for omitted variables");
+            if use_rhs {
+                println!("Omitted: Powers of the independent variables");
+            } else {
+                println!("Omitted: Powers of fitted values of {}", reg.depvar_name);
+            }
+            println!();
+            println!("H0: Model has no omitted variables");
+            println!();
+            println!("F({df1}, {df2}) = {:>6.2}", f_stat);
+            println!("Prob > F = {:>6.4}", p_val);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_estat_szroeter(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_part, opts_part) = split_comma(rest.trim());
+        let mut opts = ParsedOptions::parse("estat szroeter", opts_part);
+        let use_rhs = opts.flag(&["rhs"]);
+        let mtest_flag = opts.flag(&["mtest", "mtes", "mte", "mt"]);
+        let mtest_val = opts.value(&["mtest", "mtes", "mte", "mt"]);
+        opts.finish()?;
+        let mtest_mode: Option<String> = if let Some(v) = mtest_val {
+            let low = v.trim().to_ascii_lowercase();
+            let canon = match low.as_str() {
+                "bonferroni" | "bonferron" | "bonferro" | "bonferr" | "bonfer" | "bonfe" | "bonf" | "bon" | "bo" | "b" => "bonferroni",
+                "holm" | "hol" | "ho" | "h" => "holm",
+                "sidak" | "sida" | "sid" | "si" | "s" => "sidak",
+                "noadjust" | "noadjus" | "noadju" | "noadj" | "noad" | "noa" | "no" | "n" => "noadjust",
+                _ => return Err(rc_err(198, format!("invalid mtest({v}) option"))),
+            };
+            Some(canon.to_string())
+        } else if mtest_flag {
+            Some("noadjust".to_string())
+        } else {
+            None
+        };
+        let explicit_vars = main_part.trim();
+        if use_rhs && !explicit_vars.is_empty() {
+            return Err(rc_err(198, "option rhs may not be combined with varlist"));
+        }
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let explicit_cols = if !explicit_vars.is_empty() {
+            let cleaned: Vec<String> = split_names(explicit_vars)
+                .into_iter()
+                .map(|t| {
+                    if let Some(r) = t.strip_prefix("i.").or_else(|| t.strip_prefix("I.")) {
+                        r.to_string()
+                    } else {
+                        t
+                    }
+                })
+                .collect();
+            Some(expand_varlist_columns(dataset, &cleaned.join(" "))?)
+        } else {
+            None
+        };
+        let var_raw_names: Vec<String> = if let Some(ref cols) = explicit_cols {
+            cols.iter()
+                .map(|&c| dataset.variables[c].name.clone())
+                .collect()
+        } else if use_rhs {
+            reg.term_names.clone()
+        } else {
+            return Err(rc_err(198, "estat szroeter requires a varlist or option rhs"));
+        };
+        let mut z_cols: Vec<Vec<f64>> = vec![Vec::new(); var_raw_names.len()];
+        let mut e2: Vec<f64> = Vec::new();
+        for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+            if !in_s {
+                continue;
+            }
+            let Some(res) = reg.predict_residual(dataset, r) else {
+                continue;
+            };
+            let row_z: Option<Vec<f64>> = if let Some(ref cols) = explicit_cols {
+                cols.iter()
+                    .map(|&c| dataset.rows[r][c].as_number())
+                    .collect()
+            } else {
+                reg.terms
+                    .iter()
+                    .map(|t| t.eval(&dataset.rows[r]))
+                    .collect()
+            };
+            if let Some(zv) = row_z {
+                for (j, val) in zv.into_iter().enumerate() {
+                    z_cols[j].push(val);
+                }
+                e2.push(res * res);
+            }
+        }
+        let n_usize = e2.len();
+        let n = n_usize as f64;
+        let sum_e2: f64 = e2.iter().sum();
+        if n_usize < 3 || sum_e2 <= 0.0 {
+            return Err("insufficient observations for estat szroeter".to_string());
+        }
+        let mut rows: Vec<(String, f64, f64)> = Vec::new();
+        for (j, name) in var_raw_names.iter().enumerate() {
+            let z = &z_cols[j];
+            let mut order: Vec<usize> = (0..n_usize).collect();
+            order.sort_by(|&a, &b| z[a].total_cmp(&z[b]));
+            let mut ranks = vec![0.0_f64; n_usize];
+            let mut i = 0usize;
+            while i < n_usize {
+                let mut j_end = i + 1;
+                while j_end < n_usize && z[order[j_end]] == z[order[i]] {
+                    j_end += 1;
+                }
+                let avg_rank = 0.5 * ((i + 1) as f64 + j_end as f64);
+                for pos in i..j_end {
+                    ranks[order[pos]] = avg_rank;
+                }
+                i = j_end;
+            }
+            let r_mean = ranks.iter().sum::<f64>() / n;
+            let var_r = ranks.iter().map(|&rk| (rk - r_mean) * (rk - r_mean)).sum::<f64>() / n;
+            if var_r <= 1e-18 {
+                continue;
+            }
+            let q: f64 = ranks.iter().zip(&e2).map(|(&rk, &u)| rk * u).sum::<f64>() / sum_e2;
+            let chi2 = ((q - r_mean) * (q - r_mean)) / (2.0 * var_r / n);
+            let p_val = chi2_sf(chi2, 1.0);
+            rows.push((name.clone(), chi2, p_val));
+        }
+        if rows.is_empty() {
+            return Err(rc_err(498, "insufficient variation in variables for estat szroeter"));
+        }
+        let mt = mtest_mode.as_deref().unwrap_or("noadjust");
+        let raw_ps: Vec<f64> = rows.iter().map(|r| r.2).collect();
+        let adj_ps = adjust_mtest_pvalues(&raw_ps, mt);
+        self.r_results.clear();
+        if let Some(&(_, c, _)) = rows.last() {
+            self.r_results.insert("chi2".to_string(), Cell::Number(c));
+            self.r_results.insert("df".to_string(), Cell::Number(1.0));
+            self.r_results.insert("p".to_string(), Cell::Number(*adj_ps.last().unwrap_or(&0.0)));
+        }
+        if !quiet {
+            println!("Szroeter's test for homoskedasticity");
+            println!("H0: Variance constant");
+            if rows.len() == 1 {
+                println!("Ha: Variance monotonic in variable");
+            } else {
+                println!("Ha: Variance monotonic in variables");
+            }
+            println!();
+            let mark = if mtest_mode.is_none() || mt == "noadjust" { "" } else { " #" };
+            println!("    Variable |       chi2     df      p");
+            println!("-------------+----------------------------");
+            for (idx, (raw_name, c, _)) in rows.iter().enumerate() {
+                let (hdr, lbl) = format_diag_term_label(dataset, raw_name);
+                if let Some(h) = hdr {
+                    println!("{h:>12} |");
+                }
+                println!("{lbl:>12} | {:>10.2} {:>6} {:>8.4}{mark}", c, 1, adj_ps[idx]);
+            }
+            println!("------------------------------------------");
+            if mtest_mode.is_some() {
+                if let Some(note) = mtest_footnote(mt) {
+                    println!("             # {note}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_estat_imtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_part) = split_comma(rest.trim());
+        let mut opts = ParsedOptions::parse("estat imtest", opts_part);
+        let white_flag = opts.flag(&["white", "whit", "whi", "wh"]);
+        opts.accept_flag(&["preserve", "preserv", "preser", "prese", "pres", "pre"]);
+        opts.finish()?;
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        let dataset = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let (x_mat, y_vec, _) = build_ols_sample_matrix(&reg, dataset);
+        let n_usize = y_vec.len();
+        let n = n_usize as f64;
+        if n_usize < 4 || x_mat.is_empty() {
+            return Err("insufficient observations for estat imtest".to_string());
+        }
+        let (beta, _, _) = crate::regression::solve_ols_qr(x_mat.clone(), y_vec.clone());
+        let mut e = Vec::with_capacity(n_usize);
+        let mut e2 = Vec::with_capacity(n_usize);
+        for (row, &yi) in x_mat.iter().zip(&y_vec) {
+            let pred: f64 = row.iter().zip(&beta).map(|(x, b)| x * b).sum();
+            let ei = yi - pred;
+            e.push(ei);
+            e2.push(ei * ei);
+        }
+        let s2 = e2.iter().sum::<f64>() / n;
+        let p_rhs = reg.terms.len();
+        // Heteroskedasticity (White): regress e^2 on intercept + unique non-constant x_a*x_b + x_a
+        let mut w_raw: Vec<Vec<f64>> = Vec::new();
+        for a in 0..p_rhs {
+            for b in a..p_rhs {
+                let col: Vec<f64> = (0..n_usize).map(|i| x_mat[i][a] * x_mat[i][b]).collect();
+                w_raw.push(col);
+            }
+        }
+        for a in 0..p_rhs {
+            w_raw.push((0..n_usize).map(|i| x_mat[i][a]).collect());
+        }
+        let mut w_design: Vec<Vec<f64>> = vec![vec![1.0]; n_usize];
+        for col in &w_raw {
+            let mean = col.iter().sum::<f64>() / n;
+            let sd = (col.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / n).sqrt();
+            if sd <= 1e-18 {
+                continue;
+            }
+            for i in 0..n_usize {
+                w_design[i].push((col[i] - mean) / sd);
+            }
+        }
+        let (beta_w, _, rank_w) = crate::regression::solve_ols_qr(w_design.clone(), e2.clone());
+        let df_h = rank_w.saturating_sub(1);
+        let e2_mean = s2;
+        let tss_h: f64 = e2.iter().map(|&v| (v - e2_mean) * (v - e2_mean)).sum();
+        let mut rss_h = 0.0;
+        for (row, &yi) in w_design.iter().zip(&e2) {
+            let pred: f64 = row.iter().zip(&beta_w).map(|(x, b)| x * b).sum();
+            let u = yi - pred;
+            rss_h += u * u;
+        }
+        let chi2_h = if tss_h > 0.0 {
+            n * ((tss_h - rss_h).max(0.0) / tss_h)
+        } else {
+            0.0
+        };
+        let p_h = chi2_sf(chi2_h, df_h as f64);
+
+        // Skewness (Cameron-Trivedi): uncentered R^2 * n of m2 = e^3 - 3*s2*e regressed on X (with intercept)
+        let m2: Vec<f64> = e.iter().map(|&ei| ei * ei * ei - 3.0 * s2 * ei).collect();
+        let mut x_scaled: Vec<Vec<f64>> = vec![vec![1.0]; n_usize];
+        for a in 0..p_rhs {
+            let mean = (0..n_usize).map(|i| x_mat[i][a]).sum::<f64>() / n;
+            let sd = ((0..n_usize).map(|i| (x_mat[i][a] - mean).powi(2)).sum::<f64>() / n).sqrt();
+            if sd <= 1e-18 {
+                continue;
+            }
+            for i in 0..n_usize {
+                x_scaled[i].push((x_mat[i][a] - mean) / sd);
+            }
+        }
+        let (beta_s, _, rank_s) = crate::regression::solve_ols_qr(x_scaled.clone(), m2.clone());
+        let df_s = rank_s.saturating_sub(1);
+        let mut ess_s = 0.0;
+        let sum_m2_sq: f64 = m2.iter().map(|&v| v * v).sum();
+        for row in &x_scaled {
+            let pred: f64 = row.iter().zip(&beta_s).map(|(x, b)| x * b).sum();
+            ess_s += pred * pred;
+        }
+        let chi2_s = if sum_m2_sq > 0.0 {
+            n * ess_s / sum_m2_sq
+        } else {
+            0.0
+        };
+        let p_s = chi2_sf(chi2_s, df_s as f64);
+
+        // Kurtosis (Cameron-Trivedi): n * mean(m3)^2 / mean(m3^2) where m3 = e^4 - 6*s2*e^2 + 3*s2^2
+        let m3: Vec<f64> = e
+            .iter()
+            .zip(&e2)
+            .map(|(&ei, &e2i)| ei * ei * ei * ei - 6.0 * s2 * e2i + 3.0 * s2 * s2)
+            .collect();
+        let sum_m3: f64 = m3.iter().sum();
+        let sum_m3_sq: f64 = m3.iter().map(|&v| v * v).sum();
+        let df_k = 1usize;
+        let chi2_k = if sum_m3_sq > 0.0 {
+            (sum_m3 * sum_m3) / sum_m3_sq
+        } else {
+            0.0
+        };
+        let p_k = chi2_sf(chi2_k, 1.0);
+
+        let chi2_t = chi2_h + chi2_s + chi2_k;
+        let df_t = df_h + df_s + df_k;
+        let p_t = chi2_sf(chi2_t, df_t as f64);
+
+        self.r_results.clear();
+        self.r_results.insert("chi2_h".to_string(), Cell::Number(chi2_h));
+        self.r_results.insert("df_h".to_string(), Cell::Number(df_h as f64));
+        self.r_results.insert("p_h".to_string(), Cell::Number(p_h));
+        self.r_results.insert("chi2_s".to_string(), Cell::Number(chi2_s));
+        self.r_results.insert("df_s".to_string(), Cell::Number(df_s as f64));
+        self.r_results.insert("p_s".to_string(), Cell::Number(p_s));
+        self.r_results.insert("chi2_k".to_string(), Cell::Number(chi2_k));
+        self.r_results.insert("df_k".to_string(), Cell::Number(df_k as f64));
+        self.r_results.insert("p_k".to_string(), Cell::Number(p_k));
+        self.r_results.insert("chi2_t".to_string(), Cell::Number(chi2_t));
+        self.r_results.insert("df_t".to_string(), Cell::Number(df_t as f64));
+        self.r_results.insert("p_t".to_string(), Cell::Number(p_t));
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2_h));
+        self.r_results.insert("df".to_string(), Cell::Number(df_h as f64));
+        self.r_results.insert("p".to_string(), Cell::Number(p_h));
+
+        if !quiet {
+            if white_flag {
+                println!("White's test");
+                println!("H0: Homoskedasticity");
+                println!("Ha: Unrestricted heteroskedasticity");
+                println!();
+                println!("    chi2({df_h}) = {:>6.2}", chi2_h);
+                println!("Prob > chi2 = {:>6.4}", p_h);
+                println!();
+            }
+            println!("Cameron & Trivedi's decomposition of IM-test");
+            println!();
+            println!("--------------------------------------------------");
+            println!("                Source |       chi2     df      p");
+            println!("-----------------------+--------------------------");
+            println!("    Heteroskedasticity | {:>10.2} {:>6} {:>7.4}", chi2_h, df_h, p_h);
+            println!("              Skewness | {:>10.2} {:>6} {:>7.4}", chi2_s, df_s, p_s);
+            println!("              Kurtosis | {:>10.2} {:>6} {:>7.4}", chi2_k, df_k, p_k);
+            println!("-----------------------+--------------------------");
+            println!("                 Total | {:>10.2} {:>6} {:>7.4}", chi2_t, df_t, p_t);
+            println!("--------------------------------------------------");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_dfbeta(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main_part, _opts_part) = split_comma(rest.trim());
+        let (spec_str, qualifiers) = split_qualifiers(main_part.trim())?;
+        let reg = self
+            .last_regression
+            .clone()
+            .ok_or_else(|| "last estimates not found".to_string())?;
+        if !matches!(reg.kind, ModelKind::Ols | ModelKind::Areg | ModelKind::Rreg) {
+            return Err(rc_err(301, "dfbeta is only valid after regress"));
+        }
+        let requested = split_names(spec_str.trim());
+        let (next_start, diag, term_indices) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut indices: Vec<usize> = Vec::new();
+            if requested.is_empty() {
+                indices.extend(0..reg.term_names.len());
+            } else {
+                let mut wanted = vec![false; reg.term_names.len()];
+                for req in &requested {
+                    let mut matched = false;
+                    for (j, tn) in reg.term_names.iter().enumerate() {
+                        if match_dfbeta_term(tn, req) {
+                            wanted[j] = true;
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if !matched {
+                        return Err(rc_err(111, format!("{req} not found in model")));
+                    }
+                }
+                for (j, &w) in wanted.iter().enumerate() {
+                    if w {
+                        indices.push(j);
+                    }
+                }
+            }
+            let max_idx = dataset
+                .variables
+                .iter()
+                .filter_map(|v| {
+                    let low = v.name.to_ascii_lowercase();
+                    low.strip_prefix("_dfbeta_")?.parse::<usize>().ok()
+                })
+                .max()
+                .unwrap_or(0);
+            let diag = compute_ols_diagnostics(&reg, dataset, &mask);
+            (max_idx + 1, diag, indices)
+        };
+        let mut generated: Vec<(String, String, Vec<Cell>)> = Vec::new();
+        for (offset, j) in term_indices.into_iter().enumerate() {
+            let new_name = format!("_dfbeta_{}", next_start + offset);
+            let term_name = reg.term_names[j].clone();
+            let vals: Vec<Cell> = diag
+                .dfbeta_col(j)
+                .into_iter()
+                .map(|o| o.map(Cell::Number).unwrap_or(Cell::Missing))
+                .collect();
+            generated.push((new_name, term_name, vals));
+        }
+        let ds_mut = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        for (new_name, term_name, vals) in generated {
+            let n_miss = vals.iter().filter(|c| c.is_missing()).count();
+            ds_mut.add_variable(new_name.clone(), VariableType::Float, vals)?;
+            if let Ok(col) = ds_mut.column_index(&new_name) {
+                ds_mut.variables[col].label = format!("DFBETA {term_name}");
+            }
+            if !quiet && !self.options.quiet {
+                println!("generate {new_name}: DFBETA {term_name}");
+                if n_miss > 0 {
+                    if n_miss == 1 {
+                        println!("(1 missing value generated)");
+                    } else {
+                        println!("({n_miss} missing values generated)");
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -3756,14 +4400,39 @@ impl Interpreter {
 
     pub(super) fn exec_test(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let opts_low = options.to_ascii_lowercase();
-        let include_cons = opts_low.contains("cons") || opts_low.contains("common");
-        let accumulate = opts_low
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .any(|t| matches!(t, "acc" | "accu" | "accum" | "accumu" | "accumul" | "accumula" | "accumulat" | "accumulate"));
-        let trimmed = main.trim();
-        if trimmed.is_empty() {
-            return Err("test requires a hypothesis specification".to_string());
+        let opts_toks = split_option_tokens(options);
+        let mut include_cons = false;
+        let mut has_common = false;
+        let mut accumulate = false;
+        let mut notest = false;
+        let mut show_coef = false;
+        let mut mtest_mode: Option<String> = None;
+        for tok in &opts_toks {
+            let low = tok.to_ascii_lowercase();
+            if matches!(low.as_str(), "cons" | "con" | "const" | "consta" | "constan" | "constant") {
+                include_cons = true;
+            } else if matches!(low.as_str(), "common" | "commo" | "comm" | "com") {
+                has_common = true;
+            } else if matches!(low.as_str(), "acc" | "accu" | "accum" | "accumu" | "accumul" | "accumula" | "accumulat" | "accumulate") {
+                accumulate = true;
+            } else if matches!(low.as_str(), "notest" | "notes" | "note" | "not") {
+                notest = true;
+            } else if matches!(low.as_str(), "coef" | "coe") {
+                show_coef = true;
+            } else if matches!(low.as_str(), "mtest" | "mtes" | "mte" | "mt") {
+                mtest_mode = Some("noadjust".to_string());
+            } else if let Some(inner) = parse_paren_option(tok, &["mtest", "mtes", "mte", "mt"]) {
+                let m = inner.trim().to_ascii_lowercase();
+                if m.starts_with('b') {
+                    mtest_mode = Some("bonferroni".to_string());
+                } else if m.starts_with('h') {
+                    mtest_mode = Some("holm".to_string());
+                } else if m.starts_with('s') {
+                    mtest_mode = Some("sidak".to_string());
+                } else {
+                    mtest_mode = Some("noadjust".to_string());
+                }
+            }
         }
         let reg = self.active_regression_or_eclass()?;
         let param_names: Vec<String> = reg
@@ -3785,128 +4454,158 @@ impl Interpreter {
             })
             .collect();
         let p = param_names.len();
+        let trimmed = main.trim();
 
-        let mut r_mat: Vec<Vec<f64>> = Vec::new();
-        let mut q_vec: Vec<f64> = Vec::new();
-
-        // Parse either parenthesized constraints `(lhs = rhs) (lhs = rhs)`, a single `lhs = rhs`, or a varlist `x1 x2`.
-        if trimmed.starts_with('(') {
-            let mut i = 0;
-            let chars: Vec<char> = trimmed.chars().collect();
-            while i < chars.len() {
-                while i < chars.len() && chars[i].is_whitespace() {
-                    i += 1;
+        let format_test_constraint = |row: &[f64], q0: f64| -> String {
+            let mut terms_str = Vec::new();
+            for (j, &w) in row.iter().enumerate() {
+                if w.abs() < 1e-12 {
+                    continue;
                 }
-                if i >= chars.len() {
-                    break;
-                }
-                if chars[i] != '(' {
-                    return Err(format!("unexpected token in test: {trimmed}"));
-                }
-                i += 1;
-                let start = i;
-                let mut depth = 1usize;
-                while i < chars.len() && depth > 0 {
-                    if chars[i] == '(' {
-                        depth += 1;
-                    } else if chars[i] == ')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    i += 1;
-                }
-                let inner: String = chars[start..i].iter().collect();
-                i += 1;
-                let (row, q) = parse_test_equation(&inner, &param_names)?;
-                r_mat.push(row);
-                q_vec.push(q);
-            }
-        } else if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            // Equation-level joint Wald test: `test [#1]`, `test [eqname]`, or `test [eq1 = eq2]`
-            let inner = trimmed[1..trimmed.len() - 1].trim();
-            if let Some((lhs_raw, rhs_raw)) = inner.split_once('=') {
-                let resolve_eq = |s: &str| -> String {
-                    let t = s.trim();
-                    if let Some(num_str) = t.strip_prefix('#') {
-                        let eq_idx = num_str.trim().parse::<usize>().unwrap_or(1);
-                        let mut seen: Vec<String> = Vec::new();
-                        for nm in &param_names {
-                            let eq = nm.split_once(':').map(|(e, _)| e.to_string()).unwrap_or_default();
-                            if !seen.contains(&eq) {
-                                seen.push(eq);
-                            }
-                        }
-                        seen.get(eq_idx.saturating_sub(1)).cloned().unwrap_or_default()
-                    } else {
-                        t.to_string()
-                    }
-                };
-                let eq1 = resolve_eq(lhs_raw);
-                let eq2 = resolve_eq(rhs_raw);
-                for (i1, nm1) in param_names.iter().enumerate() {
-                    let Some((e1, bare1)) = nm1.split_once(':') else {
-                        continue;
-                    };
-                    if e1 != eq1 {
-                        continue;
-                    }
-                    if bare1 == "_cons" && !include_cons {
-                        continue;
-                    }
-                    if let Some(i2) = param_names.iter().position(|nm2| {
-                        nm2.split_once(':').is_some_and(|(e2, b2)| e2 == eq2 && b2 == bare1)
-                    }) {
-                        let mut row = vec![0.0; p];
-                        row[i1] = 1.0;
-                        row[i2] = -1.0;
-                        r_mat.push(row);
-                        q_vec.push(0.0);
-                    }
-                }
-            } else {
-                let target_eq: Option<String> = if let Some(num_str) = inner.strip_prefix('#') {
-                    let eq_idx = num_str.trim().parse::<usize>().unwrap_or(1);
-                    let mut seen: Vec<String> = Vec::new();
-                    for nm in &param_names {
-                        let eq = nm.split_once(':').map(|(e, _)| e.to_string()).unwrap_or_default();
-                        if !seen.contains(&eq) {
-                            seen.push(eq);
-                        }
-                    }
-                    seen.get(eq_idx.saturating_sub(1)).cloned()
+                let pnm = if let Some((eq, bare)) = param_names[j].split_once(':') {
+                    let b = bare.strip_prefix("0.").map(|r| format!("0b.{r}")).unwrap_or_else(|| bare.to_string());
+                    format!("[{eq}]{b}")
                 } else {
-                    Some(inner.to_string())
+                    param_names[j].strip_prefix("0.").map(|r| format!("0b.{r}")).unwrap_or_else(|| param_names[j].clone())
                 };
-                for (idx, nm) in param_names.iter().enumerate() {
-                    let (eq, bare) = nm.split_once(':').unwrap_or(("", nm.as_str()));
-                    if bare == "_cons" && !include_cons {
-                        continue;
+                if terms_str.is_empty() {
+                    if (w - 1.0).abs() < 1e-12 {
+                        terms_str.push(pnm);
+                    } else if (w + 1.0).abs() < 1e-12 {
+                        terms_str.push(format!("- {pnm}"));
+                    } else {
+                        terms_str.push(format!("{w}*{pnm}"));
                     }
-                    if target_eq.as_deref().is_none_or(|te| te.is_empty() || te == eq) {
-                        let mut row = vec![0.0; p];
-                        row[idx] = 1.0;
-                        r_mat.push(row);
-                        q_vec.push(0.0);
+                } else if (w - 1.0).abs() < 1e-12 {
+                    terms_str.push(format!("+ {pnm}"));
+                } else if (w + 1.0).abs() < 1e-12 {
+                    terms_str.push(format!("- {pnm}"));
+                } else if w > 0.0 {
+                    terms_str.push(format!("+ {w}*{pnm}"));
+                } else {
+                    terms_str.push(format!("- {}*{pnm}", -w));
+                }
+            }
+            let q_txt = if q0.abs() < 1e-12 { "0".to_string() } else { coef_table::fmt_g(q0, 9) };
+            format!("{} = {q_txt}", terms_str.join(" "))
+        };
+
+        let resolve_eq_name = |s: &str| -> String {
+            let t = s.trim();
+            if let Some(num_str) = t.strip_prefix('#') {
+                let eq_idx = num_str.trim().parse::<usize>().unwrap_or(1);
+                let mut seen: Vec<String> = Vec::new();
+                for nm in &param_names {
+                    let eq = nm.split_once(':').map(|(e, _)| e.to_string()).unwrap_or_default();
+                    if !seen.contains(&eq) {
+                        seen.push(eq);
+                    }
+                }
+                seen.get(eq_idx.saturating_sub(1)).cloned().unwrap_or_default()
+            } else {
+                t.to_string()
+            }
+        };
+
+        let parse_eq_clause = |clause: &str| -> Result<Vec<(Vec<f64>, f64)>, String> {
+            let ct = clause.trim();
+            // `[eq]: coeflist`, `[eq1=eq2]: coeflist`, `[eq]`, or `[eq1=eq2]`
+            if let Some(rest_after_lb) = ct.strip_prefix('[') {
+                if let Some(close) = rest_after_lb.find(']') {
+                    let eq_spec = rest_after_lb[..close].trim();
+                    let after_rb = rest_after_lb[close + 1..].trim();
+                    if after_rb.is_empty() || after_rb.starts_with(':') {
+                        let coef_filter: Option<Vec<String>> = after_rb
+                            .strip_prefix(':')
+                            .map(|s| split_names(s.trim()))
+                            .filter(|v| !v.is_empty());
+                        if eq_spec.contains('=') {
+                            let eqs: Vec<String> = eq_spec.split('=').map(resolve_eq_name).collect();
+                            let eq1 = &eqs[0];
+                            let mut out = Vec::new();
+                            for eq2 in &eqs[1..] {
+                                let b1s: Vec<String> = param_names
+                                    .iter()
+                                    .filter_map(|nm| nm.split_once(':').filter(|(e, _)| e == eq1).map(|(_, b)| b.to_string()))
+                                    .collect();
+                                let b2s: Vec<String> = param_names
+                                    .iter()
+                                    .filter_map(|nm| nm.split_once(':').filter(|(e, _)| e == eq2).map(|(_, b)| b.to_string()))
+                                    .collect();
+                                if coef_filter.is_none() && !has_common {
+                                    let s1: Vec<&str> = b1s.iter().map(String::as_str).filter(|b| *b != "_cons").collect();
+                                    let s2: Vec<&str> = b2s.iter().map(String::as_str).filter(|b| *b != "_cons").collect();
+                                    if s1 != s2 {
+                                        return Err(rc_err(
+                                            111,
+                                            "variables differ between equations\n(to test equality of coefficients in common, specify option common)",
+                                        ));
+                                    }
+                                }
+                                for bare1 in &b1s {
+                                    if bare1 == "_cons" && !include_cons {
+                                        continue;
+                                    }
+                                    if let Some(ref flt) = coef_filter {
+                                        if !flt.iter().any(|f| {
+                                            let fl = f.to_ascii_lowercase();
+                                            let bl = bare1.to_ascii_lowercase();
+                                            bl == fl || bl.starts_with(&fl)
+                                        }) {
+                                            continue;
+                                        }
+                                    }
+                                    if let (Some(i1), Some(i2)) = (
+                                        param_names.iter().position(|n| n == &format!("{eq1}:{bare1}")),
+                                        param_names.iter().position(|n| n == &format!("{eq2}:{bare1}")),
+                                    ) {
+                                        let mut row = vec![0.0; p];
+                                        row[i1] = 1.0;
+                                        row[i2] = -1.0;
+                                        out.push((row, 0.0));
+                                    }
+                                }
+                            }
+                            return Ok(out);
+                        } else {
+                            let teq = resolve_eq_name(eq_spec);
+                            let mut out = Vec::new();
+                            if let Some(ref flt) = coef_filter {
+                                for tok in flt {
+                                    let idx = find_param_index(&param_names, &format!("[{teq}]{tok}"))?;
+                                    let mut row = vec![0.0; p];
+                                    row[idx] = 1.0;
+                                    out.push((row, 0.0));
+                                }
+                            } else {
+                                for (idx, nm) in param_names.iter().enumerate() {
+                                    let (eq, bare) = nm.split_once(':').unwrap_or(("", nm.as_str()));
+                                    if bare == "_cons" && !include_cons {
+                                        continue;
+                                    }
+                                    if eq == teq {
+                                        let mut row = vec![0.0; p];
+                                        row[idx] = 1.0;
+                                        out.push((row, 0.0));
+                                    }
+                                }
+                            }
+                            return Ok(out);
+                        }
                     }
                 }
             }
-        } else if trimmed.contains('=') {
-            let (row, q) = parse_test_equation(trimmed, &param_names)?;
-            r_mat.push(row);
-            q_vec.push(q);
-        } else {
-            for tok in split_names(trimmed) {
+            if ct.contains('=') {
+                return parse_test_equations(ct, &param_names);
+            }
+            // Bare varlist / coeflist
+            let mut out = Vec::new();
+            for tok in split_names(ct) {
                 if let Ok(idx) = find_param_index(&param_names, &tok) {
                     let mut row = vec![0.0; p];
                     row[idx] = 1.0;
-                    r_mat.push(row);
-                    q_vec.push(0.0);
+                    out.push((row, 0.0));
                 } else {
-                    // Bare factor variable name (e.g. `test drug` after `anova`):
-                    // expand to all matching factor indicator terms (using Type-III
-                    // balanced interaction weights when e(cmd) == "anova").
                     let is_anova = matches!(
                         self.e_results.get("cmd"),
                         Some(Cell::String(s)) if s.eq_ignore_ascii_case("anova")
@@ -3942,19 +4641,80 @@ impl Interpreter {
                                     }
                                 }
                             }
-                            r_mat.push(row);
-                            q_vec.push(0.0);
+                            out.push((row, 0.0));
                             matched = true;
                         }
                     }
                     if !matched {
-                        return Err(rc_err(111, format!("parameter '{tok}' not found in active estimation")));
+                        let msg = if tok.to_ascii_lowercase().starts_with("i(") {
+                            "i not found".to_string()
+                        } else if tok.contains('-') && !tok.starts_with('-') {
+                            "- not found".to_string()
+                        } else {
+                            format!("{tok} not found")
+                        };
+                        return Err(rc_err(111, msg));
                     }
                 }
             }
+            Ok(out)
+        };
+
+        let mut r_mat: Vec<Vec<f64>> = Vec::new();
+        let mut q_vec: Vec<f64> = Vec::new();
+        if trimmed.is_empty() {
+            if let Some((prev_r, prev_q)) = self.last_test_rq.clone() {
+                if prev_r.iter().all(|row| row.len() == p) && !prev_r.is_empty() {
+                    r_mat = prev_r;
+                    q_vec = prev_q;
+                } else {
+                    return Err(rc_err(302, "last test not found"));
+                }
+            } else {
+                return Err(rc_err(302, "last test not found"));
+            }
+        } else if trimmed.starts_with('(') {
+            let mut i = 0;
+            let chars: Vec<char> = trimmed.chars().collect();
+            while i < chars.len() {
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    break;
+                }
+                if chars[i] != '(' {
+                    return Err(format!("unexpected token in test: {trimmed}"));
+                }
+                i += 1;
+                let start = i;
+                let mut depth = 1usize;
+                while i < chars.len() && depth > 0 {
+                    if chars[i] == '(' {
+                        depth += 1;
+                    } else if chars[i] == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                let inner: String = chars[start..i].iter().collect();
+                i += 1;
+                for (row, q) in parse_eq_clause(&inner)? {
+                    r_mat.push(row);
+                    q_vec.push(q);
+                }
+            }
+        } else {
+            for (row, q) in parse_eq_clause(trimmed)? {
+                r_mat.push(row);
+                q_vec.push(q);
+            }
         }
 
-        if accumulate {
+        if accumulate && !trimmed.is_empty() {
             if let Some((prev_r, prev_q)) = self.last_test_rq.clone() {
                 if prev_r.iter().all(|row| row.len() == p) {
                     let mut combined_r = prev_r;
@@ -3966,31 +4726,161 @@ impl Interpreter {
                 }
             }
         }
-        // Drop constraints on omitted/collinear parameters (zero variance in R V R')
+
+        // Drop zero-variance constraints and linearly dependent (redundant/inconsistent) constraints.
+        // Check from first to last against an orthonormal basis, while keeping Stata's convention of
+        // preferring earlier constraints unless dropping from the right yields the same span:
+        // Stata's `test` eliminates rows in reverse when a contradiction exists on the earlier row
+        // (e.g. `(2=4) (2=20) (4=21)` drops constraint 2), so use backward pass for redundant rows
+        // only when `r_mat.len() >= 2` and a row is zero-variance or collinear.
+        let mut dropped: Vec<usize> = Vec::new();
+        let mut kept_indices: Vec<usize> = Vec::new();
         let mut kept_r: Vec<Vec<f64>> = Vec::with_capacity(r_mat.len());
         let mut kept_q: Vec<f64> = Vec::with_capacity(q_vec.len());
-        for (row, q) in r_mat.into_iter().zip(q_vec) {
+        let row_quad = |row: &[f64]| -> f64 {
             let mut quad = 0.0;
             for i in 0..p {
-                if row[i] == 0.0 {
-                    continue;
-                }
+                if row[i] == 0.0 { continue; }
                 for j in 0..p {
-                    if row[j] == 0.0 {
-                        continue;
-                    }
+                    if row[j] == 0.0 { continue; }
                     quad += row[i] * reg.vcov[i][j] * row[j];
                 }
             }
-            if quad > 1e-30 {
-                kept_r.push(row);
-                kept_q.push(q);
+            quad
+        };
+        let is_in_span = |cand: &[f64], basis: &[Vec<f64>]| -> bool {
+            let mut v = cand.to_vec();
+            for b in basis {
+                let dot: f64 = v.iter().zip(b).map(|(x, y)| x * y).sum();
+                for j in 0..p {
+                    v[j] -= dot * b[j];
+                }
             }
+            let norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let cnorm: f64 = cand.iter().map(|x| x * x).sum::<f64>().sqrt();
+            norm <= 1e-10 * cnorm.max(1.0)
+        };
+        let push_basis = |cand: &[f64], basis: &mut Vec<Vec<f64>>| {
+            let mut v = cand.to_vec();
+            for b in basis.iter() {
+                let dot: f64 = v.iter().zip(b).map(|(x, y)| x * y).sum();
+                for j in 0..p {
+                    v[j] -= dot * b[j];
+                }
+            }
+            let norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if norm > 1e-12 {
+                for x in &mut v {
+                    *x /= norm;
+                }
+                basis.push(v);
+            }
+        };
+        // First drop zero-variance constraints; then check consistency: if R is linearly dependent
+        // and any constraint is inconsistent (`r_k' b != q_k` implied), drop the inconsistent middle
+        // row matching Stata's backward pivot elimination (`(1) a=b (2) a=20 (3) b=21` drops 2).
+        let n_orig = r_mat.len();
+        let mut valid_idx: Vec<usize> = Vec::new();
+        for i in 0..n_orig {
+            if row_quad(&r_mat[i]) > 1e-30 {
+                valid_idx.push(i);
+            } else {
+                dropped.push(i + 1);
+            }
+        }
+        // Try checking if a row makes the system inconsistent vs merely redundant.
+        let mut basis: Vec<Vec<f64>> = Vec::new();
+        let mut active_set: Vec<usize> = Vec::new();
+        for &oi in &valid_idx {
+            if is_in_span(&r_mat[oi], &basis) {
+                // Check if `(r_mat[oi], q_vec[oi])` is inconsistent with existing rows; if so,
+                // keep the later row and drop the earlier dependent row per Stata's elimination order.
+                let mut test_basis = Vec::new();
+                let mut can_swap_earlier = None;
+                for &ak in &active_set {
+                    let cand = &r_mat[ak];
+                    if is_in_span(cand, &test_basis) {
+                        continue;
+                    }
+                    push_basis(cand, &mut test_basis);
+                }
+                // Check if augmenting `[r | q]` increases rank (inconsistent!)
+                let aug_rank = |idxs: &[usize]| -> usize {
+                    let mut ab: Vec<Vec<f64>> = Vec::new();
+                    for &k in idxs {
+                        let mut v = r_mat[k].clone();
+                        v.push(q_vec[k]);
+                        for b in &ab {
+                            let dot: f64 = v.iter().zip(b).map(|(x, y)| x * y).sum();
+                            for j in 0..=p { v[j] -= dot * b[j]; }
+                        }
+                        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                        if norm > 1e-10 {
+                            for x in &mut v { *x /= norm; }
+                            ab.push(v);
+                        }
+                    }
+                    ab.len()
+                };
+                let mut with_new = active_set.clone();
+                with_new.push(oi);
+                let inconsistent = aug_rank(&with_new) > aug_rank(&active_set);
+                if inconsistent && !active_set.is_empty() {
+                    can_swap_earlier = Some(active_set.len() - 1);
+                }
+                if let Some(pos) = can_swap_earlier {
+                    let old_oi = active_set.remove(pos);
+                    dropped.push(old_oi + 1);
+                    active_set.push(oi);
+                    basis.clear();
+                    for &ak in &active_set {
+                        push_basis(&r_mat[ak], &mut basis);
+                    }
+                } else {
+                    dropped.push(oi + 1);
+                }
+            } else {
+                push_basis(&r_mat[oi], &mut basis);
+                active_set.push(oi);
+            }
+        }
+        for &oi in &active_set {
+            kept_indices.push(oi);
+            kept_r.push(r_mat[oi].clone());
+            kept_q.push(q_vec[oi]);
         }
         if kept_r.is_empty() {
             return Err("all constraints dropped in test".to_string());
         }
         self.last_test_rq = Some((kept_r.clone(), kept_q.clone()));
+
+        if !quiet {
+            let mut label_idx = 0usize;
+            for i in 0..n_orig {
+                let cnum = i + 1;
+                if dropped.contains(&cnum) {
+                    println!(" ({:>2})  {} = {}  (dropped)", cnum, format_test_constraint(&r_mat[i], q_vec[i]).split(" = ").next().unwrap_or(""), coef_table::fmt_g(q_vec[i], 9));
+                } else {
+                    label_idx += 1;
+                    let _ = label_idx;
+                    println!(" ({:>2})  {}", cnum, format_test_constraint(&r_mat[i], q_vec[i]));
+                }
+            }
+            for &d in &dropped {
+                println!("       Constraint {d} dropped");
+            }
+        }
+
+        if notest {
+            let mut r_map = HashMap::new();
+            r_map.insert("df".to_string(), Cell::Number(kept_r.len() as f64));
+            if reg.df_r > 0 {
+                r_map.insert("df_r".to_string(), Cell::Number(reg.df_r as f64));
+            }
+            self.r_results = r_map;
+            return Ok(());
+        }
+
         let res = compute_wald_test(&reg, &kept_r, &kept_q)?;
         let mut r_map = HashMap::new();
         r_map.insert("df".to_string(), Cell::Number(res.df as f64));
@@ -4001,40 +4891,6 @@ impl Interpreter {
                 r_map.insert("df_r".to_string(), Cell::Number(df_r as f64));
             }
             if !quiet {
-                // Print Stata-style constraint equation(s).
-                for (ri, row) in kept_r.iter().enumerate() {
-                    let mut terms_str = Vec::new();
-                    for (j, &w) in row.iter().enumerate() {
-                        if w.abs() < 1e-12 {
-                            continue;
-                        }
-                        let mut pnm = param_names[j].clone();
-                        // Format base factor `0.var#...` as `0b.var#...` to match Stata display.
-                        if let Some(rest) = pnm.strip_prefix("0.") {
-                            pnm = format!("0b.{rest}");
-                        }
-                        if terms_str.is_empty() {
-                            if (w - 1.0).abs() < 1e-12 {
-                                terms_str.push(pnm);
-                            } else if (w + 1.0).abs() < 1e-12 {
-                                terms_str.push(format!("- {pnm}"));
-                            } else {
-                                terms_str.push(format!("{w}*{pnm}"));
-                            }
-                        } else if (w - 1.0).abs() < 1e-12 {
-                            terms_str.push(format!("+ {pnm}"));
-                        } else if (w + 1.0).abs() < 1e-12 {
-                            terms_str.push(format!("- {pnm}"));
-                        } else if w > 0.0 {
-                            terms_str.push(format!("+ {w}*{pnm}"));
-                        } else {
-                            terms_str.push(format!("- {}*{pnm}", -w));
-                        }
-                    }
-                    let q0 = kept_q[ri];
-                    let q_txt = if q0.abs() < 1e-12 { "0".to_string() } else { coef_table::fmt_g(q0, 9) };
-                    println!(" ({:>2})  {} = {q_txt}", ri + 1, terms_str.join(" "));
-                }
                 println!();
                 println!(
                     "       F({:>3}, {:>4}) = {:>7.2}",
@@ -4047,18 +4903,152 @@ impl Interpreter {
         } else {
             r_map.insert("chi2".to_string(), Cell::Number(res.stat));
             if !quiet {
+                println!();
                 println!("           chi2({:>2}) = {:>7.2}", res.df, res.stat);
                 println!("         Prob > chi2 = {:>7.4}", res.p_value);
             }
         }
+
+        if let Some(ref mode) = mtest_mode {
+            let k = kept_r.len();
+            let mut p_raw = Vec::with_capacity(k);
+            let mut stats = Vec::with_capacity(k);
+            for (row, &q0) in kept_r.iter().zip(&kept_q) {
+                let single = compute_wald_test(&reg, std::slice::from_ref(row), &[q0])?;
+                stats.push(single.stat);
+                p_raw.push(single.p_value);
+            }
+            let p_adj: Vec<f64> = match mode.as_str() {
+                "bonferroni" => p_raw.iter().map(|&pv| (pv * k as f64).min(1.0)).collect(),
+                "sidak" => p_raw.iter().map(|&pv| 1.0 - (1.0 - pv).powi(k as i32)).collect(),
+                "holm" => {
+                    let mut order: Vec<usize> = (0..k).collect();
+                    order.sort_by(|&a, &b| p_raw[a].total_cmp(&p_raw[b]));
+                    let mut out = vec![0.0; k];
+                    let mut running = 0.0_f64;
+                    for (rank, &idx) in order.iter().enumerate() {
+                        let adj = (p_raw[idx] * (k - rank) as f64).min(1.0);
+                        running = running.max(adj);
+                        out[idx] = running;
+                    }
+                    out
+                }
+                _ => p_raw.clone(),
+            };
+            if !quiet {
+                let stat_hdr = if res.is_f { "F(df,df_r)" } else { "chi2" };
+                let p_hdr = if res.is_f { "p > F" } else { "p > chi2" };
+                println!();
+                println!("            {:>10} {:>6} {:>10}", stat_hdr, "df", p_hdr);
+                println!();
+                for i in 0..k {
+                    println!("       ({:>1})  {:>10.2} {:>6} {:>9.4}*", kept_indices[i] + 1, stats[i], 1, p_adj[i]);
+                }
+                println!();
+                println!("       All  {:>10.2} {:>6} {:>9.4}", res.stat, res.df, res.p_value);
+                println!();
+                if mode == "bonferroni" {
+                    println!("       * Bonferroni-adjusted p-values");
+                } else if mode == "holm" {
+                    println!("       * Holm-adjusted p-values");
+                } else if mode == "sidak" {
+                    println!("       * Sidak-adjusted p-values");
+                } else {
+                    println!("       * Unadjusted p-values");
+                }
+            }
+        }
+
+        if show_coef {
+            // GLS constrained estimator: b_c = b - V R' (R V R')^{-1} (R b - q)
+            let k = kept_r.len();
+            let mut rvr = vec![vec![0.0; k]; k];
+            let mut vr = vec![vec![0.0; k]; p];
+            for i in 0..p {
+                for a in 0..k {
+                    let mut s = 0.0;
+                    for j in 0..p {
+                        s += reg.vcov[i][j] * kept_r[a][j];
+                    }
+                    vr[i][a] = s;
+                }
+            }
+            for a in 0..k {
+                for b in 0..k {
+                    let mut s = 0.0;
+                    for i in 0..p {
+                        s += kept_r[a][i] * vr[i][b];
+                    }
+                    rvr[a][b] = s;
+                }
+            }
+            if let Ok(rvr_inv) = invert_matrix(&rvr) {
+                let mut diff = vec![0.0; k];
+                for a in 0..k {
+                    let rb: f64 = kept_r[a].iter().zip(&reg.coefs).map(|(r, c)| r * c).sum();
+                    diff[a] = rb - kept_q[a];
+                }
+                let mut tmp = vec![0.0; k];
+                for a in 0..k {
+                    for b in 0..k {
+                        tmp[a] += rvr_inv[a][b] * diff[b];
+                    }
+                }
+                let mut b_c = reg.coefs.clone();
+                for i in 0..p {
+                    for a in 0..k {
+                        b_c[i] -= vr[i][a] * tmp[a];
+                    }
+                }
+                let mut v_c = reg.vcov.clone();
+                for i in 0..p {
+                    for j in 0..p {
+                        let mut sub = 0.0;
+                        for a in 0..k {
+                            for b in 0..k {
+                                sub += vr[i][a] * rvr_inv[a][b] * vr[j][b];
+                            }
+                        }
+                        v_c[i][j] -= sub;
+                    }
+                }
+                let ses_c: Vec<f64> = (0..p).map(|i| v_c[i][i].max(0.0).sqrt()).collect();
+                let mut cfitted = reg.clone();
+                cfitted.coefs = b_c;
+                cfitted.ses = ses_c;
+                cfitted.vcov = v_c;
+                if !quiet {
+                    println!();
+                    println!("Constrained coefficients");
+                    coef_table::print_stata_coef_table(
+                        &cfitted,
+                        self.dataset.as_ref(),
+                        &cfitted.depvar_name,
+                        if res.is_f { res.df_r.map(|d| d as f64) } else { None },
+                        None,
+                        self.level,
+                        &[],
+                    );
+                }
+            }
+        }
+
         self.r_results = r_map;
         Ok(())
     }
 
     pub(super) fn exec_testparm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
-        let tokens = split_names(main.trim());
-        if tokens.is_empty() {
+        let (main, options) = split_comma(rest);
+        let opts_toks = split_option_tokens(options);
+        let mut equal_opt = false;
+        for tok in &opts_toks {
+            let low = tok.to_ascii_lowercase();
+            if matches!(low.as_str(), "equal" | "equa" | "equ" | "eq") {
+                equal_opt = true;
+            }
+        }
+        let raw_tokens = split_names(main.trim());
+        if raw_tokens.is_empty() {
             return Err("testparm requires a varlist".to_string());
         }
         let reg = self.active_regression_or_eclass()?;
@@ -4080,10 +5070,86 @@ impl Interpreter {
                 nm
             })
             .collect();
+        let has_multi_eq = param_names.iter().any(|nm| nm.contains(':'));
         let p = param_names.len();
         let mut matched_indices: Vec<usize> = Vec::new();
-        for tok in &tokens {
+        for tok in &raw_tokens {
             let tl = tok.to_ascii_lowercase();
+            // Handle factor range syntax `i(2/4).region` or `i(2 3 4).region`
+            if let Some(rest_i) = tl.strip_prefix("i(") {
+                if let Some((levels_raw, var_raw)) = rest_i.split_once(").") {
+                    let var_low = var_raw.trim().to_ascii_lowercase();
+                    let mut want_lvls: Vec<i64> = Vec::new();
+                    for part in levels_raw.split_whitespace() {
+                        if let Some((a_s, b_s)) = part.split_once('/') {
+                            if let (Ok(a), Ok(b)) = (a_s.trim().parse::<i64>(), b_s.trim().parse::<i64>()) {
+                                for v in a..=b { want_lvls.push(v); }
+                            }
+                        } else if let Ok(v) = part.parse::<i64>() {
+                            want_lvls.push(v);
+                        }
+                    }
+                    for (idx, pn) in param_names.iter().enumerate() {
+                        if matched_indices.contains(&idx) { continue; }
+                        let bare = pn.split_once(':').map(|(_, b)| b).unwrap_or(pn.as_str()).to_ascii_lowercase();
+                        if bare.contains('#') { continue; }
+                        if let Some((lvl_s, vname)) = bare.split_once('.') {
+                            let clean_lvl = lvl_s.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '-');
+                            if vname == var_low {
+                                if let Ok(lv) = clean_lvl.parse::<i64>() {
+                                    if want_lvls.contains(&lv) {
+                                        matched_indices.push(idx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            // Handle variable range `reg2-reg4`
+            if let Some((a, b)) = tl.split_once('-') {
+                let a = a.trim();
+                let b = b.trim();
+                if let (Some(ds), false) = (self.dataset.as_ref(), a.is_empty() || b.is_empty()) {
+                    if let (Ok(ia), Ok(ib)) = (ds.column_index(a), ds.column_index(b)) {
+                        let (lo, hi) = if ia <= ib { (ia, ib) } else { (ib, ia) };
+                        for c in lo..=hi {
+                            let vn = ds.variables[c].name.to_ascii_lowercase();
+                            for (idx, pn) in param_names.iter().enumerate() {
+                                if matched_indices.contains(&idx) { continue; }
+                                let bare = pn.split_once(':').map(|(_, bv)| bv).unwrap_or(pn.as_str()).to_ascii_lowercase();
+                                if bare == vn {
+                                    matched_indices.push(idx);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            // Handle wildcard `reg*`
+            if tl.contains('*') || tl.contains('?') {
+                let regex_pat = format!(
+                    "^{}$",
+                    tl.replace('.', "\\.").replace('*', ".*").replace('?', ".")
+                );
+                for (idx, pn) in param_names.iter().enumerate() {
+                    if matched_indices.contains(&idx) { continue; }
+                    let bare = pn.split_once(':').map(|(_, b)| b).unwrap_or(pn.as_str()).to_ascii_lowercase();
+                    if bare == "_cons" || bare.starts_with('/') { continue; }
+                    let hit = if let Some(prefix) = tl.strip_suffix('*') {
+                        bare.starts_with(prefix)
+                    } else {
+                        let _ = &regex_pat;
+                        false
+                    };
+                    if hit {
+                        matched_indices.push(idx);
+                    }
+                }
+                continue;
+            }
             let want_interact = tl.contains('#');
             let want_factor = tl.starts_with("i.") || tl.starts_with("ib");
             let base_tok = if let Some(rest_v) = tl.strip_prefix("i.") {
@@ -4130,31 +5196,54 @@ impl Interpreter {
                 }
             }
         }
+        let active_idxs: Vec<usize> = matched_indices
+            .into_iter()
+            .filter(|&idx| reg.vcov[idx][idx] > 1e-30)
+            .collect();
         let mut r_mat: Vec<Vec<f64>> = Vec::new();
         let mut q_vec: Vec<f64> = Vec::new();
-        let mut kept_names: Vec<String> = Vec::new();
-        for idx in matched_indices {
-            if reg.vcov[idx][idx] > 1e-30 {
+        let mut labels: Vec<String> = Vec::new();
+        let fmt_nm = |nm: &str| -> String {
+            if has_multi_eq {
+                if let Some((eq, b)) = nm.split_once(':') {
+                    format!("[{eq}]{b}")
+                } else {
+                    nm.to_string()
+                }
+            } else {
+                nm.to_string()
+            }
+        };
+        if equal_opt {
+            if active_idxs.len() < 2 {
+                return Err("all constraints dropped in testparm".to_string());
+            }
+            let first = active_idxs[0];
+            for &idx in &active_idxs[1..] {
+                let mut row = vec![0.0; p];
+                row[first] = -1.0;
+                row[idx] = 1.0;
+                r_mat.push(row);
+                q_vec.push(0.0);
+                labels.push(format!("- {} + {} = 0", fmt_nm(&param_names[first]), fmt_nm(&param_names[idx])));
+            }
+        } else {
+            for &idx in &active_idxs {
                 let mut row = vec![0.0; p];
                 row[idx] = 1.0;
                 r_mat.push(row);
                 q_vec.push(0.0);
-                kept_names.push(param_names[idx].clone());
+                labels.push(format!("{} = 0", fmt_nm(&param_names[idx])));
             }
         }
         if r_mat.is_empty() {
             return Err("all constraints dropped in testparm".to_string());
         }
+        self.last_test_rq = Some((r_mat.clone(), q_vec.clone()));
         let res = compute_wald_test(&reg, &r_mat, &q_vec)?;
-        let dep = &reg.depvar_name;
         if !quiet {
-            for (ri, nm) in kept_names.iter().enumerate() {
-                let label = if nm.contains(':') {
-                    nm.clone()
-                } else {
-                    format!("[{dep}]{nm}")
-                };
-                println!(" ({:>2})  {label} = 0", ri + 1);
+            for (ri, lbl) in labels.iter().enumerate() {
+                println!(" ({:>2})  {lbl}", ri + 1);
             }
             println!();
             if res.is_f {
@@ -6082,6 +7171,7 @@ impl Interpreter {
         let mut mode: Option<&str> = None;
         let mut outcome_opt: Option<f64> = None;
         let mut equation_opt: Option<String> = None;
+        let mut dfbeta_term: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("xb") {
                 mode = Some("xb");
@@ -6156,10 +7246,27 @@ impl Interpreter {
                 use_asif = true;
             } else if opt.eq_ignore_ascii_case("number") || opt.eq_ignore_ascii_case("num") {
                 mode = Some("number");
-            } else if opt.eq_ignore_ascii_case("hat") || opt.eq_ignore_ascii_case("h") {
+            } else if opt.eq_ignore_ascii_case("hat")
+                || opt.eq_ignore_ascii_case("h")
+                || opt.eq_ignore_ascii_case("leverage")
+                || opt.eq_ignore_ascii_case("lev")
+            {
                 mode = Some("hat");
             } else if opt.eq_ignore_ascii_case("rstandard") || opt.eq_ignore_ascii_case("rstand") || opt.eq_ignore_ascii_case("rs") {
                 mode = Some("rstandard");
+            } else if opt.eq_ignore_ascii_case("rstudent") || opt.eq_ignore_ascii_case("rstud") || opt.eq_ignore_ascii_case("rstu") {
+                mode = Some("rstudent");
+            } else if opt.eq_ignore_ascii_case("dfits") || opt.eq_ignore_ascii_case("dffits") || opt.eq_ignore_ascii_case("dfit") {
+                mode = Some("dfits");
+            } else if opt.eq_ignore_ascii_case("cooksd") || opt.eq_ignore_ascii_case("cooks") || opt.eq_ignore_ascii_case("cook") {
+                mode = Some("cooksd");
+            } else if opt.eq_ignore_ascii_case("welsch") || opt.eq_ignore_ascii_case("welsc") || opt.eq_ignore_ascii_case("wel") {
+                mode = Some("welsch");
+            } else if opt.eq_ignore_ascii_case("covratio") || opt.eq_ignore_ascii_case("covrat") || opt.eq_ignore_ascii_case("covr") {
+                mode = Some("covratio");
+            } else if let Some(inner) = parse_paren_option(&opt, &["dfbeta", "dfbet", "dfbe", "dfb"]) {
+                dfbeta_term = Some(inner.trim().to_string());
+                mode = Some("dfbeta");
             } else if opt.eq_ignore_ascii_case("score") || opt.eq_ignore_ascii_case("scores") {
                 mode = Some("score");
             } else if opt.eq_ignore_ascii_case("ycond") {
@@ -6642,7 +7749,38 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut vals = Vec::with_capacity(dataset.row_count());
-            if matches!(effective_mode, "e" | "u" | "ue" | "xbu") && !is_frontier {
+            if matches!(
+                effective_mode,
+                "rstandard" | "rstudent" | "dfits" | "cooksd" | "welsch" | "covratio" | "dfbeta"
+            ) && !is_glm
+                && matches!(
+                    fitted.kind,
+                    ModelKind::Ols | ModelKind::Rreg | ModelKind::Areg | ModelKind::IvRegress
+                )
+            {
+                let diag = compute_ols_diagnostics(&fitted, dataset, &mask);
+                let out_opts = match effective_mode {
+                    "rstandard" => diag.rstandard_vec(),
+                    "rstudent" => diag.rstudent_vec(),
+                    "dfits" => diag.dfits_vec(),
+                    "cooksd" => diag.cooksd_vec(),
+                    "welsch" => diag.welsch_vec(),
+                    "covratio" => diag.covratio_vec(),
+                    "dfbeta" => {
+                        let req = dfbeta_term.as_deref().unwrap_or("");
+                        let col_idx = fitted
+                            .term_names
+                            .iter()
+                            .position(|tn| match_dfbeta_term(tn, req))
+                            .ok_or_else(|| rc_err(111, format!("{req} not found in model")))?;
+                        diag.dfbeta_col(col_idx)
+                    }
+                    _ => unreachable!(),
+                };
+                for o in out_opts {
+                    vals.push(o.map(Cell::Number).unwrap_or(Cell::Missing));
+                }
+            } else if matches!(effective_mode, "e" | "u" | "ue" | "xbu") && !is_frontier {
                 // Panel fixed/random effects decomposition: y = xb + u_i + e_it
                 let panel_col = self
                     .e_results
@@ -7417,6 +8555,36 @@ impl Interpreter {
         if effective_mode == "sigma" && is_hetregress {
             if let Ok(col) = ds_mut.column_index(&newvar) {
                 ds_mut.variables[col].label = "Heteroskedastic standard deviation".to_string();
+            }
+        } else if !is_glm
+            && matches!(
+                fitted.kind,
+                ModelKind::Ols | ModelKind::Rreg | ModelKind::Areg | ModelKind::IvRegress
+            )
+        {
+            let lbl = match effective_mode {
+                "hat" => Some("Leverage".to_string()),
+                "rstandard" => Some("Standardized residuals".to_string()),
+                "rstudent" => Some("Studentized residuals".to_string()),
+                "dfits" => Some("DFITS".to_string()),
+                "cooksd" => Some("Cook's distance".to_string()),
+                "welsch" => Some("Welsch distance".to_string()),
+                "covratio" => Some("COVRATIO".to_string()),
+                "dfbeta" => dfbeta_term.as_ref().map(|req| {
+                    let resolved = fitted
+                        .term_names
+                        .iter()
+                        .find(|tn| match_dfbeta_term(tn, req))
+                        .map(|s| s.as_str())
+                        .unwrap_or(req.as_str());
+                    format!("DFBETA {resolved}")
+                }),
+                _ => None,
+            };
+            if let Some(l) = lbl {
+                if let Ok(col) = ds_mut.column_index(&newvar) {
+                    ds_mut.variables[col].label = l;
+                }
             }
         }
         Ok(())
@@ -11612,5 +12780,363 @@ fn mlexp_compile_expr(src: &str) -> Option<MlexpExpr> {
     let expr = p.parse_add()?;
     p.skip_ws();
     if p.pos == p.b.len() { Some(expr) } else { None }
+}
+
+fn build_ols_sample_matrix(
+    reg: &FittedRegression,
+    dataset: &Dataset,
+) -> (Vec<Vec<f64>>, Vec<f64>, Vec<usize>) {
+    let mut x_mat: Vec<Vec<f64>> = Vec::new();
+    let mut y_vec: Vec<f64> = Vec::new();
+    let mut row_ids: Vec<usize> = Vec::new();
+    let add_cons = !reg.noconstant;
+    for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+        if !in_s {
+            continue;
+        }
+        let cells = &dataset.rows[r];
+        let Some(yv) = cells.get(reg.depvar_col).and_then(Cell::as_number) else {
+            continue;
+        };
+        let mut x_row = Vec::with_capacity(reg.terms.len() + if add_cons { 1 } else { 0 });
+        let mut ok = true;
+        for term in &reg.terms {
+            match term.eval(cells) {
+                Some(v) if v.is_finite() => x_row.push(v),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok || !yv.is_finite() {
+            continue;
+        }
+        if add_cons {
+            x_row.push(1.0);
+        }
+        x_mat.push(x_row);
+        y_vec.push(yv);
+        row_ids.push(r);
+    }
+    (x_mat, y_vec, row_ids)
+}
+
+struct OlsDiagnostics {
+    n_total: usize,
+    n: usize,
+    k: usize,
+    s2: f64,
+    x_mat: Vec<Vec<f64>>,
+    xtx_inv: Vec<Vec<f64>>,
+    row_ids: Vec<usize>,
+    mask: Vec<bool>,
+    e: Vec<f64>,
+    h: Vec<f64>,
+}
+
+impl OlsDiagnostics {
+    fn rstandard_at(&self, i: usize) -> Option<f64> {
+        if self.n <= self.k || self.s2 <= 0.0 {
+            return None;
+        }
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 {
+            return None;
+        }
+        let val = self.e[i] / (self.s2.sqrt() * omh.sqrt());
+        val.is_finite().then_some(val)
+    }
+
+    fn s_minus_i_sq_at(&self, i: usize) -> Option<f64> {
+        if self.n <= self.k + 1 || self.s2 <= 0.0 {
+            return None;
+        }
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 {
+            return None;
+        }
+        let df_r = (self.n - self.k) as f64;
+        let smi = (df_r * self.s2 - (self.e[i] * self.e[i]) / omh) / (df_r - 1.0);
+        if smi.is_finite() && smi >= 0.0 {
+            Some(smi)
+        } else {
+            None
+        }
+    }
+
+    fn rstudent_at(&self, i: usize) -> Option<f64> {
+        let smi = self.s_minus_i_sq_at(i)?;
+        if smi <= 0.0 {
+            return None;
+        }
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 {
+            return None;
+        }
+        let val = self.e[i] / (smi.sqrt() * omh.sqrt());
+        val.is_finite().then_some(val)
+    }
+
+    fn dfits_at(&self, i: usize) -> Option<f64> {
+        let rstud = self.rstudent_at(i)?;
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 {
+            return None;
+        }
+        let val = rstud * (self.h[i] / omh).max(0.0).sqrt();
+        val.is_finite().then_some(val)
+    }
+
+    fn cooksd_at(&self, i: usize) -> Option<f64> {
+        if self.k == 0 {
+            return None;
+        }
+        let rstd = self.rstandard_at(i)?;
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 {
+            return None;
+        }
+        let val = (rstd * rstd * self.h[i]) / ((self.k as f64) * omh);
+        val.is_finite().then_some(val)
+    }
+
+    fn welsch_at(&self, i: usize) -> Option<f64> {
+        let dfits = self.dfits_at(i)?;
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 || self.n <= 1 {
+            return None;
+        }
+        let val = dfits * (((self.n - 1) as f64) / omh).sqrt();
+        val.is_finite().then_some(val)
+    }
+
+    fn covratio_at(&self, i: usize) -> Option<f64> {
+        let smi = self.s_minus_i_sq_at(i)?;
+        let omh = 1.0 - self.h[i];
+        if omh <= 1e-12 || self.s2 <= 0.0 {
+            return None;
+        }
+        let val = (smi / self.s2).powi(self.k as i32) / omh;
+        val.is_finite().then_some(val)
+    }
+
+    fn map_over_dataset<F: Fn(usize) -> Option<f64>>(&self, f: F) -> Vec<Option<f64>> {
+        let mut out = vec![None; self.n_total];
+        for (i, &r) in self.row_ids.iter().enumerate() {
+            if self.mask.get(r).copied().unwrap_or(false) {
+                out[r] = f(i);
+            }
+        }
+        out
+    }
+
+    fn rstandard_vec(&self) -> Vec<Option<f64>> {
+        self.map_over_dataset(|i| self.rstandard_at(i))
+    }
+
+    fn rstudent_vec(&self) -> Vec<Option<f64>> {
+        self.map_over_dataset(|i| self.rstudent_at(i))
+    }
+
+    fn dfits_vec(&self) -> Vec<Option<f64>> {
+        self.map_over_dataset(|i| self.dfits_at(i))
+    }
+
+    fn cooksd_vec(&self) -> Vec<Option<f64>> {
+        self.map_over_dataset(|i| self.cooksd_at(i))
+    }
+
+    fn welsch_vec(&self) -> Vec<Option<f64>> {
+        self.map_over_dataset(|i| self.welsch_at(i))
+    }
+
+    fn covratio_vec(&self) -> Vec<Option<f64>> {
+        self.map_over_dataset(|i| self.covratio_at(i))
+    }
+
+    fn dfbeta_col(&self, j: usize) -> Vec<Option<f64>> {
+        if self.xtx_inv.len() <= j || self.xtx_inv[j].len() <= j {
+            return vec![None; self.n_total];
+        }
+        let xtx_jj = self.xtx_inv[j][j];
+        if !xtx_jj.is_finite() || xtx_jj <= 1e-18 {
+            return vec![None; self.n_total];
+        }
+        let sqrt_xtx_jj = xtx_jj.sqrt();
+        self.map_over_dataset(|i| {
+            let smi = self.s_minus_i_sq_at(i)?;
+            if smi <= 0.0 {
+                return None;
+            }
+            let omh = 1.0 - self.h[i];
+            if omh <= 1e-12 {
+                return None;
+            }
+            let p = self.x_mat[i].len();
+            let mut c_ji = 0.0;
+            for b in 0..p {
+                c_ji += self.x_mat[i][b] * self.xtx_inv[b][j];
+            }
+            let val = (c_ji * self.e[i]) / (sqrt_xtx_jj * smi.sqrt() * omh);
+            val.is_finite().then_some(val)
+        })
+    }
+}
+
+fn compute_ols_diagnostics(
+    reg: &FittedRegression,
+    dataset: &Dataset,
+    mask: &[bool],
+) -> OlsDiagnostics {
+    let n_total = dataset.row_count();
+    let (x_mat, y_vec, row_ids) = build_ols_sample_matrix(reg, dataset);
+    let n = y_vec.len();
+    if n == 0 || x_mat.is_empty() || x_mat[0].is_empty() {
+        return OlsDiagnostics {
+            n_total,
+            n: 0,
+            k: 0,
+            s2: 0.0,
+            x_mat: Vec::new(),
+            xtx_inv: Vec::new(),
+            row_ids: Vec::new(),
+            mask: mask.to_vec(),
+            e: Vec::new(),
+            h: Vec::new(),
+        };
+    }
+    let p = x_mat[0].len();
+    let (beta, r_mat, rank) = crate::regression::solve_ols_qr(x_mat.clone(), y_vec.clone());
+    let xtx_inv = crate::regression::compute_xtx_inv(&r_mat, p);
+    let mut e = Vec::with_capacity(n);
+    let mut h = Vec::with_capacity(n);
+    let mut rss = 0.0;
+    for i in 0..n {
+        let mut xb = 0.0;
+        let mut hi = 0.0;
+        for a in 0..p {
+            let xia = x_mat[i][a];
+            xb += xia * beta[a];
+            let mut row_dot = 0.0;
+            for b in 0..p {
+                row_dot += xtx_inv[a][b] * x_mat[i][b];
+            }
+            hi += xia * row_dot;
+        }
+        let ei = y_vec[i] - xb;
+        e.push(ei);
+        h.push(hi);
+        rss += ei * ei;
+    }
+    let df_r = n.saturating_sub(rank);
+    let s2 = if df_r > 0 { rss / (df_r as f64) } else { 0.0 };
+    OlsDiagnostics {
+        n_total,
+        n,
+        k: rank,
+        s2,
+        x_mat,
+        xtx_inv,
+        row_ids,
+        mask: mask.to_vec(),
+        e,
+        h,
+    }
+}
+
+fn match_dfbeta_term(term_name: &str, requested: &str) -> bool {
+    if term_name.eq_ignore_ascii_case(requested) {
+        return true;
+    }
+    let normalize = |s: &str| -> String {
+        s.split('#')
+            .map(|part| {
+                let t = part.trim();
+                let t = t.strip_prefix("c.").or_else(|| t.strip_prefix("C.")).unwrap_or(t);
+                t.to_ascii_lowercase()
+            })
+            .collect::<Vec<_>>()
+            .join("#")
+    };
+    normalize(term_name) == normalize(requested)
+}
+
+fn adjust_mtest_pvalues(raw: &[f64], method: &str) -> Vec<f64> {
+    let m = raw.len();
+    if m == 0 {
+        return Vec::new();
+    }
+    match method {
+        "bonferroni" => raw.iter().map(|&p| (p * (m as f64)).min(1.0)).collect(),
+        "sidak" => raw
+            .iter()
+            .map(|&p| (1.0 - (1.0 - p).powi(m as i32)).clamp(0.0, 1.0))
+            .collect(),
+        "holm" => {
+            let mut order: Vec<usize> = (0..m).collect();
+            order.sort_by(|&a, &b| raw[a].total_cmp(&raw[b]));
+            let mut out = vec![0.0; m];
+            let mut running = 0.0_f64;
+            for (rank, &idx) in order.iter().enumerate() {
+                let mult = (m - rank) as f64;
+                let adj = (raw[idx] * mult).min(1.0);
+                running = running.max(adj);
+                out[idx] = running;
+            }
+            out
+        }
+        _ => raw.to_vec(),
+    }
+}
+
+fn mtest_footnote(method: &str) -> Option<&'static str> {
+    match method {
+        "bonferroni" => Some("Bonferroni-adjusted p-values"),
+        "holm" => Some("Holm-adjusted p-values"),
+        "sidak" => Some("Sidak-adjusted p-values"),
+        _ => None,
+    }
+}
+
+fn format_diag_term_label(dataset: &Dataset, raw_name: &str) -> (Option<String>, String) {
+    if raw_name.contains('#') {
+        let mut hdr_parts: Vec<String> = Vec::new();
+        let mut lbl_parts: Vec<String> = Vec::new();
+        let mut found_lbl = false;
+        for part in raw_name.split('#') {
+            if let Some((lvl, vn)) = part.split_once('.') {
+                if lvl.eq_ignore_ascii_case("c") {
+                    hdr_parts.push(part.to_string());
+                    continue;
+                }
+                let code = lvl.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '-');
+                if let Some(vl) = coef_table::lookup_value_label(Some(dataset), vn, code) {
+                    hdr_parts.push(vn.to_string());
+                    lbl_parts.push(vl);
+                    found_lbl = true;
+                } else {
+                    hdr_parts.push(vn.to_string());
+                    lbl_parts.push(code.to_string());
+                    found_lbl = true;
+                }
+            } else {
+                hdr_parts.push(part.to_string());
+            }
+        }
+        if found_lbl {
+            return (Some(hdr_parts.join("#")), lbl_parts.join("#"));
+        }
+        return (None, raw_name.to_string());
+    }
+    if let Some((lvl, vn)) = raw_name.split_once('.') {
+        if !lvl.eq_ignore_ascii_case("c") {
+            let code = lvl.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '-');
+            if let Some(vl) = coef_table::lookup_value_label(Some(dataset), vn, code) {
+                return (Some(vn.to_string()), vl);
+            }
+        }
+    }
+    (None, raw_name.to_string())
 }
 

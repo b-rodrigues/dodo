@@ -331,6 +331,9 @@ pub struct Interpreter {
     last_factor: Option<FactorModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
+    transmap: std::collections::BTreeMap<String, String>,
+    translator_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    printers: std::collections::BTreeMap<String, (String, String)>,
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
     stored_eclass: HashMap<String, StoredEclass>,
@@ -440,6 +443,13 @@ impl Interpreter {
             last_factor: None,
             svy_design: None,
             last_graph_svg: None,
+            transmap: std::collections::BTreeMap::new(),
+            translator_settings: Self::default_translator_settings(),
+            printers: {
+                let mut m = std::collections::BTreeMap::new();
+                m.insert("prn".to_string(), ("ps".to_string(), "lpr < @".to_string()));
+                m
+            },
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
             stored_eclass: HashMap::new(),
@@ -952,8 +962,8 @@ impl Interpreter {
                 Err(msg) => {
                     let code = error_to_rc(msg);
                     if !quiet {
-                        eprintln!("{}", crate::errors::strip_rc(msg));
-                        eprintln!("r({code});");
+                        println!("{}", crate::errors::strip_rc(msg));
+                        println!("r({code});");
                     }
                     code
                 }
@@ -993,6 +1003,8 @@ impl Interpreter {
                 | "xtreg"
                 | "areg"
                 | "qreg"
+                | "bsqreg"
+                | "sqreg"
                 | "rreg"
                 | "ivregress"
                 | "ivtobit"
@@ -1978,6 +1990,18 @@ impl Interpreter {
                 self.exec_qreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "bsqreg" => {
+                self.exec_bsqreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sqreg" => {
+                self.exec_sqreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dfbeta" => {
+                self.exec_dfbeta(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "margins" => {
                 self.exec_margins(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2491,6 +2515,18 @@ impl Interpreter {
             }
             "translate" => {
                 self.exec_translate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "transmap" => {
+                self.exec_transmap(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "translator" => {
+                self.exec_translator(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "printer" => {
+                self.exec_printer(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "print" => {
@@ -4716,19 +4752,257 @@ impl Interpreter {
         Ok(())
     }
 
+    fn default_translator_settings() -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+        use std::collections::BTreeMap;
+        let mut all = BTreeMap::new();
+        let names = [
+            "smcl2ps", "log2ps", "txt2ps", "Viewer2ps", "Results2ps",
+            "smcl2prn", "log2prn", "txt2prn", "Results2prn", "Viewer2prn",
+            "smcl2txt", "smcl2log", "Results2txt", "Viewer2txt",
+            "smcl2pdf", "log2pdf", "txt2pdf", "Results2pdf", "Viewer2pdf",
+        ];
+        for name in names {
+            let mut opts = BTreeMap::new();
+            if name.ends_with("2ps") || name.ends_with("2prn") || name.ends_with("2pdf") {
+                opts.insert("header".to_string(), "on".to_string());
+                opts.insert("headertext".to_string(), String::new());
+                opts.insert("logo".to_string(), "on".to_string());
+                opts.insert("user".to_string(), String::new());
+                opts.insert("projecttext".to_string(), String::new());
+                opts.insert("cmdnumber".to_string(), "on".to_string());
+                opts.insert("fontsize".to_string(), "9".to_string());
+                opts.insert("pagesize".to_string(), "letter".to_string());
+                opts.insert("pagewidth".to_string(), "8.50".to_string());
+                opts.insert("pageheight".to_string(), "11.00".to_string());
+                opts.insert("lmargin".to_string(), "1.00".to_string());
+                opts.insert("rmargin".to_string(), "1.00".to_string());
+                opts.insert("tmargin".to_string(), "1.00".to_string());
+                opts.insert("bmargin".to_string(), "1.00".to_string());
+                opts.insert("scheme".to_string(), "monochrome".to_string());
+            }
+            all.insert(name.to_string(), opts);
+        }
+        all
+    }
+
+    fn canonical_translator_name(&self, name: &str) -> Option<String> {
+        self.translator_settings
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
+    fn resolve_transmap_ext(&self, ext: &str) -> String {
+        let low = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        let dot = format!(".{low}");
+        if let Some(mapped) = self.transmap.get(&dot) {
+            mapped.trim_start_matches('.').to_string()
+        } else {
+            low
+        }
+    }
+
+    fn exec_transmap(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "define" | "def" => {
+                let toks = split_names(after);
+                if toks.is_empty() {
+                    return Err(crate::errors::rc_err(198, "transmap define requires an extension"));
+                }
+                let src_raw = toks[0].trim().to_ascii_lowercase();
+                let src = if src_raw.starts_with('.') { src_raw } else { format!(".{src_raw}") };
+                if toks.len() == 1 {
+                    self.transmap.remove(&src);
+                } else {
+                    let dst_raw = toks[1].trim().to_ascii_lowercase();
+                    let dst = if dst_raw.starts_with('.') { dst_raw } else { format!(".{dst_raw}") };
+                    self.transmap.insert(src, dst);
+                }
+                Ok(())
+            }
+            "query" | "q" | "" => {
+                let ext = after.trim();
+                self.r_results.clear();
+                if !ext.is_empty() {
+                    let mapped = self.resolve_transmap_ext(ext);
+                    let dot_ext = if ext.starts_with('.') { ext.to_ascii_lowercase() } else { format!(".{}", ext.to_ascii_lowercase()) };
+                    if !quiet {
+                        println!("{dot_ext:<12} .{mapped}");
+                    }
+                    self.r_results.insert("suffix".to_string(), Cell::String(mapped));
+                } else if !quiet {
+                    if self.transmap.is_empty() {
+                        println!("(no extension mappings defined)");
+                    } else {
+                        for (k, v) in &self.transmap {
+                            println!("{k:<12} {v}");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            other => Err(crate::errors::rc_err(198, format!("unknown transmap subcommand '{other}'"))),
+        }
+    }
+
+    fn exec_translator(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "query" | "q" | "" => {
+                let name = after.trim();
+                self.r_results.clear();
+                if name.is_empty() {
+                    if !quiet {
+                        for tname in self.translator_settings.keys() {
+                            println!("{tname}");
+                        }
+                    }
+                    return Ok(());
+                }
+                let canon = self
+                    .canonical_translator_name(name)
+                    .ok_or_else(|| crate::errors::rc_err(111, format!("translator {name} not found")))?;
+                if let Some(opts) = self.translator_settings.get(&canon) {
+                    for (k, v) in opts {
+                        self.r_results.insert(k.clone(), Cell::String(v.clone()));
+                        if !quiet {
+                            println!("{k:>20}   {v}");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "set" => {
+                let (tname, rest2) = split_word(after.trim());
+                let (opt, val) = split_word(rest2.trim());
+                if tname.is_empty() || opt.is_empty() {
+                    return Err(crate::errors::rc_err(198, "translator set requires translator name, option, and value"));
+                }
+                let canon = self
+                    .canonical_translator_name(tname)
+                    .ok_or_else(|| crate::errors::rc_err(111, format!("translator {tname} not found")))?;
+                let opt_low = opt.to_ascii_lowercase();
+                let val_clean = strip_quotes(val.trim()).to_string();
+                let val_fmt = if matches!(opt_low.as_str(), "lmargin" | "rmargin" | "tmargin" | "bmargin" | "pagewidth" | "pageheight") {
+                    val_clean.parse::<f64>().map(|x| format!("{x:.2}")).unwrap_or(val_clean)
+                } else {
+                    val_clean
+                };
+                if let Some(opts) = self.translator_settings.get_mut(&canon) {
+                    opts.insert(opt_low.clone(), val_fmt.clone());
+                }
+                if !quiet {
+                    println!("{opt_low:>20}   {val_fmt}");
+                }
+                Ok(())
+            }
+            "reset" => {
+                let name = after.trim();
+                let canon = self
+                    .canonical_translator_name(name)
+                    .ok_or_else(|| crate::errors::rc_err(111, format!("translator {name} not found")))?;
+                let defaults = Self::default_translator_settings();
+                if let Some(def_opts) = defaults.get(&canon) {
+                    self.translator_settings.insert(canon, def_opts.clone());
+                }
+                Ok(())
+            }
+            other => Err(crate::errors::rc_err(198, format!("unknown translator subcommand '{other}'"))),
+        }
+    }
+
+    fn exec_printer(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "define" | "def" => {
+                let (pname, rest2) = split_word(after.trim());
+                if pname.is_empty() {
+                    return Err(crate::errors::rc_err(198, "printer define requires a printer name"));
+                }
+                let key = pname.to_ascii_lowercase();
+                if rest2.trim().is_empty() {
+                    self.printers.remove(&key);
+                } else {
+                    let (suffix, cmd) = split_word(rest2.trim());
+                    let suf = suffix.to_ascii_lowercase();
+                    if suf != "ps" && suf != "txt" {
+                        return Err(crate::errors::rc_err(198, format!("printer format must be ps or txt, got '{suffix}'")));
+                    }
+                    let cmd_clean = strip_quotes(cmd.trim()).to_string();
+                    self.printers.insert(key, (suf, cmd_clean));
+                }
+                Ok(())
+            }
+            "query" | "q" | "" => {
+                let name = after.trim().to_ascii_lowercase();
+                self.r_results.clear();
+                if !name.is_empty() {
+                    let Some((suf, cmd)) = self.printers.get(&name) else {
+                        return Err(crate::errors::rc_err(111, format!("printer {name} not found")));
+                    };
+                    if !quiet {
+                        println!("{name}   {suf}   \"{cmd}\"");
+                    }
+                    self.r_results.insert("suffix".to_string(), Cell::String(suf.clone()));
+                    self.r_results.insert("command".to_string(), Cell::String(cmd.clone()));
+                } else if !quiet {
+                    for (pname, (suf, cmd)) in &self.printers {
+                        println!("{pname}   {suf}   \"{cmd}\"");
+                    }
+                }
+                Ok(())
+            }
+            other => Err(crate::errors::rc_err(198, format!("unknown printer subcommand '{other}'"))),
+        }
+    }
+
     fn exec_translate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(rest.trim());
         let parts = split_names(main);
         if parts.len() < 2 {
             return Err("translate requires source and destination filenames".to_string());
         }
-        let src = self.resolve_path(strip_quotes(&parts[0]))?;
-        let dst = self.resolve_path(strip_quotes(&parts[1]))?;
-        let replace = opts.to_ascii_lowercase().contains("replace");
+        let src_raw = strip_quotes(&parts[0]);
+        let dst_raw = strip_quotes(&parts[1]);
+        let mut replace = false;
+        let mut forced_translator: Option<String> = None;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if low == "replace" {
+                replace = true;
+            } else if let Some(inner) = parse_paren_option(&tok, &["translator", "translate"]) {
+                forced_translator = Some(inner.trim().to_string());
+            }
+        }
+        let src_ext = if src_raw.starts_with('@') {
+            src_raw[1..].to_string()
+        } else {
+            let raw_ext = std::path::Path::new(src_raw)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            self.resolve_transmap_ext(raw_ext)
+        };
+        let dst_ext = std::path::Path::new(dst_raw)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let tname = forced_translator.unwrap_or_else(|| format!("{src_ext}2{dst_ext}"));
+        if self.canonical_translator_name(&tname).is_none() {
+            return Err(crate::errors::rc_err(111, format!("translator {tname} not found")));
+        }
+        let dst = self.resolve_path(dst_raw)?;
         if dst.exists() && !replace {
             return Err(format!("file {} already exists", dst.display()));
         }
-        let content = fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+        let content = if src_raw.starts_with('@') {
+            String::new()
+        } else {
+            let src = self.resolve_path(src_raw)?;
+            fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?
+        };
         let mut out_lines = Vec::new();
         for line in content.lines() {
             let stripped = render_smcl(line);
@@ -4743,13 +5017,38 @@ impl Interpreter {
     }
 
     fn exec_print(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (file_part, _opts) = split_comma(rest.trim());
+        let (file_part, opts) = split_comma(rest.trim());
         let raw = strip_quotes(file_part.trim());
         if raw.is_empty() {
             return Err("print requires a filename".to_string());
         }
-        let path = self.resolve_path(raw)?;
-        let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut like_ext: Option<String> = None;
+        for tok in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&tok, &["like"]) {
+                like_ext = Some(inner.trim().trim_start_matches('.').to_ascii_lowercase());
+            }
+        }
+        if !raw.starts_with('@') {
+            let eff_ext = if let Some(lk) = like_ext {
+                lk
+            } else {
+                let raw_ext = std::path::Path::new(raw)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                self.resolve_transmap_ext(raw_ext)
+            };
+            let tname = format!("{eff_ext}2prn");
+            if self.canonical_translator_name(&tname).is_none() {
+                return Err(crate::errors::rc_err(111, format!("translator {tname} not found")));
+            }
+        }
+        let content = if raw.starts_with('@') {
+            String::new()
+        } else {
+            let path = self.resolve_path(raw)?;
+            fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
+        };
         if !quiet {
             for line in content.lines() {
                 println!("{}", render_smcl(line));

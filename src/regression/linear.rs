@@ -1667,6 +1667,12 @@ pub fn fit_qreg(
         0.0
     };
 
+    let mut extra_e = HashMap::new();
+    extra_e.insert("sum_adev".to_string(), Cell::Number(sum_adev));
+    extra_e.insert("sum_rdev".to_string(), Cell::Number(sum_rdev));
+    extra_e.insert("q".to_string(), Cell::Number(quantile));
+    extra_e.insert("q_v".to_string(), Cell::Number(y_q));
+
     Ok(FittedRegression {
         kind: ModelKind::Qreg,
         depvar_col,
@@ -1700,8 +1706,96 @@ pub fn fit_qreg(
         offset_is_log: false,
         categories: Vec::new(),
         base_outcome: None,
-        extra_e: HashMap::new(),
+        extra_e,
     })
+}
+
+/// Quantile regression with optional Powell/Koenker-Bassett robust sandwich VCE (`vce(robust)`).
+#[allow(clippy::needless_range_loop)]
+pub fn fit_qreg_robust(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    quantile: f64,
+) -> Result<FittedRegression, String> {
+    let mut fitted = fit_qreg(dataset, depvar, rhs_tokens, mask, quantile)?;
+    let n = fitted.n_obs;
+    let p = fitted.coefs.len();
+    let mut resids = Vec::with_capacity(n);
+    let mut x_rows = Vec::with_capacity(n);
+    for (r, &in_s) in fitted.sample_mask.iter().enumerate() {
+        if !in_s {
+            continue;
+        }
+        let Some(yv) = dataset.rows[r][fitted.depvar_col].as_number() else {
+            continue;
+        };
+        let mut xr = Vec::with_capacity(p);
+        for t in &fitted.terms {
+            xr.push(t.eval(&dataset.rows[r]).unwrap_or(0.0));
+        }
+        if !fitted.noconstant {
+            xr.push(1.0);
+        }
+        let pred: f64 = xr.iter().zip(&fitted.coefs).map(|(a, b)| a * b).sum();
+        resids.push(yv - pred);
+        x_rows.push(xr);
+    }
+    let nf = n as f64;
+    // Bandwidth per Stata's qreg vce(robust) kernel(epanechnikov) rule
+    let mut sorted_e = resids.clone();
+    sorted_e.sort_by(|a, b| a.total_cmp(b));
+    let mean_e = sorted_e.iter().sum::<f64>() / nf;
+    let sd_e = (sorted_e.iter().map(|e| (e - mean_e).powi(2)).sum::<f64>() / (nf - 1.0).max(1.0)).sqrt();
+    let q25 = sorted_e[((0.25 * nf).floor() as usize).min(n.saturating_sub(1))];
+    let q75 = sorted_e[((0.75 * nf).floor() as usize).min(n.saturating_sub(1))];
+    let iqr = (q75 - q25) / 1.349;
+    let scale = if iqr > 1e-12 { sd_e.min(iqr) } else { sd_e.max(1e-12) };
+    let h = (2.34 * scale * nf.powf(-0.2)).max(1e-9);
+    // Powell sandwich: H = (1/n) sum K(e_i / h) / h * x_i x_i', J = tau(1-tau)/n * X'X
+    let mut h_mat = vec![vec![0.0; p]; p];
+    let mut j_mat = vec![vec![0.0; p]; p];
+    let tau_var = quantile * (1.0 - quantile);
+    for (xr, &e) in x_rows.iter().zip(&resids) {
+        let u = e / h;
+        let k_val = if u.abs() < 1.0 { 0.75 * (1.0 - u * u) / h } else { 0.0 };
+        for a in 0..p {
+            for b in 0..p {
+                let xx = xr[a] * xr[b];
+                h_mat[a][b] += (k_val * xx) / nf;
+                j_mat[a][b] += (tau_var * xx) / nf;
+            }
+        }
+    }
+    if let Ok(h_inv) = invert_matrix(&h_mat) {
+        let mut tmp = vec![vec![0.0; p]; p];
+        for a in 0..p {
+            for b in 0..p {
+                let mut s = 0.0;
+                for c in 0..p {
+                    s += h_inv[a][c] * j_mat[c][b];
+                }
+                tmp[a][b] = s;
+            }
+        }
+        let mut vcov = vec![vec![0.0; p]; p];
+        for a in 0..p {
+            for b in 0..p {
+                let mut s = 0.0;
+                for c in 0..p {
+                    s += tmp[a][c] * h_inv[c][b];
+                }
+                vcov[a][b] = s / nf;
+            }
+        }
+        fitted.ses = diag_sqrt(&vcov);
+        fitted.vcov = vcov;
+        fitted.vce = VceMode::Robust;
+        fitted.extra_e.insert("vce".to_string(), Cell::String("robust".to_string()));
+        fitted.extra_e.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+    }
+    Ok(fitted)
 }
 
 /// OLS with Newey–West (1987) HAC standard errors (`[TS] newey`).
@@ -2397,7 +2491,22 @@ pub fn fit_sureg(
             }
         }
     }
-    let final_sigma = sigma;
+    // Update final residual covariance from the GLS residuals for the summary table.
+    let mut final_sigma = vec![vec![0.0; m]; m];
+    for i in 0..m {
+        for j in i..m {
+            let dot: f64 = (0..n).map(|r| resids[i][r] * resids[j][r]).sum();
+            let div = if dfk {
+                (((n - k_eq[i]) as f64) * ((n - k_eq[j]) as f64)).sqrt()
+            } else if dfk2 {
+                mean_df
+            } else {
+                n as f64
+            };
+            final_sigma[i][j] = dot / div;
+            final_sigma[j][i] = final_sigma[i][j];
+        }
+    }
     let df_bp = m * (m.saturating_sub(1)) / 2;
 
     let mut full_names = Vec::with_capacity(k_total);

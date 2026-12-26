@@ -31,6 +31,13 @@ impl Interpreter {
                 gopts.xtitle = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["ytitle", "yti"]) {
                 gopts.ytitle = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["yline", "ylin"]) {
+                let (vals_part, _) = split_comma(&inner);
+                for tok in vals_part.split_whitespace() {
+                    if let Ok(v) = tok.parse::<f64>() {
+                        gopts.ylines.push(v);
+                    }
+                }
             } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
                 let (fname, sopts) = split_comma(&inner);
                 let replace = sopts.to_ascii_lowercase().contains("replace");

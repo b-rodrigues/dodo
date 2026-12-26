@@ -3646,7 +3646,28 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
             return Ok(pos);
         }
     }
-    // Fall back to unambiguous variable-name abbreviation (e.g. `educ` -> `education`)
+    // Fall back to unambiguous variable-name abbreviation (e.g. `educ` -> `education`
+    // and equation-qualified `price:displ` -> `price:displacement`).
+    if let Some((eq_q, bare_q)) = target.split_once(':') {
+        if !bare_q.contains('.') && !bare_q.contains('#') {
+            let bl = bare_q.to_ascii_lowercase();
+            let matches: Vec<usize> = param_names
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, p)| {
+                    let (peq, pbare) = p.split_once(':')?;
+                    if peq.eq_ignore_ascii_case(eq_q) && pbare.to_ascii_lowercase().starts_with(&bl) {
+                        Some(idx)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if matches.len() == 1 {
+                return Ok(matches[0]);
+            }
+        }
+    }
     if !target.contains(':') && !target.contains('.') && !target.contains('#') {
         let tl = target.to_ascii_lowercase();
         let matches: Vec<usize> = param_names
@@ -3810,7 +3831,7 @@ pub(super) fn parse_linear_combination(
                     continue;
                 }
                 if op == '/' {
-                    return Err(format!("nonlinear division by parameter '{fac}' in linear combination"));
+                    return Err(crate::errors::rc_err(131, "not possible with test"));
                 }
                 let sub = parse_linear_combination(&fac, param_names)?;
                 if lin_part.is_some() {
@@ -3853,6 +3874,26 @@ pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(V
     let row: Vec<f64> = lhs_w.iter().zip(&rhs_w).map(|(a, b)| a - b).collect();
     let q = rhs_c - lhs_c;
     Ok((row, q))
+}
+
+/// Parse single or chained linear equality constraints (e.g. `a=b=c=0` or `a=b=c`).
+pub(super) fn parse_test_equations(eq: &str, param_names: &[String]) -> Result<Vec<(Vec<f64>, f64)>, String> {
+    let normalized = eq.replace("==", "=");
+    let parts: Vec<&str> = normalized.split('=').collect();
+    if parts.len() < 2 {
+        return Err(format!("test constraint must have '=': {eq}"));
+    }
+    let mut parsed = Vec::with_capacity(parts.len());
+    for part in &parts {
+        parsed.push(parse_linear_combination(part.trim(), param_names)?);
+    }
+    let (ref w0, c0) = parsed[0];
+    let mut out = Vec::with_capacity(parsed.len() - 1);
+    for (wk, ck) in &parsed[1..] {
+        let row: Vec<f64> = w0.iter().zip(wk.iter()).map(|(a, b)| a - b).collect();
+        out.push((row, *ck - c0));
+    }
+    Ok(out)
 }
 
 pub(super) fn compute_tabstat_value(stat: &str, cells: &[&Cell]) -> Result<Cell, String> {

@@ -2983,7 +2983,7 @@ impl Interpreter {
         let q_str = opts.value(&["quantiles", "quantile", "q"]);
         let reps_str = opts.value(&["reps", "r"]);
         opts.accept_value(&["level", "l"]);
-        opts.accept_flag(&["nodots"]);
+        opts.accept_flag(&["nodots", "nolog"]);
         opts.finish()?;
 
         let (q1, q2) = if let Some(qs) = q_str {

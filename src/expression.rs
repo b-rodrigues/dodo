@@ -812,7 +812,7 @@ impl Parser {
             Token::Ident(name) => {
                 if matches!(self.peek(), Some(Token::LBracket)) {
                     self.next();
-                    if name == "_b" || name == "_se" {
+                    if name == "_b" || name == "_se" || name == "_coef" {
                         let is_se = name == "_se";
                         let mut term_parts = String::new();
                         while let Some(tok) = self.next() {
@@ -1019,7 +1019,7 @@ impl Parser {
                 if closed && !eq_parts.is_empty() {
                     let eq_name = eq_parts.join("");
                     if let Some(Token::Ident(ref next_id)) = self.peek().cloned() {
-                        if (next_id == "_b" || next_id == "_se")
+                        if (next_id == "_b" || next_id == "_se" || next_id == "_coef")
                             && matches!(self.tokens.get(self.pos + 1), Some(Token::LBracket))
                         {
                             let is_se = next_id == "_se";

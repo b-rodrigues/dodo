@@ -867,7 +867,7 @@ pub fn t_inv_cdf(p: f64, df: f64) -> f64 {
     }
 }
 
-pub(super) fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+pub fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
     let mut r_inv = vec![vec![0.0; p]; p];
     #[allow(clippy::needless_range_loop)]
     for col in 0..p {

@@ -241,7 +241,11 @@ impl Interpreter {
                             }
                         };
                         let sd = stats.var.map(|v| if min == max { 0.0 } else { v.sqrt() }).unwrap_or(f64::NAN);
-                        println!("{:>28}", item_name);
+                        let detail_hdr = {
+                            let lbl = dataset.variables[index].label.trim();
+                            if factor_level.is_none() && !lbl.is_empty() { lbl } else { item_name.as_str() }
+                        };
+                        println!("{:>28}", detail_hdr);
                         println!("{}", "-".repeat(61));
                         println!("      Percentiles      Smallest");
                         println!(" 1%  {:>10}    {:>10}", coef_table::fmt_g(p(1.0), 9), smallest(0));
