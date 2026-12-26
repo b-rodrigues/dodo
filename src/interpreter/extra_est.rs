@@ -1768,8 +1768,29 @@ impl<'a> EeExprParser<'a> {
                 }
                 return Err(format!("undefined substitutable expression {{{eq}:}}"));
             }
-            let toks = split_names(vlist);
-            if toks.len() == 1 && self.lincombs.contains_key(&eq) {
+            let (vmain_raw, vopts_raw) = split_comma(vlist);
+            let vmain = vmain_raw.trim();
+            let mut want_nocons = false;
+            let mut want_xb = false;
+            for opt_tok in vopts_raw
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let low = opt_tok.to_ascii_lowercase();
+                if low == "xb" {
+                    want_xb = true;
+                } else if "noconstant".starts_with(&low) && low.len() >= 5 {
+                    want_nocons = true;
+                } else {
+                    return Err(rc_err(
+                        198,
+                        format!("option {opt_tok} not allowed in {{{eq}: ...}}"),
+                    ));
+                }
+            }
+            let toks = split_names(vmain);
+            if toks.len() == 1 && !want_xb && !want_nocons && self.lincombs.contains_key(&eq) {
                 let single = &toks[0];
                 if let Some(&pi) = self.param_index.get(&format!("{eq}:{single}")) {
                     return Ok(EeExpr::Param(pi));
@@ -1810,7 +1831,7 @@ impl<'a> EeExprParser<'a> {
                 }
             }
             flush_rhs(self, &mut pending_rhs, &mut terms)?;
-            if !has_cons && !eq.eq_ignore_ascii_case("xb") {
+            if !has_cons && !want_nocons && !eq.eq_ignore_ascii_case("xb") {
                 let pi = self.ensure_param(&format!("{eq}:_cons"), Some(0.0));
                 terms.push((pi, None));
             }
@@ -1828,14 +1849,60 @@ impl<'a> EeExprParser<'a> {
     }
 }
 
+/// Returns true if a `define(name: body)` body specifies a linear combination
+/// varlist (e.g. `x1 x2 x3, noconstant` or `x1, xb`) rather than a general
+/// arithmetic subexpression.
+fn ee_is_lincomb_define(body: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let (vmain, vopts) = split_comma(trimmed);
+    let vmain = vmain.trim();
+    if vmain.is_empty() {
+        return false;
+    }
+    if vmain
+        .chars()
+        .any(|c| matches!(c, '+' | '-' | '*' | '/' | '^' | '(' | ')' | '{' | '}' | '='))
+    {
+        return false;
+    }
+    let vopts = vopts.trim();
+    if !vopts.is_empty() {
+        return vopts
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .all(|tok| {
+                let t = tok.to_ascii_lowercase();
+                t == "xb" || ("noconstant".starts_with(&t) && t.len() >= 5)
+            });
+    }
+    split_names(vmain).len() >= 2
+}
+
 /// Expand `{name:}` references using `define(name: subexpr)` definitions.
+/// Linear-combination definitions (`define(lc: x1 x2 x3, noconstant)`) expand
+/// only the first `{lc:}` into `{lc: x1 x2 x3, noconstant}` so subsequent
+/// `{lc:}` / `{lc:x1}` references resolve via the parser's lincomb table.
 fn ee_expand_defines(expr: &str, defs: &HashMap<String, String>) -> String {
     let mut out = expr.to_string();
+    let mut expanded_lincombs: std::collections::HashSet<String> = std::collections::HashSet::new();
     for _ in 0..8 {
         let mut changed = false;
         for (name, body) in defs {
             let needle = format!("{{{name}:}}");
-            if out.contains(&needle) {
+            if ee_is_lincomb_define(body) {
+                if expanded_lincombs.contains(name) {
+                    continue;
+                }
+                if let Some(pos) = out.find(&needle) {
+                    let repl = format!("{{{name}: {body}}}");
+                    out.replace_range(pos..pos + needle.len(), &repl);
+                    expanded_lincombs.insert(name.clone());
+                    changed = true;
+                }
+            } else if out.contains(&needle) {
                 out = out.replace(&needle, &format!("({body})"));
                 changed = true;
             }
@@ -9744,6 +9811,310 @@ fn nl_collect_additive_params(expr: &EeExpr, out: &mut Vec<usize>) {
     }
 }
 
+fn nl_builtin_equation(name_lower: &str, dep: &str, indep: &str) -> Option<(&'static str, String)> {
+    match name_lower {
+        "exp3" => Some(("exp3", format!("{dep} = {{b0}} + {{b1}}*{{b2}}^{indep}"))),
+        "exp2" => Some(("exp2", format!("{dep} = {{b1}}*{{b2}}^{indep}"))),
+        "exp2a" => Some(("exp2a", format!("{dep} = {{b1}}*(1 - {{b2}}^{indep})"))),
+        "log4" => Some((
+            "log4",
+            format!("{dep} = {{b0}} + {{b1}}/(1 + exp(-{{b2}}*({indep} - {{b3}})))"),
+        )),
+        "log3" => Some((
+            "log3",
+            format!("{dep} = {{b1}}/(1 + exp(-{{b2}}*({indep} - {{b3}})))"),
+        )),
+        "gom4" => Some((
+            "gom4",
+            format!("{dep} = {{b0}} + {{b1}}*exp(-exp(-{{b2}}*({indep} - {{b3}})))"),
+        )),
+        "gom3" => Some((
+            "gom3",
+            format!("{dep} = {{b1}}*exp(-exp(-{{b2}}*({indep} - {{b3}})))"),
+        )),
+        _ => None,
+    }
+}
+
+fn nl_solve_wls_1(y: &[f64], z: &[f64], w: &[f64]) -> Option<(f64, f64)> {
+    let mut s_zz = 0.0;
+    let mut s_zy = 0.0;
+    for k in 0..y.len() {
+        s_zz += w[k] * z[k] * z[k];
+        s_zy += w[k] * z[k] * y[k];
+    }
+    if !(s_zz > 1e-18 && s_zz.is_finite() && s_zy.is_finite()) {
+        return None;
+    }
+    let b1 = s_zy / s_zz;
+    let mut rss = 0.0;
+    for k in 0..y.len() {
+        let r = y[k] - b1 * z[k];
+        rss += w[k] * r * r;
+    }
+    if b1.is_finite() && rss.is_finite() {
+        Some((b1, rss))
+    } else {
+        None
+    }
+}
+
+fn nl_solve_wls_2x2(y: &[f64], z: &[f64], w: &[f64]) -> Option<(f64, f64, f64)> {
+    let mut sw = 0.0;
+    let mut sz = 0.0;
+    let mut sy = 0.0;
+    let mut szz = 0.0;
+    let mut szy = 0.0;
+    for k in 0..y.len() {
+        let wk = w[k];
+        let zk = z[k];
+        let yk = y[k];
+        sw += wk;
+        sz += wk * zk;
+        sy += wk * yk;
+        szz += wk * zk * zk;
+        szy += wk * zk * yk;
+    }
+    let det = sw * szz - sz * sz;
+    if !(det.abs() > 1e-18 && det.is_finite()) {
+        return None;
+    }
+    let b0 = (szz * sy - sz * szy) / det;
+    let b1 = (sw * szy - sz * sy) / det;
+    if !(b0.is_finite() && b1.is_finite()) {
+        return None;
+    }
+    let mut rss = 0.0;
+    for k in 0..y.len() {
+        let r = y[k] - (b0 + b1 * z[k]);
+        rss += w[k] * r * r;
+    }
+    if rss.is_finite() {
+        Some((b0, b1, rss))
+    } else {
+        None
+    }
+}
+
+fn nl_builtin_initial(name: &str, y: &[f64], x: &[f64], w: &[f64]) -> Option<Vec<f64>> {
+    let n = y.len();
+    if n == 0 {
+        return None;
+    }
+    let has_non_int_x = x.iter().any(|&xv| (xv - xv.round()).abs() > 1e-12);
+    match name {
+        "exp3" | "exp2" | "exp2a" => {
+            let candidates: &[f64] = &[
+                -0.9, -0.5, 0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1.05, 1.1, 1.2, 1.5,
+            ];
+            let mut best_rss = f64::INFINITY;
+            let mut best_th: Option<Vec<f64>> = None;
+            let mut z = vec![0.0; n];
+            for &b2 in candidates {
+                if b2 <= 0.0 && has_non_int_x {
+                    continue;
+                }
+                let mut ok = true;
+                for k in 0..n {
+                    let p = b2.powf(x[k]);
+                    if !p.is_finite() {
+                        ok = false;
+                        break;
+                    }
+                    z[k] = if name == "exp2a" { 1.0 - p } else { p };
+                }
+                if !ok {
+                    continue;
+                }
+                if name == "exp3" {
+                    if let Some((b0, b1, rss)) = nl_solve_wls_2x2(y, &z, w) {
+                        if rss < best_rss {
+                            best_rss = rss;
+                            best_th = Some(vec![b0, b1, b2]);
+                        }
+                    }
+                } else if let Some((b1, rss)) = nl_solve_wls_1(y, &z, w) {
+                    if rss < best_rss {
+                        best_rss = rss;
+                        best_th = Some(vec![b1, b2]);
+                    }
+                }
+            }
+            best_th.or_else(|| {
+                Some(if name == "exp3" {
+                    vec![0.0, 1.0, 0.5]
+                } else {
+                    vec![1.0, 0.5]
+                })
+            })
+        }
+        "log4" | "log3" | "gom4" | "gom3" => {
+            let sw = w.iter().sum::<f64>().max(1e-12);
+            let x_mean = x.iter().zip(w).map(|(&xv, &wk)| xv * wk).sum::<f64>() / sw;
+            let x_var = x
+                .iter()
+                .zip(w)
+                .map(|(&xv, &wk)| wk * (xv - x_mean) * (xv - x_mean))
+                .sum::<f64>()
+                / sw;
+            let x_sd = x_var.sqrt().max(1e-6);
+            let x_min = x.iter().copied().fold(f64::INFINITY, f64::min);
+            let x_max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let range = (x_max - x_min).max(1e-6);
+            let b3_grid = [x_min + 0.25 * range, x_mean, x_min + 0.75 * range];
+            let b2_mults = [-4.0, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 4.0];
+            let is_log = name.starts_with("log");
+            let has_b0 = name.ends_with('4');
+            let mut best_rss = f64::INFINITY;
+            let mut best_th: Option<Vec<f64>> = None;
+            let mut z = vec![0.0; n];
+            for &b3 in &b3_grid {
+                for &m in &b2_mults {
+                    let b2 = m / x_sd;
+                    for k in 0..n {
+                        let u = b2 * (x[k] - b3);
+                        z[k] = if is_log {
+                            1.0 / (1.0 + (-u.clamp(-50.0, 50.0)).exp())
+                        } else {
+                            (-(-u.clamp(-20.0, 20.0)).exp()).exp()
+                        };
+                    }
+                    if has_b0 {
+                        if let Some((b0, b1, rss)) = nl_solve_wls_2x2(y, &z, w) {
+                            if rss < best_rss {
+                                best_rss = rss;
+                                best_th = Some(vec![b0, b1, b2, b3]);
+                            }
+                        }
+                    } else if let Some((b1, rss)) = nl_solve_wls_1(y, &z, w) {
+                        if rss < best_rss {
+                            best_rss = rss;
+                            best_th = Some(vec![b1, b2, b3]);
+                        }
+                    }
+                }
+            }
+            best_th.or_else(|| {
+                Some(if has_b0 {
+                    vec![0.0, 1.0, 1.0 / x_sd, x_mean]
+                } else {
+                    vec![1.0, 1.0 / x_sd, x_mean]
+                })
+            })
+        }
+        _ => None,
+    }
+}
+
+fn nl_apply_from_opt(
+    from_opt: Option<&str>,
+    param_names: &[String],
+    matrices: &HashMap<String, StataMatrix>,
+    theta: &mut [f64],
+    theta_check: &mut [f64],
+) {
+    let Some(fspec) = from_opt else {
+        return;
+    };
+    let p = param_names.len();
+    let (fmain, fopts) = split_comma(fspec);
+    let is_copy = fopts
+        .split_whitespace()
+        .any(|t| t.eq_ignore_ascii_case("copy"));
+    let toks: Vec<&str> = fmain
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let match_param = |raw: &str| -> Option<usize> {
+        let pname = raw.trim().trim_start_matches('/');
+        param_names.iter().position(|pn| {
+            let base = pn.split(':').next().unwrap_or(pn.as_str());
+            pn.eq_ignore_ascii_case(pname) || base.eq_ignore_ascii_case(pname)
+        })
+    };
+    if toks.len() == 1 && !toks[0].contains('=') {
+        if let Some(m) = matrices.get(toks[0]) {
+            let mut matched_any = false;
+            if !is_copy && m.col_names.len() == m.cols {
+                for j in 0..m.cols.min(m.data.len()) {
+                    let val = m.data[j];
+                    if !val.is_finite() {
+                        continue;
+                    }
+                    let eq = m.col_eqs.get(j).map(String::as_str).unwrap_or("_");
+                    let cn = m.col_names[j].as_str();
+                    let full = if eq != "_" && !eq.is_empty() {
+                        format!("{eq}:{cn}")
+                    } else {
+                        cn.to_string()
+                    };
+                    if let Some(pi) = match_param(&full).or_else(|| match_param(cn)) {
+                        theta[pi] = val;
+                        theta_check[pi] = val;
+                        matched_any = true;
+                    }
+                }
+            }
+            if !matched_any {
+                for j in 0..p.min(m.data.len()) {
+                    if m.data[j].is_finite() {
+                        theta[j] = m.data[j];
+                        theta_check[j] = m.data[j];
+                    }
+                }
+            }
+        } else if let Ok(v) = toks[0].parse::<f64>() {
+            theta[0] = v;
+            theta_check[0] = v;
+        }
+    } else if toks.iter().any(|t| t.contains('=')) {
+        for tok in &toks {
+            if let Some((nm, vs)) = tok.split_once('=') {
+                if let Ok(v) = vs.trim().parse::<f64>() {
+                    if let Some(pi) = match_param(nm) {
+                        theta[pi] = v;
+                        theta_check[pi] = v;
+                    }
+                }
+            }
+        }
+    } else if toks.iter().all(|t| t.parse::<f64>().is_ok()) {
+        for (j, tok) in toks.iter().take(p).enumerate() {
+            if let Ok(v) = tok.parse::<f64>() {
+                theta[j] = v;
+                theta_check[j] = v;
+            }
+        }
+    } else {
+        let mut idx = 0usize;
+        while idx + 1 < toks.len() {
+            if let Ok(v) = toks[idx + 1].parse::<f64>() {
+                if let Some(pi) = match_param(toks[idx]) {
+                    theta[pi] = v;
+                    theta_check[pi] = v;
+                }
+            }
+            idx += 2;
+        }
+    }
+}
+
+fn nl_unique_tempvar(ds: &Dataset, prefix: &str) -> String {
+    let mut n = 0usize;
+    loop {
+        let cand = if n == 0 {
+            prefix.to_string()
+        } else {
+            format!("{prefix}_{n}")
+        };
+        if !ds.variables.iter().any(|v| v.name == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
 impl Interpreter {
     pub(super) fn exec_nl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
@@ -9754,10 +10125,15 @@ impl Interpreter {
         let mut noconstant = false;
         let mut leave = false;
         let mut vce_mode = VceMode::Ols;
+        let mut vce_explicit = false;
         let mut title_opt_arg: Option<String> = None;
         let mut title2_opt: Option<String> = None;
         let mut from_opt: Option<String> = None;
         let mut lnlsq_k: Option<f64> = None;
+        let mut parameters_opt: Option<String> = None;
+        let mut nparameters_opt: Option<String> = None;
+        let mut variables_opt: Option<String> = None;
+        let mut hasconstant_opt: Option<String> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["define", "def"]) {
                 if let Some((nm, body)) = inner.split_once(':') {
@@ -9780,12 +10156,16 @@ impl Interpreter {
                 let vlow = inner.trim().to_ascii_lowercase();
                 if vlow == "robust" || vlow == "r" {
                     vce_mode = VceMode::Robust;
+                    vce_explicit = true;
                 } else if vlow == "hc2" {
                     vce_mode = VceMode::Hc2;
+                    vce_explicit = true;
                 } else if vlow == "hc3" {
                     vce_mode = VceMode::Hc3;
+                    vce_explicit = true;
                 } else if vlow == "gnr" || vlow == "ols" {
                     vce_mode = VceMode::Ols;
+                    vce_explicit = true;
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["title"]) {
                 title_opt_arg = Some(strip_quotes(inner.trim()).to_string());
@@ -9793,6 +10173,14 @@ impl Interpreter {
                 title2_opt = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["from", "initial", "init"]) {
                 from_opt = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["parameters", "param"]) {
+                parameters_opt = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["nparameters", "nparam"]) {
+                nparameters_opt = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["variables", "vars"]) {
+                variables_opt = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["hasconstant", "hascons"]) {
+                hasconstant_opt = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("nolog") {
                 nolog = true;
             } else if opt.eq_ignore_ascii_case("noconstant")
@@ -9802,7 +10190,7 @@ impl Interpreter {
                 noconstant = true;
             } else if opt.eq_ignore_ascii_case("leave") {
                 leave = true;
-            } else if parse_paren_option(&opt, &["variables", "vars", "eps", "nparameters", "nparam"]).is_some()
+            } else if parse_paren_option(&opt, &["eps"]).is_some()
                 || opt.eq_ignore_ascii_case("hasconstant")
             {
                 // accepted
@@ -9810,12 +10198,48 @@ impl Interpreter {
         }
         let _ = nolog;
 
-        // Determine substitutable expression vs function evaluator `nl prog: depvar vars`
+        let nl_bare_param = |nm: &str| -> String {
+            nm.split_once(':')
+                .map(|(eq, cn)| if cn == "_cons" { eq } else { nm })
+                .unwrap_or(nm)
+                .to_string()
+        };
+
+        // Parse one of the 3 nl forms:
+        //   1. `nl (depvar = <sexp>) [if] [in] [weight] [, opts]`
+        //   2. `nl funcprog @ depvar [varlist] [if] [in] [weight], parameters()|nparameters() [opts]`
+        //   3. `nl sexpprog: depvar [varlist] [if] [in] [weight] [, opts]` (or built-in curve)
         let trimmed = main.trim();
-        let (eq_str, qualifiers, title_opt, nl_type) = if trimmed.starts_with('(') {
+
+        enum NlParsed {
+            Expr {
+                eq_str: String,
+                qualifiers: Qualifiers,
+                weight_spec: Option<(WeightKind, String)>,
+                title_opt: Option<String>,
+                nl_type: &'static str,
+                builtin: Option<(&'static str, usize)>,
+            },
+            Func {
+                full_prog_name: String,
+                prog: UserProgram,
+                depvar_col: usize,
+                depvar_name: String,
+                rhs_canon: Vec<String>,
+                used_cols: Vec<usize>,
+                qualifiers: Qualifiers,
+                weight_spec: Option<(WeightKind, String)>,
+                param_raw_names: Vec<String>,
+                param_names: Vec<String>,
+            },
+        }
+
+        let parsed = if trimmed.starts_with('(') {
             let eqs = split_parenthesized_exprs(trimmed)?;
-            let eq0 = eqs.into_iter().next().ok_or_else(|| rc_err(198, "nl requires an equation"))?;
-            // Trailing qualifiers after ')'
+            let eq0 = eqs
+                .into_iter()
+                .next()
+                .ok_or_else(|| rc_err(198, "nl requires an equation"))?;
             let mut depth = 0usize;
             let mut end_pos = 0usize;
             for (idx, ch) in trimmed.char_indices() {
@@ -9829,218 +10253,515 @@ impl Interpreter {
                     }
                 }
             }
-            let (_, q) = split_qualifiers(&trimmed[end_pos..])?;
-            (eq0, q, None, "sexpress")
-        } else if let Some((prog_raw, after_colon)) = trimmed.split_once(':') {
-            let prog = format!("nl{}", prog_raw.trim());
-            let (vl, q) = split_qualifiers(after_colon)?;
-            let call = if let Some(ref c) = q.condition {
-                format!("{prog} {} if {c}", vl.trim())
-            } else {
-                format!("{prog} {}", vl.trim())
+            let (tail_no_w, weight_spec) = split_weight_clause(&trimmed[end_pos..])?;
+            let (_, q) = split_qualifiers(&tail_no_w)?;
+            NlParsed::Expr {
+                eq_str: eq0,
+                qualifiers: q,
+                weight_spec,
+                title_opt: None,
+                nl_type: "sexpress",
+                builtin: None,
+            }
+        } else if let Some((prog_raw, after_at)) = trimmed.split_once('@') {
+            let prog_trim = prog_raw.trim();
+            let full_prog_name = format!("nl{prog_trim}");
+            let prog = self
+                .lookup_user_program(&full_prog_name)
+                .or_else(|| self.lookup_user_program(prog_trim))
+                .ok_or_else(|| rc_err(199, format!("program {full_prog_name} not found")))?;
+            let param_raw_names: Vec<String> = match (parameters_opt.as_deref(), nparameters_opt.as_deref()) {
+                (Some(ps), Some(nps)) => {
+                    let names = split_names(ps);
+                    let np = nps
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid nparameters({nps})")))?;
+                    if names.len() != np {
+                        return Err(rc_err(
+                            198,
+                            "nparameters() does not match number of parameters in parameters()",
+                        ));
+                    }
+                    names
+                }
+                (Some(ps), None) => split_names(ps),
+                (None, Some(nps)) => {
+                    let np = nps
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid nparameters({nps})")))?;
+                    (1..=np).map(|i| format!("b{i}")).collect()
+                }
+                (None, None) => {
+                    return Err(rc_err(
+                        198,
+                        "nl function evaluator requires parameters() or nparameters()",
+                    ));
+                }
             };
-            let _ = self.exec_command_line(&call, true)?;
-            let eq_ret = match self.r_results.get("eq") {
-                Some(Cell::String(s)) => s.clone(),
-                _ => return Err(rc_err(198, format!("program {prog} did not return r(eq)"))),
-            };
-            let title_ret = match self.r_results.get("title") {
-                Some(Cell::String(s)) => Some(s.clone()),
-                _ => None,
-            };
-            (eq_ret, q, title_ret, "sexpprog")
-        } else {
-            return Err(rc_err(198, "nl requires a parenthesized equation or progname: varlist"));
-        };
-
-        let (depvar, rhs_raw) = ee_split_eq(&eq_str)?;
-        let rhs_expanded = ee_expand_defines(&rhs_raw, &defines);
-
-        let ds = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
-        let depvar_col = ds.column_index(&depvar)?;
-        let depvar_name = ds.variables[depvar_col].name.clone();
-
-        let mut param_names = Vec::new();
-        let mut param_inits = Vec::new();
-        let mut param_index = HashMap::new();
-        let mut lincombs = HashMap::new();
-        let mut power_params = Vec::new();
-        let mut log_params = Vec::new();
-        let expr = {
-            let mut parser = EeExprParser {
-                src: &rhs_expanded,
-                bytes: rhs_expanded.as_bytes(),
-                pos: 0,
-                dataset: ds,
-                param_names: &mut param_names,
-                param_inits: &mut param_inits,
-                param_index: &mut param_index,
-                lincombs: &mut lincombs,
-                power_params: &mut power_params,
-                log_params: &mut log_params,
-            };
-            parser.parse_expr()?
-        };
-        let p = param_names.len();
-        if p == 0 {
-            return Err(rc_err(198, "nl expression contains no parameters"));
-        }
-        let nl_bare_param = |nm: &str| -> String {
-            nm.split_once(':')
-                .map(|(eq, cn)| if cn == "_cons" { eq } else { nm })
-                .unwrap_or(nm)
-                .to_string()
-        };
-        if leave {
-            for pn in &param_names {
-                let vn = nl_bare_param(pn);
-                if ds.variables.iter().any(|v| v.name == vn) {
-                    return Err(rc_err(110, format!("variable {vn} already defined")));
+            if param_raw_names.is_empty() {
+                return Err(rc_err(
+                    198,
+                    "nl function evaluator requires at least one parameter",
+                ));
+            }
+            let (after_at_no_w, weight_spec) = split_weight_clause(after_at)?;
+            let (vl, q) = split_qualifiers(&after_at_no_w)?;
+            let var_tokens = split_names(&vl);
+            if var_tokens.is_empty() {
+                return Err(rc_err(198, "nl requires a dependent variable"));
+            }
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let depvar_col = ds.column_index(&var_tokens[0])?;
+            let depvar_name = ds.variables[depvar_col].name.clone();
+            let mut rhs_canon = Vec::with_capacity(var_tokens.len().saturating_sub(1));
+            let mut used_cols = Vec::new();
+            for tok in var_tokens.iter().skip(1) {
+                let c = ds.column_index(tok)?;
+                rhs_canon.push(ds.variables[c].name.clone());
+                if !used_cols.contains(&c) {
+                    used_cols.push(c);
                 }
             }
-        }
-
-        // Detect a pure additive constant parameter (appears exactly once at top level)
-        let mut param_counts = vec![0usize; p];
-        nl_count_param_occurrences(&expr, &mut param_counts);
-        let mut add_params = Vec::new();
-        nl_collect_additive_params(&expr, &mut add_params);
-        let const_param: Option<usize> = if noconstant {
-            None
-        } else {
-            add_params
-                .into_iter()
-                .find(|&idx| param_counts.get(idx).copied().unwrap_or(0) == 1)
-        };
-        let has_const = const_param.is_some();
-
-        // Fill default initial values cleanly (and track Stata's 0-default vector for r(480) check)
-        let mut theta = vec![0.0; p];
-        let mut theta_check = vec![0.0; p];
-        for j in 0..p {
-            if param_inits[j].is_finite() {
-                theta[j] = param_inits[j];
-                theta_check[j] = param_inits[j];
-            } else {
-                theta_check[j] = 0.0;
-                theta[j] = if log_params.contains(&j) || power_params.contains(&j) {
-                    0.5
-                } else {
-                    0.1
-                };
+            if let Some(ref vopt) = variables_opt {
+                for tok in split_names(vopt) {
+                    let c = ds.column_index(&tok)?;
+                    if !used_cols.contains(&c) {
+                        used_cols.push(c);
+                    }
+                }
             }
-        }
-        if let Some(ref fspec) = from_opt {
-            let (fmain, fopts) = split_comma(fspec);
-            let is_copy = fopts
-                .split_whitespace()
-                .any(|t| t.eq_ignore_ascii_case("copy"));
-            let toks: Vec<&str> = fmain
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let param_names: Vec<String> = param_raw_names
+                .iter()
+                .map(|nm| format!("{nm}:_cons"))
                 .collect();
-            let match_param = |raw: &str| -> Option<usize> {
-                let pname = raw.trim().trim_start_matches('/');
-                param_names.iter().position(|pn| {
-                    let base = pn.split(':').next().unwrap_or(pn.as_str());
-                    pn.eq_ignore_ascii_case(pname) || base.eq_ignore_ascii_case(pname)
-                })
-            };
-            if toks.len() == 1 && !toks[0].contains('=') {
-                if let Some(m) = self.matrices.get(toks[0]) {
-                    let mut matched_any = false;
-                    if !is_copy && m.col_names.len() == m.cols {
-                        for j in 0..m.cols.min(m.data.len()) {
-                            let val = m.data[j];
-                            if !val.is_finite() {
-                                continue;
-                            }
-                            let eq = m.col_eqs.get(j).map(String::as_str).unwrap_or("_");
-                            let cn = m.col_names[j].as_str();
-                            let full = if eq != "_" && !eq.is_empty() {
-                                format!("{eq}:{cn}")
-                            } else {
-                                cn.to_string()
-                            };
-                            if let Some(pi) = match_param(&full).or_else(|| match_param(cn)) {
-                                theta[pi] = val;
-                                theta_check[pi] = val;
-                                matched_any = true;
-                            }
-                        }
-                    }
-                    if !matched_any {
-                        for j in 0..p.min(m.data.len()) {
-                            if m.data[j].is_finite() {
-                                theta[j] = m.data[j];
-                                theta_check[j] = m.data[j];
-                            }
-                        }
-                    }
-                } else if let Ok(v) = toks[0].parse::<f64>() {
-                    theta[0] = v;
-                    theta_check[0] = v;
+            NlParsed::Func {
+                full_prog_name,
+                prog,
+                depvar_col,
+                depvar_name,
+                rhs_canon,
+                used_cols,
+                qualifiers: q,
+                weight_spec,
+                param_raw_names,
+                param_names,
+            }
+        } else if let Some((prog_raw, after_colon)) = trimmed.split_once(':') {
+            let prog_trim = prog_raw.trim();
+            let prog = format!("nl{prog_trim}");
+            let (after_colon_no_w, weight_spec) = split_weight_clause(after_colon)?;
+            let (vl, q) = split_qualifiers(&after_colon_no_w)?;
+            let prog_low = prog_trim.to_ascii_lowercase();
+            let has_user_prog = self.lookup_user_program(&prog).is_some();
+            if !has_user_prog
+                && matches!(
+                    prog_low.as_str(),
+                    "exp3" | "exp2" | "exp2a" | "log4" | "log3" | "gom4" | "gom3"
+                )
+            {
+                let vtoks = split_names(&vl);
+                if vtoks.len() != 2 {
+                    return Err(rc_err(
+                        198,
+                        format!("nl {prog_low} requires exactly two variables (depvar indepvar)"),
+                    ));
                 }
-            } else if toks.iter().any(|t| t.contains('=')) {
-                for tok in &toks {
-                    if let Some((nm, vs)) = tok.split_once('=') {
-                        if let Ok(v) = vs.trim().parse::<f64>() {
-                            if let Some(pi) = match_param(nm) {
-                                theta[pi] = v;
-                                theta_check[pi] = v;
-                            }
-                        }
-                    }
-                }
-            } else if toks.iter().all(|t| t.parse::<f64>().is_ok()) {
-                for (j, tok) in toks.iter().take(p).enumerate() {
-                    if let Ok(v) = tok.parse::<f64>() {
-                        theta[j] = v;
-                        theta_check[j] = v;
-                    }
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let dcol = ds.column_index(&vtoks[0])?;
+                let xcol = ds.column_index(&vtoks[1])?;
+                let dname = ds.variables[dcol].name.clone();
+                let xname = ds.variables[xcol].name.clone();
+                let (bname, eq_str) =
+                    nl_builtin_equation(&prog_low, &dname, &xname).expect("matched builtin");
+                NlParsed::Expr {
+                    eq_str,
+                    qualifiers: q,
+                    weight_spec,
+                    title_opt: None,
+                    nl_type: "sexpprog",
+                    builtin: Some((bname, xcol)),
                 }
             } else {
-                let mut idx = 0usize;
-                while idx + 1 < toks.len() {
-                    if let Ok(v) = toks[idx + 1].parse::<f64>() {
-                        if let Some(pi) = match_param(toks[idx]) {
-                            theta[pi] = v;
-                            theta_check[pi] = v;
-                        }
-                    }
-                    idx += 2;
+                let call = if let Some(ref c) = q.condition {
+                    format!("{prog} {} if {c}", vl.trim())
+                } else {
+                    format!("{prog} {}", vl.trim())
+                };
+                let _ = self.exec_command_line(&call, true)?;
+                let eq_ret = match self.r_results.get("eq") {
+                    Some(Cell::String(s)) => s.clone(),
+                    _ => return Err(rc_err(198, format!("program {prog} did not return r(eq)"))),
+                };
+                let title_ret = match self.r_results.get("title") {
+                    Some(Cell::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                NlParsed::Expr {
+                    eq_str: eq_ret,
+                    qualifiers: q,
+                    weight_spec,
+                    title_opt: title_ret,
+                    nl_type: "sexpprog",
+                    builtin: None,
                 }
             }
-        }
+        } else {
+            return Err(rc_err(
+                198,
+                "nl requires a parenthesized equation, progname: varlist, or progname @ varlist",
+            ));
+        };
 
-        let mut used_cols = Vec::new();
-        expr.collect_var_cols(&mut used_cols);
-        let mask = self.selected_mask(ds, &qualifiers)?;
-        let mut sample_mask = vec![false; ds.row_count()];
-        let mut rows_idx = Vec::new();
-        let mut y_vec = Vec::new();
-        for (r, &keep) in mask.iter().enumerate() {
-            if !keep {
-                continue;
-            }
-            let Some(yv) = ds.rows[r][depvar_col].as_number() else {
-                continue;
+        // Shared weight resolution helper
+        let resolve_sample = |interp: &Interpreter,
+                              depvar_col: usize,
+                              used_cols: &[usize],
+                              qualifiers: &Qualifiers,
+                              weight_spec: &Option<(WeightKind, String)>|
+         -> Result<
+            (
+                Vec<bool>,
+                Vec<usize>,
+                Vec<f64>,
+                Vec<f64>,
+                f64,
+                usize,
+                Option<(&'static str, String)>,
+            ),
+            String,
+        > {
+            let ds = interp
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let w_info = if let Some((wk, ref wexpr)) = weight_spec {
+                let wcol = ds.column_index(wexpr)?;
+                let wname = ds.variables[wcol].name.clone();
+                Some((*wk, wcol, wname))
+            } else {
+                None
             };
-            if !used_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
-                continue;
+            let mask = interp.selected_mask(ds, qualifiers)?;
+            let mut sample_mask = vec![false; ds.row_count()];
+            let mut rows_idx = Vec::new();
+            let mut y_vec = Vec::new();
+            let mut raw_w = Vec::new();
+            for (r, &keep) in mask.iter().enumerate() {
+                if !keep {
+                    continue;
+                }
+                let Some(yv) = ds.rows[r][depvar_col].as_number() else {
+                    continue;
+                };
+                if !used_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                    continue;
+                }
+                let wv = if let Some((_, wcol, _)) = w_info.as_ref() {
+                    let Some(w) = ds.rows[r][*wcol].as_number() else {
+                        continue;
+                    };
+                    if !(w.is_finite() && w > 0.0) {
+                        continue;
+                    }
+                    w
+                } else {
+                    1.0
+                };
+                sample_mask[r] = true;
+                rows_idx.push(r);
+                y_vec.push(yv);
+                raw_w.push(wv);
             }
-            sample_mask[r] = true;
-            rows_idx.push(r);
-            y_vec.push(yv);
-        }
+            let n_obs = y_vec.len();
+            let sum_w: f64 = raw_w.iter().sum();
+            let (w_tilde, n_obs_eff, w_meta) = if let Some((wk, _, wname)) = w_info {
+                let (wt_str, w_norm, neff) = match wk {
+                    WeightKind::AWeight => {
+                        let scale = if sum_w > 0.0 {
+                            (n_obs as f64) / sum_w
+                        } else {
+                            1.0
+                        };
+                        (
+                            "aweight",
+                            raw_w.iter().map(|&w| w * scale).collect(),
+                            n_obs,
+                        )
+                    }
+                    WeightKind::FWeight => ("fweight", raw_w, sum_w.round() as usize),
+                    WeightKind::PWeight => ("pweight", raw_w, n_obs),
+                    WeightKind::IWeight => ("iweight", raw_w, n_obs),
+                };
+                (w_norm, neff, Some((wt_str, format!("= {wname}"))))
+            } else {
+                (raw_w, n_obs, None)
+            };
+            Ok((sample_mask, rows_idx, y_vec, w_tilde, sum_w, n_obs_eff, w_meta))
+        };
+
+        // Branch into Expr vs Func preparation
+        let (
+            depvar_col,
+            depvar_name,
+            param_names,
+            mut theta,
+            theta_check,
+            const_param,
+            sample_mask,
+            rows_idx,
+            y_vec,
+            w_tilde,
+            sum_w,
+            n_obs_eff,
+            w_meta,
+            title_opt,
+            nl_type,
+            sexp_str,
+            rhs_expanded_meta,
+            funcprog_meta,
+            expr_opt,
+            func_ctx,
+        ) = match parsed {
+            NlParsed::Expr {
+                eq_str,
+                qualifiers,
+                weight_spec,
+                title_opt,
+                nl_type,
+                builtin,
+            } => {
+                let (depvar, rhs_raw) = ee_split_eq(&eq_str)?;
+                let rhs_expanded = ee_expand_defines(&rhs_raw, &defines);
+                let (
+                    depvar_col,
+                    depvar_name,
+                    param_names,
+                    param_inits,
+                    power_params,
+                    log_params,
+                    expr,
+                ) = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let depvar_col = ds.column_index(&depvar)?;
+                    let depvar_name = ds.variables[depvar_col].name.clone();
+                    let mut param_names = Vec::new();
+                    let mut param_inits = Vec::new();
+                    let mut param_index = HashMap::new();
+                    let mut lincombs = HashMap::new();
+                    let mut power_params = Vec::new();
+                    let mut log_params = Vec::new();
+                    let expr = {
+                        let mut parser = EeExprParser {
+                            src: &rhs_expanded,
+                            bytes: rhs_expanded.as_bytes(),
+                            pos: 0,
+                            dataset: ds,
+                            param_names: &mut param_names,
+                            param_inits: &mut param_inits,
+                            param_index: &mut param_index,
+                            lincombs: &mut lincombs,
+                            power_params: &mut power_params,
+                            log_params: &mut log_params,
+                        };
+                        parser.parse_expr()?
+                    };
+                    (
+                        depvar_col,
+                        depvar_name,
+                        param_names,
+                        param_inits,
+                        power_params,
+                        log_params,
+                        expr,
+                    )
+                };
+                let p = param_names.len();
+                if p == 0 {
+                    return Err(rc_err(198, "nl expression contains no parameters"));
+                }
+                if leave {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    for pn in &param_names {
+                        let vn = nl_bare_param(pn);
+                        if ds.variables.iter().any(|v| v.name == vn) {
+                            return Err(rc_err(110, format!("variable {vn} already defined")));
+                        }
+                    }
+                }
+                let mut param_counts = vec![0usize; p];
+                nl_count_param_occurrences(&expr, &mut param_counts);
+                let mut add_params = Vec::new();
+                nl_collect_additive_params(&expr, &mut add_params);
+                let const_param: Option<usize> = if noconstant {
+                    None
+                } else {
+                    add_params
+                        .into_iter()
+                        .find(|&idx| param_counts.get(idx).copied().unwrap_or(0) == 1)
+                };
+                let mut used_cols = Vec::new();
+                expr.collect_var_cols(&mut used_cols);
+                let (sample_mask, rows_idx, y_vec, w_tilde, sum_w, n_obs_eff, w_meta) =
+                    resolve_sample(self, depvar_col, &used_cols, &qualifiers, &weight_spec)?;
+                if y_vec.len() <= p {
+                    return Err(rc_err(2001, "insufficient observations for nl"));
+                }
+                let mut theta = vec![0.0; p];
+                let mut theta_check = vec![0.0; p];
+                for j in 0..p {
+                    if param_inits[j].is_finite() {
+                        theta[j] = param_inits[j];
+                        theta_check[j] = param_inits[j];
+                    } else {
+                        theta_check[j] = 0.0;
+                        theta[j] = if log_params.contains(&j) || power_params.contains(&j) {
+                            0.5
+                        } else {
+                            0.1
+                        };
+                    }
+                }
+                if let Some((bname, xcol)) = builtin {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let x_vec: Vec<f64> = rows_idx
+                        .iter()
+                        .map(|&r| ds.rows[r][xcol].as_number().unwrap_or(f64::NAN))
+                        .collect();
+                    if let Some(inits) = nl_builtin_initial(bname, &y_vec, &x_vec, &w_tilde) {
+                        for j in 0..p.min(inits.len()) {
+                            theta[j] = inits[j];
+                            theta_check[j] = inits[j];
+                        }
+                    }
+                }
+                nl_apply_from_opt(
+                    from_opt.as_deref(),
+                    &param_names,
+                    &self.matrices,
+                    &mut theta,
+                    &mut theta_check,
+                );
+                (
+                    depvar_col,
+                    depvar_name,
+                    param_names,
+                    theta,
+                    theta_check,
+                    const_param,
+                    sample_mask,
+                    rows_idx,
+                    y_vec,
+                    w_tilde,
+                    sum_w,
+                    n_obs_eff,
+                    w_meta,
+                    title_opt,
+                    nl_type,
+                    Some(format!("= {}", rhs_raw.trim())),
+                    Some(rhs_expanded),
+                    None,
+                    Some(expr),
+                    None,
+                )
+            }
+            NlParsed::Func {
+                full_prog_name,
+                prog,
+                depvar_col,
+                depvar_name,
+                rhs_canon,
+                used_cols,
+                qualifiers,
+                weight_spec,
+                param_raw_names,
+                param_names,
+            } => {
+                let p = param_names.len();
+                if leave {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    for pn in &param_names {
+                        let vn = nl_bare_param(pn);
+                        if ds.variables.iter().any(|v| v.name == vn) {
+                            return Err(rc_err(110, format!("variable {vn} already defined")));
+                        }
+                    }
+                }
+                let (sample_mask, rows_idx, y_vec, w_tilde, sum_w, n_obs_eff, w_meta) =
+                    resolve_sample(self, depvar_col, &used_cols, &qualifiers, &weight_spec)?;
+                if y_vec.len() <= p {
+                    return Err(rc_err(2001, "insufficient observations for nl"));
+                }
+                let mut theta = vec![0.0; p];
+                let mut theta_check = vec![0.0; p];
+                nl_apply_from_opt(
+                    from_opt.as_deref(),
+                    &param_names,
+                    &self.matrices,
+                    &mut theta,
+                    &mut theta_check,
+                );
+                let const_param: Option<usize> = if noconstant {
+                    None
+                } else if let Some(ref hc) = hasconstant_opt {
+                    let cname = hc.trim().trim_start_matches('/');
+                    param_raw_names
+                        .iter()
+                        .position(|nm| nm.eq_ignore_ascii_case(cname))
+                } else {
+                    None
+                };
+                (
+                    depvar_col,
+                    depvar_name,
+                    param_names,
+                    theta,
+                    theta_check,
+                    const_param,
+                    sample_mask,
+                    rows_idx,
+                    y_vec,
+                    w_tilde,
+                    sum_w,
+                    n_obs_eff,
+                    w_meta,
+                    None,
+                    "funcprog",
+                    None,
+                    None,
+                    Some(full_prog_name),
+                    None,
+                    Some((prog, rhs_canon, weight_spec, param_raw_names)),
+                )
+            }
+        };
+        let _ = depvar_col;
+        let p = param_names.len();
         let n_obs = y_vec.len();
-        if n_obs <= p {
-            return Err(rc_err(2001, "insufficient observations for nl"));
+        let has_const = const_param.is_some();
+        if matches!(w_meta.as_ref().map(|(wt, _)| *wt), Some("pweight")) && !vce_explicit {
+            vce_mode = VceMode::Robust;
         }
+        let sum_w_tilde: f64 = w_tilde.iter().sum();
 
         // Transform target if lnlsq(#) is specified
         let (y_fit, gm2): (Vec<f64>, f64) = if let Some(ks) = lnlsq_k {
@@ -10055,14 +10776,18 @@ impl Interpreter {
                 }
                 yt.push(shifted.ln());
             }
-            let mean_ln = yt.iter().sum::<f64>() / n_obs as f64;
+            let mean_ln: f64 = yt
+                .iter()
+                .zip(&w_tilde)
+                .map(|(&yv, &wk)| wk * yv)
+                .sum::<f64>()
+                / sum_w_tilde.max(1e-12);
             (yt, (2.0 * mean_ln).exp())
         } else {
             (y_vec.clone(), 1.0)
         };
 
-        let eval_pred = |th: &[f64], row: &[Cell]| -> f64 {
-            let raw = expr.eval(th, row);
+        let apply_lnlsq = |raw: f64| -> f64 {
             if let Some(ks) = lnlsq_k {
                 let shifted = raw - ks;
                 if shifted > 0.0 && shifted.is_finite() {
@@ -10075,142 +10800,281 @@ impl Interpreter {
             }
         };
 
-        let calc_rss = |th: &[f64]| -> f64 {
+        // For function evaluator programs, create tempvars `lhs_tmp` and `touse`
+        // and clean them up (plus the `at` matrix) on every exit path.
+        let (func_cleanup, func_exec_ctx) = if let Some((prog, rhs_canon, weight_spec, param_raw_names)) = func_ctx {
+            let (lhs_tmp, touse, lhs_col) = {
+                let ds_mut = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let lhs_tmp = nl_unique_tempvar(ds_mut, "__nl_lhs");
+                let lhs_vals: Vec<Cell> = (0..ds_mut.row_count())
+                    .map(|r| {
+                        if sample_mask[r] {
+                            ds_mut.rows[r][depvar_col].clone()
+                        } else {
+                            Cell::Missing
+                        }
+                    })
+                    .collect();
+                ds_mut.add_variable(lhs_tmp.clone(), VariableType::Double, lhs_vals)?;
+                let lhs_col = ds_mut.column_index(&lhs_tmp)?;
+                let touse = nl_unique_tempvar(ds_mut, "__nl_touse");
+                let touse_vals: Vec<Cell> = sample_mask
+                    .iter()
+                    .map(|&keep| Cell::Number(if keep { 1.0 } else { 0.0 }))
+                    .collect();
+                ds_mut.add_variable(touse.clone(), VariableType::Double, touse_vals)?;
+                (lhs_tmp, touse, lhs_col)
+            };
+            let at_name = "__nl_at".to_string();
+            let prev_at = self.matrices.get(&at_name).cloned();
+            let w_clause = weight_spec
+                .as_ref()
+                .map(|(wk, wvar)| {
+                    let wt = match wk {
+                        WeightKind::AWeight => "aw",
+                        WeightKind::FWeight => "fw",
+                        WeightKind::PWeight => "pw",
+                        WeightKind::IWeight => "iw",
+                    };
+                    format!(" [{wt}={wvar}]")
+                })
+                .unwrap_or_default();
+            let call_args = if rhs_canon.is_empty() {
+                format!("{lhs_tmp} if {touse}{w_clause}, at({at_name})")
+            } else {
+                format!("{lhs_tmp} {} if {touse}{w_clause}, at({at_name})", rhs_canon.join(" "))
+            };
+            (
+                Some((lhs_tmp, touse, at_name.clone(), prev_at)),
+                Some((prog, lhs_col, at_name, call_args, param_raw_names)),
+            )
+        } else {
+            (None, None)
+        };
+
+        let eval_batch = |interp: &mut Interpreter, th: &[f64]| -> Result<Vec<f64>, String> {
+            if let Some(ref expr) = expr_opt {
+                let ds = interp
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                Ok(rows_idx
+                    .iter()
+                    .map(|&r| apply_lnlsq(expr.eval(th, &ds.rows[r])))
+                    .collect())
+            } else if let Some((ref prog, lhs_col, ref at_name, ref call_args, ref param_raw_names)) =
+                func_exec_ctx
+            {
+                interp.matrices.insert(
+                    at_name.clone(),
+                    StataMatrix {
+                        rows: 1,
+                        cols: p,
+                        data: th.to_vec(),
+                        row_names: vec!["r1".to_string()],
+                        row_eqs: vec!["_".to_string()],
+                        col_names: param_raw_names.clone(),
+                        col_eqs: vec!["_".to_string(); p],
+                    },
+                );
+                interp.call_user_program(prog, call_args, true)?;
+                let ds = interp
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                Ok(rows_idx
+                    .iter()
+                    .map(|&r| apply_lnlsq(ds.rows[r][lhs_col].as_number().unwrap_or(f64::NAN)))
+                    .collect())
+            } else {
+                unreachable!()
+            }
+        };
+
+        let calc_rss_from_preds = |preds: &[f64]| -> f64 {
             let mut rss_acc = 0.0;
-            for (k, &r) in rows_idx.iter().enumerate() {
-                let pred = eval_pred(th, &ds.rows[r]);
-                if !pred.is_finite() {
+            for k in 0..n_obs {
+                let pr = preds[k];
+                if !pr.is_finite() {
                     return f64::INFINITY;
                 }
-                let e = y_fit[k] - pred;
-                rss_acc += e * e;
+                let e = y_fit[k] - pr;
+                rss_acc += w_tilde[k] * e * e;
             }
             rss_acc
         };
 
-        // Verify equation can be evaluated at initial values (raises r(480) on div-by-zero/non-finite)
-        for &r in &rows_idx {
-            let p0 = eval_pred(&theta_check, &ds.rows[r]);
-            if !p0.is_finite() {
+        let compute_jac = |interp: &mut Interpreter,
+                           th: &[f64],
+                           base_preds: &[f64]|
+         -> Result<Vec<Vec<f64>>, String> {
+            let mut j_mat = vec![vec![0.0; p]; n_obs];
+            let mut tp = th.to_vec();
+            for j in 0..p {
+                let h = 1e-6 * th[j].abs().max(1.0);
+                tp[j] = th[j] + h;
+                let fp = eval_batch(interp, &tp)?;
+                tp[j] = th[j] - h;
+                let fm = eval_batch(interp, &tp)?;
+                for k in 0..n_obs {
+                    let deriv = if fp[k].is_finite() && fm[k].is_finite() {
+                        (fp[k] - fm[k]) / (2.0 * h)
+                    } else if fp[k].is_finite() && base_preds[k].is_finite() {
+                        (fp[k] - base_preds[k]) / h
+                    } else if fm[k].is_finite() && base_preds[k].is_finite() {
+                        (base_preds[k] - fm[k]) / h
+                    } else {
+                        0.0
+                    };
+                    j_mat[k][j] = deriv;
+                }
+                tp[j] = th[j];
+            }
+            Ok(j_mat)
+        };
+
+        let fit_res: Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, f64, bool, usize), String> = (|| {
+            // Verify equation can be evaluated at initial values (raises r(480) on div-by-zero/non-finite)
+            let check_preds = eval_batch(self, &theta_check)?;
+            if !check_preds.iter().all(|v| v.is_finite()) {
                 return Err(rc_err(
                     480,
                     "starting values invalid or some RHS variables have missing values",
                 ));
             }
-        }
-
-        // Levenberg-Marquardt / damped Gauss-Newton
-        let mut rss_fit = calc_rss(&theta);
-        if !rss_fit.is_finite() {
-            return Err(rc_err(
-                480,
-                "starting values invalid or some RHS variables have missing values",
-            ));
-        }
-        let mut lambda = 1e-3_f64;
-        let mut j_mat = vec![vec![0.0; p]; n_obs];
-        let mut res_vec = vec![0.0; n_obs];
-        let mut jtj = vec![vec![0.0; p]; p];
-        let mut jtr = vec![0.0; p];
-        let mut converged = false;
-        let mut ic = 0usize;
-
-        for iter in 0..max_iter {
-            ic = iter + 1;
-            for (k, &r) in rows_idx.iter().enumerate() {
-                res_vec[k] = y_fit[k] - eval_pred(&theta, &ds.rows[r]);
+            let mut cur_preds = eval_batch(self, &theta)?;
+            let mut rss_fit = calc_rss_from_preds(&cur_preds);
+            if !rss_fit.is_finite() {
+                return Err(rc_err(
+                    480,
+                    "starting values invalid or some RHS variables have missing values",
+                ));
             }
-            let mut tp = theta.clone();
-            for j in 0..p {
-                let h = 1e-6 * theta[j].abs().max(1.0);
-                tp[j] = theta[j] + h;
-                let mut f_plus = vec![0.0; n_obs];
-                for (k, &r) in rows_idx.iter().enumerate() {
-                    f_plus[k] = eval_pred(&tp, &ds.rows[r]);
+
+            let mut lambda = 1e-3_f64;
+            let mut res_vec = vec![0.0; n_obs];
+            let mut jtj = vec![vec![0.0; p]; p];
+            let mut jtr = vec![0.0; p];
+            let mut converged = false;
+            let mut ic = 0usize;
+
+            for iter in 0..max_iter {
+                ic = iter + 1;
+                for k in 0..n_obs {
+                    res_vec[k] = y_fit[k] - cur_preds[k];
                 }
-                tp[j] = theta[j] - h;
-                for (k, &r) in rows_idx.iter().enumerate() {
-                    let fm = eval_pred(&tp, &ds.rows[r]);
-                    j_mat[k][j] = (f_plus[k] - fm) / (2.0 * h);
-                }
-                tp[j] = theta[j];
-            }
-            jtj.iter_mut().for_each(|r| r.fill(0.0));
-            jtr.fill(0.0);
-            for k in 0..n_obs {
-                for a in 0..p {
-                    jtr[a] += j_mat[k][a] * res_vec[k];
-                    for b in 0..p {
-                        jtj[a][b] += j_mat[k][a] * j_mat[k][b];
+                let j_mat = compute_jac(self, &theta, &cur_preds)?;
+                jtj.iter_mut().for_each(|r| r.fill(0.0));
+                jtr.fill(0.0);
+                for k in 0..n_obs {
+                    let wk = w_tilde[k];
+                    for a in 0..p {
+                        let wja = wk * j_mat[k][a];
+                        jtr[a] += wja * res_vec[k];
+                        for b in 0..p {
+                            jtj[a][b] += wja * j_mat[k][b];
+                        }
                     }
                 }
-            }
-            let mut a_mat = jtj.clone();
-            for i in 0..p {
-                a_mat[i][i] += lambda * a_mat[i][i].abs().max(1.0);
-            }
-            let Ok(delta) = solve_linear_system(&a_mat, &jtr) else {
-                lambda *= 10.0;
-                continue;
-            };
-            let th_new: Vec<f64> = (0..p).map(|j| theta[j] + delta[j]).collect();
-            let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-            let rss_new = calc_rss(&th_new);
-            if rss_new.is_finite() && rss_new < rss_fit {
-                let rel = (rss_fit - rss_new) / rss_fit.max(1e-12);
-                theta = th_new;
-                rss_fit = rss_new;
-                lambda = (lambda * 0.3).max(1e-12);
-                if rel < 1e-16 && max_delta < 1e-12 {
-                    converged = true;
-                    break;
+                let mut a_mat = jtj.clone();
+                for i in 0..p {
+                    a_mat[i][i] += lambda * a_mat[i][i].abs().max(1.0);
                 }
-            } else {
-                lambda *= 5.0;
-                if lambda > 1e14 {
-                    let rss_sqrt = rss_fit.max(1e-12).sqrt();
-                    let ortho_max = (0..p)
-                        .map(|j| jtr[j].abs() / (rss_sqrt * jtj[j][j].max(1e-12).sqrt()))
-                        .fold(0.0_f64, f64::max);
-                    if ortho_max < 1e-4 {
+                let Ok(delta) = solve_linear_system(&a_mat, &jtr) else {
+                    lambda *= 10.0;
+                    continue;
+                };
+                let th_new: Vec<f64> = (0..p).map(|j| theta[j] + delta[j]).collect();
+                let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+                let new_preds = eval_batch(self, &th_new)?;
+                let rss_new = calc_rss_from_preds(&new_preds);
+                if rss_new.is_finite() && rss_new < rss_fit {
+                    let rel = (rss_fit - rss_new) / rss_fit.max(1e-12);
+                    theta = th_new;
+                    cur_preds = new_preds;
+                    rss_fit = rss_new;
+                    lambda = (lambda * 0.3).max(1e-12);
+                    if rel < 1e-16 && max_delta < 1e-12 {
                         converged = true;
+                        break;
                     }
-                    break;
+                } else {
+                    lambda *= 5.0;
+                    if lambda > 1e14 {
+                        let rss_sqrt = rss_fit.max(1e-12).sqrt();
+                        let ortho_max = (0..p)
+                            .map(|j| jtr[j].abs() / (rss_sqrt * jtj[j][j].max(1e-12).sqrt()))
+                            .fold(0.0_f64, f64::max);
+                        if ortho_max < 1e-4 {
+                            converged = true;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            // Final residuals & Jacobian
+            for k in 0..n_obs {
+                res_vec[k] = y_fit[k] - cur_preds[k];
+            }
+            let j_mat = compute_jac(self, &theta, &cur_preds)?;
+            Ok((theta, j_mat, res_vec, rss_fit, converged, ic))
+        })();
+
+        // Always clean up tempvars & `at` matrix for function evaluator programs
+        if let Some((lhs_tmp, touse, at_name, prev_at)) = func_cleanup {
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                let _ = ds_mut.drop_variable(&touse);
+                let _ = ds_mut.drop_variable(&lhs_tmp);
+            }
+            match prev_at {
+                Some(m) => {
+                    self.matrices.insert(at_name, m);
+                }
+                None => {
+                    self.matrices.remove(&at_name);
                 }
             }
         }
 
-        // Final residuals, Jacobian & covariance V
-        for (k, &r) in rows_idx.iter().enumerate() {
-            res_vec[k] = y_fit[k] - eval_pred(&theta, &ds.rows[r]);
-        }
-        let mut tp = theta.clone();
-        for j in 0..p {
-            let h = 1e-6 * theta[j].abs().max(1.0);
-            tp[j] = theta[j] + h;
-            let f_plus: Vec<f64> = rows_idx.iter().map(|&r| eval_pred(&tp, &ds.rows[r])).collect();
-            tp[j] = theta[j] - h;
-            for (k, &r) in rows_idx.iter().enumerate() {
-                j_mat[k][j] = (f_plus[k] - eval_pred(&tp, &ds.rows[r])) / (2.0 * h);
-            }
-            tp[j] = theta[j];
-        }
-        jtj.iter_mut().for_each(|r| r.fill(0.0));
+        let (theta, j_mat, res_vec, rss_fit, converged, ic) = fit_res?;
+
+        let mut jtj = vec![vec![0.0; p]; p];
         for k in 0..n_obs {
+            let wk = w_tilde[k];
             for a in 0..p {
+                let wja = wk * j_mat[k][a];
                 for b in 0..p {
-                    jtj[a][b] += j_mat[k][a] * j_mat[k][b];
+                    jtj[a][b] += wja * j_mat[k][b];
                 }
             }
         }
-        let df_r = n_obs.saturating_sub(p);
+        let df_r = n_obs_eff.saturating_sub(p);
         let (df_m, df_t, tss) = if has_const {
-            let y_mean = y_fit.iter().sum::<f64>() / n_obs as f64;
-            let tss_c: f64 = y_fit.iter().map(|&y| (y - y_mean) * (y - y_mean)).sum::<f64>() * gm2;
-            (p.saturating_sub(1), n_obs.saturating_sub(1), tss_c)
+            let y_mean = y_fit
+                .iter()
+                .zip(&w_tilde)
+                .map(|(&y, &wk)| wk * y)
+                .sum::<f64>()
+                / sum_w_tilde.max(1e-12);
+            let tss_c: f64 = y_fit
+                .iter()
+                .zip(&w_tilde)
+                .map(|(&y, &wk)| wk * (y - y_mean) * (y - y_mean))
+                .sum::<f64>()
+                * gm2;
+            (p.saturating_sub(1), n_obs_eff.saturating_sub(1), tss_c)
         } else {
-            let tss_u: f64 = y_fit.iter().map(|&y| y * y).sum::<f64>() * gm2;
-            (p, n_obs, tss_u)
+            let tss_u: f64 = y_fit
+                .iter()
+                .zip(&w_tilde)
+                .map(|(&y, &wk)| wk * y * y)
+                .sum::<f64>()
+                * gm2;
+            (p, n_obs_eff, tss_u)
         };
         let rss = rss_fit * gm2;
         let mse_cov = rss_fit / df_r.max(1) as f64;
@@ -10220,11 +11084,12 @@ impl Interpreter {
         let vcov: Vec<Vec<f64>> = match vce_mode {
             VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
                 let mut meat = vec![vec![0.0; p]; p];
-                let dof_scale = (n_obs as f64) / (df_r.max(1) as f64);
+                let dof_scale = (n_obs_eff as f64) / (df_r.max(1) as f64);
                 for k in 0..n_obs {
+                    let wk = w_tilde[k];
                     let e = res_vec[k];
                     let w = match vce_mode {
-                        VceMode::Robust => dof_scale * e * e,
+                        VceMode::Robust => dof_scale * wk * wk * e * e,
                         VceMode::Hc2 | VceMode::Hc3 => {
                             let mut hii = 0.0;
                             for a in 0..p {
@@ -10233,11 +11098,11 @@ impl Interpreter {
                                     hii += ja * inv_jtj[a][b] * j_mat[k][b];
                                 }
                             }
-                            let one_minus_h = (1.0 - hii).max(1e-12);
+                            let one_minus_h = (1.0 - wk * hii).max(1e-12);
                             if matches!(vce_mode, VceMode::Hc2) {
-                                (e * e) / one_minus_h
+                                (wk * wk * e * e) / one_minus_h
                             } else {
-                                (e * e) / (one_minus_h * one_minus_h)
+                                (wk * wk * e * e) / (one_minus_h * one_minus_h)
                             }
                         }
                         _ => unreachable!(),
@@ -10272,9 +11137,9 @@ impl Interpreter {
         } else {
             r2
         };
-        let sigma2_mle = rss / n_obs as f64;
+        let sigma2_mle = rss / n_obs_eff as f64;
         let dev = if sigma2_mle > 0.0 {
-            (n_obs as f64) * (1.0 + (2.0 * std::f64::consts::PI * sigma2_mle).ln())
+            (n_obs_eff as f64) * (1.0 + (2.0 * std::f64::consts::PI * sigma2_mle).ln())
         } else {
             f64::NAN
         };
@@ -10288,7 +11153,7 @@ impl Interpreter {
             if let Some(ref t2) = title2_opt {
                 println!("{t2}");
             }
-            let obs_s = coef_table::fmt_int_commas(n_obs);
+            let obs_s = coef_table::fmt_int_commas(n_obs_eff);
             println!("      Source |       SS           df       MS");
             println!(
                 "-------------+----------------------------------   Number of obs   = {:>9}",
@@ -10381,8 +11246,12 @@ impl Interpreter {
         eres.insert("cmdline".to_string(), Cell::String(format!("nl {rest}")));
         eres.insert("depvar".to_string(), Cell::String(depvar_name.clone()));
         eres.insert("type".to_string(), Cell::String(nl_type.to_string()));
-        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
-        eres.insert("sum_w".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("N".to_string(), Cell::Number(n_obs_eff as f64));
+        eres.insert("sum_w".to_string(), Cell::Number(sum_w));
+        if let Some((wt, we)) = w_meta {
+            eres.insert("wtype".to_string(), Cell::String(wt.to_string()));
+            eres.insert("wexp".to_string(), Cell::String(we));
+        }
         eres.insert("ic".to_string(), Cell::Number(ic as f64));
         eres.insert("k".to_string(), Cell::Number(p as f64));
         eres.insert("k_eq_model".to_string(), Cell::Number(0.0));
@@ -10419,8 +11288,15 @@ impl Interpreter {
         }
         eres.insert("params".to_string(), Cell::String(bare_params.join(" ")));
         eres.insert("expressions".to_string(), Cell::String(expr_names.join(" ")));
-        eres.insert("sexp".to_string(), Cell::String(format!("= {}", rhs_raw.trim())));
-        eres.insert("nl_rhs".to_string(), Cell::String(rhs_expanded));
+        if let Some(sexp) = sexp_str {
+            eres.insert("sexp".to_string(), Cell::String(sexp));
+        }
+        if let Some(rhs_exp) = rhs_expanded_meta {
+            eres.insert("nl_rhs".to_string(), Cell::String(rhs_exp));
+        }
+        if let Some(fp) = funcprog_meta {
+            eres.insert("funcprog".to_string(), Cell::String(fp));
+        }
         eres.insert("nl_params".to_string(), Cell::String(param_names.join(" ")));
         eres.insert("vce".to_string(), Cell::String(vce_str.to_string()));
         if let Some(vt) = vcetype_opt {

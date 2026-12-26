@@ -48,6 +48,17 @@ pub(super) struct MlModelState {
     pub eval_count: usize,
     pub lf0: Option<(usize, f64)>,
     pub crittype_override: Option<String>,
+    pub svy: bool,
+    pub subpop_var: Option<String>,
+    pub svy_n_total: Option<usize>,
+    pub svy_n_sub: Option<usize>,
+    pub svy_n_strata: Option<usize>,
+    pub svy_n_psu: Option<usize>,
+    pub svy_pop_size: Option<f64>,
+    pub svy_subpop_size: Option<f64>,
+    pub svy_full_mask: Option<Vec<bool>>,
+    pub svy_all_strata_psu: Option<Vec<(String, String)>>,
+    pub svy_row_keys: Option<Vec<Option<(String, String)>>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1055,6 +1066,7 @@ impl Interpreter {
         // Parse options
         let mut missing_ok = false;
         let mut vce_type = "oim".to_string();
+        let mut vce_specified = false;
         let mut cluster_var: Option<String> = None;
         let mut title = String::new();
         let mut obs_override: Option<usize> = None;
@@ -1069,6 +1081,8 @@ impl Interpreter {
         let mut lf0: Option<(usize, f64)> = None;
         let mut continue_opt = false;
         let mut crittype_opt: Option<String> = None;
+        let mut svy_opt = false;
+        let mut subpop_var: Option<String> = None;
 
         for tok in split_option_tokens(opts) {
             let low = tok.to_ascii_lowercase();
@@ -1084,17 +1098,28 @@ impl Interpreter {
                 nolog = false;
             } else if low == "noclear" {
                 noclear = true;
+            } else if low == "svy" {
+                svy_opt = true;
+            } else if let Some(sp) = parse_paren_option(&tok, &["subpop", "sub"]) {
+                let sv = sp.trim().to_string();
+                if sv.is_empty() {
+                    return Err(rc_err(198, "ml model: subpop() requires a variable name"));
+                }
+                subpop_var = Some(sv);
             } else if matches!(low.as_str(), "r" | "ro" | "rob" | "robu" | "robus" | "robust") {
                 vce_type = "robust".to_string();
+                vce_specified = true;
             } else if let Some(cl) = parse_paren_option(&tok, &["cluster", "cl", "clu", "clus", "clust", "cluste"]) {
                 let cv = cl.trim().to_string();
                 if !cv.is_empty() {
                     vce_type = "cluster".to_string();
                     cluster_var = Some(cv);
+                    vce_specified = true;
                 }
             } else if let Some(vc) = parse_paren_option(&tok, &["vce"]) {
                 let (vt, va) = split_word(vc.trim());
                 let vtl = vt.to_ascii_lowercase();
+                vce_specified = true;
                 if matches!(vtl.as_str(), "r" | "ro" | "rob" | "robu" | "robus" | "robust") {
                     vce_type = "robust".to_string();
                 } else if matches!(vtl.as_str(), "cl" | "clu" | "clus" | "clust" | "cluste" | "cluster") {
@@ -1163,7 +1188,7 @@ impl Interpreter {
                 &[
                     "technique", "tech", "tolerance", "tol", "ltolerance", "ltol",
                     "nrtolerance", "nrtol", "gtolerance", "gtol", "search", "repeat",
-                    "waldtest", "wald", "diparm", "neq", "svy", "subpop",
+                    "waldtest", "wald", "diparm", "neq",
                     "p", "deriv", "score", "scores", "moptobj", "cformat", "pformat", "sformat",
                 ],
             )
@@ -1174,6 +1199,32 @@ impl Interpreter {
                 return Err(rc_err(198, format!("ml model: option {tok} not allowed")));
             }
         }
+
+        if subpop_var.is_some() && !svy_opt {
+            return Err(rc_err(198, "subpop() requires the svy option"));
+        }
+        let svy_design_opt = if svy_opt {
+            if weight_spec.is_some() {
+                return Err(rc_err(198, "weights not allowed with svy"));
+            }
+            if vce_specified {
+                return Err(rc_err(198, "vce() not allowed with svy"));
+            }
+            if matches!(method.as_str(), "d0" | "d1" | "d2" | "d1debug" | "d2debug") {
+                return Err(rc_err(
+                    198,
+                    format!("svy is not allowed with method {method}"),
+                ));
+            }
+            let d = self
+                .svy_design
+                .clone()
+                .ok_or_else(|| rc_err(119, "data not set up for svy, use svyset"))?;
+            vce_type = "linearized".to_string();
+            Some(d)
+        } else {
+            None
+        };
 
         if method == "d0" && (vce_type == "robust" || vce_type == "cluster") {
             return Err(rc_err(
@@ -1233,7 +1284,166 @@ impl Interpreter {
             }
             weight_values = Some(wvals);
         }
-        if !missing_ok {
+        let mut svy_n_total: Option<usize> = None;
+        let mut svy_n_sub: Option<usize> = None;
+        let mut svy_n_strata: Option<usize> = None;
+        let mut svy_n_psu: Option<usize> = None;
+        let mut svy_pop_size: Option<f64> = None;
+        let mut svy_subpop_size: Option<f64> = None;
+        let mut svy_full_mask: Option<Vec<bool>> = None;
+        let mut svy_all_strata_psu: Option<Vec<(String, String)>> = None;
+        let mut svy_row_keys: Option<Vec<Option<(String, String)>>> = None;
+
+        if let Some(ref design) = svy_design_opt {
+            let psu_col = match design.psu.as_deref() {
+                Some(v) if v != "_n" => Some(ds_ref.column_index(v)?),
+                _ => None,
+            };
+            let strata_col = match design.strata.as_deref() {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
+            let pw_col = match design.pweight.as_deref() {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
+            let sub_col = match &subpop_var {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
+
+            let mut wvals = vec![1.0; n_all];
+            if let Some(pw_name) = &design.pweight {
+                weight_type = Some("pweight".to_string());
+                weight_exp = Some(format!("={pw_name}"));
+            }
+            for (r, m) in mask.iter_mut().enumerate().take(n_all) {
+                if !*m {
+                    continue;
+                }
+                if let Some(wc) = pw_col {
+                    match ds_ref.rows[r][wc].as_number() {
+                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] = x,
+                        _ => {
+                            *m = false;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(sc) = strata_col {
+                    if ds_ref.rows[r][sc].is_missing() {
+                        *m = false;
+                        continue;
+                    }
+                }
+                if let Some(pc) = psu_col {
+                    if ds_ref.rows[r][pc].is_missing() {
+                        *m = false;
+                        continue;
+                    }
+                }
+                if let Some(sbc) = sub_col {
+                    if ds_ref.rows[r][sbc].is_missing() {
+                        *m = false;
+                        continue;
+                    }
+                }
+            }
+            weight_values = Some(wvals.clone());
+
+            let mut full_mask = mask.clone();
+            let mut est_mask = mask.clone();
+            if let Some(sbc) = sub_col {
+                for r in 0..n_all {
+                    if est_mask[r] {
+                        let in_sub = matches!(ds_ref.rows[r][sbc].as_number(), Some(v) if v != 0.0);
+                        if !in_sub {
+                            est_mask[r] = false;
+                        }
+                    }
+                }
+            }
+            if !missing_ok {
+                for eq in &equations {
+                    for v in eq.depvars.iter().chain(eq.indepvars.iter()) {
+                        let col = ml_base_var_col(ds_ref, v)
+                            .ok_or_else(|| rc_err(111, format!("variable {v} not found")))?;
+                        for r in 0..n_all {
+                            if est_mask[r]
+                                && !matches!(ds_ref.rows[r][col], Cell::Number(x) if x.is_finite())
+                            {
+                                est_mask[r] = false;
+                                full_mask[r] = false;
+                            }
+                        }
+                    }
+                    if let Some(off) = &eq.offset {
+                        for r in 0..n_all {
+                            if est_mask[r]
+                                && !matches!(self.ml_eval_row_expr(ds_ref, r, off)?, Cell::Number(x) if x.is_finite())
+                            {
+                                est_mask[r] = false;
+                                full_mask[r] = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let svy_key = |c: &Cell| -> String {
+                match c {
+                    Cell::Number(x) => {
+                        let v = if *x == 0.0 { 0.0 } else { *x };
+                        format!("n:{}", v.to_bits())
+                    }
+                    Cell::String(s) => format!("s:{s}"),
+                    _ => "m".to_string(),
+                }
+            };
+            let mut all_pairs: Vec<(String, String)> = Vec::new();
+            let mut row_keys: Vec<Option<(String, String)>> = vec![None; n_all];
+            let mut strata_set: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            let mut psu_set: std::collections::HashSet<(String, String)> =
+                std::collections::HashSet::new();
+            let mut pop = 0.0;
+            let mut sub_pop = 0.0;
+            let mut n_tot = 0usize;
+            let mut n_sub = 0usize;
+            for r in 0..n_all {
+                if !full_mask[r] {
+                    continue;
+                }
+                let sk = strata_col
+                    .map(|c| svy_key(&ds_ref.rows[r][c]))
+                    .unwrap_or_else(|| "1".to_string());
+                let pk = psu_col
+                    .map(|c| svy_key(&ds_ref.rows[r][c]))
+                    .unwrap_or_else(|| r.to_string());
+                strata_set.insert(sk.clone());
+                psu_set.insert((sk.clone(), pk.clone()));
+                all_pairs.push((sk.clone(), pk.clone()));
+                row_keys[r] = Some((sk, pk));
+                pop += wvals[r];
+                n_tot += 1;
+                if est_mask[r] {
+                    sub_pop += wvals[r];
+                    n_sub += 1;
+                }
+            }
+            mask = est_mask;
+            svy_n_total = Some(n_tot);
+            if sub_col.is_some() {
+                svy_n_sub = Some(n_sub);
+                svy_subpop_size = Some(sub_pop);
+            }
+            svy_n_strata = Some(strata_set.len());
+            svy_n_psu = Some(psu_set.len());
+            svy_pop_size = Some(pop);
+            svy_full_mask = Some(full_mask);
+            svy_all_strata_psu = Some(all_pairs);
+            svy_row_keys = Some(row_keys);
+        } else if !missing_ok {
             for eq in &equations {
                 for v in eq.depvars.iter().chain(eq.indepvars.iter()) {
                     let col = ml_base_var_col(ds_ref, v)
@@ -1357,6 +1567,17 @@ impl Interpreter {
             eval_count: 0,
             lf0,
             crittype_override: crittype_opt,
+            svy: svy_opt,
+            subpop_var,
+            svy_n_total,
+            svy_n_sub,
+            svy_n_strata,
+            svy_n_psu,
+            svy_pop_size,
+            svy_subpop_size,
+            svy_full_mask,
+            svy_all_strata_psu,
+            svy_row_keys,
         };
 
         // Parse constraints if given
@@ -2337,6 +2558,17 @@ impl Interpreter {
             eval_count: 0,
             lf0: None,
             crittype_override: None,
+            svy: false,
+            subpop_var: None,
+            svy_n_total: None,
+            svy_n_sub: None,
+            svy_n_strata: None,
+            svy_n_psu: None,
+            svy_pop_size: None,
+            svy_subpop_size: None,
+            svy_full_mask: None,
+            svy_all_strata_psu: None,
+            svy_row_keys: None,
         };
         Some((st, b_mat.data.clone()))
     }
@@ -2583,7 +2815,62 @@ impl Interpreter {
         let ns = sample_idx.len();
 
         let mut meat = vec![0.0; k * k];
-        if st.vce_type == "cluster" {
+        if st.vce_type == "linearized" {
+            let mut strata_psus: std::collections::BTreeMap<
+                String,
+                std::collections::BTreeMap<String, Vec<f64>>,
+            > = std::collections::BTreeMap::new();
+            if let Some(pairs) = &st.svy_all_strata_psu {
+                for (sk, pk) in pairs {
+                    strata_psus
+                        .entry(sk.clone())
+                        .or_default()
+                        .entry(pk.clone())
+                        .or_insert_with(|| vec![0.0; k]);
+                }
+            }
+            if let Some(row_keys) = &st.svy_row_keys {
+                for pos in 0..ns {
+                    let r = sample_idx[pos];
+                    let Some((sk, pk)) = row_keys.get(r).and_then(|o| o.as_ref()) else {
+                        continue;
+                    };
+                    let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                    let entry = strata_psus
+                        .entry(sk.clone())
+                        .or_default()
+                        .entry(pk.clone())
+                        .or_insert_with(|| vec![0.0; k]);
+                    for j in 0..k {
+                        entry[j] += wi * obs_scores[pos * k + j];
+                    }
+                }
+            }
+            for psu_map in strata_psus.values() {
+                let n_h = psu_map.len();
+                if n_h < 2 {
+                    continue;
+                }
+                let mut u_bar = vec![0.0; k];
+                for u_hi in psu_map.values() {
+                    for j in 0..k {
+                        u_bar[j] += u_hi[j];
+                    }
+                }
+                for v in &mut u_bar {
+                    *v /= n_h as f64;
+                }
+                let mult = n_h as f64 / (n_h - 1) as f64;
+                for u_hi in psu_map.values() {
+                    for a in 0..k {
+                        let da = u_hi[a] - u_bar[a];
+                        for c in 0..k {
+                            meat[a * k + c] += mult * da * (u_hi[c] - u_bar[c]);
+                        }
+                    }
+                }
+            }
+        } else if st.vce_type == "cluster" {
             if let Some(cids) = &st.cluster_ids {
                 let mut by_c: std::collections::BTreeMap<i64, Vec<f64>> =
                     std::collections::BTreeMap::new();
@@ -3252,7 +3539,10 @@ impl Interpreter {
             self.mata = Some(mata);
             run_res?;
             let ms = opt_rc.borrow();
-            let v_mb_opt = if st.vce_type == "robust" || st.vce_type == "cluster" {
+            let v_mb_opt = if st.vce_type == "robust"
+                || st.vce_type == "cluster"
+                || st.vce_type == "linearized"
+            {
                 ms.hessian
                     .as_ref()
                     .and_then(|h| sym_neg_inv_constrained(h, &fixed).ok())
@@ -3287,7 +3577,10 @@ impl Interpreter {
             let mut ilog_vals = vec![lnf];
             let crit_iter_label = if let Some(ref ct) = st.crittype_override {
                 ct.as_str()
-            } else if st.vce_type == "robust" || st.vce_type == "cluster" {
+            } else if st.vce_type == "robust"
+                || st.vce_type == "cluster"
+                || st.vce_type == "linearized"
+            {
                 "log pseudolikelihood"
             } else {
                 "log likelihood"
@@ -3363,7 +3656,10 @@ impl Interpreter {
                 converged = true;
             }
             let v_mb = sym_neg_inv_constrained(&hess, &fixed)?;
-            let (v_mat, v_mb_opt) = if st.vce_type == "robust" || st.vce_type == "cluster" {
+            let (v_mat, v_mb_opt) = if st.vce_type == "robust"
+                || st.vce_type == "cluster"
+                || st.vce_type == "linearized"
+            {
                 if let Some(v_rob) = self.compute_ado_sandwich_vce(&st, &b, &v_mb)? {
                     (v_rob, Some(v_mb))
                 } else {
@@ -3384,6 +3680,7 @@ impl Interpreter {
         // Post e() results
         let n_obs = st
             .obs_override
+            .or(st.svy_n_total)
             .unwrap_or_else(|| st.sample_indices().len());
         let rank = fixed.iter().filter(|&&f| !f).count();
         let k_eq = st.equations.len();
@@ -3415,7 +3712,11 @@ impl Interpreter {
         self.e_results.clear();
         self.e_matrices.clear();
         self.last_regression = None;
-        self.e_sample = Some(st.sample_mask.clone());
+        self.e_sample = Some(
+            st.svy_full_mask
+                .clone()
+                .unwrap_or_else(|| st.sample_mask.clone()),
+        );
 
         let mut bc = HashMap::new();
         let mut sc = HashMap::new();
@@ -3527,7 +3828,10 @@ impl Interpreter {
         self.e_results.insert("deriv_useminbound".to_string(), Cell::String("off".to_string()));
         let crittype = if let Some(ref ct) = st.crittype_override {
             ct.as_str()
-        } else if st.vce_type == "robust" || st.vce_type == "cluster" {
+        } else if st.vce_type == "robust"
+            || st.vce_type == "cluster"
+            || st.vce_type == "linearized"
+        {
             "Log pseudolikelihood"
         } else {
             "log likelihood"
@@ -3537,6 +3841,33 @@ impl Interpreter {
             self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
         } else if st.vce_type == "opg" {
             self.e_results.insert("vcetype".to_string(), Cell::String("OPG".to_string()));
+        } else if st.vce_type == "linearized" {
+            self.e_results.insert("vcetype".to_string(), Cell::String("Linearized".to_string()));
+            self.e_results.insert("prefix".to_string(), Cell::String("svy".to_string()));
+            if let Some(n_sub) = st.svy_n_sub {
+                self.e_results.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+            }
+            if let Some(ref sp) = st.subpop_var {
+                self.e_results.insert("subpop".to_string(), Cell::String(sp.clone()));
+            }
+            if let Some(ns) = st.svy_n_strata {
+                self.e_results.insert("N_strata".to_string(), Cell::Number(ns as f64));
+            }
+            if let Some(np) = st.svy_n_psu {
+                self.e_results.insert("N_psu".to_string(), Cell::Number(np as f64));
+            }
+            if let (Some(ns), Some(np)) = (st.svy_n_strata, st.svy_n_psu) {
+                self.e_results.insert(
+                    "df_r".to_string(),
+                    Cell::Number(np.saturating_sub(ns).max(1) as f64),
+                );
+            }
+            if let Some(pop) = st.svy_pop_size {
+                self.e_results.insert("N_pop".to_string(), Cell::Number(pop));
+            }
+            if let Some(spop) = st.svy_subpop_size {
+                self.e_results.insert("N_subpop".to_string(), Cell::Number(spop));
+            }
         } else if st.vce_type == "cluster" {
             self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
             if let Some(cv) = &st.cluster_var {

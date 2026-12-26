@@ -2883,9 +2883,19 @@ pub(super) struct RecodeRule {
 }
 
 pub(super) fn parse_recode_spec(text: &str) -> Result<(Vec<String>, Vec<RecodeRule>), String> {
-    let first_paren = text
-        .find('(')
-        .ok_or_else(|| "recode requires parenthesized rules such as (1=2)".to_string())?;
+    let Some(first_paren) = text.find('(') else {
+        // Support unparenthesized Stata recode rules such as `recode age3 1/2=1 3/4=2 5/6=3`.
+        let toks = split_names(text.trim());
+        let Some(first_rule) = toks.iter().position(|t| t.contains('=')) else {
+            return Err("recode requires rules such as (1=2) or 1=2".to_string());
+        };
+        let var_names = toks[..first_rule].to_vec();
+        let mut rules = Vec::new();
+        for tok in &toks[first_rule..] {
+            rules.push(parse_single_recode_rule(tok)?);
+        }
+        return Ok((var_names, rules));
+    };
     let var_names = split_names(text[..first_paren].trim());
     let rules_str = &text[first_paren..];
 

@@ -10649,11 +10649,12 @@ impl Interpreter {
     pub(super) fn exec_demandsys(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (model_word, after_model) = split_word(rest.trim());
         let model_low = model_word.to_ascii_lowercase();
-        if model_low == "quaids" {
-            return self.exec_demandsys_quaids(after_model, quiet);
-        }
-        if model_low != "cdouglas" && model_low != "cobb-douglas" {
-            return Err(format!("demandsys model '{model_word}' is not implemented"));
+        match model_low.as_str() {
+            "les" | "translog" | "gtranslog" | "aids" | "gaids" | "quaids" | "gquaids" => {
+                return self.exec_demandsys_model(&model_low, after_model, quiet);
+            }
+            "cdouglas" | "cobb-douglas" => {}
+            _ => return Err(format!("demandsys model '{model_word}' is not implemented")),
         }
         self.last_demandsys = None;
         let (main, options) = split_comma(after_model);
@@ -10734,36 +10735,161 @@ impl Interpreter {
         Ok(())
     }
 
-    fn exec_demandsys_quaids(&mut self, after_model: &str, quiet: bool) -> Result<(), String> {
+    #[allow(clippy::too_many_lines, clippy::needless_range_loop)]
+    fn exec_demandsys_model(&mut self, model_low: &str, after_model: &str, quiet: bool) -> Result<(), String> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum DsKind {
+            Les,
+            Translog,
+            GTranslog,
+            Aids,
+            Gaids,
+            Quaids,
+            GQuaids,
+        }
+        let kind = match model_low {
+            "les" => DsKind::Les,
+            "translog" => DsKind::Translog,
+            "gtranslog" => DsKind::GTranslog,
+            "aids" => DsKind::Aids,
+            "gaids" => DsKind::Gaids,
+            "quaids" => DsKind::Quaids,
+            "gquaids" => DsKind::GQuaids,
+            _ => return Err(format!("demandsys model '{model_low}' is not implemented")),
+        };
+        let is_aids_family = matches!(kind, DsKind::Aids | DsKind::Gaids | DsKind::Quaids | DsKind::GQuaids);
+        let is_translog_family = matches!(kind, DsKind::Translog | DsKind::GTranslog);
+        let has_mu = matches!(kind, DsKind::Les | DsKind::GTranslog | DsKind::Gaids | DsKind::GQuaids);
+        let has_lam = matches!(kind, DsKind::Quaids | DsKind::GQuaids);
+        let title = match kind {
+            DsKind::Les => "Linear expenditure system",
+            DsKind::Translog => "Basic translog model",
+            DsKind::GTranslog => "Generalized translog model",
+            DsKind::Aids => "Almost ideal demand system",
+            DsKind::Gaids => "Generalized almost ideal demand system",
+            DsKind::Quaids => "Quadratic AIDS model",
+            DsKind::GQuaids => "Generalized quadratic AIDS model",
+        };
+
         let (main, options) = split_comma(after_model);
         let mut opts = ParsedOptions::parse("demandsys", options);
         let exp_var = opts.value(&["expenditure", "expenditures", "exp"])
-            .ok_or_else(|| "demandsys quaids requires expenditure()".to_string())?;
+            .ok_or_else(|| format!("demandsys {model_low} requires expenditure()"))?;
         let prices_s = opts.value(&["prices"])
-            .ok_or_else(|| "demandsys quaids requires prices()".to_string())?;
+            .ok_or_else(|| format!("demandsys {model_low} requires prices()"))?;
         let demo_s = opts.value(&["demographics", "demo"]).unwrap_or_default();
         let labels_s = opts.value(&["labels"]).unwrap_or_default();
         let piconst_opt = opts.value(&["piconstant", "piconst"]);
-        opts.accept_flag(&["nolog", "log", "nocoeftable"]);
-        opts.accept_value(&["level", "l", "elasticities", "iterate", "iter"]);
+        let elast_opt = opts.value(&["elasticities", "elast"]);
+        let nocoeftable = opts.flag(&["nocoeftable"]);
+        let noheader = opts.flag(&["noheader"]);
+        let coeflegend = opts.flag(&["coeflegend"]);
+        let level_opt = opts.value(&["level", "l"]);
+        let iter_opt = opts.value(&["iterate", "iter"]);
+        let ifgnls_iter_opt = opts.value(&["ifgnlsiterate", "ifgnlsiter"]);
+        opts.accept_flag(&["nolog", "log"]);
+        opts.accept_value(&["eps", "ifgnlseps", "delta"]);
         opts.finish()?;
+
+        let level = match level_opt {
+            Some(ref lv) => lv.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({lv})")))?,
+            None => self.level,
+        };
+        let inner_max_iter: usize = match iter_opt {
+            Some(ref s) => s.trim().parse::<usize>().unwrap_or(60).max(1),
+            None => 60,
+        };
+        let outer_max_iter: usize = match ifgnls_iter_opt {
+            Some(ref s) => s.trim().parse::<usize>().unwrap_or(40).max(1),
+            None => 40,
+        };
+        let elast_kind = match elast_opt.as_deref().map(|s| s.trim().to_ascii_lowercase()) {
+            None => None,
+            Some(s) if s.is_empty() => None,
+            Some(s) if "expenditure".starts_with(&s) => Some("expenditure"),
+            Some(s) if "compensated".starts_with(&s) => Some("compensated"),
+            Some(s) if "uncompensated".starts_with(&s) => Some("uncompensated"),
+            Some(other) => return Err(rc_err(198, format!("invalid elasticities({other})"))),
+        };
+
         let (vars_s, qualifiers) = split_qualifiers(main)?;
         let share_toks = split_names(&vars_s);
         let price_toks = split_names(&prices_s);
-        let (demo_main, _demo_opts) = split_comma(&demo_s);
+        let (demo_main, demo_opts) = split_comma(&demo_s);
         let demo_toks = if demo_main.trim().is_empty() { Vec::new() } else { split_names(demo_main.trim()) };
+        let req_scaling = demo_opts
+            .split_whitespace()
+            .any(|t| t.eq_ignore_ascii_case("scaling") || t.eq_ignore_ascii_case("scal"));
+        if req_scaling && !matches!(kind, DsKind::Aids | DsKind::Quaids) {
+            return Err(rc_err(198, "suboption scaling is only allowed with aids and quaids"));
+        }
         let g = share_toks.len();
         if g < 2 || price_toks.len() != g {
-            return Err("demandsys quaids requires matching share and price variable lists (>= 2 goods)".to_string());
+            return Err(format!("demandsys {model_low} requires matching share and price variable lists (>= 2 goods)"));
         }
         let d = demo_toks.len();
-        let raw_labels = if labels_s.trim().is_empty() { share_toks.clone() } else { split_names(&labels_s) };
-        let labels: Vec<String> = (0..g).map(|j| raw_labels.get(j).cloned().unwrap_or_else(|| share_toks[j].clone())).collect();
-        let k = g - 1;
-        let ngam = k * (k + 1) / 2;
-        let np = k + k + ngam + k + g * d;
+        let use_scaling = req_scaling && d > 0;
 
-        let (n, w_data, p_data, lnp_data, m_data, d_data, alpha0) = {
+        let has_user_labels = !labels_s.trim().is_empty();
+        let raw_labels = if has_user_labels { split_names(&labels_s) } else { Vec::new() };
+        let display_labels: Vec<String> = (0..g)
+            .map(|j| {
+                raw_labels
+                    .get(j)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Good {}", j + 1))
+            })
+            .collect();
+        let state_labels: Vec<String> = (0..g)
+            .map(|j| raw_labels.get(j).cloned().unwrap_or_else(|| share_toks[j].clone()))
+            .collect();
+
+        let k = g - 1;
+        // Parameter layout offsets
+        let (alpha_off, beta_off, gam_off, ngam, lam_off, mu_off, nu_off, eta_off, rho_off, np) = match kind {
+            DsKind::Les => {
+                // beta (k), mu (g), nu (g*d)
+                let beta_off = 0usize;
+                let mu_off = k;
+                let nu_off = k + g;
+                let np = k + g + g * d;
+                (0, beta_off, 0, 0, 0, mu_off, nu_off, 0, 0, np)
+            }
+            DsKind::Translog | DsKind::GTranslog => {
+                // alpha (k), Gamma (g*(g+1)/2), [mu (g)], nu (g*d)
+                let alpha_off = 0usize;
+                let gam_off = k;
+                let ngam = g * (g + 1) / 2;
+                let mu_off = gam_off + ngam;
+                let nu_off = mu_off + if has_mu { g } else { 0 };
+                let np = nu_off + g * d;
+                (alpha_off, 0, gam_off, ngam, 0, mu_off, nu_off, 0, 0, np)
+            }
+            DsKind::Aids | DsKind::Gaids | DsKind::Quaids | DsKind::GQuaids => {
+                // alpha (k), beta (k), Gamma (k*(k+1)/2), [lambda (k)],
+                //   if scaling: eta (k*d), rho (d)
+                //   else: [mu (g)], nu (g*d)
+                let alpha_off = 0usize;
+                let beta_off = k;
+                let gam_off = 2 * k;
+                let ngam = k * (k + 1) / 2;
+                let lam_off = gam_off + ngam;
+                let after_lam = lam_off + if has_lam { k } else { 0 };
+                if use_scaling {
+                    let eta_off = after_lam;
+                    let rho_off = eta_off + k * d;
+                    let np = rho_off + d;
+                    (alpha_off, beta_off, gam_off, ngam, lam_off, 0, 0, eta_off, rho_off, np)
+                } else {
+                    let mu_off = after_lam;
+                    let nu_off = mu_off + if has_mu { g } else { 0 };
+                    let np = nu_off + g * d;
+                    (alpha_off, beta_off, gam_off, ngam, lam_off, mu_off, nu_off, 0, 0, np)
+                }
+            }
+        };
+
+        let (n, w_data, p_data, lnp_data, m_data, d_data, alpha0, sample_mask, dep_col_0) = {
             let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(ds, &qualifiers)?;
             let w_cols: Vec<usize> = share_toks.iter().map(|v| ds.column_index(v)).collect::<Result<_, _>>()?;
@@ -10775,6 +10901,7 @@ impl Interpreter {
             let mut lnp_data = Vec::new();
             let mut m_data = Vec::new();
             let mut d_data = Vec::new();
+            let mut sample_mask = vec![false; ds.row_count()];
             let mut m_min = f64::INFINITY;
             for (r, &keep) in mask.iter().enumerate() {
                 if !keep { continue; }
@@ -10791,87 +10918,203 @@ impl Interpreter {
                 if ok { for &c in &d_cols { if let Some(v) = row[c].as_number() { dv.push(v); } else { ok = false; break; } } }
                 if !ok { continue; }
                 if mv < m_min { m_min = mv; }
-                w_data.push(wv); p_data.push(pv); lnp_data.push(lpv); m_data.push(mv); d_data.push(dv);
+                w_data.push(wv);
+                p_data.push(pv);
+                lnp_data.push(lpv);
+                m_data.push(mv);
+                d_data.push(dv);
+                sample_mask[r] = true;
             }
             let alpha0 = match piconst_opt {
-                Some(s) => s.trim().parse::<f64>().unwrap_or_else(|_| m_min.ln()),
+                Some(s) => s.trim().parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid piconstant({s})")))?,
                 None => m_min.ln(),
             };
-            (w_data.len(), w_data, p_data, lnp_data, m_data, d_data, alpha0)
+            (w_data.len(), w_data, p_data, lnp_data, m_data, d_data, alpha0, sample_mask, w_cols[0])
         };
         if n == 0 {
-            return Err("no observations".to_string());
+            return Err(rc_err(2000, "no observations"));
         }
 
-        // Initial alpha = mean shares; rest = 0
+        // Mean shares (and initial vector: first k share means, rest 0)
+        let mut w_mean = vec![0.0f64; g];
+        for i in 0..n {
+            for j in 0..g { w_mean[j] += w_data[i][j]; }
+        }
+        for j in 0..g { w_mean[j] /= n as f64; }
+
         let mut th = vec![0.0f64; np];
-        for i in 0..n { for j in 0..k { th[j] += w_data[i][j]; } }
-        for j in 0..k { th[j] /= n as f64; }
+        for j in 0..k { th[j] = w_mean[j]; }
+
+        // Evaluate predicted shares for a single observation (all g goods) into w_out[0..g].
+        let eval_obs_shares = |theta: &[f64], pv: &[f64], lpv: &[f64], mv: f64, dv: &[f64],
+                               a: &mut [f64], b: &mut [f64], lam: &mut [f64], gam: &mut [f64],
+                               c: &mut [f64], eta_d: &mut [f64], lnpg: &mut [f64],
+                               w_out: &mut [f64]| -> bool {
+            match kind {
+                DsKind::Les => {
+                    let mut sb = 0.0;
+                    for j in 0..k { b[j] = theta[beta_off + j]; sb += b[j]; }
+                    b[k] = 1.0 - sb;
+                    let mut pc = 0.0;
+                    for j in 0..g {
+                        let mut cj = theta[mu_off + j];
+                        for dd in 0..d { cj += theta[nu_off + j * d + dd] * dv[dd]; }
+                        c[j] = cj;
+                        pc += pv[j] * cj;
+                    }
+                    let s_rat = (mv - pc) / mv;
+                    if !s_rat.is_finite() { return false; }
+                    for j in 0..g {
+                        w_out[j] = (pv[j] * c[j]) / mv + b[j] * s_rat;
+                    }
+                    true
+                }
+                DsKind::Translog | DsKind::GTranslog => {
+                    let mut sa = 0.0;
+                    for j in 0..k { a[j] = theta[alpha_off + j]; sa += a[j]; }
+                    a[k] = 1.0 - sa;
+                    let mut idx = gam_off;
+                    for i in 0..g {
+                        for j in i..g {
+                            gam[i * g + j] = theta[idx];
+                            gam[j * g + i] = theta[idx];
+                            idx += 1;
+                        }
+                    }
+                    let mut pc = 0.0;
+                    for j in 0..g {
+                        let mut cj = if has_mu { theta[mu_off + j] } else { 0.0 };
+                        for dd in 0..d { cj += theta[nu_off + j * d + dd] * dv[dd]; }
+                        c[j] = cj;
+                        pc += pv[j] * cj;
+                    }
+                    let mbar = mv - pc;
+                    if !mbar.is_finite() || mbar <= 1e-12 { return false; }
+                    let ln_mbar = mbar.ln();
+                    let s_rat = mbar / mv;
+                    let mut den = 1.0;
+                    for j in 0..g {
+                        let mut num_sum = 0.0;
+                        let row = &gam[j * g..(j + 1) * g];
+                        for h in 0..g {
+                            let v = row[h] * (lpv[h] - ln_mbar);
+                            num_sum += v;
+                        }
+                        lnpg[j] = num_sum;
+                        den += num_sum;
+                    }
+                    if !den.is_finite() || den.abs() <= 1e-12 { return false; }
+                    for j in 0..g {
+                        w_out[j] = (pv[j] * c[j]) / mv + s_rat * ((a[j] + lnpg[j]) / den);
+                    }
+                    true
+                }
+                DsKind::Aids | DsKind::Gaids | DsKind::Quaids | DsKind::GQuaids => {
+                    let (mut sa, mut sb, mut sl) = (0.0, 0.0, 0.0);
+                    for j in 0..k {
+                        a[j] = theta[alpha_off + j]; sa += a[j];
+                        b[j] = theta[beta_off + j]; sb += b[j];
+                        if has_lam { lam[j] = theta[lam_off + j]; sl += lam[j]; } else { lam[j] = 0.0; }
+                    }
+                    a[k] = 1.0 - sa;
+                    b[k] = -sb;
+                    lam[k] = -sl;
+                    let mut idx = gam_off;
+                    for i in 0..k {
+                        for j in i..k {
+                            gam[i * g + j] = theta[idx];
+                            gam[j * g + i] = theta[idx];
+                            idx += 1;
+                        }
+                    }
+                    for i in 0..k {
+                        let s: f64 = (0..k).map(|j| gam[i * g + j]).sum();
+                        gam[i * g + k] = -s;
+                        gam[k * g + i] = -s;
+                    }
+                    gam[k * g + k] = -(0..k).map(|j| gam[k * g + j]).sum::<f64>();
+
+                    let mut lna = alpha0;
+                    for j in 0..g { lna += a[j] * lpv[j]; }
+                    for j in 0..g {
+                        let mut sj = 0.0;
+                        let row = &gam[j * g..(j + 1) * g];
+                        for h in 0..g { sj += row[h] * lpv[h]; }
+                        lnpg[j] = sj;
+                        lna += 0.5 * sj * lpv[j];
+                    }
+
+                    if use_scaling {
+                        let mut m0 = 1.0;
+                        for dd in 0..d { m0 += theta[rho_off + dd] * dv[dd]; }
+                        if !m0.is_finite() || m0 <= 1e-12 { return false; }
+                        let mut s_ed = 0.0;
+                        for j in 0..k {
+                            let mut ed = 0.0;
+                            for dd in 0..d { ed += theta[eta_off + j * d + dd] * dv[dd]; }
+                            eta_d[j] = ed;
+                            s_ed += ed;
+                        }
+                        eta_d[k] = -s_ed;
+                        let mut lnb_c = 0.0;
+                        for j in 0..g { lnb_c += (b[j] + eta_d[j]) * lpv[j]; }
+                        if !lnb_c.is_finite() || lnb_c.abs() > 50.0 { return false; }
+                        let bc = lnb_c.exp();
+                        let lm_a = (mv / m0).ln() - lna;
+                        if !lm_a.is_finite() { return false; }
+                        let lm_a2 = lm_a * lm_a;
+                        for j in 0..g {
+                            w_out[j] = a[j] + lnpg[j] + (b[j] + eta_d[j]) * lm_a + (lam[j] / bc) * lm_a2;
+                        }
+                        true
+                    } else {
+                        let mut pc = 0.0;
+                        for j in 0..g {
+                            let mut cj = if has_mu { theta[mu_off + j] } else { 0.0 };
+                            for dd in 0..d { cj += theta[nu_off + j * d + dd] * dv[dd]; }
+                            c[j] = cj;
+                            pc += pv[j] * cj;
+                        }
+                        let mbar = mv - pc;
+                        if !mbar.is_finite() || mbar <= 1e-12 { return false; }
+                        let s_rat = mbar / mv;
+                        let mut lnb = 0.0;
+                        for j in 0..g { lnb += b[j] * lpv[j]; }
+                        if !lnb.is_finite() || lnb.abs() > 50.0 { return false; }
+                        let bf = lnb.exp();
+                        let lm_a = mbar.ln() - lna;
+                        if !lm_a.is_finite() { return false; }
+                        let lm_a2 = lm_a * lm_a;
+                        for j in 0..g {
+                            let tj = a[j] + lnpg[j] + b[j] * lm_a + (lam[j] / bf) * lm_a2;
+                            w_out[j] = (pv[j] * c[j]) / mv + s_rat * tj;
+                        }
+                        true
+                    }
+                }
+            }
+        };
 
         let eval_resids = |theta: &[f64], out: &mut [f64]| -> bool {
             let mut a = vec![0.0; g];
             let mut b = vec![0.0; g];
             let mut lam = vec![0.0; g];
             let mut gam = vec![0.0; g * g];
-            let (mut sa, mut sb, mut sl) = (0.0, 0.0, 0.0);
-            for j in 0..k {
-                a[j] = theta[j]; sa += a[j];
-                b[j] = theta[k + j]; sb += b[j];
-                lam[j] = theta[2 * k + ngam + j]; sl += lam[j];
-            }
-            a[k] = 1.0 - sa; b[k] = -sb; lam[k] = -sl;
-            let mut idx = 2 * k;
-            for i in 0..k {
-                for j in i..k {
-                    gam[i * g + j] = theta[idx]; gam[j * g + i] = theta[idx]; idx += 1;
-                }
-            }
-            for i in 0..k {
-                let s: f64 = (0..k).map(|j| gam[i * g + j]).sum();
-                gam[i * g + k] = -s; gam[k * g + i] = -s;
-            }
-            gam[k * g + k] = -(0..k).map(|j| gam[k * g + j]).sum::<f64>();
-            let nu_off = 3 * k + ngam;
             let mut c = vec![0.0; g];
-            let mut lnpg = vec![0.0; k];
-
+            let mut eta_d = vec![0.0; g];
+            let mut lnpg = vec![0.0; g];
+            let mut w_hat = vec![0.0; g];
             for obs in 0..n {
-                let pv = &p_data[obs];
-                let lpv = &lnp_data[obs];
-                let dv = &d_data[obs];
-                let mv = m_data[obs];
-                let mut pc = 0.0;
-                for j in 0..g {
-                    let mut cj = 0.0;
-                    for dd in 0..d { cj += theta[nu_off + j * d + dd] * dv[dd]; }
-                    c[j] = cj;
-                    pc += pv[j] * cj;
+                if !eval_obs_shares(
+                    theta, &p_data[obs], &lnp_data[obs], m_data[obs], &d_data[obs],
+                    &mut a, &mut b, &mut lam, &mut gam, &mut c, &mut eta_d, &mut lnpg, &mut w_hat,
+                ) {
+                    return false;
                 }
-                let mbar = mv - pc;
-                if !mbar.is_finite() || mbar <= 1e-12 { return false; }
-                let s_rat = mbar / mv;
-                let mut lna = alpha0;
-                let mut lnb = 0.0;
-                for j in 0..g {
-                    lna += a[j] * lpv[j];
-                    lnb += b[j] * lpv[j];
-                }
-                for j in 0..g {
-                    let mut sj = 0.0;
-                    let row = &gam[j * g..(j + 1) * g];
-                    for h in 0..g { sj += row[h] * lpv[h]; }
-                    if j < k { lnpg[j] = sj; }
-                    lna += 0.5 * sj * lpv[j];
-                }
-                let bf = lnb.exp();
-                if !bf.is_finite() || bf <= 1e-15 { return false; }
-                let lm_a = mbar.ln() - lna;
-                let lm_a2 = lm_a * lm_a;
                 let base = obs * k;
                 for j in 0..k {
-                    let tj = a[j] + lnpg[j] + b[j] * lm_a + (lam[j] / bf) * lm_a2;
-                    let w_hat = (pv[j] * c[j]) / mv + s_rat * tj;
-                    out[base + j] = w_data[obs][j] - w_hat;
+                    out[base + j] = w_data[obs][j] - w_hat[j];
                 }
             }
             true
@@ -10896,17 +11139,22 @@ impl Interpreter {
             tot
         };
 
-        // Iterated FGNLS (Oberhofer-Kmenta) with Gauss-Newton + Levenberg-Marquardt damping
-        let mut vcov_final = vec![vec![0.0; np]; np];
+        let mut sig_final = vec![vec![0.0; k]; k];
         let mut prev_th = th.clone();
-        for _outer in 0..25 {
-            eval_resids(&th, &mut r0);
+        let mut prev_sig = vec![vec![0.0_f64; k]; k];
+        let mut converged = false;
+        let mut ic = 0usize;
+
+        for outer in 0..outer_max_iter {
+            ic = outer + 1;
+            if !eval_resids(&th, &mut r0) {
+                break;
+            }
             let mut cur_obj = quad_obj(&r0, &sig_inv);
             let mut damp = 1e-6f64;
-            for _inner in 0..40 {
-                // Central-difference Jacobian of residual vector (d r / d th = - d w_hat / d th)
+            for _inner in 0..inner_max_iter {
                 for p in 0..np {
-                    let h = 1e-7 * (1.0 + th[p].abs());
+                    let h = 1e-6 * (1.0 + th[p].abs());
                     let orig = th[p];
                     th[p] = orig + h;
                     let ok1 = eval_resids(&th, &mut r1);
@@ -10920,11 +11168,13 @@ impl Interpreter {
                     } else if ok1 {
                         let invh = 1.0 / h;
                         for idx in 0..n * k { jcol[idx] = (r1[idx] - r0[idx]) * invh; }
+                    } else if ok2 {
+                        let invh = 1.0 / h;
+                        for idx in 0..n * k { jcol[idx] = (r0[idx] - r2[idx]) * invh; }
                     } else {
                         jcol.fill(0.0);
                     }
                 }
-                // Assemble H = J' (Sig^{-1} x I) J and g_vec = J' (Sig^{-1} x I) r0
                 let mut hmat = vec![vec![0.0; np]; np];
                 let mut gvec = vec![0.0; np];
                 let mut s_r = vec![0.0; n * k];
@@ -10960,7 +11210,7 @@ impl Interpreter {
                 }
                 let mut accepted = false;
                 let mut max_step = 0.0f64;
-                for _lm in 0..10 {
+                for _lm in 0..14 {
                     let mut h_d = hmat.clone();
                     for p in 0..np { h_d[p][p] += damp * hmat[p][p].max(1.0); }
                     let rhs: Vec<f64> = gvec.iter().map(|v| -v).collect();
@@ -10971,12 +11221,12 @@ impl Interpreter {
                     let cand: Vec<f64> = (0..np).map(|p| th[p] + step[p]).collect();
                     if eval_resids(&cand, &mut r1) {
                         let cand_obj = quad_obj(&r1, &sig_inv);
-                        if cand_obj <= cur_obj + 1e-12 * cur_obj.max(1.0) {
-                            max_step = step.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+                        if cand_obj.is_finite() && cand_obj <= cur_obj + 1e-12 * cur_obj.max(1.0) {
+                            max_step = step.iter().enumerate().map(|(p, v)| v.abs() / (1.0 + th[p].abs())).fold(0.0f64, f64::max);
                             th = cand;
                             r0.copy_from_slice(&r1);
                             cur_obj = cand_obj;
-                            damp = (damp * 0.25).max(1e-10);
+                            damp = (damp * 0.25).max(1e-12);
                             accepted = true;
                             break;
                         }
@@ -10984,13 +11234,9 @@ impl Interpreter {
                     damp *= 10.0;
                 }
                 if !accepted || max_step < 1e-9 {
-                    if let Ok(inv) = crate::regression::invert_matrix(&hmat) {
-                        vcov_final = inv;
-                    }
                     break;
                 }
             }
-            // Update Sigma = (R' R) / N
             eval_resids(&th, &mut r0);
             let mut sig = vec![vec![0.0; k]; k];
             for obs in 0..n {
@@ -11008,15 +11254,32 @@ impl Interpreter {
                 }
             }
             if let Ok(si) = crate::regression::invert_matrix(&sig) { sig_inv = si; }
-            let diff = th.iter().zip(prev_th.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+            let th_diff = th.iter().zip(prev_th.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+            let sig_diff = if outer == 0 {
+                f64::INFINITY
+            } else {
+                let mut md = 0.0f64;
+                for a in 0..k {
+                    for b in 0..k {
+                        let denom = prev_sig[a][b].abs().max(1e-12);
+                        md = md.max((sig[a][b] - prev_sig[a][b]).abs() / denom);
+                    }
+                }
+                md
+            };
+            sig_final = sig.clone();
             prev_th.copy_from_slice(&th);
-            if diff < 1e-8 && _outer >= 1 { break; }
+            prev_sig = sig;
+            if outer >= 1 && th_diff < 1e-7 && sig_diff < 1e-8 {
+                converged = true;
+                break;
+            }
         }
 
         // Recompute final VCE at converged Sigma & theta
         eval_resids(&th, &mut r0);
         for p in 0..np {
-            let h = 1e-7 * (1.0 + th[p].abs());
+            let h = 1e-6 * (1.0 + th[p].abs());
             let orig = th[p];
             th[p] = orig + h;
             let ok1 = eval_resids(&th, &mut r1);
@@ -11027,6 +11290,11 @@ impl Interpreter {
             if ok1 && ok2 {
                 let inv2h = 1.0 / (2.0 * h);
                 for idx in 0..n * k { jcol[idx] = (r1[idx] - r2[idx]) * inv2h; }
+            } else if ok1 {
+                let invh = 1.0 / h;
+                for idx in 0..n * k { jcol[idx] = (r1[idx] - r0[idx]) * invh; }
+            } else {
+                jcol.fill(0.0);
             }
         }
         let mut hmat = vec![vec![0.0; np]; np];
@@ -11049,29 +11317,563 @@ impl Interpreter {
                 hmat[q][p] = hv;
             }
         }
-        if let Ok(inv) = crate::regression::invert_matrix(&hmat) {
-            vcov_final = inv;
+        let vcov_final = crate::regression::invert_matrix(&hmat)
+            .unwrap_or_else(|_| vec![vec![0.0; np]; np]);
+
+        // Log-det of symmetric positive definite Sigma via Cholesky
+        let mut log_det_sig = 0.0f64;
+        {
+            let mut lmat = vec![vec![0.0f64; k]; k];
+            let mut ok_chol = true;
+            for i in 0..k {
+                for j in 0..=i {
+                    let mut s = sig_final[i][j];
+                    for m in 0..j { s -= lmat[i][m] * lmat[j][m]; }
+                    if i == j {
+                        if s <= 0.0 || !s.is_finite() { ok_chol = false; break; }
+                        lmat[i][j] = s.sqrt();
+                        log_det_sig += 2.0 * lmat[i][j].ln();
+                    } else {
+                        lmat[i][j] = s / lmat[j][j];
+                    }
+                }
+                if !ok_chol { break; }
+            }
+            if !ok_chol { log_det_sig = f64::NAN; }
+        }
+        let ll = if log_det_sig.is_finite() {
+            -0.5 * (n as f64) * ((k as f64) * (1.0 + (2.0 * std::f64::consts::PI).ln()) + log_det_sig)
+        } else {
+            f64::NAN
+        };
+
+        // Centered R2 for all g goods (including dropped g-th good)
+        let mut rss = vec![0.0f64; g];
+        let mut tss = vec![0.0f64; g];
+        for obs in 0..n {
+            let base = obs * k;
+            let mut r_last = 0.0;
+            for j in 0..k {
+                let rj = r0[base + j];
+                rss[j] += rj * rj;
+                r_last -= rj;
+                let dj = w_data[obs][j] - w_mean[j];
+                tss[j] += dj * dj;
+            }
+            let w_last_hat = 1.0 - (0..k).map(|j| w_data[obs][j] - r0[base + j]).sum::<f64>();
+            let r_g = w_data[obs][k] - w_last_hat;
+            let _ = r_last;
+            rss[k] += r_g * r_g;
+            let dk = w_data[obs][k] - w_mean[k];
+            tss[k] += dk * dk;
+        }
+        let r2s: Vec<f64> = (0..g)
+            .map(|j| if tss[j] > 0.0 { 1.0 - rss[j] / tss[j] } else { 0.0 })
+            .collect();
+
+        // Build parameter names matching offsets
+        let mut param_names = vec![String::new(); np];
+        match kind {
+            DsKind::Les => {
+                for j in 0..k { param_names[beta_off + j] = format!("beta:{}", j + 1); }
+                for j in 0..g { param_names[mu_off + j] = format!("mu:{}", j + 1); }
+                for j in 0..g {
+                    for dd in 0..d {
+                        param_names[nu_off + j * d + dd] = format!("Nu:{}#c.{}", j + 1, demo_toks[dd]);
+                    }
+                }
+            }
+            DsKind::Translog | DsKind::GTranslog => {
+                for j in 0..k { param_names[alpha_off + j] = format!("alpha:{}", j + 1); }
+                let mut idx = gam_off;
+                for i in 0..g {
+                    for j in i..g {
+                        param_names[idx] = format!("Gamma:{}#{}", i + 1, j + 1);
+                        idx += 1;
+                    }
+                }
+                if has_mu {
+                    for j in 0..g { param_names[mu_off + j] = format!("mu:{}", j + 1); }
+                }
+                for j in 0..g {
+                    for dd in 0..d {
+                        param_names[nu_off + j * d + dd] = format!("Nu:{}#c.{}", j + 1, demo_toks[dd]);
+                    }
+                }
+            }
+            DsKind::Aids | DsKind::Gaids | DsKind::Quaids | DsKind::GQuaids => {
+                for j in 0..k { param_names[alpha_off + j] = format!("alpha:{}", j + 1); }
+                for j in 0..k { param_names[beta_off + j] = format!("beta:{}", j + 1); }
+                let mut idx = gam_off;
+                for i in 0..k {
+                    for j in i..k {
+                        param_names[idx] = format!("Gamma:{}#{}", i + 1, j + 1);
+                        idx += 1;
+                    }
+                }
+                if has_lam {
+                    for j in 0..k { param_names[lam_off + j] = format!("lambda:{}", j + 1); }
+                }
+                if use_scaling {
+                    for j in 0..k {
+                        for dd in 0..d {
+                            param_names[eta_off + j * d + dd] = format!("eta:{}#c.{}", j + 1, demo_toks[dd]);
+                        }
+                    }
+                    for dd in 0..d {
+                        param_names[rho_off + dd] = format!("rho:{}", demo_toks[dd]);
+                    }
+                } else {
+                    if has_mu {
+                        for j in 0..g { param_names[mu_off + j] = format!("mu:{}", j + 1); }
+                    }
+                    for j in 0..g {
+                        for dd in 0..d {
+                            param_names[nu_off + j * d + dd] = format!("Nu:{}#c.{}", j + 1, demo_toks[dd]);
+                        }
+                    }
+                }
+            }
+        }
+        let ses: Vec<f64> = (0..np).map(|j| vcov_final[j][j].max(0.0).sqrt()).collect();
+
+        // Store e() results & FittedRegression (for estimates store / lrtest)
+        let mut extra_e = HashMap::new();
+        extra_e.insert("cmd".to_string(), Cell::String("demandsys".to_string()));
+        extra_e.insert("model".to_string(), Cell::String(model_low.to_string()));
+        extra_e.insert("N".to_string(), Cell::Number(n as f64));
+        extra_e.insert("k".to_string(), Cell::Number(np as f64));
+        extra_e.insert("n_goods".to_string(), Cell::Number(g as f64));
+        extra_e.insert("n_demos".to_string(), Cell::Number(d as f64));
+        extra_e.insert("has_demos".to_string(), Cell::String(if d > 0 { "1" } else { "0" }.to_string()));
+        if d > 0 {
+            extra_e.insert("demo_type".to_string(), Cell::String(if use_scaling { "scaling" } else { "translating" }.to_string()));
+            extra_e.insert("demos".to_string(), Cell::String(demo_toks.join(" ")));
+        }
+        extra_e.insert("converged".to_string(), Cell::Number(if converged { 1.0 } else { 0.0 }));
+        extra_e.insert("ic".to_string(), Cell::Number(ic as f64));
+        extra_e.insert("rank".to_string(), Cell::Number(np as f64));
+        extra_e.insert("expenditures".to_string(), Cell::String(exp_var.clone()));
+        extra_e.insert("prices".to_string(), Cell::String(price_toks.join(" ")));
+        extra_e.insert("shares".to_string(), Cell::String(share_toks.join(" ")));
+        extra_e.insert("r2_type".to_string(), Cell::String("centered".to_string()));
+        extra_e.insert("title".to_string(), Cell::String(title.to_string()));
+        if is_aids_family {
+            extra_e.insert("piconstant".to_string(), Cell::Number(alpha0));
+        }
+        if ll.is_finite() {
+            extra_e.insert("ll".to_string(), Cell::Number(ll));
+        }
+        for j in 0..g {
+            extra_e.insert(format!("rss_{}", j + 1), Cell::Number(rss[j]));
+            extra_e.insert(format!("tss_{}", j + 1), Cell::Number(tss[j]));
+            extra_e.insert(format!("mss_{}", j + 1), Cell::Number((tss[j] - rss[j]).max(0.0)));
+            extra_e.insert(format!("r2_{}", j + 1), Cell::Number(r2s[j]));
         }
 
-        self.e_results.clear();
-        self.e_results.insert("cmd".to_string(), Cell::String("demandsys".to_string()));
-        self.e_results.insert("model".to_string(), Cell::String("quaids".to_string()));
-        self.e_results.insert("N".to_string(), Cell::Number(n as f64));
-        self.last_demandsys = Some(DemandsysState {
-            model: "quaids".to_string(),
-            price_vars: price_toks,
-            exp_var: exp_var.clone(),
-            demo_vars: demo_toks,
-            labels,
-            alpha0,
-            params: th,
-            vcov: vcov_final,
-            g,
-            d,
-        });
+        let b_mat = StataMatrix {
+            rows: 1,
+            cols: np,
+            data: th.clone(),
+            row_names: vec!["y1".to_string()],
+            row_eqs: vec![String::new()],
+            col_names: param_names.clone(),
+            col_eqs: vec![String::new(); np],
+        };
+        let v_mat = StataMatrix {
+            rows: np,
+            cols: np,
+            data: vcov_final.iter().flatten().copied().collect(),
+            row_names: param_names.clone(),
+            row_eqs: vec![String::new(); np],
+            col_names: param_names.clone(),
+            col_eqs: vec![String::new(); np],
+        };
+        let eq_names_k: Vec<String> = (1..=k).map(|i| share_toks[i - 1].clone()).collect();
+        let sig_mat = StataMatrix {
+            rows: k,
+            cols: k,
+            data: sig_final.iter().flatten().copied().collect(),
+            row_names: eq_names_k.clone(),
+            row_eqs: vec![String::new(); k],
+            col_names: eq_names_k,
+            col_eqs: vec![String::new(); k],
+        };
+        let fitted = FittedRegression {
+            kind: ModelKind::Poisson,
+            depvar_col: dep_col_0,
+            depvar_name: share_toks[0].clone(),
+            term_names: param_names.clone(),
+            terms: Vec::new(),
+            coefs: th.clone(),
+            ses: ses.clone(),
+            vcov: vcov_final.clone(),
+            noconstant: true,
+            sample_mask: sample_mask.clone(),
+            n_obs: n,
+            df_m: np,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: r2s[0],
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: if ll.is_finite() { Some(ll) } else { None },
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            rank: np,
+            vce: VceMode::Ols,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e,
+        };
+        self.e_results = fitted.to_e_results();
+        self.b_coefs = Some(fitted.coef_map());
+        self.se_coefs = Some(fitted.se_map());
+        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        self.store_fitted_regression(fitted);
+        self.e_matrices.insert("b".to_string(), b_mat);
+        self.e_matrices.insert("V".to_string(), v_mat);
+        self.e_matrices.insert("Sigma".to_string(), sig_mat);
+        self.e_sample = Some(sample_mask);
+
+        // Keep `last_demandsys` compatible with `postest.rs::exec_estat_elasticities`
+        // (which uses the translating QUAIDS parameter layout of length 3*k + k*(k+1)/2 + g*d).
+        if matches!(kind, DsKind::Quaids) && !use_scaling {
+            self.last_demandsys = Some(DemandsysState {
+                model: model_low.to_string(),
+                price_vars: price_toks.clone(),
+                exp_var: exp_var.clone(),
+                demo_vars: demo_toks.clone(),
+                labels: state_labels.clone(),
+                alpha0,
+                params: th.clone(),
+                vcov: vcov_final.clone(),
+                g,
+                d,
+            });
+        } else {
+            self.last_demandsys = None;
+        }
+
         if !quiet {
-            println!("{:<48}Number of obs   = {:>9}", "Quadratic AIDS model", super::coef_table::fmt_int_commas(n));
-            println!("{:<48}Number of goods = {:>9}", format!("Expenditure variable: {exp_var}"), g);
+            use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};
+            let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - level / 100.0) / 2.0);
+            let print_row = |lbl: &str, b: f64, se: f64| {
+                let z = if se > 0.0 { b / se } else { f64::NAN };
+                let p = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
+                println!(
+                    "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
+                    lbl, fmt_g(b, 9), fmt_g(se, 9), z, p,
+                    fmt_g(b - zcrit * se, 9), fmt_g(b + zcrit * se, 9)
+                );
+            };
+            let norm_sum_est_se = |idxs: &[usize], c0: f64| -> (f64, f64) {
+                let est = c0 - idxs.iter().map(|&i| th[i]).sum::<f64>();
+                let mut var = 0.0;
+                for &a in idxs {
+                    for &b in idxs {
+                        var += vcov_final[a][b];
+                    }
+                }
+                (est, var.max(0.0).sqrt())
+            };
+
+            if !noheader {
+                println!("{:<48}Number of obs   = {:>9}", title, fmt_int_commas(n));
+                println!("{:<48}Number of goods = {:>9}", format!("Expenditure variable: {exp_var}"), g);
+                if is_aids_family {
+                    let mut a0_s = format!("{alpha0:.6}");
+                    if a0_s.contains('.') {
+                        while a0_s.ends_with('0') { a0_s.pop(); }
+                        if a0_s.ends_with('.') { a0_s.pop(); }
+                    }
+                    println!("Price index constant = {a0_s}");
+                }
+                if d > 0 {
+                    let meth = if use_scaling { "Scaling" } else { "Translating" };
+                    println!("{:<48}Number of demographics = {:>9}", format!("Demographic method: {meth}"), d);
+                }
+                println!("Centered R2 of model for");
+                for j in 0..g {
+                    println!("  {} = {:.4}", display_labels[j], r2s[j]);
+                }
+            }
+
+            if !nocoeftable {
+                println!("{}", "-".repeat(78));
+                if coeflegend {
+                    println!("{:>12} | Coefficient  Legend", "");
+                    println!("{}+{}", "-".repeat(13), "-".repeat(64));
+                    for j in 0..np {
+                        println!("{:>12} | {:>11}  _b[{}]", param_names[j], fmt_g(th[j], 9), param_names[j]);
+                    }
+                } else {
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
+                        "", "Estimate", "Std. err.", "z", "P>|z|", fmt_level(level)
+                    );
+                    println!("{}", "-".repeat(78));
+                    match kind {
+                        DsKind::Les => {
+                            println!("beta");
+                            for j in 0..k { print_row(&format!("{}", j + 1), th[beta_off + j], ses[beta_off + j]); }
+                            println!("mu");
+                            for j in 0..g { print_row(&format!("{}", j + 1), th[mu_off + j], ses[mu_off + j]); }
+                            if d > 0 {
+                                println!("Nu");
+                                for dd in 0..d {
+                                    println!("{:>12}", format!("c.{}", demo_toks[dd]));
+                                    for j in 0..g {
+                                        let idx = nu_off + j * d + dd;
+                                        print_row(&format!("{}", j + 1), th[idx], ses[idx]);
+                                    }
+                                }
+                            }
+                            println!("{}", "-".repeat(78));
+                            println!("Normalized parameter");
+                            println!("beta");
+                            let bidxs: Vec<usize> = (0..k).map(|j| beta_off + j).collect();
+                            let (be, bse) = norm_sum_est_se(&bidxs, 1.0);
+                            print_row(&format!("{g}"), be, bse);
+                        }
+                        DsKind::Translog | DsKind::GTranslog => {
+                            println!("alpha");
+                            for j in 0..k { print_row(&format!("{}", j + 1), th[alpha_off + j], ses[alpha_off + j]); }
+                            println!("Gamma");
+                            let mut idx = gam_off;
+                            for i in 0..g {
+                                for j in i..g {
+                                    print_row(&format!("{}#{}", i + 1, j + 1), th[idx], ses[idx]);
+                                    idx += 1;
+                                }
+                            }
+                            if has_mu {
+                                println!("mu");
+                                for j in 0..g { print_row(&format!("{}", j + 1), th[mu_off + j], ses[mu_off + j]); }
+                            }
+                            if d > 0 {
+                                println!("Nu");
+                                for dd in 0..d {
+                                    println!("{:>12}", format!("c.{}", demo_toks[dd]));
+                                    for j in 0..g {
+                                        let idx = nu_off + j * d + dd;
+                                        print_row(&format!("{}", j + 1), th[idx], ses[idx]);
+                                    }
+                                }
+                            }
+                            println!("{}", "-".repeat(78));
+                            println!("Normalized parameter");
+                            println!("alpha");
+                            let aidxs: Vec<usize> = (0..k).map(|j| alpha_off + j).collect();
+                            let (ae, ase) = norm_sum_est_se(&aidxs, 1.0);
+                            print_row(&format!("{g}"), ae, ase);
+                        }
+                        DsKind::Aids | DsKind::Gaids | DsKind::Quaids | DsKind::GQuaids => {
+                            println!("alpha");
+                            for j in 0..k { print_row(&format!("{}", j + 1), th[alpha_off + j], ses[alpha_off + j]); }
+                            println!("beta");
+                            for j in 0..k { print_row(&format!("{}", j + 1), th[beta_off + j], ses[beta_off + j]); }
+                            println!("Gamma");
+                            let mut idx = gam_off;
+                            for i in 0..k {
+                                for j in i..k {
+                                    print_row(&format!("{}#{}", i + 1, j + 1), th[idx], ses[idx]);
+                                    idx += 1;
+                                }
+                            }
+                            if has_lam {
+                                println!("lambda");
+                                for j in 0..k { print_row(&format!("{}", j + 1), th[lam_off + j], ses[lam_off + j]); }
+                            }
+                            if use_scaling {
+                                println!("eta");
+                                for dd in 0..d {
+                                    println!("{:>12}", format!("c.{}", demo_toks[dd]));
+                                    for j in 0..k {
+                                        let idx = eta_off + j * d + dd;
+                                        print_row(&format!("{}", j + 1), th[idx], ses[idx]);
+                                    }
+                                }
+                                println!("rho");
+                                for dd in 0..d {
+                                    print_row(&demo_toks[dd], th[rho_off + dd], ses[rho_off + dd]);
+                                }
+                            } else {
+                                if has_mu {
+                                    println!("mu");
+                                    for j in 0..g { print_row(&format!("{}", j + 1), th[mu_off + j], ses[mu_off + j]); }
+                                }
+                                if d > 0 {
+                                    println!("Nu");
+                                    for dd in 0..d {
+                                        println!("{:>12}", format!("c.{}", demo_toks[dd]));
+                                        for j in 0..g {
+                                            let idx = nu_off + j * d + dd;
+                                            print_row(&format!("{}", j + 1), th[idx], ses[idx]);
+                                        }
+                                    }
+                                }
+                            }
+                            println!("{}", "-".repeat(78));
+                            println!("Normalized parameters");
+                            println!("alpha");
+                            let aidxs: Vec<usize> = (0..k).map(|j| alpha_off + j).collect();
+                            let (ae, ase) = norm_sum_est_se(&aidxs, 1.0);
+                            print_row(&format!("{g}"), ae, ase);
+                            println!("beta");
+                            let bidxs: Vec<usize> = (0..k).map(|j| beta_off + j).collect();
+                            let (be, bse) = norm_sum_est_se(&bidxs, 0.0);
+                            print_row(&format!("{g}"), be, bse);
+                            if has_lam {
+                                println!("lambda");
+                                let lidxs: Vec<usize> = (0..k).map(|j| lam_off + j).collect();
+                                let (le, lse) = norm_sum_est_se(&lidxs, 0.0);
+                                print_row(&format!("{g}"), le, lse);
+                            }
+                        }
+                    }
+                    let _ = is_translog_family;
+                }
+                println!("{}", "-".repeat(78));
+            }
+
+            // Optional elasticities(...) table evaluated at estimation sample means
+            if let Some(etype) = elast_kind {
+                let nf = n as f64;
+                let mut p_mean = vec![0.0; g];
+                let mut d_mean = vec![0.0; d];
+                let mut m_mean = 0.0;
+                for obs in 0..n {
+                    m_mean += m_data[obs];
+                    for j in 0..g { p_mean[j] += p_data[obs][j]; }
+                    for dd in 0..d { d_mean[dd] += d_data[obs][dd]; }
+                }
+                m_mean /= nf;
+                for j in 0..g { p_mean[j] /= nf; }
+                for dd in 0..d { d_mean[dd] /= nf; }
+                let lnp_mean: Vec<f64> = p_mean.iter().map(|v| v.ln()).collect();
+
+                let eval_w_mean = |theta: &[f64], pv: &[f64], lpv: &[f64], mv: f64| -> Vec<f64> {
+                    let (mut a, mut b, mut lam, mut gam) = (vec![0.0; g], vec![0.0; g], vec![0.0; g], vec![0.0; g * g]);
+                    let (mut c, mut ed, mut lnpg, mut wout) = (vec![0.0; g], vec![0.0; g], vec![0.0; g], vec![0.0; g]);
+                    eval_obs_shares(theta, pv, lpv, mv, &d_mean, &mut a, &mut b, &mut lam, &mut gam, &mut c, &mut ed, &mut lnpg, &mut wout);
+                    wout
+                };
+                let w_hat_mean = eval_w_mean(&th, &p_mean, &lnp_mean, m_mean);
+                let eps_fd: f64 = 1e-6;
+                let calc_exp_elast = |theta: &[f64], w_den: &[f64]| -> Vec<f64> {
+                    let wp = eval_w_mean(theta, &p_mean, &lnp_mean, m_mean * eps_fd.exp());
+                    let wm = eval_w_mean(theta, &p_mean, &lnp_mean, m_mean * (-eps_fd).exp());
+                    (0..g).map(|j| ((wp[j] - wm[j]) / (2.0 * eps_fd)) / w_den[j] + 1.0).collect()
+                };
+                let calc_price_elast = |theta: &[f64], w_den: &[f64], compensated: bool| -> Vec<Vec<f64>> {
+                    let e_exp = if compensated { calc_exp_elast(theta, w_den) } else { vec![0.0; g] };
+                    let mut out = vec![vec![0.0; g]; g];
+                    for h in 0..g {
+                        let mut pp = p_mean.clone();
+                        let mut pm = p_mean.clone();
+                        let mut lpp = lnp_mean.clone();
+                        let mut lpm = lnp_mean.clone();
+                        lpp[h] += eps_fd; pp[h] = lpp[h].exp();
+                        lpm[h] -= eps_fd; pm[h] = lpm[h].exp();
+                        let wp = eval_w_mean(theta, &pp, &lpp, m_mean);
+                        let wm = eval_w_mean(theta, &pm, &lpm, m_mean);
+                        for j in 0..g {
+                            let kr = if j == h { 1.0 } else { 0.0 };
+                            let e_u = ((wp[j] - wm[j]) / (2.0 * eps_fd)) / w_den[j] - kr;
+                            out[j][h] = if compensated { e_u + e_exp[j] * w_den[h] } else { e_u };
+                        }
+                    }
+                    out
+                };
+
+                if etype == "expenditure" {
+                    let est = calc_exp_elast(&th, &w_hat_mean);
+                    let mut grad = vec![vec![0.0; np]; g];
+                    let mut tt = th.clone();
+                    for p in 0..np {
+                        let h = 1e-6 * (1.0 + tt[p].abs());
+                        let orig = tt[p];
+                        tt[p] = orig + h;
+                        let ep = calc_exp_elast(&tt, &w_hat_mean);
+                        tt[p] = orig - h;
+                        let em = calc_exp_elast(&tt, &w_hat_mean);
+                        tt[p] = orig;
+                        for j in 0..g { grad[j][p] = (ep[j] - em[j]) / (2.0 * h); }
+                    }
+                    println!("Expenditure elasticities");
+                    println!("{}", "-".repeat(78));
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
+                        "Expenditure", "Elasticity", "Std. err.", "z", "P>|z|", fmt_level(level)
+                    );
+                    println!("{}", "-".repeat(78));
+                    for j in 0..g {
+                        let mut v = 0.0;
+                        for a in 0..np {
+                            let mut rs = 0.0;
+                            for b in 0..np { rs += vcov_final[a][b] * grad[j][b]; }
+                            v += grad[j][a] * rs;
+                        }
+                        print_row(&display_labels[j], est[j], v.max(0.0).sqrt());
+                    }
+                    println!("{}", "-".repeat(78));
+                } else {
+                    let is_comp = etype == "compensated";
+                    let est = calc_price_elast(&th, &w_hat_mean, is_comp);
+                    let hdr = if is_comp {
+                        "Compensated (Hicksian) price elasticities"
+                    } else {
+                        "Uncompensated (Marshallian) price elasticities"
+                    };
+                    println!("{hdr}");
+                    println!("{}", "-".repeat(78));
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
+                        "Price", "Elasticity", "Std. err.", "z", "P>|z|", fmt_level(level)
+                    );
+                    println!("{}", "-".repeat(78));
+                    let mut tt = th.clone();
+                    let mut grads = vec![vec![vec![0.0; np]; g]; g];
+                    for p in 0..np {
+                        let h = 1e-6 * (1.0 + tt[p].abs());
+                        let orig = tt[p];
+                        tt[p] = orig + h;
+                        let ep = calc_price_elast(&tt, &w_hat_mean, is_comp);
+                        tt[p] = orig - h;
+                        let em = calc_price_elast(&tt, &w_hat_mean, is_comp);
+                        tt[p] = orig;
+                        for j in 0..g {
+                            for hh in 0..g {
+                                grads[j][hh][p] = (ep[j][hh] - em[j][hh]) / (2.0 * h);
+                            }
+                        }
+                    }
+                    for j in 0..g {
+                        println!("{}", display_labels[j]);
+                        for hh in 0..g {
+                            let mut v = 0.0;
+                            for a in 0..np {
+                                let mut rs = 0.0;
+                                for b in 0..np { rs += vcov_final[a][b] * grads[j][hh][b]; }
+                                v += grads[j][hh][a] * rs;
+                            }
+                            print_row(&display_labels[hh], est[j][hh], v.max(0.0).sqrt());
+                        }
+                    }
+                    println!("{}", "-".repeat(78));
+                }
+                println!("Note: Elasticities are calculated at prices', demographic variables', and");
+                println!("      expenditure means.");
+            }
         }
         Ok(())
     }
@@ -12318,6 +13120,11 @@ impl Interpreter {
                     VceMode::Cluster(cv) => Some((fitted.n_clust.unwrap_or(0), cv.as_str())),
                     _ => None,
                 };
+                let hac_lags = fitted
+                    .extra_e
+                    .get("wmatrix_lags")
+                    .and_then(Cell::as_number)
+                    .map(|v| v as usize);
                 Self::print_gmm_output(
                     px,
                     pz,
@@ -12326,7 +13133,9 @@ impl Interpreter {
                     wmat_disp,
                     is_robust_vce,
                     clust_info,
+                    hac_lags,
                     &fitted.term_names,
+                    None,
                     &fitted.coefs,
                     &fitted.vcov,
                     inst_disp,
@@ -12388,7 +13197,10 @@ impl Interpreter {
         // With `onestep`, print Unadjusted unless wmatrix(robust|cluster) was explicitly specified.
         let (wmat_e, wmat_disp) = if onestep
             && !(wmat_specified
-                && matches!(wmat_mode, GmmWType::Robust | GmmWType::Cluster(_)))
+                && matches!(
+                    wmat_mode,
+                    GmmWType::Robust | GmmWType::Cluster(_) | GmmWType::HacNw(_)
+                ))
         {
             ("unadjusted", "Unadjusted".to_string())
         } else {
@@ -12541,11 +13353,16 @@ impl Interpreter {
             None
         };
 
+        let _ = &user_init;
         let (
             n,
             pz,
+            px_eff,
             dep_col,
             dep_name,
+            param_labels_eff,
+            legend_labels_eff,
+            eq_aliases,
             inst_names,
             coefs,
             vcov,
@@ -12568,30 +13385,127 @@ impl Interpreter {
                 .collect();
             let dep_col = dataset.column_index(dep_tok)?;
             let dep_name = dataset.variables[dep_col].name.clone();
-            let x_cols: Vec<Option<usize>> = terms
-                .iter()
-                .map(|t| match &t.var_name {
-                    Some(v) => dataset.column_index(v).map(Some),
-                    None => Ok(None),
-                })
-                .collect::<Result<_, _>>()?;
-            let z_cols = if inst_spec.is_empty() {
-                Vec::new()
+
+            // Expand factor variables / interactions inside linear-combination and term expressions
+            let mut x_terms: Vec<Option<crate::regression::DesignTerm>> = Vec::new();
+            let mut x_signs: Vec<f64> = Vec::new();
+            let mut param_labels_eff: Vec<String> = Vec::new();
+            let mut legend_labels_eff: Vec<String> = Vec::new();
+            let mut eq_aliases: Vec<(String, usize)> = Vec::new();
+            let mut init_vals_eff: Vec<f64> = Vec::new();
+            let mut seen_x_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+            // Collect raw tokens from consecutive `{xb:...}` terms so `expand_rhs_design` sees main effects
+            let mut idx_t = 0usize;
+            while idx_t < terms.len() {
+                let t = &terms[idx_t];
+                match &t.var_name {
+                    None => {
+                        let pid = param_labels_eff.len();
+                        param_labels_eff.push(t.label.clone());
+                        legend_labels_eff.push(t.label.clone());
+                        if let Some(ref eqp) = t.eq_prefix {
+                            eq_aliases.push((format!("{eqp}:{}", t.label), pid));
+                        }
+                        x_terms.push(None);
+                        x_signs.push(t.sign);
+                        init_vals_eff.push(init_vals[idx_t]);
+                        idx_t += 1;
+                    }
+                    Some(v) => {
+                        // Group contiguous terms sharing the same eq_prefix & sign for joint factor expansion
+                        if Self::gmm_is_fv_token(v) {
+                            let eqp = t.eq_prefix.clone();
+                            let sgn = t.sign;
+                            let mut group_toks = Vec::new();
+                            let mut ibn_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
+                            let start_idx = idx_t;
+                            while idx_t < terms.len() {
+                                let tt = &terms[idx_t];
+                                if tt.eq_prefix == eqp && tt.sign == sgn {
+                                    if let Some(ref vv) = tt.var_name {
+                                        if Self::gmm_is_fv_token(vv) {
+                                            let vl = vv.to_ascii_lowercase();
+                                            if let Some(rest) = vl.strip_prefix("ibn.") {
+                                                let base = rest.split('#').next().unwrap_or(rest);
+                                                ibn_vars.insert(base.to_string());
+                                            }
+                                            group_toks.push(vv.clone());
+                                            idx_t += 1;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                break;
+                            }
+                            let (exp_names, exp_terms) = expand_rhs_design(dataset, &group_toks, &row_indices)?;
+                            // Track the first (lowest) level of any `ibn.` variable so coeflegend prints `0bn.<var>`
+                            let mut ibn_first: HashMap<String, String> = HashMap::new();
+                            for nm in &exp_names {
+                                let head = nm.split('#').next().unwrap_or(nm);
+                                if let Some((lv, vn)) = head.split_once('.') {
+                                    let vlow = vn.to_ascii_lowercase();
+                                    if ibn_vars.contains(&vlow) && !ibn_first.contains_key(&vlow) {
+                                        ibn_first.insert(vlow, lv.to_string());
+                                    }
+                                }
+                            }
+                            for (en, et) in exp_names.into_iter().zip(exp_terms) {
+                                if !seen_x_names.insert(en.clone()) {
+                                    continue;
+                                }
+                                let leg = Self::gmm_format_bn_legend(&en, &ibn_first);
+                                let pid = param_labels_eff.len();
+                                param_labels_eff.push(en.clone());
+                                legend_labels_eff.push(leg);
+                                if let Some(ref ep) = eqp {
+                                    eq_aliases.push((format!("{ep}:{en}"), pid));
+                                }
+                                x_terms.push(Some(et));
+                                x_signs.push(sgn);
+                                init_vals_eff.push(init_vals[start_idx]);
+                            }
+                        } else {
+                            let c = dataset.column_index(v)?;
+                            let pid = param_labels_eff.len();
+                            param_labels_eff.push(t.label.clone());
+                            legend_labels_eff.push(t.label.clone());
+                            if let Some(ref eqp) = t.eq_prefix {
+                                eq_aliases.push((format!("{eqp}:{}", t.label), pid));
+                            }
+                            x_terms.push(Some(crate::regression::DesignTerm::Continuous(c)));
+                            x_signs.push(t.sign);
+                            init_vals_eff.push(init_vals[idx_t]);
+                            idx_t += 1;
+                        }
+                    }
+                }
+            }
+            let px_eff = param_labels_eff.len();
+            let user_init_eff: Option<Vec<f64>> = if from_raw.is_some() || has_brace_init {
+                let mut v = init_vals_eff;
+                for x in &mut v {
+                    if !x.is_finite() { *x = 0.0; }
+                }
+                Some(v)
             } else {
-                expand_varlist_columns(dataset, &inst_spec)?
+                None
             };
-            let mut z_names: Vec<String> = z_cols
-                .iter()
-                .map(|&c| dataset.variables[c].name.clone())
-                .collect();
+
+            let (mut z_names, z_terms) = if inst_spec.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                let itoks = Self::split_fv_tokens(&inst_spec);
+                expand_rhs_design(dataset, &itoks, &row_indices)?
+            };
             if !inst_nocons {
                 z_names.push("_cons".to_string());
             }
             let pz = z_names.len();
-            if pz < px {
+            if pz < px_eff {
                 return Err(rc_err(
                     498,
-                    format!("gmm: model is underidentified ({pz} moments < {px} parameters)"),
+                    format!("gmm: model is underidentified ({pz} moments < {px_eff} parameters)"),
                 ));
             }
 
@@ -12629,26 +13543,26 @@ impl Interpreter {
                     }
                 }
                 let mut ok = true;
-                let mut xr = Vec::with_capacity(px);
-                for (j, &xc_opt) in x_cols.iter().enumerate() {
-                    match xc_opt {
-                        Some(c) => {
-                            if let Some(v) = row[c].as_number() {
-                                xr.push(terms[j].sign * v);
+                let mut xr = Vec::with_capacity(px_eff);
+                for (j, xt_opt) in x_terms.iter().enumerate() {
+                    match xt_opt {
+                        Some(dt) => {
+                            if let Some(v) = dt.eval(row) {
+                                xr.push(x_signs[j] * v);
                             } else {
                                 ok = false;
                                 break;
                             }
                         }
-                        None => xr.push(terms[j].sign),
+                        None => xr.push(x_signs[j]),
                     }
                 }
                 if !ok {
                     continue;
                 }
                 let mut zr = Vec::with_capacity(pz);
-                for &c in &z_cols {
-                    if let Some(v) = row[c].as_number() {
+                for zt in &z_terms {
+                    if let Some(v) = zt.eval(row) {
                         zr.push(v);
                     } else {
                         ok = false;
@@ -12716,8 +13630,8 @@ impl Interpreter {
                 | GmmNlKind::Normal
                 | GmmNlKind::ProbitScore => {
                     // Stata `gmm` starts from b = 0 by default (matches optimize() step 1 -> step 2).
-                    let zero_init = vec![0.0_f64; px];
-                    let init_slice = user_init.as_deref().unwrap_or(zero_init.as_slice());
+                    let zero_init = vec![0.0_f64; px_eff];
+                    let init_slice = user_init_eff.as_deref().unwrap_or(zero_init.as_slice());
                     Self::fit_nl_gmm(
                         &y_v,
                         &x_r,
@@ -12737,8 +13651,12 @@ impl Interpreter {
             (
                 n,
                 pz,
+                px_eff,
                 dep_col,
                 dep_name,
+                param_labels_eff,
+                legend_labels_eff,
+                eq_aliases,
                 z_names,
                 b_hat,
                 vcov,
@@ -12750,6 +13668,8 @@ impl Interpreter {
                 n_clust_vce,
             )
         };
+        let px = px_eff;
+        let param_labels = param_labels_eff;
 
         let j_df = (pz as i64 - px as i64).max(0) as f64;
         let j_stat_store = if pz == px { f64::NAN } else { j_stat };
@@ -12763,8 +13683,15 @@ impl Interpreter {
 
         let vce_enum = match &vce_mode {
             GmmWType::Unadjusted => VceMode::Ols,
-            GmmWType::Robust => VceMode::Robust,
+            GmmWType::Robust | GmmWType::HacNw(_) => VceMode::Robust,
             GmmWType::Cluster(cv) => VceMode::Cluster(cv.clone()),
+        };
+        let hac_lags = match &vce_mode {
+            GmmWType::HacNw(l) => Some(*l),
+            _ => match &wmat_mode {
+                GmmWType::HacNw(l) => Some(*l),
+                _ => None,
+            },
         };
 
         let mut extra_e = HashMap::new();
@@ -12777,6 +13704,10 @@ impl Interpreter {
         extra_e.insert("wmatrix".to_string(), Cell::String(wmat_e.to_string()));
         extra_e.insert("wmatrix_disp".to_string(), Cell::String(wmat_disp.clone()));
         extra_e.insert("vce".to_string(), Cell::String(vce_mode.as_e_str().to_string()));
+        if let Some(lags) = hac_lags {
+            extra_e.insert("wmatrix_lags".to_string(), Cell::Number(lags as f64));
+            extra_e.insert("vcetype".to_string(), Cell::String("HAC".to_string()));
+        }
         extra_e.insert("converged".to_string(), Cell::Number(if converged { 1.0 } else { 0.0 }));
         extra_e.insert("ic".to_string(), Cell::Number(ic as f64));
         extra_e.insert("Q".to_string(), Cell::Number(q_val));
@@ -12821,7 +13752,7 @@ impl Interpreter {
             term_names: param_labels.clone(),
             terms: Vec::new(),
             coefs: coefs.clone(),
-            ses,
+            ses: ses.clone(),
             vcov: vcov.clone(),
             noconstant: false,
             sample_mask: sample_mask.clone(),
@@ -12863,7 +13794,9 @@ impl Interpreter {
                 &wmat_disp,
                 !matches!(vce_mode, GmmWType::Unadjusted),
                 clust_info,
+                hac_lags,
                 &param_labels,
+                Some(&legend_labels_eff),
                 &coefs,
                 &vcov,
                 &inst_str,
@@ -12872,9 +13805,15 @@ impl Interpreter {
             );
         }
 
+        let mut b_map = fitted.coef_map();
+        let mut se_map = fitted.se_map();
+        for (alias, pid) in &eq_aliases {
+            b_map.entry(alias.clone()).or_insert(coefs[*pid]);
+            se_map.entry(alias.clone()).or_insert(ses[*pid]);
+        }
         self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
+        self.b_coefs = Some(b_map);
+        self.se_coefs = Some(se_map);
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         self.store_fitted_regression(fitted);
         self.e_matrices.insert("b".to_string(), b_mat);
@@ -13160,26 +14099,23 @@ impl Interpreter {
                 }
                 x_col_map.push(m);
             }
-            let mut z_cols_eq: Vec<Vec<usize>> = Vec::with_capacity(n_eq);
+            let mut z_terms_eq: Vec<Vec<crate::regression::DesignTerm>> = Vec::with_capacity(n_eq);
             let mut z_names_eq: Vec<Vec<String>> = Vec::with_capacity(n_eq);
             let mut pz_offsets: Vec<usize> = Vec::with_capacity(n_eq + 1);
             pz_offsets.push(0);
             for (spec, nocons) in &eq_inst_specs {
-                let cols = if spec.is_empty() {
-                    Vec::new()
+                let (mut names, terms_z) = if spec.is_empty() {
+                    (Vec::new(), Vec::new())
                 } else {
-                    expand_varlist_columns(ds, spec)?
+                    let itoks = Self::split_fv_tokens(spec);
+                    expand_rhs_design(ds, &itoks, &row_indices)?
                 };
-                let mut names: Vec<String> = cols
-                    .iter()
-                    .map(|&c| ds.variables[c].name.clone())
-                    .collect();
                 if !nocons {
                     names.push("_cons".to_string());
                 }
                 let next_off = pz_offsets.last().copied().unwrap() + names.len();
                 pz_offsets.push(next_off);
-                z_cols_eq.push(cols);
+                z_terms_eq.push(terms_z);
                 z_names_eq.push(names);
             }
             let pz = *pz_offsets.last().unwrap();
@@ -13238,8 +14174,8 @@ impl Interpreter {
                     }
                     x_tmp.push(xr);
                     let mut zr = Vec::with_capacity(z_names_eq[ei].len());
-                    for &c in &z_cols_eq[ei] {
-                        if let Some(v) = row[c].as_number() {
+                    for zt in &z_terms_eq[ei] {
+                        if let Some(v) = zt.eval(row) {
                             zr.push(v);
                         } else {
                             ok = false;
@@ -13416,6 +14352,39 @@ impl Interpreter {
                             }
                         }
                     }
+                    GmmWType::HacNw(lags) => {
+                        let mut m_all = vec![vec![0.0; pz]; n];
+                        for i in 0..n {
+                            for ei in 0..n_eq {
+                                let off = pz_offsets[ei];
+                                let ui = u[ei][i];
+                                for a in 0..z_names_eq[ei].len() {
+                                    m_all[i][off + a] = ui * z_eq[ei][i][a];
+                                }
+                            }
+                        }
+                        for i in 0..n {
+                            for a in 0..pz {
+                                let ma = m_all[i][a] / nf;
+                                for b in 0..pz {
+                                    s[a][b] += ma * m_all[i][b];
+                                }
+                            }
+                        }
+                        let max_l = (*lags).min(n.saturating_sub(1));
+                        for l in 1..=max_l {
+                            let wl = (1.0 - (l as f64) / ((*lags + 1) as f64)) / nf;
+                            for t in l..n {
+                                for a in 0..pz {
+                                    let mta = m_all[t][a];
+                                    let mtla = m_all[t - l][a];
+                                    for b in 0..pz {
+                                        s[a][b] += wl * (mta * m_all[t - l][b] + mtla * m_all[t][b]);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     GmmWType::Cluster(_) => {
                         if let Some(cids) = cids {
                             let max_c = cids.iter().copied().max().map(|m| m + 1).unwrap_or(0);
@@ -13586,7 +14555,7 @@ impl Interpreter {
         let ses: Vec<f64> = (0..px).map(|j| vcov[j][j].max(0.0).sqrt()).collect();
         let vce_enum = match vce_mode {
             GmmWType::Unadjusted => VceMode::Ols,
-            GmmWType::Robust => VceMode::Robust,
+            GmmWType::Robust | GmmWType::HacNw(_) => VceMode::Robust,
             GmmWType::Cluster(cv) => VceMode::Cluster(cv.clone()),
         };
 
@@ -13765,8 +14734,89 @@ impl Interpreter {
                 }
                 Ok(GmmWType::Cluster(cv.to_string()))
             }
+            "hac" => {
+                let (kernel, lag_s) = split_word(rest.trim());
+                let kl = kernel.to_ascii_lowercase();
+                if kl != "nw" && kl != "nwest" && kl != "bartlett" {
+                    return Err(rc_err(198, format!("gmm {opt_name}(hac {kernel}) is not implemented")));
+                }
+                let lag_tok = lag_s.split_whitespace().next().unwrap_or("");
+                let lags = lag_tok
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid HAC lag specification: {lag_s}")))?;
+                Ok(GmmWType::HacNw(lags))
+            }
             other => Err(rc_err(198, format!("gmm {opt_name}({other}) is not implemented"))),
         }
+    }
+
+    fn split_fv_tokens(s: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut pdepth = 0usize;
+        for ch in s.chars() {
+            match ch {
+                '(' => {
+                    pdepth += 1;
+                    cur.push(ch);
+                }
+                ')' => {
+                    pdepth = pdepth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                c if c.is_whitespace() && pdepth == 0 => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                _ => cur.push(ch),
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    fn gmm_is_fv_token(tok: &str) -> bool {
+        if tok.contains('#') || tok.contains('(') {
+            return true;
+        }
+        let low = tok.to_ascii_lowercase();
+        if low.starts_with("i.")
+            || low.starts_with("c.")
+            || low.starts_with("bn.")
+            || low.starts_with("ib")
+            || low.starts_with("o.")
+        {
+            return true;
+        }
+        if let Some((pfx, _)) = low.split_once('.') {
+            let stripped = pfx.trim_end_matches("bn").trim_end_matches('b').trim_end_matches('o');
+            if !stripped.is_empty() && stripped.parse::<f64>().is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn gmm_format_bn_legend(name: &str, ibn_first: &HashMap<String, String>) -> String {
+        if ibn_first.is_empty() {
+            return name.to_string();
+        }
+        let parts: Vec<String> = name
+            .split('#')
+            .map(|part| {
+                if let Some((lv, vn)) = part.split_once('.') {
+                    let vlow = vn.to_ascii_lowercase();
+                    if ibn_first.get(&vlow).is_some_and(|fl| fl == lv) {
+                        return format!("{lv}bn.{vn}");
+                    }
+                }
+                part.to_string()
+            })
+            .collect();
+        parts.join("#")
     }
 
     fn parse_gmm_brace_param(raw: &str) -> Option<(String, Option<f64>)> {
@@ -13840,14 +14890,19 @@ impl Interpreter {
         for (sign, part) in raw_parts {
             if part.starts_with('{') && part.ends_with('}') {
                 let inner = &part[1..part.len() - 1];
-                if let Some((_, vars_s)) = inner.split_once(':') {
-                    for tok in split_names(vars_s.trim()) {
+                if let Some((eq_s, vars_s)) = inner.split_once(':') {
+                    let eq_pref = {
+                        let t = eq_s.trim();
+                        if t.is_empty() { None } else { Some(t.to_string()) }
+                    };
+                    for tok in Self::split_fv_tokens(vars_s.trim()) {
                         if tok == "_cons" {
                             terms.push(GmmIndexTerm {
                                 var_name: None,
                                 sign,
                                 label: "_cons".to_string(),
                                 init_val: None,
+                                eq_prefix: eq_pref.clone(),
                             });
                         } else {
                             terms.push(GmmIndexTerm {
@@ -13855,6 +14910,7 @@ impl Interpreter {
                                 sign,
                                 label: tok,
                                 init_val: None,
+                                eq_prefix: eq_pref.clone(),
                             });
                         }
                     }
@@ -13866,6 +14922,7 @@ impl Interpreter {
                         sign,
                         label: format!("/{pname}"),
                         init_val,
+                        eq_prefix: None,
                     });
                     continue;
                 }
@@ -13893,6 +14950,7 @@ impl Interpreter {
                         sign,
                         label: format!("/{pname}"),
                         init_val,
+                        eq_prefix: None,
                     });
                     continue;
                 }
@@ -13902,6 +14960,7 @@ impl Interpreter {
                         sign,
                         label: format!("/{pname}"),
                         init_val,
+                        eq_prefix: None,
                     });
                     continue;
                 }
@@ -13940,6 +14999,35 @@ impl Interpreter {
                         let eza = e2 * z_r[i][a];
                         for b in 0..pz {
                             s[a][b] += eza * z_r[i][b];
+                        }
+                    }
+                }
+            }
+            GmmWType::HacNw(lags) => {
+                // Newey-West Bartlett-kernel HAC: S = Gamma_0 + sum_{l=1}^{L} (1 - l/(L+1)) (Gamma_l + Gamma_l')
+                for i in 0..n {
+                    let e2 = u[i] * u[i] / nf;
+                    for a in 0..pz {
+                        let eza = e2 * z_r[i][a];
+                        for b in 0..pz {
+                            s[a][b] += eza * z_r[i][b];
+                        }
+                    }
+                }
+                let max_l = (*lags).min(n.saturating_sub(1));
+                for l in 1..=max_l {
+                    let wl = (1.0 - (l as f64) / ((*lags + 1) as f64)) / nf;
+                    for t in l..n {
+                        let ut = u[t];
+                        let utl = u[t - l];
+                        for a in 0..pz {
+                            let mta = ut * z_r[t][a];
+                            let mtla = utl * z_r[t - l][a];
+                            for b in 0..pz {
+                                let mtb = ut * z_r[t][b];
+                                let mtlb = utl * z_r[t - l][b];
+                                s[a][b] += wl * (mta * mtlb + mtla * mtb);
+                            }
                         }
                     }
                 }
@@ -14213,7 +15301,9 @@ impl Interpreter {
         wmat_disp: &str,
         is_robust_vce: bool,
         clust_info: Option<(usize, &str)>,
+        hac_lags: Option<usize>,
         param_labels: &[String],
+        legend_labels: Option<&[String]>,
         coefs: &[f64],
         vcov: &[Vec<f64>],
         inst_str: &str,
@@ -14236,8 +15326,10 @@ impl Interpreter {
         if let Some((g, cvar)) = clust_info {
             println!("{:>78}", format!("(Std. err. adjusted for {g} clusters in {cvar})"));
         }
+        let leg_slice = legend_labels.unwrap_or(param_labels);
         let lbl_w = param_labels
             .iter()
+            .chain(leg_slice.iter())
             .map(|l| l.len())
             .max()
             .unwrap_or(12)
@@ -14247,14 +15339,16 @@ impl Interpreter {
         if coeflegend {
             println!("{:>lbl_w$} | Coefficient  Legend", "");
             println!("{}+{}", "-".repeat(lbl_w + 1), "-".repeat(64));
-            for (j, lbl) in param_labels.iter().enumerate() {
-                let leg = format!("_b[{lbl}]");
-                println!("{lbl:>lbl_w$} | {:>11}  {leg}", fmt_g(coefs[j], 9));
+            for j in 0..px {
+                let leg = format!("_b[{}]", leg_slice[j]);
+                println!("{:>lbl_w$} | {:>11}  {leg}", leg_slice[j], fmt_g(coefs[j], 9));
             }
             println!("{sep}");
         } else {
             let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - level / 100.0) / 2.0);
-            if is_robust_vce {
+            if hac_lags.is_some() {
+                println!("{:>lbl_w$}   {:>11} {:>10}", "", "", "HAC");
+            } else if is_robust_vce {
                 println!("{:>lbl_w$}   {:>11} {:>10}", "", "", "Robust");
             }
             println!(
@@ -14286,6 +15380,9 @@ impl Interpreter {
         }
         if !inst_str.is_empty() {
             println!("Instruments for equation 1: {inst_str}");
+        }
+        if let Some(lags) = hac_lags {
+            println!("HAC standard errors based on Bartlett kernel with {lags} lags.");
         }
     }
 
@@ -16813,6 +17910,7 @@ enum GmmWType {
     Unadjusted,
     Robust,
     Cluster(String),
+    HacNw(usize),
 }
 
 impl GmmWType {
@@ -16821,6 +17919,7 @@ impl GmmWType {
             GmmWType::Unadjusted => "unadjusted",
             GmmWType::Robust => "robust",
             GmmWType::Cluster(_) => "cluster",
+            GmmWType::HacNw(_) => "hac",
         }
     }
 
@@ -16829,6 +17928,7 @@ impl GmmWType {
             GmmWType::Unadjusted => "Unadjusted".to_string(),
             GmmWType::Robust => "Robust".to_string(),
             GmmWType::Cluster(cv) => format!("Cluster ({cv})"),
+            GmmWType::HacNw(lags) => format!("HAC Bartlett {lags}"),
         }
     }
 }
@@ -16848,5 +17948,6 @@ struct GmmIndexTerm {
     sign: f64,
     label: String,
     init_val: Option<f64>,
+    eq_prefix: Option<String>,
 }
 

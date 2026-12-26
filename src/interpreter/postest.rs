@@ -13573,10 +13573,21 @@ impl Interpreter {
         }
         if matches!(self.e_results.get("model"), Some(Cell::String(m)) if m == "cdouglas") {
             let n = self.e_results.get("N").and_then(Cell::as_number).unwrap_or(0.0) as usize;
+            let (_, opts_p) = split_comma(rest.trim());
+            let low_opts = opts_p.to_ascii_lowercase();
             if !quiet {
-                println!("{:<48}Number of obs   = {:>9}", "Expenditure elasticities", coef_table::fmt_int_commas(n));
-                println!("No standard errors are displayed because all elasticities are");
-                println!("identically equal to one.");
+                if low_opts.contains("uncomp") {
+                    println!("{:<48}Number of obs   = {:>9}", "Uncompensated (Marshallian) price elasticities", coef_table::fmt_int_commas(n));
+                    println!("No standard errors are displayed because all own-price elasticities");
+                    println!("are identically equal to -1 and all cross-price elasticities are");
+                    println!("identically equal to 0.");
+                } else if low_opts.contains("comp") {
+                    println!("{:<48}Number of obs   = {:>9}", "Compensated (Hicksian) price elasticities", coef_table::fmt_int_commas(n));
+                } else {
+                    println!("{:<48}Number of obs   = {:>9}", "Expenditure elasticities", coef_table::fmt_int_commas(n));
+                    println!("No standard errors are displayed because all elasticities are");
+                    println!("identically equal to one.");
+                }
             }
             return Ok(());
         }
