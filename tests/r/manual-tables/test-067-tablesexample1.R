@@ -50,7 +50,7 @@ test_that("tablesexample1: table combines means, standard deviations, and correl
       "matrix list vechrow",
       'label variable bpsystol "BP"',
       "table (result coleq) (colname), statistic(mean age weight bpsystol) statistic(sd age weight bpsystol) command(corr=(vech(r(C))') sig=(vech(r(sig))'): pwcorr age weight bpsystol, sig) nformat(%5.2f mean sd)",
-      'collect style cell result[corr], maximum(0.99, label("-")) nformat(%6.4f) halign(center)',
+      'collect style cell result[corr], maximum(0.99, label(" - ")) nformat(%6.4f) halign(center)',
       'collect stars sig 0.01 "***" 0.05 "**" 0.1 "*", attach(corr) shownote',
       "collect layout (colname) (result[mean sd] coleq#result[corr])",
       "collect style header result[corr], level(hide)",

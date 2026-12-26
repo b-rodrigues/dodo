@@ -17,19 +17,23 @@ test_that("collectsave: save current collection with default and custom filename
       "collect save",
       'display "COLL=" s(collection)',
       'display "FILE=" s(filename)',
-      "collect save myfile",
-      'display "FILE2=" s(filename)'
+      "collect save means",
+      'display "FILE2=" s(filename)',
+      "collect use means",
+      'display "CUR3=" s(current)',
+      'display "FILE3=" s(filename)'
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_true(file.exists(file.path(res$workdir, "default.stjson")))
-  expect_true(file.exists(file.path(res$workdir, "myfile.stjson")))
+  expect_true(file.exists(file.path(res$workdir, "means.stjson")))
   expect_manual_output_match(res, "saved to file default\\.stjson")
   expect_equal(manual_tag(res, "COLL"), "default")
   expect_true(grepl("default", manual_tag(res, "FILE")))
-  expect_true(grepl("myfile", manual_tag(res, "FILE2")))
+  expect_true(grepl("means", manual_tag(res, "FILE2")))
+  expect_true(grepl("means", manual_tag(res, "FILE3")))
 })
 
 test_that("collectsave: name() saves another collection and replace overwrites", {

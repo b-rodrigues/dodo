@@ -19,7 +19,11 @@ test_that("collectstyleshowbase: manual example default shows all base levels", 
       'use "nhanes2.dta", clear',
       "collect clear",
       "quietly: collect _r_b _r_se: regress bpsystol sex##agegrp",
-      "collect layout (colname) (result)"
+      "collect layout (colname) (result)",
+      "collect style showbase factor",
+      "collect preview",
+      "collect style showbase off",
+      "collect preview"
     ),
     data = "nhanes2"
   )
@@ -46,7 +50,8 @@ test_that("collectstyleshowbase: factor keeps main-effect bases and hides intera
       "quietly: collect _r_b _r_se: regress bpsystol sex##agegrp",
       "collect style showbase factor",
       'display "COLL=" s(collection)',
-      "collect layout (colname) (result)"
+      "collect layout (colname) (result)",
+      "collect preview"
     ),
     data = "nhanes2"
   )
@@ -71,7 +76,8 @@ test_that("collectstyleshowbase: off hides all base levels", {
       "collect clear",
       "quietly: collect _r_b _r_se: regress bpsystol sex##agegrp",
       "collect style showbase off",
-      "collect layout (colname) (result)"
+      "collect layout (colname) (result)",
+      "collect preview"
     ),
     data = "nhanes2"
   )

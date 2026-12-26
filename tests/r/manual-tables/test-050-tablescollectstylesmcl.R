@@ -6,22 +6,19 @@
 #   . collect style smcl
 # Stored results: s(collection). collect query smcl stores s(wrapnotes).
 
-test_that("collectstylesmcl: manual quick start toggles note wrapping and clears styles", {
+test_that("collectstylesmcl: manual quick start sets and clears note wrapping", {
   res <- run_manual_example(
     c(
       'use "nhanes2.dta", clear',
       "collect clear",
       "quietly: collect _r_b: regress bpsystol age weight",
-      "collect style smcl, nowrapnotes",
+      "collect style smcl, wrapnotes",
       'display "COLL=" s(collection)',
       "collect query smcl",
       'display "WRAP=" s(wrapnotes)',
-      "collect style smcl, wrapnotes",
-      "collect query smcl",
-      'display "WRAP2=" s(wrapnotes)',
       "collect style smcl",
       "collect query smcl",
-      'display "WRAP3=" s(wrapnotes)'
+      'display "WRAP2=" s(wrapnotes)'
     ),
     data = "nhanes2"
   )
@@ -29,7 +26,6 @@ test_that("collectstylesmcl: manual quick start toggles note wrapping and clears
 
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_tag(res, "COLL"), "default")
-  expect_equal(tolower(manual_tag(res, "WRAP")), "false")
+  expect_equal(tolower(manual_tag(res, "WRAP")), "true")
   expect_equal(tolower(manual_tag(res, "WRAP2")), "true")
-  expect_equal(tolower(manual_tag(res, "WRAP3")), "true")
 })

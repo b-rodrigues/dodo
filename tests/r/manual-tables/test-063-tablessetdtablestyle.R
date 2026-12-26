@@ -1,17 +1,25 @@
 # Stata 19 Customizable Tables and Collected Results Reference Manual — set dtable style
 # https://www.stata.com/manuals/tablessetdtable_style.pdf
 #
-# Remarks:
+# Remarks examples:
+#   . collect style save tabstyle.stjson
+#   . set dtable_style tabstyle
 #   . display c(dtable_style)
-# The default setting is dtable, meaning dtable uses style-dtable.stjson.
+# The default setting is dtable.
 
-test_that("setdtablestyle: default and named style settings are reported", {
+test_that("setdtablestyle: save style, set dtable_style, and display match the manual", {
   res <- run_manual_example(
     c(
+      'use "auto.dta", clear',
+      "collect clear",
+      "summarize mpg",
+      "collect get r(mean), tags(dim1[a])",
       'display "INITIAL=" c(dtable_style)',
-      "set dtable_style anova",
-      'display "ANOVA=" c(dtable_style)',
-      "set dtable style dtable",
+      "collect style save tabstyle.stjson",
+      "set dtable_style tabstyle",
+      'display "SET=" c(dtable_style)',
+      "display c(dtable_style)",
+      "set dtable_style dtable",
       'display "DEFAULT=" c(dtable_style)'
     )
   )
@@ -19,6 +27,7 @@ test_that("setdtablestyle: default and named style settings are reported", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_tag(res, "INITIAL"), "dtable")
-  expect_equal(manual_tag(res, "ANOVA"), "anova")
+  expect_true(file.exists(file.path(res$workdir, "tabstyle.stjson")))
+  expect_equal(manual_tag(res, "SET"), "tabstyle")
   expect_equal(manual_tag(res, "DEFAULT"), "dtable")
 })

@@ -46,12 +46,13 @@ test_that("collecttitle: manual example adds a custom title to the table", {
 })
 
 test_that("collecttitle: collect title, clear removes the custom title", {
+  # Quick start: collect title "Model comparison"; collect title, clear
   res <- run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect clear",
       "quietly: collect _r_b: regress bpsystol i.agegrp",
-      'collect title "Temporary title"',
+      'collect title "Model comparison"',
       "collect title, clear",
       "collect layout (colname) (result)"
     ),
@@ -60,6 +61,6 @@ test_that("collecttitle: collect title, clear removes the custom title", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_no_match(res, "Temporary title")
+  expect_manual_output_no_match(res, "Model comparison")
   expect_manual_output_match(res, "30[-–]\\s*39\\s+2\\.89081")
 })

@@ -21,7 +21,9 @@ test_that("collectdims: manual example lists dimensions and level counts", {
       'display "DIMSIZES=" s(dimsizes)',
       "collect layout (colname) (result)",
       "collect style row stack, nobinder",
-      "collect preview"
+      "collect preview",
+      "collect style cell header_cell_contents[factor], font(, bold)",
+      "collect export file1.pdf, replace"
     ),
     data = "nhanes2"
   )
@@ -53,6 +55,7 @@ test_that("collectdims: manual example lists dimensions and level counts", {
   expect_manual_output_match(res, "MW\\s+-\\.2557304\\s+\\.5639774")
   expect_manual_output_match(res, "Female\\s+\\.8293424\\s+\\.4141099")
   expect_manual_output_match(res, "Intercept\\s+70\\.57774\\s+1\\.243023")
+  expect_true(file.exists(file.path(res$workdir, "file1.pdf")))
 })
 
 test_that("collectdims: R oracle reproduces the regression coefficients", {

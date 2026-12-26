@@ -15,6 +15,9 @@ test_that("collectdrop: drop removes the named collection", {
       "collect create c1",
       "collect create c2",
       "collect drop c1",
+      "collect create c1",
+      "collect create c3",
+      "collect drop c1 c2",
       "collect dir"
     )
   )
@@ -22,7 +25,8 @@ test_that("collectdrop: drop removes the named collection", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_no_match(res, "c1")
-  expect_manual_output_match(res, "c2")
+  expect_manual_output_no_match(res, "c2")
+  expect_manual_output_match(res, "c3")
 })
 
 test_that("collectdrop: keep keeps only the named collection and restores default as current", {

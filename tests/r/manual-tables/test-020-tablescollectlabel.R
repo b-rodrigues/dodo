@@ -27,6 +27,7 @@ test_that("collectlabel: manual example labels dimension levels and previews", {
       "quietly: collect _r_b: regress bpsystol bmi age",
       "collect layout (colname) (cmdset#result)",
       "collect label list colname",
+      "collect label list cmdset, all",
       'collect label levels colname _cons "Constant", modify',
       'collect label levels cmdset 1 "Model 1" 2 "Model 2"',
       "collect preview"
@@ -42,6 +43,8 @@ test_that("collectlabel: manual example labels dimension levels and previews", {
   expect_manual_output_match(res, "_cons\\s+Intercept")
   expect_manual_output_match(res, "age\\s+Age \\(years\\)")
   expect_manual_output_match(res, "bmi\\s+Body mass index \\(BMI\\)")
+  expect_manual_output_match(res, "Dimension: cmdset")
+  expect_manual_output_match(res, "Label: Command results index")
   expect_manual_output_match(res, "Model 1\\s+Model 2")
   expect_manual_output_match(res, "Body mass index \\(BMI\\)\\s+1\\.656894\\s+1\\.304128")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.5883367")

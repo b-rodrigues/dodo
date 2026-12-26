@@ -16,7 +16,7 @@ test_that("collectlevelsof: list levels of the colname dimension", {
     c(
       'use "auto.dta", clear',
       "collect clear",
-      "quietly: collect: regress mpg displacement i.foreign",
+      "collect: regress mpg displacement i.foreign",
       "collect levelsof colname",
       'display "COLL=" s(collection)',
       'display "DIM=" s(dimname)',

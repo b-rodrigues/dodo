@@ -7,7 +7,7 @@
 # Stored results: s(collection). collect query tex stores s(centering) and
 # s(begintable).
 
-test_that("collectstyletex: manual quick start toggles centering in LaTeX exports", {
+test_that("collectstyletex: manual quick start sets and clears centering", {
   res <- run_manual_example(
     c(
       'use "nhanes2.dta", clear',
@@ -20,13 +20,12 @@ test_that("collectstyletex: manual quick start toggles centering in LaTeX export
       'display "CENTER=" s(centering)',
       'display "BEGINTABLE=" s(begintable)',
       "collect export table1.tex",
-      "collect style tex, centering",
+      "collect style tex",
+      'display "COLL2=" s(collection)',
       "collect query tex",
       'display "CENTER2=" s(centering)',
       'display "BEGINTABLE2=" s(begintable)',
-      "collect export table2.tex",
-      "collect style tex",
-      'display "COLL2=" s(collection)'
+      "collect export table2.tex"
     ),
     data = "nhanes2"
   )

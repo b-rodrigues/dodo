@@ -29,8 +29,9 @@ test_that("collectstylecolumn: manual example 1 shows duplicate headers once", {
       'use "nhanes2.dta", clear',
       "collect clear",
       "quietly: collect _r_b: regress bpsystol i.agegrp",
+      "collect layout (result) (colname)",
       "collect style column, dups(center)",
-      "collect layout (result) (colname)"
+      "collect preview"
     ),
     data = "nhanes2"
   )
@@ -66,6 +67,38 @@ test_that("collectstylecolumn: manual example 2 prints interaction headers", {
   expect_manual_output_match(res, "Female x Black")
   expect_manual_output_match(res, "Female x Other")
   expect_manual_output_match(res, "Coefficient\\s+-4\\.32\\s+0\\.84\\s+-2\\.18\\s+4\\.48\\s+0\\.37\\s+132\\.85")
+})
+
+test_that("collectstylecolumn: manual example 3 uses binder for factor levels", {
+  res <- run_manual_example(
+    c(
+      'use "nhanes2.dta", clear',
+      "collect clear",
+      "quietly: collect _r_b: regress bpsystol i.agegrp",
+      "collect layout (result) (colname)",
+      "collect style column, dups(center)",
+      "collect preview",
+      "collect create interaction",
+      "quietly: collect _r_b: regress bpsystol sex##race",
+      "collect style cell, nformat(%6.2f)",
+      "collect style showbase off",
+      "collect layout (result) (colname)",
+      'collect style column, delimiter(" x ")',
+      "collect style cell result, halign(center)",
+      "collect preview",
+      "collect set default",
+      'collect style column, binder(":")',
+      "collect style header agegrp, title(label)",
+      "collect preview"
+    ),
+    data = "nhanes2"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Age group:20[-–]\\s*29")
+  expect_manual_output_match(res, "Age group:30[-–]\\s*39")
+  expect_manual_output_match(res, "Coefficient\\s+0\\s+2\\.89081")
 })
 
 test_that("collectstylecolumn: R oracle confirms the regression coefficients", {

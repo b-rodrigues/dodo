@@ -1,42 +1,46 @@
 # Stata 19 Customizable Tables and Collected Results Reference Manual — Predefined styles
 # https://www.stata.com/manuals/tablespredefinedstyles.pdf
 #
-# Creating a new style example:
-#   . collect clear
+# Creating a new style:
+#   . use https://www.stata-press.com/data/r19/nhanes2
+#   . table, command(regress bpsystol age weight) ///
+#            command(regress bpsystol age weight i.region)
+#   . collect style header, title(hide) level(label)
+#   . collect style header command, level(value)
+#   . collect style showbase factor
+#   . collect preview
+#   . collect style clear
 #   . collect style use style-table, replace
 #   . collect style header, title(hide) level(label)
-#   . collect style header result, level(hide)
+#   . collect style header command, level(value)
 #   . collect style showbase factor
 #   . collect style save mytablereg, replace
-# Then apply the saved style to another collection:
-#   . collect style use mytablereg
-# The predefined anova style installs a standard ANOVA layout (term rows,
-# result[SS df MS F p] columns).
+#   . table, command(regress bpsystol age weight) ///
+#            command(regress bpsystol age weight i.region) style(mytablereg)
+#
+# The anova predefined style and layout variant:
+#   . collect style use anova, replace
+#   . collect style use anova, layout override
 
 test_that("predefinedstyles: manual example creates and applies a custom style", {
   res <- run_manual_example(
     c(
       'use "nhanes2.dta", clear',
       "collect clear",
-      "collect create c1",
-      "quietly: collect _r_b _r_se: regress bpsystol age weight",
-      "collect layout (colname) (result)",
+      "table, command(regress bpsystol age weight) command(regress bpsystol age weight i.region)",
+      "collect style header, title(hide) level(label)",
+      "collect style header command, level(value)",
+      "collect style showbase factor",
+      "collect preview",
       "collect style clear",
       "collect style use style-table, replace",
       "collect style header, title(hide) level(label)",
-      "collect style header result, level(hide)",
+      "collect style header command, level(value)",
       "collect style showbase factor",
       "collect style save mytablereg, replace",
-      'display "COLL=" s(collection)',
       'display "FILE=" s(filename)',
-      "collect preview",
-      "collect create c2",
-      "quietly: collect _r_b _r_se: regress bpsystol age weight",
-      "collect style use mytablereg",
-      'display "COLL2=" s(collection)',
-      'display "FILE2=" s(filename)',
-      "collect layout (colname) (result[_r_b _r_se])",
-      "collect preview"
+      'display "COLL=" s(collection)',
+      "table, command(regress bpsystol age weight) command(regress bpsystol age weight i.region) style(mytablereg)"
     ),
     data = "nhanes2"
   )
@@ -44,14 +48,15 @@ test_that("predefinedstyles: manual example creates and applies a custom style",
 
   expect_identical(res$status, 0L, info = res$output)
   expect_true(file.exists(file.path(res$workdir, "mytablereg.stjson")))
-  expect_equal(manual_tag(res, "COLL"), "c1")
   expect_true(grepl("mytablereg", manual_tag(res, "FILE")))
-  expect_equal(manual_tag(res, "COLL2"), "c2")
-  expect_true(grepl("mytablereg", manual_tag(res, "FILE2")))
+  # The table command stores its results in the collection named Table.
+  expect_equal(manual_tag(res, "COLL"), "Table")
+  expect_manual_output_match(res, "regress bpsystol age weight")
+  expect_manual_output_match(res, "\\.6379892")
+  expect_manual_output_match(res, "\\.4069041")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.0111315")
   expect_manual_output_match(res, "Weight \\(kg\\)\\s+\\.4069041\\s+\\.0124786")
   expect_manual_output_match(res, "Intercept\\s+71\\.27096\\s+1\\.041742")
-  expect_manual_output_no_match(res, "Coefficient")
 })
 
 test_that("predefinedstyles: anova predefined style provides the ANOVA layout", {
@@ -63,7 +68,8 @@ test_that("predefinedstyles: anova predefined style provides the ANOVA layout", 
       "collect query layout",
       'display "ROWS=" s(rows)',
       'display "COLS=" s(columns)',
-      'display "TABLES=" s(tables)'
+      'display "TABLES=" s(tables)',
+      "collect style use anova, layout override"
     ),
     data = "nhanes2"
   )

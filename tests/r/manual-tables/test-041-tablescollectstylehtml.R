@@ -13,7 +13,7 @@ test_that("collectstylehtml: manual quick start sets and clears HTML header styl
       "collect clear",
       "quietly: collect _r_b _r_se: regress bpsystol age weight",
       "collect layout (colname) (result)",
-      "collect style html, useth bcollapse",
+      "collect style html, useth",
       'display "COLL=" s(collection)',
       "collect query html",
       'display "USETH=" s(useth)',

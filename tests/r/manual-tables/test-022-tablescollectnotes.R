@@ -27,8 +27,13 @@ test_that("collectnotes: manual example adds notes and previews the table", {
       'collect notes "The reference category is white individuals in the 20- 29 age group."',
       'collect notes `"There were not any 70+ individuals in the "Other" category in our sample."\'',
       "collect preview",
+      'collect stars _r_p 0.01 "***" 0.05 "** " 0.1 "*        " 1 "    ", attach(_r_b) shownote',
+      "collect preview",
       'collect notes 0: "Source: NHANES II"',
-      "collect preview"
+      "collect preview",
+      "collect query notes",
+      "collect notes 2:, clear",
+      "collect query notes"
     ),
     data = "nhanes2l"
   )
@@ -43,7 +48,12 @@ test_that("collectnotes: manual example adds notes and previews the table", {
   expect_manual_output_match(res, "white individuals in the")
   expect_manual_output_match(res, "There were not any 70\\+")
   expect_manual_output_match(res, "category in our sample\\.")
+  expect_manual_output_match(res, "20[-–]\\s*29 # Other\\s+-5\\.15\\*")
+  expect_manual_output_match(res, "30[-–]\\s*39 # White\\s+2\\.45\\*\\*\\*")
+  expect_manual_output_match(res, "Intercept\\s+117\\.51\\*\\*\\*")
+  expect_manual_output_match(res, "\\*\\*\\* p<\\.01, \\*\\* p<\\.05, \\* p<\\.1")
   expect_manual_output_match(res, "Source: NHANES II")
+  expect_manual_output_match(res, "Note 2: There were not any 70\\+")
   # Source was inserted at the beginning of the notes.
   expect_manual_output_order(res, c("Source: NHANES II", "The reference category is",
                                     "There were not any 70\\+"))
@@ -105,11 +115,21 @@ test_that("collectnotes: manual targeted-notes example with fortags()", {
       "replace agegrp = . if race==3 & agegrp==6",
       "quietly: collect _r_b: regress bpsystol agegrp#race",
       "collect style cell result[_r_b], nformat(%5.2f)",
+      "collect layout (colname) (result)",
       "collect style showempty off",
-      "collect notes `\"There were not any 70+ individuals in the \"Other\" category in our sample.\"'",
+      'collect notes "The reference category is white individuals in the 20- 29 age group."',
+      'collect notes `"There were not any 70+ individuals in the "Other" category in our sample."\'',
+      "collect preview",
+      'collect stars _r_p 0.01 "***" 0.05 "** " 0.1 "*        " 1 "    ", attach(_r_b) shownote',
+      "collect preview",
+      'collect notes 0: "Source: NHANES II"',
+      "collect preview",
+      "collect query notes",
+      "collect notes 2:, clear",
+      "collect query notes",
       "collect get p_F = Ftail(e(df_m),e(df_r),e(F)), tags(cmdset[1])",
       "collect recode program_class nclass = eclass, fortags(program_class[nclass])",
-      'collect stars _r_p p_F 0.01 "***" 0.05 "** " 0.1 "*   " 1 "    ", attach(_r_b F) shownote',
+      'collect stars _r_p p_F 0.01 "***" 0.05 "** " 0.1 "*         " 1 "    ", attach(_r_b F) shownote',
       "collect style cell result[F], nformat(%9.2f)",
       "collect style cell result[df_m df_r], nformat(%12.0fc)",
       "collect addtags group[1], fortags(result[df_m df_r F p_F])",
@@ -117,7 +137,6 @@ test_that("collectnotes: manual targeted-notes example with fortags()", {
       "collect addtags colname[_hide], fortags(group[1])",
       "collect style header group, title(hide) level(hide)",
       "collect layout (colname) (result[_r_b df_m df_r F]) (group)",
-      'collect notes "Source: NHANES II"',
       "collect notes 2:, clear",
       "collect notes `\"There were not any 70+ individuals in the \"Other\" category in our sample.\"', fortags(group[2])",
       'collect notes "Null hypothesis is all coefficients are zero.", fortags(group[1])',

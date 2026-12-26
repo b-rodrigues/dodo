@@ -57,20 +57,50 @@ test_that("collectremap: manual example remaps tags and prints the expected tabl
   expect_manual_output_match(res, "Intercept\\s+71\\.271\\s+50\\.376")
 })
 
-test_that("collectremap: remap to a new dimension keeps or replaces levels", {
+test_that("collectremap: remap to a new dimension keeps existing level names", {
   res <- run_manual_example(
     c(
       'use "nhanes2.dta", clear',
       "collect clear",
-      "quietly: collect _r_b: regress bpsystol age weight",
-      "collect remap colname[age weight] = mycol",
-      "collect layout (mycol) (result[_r_b])"
+      "quietly table (result colname) (statcmd), command(regress bpsystol age weight) command(regress bpdiast age weight) statistic(mean bpsystol bpdiast) nformat(%6.3f)",
+      "collect style header statcmd, level(value)",
+      "collect preview",
+      "collect remap statcmd[3]=statcmd[1], fortags(var[bpsystol])",
+      "collect remap statcmd[3]=statcmd[2], fortags(var[bpdiast])",
+      'collect label levels statcmd 1 "Systolic BP" 2 "Diastolic BP", modify',
+      "collect style header statcmd, level(label)",
+      "collect preview",
+      "collect remap colname[bpsystol bpdiast] = mycol",
+      'display "K=" s(k remapped)'
     ),
     data = "nhanes2"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "age\\s+\\.6379892")
-  expect_manual_output_match(res, "weight\\s+\\.4069041")
+  expect_manual_output_match(res, "2 items remapped in collection Table")
+})
+
+test_that("collectremap: remap to a new dimension replaces levels with mean", {
+  res <- run_manual_example(
+    c(
+      'use "nhanes2.dta", clear',
+      "collect clear",
+      "quietly table (result colname) (statcmd), command(regress bpsystol age weight) command(regress bpdiast age weight) statistic(mean bpsystol bpdiast) nformat(%6.3f)",
+      "collect style header statcmd, level(value)",
+      "collect preview",
+      "collect remap statcmd[3]=statcmd[1], fortags(var[bpsystol])",
+      "collect remap statcmd[3]=statcmd[2], fortags(var[bpdiast])",
+      'collect label levels statcmd 1 "Systolic BP" 2 "Diastolic BP", modify',
+      "collect style header statcmd, level(label)",
+      "collect preview",
+      "collect remap colname[bpsystol bpdiast] = mycol[mean mean]"
+    ),
+    data = "nhanes2"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Systolic BP\\s+Diastolic BP")
+  expect_manual_output_match(res, "2 items remapped in collection Table")
 })

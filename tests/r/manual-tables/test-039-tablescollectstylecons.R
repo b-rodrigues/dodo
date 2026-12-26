@@ -61,7 +61,7 @@ test_that("collectstylecons: last keeps the intercept after covariates", {
       'use "nhanes2.dta", clear',
       "collect clear",
       "quietly: collect _r_b: regress bpsystol bmi",
-      "collect style cons last",
+      "collect style _cons last",
       "collect layout (colname) (result)"
     ),
     data = "nhanes2"

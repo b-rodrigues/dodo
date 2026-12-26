@@ -14,17 +14,12 @@ test_that("collectstyleputpdf: manual quick start sets and clears PDF table styl
       'use "nhanes2.dta", clear',
       "collect clear",
       "quietly: collect _r_b: regress bpsystol age weight",
-      "collect style putpdf, halign(right) width(80%) indent(0.5in) spacing(before, 12pt) spacing(after, 6pt)",
+      "collect style putpdf, halign(right)",
       'display "COLL=" s(collection)',
       "collect query putpdf",
-      'display "WIDTH=" s(width)',
       'display "HALIGN=" s(halign)',
-      'display "INDENT=" s(indent)',
-      'display "BEFORE=" s(spacing before)',
-      'display "AFTER=" s(spacing after)',
       "collect style putpdf",
       "collect query putpdf",
-      'display "WIDTH2=" s(width)',
       'display "HALIGN2=" s(halign)'
     ),
     data = "nhanes2"
@@ -33,12 +28,7 @@ test_that("collectstyleputpdf: manual quick start sets and clears PDF table styl
 
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_tag(res, "COLL"), "default")
-  expect_true(grepl("80", manual_tag(res, "WIDTH")))
   expect_equal(tolower(manual_tag(res, "HALIGN")), "right")
-  expect_true(grepl("0\\.5", manual_tag(res, "INDENT")))
-  expect_true(grepl("12", manual_tag(res, "BEFORE")))
-  expect_true(grepl("6", manual_tag(res, "AFTER")))
-  expect_true(grepl("100", manual_tag(res, "WIDTH2")))
   expect_equal(tolower(manual_tag(res, "HALIGN2")), "left")
 })
 

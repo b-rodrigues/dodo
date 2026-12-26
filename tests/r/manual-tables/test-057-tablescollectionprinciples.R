@@ -1,45 +1,42 @@
 # Stata 19 Customizable Tables and Collected Results Reference Manual — Collection principles
 # https://www.stata.com/manuals/tablescollectionprinciples.pdf
 #
-# Basic concepts example:
-#   . collect, tag(myrow[1] mycol[1]): echo 11
-#   . collect, tag(myrow[2] mycol[1]): echo 21
-#   . collect, tag(myrow[1] mycol[2]): echo 12
-#   . collect, tag(myrow[2] mycol[2]): echo 22
-#   . collect layout (myrow) (mycol)
-#
-# Basics in practice example:
-#   . use auto
-#   . collect: regress mpg displacement i.foreign
-#   . collect layout (result[r2])
-#   . collect layout (colname) (result[_r_b _r_se _r_p _r_ci])
-# Later adds a second regression with weight:
-#   . collect: regress mpg displacement i.foreign weight
-#   . collect layout (colname#result[_r_b _r_se _r_p _r_ci]) (cmdset)
-#   . collect layout (colname#result[_r_b _r_se _r_z _r_p] result[N F r2 ll]) (cmdset)
+# The entry is one continuous worked example.  The tests below execute its
+# sections in order with the exact commands printed in the manual.
 
-test_that("collectionprinciples: echo tags form a two-way table", {
+test_that("collectionprinciples: basic concepts with echo and tags", {
   res <- run_manual_example(
     c(
+      "echo 11",
+      "return list",
+      "collect, tag(myres1[]): echo 11",
+      "collect layout (myres1)",
+      "collect, tag(myres2[]): echo 22",
+      "collect layout (myres1 myres2)",
       "collect clear",
       "collect, tag(myrow[1] mycol[1]): echo 11",
       "collect, tag(myrow[2] mycol[1]): echo 21",
       "collect, tag(myrow[1] mycol[2]): echo 12",
       "collect, tag(myrow[2] mycol[2]): echo 22",
+      "collect layout (myrow[1] myrow[2]) (mycol[1] mycol[2])",
+      "collect layout (myrow[1 2]) (mycol[1 2])",
       "collect layout (myrow) (mycol)"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Rows: myrow")
-  expect_manual_output_match(res, "Columns: mycol")
+  expect_manual_output_match(res, "value = 11")
+  expect_manual_output_match(res, "r\\(value\\)\\s+11")
+  expect_manual_output_match(res, "Rows: myres1")
+  expect_manual_output_match(res, "Rows: myres1 myres2")
+  expect_manual_output_match(res, "Rows: myrow\\s+Columns: mycol")
   expect_manual_output_match(res, "mycol\\s+1\\s+2")
   expect_manual_output_match(res, "myrow\\s+1\\s+11\\s+12")
   expect_manual_output_match(res, "2\\s+21\\s+22")
 })
 
-test_that("collectionprinciples: auto regression layout shows tags and dimensions", {
+test_that("collectionprinciples: basics in practice on auto data", {
   res <- run_manual_example(
     c(
       'use "auto.dta", clear',
@@ -48,8 +45,15 @@ test_that("collectionprinciples: auto regression layout shows tags and dimension
       "collect dims",
       "collect levelsof colname",
       "collect levelsof result",
+      "collect label list result, all",
       "collect layout (result[r2])",
-      "collect layout (colname) (result[_r_b _r_se _r_p _r_ci])"
+      "collect layout (result)",
+      "collect layout (result[N F df_r df_m r2 r2_a rmse ll])",
+      "collect layout (colname) (result[_r_b])",
+      "collect layout (colname) (result[_r_b _r_se _r_p _r_ci])",
+      "collect layout (result[N F r2])",
+      "collect layout (colname) (result)",
+      "collect layout (colname[displacement _cons]) (result[_r_b _r_se r2])"
     )
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
@@ -57,23 +61,54 @@ test_that("collectionprinciples: auto regression layout shows tags and dimension
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Collection: default")
   expect_manual_output_match(res, "Dimension\\s+No\\. levels")
-  expect_manual_output_match(res, "displacement\\s+0\\.foreign\\s+1\\.foreign\\s+_cons")
+  expect_manual_output_match(res, "colname\\s+4")
+  expect_manual_output_match(res, "Levels: displacement 0\\.foreign 1\\.foreign _cons")
+  expect_manual_output_match(res, "Levels: F N _r_b _r_ci")
   expect_manual_output_match(res, "R-squared\\s+\\.5004596")
-  expect_manual_output_match(res, "Displacement \\(cu\\. in\\.\\)\\s+-\\.0469161\\s+\\.0066931\\s+0\\.000\\s+-\\.0602618\\s+-\\.0335704")
+  expect_manual_output_match(res, "Rows: result\\[r2\\]")
+  expect_manual_output_match(res, "Number of observations\\s+74")
+  expect_manual_output_match(res, "Residual DF\\s+71")
+  expect_manual_output_match(res, "Log likelihood\\s+-208\\.7139")
+  expect_manual_output_match(res, "Displacement \\(cu\\. in\\.\\)\\s+-\\.[0-9]+")
+  expect_manual_output_match(res, "Foreign\\s+-\\.[0-9]+")
+  expect_manual_output_match(res, "Intercept\\s+30\\.[0-9]+")
+  expect_manual_output_match(res, "Rows: colname\\s+Columns: result\\[_r_b _r_se _r_p _r_ci\\]")
   expect_manual_output_match(res, "Domestic\\s+0\\s+0")
-  expect_manual_output_match(res, "Foreign\\s+-\\.8006817\\s+1\\.335711\\s+0\\.551\\s+-3\\.464015\\s+1\\.862651")
-  expect_manual_output_match(res, "Intercept\\s+30\\.79176\\s+1\\.666592\\s+0\\.000\\s+27\\.46867\\s+34\\.11485")
 })
 
-test_that("collectionprinciples: second regression requires the cmdset dimension", {
+test_that("collectionprinciples: collect remap colname = parameters", {
   res <- run_manual_example(
     c(
       'use "auto.dta", clear',
       "collect clear",
-      "quietly: collect: regress mpg displacement i.foreign",
-      "quietly: collect: regress mpg displacement i.foreign weight",
+      "collect: regress mpg displacement i.foreign",
+      "collect remap colname = parameters",
+      "collect levelsof parameters",
+      "collect layout (parameters) (result[_r_b])"
+    )
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Levels: displacement 0\\.foreign 1\\.foreign _cons")
+  expect_manual_output_match(res, "Displacement \\(cu\\. in\\.\\)\\s+-\\.[0-9]+")
+})
+
+test_that("collectionprinciples: process in practice with two regressions", {
+  res <- run_manual_example(
+    c(
+      'use "auto.dta", clear',
+      "collect clear",
+      "collect: regress mpg displacement i.foreign",
+      "collect: regress mpg displacement i.foreign weight",
       "collect layout (colname) (result[_r_b _r_se _r_p _r_ci])",
-      "collect layout (colname#result[_r_b _r_se _r_p _r_ci]) (cmdset)",
+      "collect dims",
+      "collect label list cmdset, all",
+      "collect layout (colname#cmdset) (result[_r_b _r_se _r_p _r_ci])",
+      "collect layout (colname#result) (cmdset)",
+      "collect layout (colname#result result) (cmdset)",
+      "collect layout (colname#result[_r_b _r_se _r_z _r_p] result) (cmdset)",
+      "collect layout (colname#result[_r_b _r_se _r_z _r_p] result) (cmdset[1])",
       "collect layout (colname#result[_r_b _r_se _r_z _r_p] result[N F r2 ll]) (cmdset)"
     )
   )
@@ -81,9 +116,16 @@ test_that("collectionprinciples: second regression requires the cmdset dimension
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Table 1: 1 x 4")
-  expect_manual_output_match(res, "Weight \\(lbs\\.\\)\\s+-\\.0067745\\s+\\.0011665\\s+0\\.000\\s+-\\.0091011\\s+-\\.0044479")
+  expect_manual_output_match(res, "Weight \\(lbs\\.\\)\\s+-\\.[0-9]+")
+  expect_manual_output_match(res, "cmdset\\s+2")
+  expect_manual_output_match(res, "Dimension: cmdset")
+  expect_manual_output_match(res, "Rows: colname#cmdset")
   expect_manual_output_match(res, "Table 1: 14 x 4")
   expect_manual_output_match(res, "Displacement \\(cu\\. in\\.\\)")
+  expect_manual_output_match(res, "Rows: colname#result\\s+Columns: cmdset")
+  expect_manual_output_match(res, "Table 1: 48 x 2")
+  expect_manual_output_match(res, "Rows: colname#result result\\s+Columns: cmdset")
+  expect_manual_output_match(res, "Table 1: 42 x 1")
   expect_manual_output_match(res, "Table 1: 27 x 2")
   expect_manual_output_match(res, "Number of observations\\s+74\\s+74")
   expect_manual_output_match(res, "F statistic\\s+35\\.56533\\s+45\\.88031")

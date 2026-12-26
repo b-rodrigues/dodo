@@ -9,6 +9,7 @@ test_that("tablesexample2: medians and rank-sum p-values are laid out and displa
     c(
       'use "nhanes2l.dta", clear',
       "table (var) (diabetes), statistic(median age weight bpsystol tcresult iron) nototals",
+      "ranksum age, by(diabetes)",
       "foreach x in age weight bpsystol tcresult iron {",
       "    quietly: collect r(p), tag(var[`x']): ranksum `x', by(diabetes)",
       "}",

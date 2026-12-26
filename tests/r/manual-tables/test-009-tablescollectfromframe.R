@@ -17,6 +17,7 @@ test_that("collectfromframe: manual example 1 collects mean and median by year",
   res <- run_manual_example(
     c(
       'use "college.dta", clear',
+      "describe",
       "collapse (mean) mean=gpa (median) median=gpa, by(year)",
       "collect fromframe mean median",
       "collect layout (year) (result)"
@@ -38,7 +39,8 @@ test_that("collectfromframe: dimensions() restricts tagging variables", {
     c(
       'use "college.dta", clear',
       "collapse (mean) meangpa=gpa meanhour=hour (median) medgpa=gpa, by(year)",
-      "collect create gpa",
+      "collect fromframe meangpa medgpa",
+      "collect clear",
       "collect fromframe meangpa medgpa, dimensions(year)",
       "collect layout (year) (result)"
     ),

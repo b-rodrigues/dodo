@@ -50,7 +50,8 @@ test_that("collectstyleshowempty: off hides the empty interaction cell", {
       "replace agegrp = . if race==3 & agegrp==6",
       "quietly: collect _r_b: regress bpsystol agegrp#race",
       "collect style showempty off",
-      "collect layout (colname) (result)"
+      "collect layout (colname) (result)",
+      "collect preview"
     ),
     data = "nhanes2"
   )
