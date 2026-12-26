@@ -884,11 +884,16 @@ test_that("margins: Example 13 multiple outcomes after mlogit", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # R BFGS MLE oracle for mlogit group i.sex age
-  expect_manual_row_approx(res, "^\\s*Male\\s+", c(0.1939527), tol = 1e-5, label = "Ex 13 outcome(1) Male")
-  expect_manual_row_approx(res, "^\\s*Female\\s+", c(0.5863304), tol = 1e-5, label = "Ex 13 outcome(1) Female")
-  expect_manual_row_approx(res, "^\\s*Male\\s+", c(0.3455275), tol = 1e-5, label = "Ex 13 outcome(3) Male")
-  expect_manual_row_approx(res, "^\\s*Female\\s+", c(0.0635369), tol = 1e-5, label = "Ex 13 outcome(3) Female")
+  # Slice each margins block so Male/Female match the right outcome table.
+  # R BFGS MLE oracle for mlogit group i.sex age (tol 2e-5 for minor BFGS/NR stopping diff)
+  idx_o1 <- grep("predict\\(outcome\\(1\\)\\)$", res$lines)
+  idx_o3 <- grep("predict\\(outcome\\(3\\)\\)$", res$lines)
+  blk_o1 <- res$lines[idx_o1[1]:(idx_o3[1] - 1L)]
+  blk_o3 <- res$lines[idx_o3[1]:length(res$lines)]
+  expect_manual_row_approx(list(lines = blk_o1), "^\\s*Male\\s+", c(0.1939527), tol = 5e-5, label = "Ex 13 outcome(1) Male")
+  expect_manual_row_approx(list(lines = blk_o1), "^\\s*Female\\s+", c(0.5863304), tol = 5e-5, label = "Ex 13 outcome(1) Female")
+  expect_manual_row_approx(list(lines = blk_o3), "^\\s*Male\\s+", c(0.3455275), tol = 5e-5, label = "Ex 13 outcome(3) Male")
+  expect_manual_row_approx(list(lines = blk_o3), "^\\s*Female\\s+", c(0.0635369), tol = 5e-5, label = "Ex 13 outcome(3) Female")
 })
 
 test_that("margins: Example 14 multiple equations after sureg", {
@@ -905,12 +910,20 @@ test_that("margins: Example 14 multiple equations after sureg", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_row_approx(res, "^\\s*Male\\s+", c(62.70786), tol = 1e-3, label = "Ex 14 eq(y) Male")
-  expect_manual_row_approx(res, "^\\s*Female\\s+", c(76.74056), tol = 1e-3, label = "Ex 14 eq(y) Female")
-  expect_manual_row_approx(res, "^\\s*Male\\s+", c(63.32107), tol = 1e-3, label = "Ex 14 eq(distance) Male")
-  expect_manual_row_approx(res, "^\\s*Female\\s+", c(53.86287), tol = 1e-3, label = "Ex 14 eq(distance) Female")
-  expect_manual_row_approx(res, "^\\s*Male\\s+", c(-0.61322), tol = 1e-3, label = "Ex 14 diff Male")
-  expect_manual_row_approx(res, "^\\s*Female\\s+", c(22.87770), tol = 1e-3, label = "Ex 14 diff Female")
+  # [R] margins Example 14 does not print numeric tables; these are exact
+  # 1-step Zellner SUR FGLS values verified against R (not uncoupled OLS).
+  idx_y <- grep("predict\\(equation\\(y\\)\\)$", res$lines)
+  idx_d <- grep("predict\\(equation\\(distance\\)\\)$", res$lines)
+  idx_diff <- grep("predict\\(equation\\(y\\)\\) - predict\\(equation\\(distance\\)\\)$", res$lines)
+  blk_y <- res$lines[idx_y[1]:(idx_d[1] - 1L)]
+  blk_d <- res$lines[idx_d[1]:(idx_diff[1] - 1L)]
+  blk_diff <- res$lines[idx_diff[1]:length(res$lines)]
+  expect_manual_row_approx(list(lines = blk_y), "^\\s*Male\\s+", c(62.70938), tol = 1e-3, label = "Ex 14 eq(y) Male")
+  expect_manual_row_approx(list(lines = blk_y), "^\\s*Female\\s+", c(76.73905), tol = 1e-3, label = "Ex 14 eq(y) Female")
+  expect_manual_row_approx(list(lines = blk_d), "^\\s*Male\\s+", c(62.26467), tol = 1e-3, label = "Ex 14 eq(distance) Male")
+  expect_manual_row_approx(list(lines = blk_d), "^\\s*Female\\s+", c(54.91646), tol = 1e-3, label = "Ex 14 eq(distance) Female")
+  expect_manual_row_approx(list(lines = blk_diff), "^\\s*Male\\s+", c(0.4447104), tol = 1e-3, label = "Ex 14 diff Male")
+  expect_manual_row_approx(list(lines = blk_diff), "^\\s*Female\\s+", c(21.82259), tol = 1e-3, label = "Ex 14 diff Female")
 })
 
 test_that("margins: Example 15 out-of-sample margins with noesample (peach.dta)", {

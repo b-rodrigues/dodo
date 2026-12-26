@@ -47,7 +47,6 @@ fn lpoly_rot_bandwidth(
     let w0_lo = xmin + 0.05 * rng;
     let w0_hi = xmax - 0.05 * rng;
     let mut rss = 0.0;
-    let mut sum_d2 = 0.0;
     let deriv_order = (p_eff + 1).min(q);
     let sd_pow = xsd.powi(deriv_order as i32);
     for i in 0..n {
@@ -59,20 +58,28 @@ fn lpoly_rot_bandwidth(
             zp *= z;
         }
         rss += (ys[i] - pred).powi(2);
-        if xs[i] >= w0_lo && xs[i] <= w0_hi {
-            let mut d = 0.0;
-            for j in deriv_order..cols {
-                let mut fac = 1.0;
-                for k in 0..deriv_order {
-                    fac *= (j - k) as f64;
-                }
-                d += beta[j] * fac * z.powi((j - deriv_order) as i32);
-            }
-            let d_orig = d / sd_pow;
-            sum_d2 += d_orig * d_orig;
-        }
     }
-    let sigma2 = (rss / (n.saturating_sub(cols).max(1) as f64)).max(1e-12);
+    // Integrate {m^(p+1)(x)}^2 uniformly over the trimmed interval [w0_lo, w0_hi]
+    // using the midpoint rule so the ROT selector matches Stata 19's lpoly eq. (3).
+    let n_quad = 200usize;
+    let dx = (w0_hi - w0_lo) / (n_quad as f64);
+    let mut sum_d2 = 0.0;
+    for m in 0..n_quad {
+        let xq = w0_lo + (m as f64 + 0.5) * dx;
+        let z = (xq - xmean) / xsd;
+        let mut d = 0.0;
+        for j in deriv_order..cols {
+            let mut fac = 1.0;
+            for k in 0..deriv_order {
+                fac *= (j - k) as f64;
+            }
+            d += beta[j] * fac * z.powi((j - deriv_order) as i32);
+        }
+        let d_orig = d / sd_pow;
+        sum_d2 += d_orig * d_orig;
+    }
+    let mean_d2 = sum_d2 / (n_quad as f64);
+    let sigma2 = (rss / (n.max(1) as f64)).max(1e-12);
     let c_kp = match (kernel, p_eff) {
         ("epanechnikov" | "epan", 1) => 0.76866,
         ("epanechnikov" | "epan", 3) => 1.45037,
@@ -82,8 +89,8 @@ fn lpoly_rot_bandwidth(
         ("gaussian" | "normal", 3) => 1.16018,
         _ => 1.0,
     };
-    if sum_d2 > 1e-18 {
-        c_kp * (sigma2 * (w0_hi - w0_lo) / sum_d2).powf(1.0 / ((2 * p_eff + 3) as f64))
+    if mean_d2 > 1e-18 {
+        c_kp * (sigma2 / ((n as f64) * mean_d2)).powf(1.0 / ((2 * p_eff + 3) as f64))
     } else {
         0.2 * rng
     }
@@ -3765,6 +3772,34 @@ impl Interpreter {
                     has_ci,
                 });
             }
+        } else if !raw_labels.is_empty()
+            && raw_labels.iter().all(|l| l.starts_with('(') && l.contains(") "))
+            && !any_has_hash
+        {
+            // e.g. "(2 vs 1) Male", "(2 vs 1) Female", ... from `contrast(atcontrast(...) marginswithin)`
+            dim_names.push("_at".to_string());
+            dim_names.push(
+                parsed_main_vars
+                    .first()
+                    .cloned()
+                    .or_else(|| over_vars.first().cloned())
+                    .unwrap_or_else(|| "_d2".to_string()),
+            );
+            for i in 0..m_len {
+                let (lhs, rhs) = raw_labels[i].split_once(") ").unwrap();
+                let dims = vec![format!("{lhs})"), rhs.trim().to_string()];
+                let has_ci = !noci
+                    && lls[i].is_finite()
+                    && uls[i].is_finite()
+                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                points.push(MpPoint {
+                    dims,
+                    y: estimates[i],
+                    ll: lls[i],
+                    ul: uls[i],
+                    has_ci,
+                });
+            }
         } else if any_has_hash {
             let split_rows: Vec<Vec<String>> = raw_labels
                 .iter()
@@ -3982,10 +4017,20 @@ impl Interpreter {
                                 .map(|(_, v)| v.trim().to_string())
                                 .unwrap_or(raw_tok)
                         } else {
-                            // Look up value label if numeric code exists in dataset
+                            // Look up atlegend# for _at dimension or value label for numeric factor codes
                             let vname = &dim_names[d];
-                            coef_table::lookup_value_label(self.dataset.as_ref(), vname, &raw_tok)
-                                .unwrap_or(raw_tok)
+                            if vname == "_at" {
+                                self.r_results
+                                    .get(&format!("atlegend{raw_tok}"))
+                                    .and_then(|c| match c {
+                                        Cell::String(s) if !s.is_empty() => Some(s.clone()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or(raw_tok)
+                            } else {
+                                coef_table::lookup_value_label(self.dataset.as_ref(), vname, &raw_tok)
+                                    .unwrap_or(raw_tok)
+                            }
                         };
                         dims.push(val);
                     }

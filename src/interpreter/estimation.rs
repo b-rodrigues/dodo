@@ -14861,6 +14861,8 @@ impl Interpreter {
             ic,
             sample_mask,
             n_clust_vce,
+            fit_terms,
+            fit_noconstant,
         ) = {
             let dataset = self
                 .dataset
@@ -15137,6 +15139,30 @@ impl Interpreter {
                     )?
                 }
             };
+            let (fit_terms, fit_noconstant) = if matches!(model_kind, GmmNlKind::Linear)
+                && x_terms.len() == px_eff
+            {
+                let mut ts = Vec::with_capacity(px_eff);
+                let mut nocons = true;
+                let mut ok = true;
+                for (j, xt_opt) in x_terms.iter().enumerate() {
+                    if (x_signs[j] - 1.0).abs() > 1e-12 {
+                        ok = false;
+                        break;
+                    }
+                    match xt_opt {
+                        Some(dt) if nocons => ts.push(dt.clone()),
+                        None if j + 1 == px_eff => nocons = false,
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok { (ts, nocons) } else { (Vec::new(), false) }
+            } else {
+                (Vec::new(), false)
+            };
             (
                 n,
                 pz,
@@ -15155,6 +15181,8 @@ impl Interpreter {
                 ic,
                 sample_mask,
                 n_clust_vce,
+                fit_terms,
+                fit_noconstant,
             )
         };
         let px = px_eff;
@@ -15235,15 +15263,19 @@ impl Interpreter {
         };
 
         let fitted = FittedRegression {
-            kind: ModelKind::Poisson,
+            kind: if matches!(model_kind, GmmNlKind::Linear) {
+                ModelKind::Ols
+            } else {
+                ModelKind::Poisson
+            },
             depvar_col: dep_col,
             depvar_name: dep_name,
             term_names: param_labels.clone(),
-            terms: Vec::new(),
+            terms: fit_terms,
             coefs: coefs.clone(),
             ses: ses.clone(),
             vcov: vcov.clone(),
-            noconstant: false,
+            noconstant: fit_noconstant,
             sample_mask: sample_mask.clone(),
             n_obs: n,
             df_m: px.saturating_sub(1),
@@ -15559,6 +15591,8 @@ impl Interpreter {
             j_stat,
             sample_mask,
             n_clust_vce,
+            eq0_terms,
+            eq0_noconstant,
         ) = {
             let ds = self
                 .dataset
@@ -16195,6 +16229,28 @@ impl Interpreter {
                 None
             };
             let first_dep_col = dep_cols.iter().find_map(|&c| c).unwrap_or(0);
+            let (eq0_terms, eq0_noconstant) = if n_eq == 1 && x_col_map[0].len() == px {
+                let mut ts = Vec::with_capacity(px);
+                let mut nocons = true;
+                let mut ok = true;
+                for (idx, &(pid, ref dt_opt, sgn)) in x_col_map[0].iter().enumerate() {
+                    if pid != idx || (sgn - 1.0).abs() > 1e-12 {
+                        ok = false;
+                        break;
+                    }
+                    match dt_opt {
+                        Some(dt) if nocons => ts.push(dt.clone()),
+                        None if idx + 1 == px => nocons = false,
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok { (ts, nocons) } else { (Vec::new(), true) }
+            } else {
+                (Vec::new(), true)
+            };
             (
                 n,
                 pz,
@@ -16208,6 +16264,8 @@ impl Interpreter {
                 j_stat,
                 sample_mask,
                 n_clust_vce,
+                eq0_terms,
+                eq0_noconstant,
             )
         };
 
@@ -16269,15 +16327,15 @@ impl Interpreter {
         };
 
         let fitted = FittedRegression {
-            kind: ModelKind::Poisson,
+            kind: ModelKind::Ols,
             depvar_col: dep_col_0,
             depvar_name: dep_name_0,
             term_names: param_labels.clone(),
-            terms: Vec::new(),
+            terms: eq0_terms,
             coefs: coefs.clone(),
             ses,
             vcov: vcov.clone(),
-            noconstant: true,
+            noconstant: eq0_noconstant,
             sample_mask: sample_mask.clone(),
             n_obs: n,
             df_m: px.saturating_sub(1),
