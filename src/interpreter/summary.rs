@@ -6155,7 +6155,8 @@ impl Interpreter {
         let p_u = 1.0 - normal_cdf(z);
 
         // Exact permutation p-value via DP on doubled midranks when sample size is modest
-        let p_exact = if n <= 32 {
+        // Stata computes two-sided exact p as min(1, 2 * min(p_l_exact, p_u_exact))
+        let (p_exact, p_l_exact, p_u_exact) = if n <= 32 {
             let max_sum2: usize = n * (n + 1);
             let mut dp = vec![vec![0.0_f64; max_sum2 + 1]; n1 + 1];
             dp[0][0] = 1.0;
@@ -6168,16 +6169,29 @@ impl Interpreter {
                 }
             }
             let total: f64 = dp[n1].iter().sum();
-            let target_dev = (2.0 * sum_obs - 2.0 * sum_exp).abs() - 1e-9;
-            let mut tail = 0.0;
+            let obs2 = (2.0 * sum_obs).round() as usize;
+            let mut tail_l = 0.0;
+            let mut tail_u = 0.0;
             for (s, &cnt) in dp[n1].iter().enumerate() {
-                if cnt > 0.0 && ((s as f64) - 2.0 * sum_exp).abs() >= target_dev {
-                    tail += cnt;
+                if cnt > 0.0 {
+                    if s <= obs2 {
+                        tail_l += cnt;
+                    }
+                    if s >= obs2 {
+                        tail_u += cnt;
+                    }
                 }
             }
-            if total > 0.0 { Some((tail / total).clamp(0.0, 1.0)) } else { None }
+            if total > 0.0 {
+                let pl = (tail_l / total).clamp(0.0, 1.0);
+                let pu = (tail_u / total).clamp(0.0, 1.0);
+                let pt = (2.0 * pl.min(pu)).clamp(0.0, 1.0);
+                (Some(pt), Some(pl), Some(pu))
+            } else {
+                (None, None, None)
+            }
         } else {
-            None
+            (None, None, None)
         };
 
         self.r_results.clear();
@@ -6194,6 +6208,12 @@ impl Interpreter {
         self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
         if let Some(pe) = p_exact {
             self.r_results.insert("p_exact".to_string(), Cell::Number(pe));
+        }
+        if let Some(ple) = p_l_exact {
+            self.r_results.insert("p_l_exact".to_string(), Cell::Number(ple));
+        }
+        if let Some(pue) = p_u_exact {
+            self.r_results.insert("p_u_exact".to_string(), Cell::Number(pue));
         }
         if !quiet {
             println!("Two-sample Wilcoxon rank-sum (Mann-Whitney) test");

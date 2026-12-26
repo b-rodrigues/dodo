@@ -2047,7 +2047,7 @@ impl Interpreter {
     // =========================================================================
     pub(super) fn exec_permute(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let Some(colon_pos) = find_top_level_char(rest, ':') else {
-            return Err("permute requires ': command'".to_string());
+            return self.exec_permute_replay(rest, quiet);
         };
         let pm_part = rest[..colon_pos].trim();
         let cmd = rest[colon_pos + 1..].trim();
@@ -2073,6 +2073,7 @@ impl Interpreter {
         let mut noheader = false;
         let mut nolegend = false;
         let mut nodrop = false;
+        let mut dots_every: Option<usize> = None;
         let mut reject_expr: Option<String> = None;
         let mut eps = 1e-7_f64;
 
@@ -2105,6 +2106,12 @@ impl Interpreter {
                     .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
             } else if let Some(inner) = parse_paren_option(&opt, &["title"]) {
                 title_opt = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["dots"]) {
+                let d = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid dots({inner})")))?;
+                dots_every = if d == 0 { None } else { Some(d) };
             } else if let Some(inner) = parse_paren_option(&opt, &["reject"]) {
                 reject_expr = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["eps"]) {
@@ -2120,6 +2127,7 @@ impl Interpreter {
                 nowarning = true;
             } else if low == "noisily" || low == "trace" {
                 noisily = true;
+                dots_every = None;
             } else if low == "noheader" {
                 noheader = true;
                 nolegend = true;
@@ -2127,15 +2135,18 @@ impl Interpreter {
                 nolegend = true;
             } else if low == "nodrop" {
                 nodrop = true;
-            } else if low == "nodots"
-                || low == "dots"
-                || low == "verbose"
-                || parse_paren_option(&opt, &["dots"]).is_some()
-            {
+            } else if low == "nodots" {
+                dots_every = None;
+            } else if low == "dots" {
+                dots_every = Some(1);
+            } else if low == "verbose" {
                 // accepted
             } else {
                 return Err(rc_err(198, format!("permute option is not implemented: {opt}")));
             }
+        }
+        if noisily {
+            dots_every = None;
         }
         if let Some(s) = seed_opt {
             self.rng_state.borrow_mut().reseed(s);
@@ -2212,6 +2223,10 @@ impl Interpreter {
         let mut samples: Vec<Vec<f64>> = Vec::with_capacity(if enumerate { 1024 } else { reps });
         let mut n_done = 0usize;
         let mut has_missing = false;
+        let show_dots = !quiet && !noisily && dots_every.is_some_and(|d| d > 0);
+        let d_step = dots_every.unwrap_or(1).max(1);
+        let d_label = d_step.saturating_mul(10);
+        let mut printed_enum_banner = false;
 
         if enumerate {
             if perm_groups.len() != 1 {
@@ -2246,6 +2261,51 @@ impl Interpreter {
                     uniq.push(ky.clone());
                 }
             }
+            // Exact multinomial count N! / (n1! * ... * nk!) for banner and dots
+            let gcd_u128 = |mut a: u128, mut b: u128| -> u128 {
+                while b != 0 {
+                    let t = a % b;
+                    a = b;
+                    b = t;
+                }
+                a
+            };
+            let mut counts = vec![0usize; uniq.len()];
+            for &rk in &rank_keys {
+                counts[rk] += 1;
+            }
+            let mut total_est: Option<u128> = Some(1);
+            let mut rem = rank_keys.len() as u128;
+            for &c in &counts {
+                let c_u = c as u128;
+                for i in 1..=c_u {
+                    let num = rem - c_u + i;
+                    total_est = total_est.and_then(|acc| {
+                        let g = gcd_u128(acc, i);
+                        let d = i / g;
+                        (acc / g).checked_mul(num / d)
+                    });
+                }
+                rem -= c_u;
+            }
+            if !quiet {
+                if let Some(tot) = total_est {
+                    if let Ok(tot_usize) = usize::try_from(tot) {
+                        println!(
+                            "(enumerating all {} possible permutations)",
+                            fmt_int_commas(tot_usize)
+                        );
+                        printed_enum_banner = true;
+                        if show_dots {
+                            print!("Permutations ({}): ", fmt_int_commas(tot_usize));
+                        }
+                    } else if show_dots {
+                        print!("Permutations: ");
+                    }
+                } else if show_dots {
+                    print!("Permutations: ");
+                }
+            }
             let max_enum = 1_000_000usize;
             loop {
                 perm_idx.clear();
@@ -2267,6 +2327,7 @@ impl Interpreter {
                     }
                 }
                 n_done += 1;
+                let mut iter_ok = true;
                 if self.exec_command(cmd, !noisily).is_ok() {
                     let env = self.scalar_env();
                     let mut rv = Vec::with_capacity(k);
@@ -2274,20 +2335,35 @@ impl Interpreter {
                         let v = evaluate(e, &env).ok().and_then(|c| c.as_number()).unwrap_or(f64::NAN);
                         if !v.is_finite() {
                             has_missing = true;
+                            iter_ok = false;
                         }
                         rv.push(v);
                     }
                     samples.push(rv);
                 } else {
                     has_missing = true;
+                    iter_ok = false;
                     samples.push(vec![f64::NAN; k]);
+                }
+                if show_dots {
+                    if n_done % d_label == 0 {
+                        print!("{}", fmt_int_commas(n_done));
+                    } else if n_done % d_step == 0 {
+                        print!("{}", if iter_ok { "." } else { "x" });
+                    }
                 }
                 if n_done >= max_enum || !next_permutation(&mut rank_keys) {
                     break;
                 }
             }
+            if show_dots {
+                println!(" done");
+            }
             indexed.clear();
         } else {
+            if show_dots {
+                print!("Permutations ({}): ", fmt_int_commas(reps));
+            }
             // Standard Monte Carlo Fisher-Yates shuffle per stratum
             let mut work_vals: Vec<Vec<Cell>> = perm_groups
                 .iter()
@@ -2309,29 +2385,52 @@ impl Interpreter {
                 }
                 n_done += 1;
                 let ok = self.exec_command(cmd, !noisily).is_ok();
+                let mut iter_ok = ok;
                 if !ok {
                     has_missing = true;
                     samples.push(vec![f64::NAN; k]);
-                    continue;
-                }
-                if let Some(ref rej) = reject_expr {
+                } else if let Some(ref rej) = reject_expr {
                     let env = self.scalar_env();
                     if evaluate(rej, &env).ok().and_then(|c| c.as_number()).is_some_and(|v| v != 0.0) {
                         has_missing = true;
+                        iter_ok = false;
                         samples.push(vec![f64::NAN; k]);
-                        continue;
+                    } else {
+                        let env = self.scalar_env();
+                        let mut rv = Vec::with_capacity(k);
+                        for e in &exprs {
+                            let v = evaluate(e, &env).ok().and_then(|c| c.as_number()).unwrap_or(f64::NAN);
+                            if !v.is_finite() {
+                                has_missing = true;
+                                iter_ok = false;
+                            }
+                            rv.push(v);
+                        }
+                        samples.push(rv);
+                    }
+                } else {
+                    let env = self.scalar_env();
+                    let mut rv = Vec::with_capacity(k);
+                    for e in &exprs {
+                        let v = evaluate(e, &env).ok().and_then(|c| c.as_number()).unwrap_or(f64::NAN);
+                        if !v.is_finite() {
+                            has_missing = true;
+                            iter_ok = false;
+                        }
+                        rv.push(v);
+                    }
+                    samples.push(rv);
+                }
+                if show_dots {
+                    if n_done % d_label == 0 {
+                        print!("{}", fmt_int_commas(n_done));
+                    } else if n_done % d_step == 0 {
+                        print!("{}", if iter_ok { "." } else { "x" });
                     }
                 }
-                let env = self.scalar_env();
-                let mut rv = Vec::with_capacity(k);
-                for e in &exprs {
-                    let v = evaluate(e, &env).ok().and_then(|c| c.as_number()).unwrap_or(f64::NAN);
-                    if !v.is_finite() {
-                        has_missing = true;
-                    }
-                    rv.push(v);
-                }
-                samples.push(rv);
+            }
+            if show_dots {
+                println!(" done");
             }
         }
 
@@ -2341,6 +2440,13 @@ impl Interpreter {
                 ds.rows[r][pcol] = cell;
             }
         }
+
+        let default_title = if enumerate {
+            "Enumeration permutation results"
+        } else {
+            "Monte Carlo permutation results"
+        };
+        let title = title_opt.unwrap_or_else(|| default_title.to_string());
 
         // Save permutation dataset if saving(...) requested
         if let Some(ref spath) = saving_path {
@@ -2380,7 +2486,7 @@ impl Interpreter {
                 .iter()
                 .map(|rv| rv.iter().map(|&v| if v.is_finite() { Cell::Number(v) } else { Cell::Missing }).collect())
                 .collect();
-            let save_ds = Dataset {
+            let mut save_ds = Dataset {
                 release: Release::V118,
                 byte_order: ByteOrder::LittleEndian,
                 dataset_label: format!("permute: {cmd}"),
@@ -2392,8 +2498,321 @@ impl Interpreter {
                 sort_order: Vec::new(),
                 sort_preserve_tags: Vec::new(),
             };
+            {
+                use dta::stata::dta::characteristic::CharacteristicTarget;
+                let _ = save_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "prefix",
+                    "permute",
+                );
+                let _ = save_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "N",
+                    &n_obs_used.to_string(),
+                );
+                let _ = save_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "command",
+                    cmd,
+                );
+                let _ = save_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "permvar",
+                    &permvar_name,
+                );
+                let _ = save_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "title",
+                    &title,
+                );
+                if !rngstate_str.is_empty() {
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Dataset,
+                        "rngstate",
+                        &rngstate_str,
+                    );
+                }
+                if enumerate {
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Dataset,
+                        "enumerate",
+                        "enumerate",
+                    );
+                }
+                if !strata_vars.is_empty() {
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Dataset,
+                        "strata",
+                        &strata_vars.join(" "),
+                    );
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Dataset,
+                        "N_strata",
+                        &perm_groups.len().to_string(),
+                    );
+                }
+                for (j, nm) in names.iter().enumerate() {
+                    let vn = save_ds.variables[j].name.clone();
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Variable(vn.clone()),
+                        "observed",
+                        &format!("{:.17e}", obs_vals[j]),
+                    );
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Variable(vn.clone()),
+                        "exp",
+                        &exprs[j],
+                    );
+                    let _ = save_ds.set_characteristic(
+                        CharacteristicTarget::Variable(vn),
+                        "colname",
+                        nm,
+                    );
+                }
+            }
             save_ds.to_dta(&full_path)?;
         }
+
+        if enumerate && !quiet && !printed_enum_banner {
+            println!(
+                "(enumerating all {} possible permutations)",
+                fmt_int_commas(n_done)
+            );
+        }
+
+        let n_strata_opt = if strata_vars.is_empty() {
+            None
+        } else {
+            Some(perm_groups.len())
+        };
+        self.finish_permute_results(
+            PermuteSummary {
+                cmd: cmd.to_string(),
+                permvar_name,
+                strata_vars,
+                n_strata: n_strata_opt,
+                enumerate,
+                standardize,
+                level,
+                title,
+                noheader,
+                nolegend,
+                eps,
+                n_obs_used,
+                n_done,
+                has_missing,
+                rngstate_str,
+                names,
+                exprs,
+                obs_vals,
+                samples,
+            },
+            quiet,
+        )
+    }
+
+    fn exec_permute_replay(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        use dta::stata::dta::characteristic::CharacteristicTarget;
+        let (main, options) = split_comma(rest);
+        let mut standardize = false;
+        let mut level = self.level;
+        let mut title_opt: Option<String> = None;
+        let mut noheader = false;
+        let mut nolegend = false;
+        let mut eps = 1e-7_f64;
+
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["title"]) {
+                title_opt = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["eps"]) {
+                eps = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid eps({inner})")))?;
+            } else if low == "standardize" {
+                standardize = true;
+            } else if low == "noheader" {
+                noheader = true;
+                nolegend = true;
+            } else if low == "nolegend" {
+                nolegend = true;
+            } else if low == "verbose" {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("permute option is not implemented: {opt}")));
+            }
+        }
+
+        let main_trim = main.trim();
+        let main_low = main_trim.to_ascii_lowercase();
+        let using_pos = main_low
+            .find(" using ")
+            .map(|p| (p, p + 7))
+            .or_else(|| if main_low.starts_with("using ") { Some((0, 6)) } else { None });
+        let (using_path, varlist_str) = if let Some((pos, after_pos)) = using_pos {
+            let before = main_trim[..pos].trim();
+            let after = main_trim[after_pos..].trim();
+            (Some(strip_quotes(after).to_string()), before)
+        } else {
+            (None, main_trim)
+        };
+
+        let owned_ds;
+        let ds: &Dataset = if let Some(p) = using_path {
+            let fname = if p.to_ascii_lowercase().ends_with(".dta") {
+                p
+            } else {
+                format!("{p}.dta")
+            };
+            let full_path = self.resolve_path(&fname)?;
+            owned_ds = Dataset::from_dta(&full_path)?;
+            &owned_ds
+        } else {
+            self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?
+        };
+
+        let ds_char = |key: &str| -> Option<String> {
+            ds.characteristics
+                .iter()
+                .find(|c| c.target() == &CharacteristicTarget::Dataset && c.name() == key)
+                .map(|c| c.value().to_string())
+        };
+        let var_char = |vname: &str, key: &str| -> Option<String> {
+            ds.characteristics
+                .iter()
+                .find(|c| {
+                    c.target() == &CharacteristicTarget::Variable(vname.to_string())
+                        && c.name() == key
+                })
+                .map(|c| c.value().to_string())
+        };
+
+        let col_indices: Vec<usize> = if !varlist_str.is_empty() {
+            let mut idxs = Vec::new();
+            for nm in split_names(varlist_str) {
+                idxs.push(ds.column_index(&nm)?);
+            }
+            idxs
+        } else {
+            (0..ds.variables.len()).collect()
+        };
+        if col_indices.is_empty() {
+            return Err(rc_err(198, "permute: no variables found"));
+        }
+
+        let k = col_indices.len();
+        let n_done = ds.row_count();
+        let mut names = Vec::with_capacity(k);
+        let mut exprs = Vec::with_capacity(k);
+        let mut obs_vals = Vec::with_capacity(k);
+        for &ci in &col_indices {
+            let vname = &ds.variables[ci].name;
+            let disp_name = var_char(vname, "colname").unwrap_or_else(|| vname.clone());
+            let exp_s = var_char(vname, "exp").unwrap_or_else(|| vname.clone());
+            let obs_v = var_char(vname, "observed")
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .unwrap_or(f64::NAN);
+            names.push(disp_name);
+            exprs.push(exp_s);
+            obs_vals.push(obs_v);
+        }
+
+        let mut has_missing = false;
+        let mut samples = Vec::with_capacity(n_done);
+        for row in &ds.rows {
+            let mut rv = Vec::with_capacity(k);
+            for &ci in &col_indices {
+                let v = row[ci].as_number().unwrap_or(f64::NAN);
+                if !v.is_finite() {
+                    has_missing = true;
+                }
+                rv.push(v);
+            }
+            samples.push(rv);
+        }
+
+        let enumerate = ds_char("enumerate").is_some_and(|s| s.trim().eq_ignore_ascii_case("enumerate"));
+        let cmd = ds_char("command").unwrap_or_else(|| {
+            ds.dataset_label
+                .strip_prefix("permute: ")
+                .unwrap_or("")
+                .to_string()
+        });
+        let permvar_name = ds_char("permvar").unwrap_or_default();
+        let n_obs_used = ds_char("N")
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let strata_vars = ds_char("strata")
+            .map(|s| split_names(&s))
+            .unwrap_or_default();
+        let n_strata = ds_char("N_strata")
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .or_else(|| if strata_vars.is_empty() { None } else { Some(0) });
+        let rngstate_str = ds_char("rngstate").unwrap_or_default();
+        let default_title = if enumerate {
+            "Enumeration permutation results"
+        } else {
+            "Monte Carlo permutation results"
+        };
+        let title = title_opt
+            .or_else(|| ds_char("title"))
+            .unwrap_or_else(|| default_title.to_string());
+
+        self.finish_permute_results(
+            PermuteSummary {
+                cmd,
+                permvar_name,
+                strata_vars,
+                n_strata,
+                enumerate,
+                standardize,
+                level,
+                title,
+                noheader,
+                nolegend,
+                eps,
+                n_obs_used,
+                n_done,
+                has_missing,
+                rngstate_str,
+                names,
+                exprs,
+                obs_vals,
+                samples,
+            },
+            quiet,
+        )
+    }
+
+    fn finish_permute_results(&mut self, p: PermuteSummary, quiet: bool) -> Result<(), String> {
+        let PermuteSummary {
+            cmd,
+            permvar_name,
+            strata_vars,
+            n_strata,
+            enumerate,
+            standardize,
+            level,
+            title,
+            noheader,
+            nolegend,
+            eps,
+            n_obs_used,
+            n_done,
+            has_missing,
+            rngstate_str,
+            names,
+            exprs,
+            obs_vals,
+            samples,
+        } = p;
+        let k = names.len();
 
         // Compute permutation p-values, SEs, and CIs
         let alpha = 1.0 - level / 100.0;
@@ -2466,15 +2885,19 @@ impl Interpreter {
         self.r_results.insert("k_eexp".to_string(), Cell::Number(0.0));
         self.r_results.insert("level".to_string(), Cell::Number(level));
         self.r_results.insert("cmd".to_string(), Cell::String("permute".to_string()));
-        self.r_results.insert("command".to_string(), Cell::String(cmd.to_string()));
+        self.r_results.insert("command".to_string(), Cell::String(cmd.clone()));
         self.r_results.insert("permvar".to_string(), Cell::String(permvar_name.clone()));
-        self.r_results.insert("rngstate".to_string(), Cell::String(rngstate_str));
+        self.r_results.insert("title".to_string(), Cell::String(title.clone()));
+        if !rngstate_str.is_empty() {
+            self.r_results.insert("rngstate".to_string(), Cell::String(rngstate_str));
+        }
         if enumerate {
             self.r_results.insert("enumerate".to_string(), Cell::String("enumerate".to_string()));
         }
         if !strata_vars.is_empty() {
-            self.r_results.insert("N_strata".to_string(), Cell::Number(perm_groups.len() as f64));
-            self.r_results.insert("n_strata".to_string(), Cell::Number(perm_groups.len() as f64));
+            let ns = n_strata.unwrap_or(0);
+            self.r_results.insert("N_strata".to_string(), Cell::Number(ns as f64));
+            self.r_results.insert("n_strata".to_string(), Cell::Number(ns as f64));
             self.r_results.insert("strata".to_string(), Cell::String(strata_vars.join(" ")));
         }
         if has_missing {
@@ -2511,34 +2934,28 @@ impl Interpreter {
         self.r_matrices.insert("ci_p_twosided".to_string(), mk_ci_mat(&ci_two));
 
         if !quiet {
-            if enumerate {
-                println!(
-                    "(enumerating all {} possible permutations)",
-                    fmt_int_commas(n_done)
-                );
-            }
-            let default_title = if enumerate {
-                "Enumeration permutation results"
-            } else {
-                "Monte Carlo permutation results"
-            };
-            let title = title_opt.unwrap_or_else(|| default_title.to_string());
             if !noheader {
                 println!(
                     "{title:<50}Number of observations = {:>7}",
                     fmt_int_commas(n_obs_used)
                 );
                 if !strata_vars.is_empty() {
+                    let ns = n_strata.unwrap_or(0);
                     println!(
-                        "{:<50}Number of strata       = {:>7}",
+                        "Permutation variable: {permvar_name:<28}Number of strata       = {:>7}",
+                        fmt_int_commas(ns)
+                    );
+                    println!(
+                        "{:<50}Number of permutations = {:>7}",
                         "",
-                        fmt_int_commas(perm_groups.len())
+                        fmt_int_commas(n_done)
+                    );
+                } else {
+                    println!(
+                        "Permutation variable: {permvar_name:<28}Number of permutations = {:>7}",
+                        fmt_int_commas(n_done)
                     );
                 }
-                println!(
-                    "Permutation variable: {permvar_name:<28}Number of permutations = {:>7}",
-                    fmt_int_commas(n_done)
-                );
                 if !nolegend {
                     println!("      Command: {cmd}");
                     for (nm, expr) in names.iter().zip(exprs.iter()) {
@@ -2596,6 +3013,10 @@ impl Interpreter {
                     );
                 }
                 println!("{}", "-".repeat(62));
+                println!();
+                println!("Notes: For lower one-sided test, c = #{{T <= T(obs)}} and p = p_lower = c/n.");
+                println!("       For upper one-sided test, c = #{{T >= T(obs)}} and p = p_upper = c/n.");
+                println!("       For two-sided test, p = 2*min(p_lower, p_upper).");
             } else {
                 println!("{}", "-".repeat(88));
                 println!(
@@ -2643,10 +3064,39 @@ impl Interpreter {
                     );
                 }
                 println!("{}", "-".repeat(88));
+                println!();
+                println!("Notes: For lower one-sided test, c = #{{T <= T(obs)}} and p = p_lower = c/n.");
+                println!("       For upper one-sided test, c = #{{T >= T(obs)}} and p = p_upper = c/n.");
+                println!("       For two-sided test, p = 2*min(p_lower, p_upper); SE and CI approximate.");
             }
         }
         Ok(())
     }
+}
+
+struct PermuteSummary {
+    cmd: String,
+    permvar_name: String,
+    strata_vars: Vec<String>,
+    n_strata: Option<usize>,
+    enumerate: bool,
+    standardize: bool,
+    level: f64,
+    title: String,
+    noheader: bool,
+    nolegend: bool,
+    eps: f64,
+    n_obs_used: usize,
+    n_done: usize,
+    has_missing: bool,
+    rngstate_str: String,
+    names: Vec<String>,
+    exprs: Vec<String>,
+    obs_vals: Vec<f64>,
+    samples: Vec<Vec<f64>>,
+}
+
+impl Interpreter {
 
     // =========================================================================
     // 3. wildbootstrap — [R] wildbootstrap

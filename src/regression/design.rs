@@ -274,6 +274,29 @@ pub(super) fn expand_rhs_token(
     token: &str,
     est_rows: &[usize],
 ) -> Result<Vec<(String, DesignTerm)>, String> {
+    // Expand Stata factor-variable parenthesized lists, e.g. `male#c.(yedu yexp yexp2)`
+    // -> `male#c.yedu`, `male#c.yexp`, `male#c.yexp2`.
+    if let Some(dot_lp) = token.find(".(") {
+        if let Some(rp_rel) = token[dot_lp + 2..].find(')') {
+            let rp = dot_lp + 2 + rp_rel;
+            let op_start = token[..dot_lp]
+                .rfind(|c: char| c == '#')
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            let prefix = &token[..op_start];
+            let op = &token[op_start..dot_lp + 1]; // includes trailing '.'
+            let inner = &token[dot_lp + 2..rp];
+            let suffix = &token[rp + 1..];
+            let mut out = Vec::new();
+            for item in inner.split_whitespace() {
+                if !item.is_empty() {
+                    let sub_tok = format!("{prefix}{op}{item}{suffix}");
+                    out.extend(expand_rhs_token(dataset, &sub_tok, est_rows)?);
+                }
+            }
+            return Ok(out);
+        }
+    }
     if (token.contains('*') || token.contains('-')) && !token.contains('#') && !token.contains('.') {
         let expanded = expand_wildcard_tokens(dataset, &[token.to_string()])?;
         if expanded.len() > 1 || (expanded.len() == 1 && expanded[0] != token) {

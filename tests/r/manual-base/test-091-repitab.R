@@ -14,7 +14,7 @@
 #   - Example 11: cc on ccxmpl.dta
 #   - Examples 12, 16: downs.dta (woolf, tarone, istandard pool, estandard, standard(wgt)) + r()
 #   - Examples 13-14: tabodds on bdesop.dta (alcohol, agegrp, tobacco, or, adjust) + r()
-#   - Examples 15, 18: mhodds on bdesop.dta, bdendo11.dta, bdendo.dta + r()
+#   - Examples 15, 18: mhodds on bdesop.dta, bdendo11.dta (describe/reshape/tabulate), bdendo.dta + r()
 #   - Example 17: mcci 8 8 3 8 + r()
 #   - Independent R oracle verification of tables, stats, and homogeneity tests
 
@@ -187,12 +187,16 @@ test_that("Epitab: manual data-driven examples 2, 3, 7, 8, 11, and 12 with store
   res <- run_manual_example(
     c(
       'use "irxmpl.dta", clear',
+      "list",
       "ir cases exposed time",
       'use "irxmpl2.dta", clear',
+      "list",
       "ir cases exposed time",
       'use "irxmpl3.dta", clear',
+      "list in 1/5",
       "ir cases exposed time",
       'use "rm.dta", clear',
+      "list",
       "ir deaths male pyears, by(age)",
       'display "IR3_IRR=" r(irr)',
       'display "IR3_LB=" r(lb_irr)',
@@ -203,8 +207,10 @@ test_that("Epitab: manual data-driven examples 2, 3, 7, 8, 11, and 12 with store
       'display "IR3_DF=" r(df)',
       'display "IR3_CHI2_MH=" r(chi2_mh)',
       'use "csxmpl.dta", clear',
+      "list",
       "cs case exp [fweight=pop]",
       'use "ugdp.dta", clear',
+      "list",
       "cs case exposed [fweight=pop], by(age)",
       'display "CS8_RR=" r(rr)',
       'display "CS8_LB_RR=" r(lb_rr)',
@@ -215,8 +221,10 @@ test_that("Epitab: manual data-driven examples 2, 3, 7, 8, 11, and 12 with store
       "cs case exposed [fweight=pop], by(age) or",
       'display "CS8OR_OR=" r(or)',
       'use "ccxmpl.dta", clear',
+      "list",
       "cc case exposed [fweight=pop]",
       'use "downs.dta", clear',
+      "list",
       "cc case exposed [fweight=pop], by(age) woolf",
       'display "CC12_OR=" r(or)',
       'display "CC12_LB_OR=" r(lb_or)',
@@ -318,16 +326,22 @@ test_that("Epitab: manual standardized examples 4, 5, 9, and 16", {
   res <- run_manual_example(
     c(
       'use "dollhill3.dta", clear',
-      "ir deaths smokes pyears, by(agecat) level(90)",
+      "list",
+      "ir deaths smokes pyears, by(age) level(90)",
       'display "IR4_IRR=" r(irr)',
       'display "IR4_CHI2_MH=" r(chi2_mh)',
-      "ir deaths smokes pyears, by(agecat) level(90) istandard pool",
+      "ir deaths smokes pyears, by(age) level(90) istandard pool",
       'display "IR4_POOLED=" r(pooled)',
       'display "IR4_CHI2_P=" r(chi2_p)',
-      "ir deaths smokes pyears, by(agecat) level(90) istandard ird",
+      "ir deaths smokes pyears, by(age) level(90) istandard ird",
       'display "IR4_IRD=" r(ird)',
       "generate conswgt = 1",
-      "ir deaths smokes pyears, by(agecat) standard(conswgt)",
+      "ir deaths smokes pyears, by(age) standard(conswgt)",
+      "sort age smokes",
+      "by age: generate wgt=pyears[_N]",
+      "list in 1/4",
+      "ir deaths smokes pyears, by(age) level(90) standard(wgt) ird",
+      'display "IR5_WGT_IRD=" r(ird)',
       'use "ugdp.dta", clear',
       "cs case exposed [fweight=pop], by(age) istandard",
       "generate wgt = 1",
@@ -365,12 +379,17 @@ test_that("Epitab: manual standardized examples 4, 5, 9, and 16", {
   expect_manual_output_match(res, "I\\. standardized\\s+\\.0013047\\s+\\.000712\\s+\\.0018974")
   expect_equal(manual_num(res, "IR4_IRD"), 0.0013047, tolerance = 1e-6)
 
-  # Example 5: standard(conswgt) (manual p. 22)
+  # Example 5: standard(conswgt) and standard(wgt) ird (manual p. 22)
   expect_manual_output_match(res, "Standardized\\s+1\\.155026\\s+\\.9006199\\s+1\\.481295")
+  expect_manual_output_match(res, "Standardized\\s+\\.0013047\\s+\\.000712\\s+\\.0018974")
+  expect_equal(manual_num(res, "IR5_WGT_IRD"), 0.0013047, tolerance = 1e-6)
 
   # Example 9: cs standardized RR and RD on ugdp.dta (manual p. 28)
   expect_manual_output_match(res, "I\\. Standardized\\s+1\\.312122\\s+\\.7889772\\s+2\\.182147")
   expect_manual_output_match(res, "Standardized\\s+1\\.304737\\s+\\.7844994\\s+2\\.169967")
+  expect_manual_output_match(res, "<55\\s+\\.033805\\s+-\\.0278954\\s+\\.0955055\\s+1")
+  expect_manual_output_match(res, "55\\+\\s+\\.0362545\\s+-\\.0809204\\s+\\.1534294\\s+1")
+  expect_manual_output_match(res, "Crude\\s+\\.0446198\\s+-\\.0192936\\s+\\.1085332")
   expect_manual_output_match(res, "Standardized\\s+\\.0350298\\s+-\\.0311837\\s+\\.1012432")
 
   # Example 16: cc standardized OR on downs.dta (manual p. 42-43)
@@ -379,6 +398,68 @@ test_that("Epitab: manual standardized examples 4, 5, 9, and 16", {
   expect_manual_output_match(res, "Test of homogeneity \\(direct\\)\\s+chi2\\(1\\)\\s*=\\s*0\\.14\\s+Pr>chi2\\s*=\\s*0\\.7109")
   expect_manual_output_match(res, "E\\. Standardized\\s+3\\.979006\\s+1\\.176096\\s+13\\.46191")
   expect_manual_output_match(res, "Standardized\\s+5\\.275104\\s+\\.6233794\\s+44\\.6385")
+})
+
+test_that("Epitab: regression technical notes (poisson on rm, logistic on ugdp/downs) and Ex 18 data prep", {
+  res <- run_manual_example(
+    c(
+      'use "rm.dta", clear',
+      "poisson deaths male age, exposure(pyears) irr",
+      "poisson deaths male age male#c.age, exposure(pyears) irr",
+      'use "ugdp.dta", clear',
+      "logistic case exposed age [fweight=pop]",
+      'use "downs.dta", clear',
+      "logistic case exposed age [fweight=pop]",
+      "logistic case exposed age c.age#exposed [fweight=pop]",
+      'use "bdendo11.dta", clear',
+      "describe",
+      "keep fail est set",
+      "reshape wide est, i(set) j(fail)",
+      "rename est1 case",
+      "rename est0 control",
+      "label variable case case",
+      "label variable control control",
+      "tabulate case control"
+    ),
+    data = c("rm", "ugdp", "downs", "bdendo11")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  # Example 3 technical note: poisson on rm.dta (manual p. 17-18)
+  expect_manual_output_match(res, "LR chi2\\(2\\)\\s*=\\s*164\\.01")
+  expect_manual_output_match(res, "Log likelihood\\s*=\\s*-10\\.733944")
+  expect_manual_row_approx(res, "^\\s*male\\s+", c(1.495096, 0.2060997, 2.92, 0.004, 1.141118, 1.95888), tol = 1e-4, label = "rm poisson male")
+  expect_manual_row_approx(res, "^\\s*age\\s+", c(8.888775, 1.934943, 10.04, 0.000, 5.801616, 13.61867), tol = 1e-4, label = "rm poisson age")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.0006805, 0.0002908), tol = 1e-6, label = "rm poisson _cons")
+  expect_manual_output_match(res, "LR chi2\\(3\\)\\s*=\\s*164\\.03")
+  expect_manual_output_match(res, "Log likelihood\\s*=\\s*-10\\.725904")
+  expect_manual_row_approx(res, "^\\s*Male#c\\.age\\s+", c(0.9459, 0.41539, -0.13, 0.899, 0.3999832, 2.236911), tol = 1e-4, label = "rm poisson inter")
+
+  # Example 8 technical note: logistic on ugdp.dta (manual p. 27)
+  expect_manual_output_match(res, "LR chi2\\(2\\)\\s*=\\s*22\\.47")
+  expect_manual_output_match(res, "Log likelihood\\s*=\\s*-142\\.6212")
+  expect_manual_row_approx(res, "^\\s*exposed\\s+", c(1.404674, 0.4374454, 1.09, 0.275, 0.7629451, 2.586175), tol = 1e-4, label = "ugdp logistic exposed")
+  expect_manual_row_approx(res, "^\\s*age\\s+", c(4.216299, 1.431519, 4.24, 0.000, 2.167361, 8.202223), tol = 1e-4, label = "ugdp logistic age")
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(0.0513818, 0.0170762), tol = 1e-5, label = "ugdp logistic _cons")
+
+  # Example 12 technical note: logistic on downs.dta (manual p. 34-35)
+  expect_manual_output_match(res, "LR chi2\\(2\\)\\s*=\\s*8\\.74")
+  expect_manual_output_match(res, "Log likelihood\\s*=\\s*-81\\.517532")
+  expect_manual_row_approx(res, "^\\s*exposed\\s+", c(3.787779, 2.241922, 2.25, 0.024, 1.187334, 12.0836), tol = 1e-4, label = "downs logistic exposed")
+  expect_manual_row_approx(res, "^\\s*age\\s+", c(4.582857, 2.717352, 2.57, 0.010, 1.433594, 14.65029), tol = 1e-4, label = "downs logistic age")
+  expect_manual_output_match(res, "LR chi2\\(3\\)\\s*=\\s*8\\.87")
+  expect_manual_output_match(res, "Log likelihood\\s*=\\s*-81\\.451332")
+  expect_manual_row_approx(res, "^\\s*exposed\\s+", c(3.394231, 2.289544, 1.81, 0.070, 0.9048403, 12.73242), tol = 1e-4, label = "downs logistic int exposed")
+  expect_manual_row_approx(res, "^\\s*1\\.exposed#c\\.age\\s+", c(1.689141, 2.388785, 0.37, 0.711, 0.1056563, 27.0045), tol = 1e-4, label = "downs logistic int term")
+
+  # Example 18 data preparation: describe, reshape wide, tabulate (manual p. 45-46)
+  expect_manual_output_match(res, "Observations:\\s+126")
+  expect_manual_output_match(res, "Variables:\\s+13")
+  expect_manual_row_approx(res, "^\\s*0\\s+", c(4, 3, 7), tol = 0, label = "ex18 tab row 0")
+  expect_manual_row_approx(res, "^\\s*1\\s+", c(29, 27, 56), tol = 0, label = "ex18 tab row 1")
+  expect_manual_row_approx(res, "^\\s*Total\\s+", c(33, 30, 63), tol = 0, label = "ex18 tab total")
 })
 
 test_that("Epitab: manual examples 13-14 (tabodds)", {
@@ -394,7 +475,7 @@ test_that("Epitab: manual examples 13-14 (tabodds)", {
       "tabodds case agegrp [fweight=freq]",
       "tabodds case tobacco [fweight=freq]",
       "tabodds case alcohol [fweight=freq], or",
-      "tabodds case alcohol [fweight=freq], adjust(agegrp)",
+      "tabodds case alcohol [fweight=freq], adjust(age)",
       "tabodds case alcohol [fweight=freq], adjust(tobacco)"
     ),
     data = c("bdesop")
@@ -443,10 +524,13 @@ test_that("Epitab: manual examples 15 and 18 (mhodds)", {
       'use "bdendo11.dta", clear',
       "mhodds fail est set",
       "generate age3 = agegrp",
-      "recode age3 (1/2=1) (3/4=2) (5/6=3)",
+      "recode age3 1/2=1 3/4=2 5/6=3",
       "mhodds fail est set, by(age3)",
       'use "bdendo.dta", clear',
-      "mhodds fail est set"
+      "mhodds fail est set",
+      "generate age3 = agegrp",
+      "recode age3 1/2=1 3/4=2 5/6=3",
+      "mhodds fail est set, by(age3)"
     ),
     data = c("bdesop", "bdendo11", "bdendo")
   )
@@ -469,6 +553,8 @@ test_that("Epitab: manual examples 15 and 18 (mhodds)", {
   expect_manual_output_match(res, "9\\.666667\\s+21\\.12\\s+0\\.0000\\s+2\\.944702\\s+31\\.733072")
   expect_manual_output_match(res, "chi2\\(2\\)\\s*=\\s*0\\.41")
   expect_manual_output_match(res, "8\\.461538\\s+31\\.16\\s+0\\.0000\\s+3\\.437773\\s+20\\.826746")
+  expect_manual_output_match(res, "chi2\\(2\\)\\s*=\\s*1\\.41")
+  expect_manual_output_match(res, "Pr>chi2\\s*=\\s*0\\.4943")
 })
 
 test_that("Epitab: manual example 17 (mcci) with stored results", {

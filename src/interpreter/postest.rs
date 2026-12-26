@@ -9582,6 +9582,7 @@ impl Interpreter {
     pub(super) fn exec_testnl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut mtest_mode: Option<String> = None;
+        let mut df_r_opt: Option<f64> = None;
         for tok in split_option_tokens(options) {
             let low = tok.to_ascii_lowercase();
             if matches!(low.as_str(), "mtest" | "mtes" | "mte" | "mt") {
@@ -9599,6 +9600,15 @@ impl Interpreter {
                 } else {
                     return Err(rc_err(198, format!("invalid mtest({inner}) option")));
                 }
+            } else if let Some(inner) = parse_paren_option(&tok, &["df"]) {
+                let d = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid df({inner}) option")))?;
+                if !d.is_finite() || d <= 0.0 {
+                    return Err(rc_err(198, format!("invalid df({inner}) option")));
+                }
+                df_r_opt = Some(d);
             } else {
                 return Err(rc_err(198, format!("option {tok} not allowed")));
             }
@@ -9787,6 +9797,7 @@ impl Interpreter {
             out
         };
         let mut diff_exprs = Vec::new();
+        let mut display_exprs = Vec::new();
         for item in raw_items {
             let item = rewrite_bare_eq_refs(&item);
             if has_bare_var_ref(&item) {
@@ -9801,6 +9812,7 @@ impl Interpreter {
             }
             for k in 1..parts.len() {
                 diff_exprs.push(format!("({}) - ({})", parts[0], parts[k]));
+                display_exprs.push(format!("{} = {}", parts[0], parts[k]));
             }
         }
         let q = diff_exprs.len();
@@ -9850,118 +9862,225 @@ impl Interpreter {
                 v_g[i][k] = s;
             }
         }
-        let v_inv = invert_matrix(&v_g)?;
-        let mut chi2 = 0.0;
-        for i in 0..q {
-            for k in 0..q {
-                chi2 += g_vals[i] * v_inv[i][k] * g_vals[k];
+        // Echo hypothesis constraints before diagnostics and test output
+        if !quiet {
+            for (i, expr) in display_exprs.iter().enumerate() {
+                println!("  ({:>1})  {expr}", i + 1);
             }
         }
-        let chi2 = chi2.max(0.0);
-        let is_f = reg.df_r > 0;
-        let (main_stat, p_val) = if is_f {
-            let f_stat = chi2 / (q as f64);
-            let pv = crate::regression::f_sf(f_stat, q as f64, reg.df_r as f64);
-            (f_stat, pv)
+        // Incremental Cholesky on V_g = G V G' to detect and drop nonbinding,
+        // implied, or contradictory (rank-deficient) constraints.
+        let mut kept: Vec<usize> = Vec::new();
+        let mut dropped: Vec<usize> = Vec::new();
+        let mut chol_l: Vec<Vec<f64>> = Vec::new();
+        for i in 0..q {
+            let vii = v_g[i][i];
+            let jac_nz = jac[i].iter().any(|&x| x.is_finite() && x.abs() > 0.0);
+            if !vii.is_finite() || vii <= 0.0 || !jac_nz {
+                dropped.push(i);
+                continue;
+            }
+            let m_kept = kept.len();
+            let mut w = vec![0.0; m_kept];
+            let mut ok = true;
+            for a in 0..m_kept {
+                let mut s = v_g[i][kept[a]];
+                if !s.is_finite() {
+                    ok = false;
+                    break;
+                }
+                for b in 0..a {
+                    s -= chol_l[a][b] * w[b];
+                }
+                let diag = chol_l[a][a];
+                if diag <= 0.0 || !diag.is_finite() {
+                    ok = false;
+                    break;
+                }
+                w[a] = s / diag;
+            }
+            if !ok {
+                dropped.push(i);
+                continue;
+            }
+            let w_norm2: f64 = w.iter().map(|&x| x * x).sum();
+            let rem = vii - w_norm2;
+            if !rem.is_finite() || rem <= 1e-9 * vii {
+                dropped.push(i);
+                continue;
+            }
+            w.push(rem.sqrt());
+            chol_l.push(w);
+            kept.push(i);
+        }
+        if !quiet {
+            for &di in &dropped {
+                println!("Constraint ({}) dropped", di + 1);
+            }
+        }
+        let df_active = kept.len();
+        let eff_df_r: Option<f64> = df_r_opt.or_else(|| {
+            if reg.df_r > 0 {
+                Some(reg.df_r as f64)
+            } else {
+                None
+            }
+        });
+        let is_f = eff_df_r.is_some();
+        let (main_stat, p_val) = if df_active == 0 {
+            (f64::NAN, f64::NAN)
         } else {
-            (chi2, chi2_sf(chi2, q as f64))
-        };
-        let mut r_mat = StataMatrix::filled(1, q, 0.0);
-        r_mat.data = g_vals.clone();
-        r_mat.row_names = vec!["r1".to_string()];
-        r_mat.col_names = (1..=q).map(|i| format!("c{i}")).collect();
-        let mut g_mat = StataMatrix::filled(q, p, 0.0);
-        g_mat.row_names = (1..=q).map(|i| format!("r{i}")).collect();
-        g_mat.col_names = param_names.clone();
-        for i in 0..q {
-            for j in 0..p {
-                g_mat.data[i * p + j] = jac[i][j];
+            let mut y_chol = vec![0.0; df_active];
+            for a in 0..df_active {
+                let mut s = g_vals[kept[a]];
+                for b in 0..a {
+                    s -= chol_l[a][b] * y_chol[b];
+                }
+                y_chol[a] = s / chol_l[a][a];
             }
-        }
+            let chi2: f64 = y_chol.iter().map(|&v| v * v).sum::<f64>().max(0.0);
+            if let Some(dfr) = eff_df_r {
+                let f_stat = chi2 / (df_active as f64);
+                let pv = crate::regression::f_sf(f_stat, df_active as f64, dfr);
+                (f_stat, pv)
+            } else {
+                (chi2, chi2_sf(chi2, df_active as f64))
+            }
+        };
         self.r_results.clear();
         self.r_matrices.clear();
-        self.r_results.insert("df".to_string(), Cell::Number(q as f64));
-        self.r_results.insert("p".to_string(), Cell::Number(p_val));
-        if is_f {
-            self.r_results.insert("F".to_string(), Cell::Number(main_stat));
-            self.r_results
-                .insert("df_r".to_string(), Cell::Number(reg.df_r as f64));
-        } else {
-            self.r_results.insert("chi2".to_string(), Cell::Number(main_stat));
-        }
-        self.r_matrices.insert("R".to_string(), r_mat);
-        self.r_matrices.insert("G".to_string(), g_mat);
-        if !quiet {
-            if is_f {
-                println!(
-                    "       F({:>2}, {:>4}) = {:>7.2}",
-                    q, reg.df_r, main_stat
-                );
-                println!("            Prob > F = {:>7.4}", p_val);
+        self.r_results
+            .insert("df".to_string(), Cell::Number(df_active as f64));
+        self.r_results.insert(
+            "p".to_string(),
+            if p_val.is_finite() {
+                Cell::Number(p_val)
             } else {
-                println!("          chi2({q}) = {:>7.2}", main_stat);
+                Cell::Missing
+            },
+        );
+        if let Some(dfr) = eff_df_r {
+            self.r_results.insert(
+                "F".to_string(),
+                if main_stat.is_finite() {
+                    Cell::Number(main_stat)
+                } else {
+                    Cell::Missing
+                },
+            );
+            self.r_results.insert("df_r".to_string(), Cell::Number(dfr));
+        } else {
+            self.r_results.insert(
+                "chi2".to_string(),
+                if main_stat.is_finite() {
+                    Cell::Number(main_stat)
+                } else {
+                    Cell::Missing
+                },
+            );
+        }
+        if df_active > 0 {
+            let mut r_mat = StataMatrix::filled(1, df_active, 0.0);
+            r_mat.data = kept.iter().map(|&i| g_vals[i]).collect();
+            r_mat.row_names = vec!["r1".to_string()];
+            r_mat.col_names = (1..=df_active).map(|i| format!("c{i}")).collect();
+            let mut g_mat = StataMatrix::filled(df_active, p, 0.0);
+            g_mat.row_names = (1..=df_active).map(|i| format!("r{i}")).collect();
+            g_mat.col_names = param_names.clone();
+            for (r, &orig_i) in kept.iter().enumerate() {
+                for j in 0..p {
+                    g_mat.data[r * p + j] = jac[orig_i][j];
+                }
+            }
+            self.r_matrices.insert("R".to_string(), r_mat);
+            self.r_matrices.insert("G".to_string(), g_mat);
+        }
+        if !quiet {
+            if let Some(dfr) = eff_df_r {
+                let dfr_disp = if (dfr - dfr.round()).abs() < 1e-9 {
+                    format!("{:>4}", dfr.round() as i64)
+                } else {
+                    format!("{:>6.2}", dfr)
+                };
+                if main_stat.is_finite() {
+                    println!(
+                        "       F({:>2}, {dfr_disp}) = {:>7.2}",
+                        df_active, main_stat
+                    );
+                    println!("            Prob > F = {:>7.4}", p_val);
+                } else {
+                    println!("       F({:>2}, {dfr_disp}) =       .", df_active);
+                    println!("            Prob > F =       .");
+                }
+            } else if main_stat.is_finite() {
+                println!("          chi2({df_active}) = {:>7.2}", main_stat);
                 println!("        Prob > chi2 = {:>7.4}", p_val);
+            } else {
+                println!("          chi2({df_active}) =       .");
+                println!("        Prob > chi2 =       .");
             }
         }
         if let Some(ref mode) = mtest_mode {
-            let mut stats = Vec::with_capacity(q);
-            let mut p_raw = Vec::with_capacity(q);
-            for i in 0..q {
-                let vi = v_g[i][i];
-                let st = if vi > 0.0 {
-                    (g_vals[i] * g_vals[i] / vi).max(0.0)
-                } else {
-                    f64::NAN
-                };
-                let pv = if st.is_finite() {
-                    if is_f {
-                        crate::regression::f_sf(st, 1.0, reg.df_r as f64)
+            if df_active > 0 {
+                let mut stats = Vec::with_capacity(df_active);
+                let mut p_raw = Vec::with_capacity(df_active);
+                for &i in &kept {
+                    let vi = v_g[i][i];
+                    let st = if vi > 0.0 {
+                        (g_vals[i] * g_vals[i] / vi).max(0.0)
                     } else {
-                        chi2_sf(st, 1.0)
-                    }
-                } else {
-                    f64::NAN
-                };
-                stats.push(st);
-                p_raw.push(pv);
-            }
-            let p_adj = adjust_mtest_pvalues(&p_raw, mode);
-            self.r_results
-                .insert("mtmethod".to_string(), Cell::String(mode.clone()));
-            let mut mtest_mat = StataMatrix::filled(q, 3, 0.0);
-            mtest_mat.row_names = (1..=q).map(|i| format!("({i})")).collect();
-            mtest_mat.col_names = vec![
-                if is_f { "F" } else { "chi2" }.to_string(),
-                "df".to_string(),
-                "p".to_string(),
-            ];
-            for i in 0..q {
-                mtest_mat.data[i * 3] = stats[i];
-                mtest_mat.data[i * 3 + 1] = 1.0;
-                mtest_mat.data[i * 3 + 2] = p_adj[i];
-            }
-            self.r_matrices.insert("mtest".to_string(), mtest_mat);
-            if !quiet {
-                let stat_hdr = if is_f { "F(df,df_r)" } else { "chi2" };
-                let p_hdr = if is_f { "p > F" } else { "p > chi2" };
-                let star = if mode == "noadjust" { "" } else { "*" };
-                println!();
-                println!("            {:>10} {:>6} {:>10}", stat_hdr, "df", p_hdr);
-                println!();
-                for i in 0..q {
-                    println!(
-                        "       ({:>1})  {:>10.2} {:>6} {:>9.4}{star}",
-                        i + 1,
-                        stats[i],
-                        1,
-                        p_adj[i]
-                    );
+                        f64::NAN
+                    };
+                    let pv = if st.is_finite() {
+                        if let Some(dfr) = eff_df_r {
+                            crate::regression::f_sf(st, 1.0, dfr)
+                        } else {
+                            chi2_sf(st, 1.0)
+                        }
+                    } else {
+                        f64::NAN
+                    };
+                    stats.push(st);
+                    p_raw.push(pv);
                 }
-                println!();
-                println!("       All  {:>10.2} {:>6} {:>9.4}", main_stat, q, p_val);
-                if let Some(note) = mtest_footnote(mode) {
+                let p_adj = adjust_mtest_pvalues(&p_raw, mode);
+                self.r_results
+                    .insert("mtmethod".to_string(), Cell::String(mode.clone()));
+                let mut mtest_mat = StataMatrix::filled(df_active, 3, 0.0);
+                mtest_mat.row_names = kept.iter().map(|&i| format!("({})", i + 1)).collect();
+                mtest_mat.col_names = vec![
+                    if is_f { "F" } else { "chi2" }.to_string(),
+                    "df".to_string(),
+                    "p".to_string(),
+                ];
+                for r in 0..df_active {
+                    mtest_mat.data[r * 3] = stats[r];
+                    mtest_mat.data[r * 3 + 1] = 1.0;
+                    mtest_mat.data[r * 3 + 2] = p_adj[r];
+                }
+                self.r_matrices.insert("mtest".to_string(), mtest_mat);
+                if !quiet {
+                    let stat_hdr = if is_f { "F(df,df_r)" } else { "chi2" };
+                    let p_hdr = if is_f { "p > F" } else { "p > chi2" };
+                    let star = if mode == "noadjust" { "" } else { "*" };
                     println!();
-                    println!("       * {note}");
+                    println!("            {:>10} {:>6} {:>10}", stat_hdr, "df", p_hdr);
+                    println!();
+                    for (r, &orig_i) in kept.iter().enumerate() {
+                        println!(
+                            "       ({:>1})  {:>10.2} {:>6} {:>9.4}{star}",
+                            orig_i + 1,
+                            stats[r],
+                            1,
+                            p_adj[r]
+                        );
+                    }
+                    println!();
+                    println!("       All  {:>10.2} {:>6} {:>9.4}", main_stat, df_active, p_val);
+                    if let Some(note) = mtest_footnote(mode) {
+                        println!();
+                        println!("       * {note}");
+                    }
                 }
             }
         }

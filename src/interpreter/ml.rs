@@ -46,6 +46,16 @@ pub(super) struct MlModelState {
     pub default_maxiter: usize,
     pub default_nolog: bool,
     pub eval_count: usize,
+    pub lf0: Option<(usize, f64)>,
+    pub crittype_override: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MlDisplayOpts {
+    coeflegend: bool,
+    eform: Option<String>,
+    first: bool,
+    cformat: Option<String>,
 }
 
 impl MlModelState {
@@ -660,6 +670,10 @@ impl Interpreter {
                 Ok(())
             }
             "se" | "sea" | "sear" | "searc" | "search" => Ok(()),
+            "rep" | "repo" | "repor" | "report" => self.exec_ml_report(quiet),
+            "foo" | "foot" | "footn" | "footno" | "footnot" | "footnote" => {
+                self.exec_ml_footnote(quiet)
+            }
             "sc" | "sco" | "scor" | "score" => self.exec_ml_score(tail, quiet),
             "" => Err(rc_err(198, "ml subcommand required")),
             other => Err(rc_err(198, format!("ml subcommand '{other}' is not implemented"))),
@@ -726,6 +740,9 @@ impl Interpreter {
         let mut maxiter = 16000usize;
         let mut constraint_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
+        let mut lf0: Option<(usize, f64)> = None;
+        let mut continue_opt = false;
+        let mut crittype_opt: Option<String> = None;
 
         for tok in split_option_tokens(opts) {
             let low = tok.to_ascii_lowercase();
@@ -784,6 +801,28 @@ impl Interpreter {
                 if let Cell::Number(v) = evaluate(lv.trim(), &env)? {
                     level_opt = Some(v);
                 }
+            } else if matches!(low.as_str(), "continue" | "cont" | "conti" | "contin" | "continu") {
+                continue_opt = true;
+            } else if let Some(lf0_s) = parse_paren_option(&tok, &["lf0"]) {
+                let toks: Vec<&str> = lf0_s.split_whitespace().collect();
+                if toks.len() != 2 {
+                    return Err(rc_err(198, "ml model: lf0() requires #k #ll"));
+                }
+                let env = self.scalar_env();
+                let k0 = match evaluate(toks[0], &env)? {
+                    Cell::Number(v) if v.is_finite() && v >= 0.0 => v.round() as usize,
+                    _ => return Err(rc_err(198, "ml model: invalid #k in lf0()")),
+                };
+                let ll0 = match evaluate(toks[1], &env)? {
+                    Cell::Number(v) if v.is_finite() => v,
+                    _ => return Err(rc_err(198, "ml model: invalid #ll in lf0()")),
+                };
+                lf0 = Some((k0, ll0));
+            } else if let Some(ct) = parse_paren_option(&tok, &["crittype", "crittyp", "critty", "critt", "crit"]) {
+                let s = strip_quotes(ct.trim()).trim().to_string();
+                if !s.is_empty() {
+                    crittype_opt = Some(s);
+                }
             } else if matches!(
                 low.as_str(),
                 "collinear" | "nopreserve" | "nocnsnotes" | "nocnsnote" | "difficult" | "diff"
@@ -791,14 +830,14 @@ impl Interpreter {
                     | "shownrtolerance" | "shownrtol" | "nonrtolerance" | "nonrtol"
                     | "qtolerance" | "qtol" | "nodots" | "dots" | "waldtest"
                     | "constraints()" | "init()" | "vce()" | "title()"
-                    | "negh" | "continue" | "cont" | "lrtest" | "nolrtest"
+                    | "negh" | "lrtest" | "nolrtest"
                     | "nofootnote" | "noheader" | "nocnsreport" | "cnsreport"
             ) || parse_paren_option(
                 &tok,
                 &[
                     "technique", "tech", "tolerance", "tol", "ltolerance", "ltol",
                     "nrtolerance", "nrtol", "gtolerance", "gtol", "search", "repeat",
-                    "waldtest", "wald", "diparm", "neq", "lf0", "crittype", "svy", "subpop",
+                    "waldtest", "wald", "diparm", "neq", "svy", "subpop",
                     "p", "deriv", "score", "scores", "moptobj", "cformat", "pformat", "sformat",
                 ],
             )
@@ -808,6 +847,30 @@ impl Interpreter {
             } else if !low.is_empty() {
                 return Err(rc_err(198, format!("ml model: option {tok} not allowed")));
             }
+        }
+
+        if method == "d0" && (vce_type == "robust" || vce_type == "cluster") {
+            return Err(rc_err(
+                198,
+                format!("vce({vce_type}) is not allowed with method d0"),
+            ));
+        }
+
+        if continue_opt {
+            let ll0 = self
+                .e_results
+                .get("ll")
+                .and_then(Cell::as_number)
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let k0 = self
+                .e_results
+                .get("rank")
+                .or_else(|| self.e_results.get("k"))
+                .and_then(Cell::as_number)
+                .map(|v| v.round().max(0.0) as usize)
+                .unwrap_or(0);
+            lf0 = Some((k0, ll0));
         }
 
         // Clear any previous ml state
@@ -966,6 +1029,8 @@ impl Interpreter {
             default_maxiter: maxiter,
             default_nolog: nolog,
             eval_count: 0,
+            lf0,
+            crittype_override: crittype_opt,
         };
 
         // Parse constraints if given
@@ -1140,37 +1205,61 @@ impl Interpreter {
                 }
             }
         } else {
-            // Matrix name
-            let mname = main.split_whitespace().next().unwrap_or("");
-            let mat = resolve_matrix(
-                mname,
-                &self.matrices,
-                &self.r_matrices,
-                &self.e_matrices,
-                self.last_regression.as_ref(),
-            )
-            .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
-            if copy {
-                if mat.data.len() != st.k() {
+            let toks: Vec<&str> = main.split_whitespace().collect();
+            let parsed_nums: Option<Vec<f64>> = if !toks.is_empty() {
+                toks.iter()
+                    .map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                    .collect()
+            } else {
+                None
+            };
+            if let Some(nums) = parsed_nums {
+                if nums.len() != st.k() && !skip {
                     return Err(rc_err(
                         503,
                         format!(
                             "ml init: initial value vector has {} elements, expected {}",
-                            mat.data.len(),
+                            nums.len(),
                             st.k()
                         ),
                     ));
                 }
-                st.b0 = mat.data.clone();
+                for (i, v) in nums.into_iter().take(st.k()).enumerate() {
+                    st.b0[i] = v;
+                }
             } else {
-                for j in 0..mat.data.len() {
-                    let eq = mat.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
-                    let eq = if eq == "_" { "" } else { eq };
-                    let cn = mat.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
-                    if let Some(idx) = st.param_index(eq, cn) {
-                        st.b0[idx] = mat.data[j];
-                    } else if !skip && !is_ml_base_or_omitted(cn) && j < st.k() {
-                        return Err(rc_err(111, format!("parameter {eq}:{cn} not found")));
+                // Matrix name
+                let mname = toks.first().copied().unwrap_or("");
+                let mat = resolve_matrix(
+                    mname,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                )
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                if copy {
+                    if mat.data.len() != st.k() {
+                        return Err(rc_err(
+                            503,
+                            format!(
+                                "ml init: initial value vector has {} elements, expected {}",
+                                mat.data.len(),
+                                st.k()
+                            ),
+                        ));
+                    }
+                    st.b0 = mat.data.clone();
+                } else {
+                    for j in 0..mat.data.len() {
+                        let eq = mat.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
+                        let eq = if eq == "_" { "" } else { eq };
+                        let cn = mat.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
+                        if let Some(idx) = st.param_index(eq, cn) {
+                            st.b0[idx] = mat.data[j];
+                        } else if !skip && !is_ml_base_or_omitted(cn) && j < st.k() {
+                            return Err(rc_err(111, format!("parameter {eq}:{cn} not found")));
+                        }
                     }
                 }
             }
@@ -1217,6 +1306,78 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_ml_report(&mut self, quiet: bool) -> Result<(), String> {
+        let Some(st) = self.ml_state.clone() else {
+            return Err(rc_err(119, "ml model not defined"));
+        };
+        if quiet {
+            return Ok(());
+        }
+        self.ml_emit(&format!(
+            "\nml model report\n  Method:     {}\n  Program:    {}\n  Equations:  {}\n  Parameters: {}\n",
+            st.method,
+            st.evaluator,
+            st.equations.len(),
+            st.k()
+        ));
+        if !st.title.is_empty() {
+            self.ml_emit(&format!("  Title:      {}\n", st.title));
+        }
+        if !st.is_mata {
+            let fixed = st.fixed_mask();
+            if let Ok((lnf, g, _)) = self.eval_ado_ml_full(&st, &st.b0, &fixed) {
+                if !is_miss(lnf) && lnf.is_finite() {
+                    self.ml_emit(&format!("  f(b) =      {lnf:.6}\n"));
+                    self.ml_emit("  Parameter       Value     Gradient\n");
+                    for j in 0..st.k() {
+                        let label = if st.equations.len() > 1 {
+                            format!("{}:{}", st.col_eqs[j], st.col_names[j])
+                        } else {
+                            st.col_names[j].clone()
+                        };
+                        let gv = g.get(j).copied().unwrap_or(f64::NAN);
+                        self.ml_emit(&format!("  {label:<12} {:>10.5} {:>12.5}\n", st.b0[j], gv));
+                    }
+                } else {
+                    self.ml_emit("  f(b) =      . (not feasible)\n");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_ml_footnote(&mut self, quiet: bool) -> Result<(), String> {
+        if !self.e_matrices.contains_key("b")
+            && !self.e_results.contains_key("cmd")
+            && self.ml_state.is_none()
+        {
+            return Err(rc_err(301, "last estimates not found"));
+        }
+        if quiet {
+            return Ok(());
+        }
+        if let Some(Cell::Number(0.0)) = self.e_results.get("converged") {
+            self.ml_emit("Warning: convergence not achieved\n");
+        }
+        if let Some(Cell::Number(rc)) = self.e_results.get("rc") {
+            if rc.is_finite() && *rc != 0.0 {
+                self.ml_emit(&format!("Note: return code = {}\n", rc.round() as i64));
+            }
+        }
+        if let (Some(Cell::Number(ng)), Some(Cell::String(cv))) =
+            (self.e_results.get("N_clust"), self.e_results.get("clustvar"))
+        {
+            self.ml_emit(&format!(
+                "(Std. err. adjusted for {} clusters in {cv})\n",
+                ng.round() as i64
+            ));
+        }
+        if let Some(cns) = self.e_matrices.get("Cns") {
+            self.ml_emit(&format!("({} constraint(s) imposed)\n", cns.rows));
+        }
+        Ok(())
+    }
+
     fn exec_ml_display(&mut self, tail: &str, quiet: bool) -> Result<(), String> {
         if quiet {
             return Ok(());
@@ -1225,6 +1386,7 @@ impl Interpreter {
         let mut level = self.level;
         let mut noheader = false;
         let mut notable = false;
+        let mut diopts = MlDisplayOpts::default();
         for tok in split_option_tokens(opts) {
             let low = tok.to_ascii_lowercase();
             if let Some(lv) = parse_paren_option(&tok, &["level", "lev"]) {
@@ -1236,6 +1398,23 @@ impl Interpreter {
                 noheader = true;
             } else if low == "notable" || low == "notab" {
                 notable = true;
+            } else if low == "coeflegend" || low == "coefleg" || low == "coefle" || low == "coefl" {
+                diopts.coeflegend = true;
+            } else if low == "eform" || low == "efor" || low == "efo" || low == "ef" {
+                diopts.eform = Some("exp(b)".to_string());
+            } else if let Some(ef) = parse_paren_option(&tok, &["eform", "efor", "efo", "ef"]) {
+                let s = strip_quotes(ef.trim()).trim().to_string();
+                diopts.eform = Some(if s.is_empty() {
+                    "exp(b)".to_string()
+                } else {
+                    s
+                });
+            } else if low == "first" || low == "firs" || low == "fir" {
+                diopts.first = true;
+            } else if let Some(cf) =
+                parse_paren_option(&tok, &["cformat", "cform", "cfor", "cfo", "cf"])
+            {
+                diopts.cformat = Some(cf.trim().to_string());
             }
         }
         if !self.e_matrices.contains_key("b") {
@@ -1259,7 +1438,7 @@ impl Interpreter {
                         .collect()
                 })
                 .unwrap_or_default();
-            self.emit_ml_coef_table(level, &freeparm_eqs)?;
+            self.emit_ml_coef_table(level, &freeparm_eqs, &diopts)?;
         }
         Ok(())
     }
@@ -1289,20 +1468,35 @@ impl Interpreter {
             }
             _ => "Log likelihood",
         };
-        let df_w: Option<usize> = self.e_matrices.get("b").map(|bm| {
-            (0..bm.cols)
-                .filter(|&j| bm.col_names.get(j).map(|s| s != "_cons").unwrap_or(true))
-                .count()
-        }).or_else(|| {
+        let chi2type = match self.e_results.get("chi2type") {
+            Some(Cell::String(s)) if !s.is_empty() => s.as_str(),
+            _ => "Wald",
+        };
+        let df_w: Option<usize> = if chi2type.eq_ignore_ascii_case("LR") {
             self.e_results
                 .get("df_m")
                 .and_then(Cell::as_number)
                 .map(|v| v.round().max(0.0) as usize)
-        });
+        } else {
+            self.e_matrices
+                .get("b")
+                .map(|bm| {
+                    (0..bm.cols)
+                        .filter(|&j| bm.col_names.get(j).map(|s| s != "_cons").unwrap_or(true))
+                        .count()
+                })
+                .or_else(|| {
+                    self.e_results
+                        .get("df_m")
+                        .and_then(Cell::as_number)
+                        .map(|v| v.round().max(0.0) as usize)
+                })
+        };
         if let (Some(n), Some(ll), Some(w), Some(p), Some(df)) = (n_obs, lnf, chi2, pv, df_w) {
             let crit_lhs = format!("{crit_label} = {ll:.6}");
+            let chi2_lhs = format!("{chi2type} chi2({df})");
             self.ml_emit(&format!(
-                "{:<48}Number of obs = {:>10}\n{:<48}Wald chi2({df})  = {:>10.2}\n{crit_lhs:<48}Prob > chi2   = {:>10.4}\n\n",
+                "{:<48}Number of obs = {:>10}\n{:<48}{chi2_lhs:<13} = {:>10.2}\n{crit_lhs:<48}Prob > chi2   = {:>10.4}\n\n",
                 "", n, "", w, p
             ));
         } else if let (Some(n), Some(ll)) = (n_obs, lnf) {
@@ -1312,19 +1506,35 @@ impl Interpreter {
         }
     }
 
-    fn emit_ml_coef_table(&mut self, level: f64, freeparm_eqs: &[String]) -> Result<(), String> {
+    fn emit_ml_coef_table(
+        &mut self,
+        level: f64,
+        freeparm_eqs: &[String],
+        diopts: &MlDisplayOpts,
+    ) -> Result<(), String> {
         let is_robust = matches!(
             self.e_results.get("vcetype"),
             Some(Cell::String(s)) if s == "Robust"
         );
-        if !is_robust && freeparm_eqs.is_empty() {
+        let is_opg = matches!(
+            self.e_results.get("vcetype"),
+            Some(Cell::String(s)) if s == "OPG"
+        );
+        let use_custom = is_robust
+            || is_opg
+            || !freeparm_eqs.is_empty()
+            || diopts.coeflegend
+            || diopts.eform.is_some()
+            || diopts.first
+            || diopts.cformat.is_some();
+        if !use_custom {
             let saved_level = self.level;
             self.level = level;
             let res = self.exec_coef_table(&format!(", level({level})"), false);
             self.level = saved_level;
             return res;
         }
-        // Populate r(table) via exec_coef_table quietly, then emit with Robust / freeparm styling.
+        // Populate r(table) via exec_coef_table quietly, then emit with custom styling.
         let saved_level = self.level;
         self.level = level;
         let res = self.exec_coef_table(&format!(", level({level})"), true);
@@ -1347,22 +1557,46 @@ impl Interpreter {
         let dash = "-".repeat(78);
         let ci_head = format!("[{}% conf. interval]", coef_table::fmt_level(level));
         let pcol = format!("P>|{stat}|");
+        let coef_hdr = diopts.eform.as_deref().unwrap_or("Coefficient");
         let mut out = String::new();
         out.push_str(&format!("{dash}\n"));
-        if is_robust {
+        if diopts.coeflegend {
+            out.push_str(&format!("{depvar:>12} | {coef_hdr:>11}  Legend\n"));
+        } else if is_robust {
             out.push_str(&format!("{:>12} |               Robust\n", ""));
             out.push_str(&format!(
-                "{depvar:>12} | Coefficient  std. err.      {stat}    {pcol}     {ci_head}\n"
+                "{depvar:>12} | {coef_hdr:>11}  std. err.      {stat}    {pcol}     {ci_head}\n"
+            ));
+        } else if is_opg {
+            out.push_str(&format!("{:>12} |               OPG\n", ""));
+            out.push_str(&format!(
+                "{depvar:>12} | {coef_hdr:>11}  std. err.      {stat}    {pcol}     {ci_head}\n"
             ));
         } else {
             out.push_str(&format!(
-                "{depvar:>12} | Coefficient  Std. err.      {stat}    {pcol}     {ci_head}\n"
+                "{depvar:>12} | {coef_hdr:>11}  Std. err.      {stat}    {pcol}     {ci_head}\n"
             ));
         }
         out.push_str(&format!("{}+{}\n", "-".repeat(13), "-".repeat(64)));
+        let first_eq = table.col_eqs.first().map(|s| s.as_str()).unwrap_or("");
+        let multi_eq = {
+            let mut eqs: Vec<&str> = table
+                .col_eqs
+                .iter()
+                .map(|s| if s == "_" { "" } else { s.as_str() })
+                .filter(|s| !s.is_empty())
+                .collect();
+            eqs.sort_unstable();
+            eqs.dedup();
+            eqs.len() > 1
+        };
         let mut last_eq = String::new();
+        let exp_f = |x: f64| if x.is_finite() { x.exp() } else { x };
         for j in 0..k {
             let eq = table.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
+            if diopts.first && eq != first_eq {
+                continue;
+            }
             let name = table.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
             let eq_label = if eq == "_" { "" } else { eq };
             let is_fp = !eq_label.is_empty()
@@ -1383,15 +1617,48 @@ impl Interpreter {
             let p = table.data[3 * k + j];
             let ll = table.data[4 * k + j];
             let ul = table.data[5 * k + j];
-            let zs = if zj.is_finite() { format!("{zj:.2}") } else { ".".to_string() };
-            let ps = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
-            out.push_str(&format!(
-                "{nm:>12} |{:>11}{:>11}{zs:>9}{ps:>8}{:>13}{:>12}\n",
-                coef_table::fmt_g(bj, 9),
-                coef_table::fmt_g(se, 9),
-                coef_table::fmt_g(ll, 9),
-                coef_table::fmt_g(ul, 9)
-            ));
+            let (bj_d, se_d, ll_d, ul_d) = if diopts.eform.is_some() {
+                let eb = exp_f(bj);
+                let se_e = if se.is_finite() && eb.is_finite() {
+                    se * eb
+                } else {
+                    se
+                };
+                (eb, se_e, exp_f(ll), exp_f(ul))
+            } else {
+                (bj, se, ll, ul)
+            };
+            if diopts.coeflegend {
+                let legend = if is_fp {
+                    format!("_b[/{eq_label}]")
+                } else if multi_eq && !eq_label.is_empty() {
+                    format!("_b[{eq_label}:{name}]")
+                } else {
+                    format!("_b[{name}]")
+                };
+                out.push_str(&format!(
+                    "{nm:>12} |{:>11}  {legend}\n",
+                    coef_table::fmt_with_cformat(bj_d, 9, diopts.cformat.as_deref()),
+                ));
+            } else {
+                let zs = if zj.is_finite() {
+                    format!("{zj:.2}")
+                } else {
+                    ".".to_string()
+                };
+                let ps = if p.is_finite() {
+                    format!("{p:.3}")
+                } else {
+                    ".".to_string()
+                };
+                out.push_str(&format!(
+                    "{nm:>12} |{:>11}{:>11}{zs:>9}{ps:>8}{:>13}{:>12}\n",
+                    coef_table::fmt_with_cformat(bj_d, 9, diopts.cformat.as_deref()),
+                    coef_table::fmt_with_cformat(se_d, 9, diopts.cformat.as_deref()),
+                    coef_table::fmt_with_cformat(ll_d, 9, diopts.cformat.as_deref()),
+                    coef_table::fmt_with_cformat(ul_d, 9, diopts.cformat.as_deref()),
+                ));
+            }
         }
         out.push_str(&format!("{dash}\n"));
         self.ml_emit(&out);
@@ -1742,6 +2009,8 @@ impl Interpreter {
             default_maxiter: 0,
             default_nolog: true,
             eval_count: 0,
+            lf0: None,
+            crittype_override: None,
         };
         Some((st, b_mat.data.clone()))
     }
@@ -1901,14 +2170,12 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Compute sandwich VCE `V_rob = B * M * B` where `B = (-H)^{-1}` and `M` is the
-    /// outer product of observation (or cluster-summed) parameter score vectors.
-    fn compute_ado_sandwich_vce(
+    /// Compute observation-level parameter score vectors (`ns x k`, row-major) over `sample_mask`.
+    fn compute_ado_obs_scores(
         &mut self,
         st: &MlModelState,
         b: &[f64],
-        v_mb: &Mat,
-    ) -> Result<Option<Mat>, String> {
+    ) -> Result<Option<(Vec<usize>, Vec<f64>)>, String> {
         if !matches!(st.method.as_str(), "lf" | "lf0" | "lf1" | "lf2") {
             return Ok(None);
         }
@@ -1945,6 +2212,49 @@ impl Interpreter {
                 col_off += eq.indepvars.len() + usize::from(!eq.noconst);
             }
         }
+        Ok(Some((sample_idx, obs_scores)))
+    }
+
+    /// Compute OPG variance matrix `V_opg = (G'G)^{-1}` (respecting fixed constraints).
+    fn compute_ado_opg_vce(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        fixed: &[bool],
+    ) -> Result<Option<Mat>, String> {
+        let Some((sample_idx, obs_scores)) = self.compute_ado_obs_scores(st, b)? else {
+            return Ok(None);
+        };
+        let k = st.k();
+        let ns = sample_idx.len();
+        let mut neg_opg = vec![0.0; k * k];
+        for pos in 0..ns {
+            let r = sample_idx[pos];
+            let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+            for a in 0..k {
+                let sa = obs_scores[pos * k + a];
+                for c in 0..k {
+                    neg_opg[a * k + c] -= wi * sa * obs_scores[pos * k + c];
+                }
+            }
+        }
+        let v_opg = sym_neg_inv_constrained(&Mat { r: k, c: k, d: neg_opg }, fixed)?;
+        Ok(Some(v_opg))
+    }
+
+    /// Compute sandwich VCE `V_rob = B * M * B` where `B = (-H)^{-1}` and `M` is the
+    /// outer product of observation (or cluster-summed) parameter score vectors.
+    fn compute_ado_sandwich_vce(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        v_mb: &Mat,
+    ) -> Result<Option<Mat>, String> {
+        let Some((sample_idx, obs_scores)) = self.compute_ado_obs_scores(st, b)? else {
+            return Ok(None);
+        };
+        let k = st.k();
+        let ns = sample_idx.len();
 
         let mut meat = vec![0.0; k * k];
         if st.vce_type == "cluster" {
@@ -2523,7 +2833,9 @@ impl Interpreter {
                 return Err(rc_err(430, "initial values not feasible"));
             }
             let mut ilog_vals = vec![lnf];
-            let crit_iter_label = if st.vce_type == "robust" || st.vce_type == "cluster" {
+            let crit_iter_label = if let Some(ref ct) = st.crittype_override {
+                ct.as_str()
+            } else if st.vce_type == "robust" || st.vce_type == "cluster" {
                 "log pseudolikelihood"
             } else {
                 "log likelihood"
@@ -2602,6 +2914,12 @@ impl Interpreter {
             let (v_mat, v_mb_opt) = if st.vce_type == "robust" || st.vce_type == "cluster" {
                 if let Some(v_rob) = self.compute_ado_sandwich_vce(&st, &b, &v_mb)? {
                     (v_rob, Some(v_mb))
+                } else {
+                    (v_mb, None)
+                }
+            } else if st.vce_type == "opg" {
+                if let Some(v_opg) = self.compute_ado_opg_vce(&st, &b, &fixed)? {
+                    (v_opg, None)
                 } else {
                     (v_mb, None)
                 }
@@ -2755,7 +3073,9 @@ impl Interpreter {
         self.e_results.insert("opt".to_string(), Cell::String("moptimize".to_string()));
         self.e_results.insert("which".to_string(), Cell::String("max".to_string()));
         self.e_results.insert("deriv_useminbound".to_string(), Cell::String("off".to_string()));
-        let crittype = if st.vce_type == "robust" || st.vce_type == "cluster" {
+        let crittype = if let Some(ref ct) = st.crittype_override {
+            ct.as_str()
+        } else if st.vce_type == "robust" || st.vce_type == "cluster" {
             "Log pseudolikelihood"
         } else {
             "log likelihood"
@@ -2763,6 +3083,8 @@ impl Interpreter {
         self.e_results.insert("crittype".to_string(), Cell::String(crittype.to_string()));
         if st.vce_type == "robust" {
             self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+        } else if st.vce_type == "opg" {
+            self.e_results.insert("vcetype".to_string(), Cell::String("OPG".to_string()));
         } else if st.vce_type == "cluster" {
             self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
             if let Some(cv) = &st.cluster_var {
@@ -2775,13 +3097,38 @@ impl Interpreter {
                 }
             }
         }
+        for (ei, eq) in st.equations.iter().enumerate() {
+            if let Some(ref off) = eq.offset {
+                self.e_results
+                    .insert(format!("offset{}", ei + 1), Cell::String(off.clone()));
+                if ei == 0 {
+                    self.e_results
+                        .insert("offset".to_string(), Cell::String(off.clone()));
+                }
+            }
+        }
         if let (Some(wt), Some(we)) = (&st.weight_type, &st.weight_exp) {
             self.e_results.insert("wtype".to_string(), Cell::String(wt.clone()));
             self.e_results.insert("wexp".to_string(), Cell::String(we.clone()));
         }
 
-        // Compute model Wald chi2 over non-constant terms.
-        if let (Some(bm), Some(vm)) = (self.e_matrices.get("b"), self.e_matrices.get("V")) {
+        // Compute model LR chi2 when lf0() / continue was specified, else Wald chi2.
+        if let Some((k0, ll0)) = st.lf0 {
+            let df_lr = rank.saturating_sub(k0);
+            let lr_chi2 = (2.0 * (lnf - ll0)).max(0.0);
+            self.e_results
+                .insert("ll_0".to_string(), Cell::Number(ll0));
+            self.e_results
+                .insert("df_m".to_string(), Cell::Number(df_lr as f64));
+            self.e_results
+                .insert("chi2type".to_string(), Cell::String("LR".to_string()));
+            self.e_results
+                .insert("chi2".to_string(), Cell::Number(lr_chi2));
+            if df_lr > 0 {
+                let pv = crate::regression::chi2_sf(lr_chi2, df_lr as f64);
+                self.e_results.insert("p".to_string(), Cell::Number(pv));
+            }
+        } else if let (Some(bm), Some(vm)) = (self.e_matrices.get("b"), self.e_matrices.get("V")) {
             let slope_idxs: Vec<usize> = (0..bm.cols)
                 .filter(|&j| bm.col_names.get(j).map(|s| s != "_cons").unwrap_or(true))
                 .collect();
@@ -2811,7 +3158,7 @@ impl Interpreter {
                 .filter(|e| e.freeparm)
                 .map(|e| e.name.clone())
                 .collect();
-            let _ = self.emit_ml_coef_table(level, &freeparm_eqs);
+            let _ = self.emit_ml_coef_table(level, &freeparm_eqs, &MlDisplayOpts::default());
         }
 
         if !noclear {
