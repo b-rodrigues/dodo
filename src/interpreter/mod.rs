@@ -5627,8 +5627,11 @@ impl Interpreter {
                         continue;
                     }
                     if let Some(k) = inner.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
-                        if let Some(cell) = self.r_results.get(k.trim()) {
+                        let key = k.trim();
+                        if let Some(cell) = self.r_results.get(key) {
                             output.push_str(&format_cell_for_display(cell));
+                        } else if self.r_matrices.contains_key(key) {
+                            output.push_str("matrix");
                         }
                         index = close + 1;
                         continue;
@@ -5644,8 +5647,18 @@ impl Interpreter {
                         && inner.ends_with(')')
                     {
                         let key = inner[2..inner.len() - 1].trim();
-                        let is_defined_e = inner.starts_with("e(")
-                            && self.e_results.contains_key(key);
+                        let is_e = inner.starts_with("e(");
+                        if is_e
+                            && !self.e_results.contains_key(key)
+                            && (self.e_matrices.contains_key(key)
+                                || (self.last_regression.is_some()
+                                    && matches!(key, "b" | "V")))
+                        {
+                            output.push_str("matrix");
+                            index = close + 1;
+                            continue;
+                        }
+                        let is_defined_e = is_e && self.e_results.contains_key(key);
                         let env = self.scalar_env();
                         if let Ok(cell) = evaluate(&inner, &env) {
                             if !cell.is_missing() || is_defined_e {

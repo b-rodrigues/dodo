@@ -866,9 +866,9 @@ fn dunnett_cdf(m: f64, df: Option<f64>, c: f64) -> f64 {
     let half_nu = 0.5 * nu;
     let log_c = 2.0_f64.ln() + half_nu * half_nu.ln() - pc_ln_gamma(half_nu);
     let sigma_t = 1.0 / (2.0 * nu).sqrt();
-    let t_lo = -(8.5 * sigma_t).clamp(2.0, 14.0);
-    let t_hi = (7.5 * sigma_t).clamp(1.2, 4.0);
-    let n_steps = 80usize;
+    let t_lo = -(8.5 * sigma_t).max(16.0 / nu).min(20.0);
+    let t_hi = (7.5 * sigma_t).min(3.5);
+    let n_steps = 128usize;
     let h = (t_hi - t_lo) / (n_steps as f64);
     let mut sum = 0.0_f64;
     for i in 0..n_steps {
@@ -5109,7 +5109,7 @@ impl Interpreter {
     // =========================================================================
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_pwcompare(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        self.exec_pwcompare_impl(rest, quiet, false, None)
+        self.exec_pwcompare_impl(rest, quiet, false, None, rest)
     }
 
     #[allow(clippy::needless_range_loop)]
@@ -5119,6 +5119,7 @@ impl Interpreter {
         quiet: bool,
         is_pwmean: bool,
         pwmean_over: Option<Vec<String>>,
+        cmdline_rest: &str,
     ) -> Result<(), String> {
         let (main, options) = split_comma(rest.trim());
         let mut mcompare = MCompareMethod::NoAdjust;
@@ -5766,6 +5767,11 @@ impl Interpreter {
             _ => None,
         };
         let cmd_name = if is_pwmean { "pwmean" } else { "pwcompare" };
+        let full_cmdline = if cmdline_rest.trim().is_empty() {
+            cmd_name.to_string()
+        } else {
+            format!("{cmd_name} {}", cmdline_rest.trim())
+        };
         let title_str = if is_pwmean {
             "Pairwise comparisons of means with equal variances"
         } else {
@@ -5784,6 +5790,7 @@ impl Interpreter {
         self.r_results.insert("level".to_string(), Cell::Number(level));
         self.r_results.insert("balanced".to_string(), Cell::Number(if is_balanced { 1.0 } else { 0.0 }));
         self.r_results.insert("cmd".to_string(), Cell::String(cmd_name.to_string()));
+        self.r_results.insert("cmdline".to_string(), Cell::String(full_cmdline.clone()));
         if let Some(ref ec) = orig_est_cmd {
             self.r_results.insert("est_cmd".to_string(), Cell::String(ec.clone()));
         }
@@ -5823,6 +5830,7 @@ impl Interpreter {
             self.e_results.clear();
             self.e_matrices.clear();
             self.e_results.insert("cmd".to_string(), Cell::String(cmd_name.to_string()));
+            self.e_results.insert("cmdline".to_string(), Cell::String(full_cmdline));
             self.e_results.insert("depvar".to_string(), Cell::String(reg.depvar_name.clone()));
             self.e_results.insert("N".to_string(), Cell::Number(reg.n_obs as f64));
             if let Some(d) = df {
@@ -6071,6 +6079,6 @@ impl Interpreter {
             .iter()
             .map(|v| v.rsplit_once('.').map(|(_, nm)| nm).unwrap_or(v).to_string())
             .collect();
-        self.exec_pwcompare_impl(&pw_rest, quiet, true, Some(clean_over))
+        self.exec_pwcompare_impl(&pw_rest, quiet, true, Some(clean_over), rest)
     }
 }

@@ -2783,9 +2783,15 @@ impl Interpreter {
             }
             "list" | "li" | "lis" | "l" => {
                 let mut scalars: Vec<(&String, f64)> = Vec::new();
+                let mut hist_scalars: Vec<(&String, f64)> = Vec::new();
                 let mut macros: Vec<(&String, &String)> = Vec::new();
                 for (k, v) in &self.r_results {
-                    if !show_all && matches!(k.as_str(), "widthmax" | "k_max" | "N_max") {
+                    if matches!(k.as_str(), "widthmax" | "k_max" | "N_max") {
+                        if show_all {
+                            if let Cell::Number(n) = v {
+                                hist_scalars.push((k, *n));
+                            }
+                        }
                         continue;
                     }
                     match v {
@@ -2795,6 +2801,7 @@ impl Interpreter {
                     }
                 }
                 scalars.sort_by_key(|(k, _)| *k);
+                hist_scalars.sort_by_key(|(k, _)| *k);
                 macros.sort_by_key(|(k, _)| *k);
                 if !scalars.is_empty() {
                     println!("\nscalars:");
@@ -2815,6 +2822,13 @@ impl Interpreter {
                     for k in keys {
                         let m = &self.r_matrices[k];
                         println!("  r({k}) :  {} x {}", m.rows, m.cols);
+                    }
+                }
+                if !hist_scalars.is_empty() {
+                    println!("Historical; used before Stata 12, may exist only under version control");
+                    println!("scalars:");
+                    for (k, v) in hist_scalars {
+                        println!("  r({k}) = {v}");
                     }
                 }
                 Ok(())
@@ -3089,17 +3103,31 @@ impl Interpreter {
                             println!("  e({k}) : \"{v}\"");
                         }
                     }
-                    let mut mats: Vec<(&String, usize, usize)> = self
+                    let mut mats: Vec<(String, usize, usize)> = self
                         .e_matrices
                         .iter()
-                        .map(|(k, m)| (k, m.rows, m.cols))
+                        .map(|(k, m)| (k.clone(), m.rows, m.cols))
                         .collect();
-                    mats.sort_by_key(|(k, _, _)| k.as_str());
+                    if let Some(reg) = self.last_regression.as_ref() {
+                        if !self.e_matrices.contains_key("b") {
+                            let m = StataMatrix::from_regression_b(reg);
+                            mats.push(("b".to_string(), m.rows, m.cols));
+                        }
+                        if !self.e_matrices.contains_key("V") {
+                            let m = StataMatrix::from_regression_v(reg);
+                            mats.push(("V".to_string(), m.rows, m.cols));
+                        }
+                    }
+                    mats.sort_by(|a, b| a.0.cmp(&b.0));
                     if !mats.is_empty() {
                         println!("\nmatrices:");
                         for (k, r, c) in mats {
                             println!("  e({k}) :  {r} x {c}");
                         }
+                    }
+                    if self.last_regression.is_some() || self.e_sample.is_some() {
+                        println!("\nfunctions:");
+                        println!("  e(sample)");
                     }
                 }
                 Ok(())
@@ -3111,9 +3139,9 @@ impl Interpreter {
     pub(super) fn exec_sreturn(&mut self, rest: &str) -> Result<(), String> {
         let (raw_sub, raw_after) = split_word(rest.trim());
         let (sub, after_owned);
-        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+        let after = if let Some((s, o)) = raw_sub.split_once(',') {
             sub = s;
-            after_owned = format!(", {raw_after}");
+            after_owned = format!(", {o}{raw_after}");
             after_owned.as_str()
         } else {
             sub = raw_sub;
@@ -3128,6 +3156,11 @@ impl Interpreter {
                 Ok(())
             }
             "list" | "li" | "lis" => {
+                let (_, opts_part) = split_comma(after.trim());
+                let opts = split_option_tokens(opts_part);
+                if let Some(opt) = opts.first() {
+                    return Err(rc_err(198, format!("option {opt} not allowed")));
+                }
                 if !self.options.quiet && !self.s_results.is_empty() {
                     println!("macros:");
                     let mut keys: Vec<&String> = self.s_results.keys().collect();

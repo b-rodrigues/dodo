@@ -2631,7 +2631,7 @@ impl Interpreter {
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
-            if !cmd.is_empty() {
+            if !cmd.is_empty() && !matches!(cmd.as_str(), "regress_estat") {
                 let line = format!("{cmd} {}", rest.trim());
                 self.exec_command_line(&line, quiet)?;
                 return Ok(());
@@ -4634,10 +4634,11 @@ impl Interpreter {
             cnt
         };
 
-        // Helper: design row vector x(overrides) averaged according to `asobserved` and `emptycells_reweight`.
+        // Helper: design row vector x(overrides) averaged according to `asobserved` and `emptycells_reweight`,
+        // with continuous covariates set to 0.0 (or 1.0 for `active_cont_col`).
         // Returns `None` if an empty cell is encountered under `emptycells(strict)`.
         // `overrides` is a slice of `(factor_idx, level_idx)`.
-        let marg_x = |overrides: &[(usize, usize)]| -> Option<Vec<f64>> {
+        let marg_x_cont = |overrides: &[(usize, usize)], active_cont_col: Option<usize>| -> Option<Vec<f64>> {
             let mut grids: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
             for fi in 0..n_factors {
                 if overrides.iter().any(|&(f, _)| f == fi) {
@@ -4694,11 +4695,14 @@ impl Interpreter {
 
             let mut acc = vec![0.0; p];
             let k_terms = reg.terms.len();
-            let base_row = if let Some(&r0) = est_rows.first() {
-                dataset.rows[r0].clone()
-            } else {
-                vec![Cell::Missing; dataset.variables.len()]
-            };
+            // Per [R] contrast, intercept contrasts evaluate at continuous covariates = 0;
+            // slope contrasts (`#c.var`) compute x(var=1) - x(var=0).
+            let mut base_row = vec![Cell::Number(0.0); dataset.variables.len()];
+            if let Some(cc) = active_cont_col {
+                if cc < base_row.len() {
+                    base_row[cc] = Cell::Number(1.0);
+                }
+            }
             for (full_cond, wt) in &cell_weights {
                 let mut row = base_row.clone();
                 for &(fi, li) in full_cond {
@@ -4719,6 +4723,9 @@ impl Interpreter {
                 *v /= total_w;
             }
             Some(acc)
+        };
+        let marg_x = |overrides: &[(usize, usize)]| -> Option<Vec<f64>> {
+            marg_x_cont(overrides, None)
         };
 
         #[derive(Clone)]
@@ -5207,7 +5214,7 @@ impl Interpreter {
             (est, var.max(0.0).sqrt())
         };
 
-        let combine_weights = |pairs: &[(usize, Vec<f64>)]| -> Option<Vec<f64>> {
+        let combine_weights_cont = |pairs: &[(usize, Vec<f64>)], cont_col: Option<usize>| -> Option<Vec<f64>> {
             let mut c_vec = vec![0.0; p];
             // pairs is list of (factor_idx, weight_vector_over_levels)
             let mut combo: Vec<(Vec<(usize, usize)>, f64)> = vec![(Vec::new(), 1.0)];
@@ -5229,12 +5236,23 @@ impl Interpreter {
                 if *wt == 0.0 {
                     continue;
                 }
-                let x = marg_x(cond)?;
-                for j in 0..p {
-                    c_vec[j] += wt * x[j];
+                if let Some(cc) = cont_col {
+                    let x1 = marg_x_cont(cond, Some(cc))?;
+                    let x0 = marg_x_cont(cond, None)?;
+                    for j in 0..p {
+                        c_vec[j] += wt * (x1[j] - x0[j]);
+                    }
+                } else {
+                    let x = marg_x(cond)?;
+                    for j in 0..p {
+                        c_vec[j] += wt * x[j];
+                    }
                 }
             }
             Some(c_vec)
+        };
+        let combine_weights = |pairs: &[(usize, Vec<f64>)]| -> Option<Vec<f64>> {
+            combine_weights_cont(pairs, None)
         };
 
         let k_terms = spec_groups.len();
@@ -5544,6 +5562,137 @@ impl Interpreter {
                         }
                         term_m_counts.push(m_cnt);
                     } else if let Some((lhs, rhs)) = spec.split_once('#') {
+                        // Slope contrast: `op.fac#c.cont` or `c.cont#op.fac` (e.g. `r.region#c.medage`, `west#c.medage`).
+                        let lhs_cont = lhs.trim().len() > 2 && lhs.trim()[..2].eq_ignore_ascii_case("c.");
+                        let rhs_cont = rhs.trim().len() > 2 && rhs.trim()[..2].eq_ignore_ascii_case("c.");
+                        if lhs_cont ^ rhs_cont {
+                            let (fac_part, cont_part) = if rhs_cont { (lhs.trim(), &rhs.trim()[2..]) } else { (rhs.trim(), &lhs.trim()[2..]) };
+                            let (op_f, vf) = parse_op_var(fac_part)?;
+                            let fi = find_factor_idx(&vf)?;
+                            let cont_col = dataset
+                                .column_index(cont_part.trim())
+                                .map_err(|_| rc_err(111, format!("variable {cont_part} not found")))?;
+                            let cont_name = dataset.variables[cont_col].name.clone();
+                            let has_op = !matches!(op_f, ContrastOp::None | ContrastOp::SelectLevels(_));
+                            let ops = build_op_rows(
+                                &op_f,
+                                &model_factors[fi].2,
+                                &model_factors[fi].3,
+                                &model_factors[fi].4,
+                                false,
+                            );
+                            let mut grp_l = Vec::new();
+                            let mut grp_ok = true;
+                            let mut m_cnt = 0usize;
+                            for (i_op, (lbl, wv)) in ops.iter().enumerate() {
+                                if let Some(c_vec) = combine_weights_cont(&[(fi, wv.clone())], Some(cont_col)) {
+                                    grp_l.push(c_vec.clone());
+                                    all_overall_l.push(c_vec.clone());
+                                    if has_op {
+                                        m_cnt += 1;
+                                        let (df_i, st_i, pv_i) = eval_contrast(&[c_vec.clone()])?;
+                                        wald_rows.push(WaldRow {
+                                            label: lbl.clone(),
+                                            df: df_i,
+                                            stat: st_i,
+                                            p_raw: pv_i,
+                                            term_idx,
+                                            is_joint: false,
+                                            testable: true,
+                                        });
+                                        let (est, se) = eval_effect(&c_vec);
+                                        eff_rows.push(EffRow {
+                                            label: lbl.clone(),
+                                            est,
+                                            se,
+                                            term_idx,
+                                            testable: true,
+                                        });
+                                        stored_contrast_names.push(format!("{}.{vf}#c.{cont_name}", i_op + 1));
+                                        stored_contrast_vecs.push(c_vec);
+                                        stored_contrast_errors.push(0.0);
+                                    }
+                                } else {
+                                    grp_ok = false;
+                                    all_overall_ok = false;
+                                    if has_op {
+                                        m_cnt += 1;
+                                        wald_rows.push(WaldRow {
+                                            label: lbl.clone(),
+                                            df: 0,
+                                            stat: f64::NAN,
+                                            p_raw: f64::NAN,
+                                            term_idx,
+                                            is_joint: false,
+                                            testable: false,
+                                        });
+                                        eff_rows.push(EffRow {
+                                            label: lbl.clone(),
+                                            est: f64::NAN,
+                                            se: f64::NAN,
+                                            term_idx,
+                                            testable: false,
+                                        });
+                                        stored_contrast_names.push(format!("{}.{vf}#c.{cont_name}", i_op + 1));
+                                        stored_contrast_vecs.push(vec![0.0; p]);
+                                        stored_contrast_errors.push(8.0);
+                                    }
+                                }
+                            }
+                            if has_op {
+                                term_m_counts.push(m_cnt);
+                                if m_cnt > 1 {
+                                    if grp_ok && !grp_l.is_empty() {
+                                        let (df_j, st_j, pv_j) = eval_contrast(&grp_l)?;
+                                        wald_rows.push(WaldRow {
+                                            label: "Joint".to_string(),
+                                            df: df_j,
+                                            stat: st_j,
+                                            p_raw: pv_j,
+                                            term_idx,
+                                            is_joint: true,
+                                            testable: true,
+                                        });
+                                    } else {
+                                        wald_rows.push(WaldRow {
+                                            label: "Joint".to_string(),
+                                            df: 0,
+                                            stat: f64::NAN,
+                                            p_raw: f64::NAN,
+                                            term_idx,
+                                            is_joint: true,
+                                            testable: false,
+                                        });
+                                    }
+                                }
+                            } else {
+                                let joint_lbl = format!("{}#c.{cont_name}", model_factors[fi].0);
+                                if grp_ok && !grp_l.is_empty() {
+                                    let (df_j, st_j, pv_j) = eval_contrast(&grp_l)?;
+                                    wald_rows.push(WaldRow {
+                                        label: joint_lbl,
+                                        df: df_j,
+                                        stat: st_j,
+                                        p_raw: pv_j,
+                                        term_idx,
+                                        is_joint: true,
+                                        testable: true,
+                                    });
+                                } else {
+                                    wald_rows.push(WaldRow {
+                                        label: joint_lbl,
+                                        df: 0,
+                                        stat: f64::NAN,
+                                        p_raw: f64::NAN,
+                                        term_idx,
+                                        is_joint: true,
+                                        testable: false,
+                                    });
+                                }
+                                term_m_counts.push(1);
+                            }
+                            continue;
+                        }
                         // Interaction contrast: `op1.A#op2.B` (including partial interactions `ar.A#B` / `A#r.B`)
                         let (op_a, va) = parse_op_var(lhs)?;
                         let (op_b, vb) = parse_op_var(rhs)?;
@@ -9948,11 +10097,17 @@ impl Interpreter {
                 mode = Some("xb");
             } else if opt.eq_ignore_ascii_case("stddp") {
                 mode = Some("stddp");
+            } else if opt.eq_ignore_ascii_case("difference")
+                || opt.eq_ignore_ascii_case("differenc")
+                || opt.eq_ignore_ascii_case("differen")
+                || opt.eq_ignore_ascii_case("differe")
+                || opt.eq_ignore_ascii_case("differ")
+                || opt.eq_ignore_ascii_case("diffe")
+                || opt.eq_ignore_ascii_case("diff")
+            {
+                mode = Some("difference");
             } else if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
                 equation_opt = Some(strip_quotes(inner.trim()).to_string());
-                if mode.is_none() {
-                    mode = Some("xb");
-                }
             } else if is_zip && opt.eq_ignore_ascii_case("n") {
                 mode = Some("n");
             } else if is_zip && opt.eq_ignore_ascii_case("ir") {
@@ -10653,6 +10808,183 @@ impl Interpreter {
         } else {
             None
         };
+
+        let is_multi_eq_sys = matches!(
+            fitted.extra_e.get("cmd").or_else(|| self.e_results.get("cmd")),
+            Some(Cell::String(s)) if matches!(s.as_str(), "reg3" | "sureg")
+        );
+        if is_multi_eq_sys
+            && matches!(effective_mode, "xb" | "stdp" | "residuals" | "difference" | "stddp")
+        {
+            let names = fitted.param_names();
+            let mut eq_order: Vec<String> = Vec::new();
+            for nm in &names {
+                if let Some((e, _)) = nm.split_once(':') {
+                    if !eq_order.iter().any(|x| x == e) {
+                        eq_order.push(e.to_string());
+                    }
+                }
+            }
+            let dep_list: Vec<String> = fitted
+                .extra_e
+                .get("depvar")
+                .or_else(|| self.e_results.get("depvar"))
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.split_whitespace().map(|t| t.to_string()).collect()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let resolve_eq_idx = |req: &str| -> Result<(usize, String), String> {
+                let t = req.trim();
+                if let Some(num_str) = t.strip_prefix('#') {
+                    let k = num_str
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&i| i >= 1 && i <= eq_order.len())
+                        .ok_or_else(|| rc_err(303, format!("equation {req} not found")))?;
+                    Ok((k - 1, eq_order[k - 1].clone()))
+                } else if let Some(pos) = eq_order.iter().position(|e| e == t) {
+                    Ok((pos, eq_order[pos].clone()))
+                } else {
+                    Err(rc_err(303, format!("equation {req} not found")))
+                }
+            };
+            let (eq1_req, eq2_req) = match equation_opt.as_deref() {
+                None => ("#1", None),
+                Some(raw) => {
+                    if let Some((a, b)) = raw.split_once(',') {
+                        (a.trim(), Some(b.trim()))
+                    } else {
+                        (raw.trim(), None)
+                    }
+                }
+            };
+            let (eq1_idx, eq1_name) = resolve_eq_idx(eq1_req)?;
+            let eq2_resolved = if matches!(effective_mode, "difference" | "stddp") {
+                let e2 = eq2_req.ok_or_else(|| {
+                    rc_err(198, format!("equation(eq1, eq2) required with {effective_mode}"))
+                })?;
+                Some(resolve_eq_idx(e2)?)
+            } else {
+                None
+            };
+            let p1 = format!("{eq1_name}:");
+            let eq1_terms: Vec<(usize, String)> = names
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, nm)| nm.strip_prefix(&p1).map(|b| (idx, b.to_string())))
+                .collect();
+            let eq2_terms: Vec<(usize, String)> = eq2_resolved
+                .as_ref()
+                .map(|(_, e2_name)| {
+                    let p2 = format!("{e2_name}:");
+                    names
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, nm)| nm.strip_prefix(&p2).map(|b| (idx, b.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let k_tot = fitted.coefs.len();
+            let vals: Vec<Cell> = {
+                let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let dep_col = dep_list
+                    .get(eq1_idx)
+                    .and_then(|d| ds.column_index(d).ok())
+                    .unwrap_or(fitted.depvar_col);
+                let build_x = |r: usize, terms: &[(usize, String)]| -> Option<Vec<(usize, f64)>> {
+                    let mut out = Vec::with_capacity(terms.len());
+                    for (idx, bare) in terms {
+                        if bare == "_cons" {
+                            out.push((*idx, 1.0));
+                        } else if let Ok(cidx) = ds.column_index(bare) {
+                            match ds.rows[r][cidx].as_number() {
+                                Some(v) => out.push((*idx, v)),
+                                None => return None,
+                            }
+                        } else {
+                            return None;
+                        }
+                    }
+                    Some(out)
+                };
+                let quad_form = |d: &[f64]| -> f64 {
+                    let mut s = 0.0;
+                    for i in 0..k_tot {
+                        if d[i] == 0.0 {
+                            continue;
+                        }
+                        for j in 0..k_tot {
+                            if d[j] == 0.0 {
+                                continue;
+                            }
+                            s += d[i] * fitted.vcov[i][j] * d[j];
+                        }
+                    }
+                    s.max(0.0).sqrt()
+                };
+                (0..ds.row_count())
+                    .map(|r| {
+                        if !mask[r] {
+                            return Cell::Missing;
+                        }
+                        let x1 = match build_x(r, &eq1_terms) {
+                            Some(v) => v,
+                            None => return Cell::Missing,
+                        };
+                        let xb1: f64 = x1.iter().map(|(i, v)| fitted.coefs[*i] * v).sum();
+                        match effective_mode {
+                            "xb" => Cell::Number(xb1),
+                            "residuals" => match ds.rows[r][dep_col].as_number() {
+                                Some(yv) => Cell::Number(yv - xb1),
+                                None => Cell::Missing,
+                            },
+                            "stdp" => {
+                                let mut d = vec![0.0; k_tot];
+                                for (i, v) in x1 {
+                                    d[i] += v;
+                                }
+                                Cell::Number(quad_form(&d))
+                            }
+                            "difference" => {
+                                let x2 = match build_x(r, &eq2_terms) {
+                                    Some(v) => v,
+                                    None => return Cell::Missing,
+                                };
+                                let xb2: f64 = x2.iter().map(|(i, v)| fitted.coefs[*i] * v).sum();
+                                Cell::Number(xb1 - xb2)
+                            }
+                            "stddp" => {
+                                let x2 = match build_x(r, &eq2_terms) {
+                                    Some(v) => v,
+                                    None => return Cell::Missing,
+                                };
+                                let mut d = vec![0.0; k_tot];
+                                for (i, v) in x1 {
+                                    d[i] += v;
+                                }
+                                for (i, v) in x2 {
+                                    d[i] -= v;
+                                }
+                                Cell::Number(quad_form(&d))
+                            }
+                            _ => unreachable!(),
+                        }
+                    })
+                    .collect()
+            };
+            let n_miss = vals.iter().filter(|c| c.is_missing()).count();
+            let ds_mut = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
+            ds_mut.add_variable(newvar.clone(), storage_type, vals)?;
+            if !self.options.quiet {
+                if n_miss > 0 {
+                    println!("({n_miss} missing values generated)");
+                }
+            }
+            return Ok(());
+        }
 
         if let Some(ref eq_req) = equation_opt {
             let names = fitted.param_names();

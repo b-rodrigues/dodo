@@ -623,6 +623,26 @@ impl Interpreter {
             };
             crate::regression::fit_ols_with_hascons(dataset, depvar, rhs_tokens, &mask, noconstant, hascons, vce, weight)
         };
+        let sum_w: f64 = match (&fitted, &eff_weight_clause) {
+            (Ok(fit_ok), Some((_, wvar))) => self
+                .dataset
+                .as_ref()
+                .and_then(|ds| {
+                    let wc = ds.column_index(wvar).ok()?;
+                    Some(
+                        fit_ok
+                            .sample_mask
+                            .iter()
+                            .enumerate()
+                            .filter(|&(_, &k)| k)
+                            .filter_map(|(r, _)| ds.rows[r][wc].as_number())
+                            .sum(),
+                    )
+                })
+                .unwrap_or(fit_ok.n_obs as f64),
+            (Ok(fit_ok), None) => fit_ok.n_obs as f64,
+            (Err(_), _) => 0.0,
+        };
         if let Some(ds) = self.dataset.as_mut() {
             for (tmp_name, _) in &ts_temp_map {
                 let _ = ds.drop_variable(tmp_name);
@@ -740,6 +760,27 @@ impl Interpreter {
         let show_omit_active = coef_table::get_show_omitted();
 
         self.e_results = fitted.to_e_results();
+        self.e_results.insert("sum_w".to_string(), Cell::Number(sum_w));
+        if fitted.n_obs > 0 {
+            let n_f = fitted.n_obs as f64;
+            if fitted.rss > 0.0 {
+                let ll = -0.5 * n_f * ((2.0 * std::f64::consts::PI * fitted.rss / n_f).ln() + 1.0);
+                self.e_results.insert("ll".to_string(), Cell::Number(ll));
+            }
+            let tss = fitted.mss + fitted.rss;
+            if !noconstant && tss > 0.0 {
+                let ll_0 = -0.5 * n_f * ((2.0 * std::f64::consts::PI * tss / n_f).ln() + 1.0);
+                self.e_results.insert("ll_0".to_string(), Cell::Number(ll_0));
+            }
+        }
+        self.e_results
+            .insert("title".to_string(), Cell::String("Linear regression".to_string()));
+        self.e_results
+            .insert("marginsok".to_string(), Cell::String("XB default".to_string()));
+        self.e_results
+            .insert("predict".to_string(), Cell::String("regres_p".to_string()));
+        self.e_results
+            .insert("estat_cmd".to_string(), Cell::String("regress_estat".to_string()));
         self.e_results
             .insert("cmdline".to_string(), Cell::String(format!("regress {rest}")));
         if let Some((wk, wv)) = &weight_clause {
@@ -1117,7 +1158,78 @@ impl Interpreter {
                 );
             }
         }
+        let b_mat = StataMatrix::from_regression_b(&fitted);
+        let v_mat = StataMatrix::from_regression_v(&fitted);
+        let beta_mat: Option<StataMatrix> = if !noconstant {
+            self.dataset.as_ref().and_then(|ds| {
+                let y_vals: Vec<f64> = fitted
+                    .sample_mask
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &k)| k)
+                    .filter_map(|(r, _)| ds.rows[r][fitted.depvar_col].as_number())
+                    .collect();
+                if y_vals.len() < 2 {
+                    return None;
+                }
+                let n = y_vals.len() as f64;
+                let ym = y_vals.iter().sum::<f64>() / n;
+                let sd_y =
+                    (y_vals.iter().map(|v| (v - ym) * (v - ym)).sum::<f64>() / (n - 1.0)).sqrt();
+                if !(sd_y > 0.0 && sd_y.is_finite()) {
+                    return None;
+                }
+                let names = fitted.param_names();
+                let mut beta_vals = Vec::new();
+                let mut beta_names = Vec::new();
+                for (i, nm) in names.iter().enumerate() {
+                    if nm == "_cons" {
+                        continue;
+                    }
+                    let Some(term) = fitted.terms.get(i) else {
+                        continue;
+                    };
+                    let xv: Vec<f64> = fitted
+                        .sample_mask
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &k)| k)
+                        .filter_map(|(r, _)| term.eval(&ds.rows[r]))
+                        .collect();
+                    if xv.len() < 2 {
+                        continue;
+                    }
+                    let nx = xv.len() as f64;
+                    let xm = xv.iter().sum::<f64>() / nx;
+                    let sd_x =
+                        (xv.iter().map(|v| (v - xm) * (v - xm)).sum::<f64>() / (nx - 1.0)).sqrt();
+                    beta_vals.push(fitted.coefs[i] * sd_x / sd_y);
+                    beta_names.push(nm.clone());
+                }
+                if beta_vals.is_empty() {
+                    None
+                } else {
+                    let k = beta_vals.len();
+                    Some(StataMatrix {
+                        rows: 1,
+                        cols: k,
+                        data: beta_vals,
+                        row_names: vec!["y1".to_string()],
+                        row_eqs: vec![String::new()],
+                        col_names: beta_names,
+                        col_eqs: vec![String::new(); k],
+                    })
+                }
+            })
+        } else {
+            None
+        };
         self.store_fitted_regression(fitted);
+        self.e_matrices.insert("b".to_string(), b_mat);
+        self.e_matrices.insert("V".to_string(), v_mat);
+        if let Some(bm) = beta_mat {
+            self.e_matrices.insert("beta".to_string(), bm);
+        }
         restore_cformat(prev_cformat);
         self.e_results.insert(
             "cmdline".to_string(),
@@ -5768,7 +5880,7 @@ impl Interpreter {
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("heckman requires a dependent variable".to_string());
         };
-        let fitted = {
+        let (fitted, v_modelbased_mat, ll_0_opt) = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -5787,10 +5899,32 @@ impl Interpreter {
             };
             let (x_term_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
             let (z_term_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
-            fit_heckman(
+            let need_oim_refit = !twostep && !matches!(vce, VceMode::Ols | VceMode::Oim);
+            let need_null_fit = !twostep && !noconstant && !x_terms.is_empty();
+            let x_names_mb = if need_oim_refit {
+                x_term_names.clone()
+            } else {
+                Vec::new()
+            };
+            let x_terms_mb = if need_oim_refit {
+                x_terms.clone()
+            } else {
+                Vec::new()
+            };
+            let z_names_refit = if need_oim_refit || need_null_fit {
+                z_term_names.clone()
+            } else {
+                Vec::new()
+            };
+            let z_terms_refit = if need_oim_refit || need_null_fit {
+                z_terms.clone()
+            } else {
+                Vec::new()
+            };
+            let fitted = fit_heckman(
                 dataset,
                 depvar_col,
-                depvar_name,
+                depvar_name.clone(),
                 x_term_names,
                 x_terms,
                 sel_depvar_col,
@@ -5800,9 +5934,137 @@ impl Interpreter {
                 noconstant,
                 twostep,
                 vce,
-            )?
+            )?;
+            let est_row_indices: Vec<usize> = if need_oim_refit || need_null_fit {
+                fitted
+                    .sample_mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let v_modelbased_mat = if need_oim_refit {
+                fit_heckman(
+                    dataset,
+                    depvar_col,
+                    depvar_name.clone(),
+                    x_names_mb,
+                    x_terms_mb,
+                    sel_depvar_col,
+                    z_names_refit.clone(),
+                    z_terms_refit.clone(),
+                    &est_row_indices,
+                    noconstant,
+                    false,
+                    VceMode::Oim,
+                )
+                .ok()
+                .map(|oim_fit| StataMatrix::from_regression_v(&oim_fit))
+            } else {
+                None
+            };
+            let ll_0_opt = if twostep || noconstant {
+                None
+            } else if need_null_fit {
+                fit_heckman(
+                    dataset,
+                    depvar_col,
+                    depvar_name,
+                    Vec::new(),
+                    Vec::new(),
+                    sel_depvar_col,
+                    z_names_refit,
+                    z_terms_refit,
+                    &est_row_indices,
+                    false,
+                    false,
+                    VceMode::Oim,
+                )
+                .ok()
+                .and_then(|null_fit| null_fit.ll)
+            } else {
+                fitted.ll
+            };
+            (fitted, v_modelbased_mat, ll_0_opt)
+        };
+        let title = if twostep {
+            "Heckman selection model -- two-step estimates"
+        } else {
+            "Heckman selection model"
+        };
+        let title2 = "(regression model with sample selection)";
+        let rho = fitted
+            .extra_e
+            .get("rho")
+            .and_then(Cell::as_number)
+            .unwrap_or(f64::NAN);
+        let sigma = fitted
+            .extra_e
+            .get("sigma")
+            .and_then(Cell::as_number)
+            .unwrap_or(f64::NAN);
+        let lambda = fitted
+            .extra_e
+            .get("lambda")
+            .and_then(Cell::as_number)
+            .unwrap_or(f64::NAN);
+        let d_params = fitted.coefs.len();
+        let se_lam = if twostep {
+            if d_params > 0 {
+                fitted.ses[d_params - 1]
+            } else {
+                f64::NAN
+            }
+        } else if d_params >= 2 {
+            // Delta method for lambda = tanh(athrho) * exp(lnsigma)
+            let ar_idx = d_params - 2;
+            let ls_idx = d_params - 1;
+            let one_m_r2 = 1.0 - rho * rho;
+            let dl_dar = one_m_r2 * sigma;
+            let dl_dls = lambda;
+            let v_aa = fitted.vcov[ar_idx][ar_idx];
+            let v_al = fitted.vcov[ar_idx][ls_idx];
+            let v_ll = fitted.vcov[ls_idx][ls_idx];
+            let var_lam =
+                dl_dar * dl_dar * v_aa + 2.0 * dl_dar * dl_dls * v_al + dl_dls * dl_dls * v_ll;
+            var_lam.max(0.0).sqrt()
+        } else {
+            f64::NAN
         };
         self.e_results = fitted.to_e_results();
+        self.e_results
+            .insert("title".to_string(), Cell::String(title.to_string()));
+        self.e_results
+            .insert("title2".to_string(), Cell::String(title2.to_string()));
+        self.e_results
+            .insert("chi2type".to_string(), Cell::String("Wald".to_string()));
+        self.e_results.insert(
+            "cmdline".to_string(),
+            Cell::String(format!("heckman {}", rest.trim())),
+        );
+        if se_lam.is_finite() {
+            self.e_results
+                .insert("selambda".to_string(), Cell::Number(se_lam));
+        }
+        if twostep {
+            self.e_results.remove("converged");
+            self.e_results
+                .insert("fconverged".to_string(), Cell::Number(1.0));
+            self.e_results
+                .insert("vce".to_string(), Cell::String("conventional".to_string()));
+            self.e_results
+                .insert("rhometh".to_string(), Cell::String("rhosigma".to_string()));
+        } else {
+            self.e_results
+                .insert("k_eq".to_string(), Cell::Number(4.0));
+            self.e_results
+                .insert("k_aux".to_string(), Cell::Number(2.0));
+            if let Some(ll0) = ll_0_opt {
+                self.e_results.insert("ll_0".to_string(), Cell::Number(ll0));
+            }
+        }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
@@ -5840,18 +6102,12 @@ impl Interpreter {
                 }
                 _ => ".".to_string(),
             };
-            let title = if twostep {
-                "Heckman selection model -- two-step estimates"
-            } else {
-                "Heckman selection model"
-            };
             println!(
                 "{title:<50}Number of obs     = {:>9}",
                 fmt_int_commas(fitted.n_obs)
             );
             println!(
-                "{:<50}      Selected    = {:>9}",
-                "(regression model with sample selection)",
+                "{title2:<50}      Selected    = {:>9}",
                 fmt_int_commas(n_sel)
             );
             println!("{:<56}Nonselected = {:>9}", "", fmt_int_commas(n_nonsel));
@@ -5894,18 +6150,14 @@ impl Interpreter {
                 .collect();
             let ds_ref = self.dataset.as_ref();
             print_stata_coef_table(&disp, ds_ref, &fitted.depvar_name, None, None, self.level, &[]);
-            let rho = fitted.extra_e.get("rho").and_then(Cell::as_number).unwrap_or(f64::NAN);
-            let sigma = fitted.extra_e.get("sigma").and_then(Cell::as_number).unwrap_or(f64::NAN);
-            let lambda = fitted.extra_e.get("lambda").and_then(Cell::as_number).unwrap_or(f64::NAN);
             if twostep {
                 println!("{:>12}   {:>11}", "rho", format!("{rho:.5}"));
                 println!("{:>12}   {:>11}", "sigma", format!("{sigma:.7}"));
                 println!("{}", "-".repeat(78));
             } else {
-                let d = fitted.coefs.len();
                 let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-                let ar_idx = d - 2;
-                let ls_idx = d - 1;
+                let ar_idx = d_params - 2;
+                let ls_idx = d_params - 1;
                 let ar = fitted.coefs[ar_idx];
                 let ls = fitted.coefs[ls_idx];
                 let se_ar = fitted.ses[ar_idx];
@@ -5917,14 +6169,6 @@ impl Interpreter {
                 let se_sig = sigma * se_ls;
                 let sig_lo = (ls - zcrit * se_ls).exp();
                 let sig_hi = (ls + zcrit * se_ls).exp();
-                // Delta method for lambda = tanh(athrho) * exp(lnsigma)
-                let dl_dar = one_m_r2 * sigma;
-                let dl_dls = lambda;
-                let v_aa = fitted.vcov[ar_idx][ar_idx];
-                let v_al = fitted.vcov[ar_idx][ls_idx];
-                let v_ll = fitted.vcov[ls_idx][ls_idx];
-                let var_lam = dl_dar * dl_dar * v_aa + 2.0 * dl_dar * dl_dls * v_al + dl_dls * dl_dls * v_ll;
-                let se_lam = var_lam.max(0.0).sqrt();
                 let lam_lo = lambda - zcrit * se_lam;
                 let lam_hi = lambda + zcrit * se_lam;
                 println!(
@@ -5974,6 +6218,10 @@ impl Interpreter {
             }
         }
         self.store_fitted_regression(fitted);
+        if let Some(v_mb_mat) = v_modelbased_mat {
+            self.e_matrices
+                .insert("V_modelbased".to_string(), v_mb_mat);
+        }
         Ok(())
     }
 

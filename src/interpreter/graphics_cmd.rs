@@ -1,5 +1,130 @@
 use super::*;
 
+fn normalize_kdensity_kernel(raw: &str) -> String {
+    let kl = raw.trim().to_ascii_lowercase();
+    match kl.as_str() {
+        "ep" | "epa" | "epan" | "epanechnikov" => "epanechnikov".to_string(),
+        "epan2" => "epan2".to_string(),
+        "bi" | "biw" | "biweight" => "biweight".to_string(),
+        "co" | "cos" | "cosine" => "cosine".to_string(),
+        "ga" | "gau" | "gaussian" => "gaussian".to_string(),
+        "pa" | "par" | "parzen" => "parzen".to_string(),
+        "re" | "rec" | "rectangle" => "rectangle".to_string(),
+        "tr" | "tri" | "triangle" => "triangle".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn eval_kdensity_kernel(kernel: &str, z: f64) -> f64 {
+    match kernel {
+        "epanechnikov" => {
+            let s5 = 5.0_f64.sqrt();
+            if z.abs() < s5 { 0.75 * (1.0 - z * z / 5.0) / s5 } else { 0.0 }
+        }
+        "epan2" => {
+            if z.abs() < 1.0 { 0.75 * (1.0 - z * z) } else { 0.0 }
+        }
+        "biweight" => {
+            if z.abs() < 1.0 { (15.0 / 16.0) * (1.0 - z * z).powi(2) } else { 0.0 }
+        }
+        "cosine" => {
+            if z.abs() < 0.5 { 1.0 + (2.0 * std::f64::consts::PI * z).cos() } else { 0.0 }
+        }
+        "gaussian" => {
+            (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt()
+        }
+        "parzen" => {
+            let az = z.abs();
+            if az <= 0.5 {
+                (4.0 / 3.0) - 8.0 * az * az + 8.0 * az * az * az
+            } else if az <= 1.0 {
+                (8.0 / 3.0) * (1.0 - az).powi(3)
+            } else {
+                0.0
+            }
+        }
+        "rectangle" => {
+            if z.abs() < 1.0 { 0.5 } else { 0.0 }
+        }
+        "triangle" => {
+            if z.abs() < 1.0 { 1.0 - z.abs() } else { 0.0 }
+        }
+        _ => {
+            let s5 = 5.0_f64.sqrt();
+            if z.abs() < s5 { 0.75 * (1.0 - z * z / 5.0) / s5 } else { 0.0 }
+        }
+    }
+}
+
+/// Compute kernel density estimate over `vals`.
+/// Returns `(bw, mean, sd, xs, densities)`.
+fn compute_kdensity(
+    vals: &[f64],
+    bw_opt: Option<f64>,
+    kernel: &str,
+    n_grid: usize,
+    range_opt: Option<(f64, f64)>,
+    at_vals: Option<&[Option<f64>]>,
+) -> Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String> {
+    if vals.len() < 2 {
+        return Err("kdensity: insufficient observations".to_string());
+    }
+    let n = vals.len();
+    let nf = n as f64;
+    let mean = vals.iter().sum::<f64>() / nf;
+    let var = vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (nf - 1.0);
+    let sd = var.max(0.0).sqrt();
+    let mut sorted = vals.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    // Stata type-2 quartiles (average at exact integer boundary)
+    let stata_q = |p: f64| -> f64 {
+        let h = nf * p;
+        if (h - h.floor()).abs() < 1e-12 {
+            let i = (h.floor() as usize).clamp(1, n);
+            if i < n {
+                0.5 * (sorted[i - 1] + sorted[i])
+            } else {
+                sorted[n - 1]
+            }
+        } else {
+            let i = (h.ceil() as usize).clamp(1, n);
+            sorted[i - 1]
+        }
+    };
+    let iqr = stata_q(0.75) - stata_q(0.25);
+    let m = if iqr > 0.0 { sd.min(iqr / 1.349) } else { sd };
+    let bw = bw_opt.unwrap_or_else(|| 0.9 * m / nf.powf(0.2));
+    if !(bw > 0.0 && bw.is_finite()) {
+        return Err("kdensity: invalid bandwidth".to_string());
+    }
+    let (xs, ds_vals): (Vec<Option<f64>>, Vec<Option<f64>>) = if let Some(av) = at_vals {
+        let xs = av.to_vec();
+        let dv = av
+            .iter()
+            .map(|ox| {
+                ox.map(|x| {
+                    vals.iter().map(|&v| eval_kdensity_kernel(kernel, (x - v) / bw)).sum::<f64>() / (nf * bw)
+                })
+            })
+            .collect();
+        (xs, dv)
+    } else {
+        let (lo, hi) = range_opt.unwrap_or((sorted[0], sorted[n - 1]));
+        let step = if n_grid > 1 { (hi - lo) / ((n_grid - 1) as f64) } else { 0.0 };
+        let xs: Vec<Option<f64>> = (0..n_grid).map(|i| Some(lo + (i as f64) * step)).collect();
+        let dv = xs
+            .iter()
+            .map(|ox| {
+                ox.map(|x| {
+                    vals.iter().map(|&v| eval_kdensity_kernel(kernel, (x - v) / bw)).sum::<f64>() / (nf * bw)
+                })
+            })
+            .collect();
+        (xs, dv)
+    };
+    Ok((bw, mean, sd, xs, ds_vals))
+}
+
 impl Interpreter {
 
     pub(super) fn parse_graph_options(&self, opts_str: &str) -> (crate::graphics::GraphOptions, Option<(String, bool)>) {
@@ -271,9 +396,11 @@ impl Interpreter {
             trailing_opts = opts.trim().to_string();
         }
 
-        let (gopts, saving) = self.parse_graph_options(&trailing_opts);
+        let (mut gopts, saving) = self.parse_graph_options(&trailing_opts);
         let mut all_series = Vec::new();
         let mut x_label = String::new();
+        let mut has_kdensity = false;
+        let mut has_non_kdensity = false;
 
         for layer in &layers {
             let (l_main, l_opts) = split_comma(layer);
@@ -282,7 +409,82 @@ impl Interpreter {
             if ptype_low.is_empty() {
                 continue;
             }
+            if ptype_low == "kdensity" || ptype_low == "kd" || ptype_low == "kden" {
+                let (var_str, qualifiers) = split_qualifiers(l_rest)?;
+                let lnames = split_names(&var_str);
+                let Some(vname) = lnames.first() else {
+                    return Err("twoway kdensity requires a variable name".to_string());
+                };
+                let mut bw_opt: Option<f64> = None;
+                let mut kernel = "epanechnikov".to_string();
+                let mut n_grid: usize = 50;
+                let mut range_opt: Option<(f64, f64)> = None;
+                for opt in split_option_tokens(l_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["bwidth", "width", "bw"]) {
+                        bw_opt = Some(
+                            inner
+                                .trim()
+                                .parse::<f64>()
+                                .map_err(|_| format!("invalid bwidth({inner})"))?,
+                        );
+                    } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
+                        kernel = normalize_kdensity_kernel(&inner);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                        n_grid = inner.trim().parse::<usize>().unwrap_or(50).max(1);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                        let nums: Vec<f64> = inner
+                            .split_whitespace()
+                            .filter_map(|s| s.parse::<f64>().ok())
+                            .collect();
+                        if nums.len() >= 2 && nums[0].is_finite() && nums[1].is_finite() {
+                            if nums[0] >= nums[1] {
+                                return Err(format!("invalid range({inner}): min must be less than max"));
+                            }
+                            range_opt = Some((nums[0], nums[1]));
+                        }
+                    } else if parse_paren_option(&opt, &["lpattern", "lp", "lcolor", "lc", "lwidth", "lw"]).is_some() {
+                        // Accepted cleanly; Series does not currently store per-series stroke styles.
+                    }
+                }
+                let (vals, vlbl) = {
+                    let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                    let vc = ds.column_index(vname)?;
+                    let mask = self.selected_mask(ds, &qualifiers)?;
+                    let mut v = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let Some(x) = ds.rows[r][vc].as_number() {
+                                v.push(x);
+                            }
+                        }
+                    }
+                    let vm = &ds.variables[vc];
+                    let lbl = if !vm.label.is_empty() { vm.label.clone() } else { vm.name.clone() };
+                    (v, lbl)
+                };
+                if vals.len() < 2 {
+                    return Err("kdensity: insufficient observations".to_string());
+                }
+                if x_label.is_empty() {
+                    x_label = vlbl;
+                }
+                let (_bw, _mean, _sd, xs, ds_vals) =
+                    compute_kdensity(&vals, bw_opt, &kernel, n_grid, range_opt, None)?;
+                let pxs: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(x, _)| x)).collect();
+                let pys: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(_, y)| y)).collect();
+                if !pxs.is_empty() {
+                    all_series.push(crate::graphics::Series {
+                        label: format!("kdensity {vname}"),
+                        kind: crate::graphics::PlotKind::Line,
+                        xs: pxs,
+                        ys: pys,
+                    });
+                }
+                has_kdensity = true;
+                continue;
+            }
             if ptype_low == "lpoly" {
+                has_non_kdensity = true;
                 let (var_str, qualifiers) = split_qualifiers(l_rest)?;
                 let lnames = split_names(&var_str);
                 if lnames.len() < 2 {
@@ -359,6 +561,7 @@ impl Interpreter {
                 }
                 continue;
             }
+            has_non_kdensity = true;
             let mut kind = match ptype_low.as_str() {
                 "scatter" | "sc" => crate::graphics::PlotKind::Scatter,
                 "line" => crate::graphics::PlotKind::Line,
@@ -427,6 +630,9 @@ impl Interpreter {
             }
         }
 
+        if has_kdensity && !has_non_kdensity && gopts.ytitle.is_none() {
+            gopts.ytitle = Some("Density".to_string());
+        }
         Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
@@ -515,21 +721,10 @@ impl Interpreter {
                 add_normal = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["student", "stu"]) {
                 student_df = inner.trim().parse::<f64>().ok().filter(|&d| d > 0.0);
-            } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "width", "bw"]) {
                 bw_opt = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid bwidth({inner})"))?);
             } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
-                let kl = inner.trim().to_ascii_lowercase();
-                kernel = match kl.as_str() {
-                    "ep" | "epa" | "epan" | "epanechnikov" => "epanechnikov".to_string(),
-                    "epan2" => "epan2".to_string(),
-                    "bi" | "biw" | "biweight" => "biweight".to_string(),
-                    "co" | "cos" | "cosine" => "cosine".to_string(),
-                    "ga" | "gau" | "gaussian" => "gaussian".to_string(),
-                    "pa" | "par" | "parzen" => "parzen".to_string(),
-                    "re" | "rec" | "rectangle" => "rectangle".to_string(),
-                    "tr" | "tri" | "triangle" => "triangle".to_string(),
-                    other => other.to_string(),
-                };
+                kernel = normalize_kdensity_kernel(&inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                 n_grid = inner.trim().parse::<usize>().unwrap_or(50).max(1);
             } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
@@ -561,99 +756,8 @@ impl Interpreter {
         if vals.len() < 2 {
             return Err("kdensity: insufficient observations".to_string());
         }
-        let n = vals.len();
-        let nf = n as f64;
-        let mean = vals.iter().sum::<f64>() / nf;
-        let var = vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (nf - 1.0);
-        let sd = var.max(0.0).sqrt();
-        let mut sorted = vals.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        // Stata type-2 quartiles (average at exact integer boundary)
-        let stata_q = |p: f64| -> f64 {
-            let h = nf * p;
-            if (h - h.floor()).abs() < 1e-12 {
-                let i = (h.floor() as usize).clamp(1, n);
-                if i < n {
-                    0.5 * (sorted[i - 1] + sorted[i])
-                } else {
-                    sorted[n - 1]
-                }
-            } else {
-                let i = (h.ceil() as usize).clamp(1, n);
-                sorted[i - 1]
-            }
-        };
-        let iqr = stata_q(0.75) - stata_q(0.25);
-        let m = if iqr > 0.0 { sd.min(iqr / 1.349) } else { sd };
-        let bw = bw_opt.unwrap_or_else(|| 0.9 * m / nf.powf(0.2));
-        let eval_kernel = |z: f64| -> f64 {
-            match kernel.as_str() {
-                "epanechnikov" => {
-                    let s5 = 5.0_f64.sqrt();
-                    if z.abs() < s5 { 0.75 * (1.0 - z * z / 5.0) / s5 } else { 0.0 }
-                }
-                "epan2" => {
-                    if z.abs() < 1.0 { 0.75 * (1.0 - z * z) } else { 0.0 }
-                }
-                "biweight" => {
-                    if z.abs() < 1.0 { (15.0 / 16.0) * (1.0 - z * z).powi(2) } else { 0.0 }
-                }
-                "cosine" => {
-                    if z.abs() < 0.5 { 1.0 + (2.0 * std::f64::consts::PI * z).cos() } else { 0.0 }
-                }
-                "gaussian" => {
-                    (-0.5 * z * z).exp() / (2.0 * std::f64::consts::PI).sqrt()
-                }
-                "parzen" => {
-                    let az = z.abs();
-                    if az <= 0.5 {
-                        (4.0 / 3.0) - 8.0 * az * az + 8.0 * az * az * az
-                    } else if az <= 1.0 {
-                        (8.0 / 3.0) * (1.0 - az).powi(3)
-                    } else {
-                        0.0
-                    }
-                }
-                "rectangle" => {
-                    if z.abs() < 1.0 { 0.5 } else { 0.0 }
-                }
-                "triangle" => {
-                    if z.abs() < 1.0 { 1.0 - z.abs() } else { 0.0 }
-                }
-                _ => {
-                    let s5 = 5.0_f64.sqrt();
-                    if z.abs() < s5 { 0.75 * (1.0 - z * z / 5.0) / s5 } else { 0.0 }
-                }
-            }
-        };
-        let (xs, ds_vals): (Vec<Option<f64>>, Vec<Option<f64>>) = if let Some(ref av) = at_vals {
-            let xs = av.clone();
-            let dv = av
-                .iter()
-                .map(|ox| {
-                    ox.map(|x| {
-                        vals.iter().map(|&v| eval_kernel((x - v) / bw)).sum::<f64>() / (nf * bw)
-                    })
-                })
-                .collect();
-            (xs, dv)
-        } else {
-            let xmin = sorted[0];
-            let xmax = sorted[n - 1];
-            let lo = xmin - 0.0;
-            let hi = xmax + 0.0;
-            let step = if n_grid > 1 { (hi - lo) / ((n_grid - 1) as f64) } else { 0.0 };
-            let xs: Vec<Option<f64>> = (0..n_grid).map(|i| Some(lo + (i as f64) * step)).collect();
-            let dv = xs
-                .iter()
-                .map(|ox| {
-                    ox.map(|x| {
-                        vals.iter().map(|&v| eval_kernel((x - v) / bw)).sum::<f64>() / (nf * bw)
-                    })
-                })
-                .collect();
-            (xs, dv)
-        };
+        let (bw, mean, sd, xs, ds_vals) =
+            compute_kdensity(&vals, bw_opt, &kernel, n_grid, None, at_vals.as_deref())?;
         if !gen_vars.is_empty() {
             let ds = self.dataset.as_mut().unwrap();
             let nrows = ds.row_count();
