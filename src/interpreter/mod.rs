@@ -2166,6 +2166,10 @@ impl Interpreter {
                 self.exec_dstdize(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "istdize" | "istdiz" | "istdi" => {
+                self.exec_istdize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "esize" | "esiz" => {
                 self.exec_esize(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3076,6 +3080,10 @@ impl Interpreter {
                 self.exec_signrank(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "signtest" => {
+                self.exec_signtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "oneway" => {
                 self.exec_oneway(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3098,6 +3106,10 @@ impl Interpreter {
             }
             "sdtest" => {
                 self.exec_sdtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sdtesti" => {
+                self.exec_sdtesti(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "robvar" => {
@@ -4054,6 +4066,10 @@ impl Interpreter {
             }
             "npregress" => {
                 self.exec_npregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "npgraph" => {
+                self.exec_npgraph(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "mfp" => {

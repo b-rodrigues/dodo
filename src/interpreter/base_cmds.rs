@@ -1139,25 +1139,92 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `[R] dstdize charvar popvar stratavars [if] [in], by(groupvars) [using(file) base(#|str) level(#)]`
+    /// `[R] dstdize charvar popvar stratavars [if] [in], by(groupvars) [using(file) base(#|str) level(#) saving(file) format(%fmt) print nores]`
     pub(super) fn exec_dstdize(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        enum StdKey {
+            Num(u64),
+            Str(String),
+        }
+        impl StdKey {
+            fn from_cell(cell: &Cell) -> Option<Self> {
+                match cell {
+                    Cell::Number(v) if v.is_finite() => {
+                        let norm = if *v == 0.0 { 0.0 } else { *v };
+                        Some(StdKey::Num(norm.to_bits()))
+                    }
+                    Cell::String(s) if !s.is_empty() => Some(StdKey::Str(s.clone())),
+                    _ => None,
+                }
+            }
+        }
+        impl Ord for StdKey {
+            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                match (self, other) {
+                    (StdKey::Num(a), StdKey::Num(b)) => {
+                        f64::from_bits(*a).total_cmp(&f64::from_bits(*b))
+                    }
+                    (StdKey::Str(a), StdKey::Str(b)) => a.cmp(b),
+                    (StdKey::Num(_), StdKey::Str(_)) => std::cmp::Ordering::Less,
+                    (StdKey::Str(_), StdKey::Num(_)) => std::cmp::Ordering::Greater,
+                }
+            }
+        }
+        impl PartialOrd for StdKey {
+            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        let cell_label = |ds: &Dataset, col: usize, cell: &Cell| -> String {
+            match cell {
+                Cell::Number(v) => value_label_text(ds, col, *v)
+                    .unwrap_or_else(|| coef_table::fmt_g(*v, 10)),
+                Cell::String(s) => s.clone(),
+                _ => ".".to_string(),
+            }
+        };
+        let fmt_level = |lvl: f64| -> String {
+            if (lvl - lvl.round()).abs() < 1e-9 {
+                format!("{:.0}", lvl.round())
+            } else {
+                coef_table::fmt_g(lvl, 6)
+            }
+        };
+
         let (main, options) = split_comma(rest.trim());
         let mut by_vars: Vec<String> = Vec::new();
         let mut using_file: Option<String> = None;
+        let mut base_spec: Option<String> = None;
         let mut level = self.default_level;
+        let mut print_std = false;
+        let mut nores = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_vars = split_names(inner.trim());
-            } else if let Some(inner) = parse_paren_option(&opt, &["using", "usin", "usi", "us", "u"]) {
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["using", "usin", "usi", "us", "u"])
+            {
                 using_file = Some(strip_quotes(inner.trim()).to_string());
-            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["base", "bas", "ba", "b"]) {
+                base_spec = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["level", "leve", "lev", "le", "l"])
+            {
                 level = inner
                     .trim()
                     .parse::<f64>()
                     .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
-            } else if low == "print" || low == "nores" || parse_paren_option(&opt, &["format", "saving", "base"]).is_some() {
-                // optional formatting/persistence flags
+            } else if matches!(low.as_str(), "print" | "prin" | "pri" | "pr" | "p") {
+                print_std = true;
+            } else if matches!(low.as_str(), "nores" | "nore" | "nor" | "no") {
+                nores = true;
+            } else if parse_paren_option(&opt, &["format", "forma", "form", "for", "fo", "f"])
+                .is_some()
+                || parse_paren_option(&opt, &["saving", "savin", "savi", "sav", "sa", "s"])
+                    .is_some()
+            {
+                // Accepted formatting/persistence options
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -1165,6 +1232,19 @@ impl Interpreter {
         if by_vars.is_empty() {
             return Err(rc_err(198, "dstdize requires by(groupvars)"));
         }
+        if using_file.is_some() && base_spec.is_some() {
+            return Err(rc_err(198, "options using() and base() may not be combined"));
+        }
+        if base_spec.is_some() && by_vars.len() != 1 {
+            return Err(rc_err(
+                198,
+                "only one variable allowed in by() when base() is specified",
+            ));
+        }
+        if level <= 0.0 || level >= 100.0 {
+            return Err(rc_err(198, format!("invalid level({level})")));
+        }
+
         let (vars_part, qualifiers) = split_qualifiers(main.trim())?;
         let names = split_names(vars_part.trim());
         if names.len() < 3 {
@@ -1172,161 +1252,302 @@ impl Interpreter {
         }
         let char_name = &names[0];
         let pop_name = &names[1];
-        let strata_name = &names[2];
-        let by_name = &by_vars[0];
+        let strata_names = &names[2..];
 
-        // Load standard population distribution from using(filename) or pooled dataset.
-        let std_weights: Vec<(String, String, f64)> = if let Some(ref ufile) = using_file {
-            let mut path = self.resolve_path(ufile)?;
-            if !path.exists() && path.extension().is_none() {
-                path.set_extension("dta");
-            }
-            let std_ds = Dataset::from_dta(&path)?;
-            let spop_col = std_ds.column_index(pop_name)?;
-            let sstr_col = std_ds.column_index(strata_name)?;
-            let mut raw = Vec::new();
-            let mut total = 0.0;
-            for r in 0..std_ds.row_count() {
-                let Some(pv) = std_ds.rows[r][spop_col].as_number() else {
-                    continue;
-                };
-                if !pv.is_finite() || pv < 0.0 {
-                    continue;
-                }
-                let cell = &std_ds.rows[r][sstr_col];
-                let key = match cell {
-                    Cell::Number(v) => coef_table::fmt_g(*v, 10),
-                    Cell::String(s) => s.clone(),
-                    _ => continue,
-                };
-                let label = cell
-                    .as_number()
-                    .and_then(|v| value_label_text(&std_ds, sstr_col, v))
-                    .unwrap_or_else(|| key.clone());
-                total += pv;
-                raw.push((key, label, pv));
-            }
-            raw.into_iter()
-                .map(|(k, l, pv)| (k, l, if total > 0.0 { pv / total } else { 0.0 }))
-                .collect()
-        } else {
-            let ds = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let pop_col = ds.column_index(pop_name)?;
-            let str_col = ds.column_index(strata_name)?;
-            let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut map: std::collections::BTreeMap<String, (String, f64)> = std::collections::BTreeMap::new();
-            let mut total = 0.0;
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel {
-                    continue;
-                }
-                let Some(pv) = ds.rows[r][pop_col].as_number() else {
-                    continue;
-                };
-                let cell = &ds.rows[r][str_col];
-                let key = match cell {
-                    Cell::Number(v) => coef_table::fmt_g(*v, 10),
-                    Cell::String(s) => s.clone(),
-                    _ => continue,
-                };
-                let label = cell
-                    .as_number()
-                    .and_then(|v| value_label_text(ds, str_col, v))
-                    .unwrap_or_else(|| key.clone());
-                total += pv;
-                let entry = map.entry(key).or_insert((label, 0.0));
-                entry.1 += pv;
-            }
-            map.into_iter()
-                .map(|(k, (l, pv))| (k, l, if total > 0.0 { pv / total } else { 0.0 }))
-                .collect()
-        };
-
-        let std_map: HashMap<String, f64> = std_weights.iter().map(|(k, _, w)| (k.clone(), *w)).collect();
         let ds = self
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
         let char_col = ds.column_index(char_name)?;
         let pop_col = ds.column_index(pop_name)?;
-        let str_col = ds.column_index(strata_name)?;
-        let by_col = ds.column_index(by_name)?;
+        let strata_cols: Vec<usize> = strata_names
+            .iter()
+            .map(|n| ds.column_index(n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let by_cols: Vec<usize> = by_vars
+            .iter()
+            .map(|n| ds.column_index(n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let resolved_by_names: Vec<String> = by_cols
+            .iter()
+            .map(|&c| ds.variables[c].name.clone())
+            .collect();
+        let by_names_str = resolved_by_names.join(" ");
         let mask = self.selected_mask(ds, &qualifiers)?;
 
-        // Group rows by by_var in sorted order.
-        let mut groups: std::collections::BTreeMap<String, Vec<usize>> = std::collections::BTreeMap::new();
+        // Collect complete-case observations from master dataset (non-missing in
+        // charvar, popvar, all stratavars, and all by_vars).
+        let mut valid_rows: Vec<(usize, Vec<StdKey>, Vec<String>, Vec<StdKey>, Vec<String>, f64, f64)> =
+            Vec::new();
+        let mut excluded: usize = 0;
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
                 continue;
             }
-            let gkey = match &ds.rows[r][by_col] {
-                Cell::String(s) => s.clone(),
-                Cell::Number(v) => value_label_text(ds, by_col, *v)
-                    .unwrap_or_else(|| coef_table::fmt_g(*v, 10)),
-                _ => continue,
+            let char_val = ds.rows[r][char_col].as_number().filter(|v| v.is_finite());
+            let pop_val = ds.rows[r][pop_col]
+                .as_number()
+                .filter(|v| v.is_finite() && *v >= 0.0);
+            let skey: Option<Vec<StdKey>> = strata_cols
+                .iter()
+                .map(|&c| StdKey::from_cell(&ds.rows[r][c]))
+                .collect();
+            let gkey: Option<Vec<StdKey>> = by_cols
+                .iter()
+                .map(|&c| StdKey::from_cell(&ds.rows[r][c]))
+                .collect();
+            let (Some(cv), Some(pv), Some(sk), Some(gk)) = (char_val, pop_val, skey, gkey) else {
+                excluded += 1;
+                continue;
             };
-            groups.entry(gkey).or_default().push(r);
+            let slabels: Vec<String> = strata_cols
+                .iter()
+                .map(|&c| cell_label(ds, c, &ds.rows[r][c]))
+                .collect();
+            let glabels: Vec<String> = by_cols
+                .iter()
+                .map(|&c| cell_label(ds, c, &ds.rows[r][c]))
+                .collect();
+            valid_rows.push((r, gk, glabels, sk, slabels, cv, pv));
         }
 
-        let z_crit = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
-        let mut summary_rows: Vec<(String, f64, f64, f64, f64, f64)> = Vec::new();
-        if !quiet {
-            println!("Direct standardization");
-        }
-        for (gname, rows) in &groups {
-            // Aggregate cases and pop per stratum
-            let mut strata_agg: std::collections::BTreeMap<String, (String, f64, f64)> =
-                std::collections::BTreeMap::new();
-            let mut total_pop = 0.0;
-            let mut total_cases = 0.0;
-            for &r in rows {
-                let (Some(cases), Some(pop)) =
-                    (ds.rows[r][char_col].as_number(), ds.rows[r][pop_col].as_number())
+        // Build standard population distribution: key -> (labels, raw_pop, weight).
+        let mut std_raw: std::collections::BTreeMap<Vec<StdKey>, (Vec<String>, f64)> =
+            std::collections::BTreeMap::new();
+        let mut std_total = 0.0_f64;
+
+        if let Some(ref ufile) = using_file {
+            let mut path = self.resolve_path(ufile)?;
+            if !path.exists() && path.extension().is_none() {
+                path.set_extension("dta");
+            }
+            let std_ds = Dataset::from_dta(&path)?;
+            let spop_col = std_ds.column_index(pop_name)?;
+            let sstr_cols: Vec<usize> = strata_names
+                .iter()
+                .map(|n| std_ds.column_index(n))
+                .collect::<Result<Vec<_>, _>>()?;
+            for r in 0..std_ds.row_count() {
+                let Some(pv) = std_ds.rows[r][spop_col]
+                    .as_number()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
                 else {
                     continue;
                 };
-                if !cases.is_finite() || !pop.is_finite() || pop <= 0.0 {
+                let Some(sk) = sstr_cols
+                    .iter()
+                    .map(|&c| StdKey::from_cell(&std_ds.rows[r][c]))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let slabels: Vec<String> = sstr_cols
+                    .iter()
+                    .map(|&c| cell_label(&std_ds, c, &std_ds.rows[r][c]))
+                    .collect();
+                std_total += pv;
+                let entry = std_raw.entry(sk).or_insert((slabels, 0.0));
+                entry.1 += pv;
+            }
+        } else if let Some(ref bval) = base_spec {
+            let bnum = bval.parse::<f64>().ok();
+            let bcol = by_cols[0];
+            for (r, _, _, sk, slabels, _, pv) in &valid_rows {
+                let cell = &ds.rows[*r][bcol];
+                let matches = match (bnum, cell) {
+                    (Some(bn), Cell::Number(v)) => (*v - bn).abs() <= 1e-12,
+                    (_, Cell::String(s)) => s == bval,
+                    (None, Cell::Number(v)) => value_label_text(ds, bcol, *v).as_deref() == Some(bval.as_str()),
+                    _ => false,
+                };
+                if !matches {
                     continue;
                 }
-                let cell = &ds.rows[r][str_col];
-                let key = match cell {
-                    Cell::Number(v) => coef_table::fmt_g(*v, 10),
-                    Cell::String(s) => s.clone(),
-                    _ => continue,
+                std_total += *pv;
+                let entry = std_raw.entry(sk.clone()).or_insert_with(|| (slabels.clone(), 0.0));
+                entry.1 += *pv;
+            }
+        } else {
+            for (_, _, _, sk, slabels, _, pv) in &valid_rows {
+                std_total += *pv;
+                let entry = std_raw.entry(sk.clone()).or_insert_with(|| (slabels.clone(), 0.0));
+                entry.1 += *pv;
+            }
+        }
+
+        if std_total <= 0.0 {
+            return Err(rc_err(2000, "no observations in standard population"));
+        }
+
+        let mut std_map: HashMap<Vec<StdKey>, f64> = HashMap::new();
+        let mut std_rows: Vec<(Vec<String>, f64, f64)> = Vec::new();
+        for (sk, (slabels, raw_pop)) in &std_raw {
+            let w = *raw_pop / std_total;
+            std_map.insert(sk.clone(), w);
+            std_rows.push((slabels.clone(), *raw_pop, w));
+        }
+        // Sort standard population rows by display label tuple (matches Stata 19 Ex 1 & Ex 2).
+        std_rows.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // Compute stratum display column widths across standard population and valid rows.
+        let n_strata = strata_names.len();
+        let mut col_widths: Vec<usize> = vec![0; n_strata];
+        for (slabels, _, _) in &std_rows {
+            for (j, s) in slabels.iter().enumerate() {
+                col_widths[j] = col_widths[j].max(s.chars().count());
+            }
+        }
+        for (_, _, _, _, slabels, _, _) in &valid_rows {
+            for (j, s) in slabels.iter().enumerate() {
+                col_widths[j] = col_widths[j].max(s.chars().count());
+            }
+        }
+        let fmt_strata = |labels: &[String]| -> String {
+            labels
+                .iter()
+                .enumerate()
+                .map(|(j, s)| {
+                    let w = col_widths[j];
+                    let pad = w.saturating_sub(s.chars().count());
+                    format!("{}{}", " ".repeat(pad), s)
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let strata_hdr_w = col_widths
+            .iter()
+            .sum::<usize>()
+            .saturating_add(n_strata.saturating_sub(1))
+            .max(7);
+
+        if !quiet && print_std {
+            println!("Standard population");
+            println!(
+                "  {:>width$} {:>10} {:>8}",
+                "Stratum",
+                "Pop.",
+                "Dist.",
+                width = strata_hdr_w
+            );
+            println!("{}", "-".repeat(strata_hdr_w + 22));
+            for (slabels, raw_pop, w) in &std_rows {
+                let s_disp = fmt_strata(slabels);
+                let pop_str = if (*raw_pop - raw_pop.round()).abs() < 1e-9 {
+                    fmt_commas_fixed(*raw_pop, 0)
+                } else {
+                    coef_table::fmt_g(*raw_pop, 10)
                 };
-                let label = cell
-                    .as_number()
-                    .and_then(|v| value_label_text(ds, str_col, v))
-                    .unwrap_or_else(|| key.clone());
-                total_pop += pop;
-                total_cases += cases;
-                let e = strata_agg.entry(key).or_insert((label, 0.0, 0.0));
-                e.1 += cases;
-                e.2 += pop;
+                println!(
+                    "  {} {:>10} {:>8.3}",
+                    s_disp,
+                    pop_str,
+                    w
+                );
             }
-            let crude = if total_pop > 0.0 { total_cases / total_pop } else { f64::NAN };
-            let mut adj = 0.0;
-            let mut var_adj = 0.0;
+            println!("{}", "-".repeat(strata_hdr_w + 22));
+            let tot_str = if (std_total - std_total.round()).abs() < 1e-9 {
+                fmt_commas_fixed(std_total, 0)
+            } else {
+                coef_table::fmt_g(std_total, 10)
+            };
+            println!(
+                "Total:{:>width$} {:>10}",
+                "",
+                tot_str,
+                width = strata_hdr_w.saturating_sub(4)
+            );
+        }
+
+        if !quiet && excluded > 0 {
+            let word = if excluded == 1 {
+                "observation"
+            } else {
+                "observations"
+            };
+            println!("({excluded} {word} excluded because of missing values)");
+        }
+
+        // Group valid rows by sorted tuple of by-variable keys.
+        let mut groups: std::collections::BTreeMap<
+            Vec<StdKey>,
+            (Vec<String>, std::collections::BTreeMap<Vec<String>, (Vec<StdKey>, f64, f64)>),
+        > = std::collections::BTreeMap::new();
+        for (_, gk, glabels, sk, slabels, cv, pv) in &valid_rows {
+            let g_entry = groups
+                .entry(gk.clone())
+                .or_insert_with(|| (glabels.clone(), std::collections::BTreeMap::new()));
+            let s_entry = g_entry
+                .1
+                .entry(slabels.clone())
+                .or_insert_with(|| (sk.clone(), 0.0, 0.0));
+            s_entry.1 += *cv;
+            s_entry.2 += *pv;
+        }
+
+        let z_crit = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
+        let lvl_str = fmt_level(level);
+        // (gname, gparts, pop, crude_store, adj_store, se, lb, ub)
+        let mut summary_rows: Vec<(String, Vec<String>, f64, f64, f64, f64, f64, f64)> =
+            Vec::new();
+
+        if !quiet {
+            println!("Direct standardization");
+        }
+        for (_, (glabels, strata_agg)) in &groups {
+            let gname = glabels.join(" ");
+            let mut total_pop = 0.0_f64;
+            let mut total_cases = 0.0_f64;
+            for (_, cases, pop) in strata_agg.values() {
+                if *pop > 0.0 {
+                    total_pop += *pop;
+                    total_cases += *cases;
+                }
+            }
+            let crude = if total_pop > 0.0 {
+                total_cases / total_pop
+            } else {
+                9.0
+            };
+            let mut adj = 0.0_f64;
+            let mut var_adj = 0.0_f64;
             if !quiet {
-                println!("\n-> {by_name} = {gname}");
-                println!("   Stratum       Pop.    Cases     Dist.     Rate     Std.   Adj. rate");
+                println!("\n-> {by_names_str} = {gname}");
+                println!(
+                    "  {:>width$} {:>10} {:>9} {:>7} {:>8} {:>7} {:>8}",
+                    "", "", "", "Unadj.", "", "Std.", "",
+                    width = strata_hdr_w
+                );
+                println!(
+                    "  {:>width$} {:>10} {:>9} {:>7} {:>8} {:>7} {:>8}",
+                    "Stratum",
+                    "Pop.",
+                    "Cases",
+                    "dist.",
+                    "rate",
+                    "dist.",
+                    "s*P",
+                    width = strata_hdr_w
+                );
+                println!("{}", "-".repeat(strata_hdr_w + 57));
             }
-            for (skey, (label, cases, pop)) in &strata_agg {
-                let dist = if total_pop > 0.0 { pop / total_pop } else { 0.0 };
-                let rate = if *pop > 0.0 { cases / pop } else { 0.0 };
-                let w = *std_map.get(skey).unwrap_or(&0.0);
+            for (slabels, (sk, cases, pop)) in strata_agg {
+                if *pop <= 0.0 {
+                    continue;
+                }
+                let dist = if total_pop > 0.0 {
+                    *pop / total_pop
+                } else {
+                    0.0
+                };
+                let rate = *cases / *pop;
+                let w = *std_map.get(sk).unwrap_or(&0.0);
                 let contrib = w * rate;
                 adj += contrib;
-                if *pop > 0.0 {
-                    var_adj += w * w * rate * (1.0 - rate) / pop;
-                }
+                var_adj += w * w * rate * (1.0 - rate) / *pop;
                 if !quiet {
                     println!(
-                        "{:>10} {:>10} {:>8} {:>9.3} {:>8.4} {:>8.3} {:>10.4}",
-                        label,
+                        "  {} {:>10} {:>9} {:>7.3} {:>8.4} {:>7.3} {:>8.4}",
+                        fmt_strata(slabels),
                         fmt_commas_fixed(*pop, 0),
                         fmt_commas_fixed(*cases, 0),
                         dist,
@@ -1336,42 +1557,870 @@ impl Interpreter {
                     );
                 }
             }
-            let se = var_adj.sqrt();
-            let lb = adj - z_crit * se;
-            let ub = adj + z_crit * se;
+            let se = if var_adj > 0.0 { var_adj.sqrt() } else { 0.0 };
+            let (adj_store, lb, ub) = if total_pop > 0.0 {
+                let raw_lb = adj - z_crit * se;
+                let raw_ub = adj + z_crit * se;
+                (adj, raw_lb.max(0.0), raw_ub.min(1.0))
+            } else {
+                (9.0, f64::NAN, f64::NAN)
+            };
             let adj_cases = adj * total_pop;
             if !quiet {
+                println!("{}", "-".repeat(strata_hdr_w + 57));
                 println!(
-                    "    Total: {:>10} {:>8}",
+                    "Total:{:>width$} {:>10} {:>9}",
+                    "",
                     fmt_commas_fixed(total_pop, 0),
-                    fmt_commas_fixed(total_cases, 0)
+                    fmt_commas_fixed(total_cases, 0),
+                    width = strata_hdr_w.saturating_sub(4)
                 );
-                println!("    Adjusted cases = {}", fmt_commas_fixed(adj_cases, 1));
-                println!("    Crude rate =     {crude:.4}");
-                println!("    Adjusted rate =  {adj:.4}");
-                println!("    {level:.0}% conf. interval: [{lb:.4}, {ub:.4}]");
+                println!("Note: s*P is Stratum rate multiplied by Std. pop. dist.");
+                println!(
+                    "{:>width$}Adjusted cases = {:>8}",
+                    "",
+                    fmt_commas_fixed(adj_cases, 1),
+                    width = strata_hdr_w + 26
+                );
+                println!(
+                    "{:>width$}Crude rate = {:>8.4}",
+                    "",
+                    crude,
+                    width = strata_hdr_w + 30
+                );
+                println!(
+                    "{:>width$}Adjusted rate = {:>8.4}",
+                    "",
+                    adj,
+                    width = strata_hdr_w + 27
+                );
+                println!(
+                    "{:>width$}{lvl_str}% conf. interval: [{lb:.4}, {ub:.4}]",
+                    "",
+                    width = strata_hdr_w + 20
+                );
             }
-            summary_rows.push((gname.clone(), total_pop, crude, adj, lb, ub));
+            summary_rows.push((gname, glabels.clone(), total_pop, crude, adj_store, se, lb, ub));
         }
 
         if !quiet {
             println!("\nSummary of study populations");
-            println!(
-                "  {:>12} {:>12} {:>10} {:>10} {:>10} {:>10}",
-                by_name, "N", "Crude", "Adjusted", "LB", "UB"
-            );
-            for (gname, pop, crude, adj, lb, ub) in &summary_rows {
+            if resolved_by_names.len() == 1 {
+                let hdr_w = resolved_by_names[0]
+                    .chars()
+                    .count()
+                    .max(
+                        summary_rows
+                            .iter()
+                            .map(|r| r.0.chars().count())
+                            .max()
+                            .unwrap_or(0),
+                    )
+                    .max(12);
                 println!(
-                    "  {:>12} {:>12} {:>10.6} {:>10.6} {:>10.6} {:>10.6}",
-                    gname,
-                    fmt_commas_fixed(*pop, 0),
-                    crude,
-                    adj,
-                    lb,
-                    ub
+                    "  {:>hdr_w$} {:>12} {:>12} {:>15}   [{lvl_str}% conf. interval]",
+                    resolved_by_names[0], "N", "Crude rate", "Adjusted rate"
+                );
+                println!("{}", "-".repeat(hdr_w + 68));
+                for (gname, _, pop, crude, adj, _, lb, ub) in &summary_rows {
+                    println!(
+                        "  {:>hdr_w$} {:>12} {:>12.6} {:>15.6}   {:>10.6} {:>10.6}",
+                        gname,
+                        fmt_commas_fixed(*pop, 0),
+                        crude,
+                        adj,
+                        lb,
+                        ub
+                    );
+                }
+            } else {
+                let hdr_w = resolved_by_names
+                    .iter()
+                    .map(|s| s.chars().count())
+                    .chain(
+                        summary_rows
+                            .iter()
+                            .flat_map(|r| r.1.iter().map(|p| p.chars().count())),
+                    )
+                    .max()
+                    .unwrap_or(8)
+                    .max(8);
+                for name in &resolved_by_names[..resolved_by_names.len() - 1] {
+                    println!("  {:>hdr_w$}", name);
+                }
+                println!(
+                    "  {:>hdr_w$} {:>12} {:>12} {:>15}   [{lvl_str}% conf. interval]",
+                    resolved_by_names.last().unwrap(),
+                    "N",
+                    "Crude rate",
+                    "Adjusted rate"
+                );
+                println!("{}", "-".repeat(hdr_w + 68));
+                for (_, gparts, pop, crude, adj, _, lb, ub) in &summary_rows {
+                    for p in &gparts[..gparts.len() - 1] {
+                        println!("  {:>hdr_w$}", p);
+                    }
+                    println!(
+                        "  {:>hdr_w$} {:>12} {:>12.6} {:>15.6}   {:>10.6} {:>10.6}",
+                        gparts.last().unwrap(),
+                        fmt_commas_fixed(*pop, 0),
+                        crude,
+                        adj,
+                        lb,
+                        ub
+                    );
+                }
+            }
+        }
+
+        if !nores {
+            let k = summary_rows.len();
+            self.r_results.clear();
+            self.r_matrices.clear();
+            self.r_results
+                .insert("k".to_string(), Cell::Number(k as f64));
+            self.r_results
+                .insert("by".to_string(), Cell::String(by_names_str));
+            for (idx, (gname, _, _, _, _, _, _, _)) in summary_rows.iter().enumerate() {
+                self.r_results
+                    .insert(format!("c{}", idx + 1), Cell::String(gname.clone()));
+            }
+            let nobs_vec: Vec<f64> = summary_rows.iter().map(|r| r.2).collect();
+            let crude_vec: Vec<f64> = summary_rows.iter().map(|r| r.3).collect();
+            let adj_vec: Vec<f64> = summary_rows.iter().map(|r| r.4).collect();
+            let se_vec: Vec<f64> = summary_rows.iter().map(|r| r.5).collect();
+            let lb_vec: Vec<f64> = summary_rows.iter().map(|r| r.6).collect();
+            let ub_vec: Vec<f64> = summary_rows.iter().map(|r| r.7).collect();
+            self.r_matrices
+                .insert("Nobs".to_string(), StataMatrix::new(1, k, nobs_vec));
+            self.r_matrices
+                .insert("crude".to_string(), StataMatrix::new(1, k, crude_vec));
+            self.r_matrices
+                .insert("adj".to_string(), StataMatrix::new(1, k, adj_vec));
+            self.r_matrices
+                .insert("se".to_string(), StataMatrix::new(1, k, se_vec));
+            self.r_matrices
+                .insert("lb_adj".to_string(), StataMatrix::new(1, k, lb_vec));
+            self.r_matrices
+                .insert("ub_adj".to_string(), StataMatrix::new(1, k, ub_vec));
+        }
+        Ok(())
+    }
+
+    /// `[R] istdize casevar_s popvar_s stratavars [if] [in] using filename, {popvars(casevar_p popvar_p) | rate(ratevar_p {#|crudevar_p})} [level(#) by(groupvars) format(%fmt) print]`
+    pub(super) fn exec_istdize(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        enum StdKey {
+            Num(u64),
+            Str(String),
+        }
+        impl StdKey {
+            fn from_cell(cell: &Cell) -> Option<Self> {
+                match cell {
+                    Cell::Number(v) if v.is_finite() => {
+                        let norm = if *v == 0.0 { 0.0 } else { *v };
+                        Some(StdKey::Num(norm.to_bits()))
+                    }
+                    Cell::String(s) if !s.is_empty() => Some(StdKey::Str(s.clone())),
+                    _ => None,
+                }
+            }
+        }
+        impl Ord for StdKey {
+            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                match (self, other) {
+                    (StdKey::Num(a), StdKey::Num(b)) => {
+                        f64::from_bits(*a).total_cmp(&f64::from_bits(*b))
+                    }
+                    (StdKey::Str(a), StdKey::Str(b)) => a.cmp(b),
+                    (StdKey::Num(_), StdKey::Str(_)) => std::cmp::Ordering::Less,
+                    (StdKey::Str(_), StdKey::Num(_)) => std::cmp::Ordering::Greater,
+                }
+            }
+        }
+        impl PartialOrd for StdKey {
+            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        // Regularized lower incomplete gamma P(a, x) with cancellation-free log prefactor for large a.
+        fn reg_gamma_p(a: f64, x: f64) -> f64 {
+            if x <= 0.0 {
+                return 0.0;
+            }
+            if !a.is_finite() || a <= 0.0 || !x.is_finite() {
+                return f64::NAN;
+            }
+            let log_pref = if a >= 100.0 {
+                let d = (x - a) / a;
+                let term = if d.abs() < 1e-4 {
+                    -d * d * (0.5 - d * (1.0 / 3.0 - d * (0.25 - d * 0.2)))
+                } else {
+                    d.ln_1p() - d
+                };
+                let inv_a = 1.0 / a;
+                let inv_a2 = inv_a * inv_a;
+                let stirling = inv_a * (1.0 / 12.0 - inv_a2 * (1.0 / 360.0 - inv_a2 / 1260.0));
+                a * term + 0.5 * (a / (2.0 * std::f64::consts::PI)).ln() - stirling
+            } else {
+                -x + a * x.ln() - ln_gamma(a)
+            };
+            let max_iter = ((a.sqrt() * 25.0) as usize).clamp(500, 100_000);
+            if x < a + 1.0 {
+                let mut ap = a;
+                let mut sum = 1.0 / a;
+                let mut del = sum;
+                for _ in 0..max_iter {
+                    ap += 1.0;
+                    del *= x / ap;
+                    sum += del;
+                    if del.abs() < sum.abs() * 1e-15 {
+                        break;
+                    }
+                }
+                (sum * log_pref.exp()).clamp(0.0, 1.0)
+            } else {
+                const FPMIN: f64 = 1e-30;
+                let mut b = x + 1.0 - a;
+                let mut c = 1.0 / FPMIN;
+                let mut d = 1.0 / b;
+                let mut h = d;
+                for i in 1..=max_iter {
+                    let an = -(i as f64) * ((i as f64) - a);
+                    b += 2.0;
+                    d = an * d + b;
+                    if d.abs() < FPMIN {
+                        d = FPMIN;
+                    }
+                    c = b + an / c;
+                    if c.abs() < FPMIN {
+                        c = FPMIN;
+                    }
+                    d = 1.0 / d;
+                    let del = d * c;
+                    h *= del;
+                    if (del - 1.0).abs() < 1e-15 {
+                        break;
+                    }
+                }
+                let q = (log_pref.exp() * h).clamp(0.0, 1.0);
+                (1.0 - q).clamp(0.0, 1.0)
+            }
+        }
+        fn gamma_inv(a: f64, p: f64) -> f64 {
+            if p <= 0.0 {
+                return 0.0;
+            }
+            if p >= 1.0 || a <= 0.0 || !a.is_finite() {
+                return f64::NAN;
+            }
+            if (a - 1.0).abs() < 1e-12 {
+                return -(1.0 - p).ln();
+            }
+            let z = normal_inv_cdf(p);
+            let df = 2.0 * a;
+            let t = 2.0 / (9.0 * df);
+            let wh = (1.0 - t + z * t.sqrt()).max(0.01);
+            let guess = (a * wh * wh * wh).max(1e-12);
+            let (lo_mul, hi_mul) = if a > 100.0 {
+                (0.95, 1.05)
+            } else {
+                (0.5, 1.5)
+            };
+            let mut lo = (guess * lo_mul).max(0.0);
+            let mut hi = (guess * hi_mul).max(guess + 1.0);
+            while lo > 0.0 && reg_gamma_p(a, lo) > p {
+                hi = lo;
+                lo *= 0.5;
+                if lo < 1e-15 {
+                    lo = 0.0;
+                }
+            }
+            while reg_gamma_p(a, hi) < p && hi < 1e150 {
+                lo = hi;
+                hi *= 2.0;
+            }
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if reg_gamma_p(a, mid) < p {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+                if hi - lo <= 1e-11 * (1.0 + mid) {
+                    break;
+                }
+            }
+            0.5 * (lo + hi)
+        }
+        let poisson_ci = |obs: f64, lvl: f64| -> (f64, f64) {
+            let alpha = (100.0 - lvl) / 100.0;
+            let lb = if obs <= 0.0 {
+                0.0
+            } else {
+                gamma_inv(obs, 0.5 * alpha)
+            };
+            let ub = gamma_inv(obs + 1.0, 1.0 - 0.5 * alpha);
+            (lb, ub)
+        };
+        let cell_label = |ds: &Dataset, col: usize, cell: &Cell| -> String {
+            match cell {
+                Cell::Number(v) => value_label_text(ds, col, *v)
+                    .unwrap_or_else(|| coef_table::fmt_g(*v, 10)),
+                Cell::String(s) => s.clone(),
+                _ => ".".to_string(),
+            }
+        };
+        let fmt_level = |lvl: f64| -> String {
+            if (lvl - lvl.round()).abs() < 1e-9 {
+                format!("{:.0}", lvl.round())
+            } else {
+                coef_table::fmt_g(lvl, 6)
+            }
+        };
+
+        let (main, options) = split_comma(rest.trim());
+        let (left_part, using_file_raw) = split_using_clause(main.trim())
+            .map_err(|_| rc_err(198, "istdize requires 'using filename'"))?;
+        let using_file = strip_quotes(using_file_raw.trim()).to_string();
+        if using_file.is_empty() {
+            return Err(rc_err(198, "istdize requires 'using filename'"));
+        }
+
+        let (vars_part, qualifiers) = split_qualifiers(left_part.trim())?;
+        let names = split_names(vars_part.trim());
+        if names.len() < 3 {
+            return Err(rc_err(
+                198,
+                "istdize requires casevar popvar stratavars using filename",
+            ));
+        }
+        let case_name = &names[0];
+        let pop_name = &names[1];
+        let strata_names = &names[2..];
+
+        let mut popvars_opt: Option<(String, String)> = None;
+        let mut rate_opt: Option<(String, String)> = None;
+        let mut by_vars: Vec<String> = Vec::new();
+        let mut level = self.default_level;
+        let mut print_std = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) =
+                parse_paren_option(&opt, &["popvars", "popvar", "popva", "popv", "pop"])
+            {
+                let parts = split_names(inner.trim());
+                if parts.len() != 2 {
+                    return Err(rc_err(
+                        198,
+                        "popvars() requires two variables: casevar popvar",
+                    ));
+                }
+                popvars_opt = Some((parts[0].clone(), parts[1].clone()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["rate", "rat", "ra"]) {
+                let parts: Vec<&str> = inner.split_whitespace().collect();
+                if parts.len() != 2 {
+                    return Err(rc_err(
+                        198,
+                        "rate() requires two arguments: ratevar {# | crudevar}",
+                    ));
+                }
+                rate_opt = Some((parts[0].to_string(), parts[1].to_string()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_vars = split_names(inner.trim());
+            } else if let Some(inner) =
+                parse_paren_option(&opt, &["level", "leve", "lev", "le", "l"])
+            {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            } else if matches!(low.as_str(), "print" | "prin" | "pri" | "pr" | "p") {
+                print_std = true;
+            } else if parse_paren_option(&opt, &["format", "forma", "form", "for", "fo", "f"])
+                .is_some()
+            {
+                // Accepted display format option
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        if popvars_opt.is_some() == rate_opt.is_some() {
+            return Err(rc_err(
+                198,
+                "must specify exactly one of popvars() or rate()",
+            ));
+        }
+        if level <= 0.0 || level >= 100.0 {
+            return Err(rc_err(198, format!("invalid level({level})")));
+        }
+
+        // Load standard population dataset.
+        let mut path = self.resolve_path(&using_file)?;
+        if !path.exists() && path.extension().is_none() {
+            path.set_extension("dta");
+        }
+        let std_ds = Dataset::from_dta(&path)?;
+        let sstr_cols: Vec<usize> = strata_names
+            .iter()
+            .map(|n| std_ds.column_index(n))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // stratum key -> (display labels, stratum rate)
+        let mut std_rates: std::collections::BTreeMap<Vec<StdKey>, (Vec<String>, f64)> =
+            std::collections::BTreeMap::new();
+        let crude_std: f64;
+
+        if let Some((ref cp_name, ref pp_name)) = popvars_opt {
+            let cp_col = std_ds.column_index(cp_name)?;
+            let pp_col = std_ds.column_index(pp_name)?;
+            let mut agg: std::collections::BTreeMap<Vec<StdKey>, (Vec<String>, f64, f64)> =
+                std::collections::BTreeMap::new();
+            let mut tot_cases = 0.0_f64;
+            let mut tot_pop = 0.0_f64;
+            for r in 0..std_ds.row_count() {
+                let (Some(cv), Some(pv)) = (
+                    std_ds.rows[r][cp_col].as_number().filter(|v| v.is_finite() && *v >= 0.0),
+                    std_ds.rows[r][pp_col].as_number().filter(|v| v.is_finite() && *v > 0.0),
+                ) else {
+                    continue;
+                };
+                let Some(sk) = sstr_cols
+                    .iter()
+                    .map(|&c| StdKey::from_cell(&std_ds.rows[r][c]))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let slabels: Vec<String> = sstr_cols
+                    .iter()
+                    .map(|&c| cell_label(&std_ds, c, &std_ds.rows[r][c]))
+                    .collect();
+                tot_cases += cv;
+                tot_pop += pv;
+                let entry = agg.entry(sk).or_insert((slabels, 0.0, 0.0));
+                entry.1 += cv;
+                entry.2 += pv;
+            }
+            if tot_pop <= 0.0 {
+                return Err(rc_err(2000, "no observations in standard population"));
+            }
+            crude_std = tot_cases / tot_pop;
+            for (sk, (slabels, cv, pv)) in agg {
+                if pv > 0.0 {
+                    std_rates.insert(sk, (slabels, cv / pv));
+                }
+            }
+        } else {
+            let (ref rp_name, ref crude_spec) = rate_opt.as_ref().unwrap();
+            let rp_col = std_ds.column_index(rp_name)?;
+            crude_std = if let Ok(cval) = crude_spec.parse::<f64>() {
+                if !cval.is_finite() || cval < 0.0 {
+                    return Err(rc_err(198, format!("invalid crude rate {crude_spec}")));
+                }
+                cval
+            } else {
+                let cr_col = std_ds.column_index(crude_spec)?;
+                let mut found: Option<f64> = None;
+                for r in 0..std_ds.row_count() {
+                    if let Some(v) = std_ds.rows[r][cr_col].as_number().filter(|v| v.is_finite()) {
+                        match found {
+                            None => found = Some(v),
+                            Some(prev) if (v - prev).abs() > 1e-12 * (1.0 + prev.abs()) => {
+                                return Err(rc_err(
+                                    198,
+                                    format!("crude rate variable {crude_spec} is not constant"),
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                found.ok_or_else(|| {
+                    rc_err(2000, format!("no non-missing values in {crude_spec}"))
+                })?
+            };
+            for r in 0..std_ds.row_count() {
+                let Some(rv) = std_ds.rows[r][rp_col]
+                    .as_number()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                else {
+                    continue;
+                };
+                let Some(sk) = sstr_cols
+                    .iter()
+                    .map(|&c| StdKey::from_cell(&std_ds.rows[r][c]))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let slabels: Vec<String> = sstr_cols
+                    .iter()
+                    .map(|&c| cell_label(&std_ds, c, &std_ds.rows[r][c]))
+                    .collect();
+                std_rates.insert(sk, (slabels, rv));
+            }
+        }
+
+        // Compute stratum display column widths from standard population.
+        let n_strata = strata_names.len();
+        let mut col_widths: Vec<usize> = vec![0; n_strata];
+        for (slabels, _) in std_rates.values() {
+            for (j, s) in slabels.iter().enumerate() {
+                col_widths[j] = col_widths[j].max(s.chars().count());
+            }
+        }
+        let fmt_strata = |labels: &[String]| -> String {
+            labels
+                .iter()
+                .enumerate()
+                .map(|(j, s)| {
+                    let w = col_widths[j];
+                    let pad = w.saturating_sub(s.chars().count());
+                    format!("{}{}", " ".repeat(pad), s)
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let strata_hdr_w = col_widths
+            .iter()
+            .sum::<usize>()
+            .saturating_add(n_strata.saturating_sub(1))
+            .max(7);
+
+        if !quiet && print_std {
+            println!("Standard population");
+            println!("  {:>width$} {:>18}", "Stratum", "Rate", width = strata_hdr_w);
+            println!("{}", "-".repeat(strata_hdr_w + 21));
+            for (slabels, rate) in std_rates.values() {
+                println!("  {} {:>18.5}", fmt_strata(slabels), rate);
+            }
+            println!("{}", "-".repeat(strata_hdr_w + 21));
+            println!("  Crude rate = {crude_std:.5}");
+        }
+
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        let case_col = ds.column_index(case_name)?;
+        let pop_col = ds.column_index(pop_name)?;
+        let strata_cols: Vec<usize> = strata_names
+            .iter()
+            .map(|n| ds.column_index(n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let by_cols: Vec<usize> = by_vars
+            .iter()
+            .map(|n| ds.column_index(n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let resolved_by_names: Vec<String> = by_cols
+            .iter()
+            .map(|&c| ds.variables[c].name.clone())
+            .collect();
+        let by_names_str = resolved_by_names.join(" ");
+        let has_by = !by_cols.is_empty();
+        let mask = self.selected_mask(ds, &qualifiers)?;
+
+        // Group study population rows by by_vars (or single group if no by()).
+        // Group entry: (group labels, observed_cases, strata pop map).
+        let mut groups: std::collections::BTreeMap<
+            Vec<StdKey>,
+            (Vec<String>, Option<f64>, std::collections::BTreeMap<Vec<StdKey>, f64>),
+        > = std::collections::BTreeMap::new();
+
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                continue;
+            }
+            let (gk, glabels) = if has_by {
+                let Some(gk) = by_cols
+                    .iter()
+                    .map(|&c| StdKey::from_cell(&ds.rows[r][c]))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let glabels: Vec<String> = by_cols
+                    .iter()
+                    .map(|&c| cell_label(ds, c, &ds.rows[r][c]))
+                    .collect();
+                (gk, glabels)
+            } else {
+                (vec![StdKey::Num(1.0_f64.to_bits())], vec!["All".to_string()])
+            };
+            let g_entry = groups
+                .entry(gk)
+                .or_insert_with(|| (glabels, None, std::collections::BTreeMap::new()));
+            if let Some(cv) = ds.rows[r][case_col].as_number().filter(|v| v.is_finite()) {
+                match g_entry.1 {
+                    None => g_entry.1 = Some(cv),
+                    Some(prev) if (cv - prev).abs() > 1e-9 * (1.0 + prev.abs()) => {
+                        return Err(rc_err(
+                            198,
+                            format!("{case_name} is not constant within group {}", g_entry.0.join(" ")),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            let Some(pv) = ds.rows[r][pop_col]
+                .as_number()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+            else {
+                continue;
+            };
+            let Some(sk) = strata_cols
+                .iter()
+                .map(|&c| StdKey::from_cell(&ds.rows[r][c]))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            if std_rates.contains_key(&sk) {
+                *g_entry.2.entry(sk).or_insert(0.0) += pv;
+            }
+        }
+
+        if groups.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        let lvl_str = fmt_level(level);
+        struct IstdRow {
+            gname: String,
+            gparts: Vec<String>,
+            obs: f64,
+            exp: f64,
+            crude: f64,
+            adj: f64,
+            lb_adj: f64,
+            ub_adj: f64,
+            smr: f64,
+            lb_smr: f64,
+            ub_smr: f64,
+        }
+        let mut results: Vec<IstdRow> = Vec::new();
+
+        if !quiet {
+            println!("Indirect standardization");
+        }
+        for (_, (glabels, obs_opt, strata_pop)) in &groups {
+            let gname = glabels.join(" ");
+            let obs = obs_opt.ok_or_else(|| {
+                rc_err(2000, format!("no non-missing observed cases in group {gname}"))
+            })?;
+            let mut total_pop = 0.0_f64;
+            let mut total_exp = 0.0_f64;
+            if !quiet {
+                if has_by {
+                    println!("\n-> {by_names_str} = {gname}");
+                }
+                println!(
+                    "  {:>width$} {:>12} {:>16} {:>16}",
+                    "", "Standard", "", "",
+                    width = strata_hdr_w
+                );
+                println!(
+                    "  {:>width$} {:>12} {:>16} {:>16}",
+                    "", "population", "Observed", "Expected",
+                    width = strata_hdr_w
+                );
+                println!(
+                    "  {:>width$} {:>12} {:>16} {:>16}",
+                    "Stratum", "rate", "population", "cases",
+                    width = strata_hdr_w
+                );
+                println!("{}", "-".repeat(strata_hdr_w + 50));
+            }
+            for (sk, pop) in strata_pop {
+                let (slabels, std_rate) = &std_rates[sk];
+                let exp_cases = *pop * *std_rate;
+                total_pop += *pop;
+                total_exp += exp_cases;
+                if !quiet {
+                    println!(
+                        "  {} {:>12.4} {:>16} {:>16}",
+                        fmt_strata(slabels),
+                        std_rate,
+                        fmt_commas_fixed(*pop, 0),
+                        fmt_commas_fixed(exp_cases, 2)
+                    );
+                }
+            }
+            let (smr, lb_smr, ub_smr) = if total_exp > 0.0 {
+                let (l_obs, u_obs) = poisson_ci(obs, level);
+                (obs / total_exp, l_obs / total_exp, u_obs / total_exp)
+            } else {
+                (f64::NAN, f64::NAN, f64::NAN)
+            };
+            let crude = if total_pop > 0.0 {
+                obs / total_pop
+            } else {
+                f64::NAN
+            };
+            let adj = crude_std * smr;
+            let lb_adj = crude_std * lb_smr;
+            let ub_adj = crude_std * ub_smr;
+            if !quiet {
+                println!("{}", "-".repeat(strata_hdr_w + 50));
+                println!(
+                    "Total:{:>width$} {:>16} {:>16}",
+                    "",
+                    fmt_commas_fixed(total_pop, 0),
+                    fmt_commas_fixed(total_exp, 2),
+                    width = strata_hdr_w + 9
+                );
+                println!(
+                    "  Observed cases = {}",
+                    fmt_commas_fixed(obs, 0)
+                );
+                println!("  SMR (Obs/Exp) = {smr:>8.2}");
+                println!("  SMR exact {lvl_str}% conf. interval: [{lb_smr:.4}, {ub_smr:.4}]");
+                println!("  Crude rate = {crude:>8.4}");
+                println!("  Adjusted rate = {adj:>8.4}");
+                println!("  {lvl_str}% conf. interval: [{lb_adj:.4}, {ub_adj:.4}]");
+            }
+            results.push(IstdRow {
+                gname,
+                gparts: glabels.clone(),
+                obs,
+                exp: total_exp,
+                crude,
+                adj,
+                lb_adj,
+                ub_adj,
+                smr,
+                lb_smr,
+                ub_smr,
+            });
+        }
+
+        if !quiet {
+            let lbl_col = if has_by { by_names_str.as_str() } else { "Group" };
+            let hdr_w = lbl_col
+                .chars()
+                .count()
+                .max(results.iter().map(|r| r.gname.chars().count()).max().unwrap_or(0))
+                .max(12);
+            println!("\nSummary of study populations, reporting rates");
+            if resolved_by_names.len() > 1 {
+                println!(
+                    "  {:>hdr_w$} {:>12} {:>14} {:>14}   [{lvl_str}% conf. interval]",
+                    resolved_by_names.last().unwrap(),
+                    "Observed",
+                    "Crude rate",
+                    "Adjusted"
+                );
+            } else {
+                println!(
+                    "  {:>hdr_w$} {:>12} {:>14} {:>14}   [{lvl_str}% conf. interval]",
+                    lbl_col, "Obs. cases", "Crude rate", "Adjusted rate"
+                );
+            }
+            println!("{}", "-".repeat(hdr_w + 68));
+            for r in &results {
+                let row_lbl = if resolved_by_names.len() > 1 {
+                    for p in &r.gparts[..r.gparts.len() - 1] {
+                        println!("  {:>hdr_w$}", p);
+                    }
+                    r.gparts.last().unwrap().as_str()
+                } else {
+                    r.gname.as_str()
+                };
+                println!(
+                    "  {:>hdr_w$} {:>12} {:>14.6} {:>14.6}   {:>10.6} {:>10.6}",
+                    row_lbl,
+                    fmt_commas_fixed(r.obs, 0),
+                    r.crude,
+                    r.adj,
+                    r.lb_adj,
+                    r.ub_adj
+                );
+            }
+
+            println!("\nSummary of study populations, reporting SMRs");
+            println!(
+                "  {:>hdr_w$} {:>12} {:>14} {:>8}   Exact [{lvl_str}% conf. interval]",
+                if resolved_by_names.len() > 1 {
+                    resolved_by_names.last().unwrap().as_str()
+                } else {
+                    lbl_col
+                },
+                "Obs. cases",
+                "Exp. cases",
+                "SMR"
+            );
+            println!("{}", "-".repeat(hdr_w + 68));
+            for r in &results {
+                let row_lbl = if resolved_by_names.len() > 1 {
+                    for p in &r.gparts[..r.gparts.len() - 1] {
+                        println!("  {:>hdr_w$}", p);
+                    }
+                    r.gparts.last().unwrap().as_str()
+                } else {
+                    r.gname.as_str()
+                };
+                println!(
+                    "  {:>hdr_w$} {:>12} {:>14} {:>8.3}   {:>10.6} {:>10.6}",
+                    row_lbl,
+                    fmt_commas_fixed(r.obs, 0),
+                    fmt_commas_fixed(r.exp, 2),
+                    r.smr,
+                    r.lb_smr,
+                    r.ub_smr
                 );
             }
         }
+
+        let k = results.len();
+        self.r_results.clear();
+        self.r_matrices.clear();
+        self.r_results
+            .insert("k".to_string(), Cell::Number(k as f64));
+        if has_by {
+            self.r_results
+                .insert("by".to_string(), Cell::String(by_names_str));
+            for (idx, r) in results.iter().enumerate() {
+                self.r_results
+                    .insert(format!("c{}", idx + 1), Cell::String(r.gname.clone()));
+            }
+        }
+        self.r_matrices.insert(
+            "cases_obs".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.obs).collect()),
+        );
+        self.r_matrices.insert(
+            "cases_exp".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.exp).collect()),
+        );
+        self.r_matrices.insert(
+            "crude".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.crude).collect()),
+        );
+        self.r_matrices.insert(
+            "adj".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.adj).collect()),
+        );
+        self.r_matrices.insert(
+            "lb_adj".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.lb_adj).collect()),
+        );
+        self.r_matrices.insert(
+            "ub_adj".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.ub_adj).collect()),
+        );
+        self.r_matrices.insert(
+            "smr".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.smr).collect()),
+        );
+        self.r_matrices.insert(
+            "lb_smr".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.lb_smr).collect()),
+        );
+        self.r_matrices.insert(
+            "ub_smr".to_string(),
+            StataMatrix::new(1, k, results.iter().map(|r| r.ub_smr).collect()),
+        );
         Ok(())
     }
 

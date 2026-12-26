@@ -113,18 +113,20 @@ extract_manual_cmds <- function(path) {
   unique(cmds)
 }
 
-# Extract command strings from run_manual_example(c(...)) blocks and count expect_* calls.
+# Extract command strings from run_manual_example(c(...)) blocks or *_script helper functions,
+# and count expect_* calls.
 extract_test_info <- function(path) {
   txt <- readLines(path, warn = FALSE)
   cmds <- character()
   in_block <- FALSE
   depth <- 0L
   for (ln in txt) {
-    if (grepl("run_manual_example\\(", ln)) {
+    if (grepl("run_manual_example\\(|run_do_string\\(|_script\\s*<-\\s*function", ln)) {
       in_block <- TRUE
       depth <- 0L
     }
     if (in_block) {
+      # Stop when a helper function body closes
       m <- gregexpr("([\"'])(?:\\\\.|(?!\\1).)*\\1", ln, perl = TRUE)
       hits <- regmatches(ln, m)[[1]]
       for (h in hits) {
@@ -133,9 +135,9 @@ extract_test_info <- function(path) {
         val <- gsub("\\\\'", "'", val)
         if (nzchar(trimws(val))) cmds <- c(cmds, val)
       }
-      depth <- depth + lengths(regmatches(ln, gregexpr("\\(", ln))) -
-        lengths(regmatches(ln, gregexpr("\\)", ln)))
-      if (depth <= 0L && grepl("\\)", ln)) in_block <- FALSE
+      depth <- depth + lengths(regmatches(ln, gregexpr("[({]", ln))) -
+        lengths(regmatches(ln, gregexpr("[)}]", ln)))
+      if (depth <= 0L && grepl("[)}]", ln)) in_block <- FALSE
     }
   }
   n_expect <- sum(grepl("\\bexpect_[a-z_]+\\s*\\(", txt, perl = TRUE))

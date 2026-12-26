@@ -77,6 +77,208 @@ fn ee_digamma(mut x: f64) -> f64 {
     result + x.ln() - 0.5 * inv - inv2 * (1.0 / 12.0 - inv2 * (1.0 / 120.0 - inv2 / 252.0))
 }
 
+/// Lentz continued fraction for the regularized incomplete beta function I_x(a, b).
+fn ee_betacf(x: f64, a: f64, b: f64) -> f64 {
+    const EPS: f64 = 1e-14;
+    const FPMIN: f64 = 1e-300;
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < FPMIN {
+        d = FPMIN;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+    for m in 1..=400 {
+        let mf = m as f64;
+        let m2 = 2.0 * mf;
+        let aa = mf * (b - mf) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < FPMIN {
+            c = FPMIN;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+        let aa = -(a + mf) * (qab + mf) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < FPMIN {
+            c = FPMIN;
+        }
+        d = 1.0 / d;
+        let del = d * c;
+        h *= del;
+        if (del - 1.0).abs() < EPS {
+            break;
+        }
+    }
+    h
+}
+
+/// Log-space negative binomial survival `ln P(Y > li | Y ~ NB(r, p)) = ln I_q(li + 1, r)`.
+/// Avoids catastrophic cancellation and artificial clamping when `P(Y <= li)` is near 1.
+fn ee_nb_ln_surv(r: f64, p: f64, q: f64, ln_p: f64, ln_q: f64, li: i64) -> f64 {
+    if li < 0 {
+        return 0.0;
+    }
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if q <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if li == 0 {
+        let lp0 = r * ln_p;
+        if lp0 >= 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        return if lp0 < -std::f64::consts::LN_2 {
+            (-lp0.exp()).ln_1p()
+        } else {
+            (-lp0.exp_m1()).ln()
+        };
+    }
+    let a = (li + 1) as f64;
+    let b = r;
+    let ln_bt = ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * ln_q + b * ln_p;
+    if !ln_bt.is_finite() {
+        return if q < p { f64::NEG_INFINITY } else { 0.0 };
+    }
+    if q < (a + 1.0) / (a + b + 2.0) {
+        let cf = ee_betacf(q, a, b);
+        if cf <= 0.0 || !cf.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        (ln_bt + cf.ln() - a.ln()).min(0.0)
+    } else {
+        let cf = ee_betacf(p, b, a);
+        if cf <= 0.0 || !cf.is_finite() {
+            return 0.0;
+        }
+        let ln_cdf = ln_bt + cf.ln() - b.ln();
+        if ln_cdf >= 0.0 {
+            f64::NEG_INFINITY
+        } else if ln_cdf < -std::f64::consts::LN_2 {
+            (-ln_cdf.exp()).ln_1p()
+        } else {
+            (-ln_cdf.exp_m1()).ln()
+        }
+    }
+}
+
+/// Log PMF of Poisson(exp(eta)) at integer count k >= 0.
+#[inline]
+fn ee_pois_ln_pmf(k: i64, eta: f64, lam: f64) -> f64 {
+    (k as f64) * eta - lam - ln_gamma((k + 1) as f64)
+}
+
+/// Log-space Poisson truncation probability `ln P(li < Y < ui | Y ~ Poisson(exp(eta)))`.
+/// Uses the positive-term lower incomplete gamma series in the upper tail to avoid cancellation.
+fn ee_pois_ln_prob(eta: f64, lam: f64, li: Option<i64>, ui: Option<i64>) -> f64 {
+    match (li, ui) {
+        (None, None) => 0.0,
+        (Some(l), None) if l < 0 => 0.0,
+        (Some(0), None) => {
+            if lam < std::f64::consts::LN_2 {
+                (-(-lam).exp_m1()).max(1e-300).ln()
+            } else {
+                (-(-lam).exp()).ln_1p()
+            }
+        }
+        (Some(l), None) => {
+            let a = (l + 1) as f64;
+            if lam <= a + 1.0 {
+                // Positive-term power series for P(a, lam) = e^{-lam} lam^a / Gamma(a+1) * sum
+                let mut term = 1.0_f64;
+                let mut sum = 1.0_f64;
+                let mut ap = a;
+                for _ in 1..=500 {
+                    ap += 1.0;
+                    term *= lam / ap;
+                    sum += term;
+                    if term < sum * 1e-15 {
+                        break;
+                    }
+                }
+                (a * eta - lam - ln_gamma(a + 1.0) + sum.ln()).min(0.0)
+            } else {
+                let mut ln_cdf = f64::NEG_INFINITY;
+                for k in 0..=l {
+                    ln_cdf = ee_log_add_exp(ln_cdf, ee_pois_ln_pmf(k, eta, lam));
+                }
+                if ln_cdf >= 0.0 {
+                    f64::NEG_INFINITY
+                } else if ln_cdf < -std::f64::consts::LN_2 {
+                    (-ln_cdf.exp()).ln_1p()
+                } else {
+                    (-ln_cdf.exp_m1()).ln()
+                }
+            }
+        }
+        (None, Some(u)) => {
+            if u <= 0 {
+                return f64::NEG_INFINITY;
+            }
+            let mut s = f64::NEG_INFINITY;
+            for k in 0..u {
+                s = ee_log_add_exp(s, ee_pois_ln_pmf(k, eta, lam));
+            }
+            s.min(0.0)
+        }
+        (Some(l), Some(u)) => {
+            let lo = (l + 1).max(0);
+            if u <= lo {
+                return f64::NEG_INFINITY;
+            }
+            let mut s = f64::NEG_INFINITY;
+            for k in lo..u {
+                s = ee_log_add_exp(s, ee_pois_ln_pmf(k, eta, lam));
+            }
+            s.min(0.0)
+        }
+    }
+}
+
+/// Exact conditional mean and variance `(E[Y | Y > l], Var(Y | Y > l))` for left-truncated Poisson.
+fn ee_pois_trunc_moments(eta: f64, lam: f64, l: i64) -> (f64, f64) {
+    if l < 0 {
+        return (lam, lam.max(1e-12));
+    }
+    if l == 0 {
+        let em = (-lam).exp();
+        let denom = if lam < std::f64::consts::LN_2 {
+            -(-lam).exp_m1()
+        } else {
+            1.0 - em
+        }
+        .max(1e-300);
+        let cm = lam / denom;
+        let var = cm * (1.0 - lam * em / denom);
+        return (cm, var.max(1e-12));
+    }
+    let ln_surv = ee_pois_ln_prob(eta, lam, Some(l), None);
+    let ln_pmf = ee_pois_ln_pmf(l, eta, lam);
+    let diff = ln_pmf - ln_surv;
+    let r_l = if diff > 700.0 {
+        // Extreme lower tail fallback: r_l ~ (l+1)/lam
+        (l + 1) as f64 / lam.max(1e-300)
+    } else {
+        diff.exp()
+    };
+    let m1 = lam * (1.0 + r_l);
+    let var = lam * (1.0 + r_l * (1.0 + l as f64 - m1));
+    (m1, var.max(1e-12))
+}
+
 /// Predict outcome probability for a fitted `slogit` (stereotype logistic) model.
 /// Parameter layout: `[beta_{0..dim, 0..k_x}, phi_{0..dim, 0..n_nb}, theta_{0..n_nb}]`.
 pub(super) fn predict_slogit_prob(
@@ -1107,10 +1309,25 @@ enum EeExpr {
     Num(f64),
     Param(usize),
     Var(usize),
-    LinComb(Vec<(usize, Option<usize>)>), // (param_idx, var_col or None for _cons)
+    LinComb(Vec<(usize, Option<DesignTerm>)>), // (param_idx, DesignTerm or None for _cons)
     Neg(Box<EeExpr>),
     BinOp(char, Box<EeExpr>, Box<EeExpr>),
     Func(String, Vec<EeExpr>),
+}
+
+fn ee_collect_design_term_cols(term: &DesignTerm, out: &mut Vec<usize>) {
+    match term {
+        DesignTerm::Continuous(c) | DesignTerm::Indicator { col: c, .. } => {
+            if !out.contains(c) {
+                out.push(*c);
+            }
+        }
+        DesignTerm::Product(parts) => {
+            for p in parts {
+                ee_collect_design_term_cols(p, out);
+            }
+        }
+    }
 }
 
 impl EeExpr {
@@ -1121,15 +1338,15 @@ impl EeExpr {
             EeExpr::Var(col) => row.get(*col).and_then(Cell::as_number).unwrap_or(f64::NAN),
             EeExpr::LinComb(terms) => {
                 let mut acc = 0.0;
-                for &(pi, vc) in terms {
-                    let xv = match vc {
-                        Some(col) => match row.get(col).and_then(Cell::as_number) {
+                for (pi, dt) in terms {
+                    let xv = match dt {
+                        Some(term) => match term.eval(row) {
                             Some(v) => v,
                             None => return f64::NAN,
                         },
                         None => 1.0,
                     };
-                    acc += theta[pi] * xv;
+                    acc += theta[*pi] * xv;
                 }
                 acc
             }
@@ -1295,11 +1512,9 @@ impl EeExpr {
                 }
             }
             EeExpr::LinComb(terms) => {
-                for &(_, vc) in terms {
-                    if let Some(c) = vc {
-                        if !out.contains(&c) {
-                            out.push(c);
-                        }
+                for (_, dt) in terms {
+                    if let Some(term) = dt {
+                        ee_collect_design_term_cols(term, out);
                     }
                 }
             }
@@ -1325,7 +1540,7 @@ struct EeExprParser<'a> {
     param_names: &'a mut Vec<String>,
     param_inits: &'a mut Vec<f64>,
     param_index: &'a mut HashMap<String, usize>,
-    lincombs: &'a mut HashMap<String, Vec<(usize, Option<usize>)>>,
+    lincombs: &'a mut HashMap<String, Vec<(usize, Option<DesignTerm>)>>,
     power_params: &'a mut Vec<usize>,
     log_params: &'a mut Vec<usize>,
 }
@@ -1545,23 +1760,55 @@ impl<'a> EeExprParser<'a> {
         let inner = self.src[start..self.pos].trim();
         self.pos += 1; // skip '}'
         if let Some((eq_raw, vars_raw)) = inner.split_once(':') {
-            let eq = eq_raw.trim();
+            let eq = eq_raw.trim().to_string();
             let vlist = vars_raw.trim();
             if vlist.is_empty() {
+                if let Some(terms) = self.lincombs.get(&eq) {
+                    return Ok(EeExpr::LinComb(terms.clone()));
+                }
                 return Err(format!("undefined substitutable expression {{{eq}:}}"));
             }
-            let mut terms = Vec::new();
-            for tok in split_names(vlist) {
-                if tok.eq_ignore_ascii_case("_cons") {
-                    let pi = self.ensure_param(&format!("{eq}:_cons"), Some(0.0));
-                    terms.push((pi, None));
-                } else {
-                    let col = self.dataset.column_index(&tok)?;
-                    let canon = self.dataset.variables[col].name.clone();
-                    let pi = self.ensure_param(&format!("{eq}:{canon}"), Some(0.0));
-                    terms.push((pi, Some(col)));
+            let toks = split_names(vlist);
+            if toks.len() == 1 && self.lincombs.contains_key(&eq) {
+                let single = &toks[0];
+                if let Some(&pi) = self.param_index.get(&format!("{eq}:{single}")) {
+                    return Ok(EeExpr::Param(pi));
+                }
+                if let Ok(col) = self.dataset.column_index(single) {
+                    let canon = &self.dataset.variables[col].name;
+                    if let Some(&pi) = self.param_index.get(&format!("{eq}:{canon}")) {
+                        return Ok(EeExpr::Param(pi));
+                    }
                 }
             }
+            let all_rows: Vec<usize> = (0..self.dataset.row_count()).collect();
+            let mut terms = Vec::new();
+            let mut pending_rhs: Vec<String> = Vec::new();
+            let flush_rhs = |parser: &mut EeExprParser<'a>,
+                             rhs: &mut Vec<String>,
+                             out: &mut Vec<(usize, Option<DesignTerm>)>|
+             -> Result<(), String> {
+                if rhs.is_empty() {
+                    return Ok(());
+                }
+                let (tnames, dterms) = expand_rhs_design(parser.dataset, rhs, &all_rows)?;
+                for (tn, dt) in tnames.into_iter().zip(dterms) {
+                    let pi = parser.ensure_param(&format!("{eq}:{tn}"), None);
+                    out.push((pi, Some(dt)));
+                }
+                rhs.clear();
+                Ok(())
+            };
+            for tok in toks {
+                if tok.eq_ignore_ascii_case("_cons") {
+                    flush_rhs(self, &mut pending_rhs, &mut terms)?;
+                    let pi = self.ensure_param(&format!("{eq}:_cons"), None);
+                    terms.push((pi, None));
+                } else {
+                    pending_rhs.push(tok);
+                }
+            }
+            flush_rhs(self, &mut pending_rhs, &mut terms)?;
             self.lincombs.insert(eq.to_string(), terms.clone());
             Ok(EeExpr::LinComb(terms))
         } else if let Some((name_raw, init_raw)) = inner.split_once('=') {
@@ -3053,7 +3300,7 @@ impl Interpreter {
             return Err(rc_err(2001, "insufficient observations for tnbreg"));
         }
 
-        // Single-observation truncated NB log-likelihood
+        // Single-observation truncated NB log-likelihood (exact log-space survival)
         let obs_ll = |i: usize, theta: &[f64]| -> f64 {
             let mut eta = off_vec[i];
             for j in 0..k_beta {
@@ -3061,34 +3308,31 @@ impl Interpreter {
             }
             let eta = eta.clamp(-30.0, 30.0);
             let mu = eta.exp();
-            let lna = theta[k_beta].clamp(-12.0, 12.0);
+            let lna = theta[k_beta].clamp(-18.0, 18.0);
             let alpha = lna.exp();
-            let (r_nb, p_nb) = if is_const_disp {
-                (mu / alpha, 1.0 / (1.0 + alpha))
+            let (r_nb, p_nb, q_nb) = if is_const_disp {
+                let denom = 1.0 + alpha;
+                (mu / alpha, 1.0 / denom, alpha / denom)
             } else {
                 let r = 1.0 / alpha;
-                (r, r / (r + mu))
+                let denom = r + mu;
+                (r, r / denom, mu / denom)
             };
-            let ln_p = p_nb.max(1e-300).ln();
-            let ln_q = (1.0 - p_nb).max(1e-300).ln();
+            let ln_p = if q_nb < 0.5 {
+                (-q_nb).ln_1p()
+            } else {
+                p_nb.max(1e-300).ln()
+            };
+            let ln_q = if p_nb < 0.5 {
+                (-p_nb).ln_1p()
+            } else {
+                q_nb.max(1e-300).ln()
+            };
             let y = y_vec[i];
             let ll_untr = ln_gamma(y + r_nb) - ln_gamma(r_nb) - ln_gamma(y + 1.0)
                 + r_nb * ln_p
                 + y * ln_q;
-            let li = ll_vec[i];
-            let ln_surv = if li == 0 {
-                let p0 = (r_nb * ln_p).exp();
-                (1.0 - p0).max(1e-300).ln()
-            } else {
-                let mut cdf = 0.0_f64;
-                let lg_r = ln_gamma(r_nb);
-                for k in 0..=li {
-                    let kf = k as f64;
-                    let lk = ln_gamma(kf + r_nb) - lg_r - ln_gamma(kf + 1.0) + r_nb * ln_p + kf * ln_q;
-                    cdf += lk.exp();
-                }
-                (1.0 - cdf).max(1e-300).ln()
-            };
+            let ln_surv = ee_nb_ln_surv(r_nb, p_nb, q_nb, ln_p, ln_q, ll_vec[i]);
             w_vec[i] * (ll_untr - ln_surv)
         };
 
@@ -3128,8 +3372,8 @@ impl Interpreter {
         }
         x0[k_beta] = -0.5;
 
-        let (x_bfgs, _, _) = ee_bfgs_maximize(&total_ll, &grad_fn, &x0, 200, 1e-6);
-        let (coefs, ll, _, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x_bfgs, 40, 1e-8);
+        let (x_bfgs, _, _) = ee_bfgs_maximize(&total_ll, &grad_fn, &x0, 200, 1e-7);
+        let (coefs, ll, _, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x_bfgs, 60, 1e-10);
         let h_final = ee_num_hess_per_obs(&obs_ll, n_obs, &coefs);
         let mut neg_h = vec![vec![0.0; p]; p];
         for i in 0..p {
@@ -3176,8 +3420,10 @@ impl Interpreter {
                 total_ll(&th)
             };
             let null_g = |t2: &[f64]| ee_num_grad(&null_ll, t2);
+            let null_h = |t2: &[f64]| ee_num_hess_from_grad(&null_g, t2);
             let y_mean = y_vec.iter().sum::<f64>() / n_obs as f64;
-            let (_, l0, _) = ee_bfgs_maximize(&null_ll, &null_g, &[y_mean.ln(), -0.5], 60, 1e-6);
+            let (nb0, _, _) = ee_bfgs_maximize(&null_ll, &null_g, &[y_mean.max(0.5).ln(), -0.5], 100, 1e-7);
+            let (_, l0, _, _) = ee_nr_maximize(&null_ll, &null_g, &null_h, &nb0, 40, 1e-10);
             Some(l0)
         } else {
             None
@@ -3248,6 +3494,12 @@ impl Interpreter {
                     "Truncation point = {lc:<29}Wald chi2({df_m}) = {:>6.2}",
                     chi2_m
                 );
+            } else if let Some(lc) = ll_col {
+                let lv = &ds.variables[lc].name;
+                println!(
+                    "Truncation points: {lv:<29}Wald chi2({df_m}) = {:>6.2}",
+                    chi2_m
+                );
             }
             println!(
                 "Dispersion: {:<36}Prob > chi2   = {:>6.4}",
@@ -3267,8 +3519,13 @@ impl Interpreter {
                     );
                 }
             }
+            // Display main equation via standard table helper, then /lnalpha (or /lndelta) and alpha (or delta).
+            let mut main_fitted = fitted.clone();
+            main_fitted.term_names = term_names.clone();
+            main_fitted.coefs = coefs[..k_beta].to_vec();
+            main_fitted.ses = ses[..k_beta].to_vec();
             coef_table::print_stata_coef_table_opts(
-                &fitted,
+                &main_fitted,
                 Some(ds),
                 &depvar_name,
                 None,
@@ -3282,7 +3539,15 @@ impl Interpreter {
             let alpha_val = lna.exp();
             let se_alpha = alpha_val * se_lna;
             let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+            let ln_disp_lbl = if is_const_disp { "/lndelta" } else { "/lnalpha" };
             let disp_lbl = if is_const_disp { "delta" } else { "alpha" };
+            println!(
+                "{ln_disp_lbl:>12}   {} {}                         {} {}",
+                ee_fmt_num_col(lna, 11),
+                ee_fmt_num_col(se_lna, 10),
+                ee_fmt_num_col(lna - zcrit * se_lna, 10),
+                ee_fmt_num_col(lna + zcrit * se_lna, 10)
+            );
             println!(
                 "{disp_lbl:>12}   {} {}                         {} {}",
                 ee_fmt_num_col(alpha_val, 11),
@@ -3290,6 +3555,7 @@ impl Interpreter {
                 ee_fmt_num_col((lna - zcrit * se_lna).exp(), 10),
                 ee_fmt_num_col((lna + zcrit * se_lna).exp(), 10)
             );
+            println!("{}", "-".repeat(78));
         }
 
         let mut extra = vec![
@@ -3299,6 +3565,9 @@ impl Interpreter {
         ];
         if let Some(lc) = ll_const {
             extra.push(("ll_trunc".to_string(), Cell::Number(lc as f64)));
+            extra.push(("llopt".to_string(), Cell::String(lc.to_string())));
+        } else if let Some(lc) = ll_col {
+            extra.push(("llopt".to_string(), Cell::String(ds.variables[lc].name.clone())));
         }
         ee_commit_model(self, fitted, format!("tnbreg {rest}"), Some("tnbreg"), extra);
         Ok(())
@@ -3398,12 +3667,18 @@ impl Interpreter {
             };
             let li = match (ll_const, ll_col) {
                 (Some(c), _) => Some(c),
-                (None, Some(lc)) => ds.rows[r][lc].as_number().map(|v| v.round() as i64),
+                (None, Some(lc)) => match ds.rows[r][lc].as_number() {
+                    Some(v) => Some(v.round() as i64),
+                    None => continue,
+                },
                 _ => None,
             };
             let ui = match (ul_const, ul_col) {
                 (Some(c), _) => Some(c),
-                (None, Some(uc)) => ds.rows[r][uc].as_number().map(|v| v.round() as i64),
+                (None, Some(uc)) => match ds.rows[r][uc].as_number() {
+                    Some(v) => Some(v.round() as i64),
+                    None => continue,
+                },
                 _ => None,
             };
             if let Some(l) = li {
@@ -3477,32 +3752,8 @@ impl Interpreter {
             let lam = eta.exp();
             let y = y_vec[i];
             let ll_untr = y * eta - lam - ln_gamma(y + 1.0);
-            let p_trunc = match (ll_vec[i], ul_vec[i]) {
-                (Some(0), None) => (1.0 - (-lam).exp()).max(1e-300),
-                (Some(l), None) => {
-                    let mut cdf = 0.0;
-                    for k in 0..=l {
-                        cdf += ((k as f64) * eta - lam - ln_gamma((k + 1) as f64)).exp();
-                    }
-                    (1.0 - cdf).max(1e-300)
-                }
-                (None, Some(u)) => {
-                    let mut cdf = 0.0;
-                    for k in 0..u {
-                        cdf += ((k as f64) * eta - lam - ln_gamma((k + 1) as f64)).exp();
-                    }
-                    cdf.max(1e-300)
-                }
-                (Some(l), Some(u)) => {
-                    let mut s = 0.0;
-                    for k in (l + 1)..u {
-                        s += ((k as f64) * eta - lam - ln_gamma((k + 1) as f64)).exp();
-                    }
-                    s.max(1e-300)
-                }
-                (None, None) => 1.0,
-            };
-            w_vec[i] * (ll_untr - p_trunc.ln())
+            let ln_p_trunc = ee_pois_ln_prob(eta, lam, ll_vec[i], ul_vec[i]);
+            w_vec[i] * (ll_untr - ln_p_trunc)
         };
 
         let total_ll = |theta: &[f64]| -> f64 {
@@ -3517,9 +3768,9 @@ impl Interpreter {
             s
         };
 
-        let is_zero_trunc = ll_vec.iter().all(|&l| l == Some(0)) && ul_vec.iter().all(|u| u.is_none());
+        let all_left_trunc = ll_vec.iter().all(|l| l.is_some()) && ul_vec.iter().all(|u| u.is_none());
         let grad_fn = |theta: &[f64]| -> Vec<f64> {
-            if !is_zero_trunc {
+            if !all_left_trunc {
                 return ee_num_grad(&total_ll, theta);
             }
             let mut g = vec![0.0; p];
@@ -3528,10 +3779,9 @@ impl Interpreter {
                 for j in 0..p {
                     eta += x_mat[i][j] * theta[j];
                 }
-                let lam = eta.clamp(-30.0, 30.0).exp();
-                let em = (-lam).exp();
-                let denom = (1.0 - em).max(1e-300);
-                let cm = lam / denom;
+                let eta = eta.clamp(-30.0, 30.0);
+                let lam = eta.exp();
+                let (cm, _) = ee_pois_trunc_moments(eta, lam, ll_vec[i].unwrap());
                 let d_eta = w_vec[i] * (y_vec[i] - cm);
                 for j in 0..p {
                     g[j] += d_eta * x_mat[i][j];
@@ -3540,7 +3790,7 @@ impl Interpreter {
             g
         };
         let hess_fn = |theta: &[f64]| -> Vec<Vec<f64>> {
-            if !is_zero_trunc {
+            if !all_left_trunc {
                 return ee_num_hess_from_grad(&grad_fn, theta);
             }
             let mut h = vec![vec![0.0; p]; p];
@@ -3549,12 +3799,10 @@ impl Interpreter {
                 for j in 0..p {
                     eta += x_mat[i][j] * theta[j];
                 }
-                let lam = eta.clamp(-30.0, 30.0).exp();
-                let em = (-lam).exp();
-                let denom = (1.0 - em).max(1e-300);
-                let cm = lam / denom;
-                // d(cm)/d(eta) = cm * (1 - lam * em / denom)
-                let wt = w_vec[i] * cm * (1.0 - lam * em / denom);
+                let eta = eta.clamp(-30.0, 30.0);
+                let lam = eta.exp();
+                let (_, var) = ee_pois_trunc_moments(eta, lam, ll_vec[i].unwrap());
+                let wt = w_vec[i] * var;
                 for a in 0..p {
                     for b in 0..p {
                         h[a][b] -= wt * x_mat[i][a] * x_mat[i][b];
@@ -3569,7 +3817,7 @@ impl Interpreter {
             let ym = y_vec.iter().sum::<f64>() / n_obs as f64;
             x0[p - 1] = ym.max(0.5).ln();
         }
-        let (coefs, ll, bread, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x0, 50, 1e-9);
+        let (coefs, ll, bread, _) = ee_nr_maximize(&total_ll, &grad_fn, &hess_fn, &x0, 60, 1e-10);
 
         let (vcov, n_clust) = match &vce {
             VceMode::Oim => (bread, None),
@@ -3580,9 +3828,11 @@ impl Interpreter {
                     for j in 0..p {
                         eta += x_mat[i][j] * coefs[j];
                     }
-                    let lam = eta.clamp(-30.0, 30.0).exp();
-                    if is_zero_trunc {
-                        let d_eta = w_vec[i] * (y_vec[i] - lam / (1.0 - (-lam).exp()).max(1e-300));
+                    let eta = eta.clamp(-30.0, 30.0);
+                    let lam = eta.exp();
+                    if all_left_trunc {
+                        let (cm, _) = ee_pois_trunc_moments(eta, lam, ll_vec[i].unwrap());
+                        let d_eta = w_vec[i] * (y_vec[i] - cm);
                         for j in 0..p {
                             scores[i][j] = d_eta * x_mat[i][j];
                         }
@@ -3609,16 +3859,68 @@ impl Interpreter {
         };
         let ses = ee_diag_sqrt(&vcov);
 
+        // Exact truncated-Poisson intercept-only MLE for ll_0 (strictly concave 1D problem)
         let ll_0 = if !noconstant && k_x > 0 {
-            let null_ll = |t1: &[f64]| {
-                let mut th = vec![0.0; p];
-                th[p - 1] = t1[0];
-                total_ll(&th)
+            let null_ll = |t0: f64| -> f64 {
+                let mut s = 0.0;
+                for i in 0..n_obs {
+                    let eta = (off_vec[i] + t0).clamp(-30.0, 30.0);
+                    let lam = eta.exp();
+                    let y = y_vec[i];
+                    let ll_untr = y * eta - lam - ln_gamma(y + 1.0);
+                    let ln_p_trunc = ee_pois_ln_prob(eta, lam, ll_vec[i], ul_vec[i]);
+                    let v = w_vec[i] * (ll_untr - ln_p_trunc);
+                    if !v.is_finite() {
+                        return f64::NEG_INFINITY;
+                    }
+                    s += v;
+                }
+                s
             };
-            let null_g = |t1: &[f64]| ee_num_grad(&null_ll, t1);
             let ym = y_vec.iter().sum::<f64>() / n_obs as f64;
-            let (_, l0, _) = ee_bfgs_maximize(&null_ll, &null_g, &[ym.max(0.5).ln()], 40, 1e-7);
-            Some(l0)
+            let mut t0 = ym.max(0.5).ln();
+            let mut f0 = null_ll(t0);
+            for _ in 0..80 {
+                let (g0, h0) = if all_left_trunc {
+                    let mut g = 0.0;
+                    let mut h = 0.0;
+                    for i in 0..n_obs {
+                        let eta = (off_vec[i] + t0).clamp(-30.0, 30.0);
+                        let lam = eta.exp();
+                        let (cm, var) = ee_pois_trunc_moments(eta, lam, ll_vec[i].unwrap());
+                        g += w_vec[i] * (y_vec[i] - cm);
+                        h -= w_vec[i] * var;
+                    }
+                    (g, h)
+                } else {
+                    let eps = 1e-5;
+                    let fp = null_ll(t0 + eps);
+                    let fm = null_ll(t0 - eps);
+                    ((fp - fm) / (2.0 * eps), (fp - 2.0 * f0 + fm) / (eps * eps))
+                };
+                if g0.abs() < 1e-11 {
+                    break;
+                }
+                let raw_step = if h0 < -1e-12 { -g0 / h0 } else { g0.signum() * 0.5 };
+                let step = raw_step.clamp(-2.0, 2.0);
+                let mut alpha = 1.0;
+                let mut accepted = false;
+                for _ in 0..30 {
+                    let tn = t0 + alpha * step;
+                    let fnv = null_ll(tn);
+                    if fnv.is_finite() && fnv >= f0 - 1e-12 * (1.0 + f0.abs()) {
+                        t0 = tn;
+                        f0 = fnv;
+                        accepted = true;
+                        break;
+                    }
+                    alpha *= 0.5;
+                }
+                if !accepted || (alpha * step).abs() < 1e-12 {
+                    break;
+                }
+            }
+            Some(f0)
         } else {
             None
         };
@@ -3674,16 +3976,23 @@ impl Interpreter {
                 "{:<48}Number of obs = {:>6}",
                 "Truncated Poisson regression", obs_s
             );
-            let l_txt = match ll_const {
-                Some(c) => format!("{c}"),
-                None => "-inf".to_string(),
+            let l_txt = match (ll_const, ll_col) {
+                (Some(c), _) => format!("{c}"),
+                (None, Some(lc)) => ds.variables[lc].name.clone(),
+                _ => "-inf".to_string(),
             };
-            let u_txt = match ul_const {
-                Some(c) => format!("{c}"),
-                None => "+inf".to_string(),
+            let u_txt = match (ul_const, ul_col) {
+                (Some(c), _) => format!("{c}"),
+                (None, Some(uc)) => ds.variables[uc].name.clone(),
+                _ => "+inf".to_string(),
+            };
+            let chi2_lbl = if matches!(vce, VceMode::Oim) {
+                format!("LR chi2({df_m})")
+            } else {
+                format!("Wald chi2({df_m})")
             };
             println!(
-                "Limits: lower = {l_txt:<32}LR chi2({df_m})    = {:>6.2}",
+                "Limits: lower = {l_txt:<32}{chi2_lbl:<14} = {:>6.2}",
                 report_chi2
             );
             println!(
@@ -7629,17 +7938,147 @@ impl Interpreter {
         let mut opts = ParsedOptions::parse("nlsur", options);
         let ifgnls = opts.flag(&["ifgnls"]);
         let _fgnls = opts.flag(&["fgnls"]);
-        opts.accept_flag(&["nolog", "nls", "noconstant", "nocnsreport"]);
-        opts.accept_value(&["level", "l", "iterate", "iter", "initial", "init", "variables", "vars"]);
+        let nls_only = opts.flag(&["nls"]);
+        let noconstants = opts.flag(&["noconstants", "noconstant"]);
+        let coeflegend = opts.flag(&["coeflegend"]);
+        let hasconstants_opt = opts.value(&["hasconstants", "hasconstant"]);
+        let nequations_opt = opts.value(&["nequations", "neq"]);
+        let parameters_opt = opts.value(&["parameters", "params", "param"]);
+        let nparameters_opt = opts.value(&["nparameters", "nparams", "nparam"]);
+        let initial_opt = opts.value(&["initial", "init"]);
+        let title_opt = opts.value(&["title"]).map(|s| strip_quotes(s.trim()).to_string());
+        let title2_opt = opts.value(&["title2"]).map(|s| strip_quotes(s.trim()).to_string());
+        opts.accept_flag(&["nolog", "nocnsreport"]);
+        opts.accept_value(&[
+            "level", "l", "iterate", "iter", "ifgnlsiterate", "ifgnlseps", "eps", "delta",
+            "variables", "vars",
+        ]);
         opts.finish()?;
 
-        let (eqs_part, qualifiers) = split_qualifiers(main.trim())?;
+        let main_trimmed = main.trim();
+        let has_const_list: Option<Vec<Option<String>>> = hasconstants_opt.map(|s| {
+            split_names(&s)
+                .into_iter()
+                .map(|t| if t == "." { None } else { Some(t) })
+                .collect()
+        });
+        let init_opt_clone = initial_opt.clone();
+
+        // Dispatch between:
+        //   (3) Function evaluator program: `nlsur prog @ varlist [if] [in] [, nequations(#) parameters(...) ...]`
+        //   (2) Programmed sexp:            `nlsur prog : varlist [if] [in] [, options]`
+        //   (1) Interactive equations:      `nlsur (y1 = ...) (y2 = ...) [if] [in] [, options]`
+        if !main_trimmed.starts_with('(') {
+            let (first_tok, after_first) = split_word(main_trimmed);
+            let after_t = after_first.trim();
+            if let Some(rest_at) = after_t.strip_prefix('@') {
+                return self.exec_nlsur_func(
+                    first_tok,
+                    rest_at.trim(),
+                    rest,
+                    quiet,
+                    ifgnls,
+                    nls_only,
+                    noconstants,
+                    coeflegend,
+                    nequations_opt,
+                    parameters_opt,
+                    nparameters_opt,
+                    has_const_list,
+                    init_opt_clone,
+                    title_opt,
+                    title2_opt,
+                );
+            }
+            if first_tok.ends_with(':') || after_t.starts_with(':') {
+                let (prog_name, after_colon) = if let Some(pn) = first_tok.strip_suffix(':') {
+                    (pn.trim().to_string(), after_t.to_string())
+                } else {
+                    (first_tok.trim().to_string(), after_t.strip_prefix(':').unwrap_or("").trim().to_string())
+                };
+                let full_name = format!("nlsur{prog_name}");
+                let prog = self
+                    .lookup_user_program(&full_name)
+                    .or_else(|| self.lookup_user_program(&prog_name))
+                    .ok_or_else(|| rc_err(199, format!("program {full_name} not found")))?;
+                self.call_user_program(&prog, &after_colon, true)?;
+                let n_eq = match self.r_results.get("n_eq") {
+                    Some(Cell::Number(n)) => *n as usize,
+                    Some(Cell::String(s)) => s.trim().parse::<usize>().unwrap_or(0),
+                    _ => 0,
+                };
+                if n_eq == 0 {
+                    return Err(rc_err(198, format!("program {full_name} did not return r(n_eq)")));
+                }
+                let mut prog_eqs = Vec::with_capacity(n_eq);
+                for k in 1..=n_eq {
+                    let key = format!("eq_{k}");
+                    let eq_str = match self.r_results.get(&key) {
+                        Some(Cell::String(s)) => s.trim().to_string(),
+                        _ => return Err(rc_err(198, format!("program {full_name} did not return r({key})"))),
+                    };
+                    prog_eqs.push(eq_str);
+                }
+                let prog_title = match self.r_results.get("title") {
+                    Some(Cell::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    _ => None,
+                };
+                let (_, qualifiers) = split_qualifiers(&after_colon)?;
+                return self.exec_nlsur_sexp(
+                    &prog_eqs,
+                    qualifiers,
+                    rest,
+                    quiet,
+                    ifgnls,
+                    nls_only,
+                    noconstants,
+                    coeflegend,
+                    has_const_list,
+                    init_opt_clone,
+                    title_opt.or(prog_title),
+                    title2_opt,
+                );
+            }
+        }
+
+        let (eqs_part, qualifiers) = split_qualifiers(main_trimmed)?;
         let raw_eqs = split_parenthesized_exprs(eqs_part.trim())?;
         if raw_eqs.is_empty() {
             return Err(rc_err(198, "nlsur requires at least one parenthesized equation"));
         }
-        let m_eq = raw_eqs.len();
+        self.exec_nlsur_sexp(
+            &raw_eqs,
+            qualifiers,
+            rest,
+            quiet,
+            ifgnls,
+            nls_only,
+            noconstants,
+            coeflegend,
+            has_const_list,
+            init_opt_clone,
+            title_opt,
+            title2_opt,
+        )
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn exec_nlsur_sexp(
+        &mut self,
+        raw_eqs: &[String],
+        qualifiers: Qualifiers,
+        rest: &str,
+        quiet: bool,
+        ifgnls: bool,
+        nls_only: bool,
+        noconstants: bool,
+        coeflegend: bool,
+        has_const_list: Option<Vec<Option<String>>>,
+        initial_opt: Option<String>,
+        title_opt: Option<String>,
+        title2_opt: Option<String>,
+    ) -> Result<(), String> {
+        let m_eq = raw_eqs.len();
         let ds = self
             .dataset
             .as_ref()
@@ -7656,7 +8095,7 @@ impl Interpreter {
         let mut exprs = Vec::with_capacity(m_eq);
         let mut used_cols = Vec::new();
 
-        for eq_s in &raw_eqs {
+        for eq_s in raw_eqs {
             let (dv, rhs) = ee_split_eq(eq_s)?;
             let dc = ds.column_index(&dv)?;
             dep_cols.push(dc);
@@ -7711,12 +8150,11 @@ impl Interpreter {
                 theta[j] = param_inits[j];
             } else if power_params.contains(&j) {
                 theta[j] = 1.0;
-            } else if log_params.contains(&j) {
-                theta[j] = 0.5;
             } else {
                 theta[j] = 0.5;
             }
         }
+        self.ee_apply_nlsur_initial(initial_opt.as_deref(), &param_names, &mut theta)?;
 
         // Pre-store observed Y
         let y_mat: Vec<Vec<f64>> = (0..n_obs)
@@ -7734,12 +8172,17 @@ impl Interpreter {
             sigma_inv[e][e] = 1.0;
         }
 
-        let outer_iters = if ifgnls { 80 } else { 2 };
+        let outer_iters = if nls_only {
+            1
+        } else if ifgnls {
+            80
+        } else {
+            2
+        };
         let mut final_h = vec![vec![0.0; p]; p];
 
         for outer in 0..outer_iters {
             let prev_th = theta.clone();
-            // Inner Levenberg-Marquardt for given Sigma_inv
             let obj_fn = |th: &[f64]| -> f64 {
                 let mut s = 0.0;
                 let mut res = vec![0.0; m_eq];
@@ -7882,71 +8325,588 @@ impl Interpreter {
         let vcov = ee_safe_invert_pos(&final_h);
         let ses = ee_diag_sqrt(&vcov);
 
+        // Compute per-equation stats and detect constant parameters
+        let mut eq_rss = vec![0.0; m_eq];
+        let mut eq_parms = vec![Some(0usize); m_eq];
+        let mut eq_consts: Vec<Option<String>> = vec![None; m_eq];
+        for e in 0..m_eq {
+            eq_rss[e] = (0..n_obs)
+                .map(|k| {
+                    let d = y_mat[k][e] - exprs[e].eval(&theta, &ds.rows[rows_idx[k]]);
+                    d * d
+                })
+                .sum();
+            let mut eq_params = Vec::new();
+            fn collect_params(e: &EeExpr, out: &mut Vec<usize>) {
+                match e {
+                    EeExpr::Param(i) => {
+                        if !out.contains(i) {
+                            out.push(*i);
+                        }
+                    }
+                    EeExpr::LinComb(ts) => {
+                        for (pi, _) in ts {
+                            if !out.contains(pi) {
+                                out.push(*pi);
+                            }
+                        }
+                    }
+                    EeExpr::Neg(x) => collect_params(x, out),
+                    EeExpr::BinOp(_, l, r) => {
+                        collect_params(l, out);
+                        collect_params(r, out);
+                    }
+                    EeExpr::Func(_, args) => {
+                        for a in args {
+                            collect_params(a, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            collect_params(&exprs[e], &mut eq_params);
+            eq_parms[e] = Some(eq_params.len());
+            eq_consts[e] = if noconstants {
+                None
+            } else if let Some(ref hc) = has_const_list {
+                hc.get(e).cloned().flatten()
+            } else {
+                ee_find_const_param(&exprs[e], &param_names)
+            };
+        }
+
         if !quiet {
-            println!("{} (obs = {n_obs})", if ifgnls { "Iterated FGNLS" } else { "FGNLS" });
-            println!("{}", "-".repeat(78));
-            println!(
-                "{:<16} {:>6} {:>8} {:>12} {:>10}",
-                "Equation", "Obs", "Params", "RMSE", "\"R-sq\""
+            self.ee_print_nlsur_output(
+                nls_only,
+                n_obs,
+                &dep_names,
+                &y_mat,
+                &eq_rss,
+                &eq_parms,
+                &eq_consts,
+                &param_names,
+                &theta,
+                &ses,
+                title_opt.as_deref(),
+                title2_opt.as_deref(),
+                coeflegend,
             );
-            println!("{}", "-".repeat(78));
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("nlsur".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("nlsur {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(dep_names.join(" ")));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(m_eq as f64));
+        eres.insert(
+            "method".to_string(),
+            Cell::String(
+                if nls_only {
+                    "nls"
+                } else if ifgnls {
+                    "ifgnls"
+                } else {
+                    "fgnls"
+                }
+                .to_string(),
+            ),
+        );
+        ee_commit_eclass_only(self, &param_names, &theta, &vcov, sample_mask, None, eres, Vec::new());
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn exec_nlsur_func(
+        &mut self,
+        prog_name: &str,
+        after_at: &str,
+        rest: &str,
+        quiet: bool,
+        ifgnls: bool,
+        nls_only: bool,
+        noconstants: bool,
+        coeflegend: bool,
+        nequations_opt: Option<String>,
+        parameters_opt: Option<String>,
+        nparameters_opt: Option<String>,
+        has_const_list: Option<Vec<Option<String>>>,
+        initial_opt: Option<String>,
+        title_opt: Option<String>,
+        title2_opt: Option<String>,
+    ) -> Result<(), String> {
+        let full_name = format!("nlsur{prog_name}");
+        let prog = self
+            .lookup_user_program(&full_name)
+            .or_else(|| self.lookup_user_program(prog_name))
+            .ok_or_else(|| rc_err(199, format!("program {full_name} not found")))?;
+        let m_eq: usize = nequations_opt
+            .as_deref()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .ok_or_else(|| rc_err(198, "nlsur function evaluator requires nequations(#)"))?;
+        let param_raw_names: Vec<String> = if let Some(ps) = parameters_opt {
+            split_names(&ps)
+        } else if let Some(nps) = nparameters_opt {
+            let np = nps
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid nparameters({nps})")))?;
+            (1..=np).map(|i| format!("b{i}")).collect()
+        } else {
+            return Err(rc_err(198, "nlsur function evaluator requires parameters() or nparameters()"));
+        };
+        let p = param_raw_names.len();
+        if p == 0 {
+            return Err(rc_err(198, "nlsur function evaluator requires at least one parameter"));
+        }
+        let param_names: Vec<String> = param_raw_names.iter().map(|nm| format!("{nm}:_cons")).collect();
+
+        let (varlist_str, qualifiers) = split_qualifiers(after_at)?;
+        let var_tokens = split_names(&varlist_str);
+        if var_tokens.len() < m_eq {
+            return Err(rc_err(198, format!("nlsur requires at least {m_eq} dependent variables")));
+        }
+
+        let (dep_cols, dep_names, all_cols, sample_mask, rows_idx, y_mat, saved_y) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mut dcols = Vec::with_capacity(m_eq);
+            let mut dnames = Vec::with_capacity(m_eq);
+            for tok in var_tokens.iter().take(m_eq) {
+                let c = ds.column_index(tok)?;
+                dcols.push(c);
+                dnames.push(ds.variables[c].name.clone());
+            }
+            let mut acols = Vec::new();
+            for tok in &var_tokens {
+                let c = ds.column_index(tok)?;
+                if !acols.contains(&c) {
+                    acols.push(c);
+                }
+            }
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut smask = vec![false; ds.row_count()];
+            let mut ridx = Vec::new();
+            for (r, &keep) in mask.iter().enumerate() {
+                if keep && acols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+                    smask[r] = true;
+                    ridx.push(r);
+                }
+            }
+            let n_obs = ridx.len();
+            if n_obs < 2 {
+                return Err(rc_err(2000, "no observations"));
+            }
+            let y_mat: Vec<Vec<f64>> = (0..n_obs)
+                .map(|k| {
+                    let r = ridx[k];
+                    (0..m_eq).map(|e| ds.rows[r][dcols[e]].as_number().unwrap()).collect()
+                })
+                .collect();
+            let saved_y: Vec<Vec<Cell>> = (0..m_eq)
+                .map(|e| (0..ds.row_count()).map(|r| ds.rows[r][dcols[e]].clone()).collect())
+                .collect();
+            (dcols, dnames, acols, smask, ridx, y_mat, saved_y)
+        };
+        let _ = all_cols;
+        let n_obs = rows_idx.len();
+
+        let mut theta = vec![0.0; p];
+        self.ee_apply_nlsur_initial(initial_opt.as_deref(), &param_names, &mut theta)?;
+
+        let at_name = "__nlsur_at";
+        let prev_at = self.matrices.get(at_name).cloned();
+        let call_args = format!("{after_at}, at({at_name})");
+
+        let eval_res: Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>), String> = (|| {
+            let eval_preds = |interp: &mut Interpreter, th: &[f64]| -> Result<Vec<Vec<f64>>, String> {
+                interp.matrices.insert(
+                    at_name.to_string(),
+                    StataMatrix {
+                        rows: 1,
+                        cols: p,
+                        data: th.to_vec(),
+                        row_names: vec!["r1".to_string()],
+                        row_eqs: vec!["_".to_string()],
+                        col_names: param_raw_names.clone(),
+                        col_eqs: vec!["_".to_string(); p],
+                    },
+                );
+                interp.call_user_program(&prog, &call_args, true)?;
+                let ds = interp
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut preds = Vec::with_capacity(n_obs);
+                for &r in &rows_idx {
+                    let mut row_p = Vec::with_capacity(m_eq);
+                    for &dc in &dep_cols {
+                        row_p.push(ds.rows[r][dc].as_number().unwrap_or(f64::NAN));
+                    }
+                    preds.push(row_p);
+                }
+                Ok(preds)
+            };
+
+            let mut sigma_inv = vec![vec![0.0; m_eq]; m_eq];
             for e in 0..m_eq {
-                let ys: Vec<f64> = (0..n_obs).map(|k| y_mat[k][e]).collect();
-                // Stata `nlsur` reports uncentered R-sq = 1 - RSS / sum(y^2) (marked with `*`).
-                let tss: f64 = ys.iter().map(|v| v * v).sum();
-                let rss: f64 = (0..n_obs)
-                    .map(|k| {
-                        let d = y_mat[k][e] - exprs[e].eval(&theta, &ds.rows[rows_idx[k]]);
-                        d * d
-                    })
-                    .sum();
-                let rmse = (rss / n_obs as f64).sqrt();
-                let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
-                let mut eq_params = Vec::new();
-                fn collect_params(e: &EeExpr, out: &mut Vec<usize>) {
-                    match e {
-                        EeExpr::Param(i) => {
-                            if !out.contains(i) {
-                                out.push(*i);
-                            }
+                sigma_inv[e][e] = 1.0;
+            }
+            let outer_iters = if nls_only {
+                1
+            } else if ifgnls {
+                80
+            } else {
+                2
+            };
+            let mut th = theta.clone();
+
+            let weighted_rss = |preds: &[Vec<f64>], si: &[Vec<f64>]| -> f64 {
+                let mut s = 0.0;
+                for k in 0..n_obs {
+                    let mut res = vec![0.0; m_eq];
+                    for e in 0..m_eq {
+                        if !preds[k][e].is_finite() {
+                            return f64::INFINITY;
                         }
-                        EeExpr::LinComb(ts) => {
-                            for &(pi, _) in ts {
-                                if !out.contains(&pi) {
-                                    out.push(pi);
-                                }
-                            }
+                        res[e] = y_mat[k][e] - preds[k][e];
+                    }
+                    for a in 0..m_eq {
+                        for b in 0..m_eq {
+                            s += res[a] * si[a][b] * res[b];
                         }
-                        EeExpr::Neg(x) => collect_params(x, out),
-                        EeExpr::BinOp(_, l, r) => {
-                            collect_params(l, out);
-                            collect_params(r, out);
-                        }
-                        EeExpr::Func(_, args) => {
-                            for a in args {
-                                collect_params(a, out);
-                            }
-                        }
-                        _ => {}
                     }
                 }
-                collect_params(&exprs[e], &mut eq_params);
-                println!(
-                    "{:<16} {:>6} {:>8} {} {:>9.4}*",
-                    dep_names[e],
-                    n_obs,
-                    eq_params.len(),
-                    ee_fmt_num_col(rmse, 12),
-                    r2
-                );
+                s
+            };
+
+            for outer in 0..outer_iters {
+                let prev_th = th.clone();
+                let mut cur_preds = eval_preds(self, &th)?;
+                let mut cur_obj = weighted_rss(&cur_preds, &sigma_inv);
+                let mut lambda = 1e-3_f64;
+                for _ in 0..60 {
+                    // Jacobian J[k][e][j] via central difference
+                    let mut j_all = vec![vec![vec![0.0; p]; m_eq]; n_obs];
+                    let mut tp = th.clone();
+                    for j in 0..p {
+                        let step = 1e-6 * th[j].abs().max(1.0);
+                        tp[j] = th[j] + step;
+                        let fp = eval_preds(self, &tp)?;
+                        tp[j] = th[j] - step;
+                        let fm = eval_preds(self, &tp)?;
+                        tp[j] = th[j];
+                        for k in 0..n_obs {
+                            for e in 0..m_eq {
+                                j_all[k][e][j] = (fp[k][e] - fm[k][e]) / (2.0 * step);
+                            }
+                        }
+                    }
+                    let mut h = vec![vec![0.0; p]; p];
+                    let mut g = vec![0.0; p];
+                    let mut r_i = vec![0.0; m_eq];
+                    let mut sr = vec![0.0; m_eq];
+                    let mut sj = vec![0.0; m_eq];
+                    for k in 0..n_obs {
+                        for e in 0..m_eq {
+                            r_i[e] = y_mat[k][e] - cur_preds[k][e];
+                        }
+                        for a in 0..m_eq {
+                            sr[a] = (0..m_eq).map(|b| sigma_inv[a][b] * r_i[b]).sum();
+                        }
+                        for j in 0..p {
+                            g[j] += (0..m_eq).map(|a| j_all[k][a][j] * sr[a]).sum::<f64>();
+                            for a in 0..m_eq {
+                                sj[a] = (0..m_eq).map(|b| sigma_inv[a][b] * j_all[k][b][j]).sum();
+                            }
+                            for j2 in 0..p {
+                                h[j][j2] += (0..m_eq).map(|a| j_all[k][a][j2] * sj[a]).sum::<f64>();
+                            }
+                        }
+                    }
+                    let mut ah = h;
+                    for i in 0..p {
+                        ah[i][i] += lambda * ah[i][i].abs().max(1.0);
+                    }
+                    let Ok(delta) = solve_linear_system(&ah, &g) else {
+                        lambda *= 10.0;
+                        continue;
+                    };
+                    let max_delta = delta.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+                    let th_new: Vec<f64> = (0..p).map(|j| th[j] + delta[j]).collect();
+                    let new_preds = eval_preds(self, &th_new)?;
+                    let new_obj = weighted_rss(&new_preds, &sigma_inv);
+                    if new_obj.is_finite() && new_obj < cur_obj {
+                        let rel = (cur_obj - new_obj) / cur_obj.max(1e-12);
+                        th = th_new;
+                        cur_preds = new_preds;
+                        cur_obj = new_obj;
+                        lambda = (lambda * 0.3).max(1e-12);
+                        if rel < 1e-13 && max_delta < 1e-10 {
+                            break;
+                        }
+                    } else {
+                        lambda *= 5.0;
+                        if lambda > 1e14 {
+                            break;
+                        }
+                    }
+                }
+                let mut sigma = vec![vec![0.0; m_eq]; m_eq];
+                for k in 0..n_obs {
+                    for a in 0..m_eq {
+                        let ra = y_mat[k][a] - cur_preds[k][a];
+                        for b in 0..m_eq {
+                            let rb = y_mat[k][b] - cur_preds[k][b];
+                            sigma[a][b] += ra * rb / n_obs as f64;
+                        }
+                    }
+                }
+                if outer + 1 < outer_iters {
+                    sigma_inv = ee_safe_invert_pos(&sigma);
+                    let max_chg = (0..p)
+                        .map(|j| (th[j] - prev_th[j]).abs())
+                        .fold(0.0_f64, f64::max);
+                    if outer >= 1 && max_chg < 1e-10 {
+                        break;
+                    }
+                }
             }
-            println!("{}", "-".repeat(78));
-            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-            let lvl_txt = ee_fmt_level(self.level);
-            println!(
-                "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
-                "", "Coefficient", "Std. err.", "z", "P>|z|"
+
+            // Final covariance and RSS
+            let final_preds = eval_preds(self, &th)?;
+            let mut j_all = vec![vec![vec![0.0; p]; m_eq]; n_obs];
+            let mut tp = th.clone();
+            for j in 0..p {
+                let step = 1e-6 * th[j].abs().max(1.0);
+                tp[j] = th[j] + step;
+                let fp = eval_preds(self, &tp)?;
+                tp[j] = th[j] - step;
+                let fm = eval_preds(self, &tp)?;
+                tp[j] = th[j];
+                for k in 0..n_obs {
+                    for e in 0..m_eq {
+                        j_all[k][e][j] = (fp[k][e] - fm[k][e]) / (2.0 * step);
+                    }
+                }
+            }
+            let mut final_h = vec![vec![0.0; p]; p];
+            for k in 0..n_obs {
+                for j in 0..p {
+                    for j2 in 0..p {
+                        let mut s = 0.0;
+                        for a in 0..m_eq {
+                            for b in 0..m_eq {
+                                s += j_all[k][a][j] * sigma_inv[a][b] * j_all[k][b][j2];
+                            }
+                        }
+                        final_h[j][j2] += s;
+                    }
+                }
+            }
+            let vcov = ee_safe_invert_pos(&final_h);
+            let eq_rss: Vec<f64> = (0..m_eq)
+                .map(|e| {
+                    (0..n_obs)
+                        .map(|k| {
+                            let d = y_mat[k][e] - final_preds[k][e];
+                            d * d
+                        })
+                        .sum()
+                })
+                .collect();
+            Ok((th, vcov, eq_rss))
+        })();
+
+        // Unconditionally restore dependent variable columns and temp matrix
+        if let Some(ds_mut) = self.dataset.as_mut() {
+            for (e, &dc) in dep_cols.iter().enumerate() {
+                for (r, cell) in saved_y[e].iter().enumerate() {
+                    if let Some(row) = ds_mut.rows.get_mut(r) {
+                        if let Some(slot) = row.get_mut(dc) {
+                            *slot = cell.clone();
+                        }
+                    }
+                }
+            }
+        }
+        match prev_at {
+            Some(m) => {
+                self.matrices.insert(at_name.to_string(), m);
+            }
+            None => {
+                self.matrices.remove(at_name);
+            }
+        }
+
+        let (theta, vcov, eq_rss) = eval_res?;
+        let ses = ee_diag_sqrt(&vcov);
+        let eq_parms: Vec<Option<usize>> = vec![None; m_eq];
+        let eq_consts: Vec<Option<String>> = (0..m_eq)
+            .map(|e| {
+                if noconstants {
+                    None
+                } else {
+                    has_const_list.as_ref().and_then(|hc| hc.get(e).cloned().flatten())
+                }
+            })
+            .collect();
+
+        if !quiet {
+            self.ee_print_nlsur_output(
+                nls_only,
+                n_obs,
+                &dep_names,
+                &y_mat,
+                &eq_rss,
+                &eq_parms,
+                &eq_consts,
+                &param_names,
+                &theta,
+                &ses,
+                title_opt.as_deref(),
+                title2_opt.as_deref(),
+                coeflegend,
             );
+        }
+
+        let mut eres = HashMap::new();
+        eres.insert("cmd".to_string(), Cell::String("nlsur".to_string()));
+        eres.insert("cmdline".to_string(), Cell::String(format!("nlsur {rest}")));
+        eres.insert("depvar".to_string(), Cell::String(dep_names.join(" ")));
+        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(m_eq as f64));
+        eres.insert(
+            "method".to_string(),
+            Cell::String(
+                if nls_only {
+                    "nls"
+                } else if ifgnls {
+                    "ifgnls"
+                } else {
+                    "fgnls"
+                }
+                .to_string(),
+            ),
+        );
+        ee_commit_eclass_only(self, &param_names, &theta, &vcov, sample_mask, None, eres, Vec::new());
+        Ok(())
+    }
+
+    fn ee_apply_nlsur_initial(
+        &self,
+        initial_opt: Option<&str>,
+        param_names: &[String],
+        theta: &mut [f64],
+    ) -> Result<(), String> {
+        let Some(spec) = initial_opt else {
+            return Ok(());
+        };
+        let toks = split_names(spec);
+        if toks.is_empty() {
+            return Ok(());
+        }
+        if toks.len() == 1 {
+            if let Some(m) = self.matrices.get(&toks[0]) {
+                for j in 0..theta.len().min(m.data.len()) {
+                    if m.data[j].is_finite() {
+                        theta[j] = m.data[j];
+                    }
+                }
+                return Ok(());
+            }
+        }
+        let mut idx = 0;
+        while idx + 1 < toks.len() {
+            let pname = toks[idx].trim_start_matches('/');
+            if let Ok(val) = toks[idx + 1].parse::<f64>() {
+                if let Some(j) = param_names.iter().position(|pn| {
+                    let base = pn.split(':').next().unwrap_or(pn.as_str());
+                    pn.eq_ignore_ascii_case(pname) || base.eq_ignore_ascii_case(pname)
+                }) {
+                    theta[j] = val;
+                }
+            }
+            idx += 2;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ee_print_nlsur_output(
+        &self,
+        nls_only: bool,
+        n_obs: usize,
+        dep_names: &[String],
+        y_mat: &[Vec<f64>],
+        eq_rss: &[f64],
+        eq_parms: &[Option<usize>],
+        eq_consts: &[Option<String>],
+        param_names: &[String],
+        theta: &[f64],
+        ses: &[f64],
+        title: Option<&str>,
+        title2: Option<&str>,
+        coeflegend: bool,
+    ) {
+        let m_eq = dep_names.len();
+        println!("{}", if nls_only { "NLS regression" } else { "FGNLS regression" });
+        println!("{}", "-".repeat(78));
+        println!(
+            "{:>4}   {:<14} {:>6} {:>7} {:>12} {:>11} {:>12}",
+            "", "Equation", "Obs", "Parms", "RMSE", "R-sq", "Constant"
+        );
+        println!("{}", "-".repeat(78));
+        let mut any_uncentered = false;
+        for e in 0..m_eq {
+            let ys: Vec<f64> = (0..n_obs).map(|k| y_mat[k][e]).collect();
+            let rss = eq_rss[e];
+            let rmse = (rss / n_obs as f64).sqrt();
+            let has_const = eq_consts[e].is_some();
+            let (r2, r2_s) = if has_const {
+                let ybar = ys.iter().sum::<f64>() / n_obs as f64;
+                let tss: f64 = ys.iter().map(|v| (v - ybar) * (v - ybar)).sum();
+                let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+                (r2, format!("{r2:>10.4} "))
+            } else {
+                any_uncentered = true;
+                let tss: f64 = ys.iter().map(|v| v * v).sum();
+                let r2 = if tss > 0.0 { 1.0 - rss / tss } else { 0.0 };
+                (r2, format!("{r2:>10.4}*"))
+            };
+            let _ = r2;
+            let parms_s = match eq_parms[e] {
+                Some(k) => format!("{k:>7}"),
+                None => format!("{:>7}", "."),
+            };
+            let const_s = eq_consts[e].as_deref().unwrap_or("(none)");
+            println!(
+                "{:>4}   {:<14} {:>6} {parms_s} {} {r2_s} {:>12}",
+                e + 1,
+                dep_names[e],
+                n_obs,
+                ee_fmt_num_col(rmse, 12),
+                const_s
+            );
+        }
+        println!("{}", "-".repeat(78));
+        if any_uncentered {
+            println!("* Uncentered R-sq");
+            println!();
+        }
+        if let Some(t) = title {
+            println!("{t}");
+        }
+        if let Some(t2) = title2 {
+            println!("{t2}");
+        }
+        let p = param_names.len();
+        if coeflegend {
+            println!("{}", "-".repeat(78));
+            println!("{:>14}   {:>11}   Legend", "", "Coefficient");
             println!("{}", "-".repeat(78));
             for i in 0..p {
                 let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
@@ -7958,32 +8918,71 @@ impl Interpreter {
                 } else {
                     param_names[i].clone()
                 };
-                let b = theta[i];
-                let se = ses[i];
-                let z = if se > 0.0 { b / se } else { 0.0 };
-                let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
                 println!(
-                    "{lbl:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
-                    ee_fmt_num_col(b, 11),
-                    ee_fmt_num_col(se, 10),
-                    z,
-                    pv,
-                    ee_fmt_num_col(b - zcrit * se, 10),
-                    ee_fmt_num_col(b + zcrit * se, 10)
+                    "{lbl:>14}   {}   _b[{}]",
+                    ee_fmt_num_col(theta[i], 11),
+                    param_names[i]
                 );
             }
             println!("{}", "-".repeat(78));
+            return;
         }
+        let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+        let lvl_txt = ee_fmt_level(self.level);
+        println!(
+            "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+            "", "Coefficient", "Std. err.", "z", "P>|z|"
+        );
+        println!("{}", "-".repeat(78));
+        for i in 0..p {
+            let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
+                if cn == "_cons" {
+                    format!("/{eq}")
+                } else {
+                    param_names[i].clone()
+                }
+            } else {
+                param_names[i].clone()
+            };
+            let b = theta[i];
+            let se = ses[i];
+            let z = if se > 0.0 { b / se } else { 0.0 };
+            let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+            println!(
+                "{lbl:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                ee_fmt_num_col(b, 11),
+                ee_fmt_num_col(se, 10),
+                z,
+                pv,
+                ee_fmt_num_col(b - zcrit * se, 10),
+                ee_fmt_num_col(b + zcrit * se, 10)
+            );
+        }
+        println!("{}", "-".repeat(78));
+    }
+}
 
-        let mut eres = HashMap::new();
-        eres.insert("cmd".to_string(), Cell::String("nlsur".to_string()));
-        eres.insert("cmdline".to_string(), Cell::String(format!("nlsur {rest}")));
-        eres.insert("depvar".to_string(), Cell::String(dep_names.join(" ")));
-        eres.insert("N".to_string(), Cell::Number(n_obs as f64));
-        eres.insert("k_eq".to_string(), Cell::Number(m_eq as f64));
-        eres.insert("method".to_string(), Cell::String(if ifgnls { "ifgnls" } else { "fgnls" }.to_string()));
-        ee_commit_eclass_only(self, &param_names, &theta, &vcov, sample_mask, None, eres, Vec::new());
-        Ok(())
+/// Detect an additive constant parameter at the top level of an `nlsur` equation AST.
+fn ee_find_const_param(expr: &EeExpr, param_names: &[String]) -> Option<String> {
+    match expr {
+        EeExpr::Param(pi) => {
+            let pn = param_names.get(*pi)?;
+            Some(pn.split(':').next().unwrap_or(pn.as_str()).to_string())
+        }
+        EeExpr::LinComb(ts) => {
+            for (pi, dt) in ts {
+                if dt.is_none() {
+                    let pn = param_names.get(*pi)?;
+                    return Some(pn.clone());
+                }
+            }
+            None
+        }
+        EeExpr::Neg(inner) => ee_find_const_param(inner, param_names),
+        EeExpr::BinOp('+', l, r) | EeExpr::BinOp('-', l, r) => {
+            ee_find_const_param(l, param_names).or_else(|| ee_find_const_param(r, param_names))
+        }
+        _ => None,
     }
 }
 
@@ -7994,14 +8993,79 @@ impl Interpreter {
 impl Interpreter {
     pub(super) fn exec_mlexp(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
+        let mut deriv_specs: Vec<String> = Vec::new();
+        for tok in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&tok, &["deriv", "derivative", "derivatives"]) {
+                deriv_specs.push(inner);
+            }
+        }
         let mut opts = ParsedOptions::parse("mlexp", options);
+        let coeflegend = opts.flag(&["coeflegend"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_flag(&["nolog", "difficult", "nocnsreport", "coeflegend"]);
-        opts.accept_value(&["level", "l", "iterate", "iter", "from", "derivatives", "derivative"]);
+        opts.accept_flag(&["nolog", "difficult", "nocnsreport"]);
+        opts.accept_value(&["level", "l", "iterate", "iter", "from", "deriv", "derivatives", "derivative"]);
         opts.finish()?;
 
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let trimmed = main_no_w.trim();
+
+        // Replay last mlexp estimates (e.g. `mlexp, coeflegend`)
+        if trimmed.is_empty() {
+            let is_mlexp = matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(c)) if c == "mlexp"
+            );
+            if !is_mlexp {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            let b_mat = self
+                .e_matrices
+                .get("b")
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let v_mat = self
+                .e_matrices
+                .get("V")
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let n_obs = self
+                .e_results
+                .get("N")
+                .and_then(Cell::as_number)
+                .unwrap_or(0.0) as usize;
+            let ll = self
+                .e_results
+                .get("ll")
+                .and_then(Cell::as_number)
+                .unwrap_or(f64::NAN);
+            let p = b_mat.cols;
+            let param_names: Vec<String> = (0..p)
+                .map(|j| {
+                    let eq = b_mat.col_eqs.get(j).map(String::as_str).unwrap_or("_");
+                    let cn = b_mat.col_names.get(j).map(String::as_str).unwrap_or("");
+                    if eq == "_" || eq.is_empty() {
+                        cn.to_string()
+                    } else {
+                        format!("{eq}:{cn}")
+                    }
+                })
+                .collect();
+            let coefs = b_mat.data.clone();
+            let ses: Vec<f64> = (0..p)
+                .map(|j| v_mat.data.get(j * p + j).copied().unwrap_or(0.0).max(0.0).sqrt())
+                .collect();
+            let lc_eqs: Vec<String> = self
+                .e_results
+                .get("mlexp_lc_eqs")
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.split_whitespace().map(str::to_string).collect()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            if !quiet {
+                self.ee_print_mlexp_output(n_obs, ll, &param_names, &coefs, &ses, &lc_eqs, coeflegend);
+            }
+            return Ok(());
+        }
+
         let (expr_str, qualifiers) = if trimmed.starts_with('(') {
             let mut depth = 0usize;
             let mut end_pos = 0usize;
@@ -8066,8 +9130,50 @@ impl Interpreter {
             return Err(rc_err(198, "mlexp expression contains no parameters"));
         }
 
+        // Parse optional analytic derivatives `deriv(/name = dexp)`
+        let mut parsed_derivs: Vec<(String, EeExpr)> = Vec::new();
         let mut used_cols = Vec::new();
         expr.collect_var_cols(&mut used_cols);
+        for dspec in &deriv_specs {
+            let (lhs, rhs) = ee_split_eq(dspec)?;
+            let target = lhs.trim().trim_start_matches('/').trim().to_string();
+            let mut d_power = Vec::new();
+            let mut d_log = Vec::new();
+            let dexpr = {
+                let mut parser = EeExprParser {
+                    src: &rhs,
+                    bytes: rhs.as_bytes(),
+                    pos: 0,
+                    dataset: ds,
+                    param_names: &mut param_names,
+                    param_inits: &mut param_inits,
+                    param_index: &mut param_index,
+                    lincombs: &mut lincombs,
+                    power_params: &mut d_power,
+                    log_params: &mut d_log,
+                };
+                parser.parse_expr()?
+            };
+            if param_names.len() != p {
+                return Err(rc_err(198, format!("unknown parameter in derivative() for {target}")));
+            }
+            dexpr.collect_var_cols(&mut used_cols);
+            parsed_derivs.push((target, dexpr));
+        }
+        let mut deriv_covered = vec![false; p];
+        for (target, _) in &parsed_derivs {
+            if let Some(terms) = lincombs.get(target) {
+                for (pi, _) in terms {
+                    deriv_covered[*pi] = true;
+                }
+            } else if let Some(&pi) = param_index.get(&format!("{target}:_cons")) {
+                deriv_covered[pi] = true;
+            } else if let Some(&pi) = param_index.get(target) {
+                deriv_covered[pi] = true;
+            }
+        }
+        let use_analytic_grad = !parsed_derivs.is_empty() && deriv_covered.iter().all(|&c| c);
+
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut sample_mask = vec![false; ds.row_count()];
         let mut rows_idx = Vec::new();
@@ -8096,7 +9202,15 @@ impl Interpreter {
             return Err(rc_err(2000, "no observations"));
         }
 
-        // Smart default starting values (ensuring finite initial LL)
+        // Track non-_cons slope terms inside lincombs so they initialize safely to 0.0
+        let mut is_lc_slope = vec![false; p];
+        for terms in lincombs.values() {
+            for (pi, dt) in terms {
+                if matches!(dt, Some(DesignTerm::Continuous(_))) {
+                    is_lc_slope[*pi] = true;
+                }
+            }
+        }
         let mut x0 = vec![0.0; p];
         for j in 0..p {
             if param_inits[j].is_finite() {
@@ -8106,11 +9220,12 @@ impl Interpreter {
                 || param_names[j].to_ascii_lowercase().contains("sd")
             {
                 x0[j] = 1.0;
+            } else if is_lc_slope[j] {
+                x0[j] = 0.0;
             } else {
                 x0[j] = 0.5;
             }
         }
-        // If `mlexp` contains a `{xb: ...}` normal regression, initialize sigma to 1.0 and xb:_cons to mean(y)
         let total_ll = |theta: &[f64]| -> f64 {
             let mut s = 0.0;
             for (k, &r) in rows_idx.iter().enumerate() {
@@ -8123,15 +9238,15 @@ impl Interpreter {
             s
         };
         if !total_ll(&x0).is_finite() {
-            for trial in [1.0, 2.0, 5.0, 0.2, 0.1] {
+            for trial in [0.0, 0.1, 0.5, 1.0, 2.0, 5.0] {
                 let cand: Vec<f64> = (0..p)
                     .map(|j| {
                         if param_inits[j].is_finite() {
                             param_inits[j]
-                        } else if param_names[j].contains(":_cons") {
-                            trial
-                        } else {
+                        } else if is_lc_slope[j] {
                             0.0
+                        } else {
+                            trial
                         }
                     })
                     .collect();
@@ -8142,26 +9257,86 @@ impl Interpreter {
             }
         }
 
-        // Rescale parameters internally by their initial magnitude for ill-scaled covariates (e.g., weight in auto.dta)
+        // Rescale parameters internally by their initial magnitude for ill-scaled covariates
         let mut p_scale = vec![1.0; p];
         for terms in lincombs.values() {
-            for &(pi, vc) in terms {
-                if let Some(col) = vc {
+            for (pi, dt) in terms {
+                if let Some(DesignTerm::Continuous(col)) = dt {
                     let mx = rows_idx
                         .iter()
-                        .filter_map(|&r| ds.rows[r][col].as_number())
+                        .filter_map(|&r| ds.rows[r][*col].as_number())
                         .map(f64::abs)
                         .fold(0.0_f64, f64::max);
                     if mx > 1.0 {
-                        p_scale[pi] = 1.0 / mx;
+                        p_scale[*pi] = 1.0 / mx;
                     }
                 }
             }
         }
+        let eval_analytic_scores = |theta: &[f64]| -> Vec<Vec<f64>> {
+            let mut scores = vec![vec![0.0; p]; n_obs];
+            for (k, &r) in rows_idx.iter().enumerate() {
+                let row = &ds.rows[r];
+                let wk = w_vec[k];
+                for (target, dexpr) in &parsed_derivs {
+                    let dv = wk * dexpr.eval(theta, row);
+                    if let Some(terms) = lincombs.get(target) {
+                        for (pi, dt) in terms {
+                            let xv = match dt {
+                                Some(term) => term.eval(row).unwrap_or(f64::NAN),
+                                None => 1.0,
+                            };
+                            scores[k][*pi] += dv * xv;
+                        }
+                    } else if let Some(&pi) = param_index.get(&format!("{target}:_cons")) {
+                        scores[k][pi] += dv;
+                    } else if let Some(&pi) = param_index.get(target) {
+                        scores[k][pi] += dv;
+                    }
+                }
+            }
+            scores
+        };
+        let eval_analytic_grad = |theta: &[f64]| -> Vec<f64> {
+            let mut g = vec![0.0; p];
+            for (k, &r) in rows_idx.iter().enumerate() {
+                let row = &ds.rows[r];
+                let wk = w_vec[k];
+                for (target, dexpr) in &parsed_derivs {
+                    let dv = wk * dexpr.eval(theta, row);
+                    if !dv.is_finite() {
+                        continue;
+                    }
+                    if let Some(terms) = lincombs.get(target) {
+                        for (pi, dt) in terms {
+                            let xv = match dt {
+                                Some(term) => term.eval(row).unwrap_or(0.0),
+                                None => 1.0,
+                            };
+                            g[*pi] += dv * xv;
+                        }
+                    } else if let Some(&pi) = param_index.get(&format!("{target}:_cons")) {
+                        g[pi] += dv;
+                    } else if let Some(&pi) = param_index.get(target) {
+                        g[pi] += dv;
+                    }
+                }
+            }
+            g
+        };
+
         let u_to_th = |u: &[f64]| -> Vec<f64> { (0..p).map(|j| u[j] * p_scale[j]).collect() };
         let u0: Vec<f64> = (0..p).map(|j| x0[j] / p_scale[j]).collect();
         let ll_u = |u: &[f64]| total_ll(&u_to_th(u));
-        let g_u = |u: &[f64]| ee_num_grad(&ll_u, u);
+        let g_u = |u: &[f64]| -> Vec<f64> {
+            if use_analytic_grad {
+                let th = u_to_th(u);
+                let gth = eval_analytic_grad(&th);
+                (0..p).map(|j| gth[j] * p_scale[j]).collect()
+            } else {
+                ee_num_grad(&ll_u, u)
+            }
+        };
         let h_u = |u: &[f64]| ee_num_hess_from_grad(&g_u, u);
 
         let (ub, _, _) = ee_bfgs_maximize(&ll_u, &g_u, &u0, 200, 1e-6);
@@ -8184,21 +9359,26 @@ impl Interpreter {
         let (vcov, n_clust) = match &vce {
             VceMode::Oim => (bread, None),
             _ => {
-                let mut scores = vec![vec![0.0; p]; n_obs];
-                let mut tp = coefs.clone();
-                for j in 0..p {
-                    let h = 1e-6 * coefs[j].abs().max(1.0);
-                    tp[j] = coefs[j] + h;
-                    let fp: Vec<f64> = (0..n_obs)
-                        .map(|k| w_vec[k] * expr.eval(&tp, &ds.rows[rows_idx[k]]))
-                        .collect();
-                    tp[j] = coefs[j] - h;
-                    for k in 0..n_obs {
-                        scores[k][j] =
-                            (fp[k] - w_vec[k] * expr.eval(&tp, &ds.rows[rows_idx[k]])) / (2.0 * h);
+                let scores = if use_analytic_grad {
+                    eval_analytic_scores(&coefs)
+                } else {
+                    let mut sc = vec![vec![0.0; p]; n_obs];
+                    let mut tp = coefs.clone();
+                    for j in 0..p {
+                        let h = 1e-6 * coefs[j].abs().max(1.0);
+                        tp[j] = coefs[j] + h;
+                        let fp: Vec<f64> = (0..n_obs)
+                            .map(|k| w_vec[k] * expr.eval(&tp, &ds.rows[rows_idx[k]]))
+                            .collect();
+                        tp[j] = coefs[j] - h;
+                        for k in 0..n_obs {
+                            sc[k][j] =
+                                (fp[k] - w_vec[k] * expr.eval(&tp, &ds.rows[rows_idx[k]])) / (2.0 * h);
+                        }
+                        tp[j] = coefs[j];
                     }
-                    tp[j] = coefs[j];
-                }
+                    sc
+                };
                 let cl_slice = if cl_col.is_some() {
                     Some(cl_vec.as_slice())
                 } else {
@@ -8208,50 +9388,20 @@ impl Interpreter {
             }
         };
         let ses = ee_diag_sqrt(&vcov);
+        let lc_eqs: Vec<String> = lincombs.keys().cloned().collect();
 
         if !quiet {
-            let obs_s = coef_table::fmt_int_commas(n_obs);
-            println!("Maximum likelihood estimation");
-            println!();
-            println!(
-                "Log likelihood = {:<24}Number of obs = {obs_s}",
-                coef_table::fmt_g(ll, 10)
-            );
-            let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-            let lvl_txt = ee_fmt_level(self.level);
-            println!("{}", "-".repeat(78));
-            println!(
-                "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
-                "", "Coefficient", "Std. err.", "z", "P>|z|"
-            );
-            println!("{}", "-".repeat(78));
-            for i in 0..p {
-                let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
-                    if cn == "_cons" {
-                        format!("/{eq}")
-                    } else {
-                        param_names[i].clone()
-                    }
-                } else {
-                    param_names[i].clone()
-                };
-                let b = coefs[i];
-                let se = ses[i];
-                let z = if se > 0.0 { b / se } else { 0.0 };
-                let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
-                println!(
-                    "{lbl:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
-                    ee_fmt_num_col(b, 11),
-                    ee_fmt_num_col(se, 10),
-                    z,
-                    pv,
-                    ee_fmt_num_col(b - zcrit * se, 10),
-                    ee_fmt_num_col(b + zcrit * se, 10)
-                );
-            }
-            println!("{}", "-".repeat(78));
+            self.ee_print_mlexp_output(n_obs, ll, &param_names, &coefs, &ses, &lc_eqs, coeflegend);
         }
 
+        let vce_str = match &vce {
+            VceMode::Oim => "oim",
+            VceMode::Robust => "robust",
+            VceMode::Cluster(_) => "cluster",
+            VceMode::Hc2 => "hc2",
+            VceMode::Hc3 => "hc3",
+            VceMode::Ols => "ols",
+        };
         let mut eres = HashMap::new();
         eres.insert("cmd".to_string(), Cell::String("mlexp".to_string()));
         eres.insert("cmdline".to_string(), Cell::String(format!("mlexp {rest}")));
@@ -8260,7 +9410,13 @@ impl Interpreter {
         eres.insert("k".to_string(), Cell::Number(p as f64));
         eres.insert("k_eq".to_string(), Cell::Number(lincombs.len().max(1) as f64));
         eres.insert("converged".to_string(), Cell::Number(1.0));
-        eres.insert("vce".to_string(), Cell::String("oim".to_string()));
+        eres.insert("vce".to_string(), Cell::String(vce_str.to_string()));
+        if use_analytic_grad {
+            eres.insert("hasderiv".to_string(), Cell::String("yes".to_string()));
+        }
+        if !lc_eqs.is_empty() {
+            eres.insert("mlexp_lc_eqs".to_string(), Cell::String(lc_eqs.join(" ")));
+        }
         if let Some(g) = n_clust {
             eres.insert("N_clust".to_string(), Cell::Number(g as f64));
         }
@@ -8268,9 +9424,13 @@ impl Interpreter {
         if let Some((eq_name, terms)) = lincombs.iter().next() {
             let vlist: Vec<String> = terms
                 .iter()
-                .map(|&(_, vc)| match vc {
-                    Some(c) => ds.variables[c].name.clone(),
+                .map(|(pi, dt)| match dt {
+                    Some(DesignTerm::Continuous(c)) => ds.variables[*c].name.clone(),
                     None => "_cons".to_string(),
+                    Some(_) => param_names[*pi]
+                        .split_once(':')
+                        .map(|(_, n)| n.to_string())
+                        .unwrap_or_else(|| param_names[*pi].clone()),
                 })
                 .collect();
             eres.insert("mlexp_xb_eq".to_string(), Cell::String(eq_name.clone()));
@@ -8278,6 +9438,103 @@ impl Interpreter {
         }
         ee_commit_eclass_only(self, &param_names, &coefs, &vcov, sample_mask, None, eres, Vec::new());
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ee_print_mlexp_output(
+        &self,
+        n_obs: usize,
+        ll: f64,
+        param_names: &[String],
+        coefs: &[f64],
+        ses: &[f64],
+        lc_eqs: &[String],
+        coeflegend: bool,
+    ) {
+        let obs_s = coef_table::fmt_int_commas(n_obs);
+        println!("Maximum likelihood estimation");
+        println!();
+        println!(
+            "Log likelihood = {:<24}Number of obs = {obs_s}",
+            coef_table::fmt_g(ll, 10)
+        );
+        let p = param_names.len();
+        println!("{}", "-".repeat(78));
+        if coeflegend {
+            println!("{:>14}   {:>11}    Legend", "", "Coefficient");
+            println!("{}", "-".repeat(78));
+            let mut last_eq = String::new();
+            for i in 0..p {
+                let (lbl, legend) = if let Some((eq, cn)) = param_names[i].split_once(':') {
+                    let is_lc = lc_eqs.iter().any(|l| l == eq);
+                    if is_lc {
+                        if eq != last_eq {
+                            println!("{eq}");
+                            last_eq = eq.to_string();
+                        }
+                        (cn.to_string(), format!("_b[{eq}:{cn}]"))
+                    } else if cn == "_cons" {
+                        last_eq.clear();
+                        (format!("/{eq}"), format!("_b[{eq}:_cons]"))
+                    } else {
+                        last_eq.clear();
+                        (param_names[i].clone(), format!("_b[{}]", param_names[i]))
+                    }
+                } else {
+                    last_eq.clear();
+                    (param_names[i].clone(), format!("_b[{}]", param_names[i]))
+                };
+                println!(
+                    "{lbl:>14}   {}    {legend}",
+                    ee_fmt_num_col(coefs[i], 11)
+                );
+            }
+            println!("{}", "-".repeat(78));
+            return;
+        }
+        let zcrit = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
+        let lvl_txt = ee_fmt_level(self.level);
+        println!(
+            "{:>14}   {:>11} {:>10} {:>7} {:>8}     [{lvl_txt}% conf. interval]",
+            "", "Coefficient", "Std. err.", "z", "P>|z|"
+        );
+        println!("{}", "-".repeat(78));
+        let mut last_eq = String::new();
+        for i in 0..p {
+            let lbl = if let Some((eq, cn)) = param_names[i].split_once(':') {
+                let is_lc = lc_eqs.iter().any(|l| l == eq);
+                if is_lc {
+                    if eq != last_eq {
+                        println!("{eq}");
+                        last_eq = eq.to_string();
+                    }
+                    cn.to_string()
+                } else if cn == "_cons" {
+                    last_eq.clear();
+                    format!("/{eq}")
+                } else {
+                    last_eq.clear();
+                    param_names[i].clone()
+                }
+            } else {
+                last_eq.clear();
+                param_names[i].clone()
+            };
+            let b = coefs[i];
+            let se = ses[i];
+            let z = if se > 0.0 { b / se } else { 0.0 };
+            let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+            println!(
+                "{lbl:>14}   {} {} {:>7.2} {:>8.3}   {} {}",
+                ee_fmt_num_col(b, 11),
+                ee_fmt_num_col(se, 10),
+                z,
+                pv,
+                ee_fmt_num_col(b - zcrit * se, 10),
+                ee_fmt_num_col(b + zcrit * se, 10)
+            );
+        }
+        println!("{}", "-".repeat(78));
     }
 }
 
@@ -8295,6 +9552,153 @@ impl Interpreter {
         }
     }
 
+    pub(super) fn exec_npgraph(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let is_npk = matches!(
+            self.e_results.get("cmd"),
+            Some(Cell::String(c)) if c == "npregress"
+        ) && matches!(
+            self.e_results.get("subcmd"),
+            Some(Cell::String(s)) if s == "kernel"
+        );
+        if !is_npk {
+            return Err(rc_err(301, "npgraph is only valid after npregress kernel"));
+        }
+        let depvar_name = match self.e_results.get("depvar") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return Err(rc_err(301, "e(depvar) not found")),
+        };
+        let indep_str = match self.e_results.get("indepvars") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return Err(rc_err(301, "e(indepvars) not found")),
+        };
+        let indep_names: Vec<String> = indep_str.split_whitespace().map(str::to_string).collect();
+        if indep_names.len() != 1 {
+            return Err(rc_err(198, "npgraph requires a single-covariate npregress kernel model"));
+        }
+        let x_name = &indep_names[0];
+        let mean_var = match self.e_results.get("np_mean_var") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => format!("_Mean_{depvar_name}"),
+        };
+        let kernel_opt = match self.e_results.get("kernel") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => "epanechnikov".to_string(),
+        };
+        let bw0 = self
+            .e_matrices
+            .get("bwidth")
+            .and_then(|m| m.data.first().copied())
+            .unwrap_or(1.0);
+        let (_, opts_str) = split_comma(rest);
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        let (xs, ys, x_label, y_label) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let x_col = ds.column_index(x_name)?;
+            let y_col = ds.column_index(&depvar_name)?;
+            let xl = if ds.variables[x_col].label.is_empty() {
+                x_name.clone()
+            } else {
+                ds.variables[x_col].label.clone()
+            };
+            let yl = if ds.variables[y_col].label.is_empty() {
+                depvar_name.clone()
+            } else {
+                ds.variables[y_col].label.clone()
+            };
+            let mut pts: Vec<(f64, f64)> = Vec::new();
+            if let Some(m_col) = ds.variable_index(&mean_var) {
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if let Some(ref sm) = self.e_sample {
+                        if !sm.get(r).copied().unwrap_or(false) {
+                            continue;
+                        }
+                    }
+                    if let (Some(xv), Some(mv)) = (row[x_col].as_number(), row[m_col].as_number()) {
+                        pts.push((xv, mv));
+                    }
+                }
+            }
+            if pts.is_empty() {
+                // Fallback: recompute local-linear fit from e(bwidth)
+                let mut x_all = Vec::new();
+                let mut y_all = Vec::new();
+                for (r, row) in ds.rows.iter().enumerate() {
+                    if let Some(ref sm) = self.e_sample {
+                        if !sm.get(r).copied().unwrap_or(false) {
+                            continue;
+                        }
+                    }
+                    if let (Some(xv), Some(yv)) = (row[x_col].as_number(), row[y_col].as_number()) {
+                        x_all.push(xv);
+                        y_all.push(yv);
+                    }
+                }
+                let k_fn = |u: f64| -> f64 {
+                    match kernel_opt.as_str() {
+                        "gaussian" | "normal" => ee_normal_pdf(u),
+                        "biweight" | "quartic" => {
+                            if u.abs() <= 1.0 { 0.9375 * (1.0 - u * u).powi(2) } else { 0.0 }
+                        }
+                        "triangle" | "triangular" => (1.0 - u.abs()).max(0.0),
+                        "rectangle" | "uniform" => if u.abs() <= 1.0 { 0.5 } else { 0.0 },
+                        _ => {
+                            const SQRT_5: f64 = 2.236_067_977_499_79;
+                            if u.abs() <= SQRT_5 { 0.75 * (1.0 - (u * u) / 5.0) / SQRT_5 } else { 0.0 }
+                        }
+                    }
+                };
+                for &x0 in &x_all {
+                    let mut s0 = 0.0;
+                    let mut s1 = 0.0;
+                    let mut s2 = 0.0;
+                    let mut t0 = 0.0;
+                    let mut t1 = 0.0;
+                    for (&xi, &yi) in x_all.iter().zip(&y_all) {
+                        let d = xi - x0;
+                        let w = k_fn(d / bw0) / bw0;
+                        if w > 0.0 {
+                            s0 += w;
+                            s1 += w * d;
+                            s2 += w * d * d;
+                            t0 += w * yi;
+                            t1 += w * d * yi;
+                        }
+                    }
+                    let det = s0 * s2 - s1 * s1;
+                    if det.abs() > 1e-18 {
+                        pts.push((x0, (s2 * t0 - s1 * t1) / det));
+                    }
+                }
+            }
+            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+            let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+            (xs, ys, xl, yl)
+        };
+        if gopts.title.is_none() {
+            gopts.title = Some(format!("Mean function of {depvar_name}"));
+        }
+        if gopts.xtitle.is_none() {
+            gopts.xtitle = Some(x_label.clone());
+        }
+        if gopts.ytitle.is_none() {
+            gopts.ytitle = Some(y_label);
+        }
+        let series = vec![crate::graphics::Series {
+            label: format!("Mean function of {depvar_name}"),
+            kind: crate::graphics::PlotKind::Line,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        Ok(())
+    }
+
     fn exec_npregress_kernel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("npregress kernel", options);
@@ -8304,6 +9708,8 @@ impl Interpreter {
             .to_ascii_lowercase();
         let reps_opt = opts.value(&["reps"]);
         let seed_opt = opts.value(&["seed"]);
+        let predict_opt = opts.value(&["predict", "pred"]);
+        let noderivatives_top = opts.flag(&["noderivatives", "noderiv"]);
         opts.accept_flag(&["nolog", "coeflegend", "bwreplace"]);
         opts.accept_value(&[
             "level", "l", "estimator", "bwidth", "meanbwidth", "derivbwidth", "vce", "citype",
@@ -8715,12 +10121,77 @@ impl Interpreter {
             println!("{}", "-".repeat(78));
         }
 
+        // Parse predict() option: `predict(mean deriv)` or `predict(stub* [, replace noderivatives])`
+        let (pred_names_opt, pred_replace, pred_noderiv) = match &predict_opt {
+            None => (None, true, noderivatives_top),
+            Some(spec) => {
+                let (pvars, psub) = split_comma(spec);
+                let psub_low = psub.to_ascii_lowercase();
+                let do_replace = psub_low.contains("replace");
+                let do_noderiv = noderivatives_top || psub_low.contains("noderiv");
+                let toks = split_names(pvars.trim());
+                if toks.len() == 1 && toks[0].ends_with('*') {
+                    let stub = toks[0].trim_end_matches('*');
+                    let count = if do_noderiv { 1 } else { 1 + k_x };
+                    let names: Vec<String> = (1..=count).map(|i| format!("{stub}{i}")).collect();
+                    (Some(names), do_replace, do_noderiv)
+                } else {
+                    (Some(toks), do_replace, do_noderiv)
+                }
+            }
+        };
+        let mean_var_name = pred_names_opt
+            .as_ref()
+            .and_then(|v| v.first().cloned())
+            .unwrap_or_else(|| format!("_Mean_{depvar_name}"));
+        let deriv_var_names: Vec<String> = if pred_noderiv {
+            Vec::new()
+        } else {
+            (0..k_x)
+                .map(|j| {
+                    pred_names_opt
+                        .as_ref()
+                        .and_then(|v| v.get(j + 1).cloned())
+                        .unwrap_or_else(|| format!("_d_Mean_{depvar_name}_d{}", term_names[j]))
+                })
+                .collect()
+        };
+
+        // Store per-observation mean & derivative predictions in dataset
+        let n_rows_total = ds.row_count();
+        let mut pred_mean_col = vec![Cell::Missing; n_rows_total];
+        let mut pred_deriv_cols: Vec<Vec<Cell>> = (0..k_x)
+            .map(|_| vec![Cell::Missing; n_rows_total])
+            .collect();
+        let mut obs_pos = 0usize;
+        for (r, &in_s) in sample_mask.iter().enumerate() {
+            if !in_s {
+                continue;
+            }
+            if let Some((gm, _)) = ll_fit_at(&x_mat[obs_pos], &bw_mean, None, &all_idxs) {
+                if gm[0].is_finite() {
+                    pred_mean_col[r] = Cell::Number(gm[0]);
+                }
+            }
+            if !pred_noderiv {
+                if let Some((gd, _)) = ll_fit_at(&x_mat[obs_pos], &bw_deriv, None, &all_idxs) {
+                    for j in 0..k_x {
+                        if gd[j + 1].is_finite() {
+                            pred_deriv_cols[j][r] = Cell::Number(gd[j + 1]);
+                        }
+                    }
+                }
+            }
+            obs_pos += 1;
+        }
+
         let mut eres = HashMap::new();
         eres.insert("cmd".to_string(), Cell::String("npregress".to_string()));
         eres.insert("subcmd".to_string(), Cell::String("kernel".to_string()));
         eres.insert("cmdline".to_string(), Cell::String(format!("npregress kernel {rest}")));
         eres.insert("depvar".to_string(), Cell::String(depvar_name));
         eres.insert("indepvars".to_string(), Cell::String(term_names.join(" ")));
+        eres.insert("np_mean_var".to_string(), Cell::String(mean_var_name.clone()));
         eres.insert("N".to_string(), Cell::Number(n_obs as f64));
         eres.insert("r2".to_string(), Cell::Number(r2));
         eres.insert("kernel".to_string(), Cell::String(kernel_opt));
@@ -8731,6 +10202,7 @@ impl Interpreter {
             .collect::<Vec<_>>()
             .join(" ");
         eres.insert("kernel_is_disc".to_string(), Cell::String(is_disc_str));
+        let term_names_for_labels = term_names.clone();
         let bw_mat = StataMatrix {
             rows: 2,
             cols: k_x,
@@ -8740,6 +10212,53 @@ impl Interpreter {
             col_names: term_names,
             col_eqs: vec!["_".to_string(); k_x],
         };
+        // Commit mean/derivative columns to dataset (replacing existing system vars or when replace specified)
+        let write_np_col = |ds_mut: &mut Dataset,
+                            vname: String,
+                            vlabel: String,
+                            vals: Vec<Cell>,
+                            allow_replace: bool|
+         -> Result<(), String> {
+            if let Some(existing) = ds_mut.variable_index(&vname) {
+                if !allow_replace {
+                    return Err(rc_err(110, format!("variable {vname} already defined")));
+                }
+                for (r, cell) in vals.into_iter().enumerate() {
+                    if let Some(row) = ds_mut.rows.get_mut(r) {
+                        if let Some(slot) = row.get_mut(existing) {
+                            *slot = cell;
+                        }
+                    }
+                }
+                ds_mut.variables[existing].storage_type = VariableType::Double;
+                ds_mut.variables[existing].label = vlabel;
+            } else {
+                ds_mut.add_variable(vname, VariableType::Double, vals)?;
+                if let Some(meta) = ds_mut.variables.last_mut() {
+                    meta.label = vlabel;
+                }
+            }
+            Ok(())
+        };
+        if let Some(ds_mut) = self.dataset.as_mut() {
+            write_np_col(
+                ds_mut,
+                mean_var_name,
+                "Mean function".to_string(),
+                pred_mean_col,
+                pred_replace,
+            )?;
+            for (j, dvname) in deriv_var_names.into_iter().enumerate() {
+                let dlabel = format!("derivative of mean function w.r.t {}", term_names_for_labels[j]);
+                write_np_col(
+                    ds_mut,
+                    dvname,
+                    dlabel,
+                    std::mem::take(&mut pred_deriv_cols[j]),
+                    pred_replace,
+                )?;
+            }
+        }
         ee_commit_eclass_only(
             self,
             &names,

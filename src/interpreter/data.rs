@@ -2343,11 +2343,13 @@ impl Interpreter {
             println!("    Not matched                 {:>13}", n_unmatched);
             println!("        from master             {:>13}  (_merge==1)", counts[1]);
             println!("        from using              {:>13}  (_merge==2)", counts[2]);
-            println!("    Matched                     {:>13}", n_matched);
             if update {
+                println!("    Matched                     {:>13}", n_matched);
                 println!("        not updated             {:>13}  (_merge==3)", counts[3]);
                 println!("        missing updated         {:>13}  (_merge==4)", counts[4]);
                 println!("        nonmissing conflict     {:>13}  (_merge==5)", counts[5]);
+            } else {
+                println!("    Matched                     {:>13}  (_merge==3)", n_matched);
             }
             println!("    -----------------------------------------");
         }
@@ -3319,7 +3321,7 @@ impl Interpreter {
                     .collect();
                 println!("{}", line.join("  "));
             } else {
-                println!("Observations: {:>10}", n);
+                println!("Observations: {:>10}", coef_table::fmt_int_commas(n));
                 println!("   Variables: {:>10}", k);
                 if !short_mode {
                     println!(

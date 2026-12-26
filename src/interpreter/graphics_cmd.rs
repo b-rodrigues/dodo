@@ -203,9 +203,87 @@ impl Interpreter {
         let mut x_label = String::new();
 
         for layer in &layers {
-            let (l_main, _l_opts) = split_comma(layer);
+            let (l_main, l_opts) = split_comma(layer);
             let (ptype, l_rest) = split_word(l_main.trim());
-            let kind = match ptype.to_ascii_lowercase().as_str() {
+            let ptype_low = ptype.to_ascii_lowercase();
+            if ptype_low == "lpoly" {
+                let (var_str, qualifiers) = split_qualifiers(l_rest)?;
+                let lnames = split_names(&var_str);
+                if lnames.len() < 2 {
+                    return Err("twoway lpoly requires yvar and xvar".to_string());
+                }
+                let mut deg: usize = 0;
+                let mut bw_opt: Option<f64> = None;
+                let mut kern = "epanechnikov".to_string();
+                for opt in split_option_tokens(l_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["degree", "deg"]) {
+                        deg = inner.trim().parse::<usize>().unwrap_or(0);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
+                        bw_opt = inner.trim().parse::<f64>().ok();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
+                        kern = inner.trim().to_ascii_lowercase();
+                    }
+                }
+                let (xs, ys, xn) = {
+                    let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                    let yc = ds.column_index(&lnames[0])?;
+                    let xc = ds.column_index(&lnames[1])?;
+                    let mask = self.selected_mask(ds, &qualifiers)?;
+                    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let (Some(xv), Some(yv)) = (ds.rows[r][xc].as_number(), ds.rows[r][yc].as_number()) {
+                                xs.push(xv);
+                                ys.push(yv);
+                            }
+                        }
+                    }
+                    (xs, ys, ds.variables[xc].name.clone())
+                };
+                if x_label.is_empty() {
+                    x_label = xn;
+                }
+                if xs.len() >= deg + 2 {
+                    let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+                    let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                    let rng = (xmax - xmin).max(1e-12);
+                    let bw = bw_opt.unwrap_or(0.2 * rng);
+                    let ng = xs.len().min(50).max(2);
+                    let step = rng / ((ng - 1) as f64);
+                    let gxs: Vec<f64> = (0..ng).map(|i| xmin + i as f64 * step).collect();
+                    let p1 = deg + 1;
+                    let gys: Vec<f64> = gxs.iter().map(|&x0| {
+                        let mut xtx = vec![vec![0.0_f64; p1]; p1];
+                        let mut xty = vec![0.0_f64; p1];
+                        for i in 0..xs.len() {
+                            let u = (xs[i] - x0) / bw;
+                            let w = match kern.as_str() {
+                                "epan2" => if u.abs() < 1.0 { 0.75 * (1.0 - u * u) } else { 0.0 },
+                                "gaussian" | "normal" => (-0.5 * u * u).exp() / (2.0 * std::f64::consts::PI).sqrt(),
+                                _ => if u.abs() < 5.0_f64.sqrt() { 0.75 * (1.0 - u * u / 5.0) / 5.0_f64.sqrt() } else { 0.0 },
+                            };
+                            if w <= 0.0 { continue; }
+                            let mut pw = vec![1.0_f64; p1];
+                            for j in 1..p1 { pw[j] = pw[j - 1] * (xs[i] - x0); }
+                            for a in 0..p1 {
+                                xty[a] += w * pw[a] * ys[i];
+                                for b in 0..p1 { xtx[a][b] += w * pw[a] * pw[b]; }
+                            }
+                        }
+                        crate::regression::invert_matrix(&xtx)
+                            .map(|inv| (0..p1).map(|c| inv[0][c] * xty[c]).sum::<f64>())
+                            .unwrap_or(0.0)
+                    }).collect();
+                    all_series.push(crate::graphics::Series {
+                        label: "lpoly smooth".to_string(),
+                        kind: crate::graphics::PlotKind::Line,
+                        xs: gxs,
+                        ys: gys,
+                    });
+                }
+                continue;
+            }
+            let kind = match ptype_low.as_str() {
                 "scatter" | "sc" => crate::graphics::PlotKind::Scatter,
                 "line" => crate::graphics::PlotKind::Line,
                 "connected" | "con" | "conn" => crate::graphics::PlotKind::Connected,
@@ -544,18 +622,50 @@ impl Interpreter {
         let mut bw = 0.8_f64;
         let mut gen_var: Option<String> = None;
         let mut nograph = false;
-        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let mut adjust = false;
+        let mut logit_opt = false;
+        let mut mean_opt = false;
+        let mut noweight = false;
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
         for opt in split_option_tokens(opts_str) {
             let low = opt.to_ascii_lowercase();
             if low == "nograph" || low == "nogr" {
                 nograph = true;
+            } else if low == "adjust" || low == "adj" {
+                adjust = true;
+            } else if low == "logit" {
+                logit_opt = true;
+            } else if low == "mean" {
+                mean_opt = true;
+            } else if low == "noweight" || low == "now" {
+                noweight = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
                 bw = inner.trim().parse::<f64>().unwrap_or(0.8).clamp(0.01, 1.0);
             } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
                 gen_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["ylabel", "ylab"]) {
+                // Parse pairs like: 0 "Domestic" 1 "Foreign"
+                let mut rest_yl = inner.trim();
+                while !rest_yl.is_empty() {
+                    let (tok, after) = split_word(rest_yl);
+                    if let Ok(v) = tok.parse::<f64>() {
+                        let at = after.trim();
+                        if let Some(qch) = at.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                            if let Some(end_q) = at[1..].find(qch) {
+                                let lbl = at[1..1 + end_q].to_string();
+                                gopts.ylabel_map.push((v, lbl));
+                                rest_yl = at[2 + end_q..].trim();
+                                continue;
+                            }
+                        }
+                        rest_yl = at;
+                    } else {
+                        break;
+                    }
+                }
             }
         }
-        let (rows, xs, ys, xname, yname) = {
+        let (rows, xs, ys, xname, yname, xlabel, ylabel) = {
             let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let yc = ds.column_index(&names[0])?;
             let xc = ds.column_index(&names[1])?;
@@ -570,7 +680,9 @@ impl Interpreter {
                     }
                 }
             }
-            (rows, xs, ys, names[1].clone(), names[0].clone())
+            let xl = ds.variables[xc].label.clone();
+            let yl = ds.variables[yc].label.clone();
+            (rows, xs, ys, names[1].clone(), names[0].clone(), xl, yl)
         };
         let n = xs.len();
         if n < 3 {
@@ -589,8 +701,12 @@ impl Interpreter {
             let mut swy = 0.0;
             let mut swxy = 0.0;
             for &(d, j) in &dists[..k] {
-                let u = (d / dmax).min(1.0);
-                let w = (1.0 - u * u * u).powi(3);
+                let w = if noweight {
+                    1.0
+                } else {
+                    let u = (d / dmax).min(1.0);
+                    (1.0 - u * u * u).powi(3)
+                };
                 let dx = xs[j] - x0;
                 sw += w;
                 swx += w * dx;
@@ -598,14 +714,35 @@ impl Interpreter {
                 swy += w * ys[j];
                 swxy += w * dx * ys[j];
             }
-            let det = sw * swxx - swx * swx;
-            yhat[i] = if det.abs() > 1e-15 {
-                (swxx * swy - swx * swxy) / det
-            } else if sw > 0.0 {
-                swy / sw
+            if mean_opt {
+                yhat[i] = if sw > 0.0 { swy / sw } else { ys[i] };
             } else {
-                ys[i]
-            };
+                let det = sw * swxx - swx * swx;
+                yhat[i] = if det.abs() > 1e-15 {
+                    (swxx * swy - swx * swxy) / det
+                } else if sw > 0.0 {
+                    swy / sw
+                } else {
+                    ys[i]
+                };
+            }
+        }
+        if adjust {
+            let mean_y = ys.iter().sum::<f64>() / (n as f64);
+            let mean_yh = yhat.iter().sum::<f64>() / (n as f64);
+            if mean_yh.abs() > 1e-15 {
+                let factor = mean_y / mean_yh;
+                for v in &mut yhat {
+                    *v *= factor;
+                }
+            }
+        }
+        if logit_opt {
+            let eps = 1.0 / (2.0 * (n as f64));
+            for v in &mut yhat {
+                let p = v.clamp(eps, 1.0 - eps);
+                *v = (p / (1.0 - p)).ln();
+            }
         }
         if let Some(ref gn) = gen_var {
             let ds = self.dataset.as_mut().unwrap();
@@ -629,14 +766,37 @@ impl Interpreter {
         self.r_results.insert("bwidth".to_string(), Cell::Number(bw));
         self.r_results.insert("N".to_string(), Cell::Number(n as f64));
         if !nograph {
+            if gopts.title.is_none() {
+                gopts.title = Some("Lowess smoother".to_string());
+            }
+            if gopts.subtitle.is_none() {
+                if logit_opt {
+                    gopts.subtitle = Some("Logit transformed smooth".to_string());
+                } else if adjust {
+                    gopts.subtitle = Some("Mean adjusted smooth".to_string());
+                }
+            }
+            if gopts.note.is_none() {
+                gopts.note = Some(format!("bandwidth = {}", coef_table::fmt_g(bw, 8)));
+            }
+            if gopts.xtitle.is_none() && !xlabel.is_empty() {
+                gopts.xtitle = Some(xlabel);
+            }
+            if gopts.ytitle.is_none() && !ylabel.is_empty() {
+                gopts.ytitle = Some(ylabel);
+            }
             let mut order: Vec<usize> = (0..n).collect();
             order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
             let sxs: Vec<f64> = order.iter().map(|&i| xs[i]).collect();
             let sys: Vec<f64> = order.iter().map(|&i| yhat[i]).collect();
-            let series = vec![
-                crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys },
-                crate::graphics::Series { label: "lowess".to_string(), kind: crate::graphics::PlotKind::Line, xs: sxs, ys: sys },
-            ];
+            let series = if logit_opt {
+                vec![crate::graphics::Series { label: "lowess".to_string(), kind: crate::graphics::PlotKind::Line, xs: sxs, ys: sys }]
+            } else {
+                vec![
+                    crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys },
+                    crate::graphics::Series { label: "lowess".to_string(), kind: crate::graphics::PlotKind::Line, xs: sxs, ys: sys },
+                ]
+            };
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
             self.last_graph_svg = Some(svg);
@@ -656,28 +816,37 @@ impl Interpreter {
         }
         let mut degree: usize = 0;
         let mut bw_opt: Option<f64> = None;
+        let mut pw_opt: Option<f64> = None;
         let mut kernel = "epanechnikov".to_string();
         let mut n_grid: Option<usize> = None;
+        let mut at_var: Option<String> = None;
         let mut gen_vars: Vec<String> = Vec::new();
+        let mut ci_opt = false;
         let mut nograph = false;
-        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
         for opt in split_option_tokens(opts_str) {
             let low = opt.to_ascii_lowercase();
             if low == "nograph" || low == "nogr" {
                 nograph = true;
+            } else if low == "ci" {
+                ci_opt = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["degree", "deg"]) {
                 degree = inner.trim().parse::<usize>().unwrap_or(0);
             } else if let Some(inner) = parse_paren_option(&opt, &["bwidth", "bw"]) {
                 bw_opt = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid bwidth({inner})"))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["pwidth", "pw"]) {
+                pw_opt = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid pwidth({inner})"))?);
             } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
                 kernel = inner.trim().to_ascii_lowercase();
             } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                 n_grid = inner.trim().parse::<usize>().ok();
+            } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+                at_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
                 gen_vars = split_names(&inner);
             }
         }
-        let (xs, ys, xname, yname) = {
+        let (xs, ys, xname, yname, xlabel, ylabel, at_vals) = {
             let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let yc = ds.column_index(&names[0])?;
             let xc = ds.column_index(&names[1])?;
@@ -691,7 +860,19 @@ impl Interpreter {
                     }
                 }
             }
-            (xs, ys, names[1].clone(), names[0].clone())
+            let av: Option<Vec<f64>> = if let Some(ref an) = at_var {
+                let ac = ds.column_index(an)?;
+                let mut v = Vec::new();
+                for r in 0..ds.row_count() {
+                    if let Some(x) = ds.rows[r][ac].as_number() {
+                        v.push(x);
+                    }
+                }
+                Some(v)
+            } else {
+                None
+            };
+            (xs, ys, names[1].clone(), names[0].clone(), ds.variables[xc].label.clone(), ds.variables[yc].label.clone(), av)
         };
         let n = xs.len();
         if n < degree + 2 {
@@ -779,9 +960,14 @@ impl Interpreter {
                 0.2 * rng
             }
         });
-        let ng = n_grid.unwrap_or_else(|| n.min(50)).max(2);
-        let step = rng / ((ng - 1) as f64);
-        let gxs: Vec<f64> = (0..ng).map(|i| xmin + i as f64 * step).collect();
+        let gxs: Vec<f64> = if let Some(av) = at_vals {
+            av
+        } else {
+            let ng0 = n_grid.unwrap_or_else(|| n.min(50)).max(2);
+            let step = rng / ((ng0 - 1) as f64);
+            (0..ng0).map(|i| xmin + i as f64 * step).collect()
+        };
+        let ng = gxs.len();
         let p1 = degree + 1;
         let gys: Vec<f64> = gxs
             .iter()
@@ -822,7 +1008,20 @@ impl Interpreter {
                     .unwrap_or(0.0)
             })
             .collect();
-        if gen_vars.len() >= 2 {
+        if gen_vars.len() == 1 && at_var.is_some() {
+            let ds = self.dataset.as_mut().unwrap();
+            let nrows = ds.row_count();
+            ds.variables.push(VariableMeta {
+                name: gen_vars[0].clone(),
+                storage_type: VariableType::Float,
+                format: "%9.0g".to_string(),
+                value_label: String::new(),
+                label: String::new(),
+            });
+            for r in 0..nrows {
+                ds.rows[r].push(gys.get(r).map_or(Cell::Missing, |&v| Cell::Number(v)));
+            }
+        } else if gen_vars.len() >= 2 {
             let ds = self.dataset.as_mut().unwrap();
             let nrows = ds.row_count();
             for (nm, vals) in [(gen_vars[0].as_str(), &gxs), (gen_vars[1].as_str(), &gys)] {
@@ -838,22 +1037,66 @@ impl Interpreter {
                 }
             }
         }
+        let pw = if ci_opt { pw_opt.unwrap_or(1.5 * bw) } else { pw_opt.unwrap_or(f64::NAN) };
         self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
         self.r_results.insert("bwidth".to_string(), Cell::Number(bw));
         self.r_results.insert("degree".to_string(), Cell::Number(degree as f64));
         self.r_results.insert("ngrid".to_string(), Cell::Number(ng as f64));
         self.r_results.insert("kernel".to_string(), Cell::String(kernel.clone()));
+        if pw.is_finite() {
+            self.r_results.insert("pwidth".to_string(), Cell::Number(pw));
+        }
         if !nograph {
-            let series = vec![
-                crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys },
-                crate::graphics::Series { label: "lpoly".to_string(), kind: crate::graphics::PlotKind::Line, xs: gxs, ys: gys },
+            if gopts.title.is_none() {
+                gopts.title = Some("Local polynomial smooth".to_string());
+            }
+            if gopts.note.is_none() {
+                let note = if ci_opt && pw.is_finite() {
+                    format!("kernel = {kernel}, degree = {degree}, bandwidth = {bw:.2}, pwidth = {pw:.2}")
+                } else {
+                    format!("kernel = {kernel}, degree = {degree}, bandwidth = {bw:.2}")
+                };
+                gopts.note = Some(note);
+            }
+            if gopts.xtitle.is_none() && !xlabel.is_empty() {
+                gopts.xtitle = Some(xlabel);
+            }
+            if gopts.ytitle.is_none() && !ylabel.is_empty() {
+                gopts.ytitle = Some(ylabel);
+            }
+            let mut series = vec![
+                crate::graphics::Series { label: "lpoly smooth".to_string(), kind: crate::graphics::PlotKind::Line, xs: gxs.clone(), ys: gys.clone() },
             ];
+            if ci_opt {
+                // Approximate pointwise 95% CI band around local polynomial smooth
+                let mut rss = 0.0;
+                for i in 0..n {
+                    let mut best = 0usize;
+                    let mut bd = f64::INFINITY;
+                    for (j, &gx) in gxs.iter().enumerate() {
+                        let d = (gx - xs[i]).abs();
+                        if d < bd { bd = d; best = j; }
+                    }
+                    rss += (ys[i] - gys[best]).powi(2);
+                }
+                let sd = (rss / (n.saturating_sub(degree + 1).max(1) as f64)).sqrt();
+                let se_band = 1.96 * sd * (bw / rng).max(0.05).sqrt() * 0.5;
+                series.push(crate::graphics::Series { label: "95% CI".to_string(), kind: crate::graphics::PlotKind::Line, xs: gxs.clone(), ys: gys.iter().map(|v| v - se_band).collect() });
+                series.push(crate::graphics::Series { label: "95% CI".to_string(), kind: crate::graphics::PlotKind::Line, xs: gxs, ys: gys.iter().map(|v| v + se_band).collect() });
+            } else {
+                series.insert(0, crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys });
+            }
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
             self.last_graph_svg = Some(svg);
         }
         if !quiet {
-            println!("kernel = {kernel}, degree = {degree}, bandwidth = {bw:.2}");
+            if ci_opt && pw.is_finite() {
+                println!("kernel = {kernel}, degree = {degree}, bandwidth = {bw:.2}, pwidth = {pw:.2}");
+            } else {
+                println!("kernel = {kernel}, degree = {degree}, bandwidth = {bw:.2}");
+            }
         }
         Ok(())
     }

@@ -28,8 +28,11 @@ pub struct Series {
 #[derive(Debug, Clone, Default)]
 pub struct GraphOptions {
     pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub note: Option<String>,
     pub xtitle: Option<String>,
     pub ytitle: Option<String>,
+    pub ylabel_map: Vec<(f64, String)>,
     pub bins: Option<usize>,
     pub discrete: bool,
     pub hist_mode: HistMode,
@@ -274,9 +277,24 @@ pub fn render_histogram_svg(
     // Titles
     if let Some(ref title) = opts.title {
         svg.push_str(&format!(
-            "<text x=\"{:.2}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+            "<text x=\"{:.2}\" y=\"26\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
             w / 2.0,
             xml_escape(title)
+        ));
+    }
+    if let Some(ref sub) = opts.subtitle {
+        let sy_sub = if opts.title.is_some() { 44.0 } else { 24.0 };
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{sy_sub:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#333333\">{}</text>\n",
+            w / 2.0,
+            xml_escape(sub)
+        ));
+    }
+    if let Some(ref note) = opts.note {
+        svg.push_str(&format!(
+            "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#555555\">{}</text>\n",
+            h - 6.0,
+            xml_escape(note)
         ));
     }
     let xt = opts.xtitle.as_deref().unwrap_or(vname);
@@ -342,11 +360,15 @@ pub fn render_twoway_svg(
 
     let show_legend = series_list.len() > 1;
     let w = 720.0;
-    let h = if show_legend { 530.0 } else { 500.0 };
+    let extra_top = (if opts.title.is_some() { 25.0 } else { 0.0 })
+        + (if opts.subtitle.is_some() { 18.0 } else { 0.0 });
+    let extra_bot = (if show_legend { 30.0 } else { 0.0 })
+        + (if opts.note.is_some() { 18.0 } else { 0.0 });
+    let h = 500.0 + extra_bot + if opts.subtitle.is_some() { 18.0 } else { 0.0 };
     let ml = 75.0;
     let mr = 30.0;
-    let mt = if opts.title.is_some() { 55.0 } else { 30.0 };
-    let mb = if show_legend { 95.0 } else { 65.0 };
+    let mt = 30.0 + extra_top;
+    let mb = 65.0 + extra_bot;
     let pw = w - ml - mr;
     let ph = h - mt - mb;
 
@@ -365,6 +387,12 @@ pub fn render_twoway_svg(
     // Gridlines and y ticks
     for &yt in &y_ticks {
         let py = sy(yt);
+        let y_lbl = opts
+            .ylabel_map
+            .iter()
+            .find(|(v, _)| (*v - yt).abs() < 1e-6)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| format_tick(yt));
         svg.push_str(&format!(
             "<line x1=\"{ml}\" y1=\"{py:.2}\" x2=\"{}\" y2=\"{py:.2}\" stroke=\"#e6ecec\" stroke-width=\"1\"/>\n",
             ml + pw
@@ -373,7 +401,7 @@ pub fn render_twoway_svg(
             "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#222222\">{}</text>\n",
             ml - 8.0,
             py + 4.0,
-            xml_escape(&format_tick(yt))
+            xml_escape(&y_lbl)
         ));
     }
 
@@ -463,9 +491,24 @@ pub fn render_twoway_svg(
     // Titles
     if let Some(ref title) = opts.title {
         svg.push_str(&format!(
-            "<text x=\"{:.2}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
+            "<text x=\"{:.2}\" y=\"26\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"bold\" fill=\"#1e2d53\">{}</text>\n",
             w / 2.0,
             xml_escape(title)
+        ));
+    }
+    if let Some(ref sub) = opts.subtitle {
+        let sy_sub = if opts.title.is_some() { 44.0 } else { 24.0 };
+        svg.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{sy_sub:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#333333\">{}</text>\n",
+            w / 2.0,
+            xml_escape(sub)
+        ));
+    }
+    if let Some(ref note) = opts.note {
+        svg.push_str(&format!(
+            "<text x=\"{ml:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"sans-serif\" font-size=\"10\" fill=\"#555555\">{}</text>\n",
+            h - 6.0,
+            xml_escape(note)
         ));
     }
     let xt = opts.xtitle.as_deref().unwrap_or(x_label);

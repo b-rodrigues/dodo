@@ -1655,6 +1655,14 @@ impl Interpreter {
                 println!("Expression: Pr({}), predict()", reg.depvar_name);
             } else if is_ivqregress {
                 println!("Expression: Linear predictor, predict()");
+            } else if let Some(ref pr_raw) = predict_opt_raw {
+                let pr_low = pr_raw.to_ascii_lowercase();
+                if pr_low.starts_with("ystar(") && reg.kind == ModelKind::Tobit {
+                    let lo = pr_raw.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-').split(',').next().unwrap_or("0").trim();
+                    println!("Expression: E({}*|{}>{lo}), predict({})", reg.depvar_name, reg.depvar_name, pr_raw);
+                } else {
+                    println!("Expression: Linear prediction, predict({pr_raw})");
+                }
             } else {
                 println!("Expression: Linear prediction, predict()");
             }

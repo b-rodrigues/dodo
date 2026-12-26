@@ -2093,35 +2093,109 @@ impl Interpreter {
     pub(super) fn exec_sdtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut by_var: Option<String> = None;
+        let mut level = self.level;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
-                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l", "lev"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
             } else {
                 return Err(format!("sdtest option is not implemented: {opt}"));
             }
         }
         let (spec_str, qualifiers) = split_qualifiers(main)?;
-        let sample_sd = |vals: &[f64]| -> (usize, f64) {
+        let sample_sd = |vals: &[f64]| -> (usize, f64, f64) {
             let n = vals.len();
-            if n < 2 {
-                return (n, 0.0);
+            if n == 0 {
+                return (0, 0.0, 0.0);
             }
             let mean = vals.iter().sum::<f64>() / (n as f64);
+            if n < 2 {
+                return (n, mean, 0.0);
+            }
             let var = vals.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / ((n - 1) as f64);
-            (n, var.sqrt())
+            (n, mean, var.sqrt())
+        };
+        let print_var_ratio = |col_hdr: &str, lbl1: &str, lbl2: &str, v1: &[f64], v2: &[f64], lvl: f64| {
+            let (n1, m1, sd1) = sample_sd(v1);
+            let (n2, m2, sd2) = sample_sd(v2);
+            let mut combined = Vec::with_capacity(n1 + n2);
+            combined.extend_from_slice(v1);
+            combined.extend_from_slice(v2);
+            let (nc, mc, sdc) = sample_sd(&combined);
+            let df1 = (n1 - 1) as f64;
+            let df2 = (n2 - 1) as f64;
+            let dfc = (nc - 1) as f64;
+            let alpha = 1.0 - lvl / 100.0;
+            let se1 = sd1 / (n1 as f64).sqrt();
+            let se2 = sd2 / (n2 as f64).sqrt();
+            let sec = sdc / (nc as f64).sqrt();
+            let t1 = crate::regression::t_inv_two_sided(alpha, df1);
+            let t2 = crate::regression::t_inv_two_sided(alpha, df2);
+            let tc = crate::regression::t_inv_two_sided(alpha, dfc);
+            let f = (sd1 * sd1) / (sd2 * sd2);
+            let p_u = f_sf(f, df1, df2);
+            let p_l = 1.0 - p_u;
+            let p = (2.0 * p_l.min(p_u)).min(1.0);
+            let two_lbl = if p_l <= p_u { "2*Pr(F < f)" } else { "2*Pr(F > f)" };
+            let lvl_txt = coef_table::fmt_level(lvl);
+            println!("Variance ratio test");
+            println!();
+            println!("{col_hdr:>8}     Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]");
+            println!("---------------------------------------------------------------------------");
+            println!(
+                "{lbl1:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                n1,
+                coef_table::fmt_g(m1, 9),
+                coef_table::fmt_g(se1, 9),
+                coef_table::fmt_g(sd1, 9),
+                coef_table::fmt_g(m1 - t1 * se1, 9),
+                coef_table::fmt_g(m1 + t1 * se1, 9),
+            );
+            println!(
+                "{lbl2:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                n2,
+                coef_table::fmt_g(m2, 9),
+                coef_table::fmt_g(se2, 9),
+                coef_table::fmt_g(sd2, 9),
+                coef_table::fmt_g(m2 - t2 * se2, 9),
+                coef_table::fmt_g(m2 + t2 * se2, 9),
+            );
+            println!("---------------------------------------------------------------------------");
+            println!(
+                "Combined   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                nc,
+                coef_table::fmt_g(mc, 9),
+                coef_table::fmt_g(sec, 9),
+                coef_table::fmt_g(sdc, 9),
+                coef_table::fmt_g(mc - tc * sec, 9),
+                coef_table::fmt_g(mc + tc * sec, 9),
+            );
+            println!("---------------------------------------------------------------------------");
+            println!("    ratio = sd({lbl1}) / sd({lbl2})                                f = {f:>8.4}");
+            println!("H0: ratio = 1                                   Degrees of freedom = {df1:>4.0}, {df2:.0}");
+            println!();
+            println!("    Ha: ratio < 1               Ha: ratio != 1               Ha: ratio > 1");
+            println!("  Pr(F < f) = {p_l:.4}          {two_lbl} = {p:.4}          Pr(F > f) = {p_u:.4}");
         };
 
         if let Some(eq_pos) = spec_str.find("==") {
             let lhs = spec_str[..eq_pos].trim();
             let rhs = spec_str[eq_pos + 2..].trim();
-            let (v1, rhs_is_var, v2, sd0) = {
+            let (name1, v1, rhs_is_var, name2, v2, sd0) = {
                 let ds = self
                     .dataset
                     .as_ref()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let c1 = ds.column_index(lhs)?;
+                let name1 = ds.variables[c1].name.clone();
                 let mask = self.selected_mask(ds, &qualifiers)?;
                 let vals1: Vec<f64> = ds
                     .rows
@@ -2131,6 +2205,7 @@ impl Interpreter {
                     .filter_map(|(_, row)| row[c1].as_number())
                     .collect();
                 if let Some(c2) = ds.variable_index(rhs) {
+                    let name2 = ds.variables[c2].name.clone();
                     let vals2: Vec<f64> = ds
                         .rows
                         .iter()
@@ -2138,18 +2213,18 @@ impl Interpreter {
                         .filter(|&(r, _)| mask[r])
                         .filter_map(|(_, row)| row[c2].as_number())
                         .collect();
-                    (vals1, true, vals2, 0.0)
+                    (name1, vals1, true, name2, vals2, 0.0)
                 } else {
                     let env = self.scalar_env();
                     let sd0 = evaluate(rhs, &env)?
                         .as_number()
                         .ok_or_else(|| format!("invalid sdtest null value: {rhs}"))?;
-                    (vals1, false, Vec::new(), sd0)
+                    (name1, vals1, false, String::new(), Vec::new(), sd0)
                 }
             };
             self.r_results.clear();
             if !rhs_is_var {
-                let (n, sd) = sample_sd(&v1);
+                let (n, mean_v, sd) = sample_sd(&v1);
                 if n < 2 || sd0 <= 0.0 {
                     return Err("sdtest requires at least 2 observations and positive null sd".to_string());
                 }
@@ -2158,6 +2233,7 @@ impl Interpreter {
                 let p_u = chi2_sf(chi2, df);
                 let p_l = 1.0 - p_u;
                 let p = (2.0 * p_l.min(p_u)).min(1.0);
+                let two_lbl = if p_u <= p_l { "2*Pr(C > c)" } else { "2*Pr(C < c)" };
                 self.r_results.insert("N".to_string(), Cell::Number(n as f64));
                 self.r_results.insert("sd".to_string(), Cell::Number(sd));
                 self.r_results.insert("df".to_string(), Cell::Number(df));
@@ -2166,15 +2242,16 @@ impl Interpreter {
                 self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
                 self.r_results.insert("p".to_string(), Cell::Number(p));
                 if !quiet {
-                    println!("Variance ratio test");
-                    println!();
-                    println!("Variable     Obs        Mean    Std. err.   Std. dev.   [95% conf. interval]");
-                    println!("-----------------------------------------------------------------------------");
-                    let mean_v = v1.iter().sum::<f64>() / (n as f64);
                     let se_v = sd / (n as f64).sqrt();
-                    let t_c = crate::regression::t_inv_two_sided(0.05, df);
+                    let t_c = crate::regression::t_inv_two_sided(1.0 - level / 100.0, df);
+                    let lvl_txt = coef_table::fmt_level(level);
+                    let sd0_txt = coef_table::fmt_g(sd0, 9);
+                    println!("One-sample test of variance");
+                    println!();
+                    println!("Variable     Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]");
+                    println!("---------------------------------------------------------------------------");
                     println!(
-                        "{lhs:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                        "{name1:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
                         n,
                         coef_table::fmt_g(mean_v, 9),
                         coef_table::fmt_g(se_v, 9),
@@ -2182,17 +2259,17 @@ impl Interpreter {
                         coef_table::fmt_g(mean_v - t_c * se_v, 9),
                         coef_table::fmt_g(mean_v + t_c * se_v, 9),
                     );
+                    println!("---------------------------------------------------------------------------");
+                    println!("    sd = sd({name1})                                        c = chi2 = {chi2:>8.4}");
+                    println!("H0: sd = {sd0_txt}                                    Degrees of freedom = {df:>8.0}");
                     println!();
-                    println!("    sd = sd({lhs})                                              chi2 = {chi2:>8.4}");
-                    println!("H0: sd = {sd0}                                 Degrees of freedom = {df:>8.0}");
-                    println!();
-                    println!("    Ha: sd < {sd0}             Ha: sd != {sd0}             Ha: sd > {sd0}");
-                    println!("  Pr(C < c) = {p_l:.4}      2*Pr(C > c) = {p:.4}        Pr(C > c) = {p_u:.4}");
+                    println!("    Ha: sd < {sd0_txt}             Ha: sd != {sd0_txt}             Ha: sd > {sd0_txt}");
+                    println!("  Pr(C < c) = {p_l:.4}      {two_lbl} = {p:.4}        Pr(C > c) = {p_u:.4}");
                 }
                 return Ok(());
             } else {
-                let (n1, sd1) = sample_sd(&v1);
-                let (n2, sd2) = sample_sd(&v2);
+                let (n1, _m1, sd1) = sample_sd(&v1);
+                let (n2, _m2, sd2) = sample_sd(&v2);
                 if n1 < 2 || n2 < 2 || sd2 <= 0.0 {
                     return Err("sdtest requires at least 2 observations per group".to_string());
                 }
@@ -2213,7 +2290,7 @@ impl Interpreter {
                 self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
                 self.r_results.insert("p".to_string(), Cell::Number(p));
                 if !quiet {
-                    println!("Variance ratio test: F({df1:.0}, {df2:.0}) = {f:.4}, p = {p:.4}");
+                    print_var_ratio("Variable", &name1, &name2, &v1, &v2, level);
                 }
                 return Ok(());
             }
@@ -2221,15 +2298,16 @@ impl Interpreter {
 
         let gvar = by_var.ok_or_else(|| "sdtest requires '== #' or 'by(groupvar)'".to_string())?;
         let vname = spec_str.trim();
-        let (v1, v2) = {
+        let (lbl1, v1, lbl2, v2) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let vc = ds.column_index(vname)?;
             let gc = ds.column_index(&gvar)?;
+            let gname = ds.variables[gc].name.clone();
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gmap: HashMap<String, (String, Vec<f64>)> = HashMap::new();
             let mut gkeys: Vec<String> = Vec::new();
             for (r, row) in ds.rows.iter().enumerate() {
                 if !mask[r] {
@@ -2237,15 +2315,20 @@ impl Interpreter {
                 }
                 if let Some(xv) = row[vc].as_number() {
                     if !row[gc].is_missing() {
-                        let k = match &row[gc] {
-                            Cell::Number(v) => format!("{v:020.6}"),
-                            Cell::String(s) => s.clone(),
+                        let (k, lbl) = match &row[gc] {
+                            Cell::Number(v) => {
+                                let disp = coef_table::fmt_g(*v, 9);
+                                let l = coef_table::lookup_value_label(Some(ds), &gname, &disp)
+                                    .unwrap_or(disp);
+                                (format!("{v:020.6}"), l)
+                            }
+                            Cell::String(s) => (s.clone(), s.clone()),
                             _ => continue,
                         };
                         if !gmap.contains_key(&k) {
                             gkeys.push(k.clone());
                         }
-                        gmap.entry(k).or_default().push(xv);
+                        gmap.entry(k).or_insert_with(|| (lbl, Vec::new())).1.push(xv);
                     }
                 }
             }
@@ -2253,13 +2336,15 @@ impl Interpreter {
             if gkeys.len() != 2 {
                 return Err(format!("sdtest by({gvar}) requires exactly 2 groups, found {}", gkeys.len()));
             }
-            (
-                gmap.remove(&gkeys[0]).unwrap_or_default(),
-                gmap.remove(&gkeys[1]).unwrap_or_default(),
-            )
+            let (l1, vals1) = gmap.remove(&gkeys[0]).unwrap_or_default();
+            let (l2, vals2) = gmap.remove(&gkeys[1]).unwrap_or_default();
+            (l1, vals1, l2, vals2)
         };
-        let (n1, sd1) = sample_sd(&v1);
-        let (n2, sd2) = sample_sd(&v2);
+        let (n1, _m1, sd1) = sample_sd(&v1);
+        let (n2, _m2, sd2) = sample_sd(&v2);
+        if n1 < 2 || n2 < 2 || sd2 <= 0.0 {
+            return Err("sdtest requires at least 2 observations per group".to_string());
+        }
         let df1 = (n1 - 1) as f64;
         let df2 = (n2 - 1) as f64;
         let f = (sd1 * sd1) / (sd2 * sd2);
@@ -2278,9 +2363,222 @@ impl Interpreter {
         self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
         self.r_results.insert("p".to_string(), Cell::Number(p));
         if !quiet {
-            println!("Variance ratio test: F({df1:.0}, {df2:.0}) = {f:.4}, p = {p:.4}");
+            print_var_ratio("Group", &lbl1, &lbl2, &v1, &v2, level);
         }
         Ok(())
+    }
+
+    /// `[R] sdtest` immediate `sdtesti` (4-arg one-sample & 6-arg two-sample variance-comparison test).
+    pub(super) fn exec_sdtesti(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut level = self.level;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["level", "l", "lev"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
+            } else {
+                return Err(crate::errors::rc_err(198, format!("sdtesti option is not implemented: {opt}")));
+            }
+        }
+        let env = self.scalar_env();
+        let toks: Vec<&str> = main.split_whitespace().collect();
+        let parse_req_num = |tok: &str| -> Result<f64, String> {
+            match evaluate(tok, &env)? {
+                Cell::Number(v) if v.is_finite() => Ok(v),
+                _ => Err(crate::errors::rc_err(198, format!("sdtesti invalid numeric argument '{tok}'"))),
+            }
+        };
+        let parse_opt_mean = |tok: &str| -> Result<Option<f64>, String> {
+            if tok == "." {
+                return Ok(None);
+            }
+            match evaluate(tok, &env)? {
+                Cell::Number(v) if v.is_finite() => Ok(Some(v)),
+                Cell::Missing | Cell::ExtendedMissing(_) => Ok(None),
+                _ => Err(crate::errors::rc_err(198, format!("sdtesti invalid mean argument '{tok}'"))),
+            }
+        };
+        let fmt_opt_g = |v: Option<f64>| -> String {
+            match v {
+                Some(x) => coef_table::fmt_g(x, 9),
+                None => ".".to_string(),
+            }
+        };
+        let alpha = 1.0 - level / 100.0;
+        let lvl_txt = coef_table::fmt_level(level);
+
+        if toks.len() == 4 {
+            let n = parse_req_num(toks[0])?;
+            let mean = parse_opt_mean(toks[1])?;
+            let sd = parse_req_num(toks[2])?;
+            let sd0 = parse_req_num(toks[3])?;
+            if n < 2.0 || sd < 0.0 || sd0 <= 0.0 {
+                return Err(crate::errors::rc_err(198, "sdtesti requires N >= 2, sd >= 0, and positive null sd"));
+            }
+            let df = n - 1.0;
+            let se = sd / n.sqrt();
+            let chi2 = df * (sd * sd) / (sd0 * sd0);
+            let p_u = chi2_sf(chi2, df);
+            let p_l = 1.0 - p_u;
+            let p = (2.0 * p_l.min(p_u)).min(1.0);
+            let two_lbl = if p_u <= p_l { "2*Pr(C > c)" } else { "2*Pr(C < c)" };
+            self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n));
+            self.r_results.insert("sd".to_string(), Cell::Number(sd));
+            self.r_results.insert("df".to_string(), Cell::Number(df));
+            self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            if !quiet {
+                let (lb, ub) = match mean {
+                    Some(m) => {
+                        let tc = crate::regression::t_inv_two_sided(alpha, df);
+                        (Some(m - tc * se), Some(m + tc * se))
+                    }
+                    None => (None, None),
+                };
+                let sd0_txt = coef_table::fmt_g(sd0, 9);
+                println!("One-sample test of variance");
+                println!();
+                println!("             Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]");
+                println!("---------------------------------------------------------------------------");
+                println!(
+                    "{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    "x",
+                    n,
+                    fmt_opt_g(mean),
+                    coef_table::fmt_g(se, 9),
+                    coef_table::fmt_g(sd, 9),
+                    fmt_opt_g(lb),
+                    fmt_opt_g(ub),
+                );
+                println!("---------------------------------------------------------------------------");
+                println!("    sd = sd(x)                                              c = chi2 = {chi2:>8.4}");
+                println!("H0: sd = {sd0_txt}                                    Degrees of freedom = {df:>8.0}");
+                println!();
+                println!("    Ha: sd < {sd0_txt}             Ha: sd != {sd0_txt}             Ha: sd > {sd0_txt}");
+                println!("  Pr(C < c) = {p_l:.4}      {two_lbl} = {p:.4}        Pr(C > c) = {p_u:.4}");
+            }
+            Ok(())
+        } else if toks.len() == 6 {
+            let n1 = parse_req_num(toks[0])?;
+            let m1 = parse_opt_mean(toks[1])?;
+            let sd1 = parse_req_num(toks[2])?;
+            let n2 = parse_req_num(toks[3])?;
+            let m2 = parse_opt_mean(toks[4])?;
+            let sd2 = parse_req_num(toks[5])?;
+            if n1 < 2.0 || n2 < 2.0 || sd1 < 0.0 || sd2 <= 0.0 {
+                return Err(crate::errors::rc_err(198, "sdtesti requires N >= 2, sd1 >= 0, and sd2 > 0"));
+            }
+            let df1 = n1 - 1.0;
+            let df2 = n2 - 1.0;
+            let se1 = sd1 / n1.sqrt();
+            let se2 = sd2 / n2.sqrt();
+            let f = (sd1 * sd1) / (sd2 * sd2);
+            let p_u = f_sf(f, df1, df2);
+            let p_l = 1.0 - p_u;
+            let p = (2.0 * p_l.min(p_u)).min(1.0);
+            let two_lbl = if p_l <= p_u { "2*Pr(F < f)" } else { "2*Pr(F > f)" };
+            self.r_results.clear();
+            self.r_results.insert("N_1".to_string(), Cell::Number(n1));
+            self.r_results.insert("N_2".to_string(), Cell::Number(n2));
+            self.r_results.insert("sd_1".to_string(), Cell::Number(sd1));
+            self.r_results.insert("sd_2".to_string(), Cell::Number(sd2));
+            self.r_results.insert("df_1".to_string(), Cell::Number(df1));
+            self.r_results.insert("df_2".to_string(), Cell::Number(df2));
+            self.r_results.insert("F".to_string(), Cell::Number(f));
+            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+            self.r_results.insert("p".to_string(), Cell::Number(p));
+            if !quiet {
+                let (lb1, ub1) = match m1 {
+                    Some(m) => {
+                        let t1 = crate::regression::t_inv_two_sided(alpha, df1);
+                        (Some(m - t1 * se1), Some(m + t1 * se1))
+                    }
+                    None => (None, None),
+                };
+                let (lb2, ub2) = match m2 {
+                    Some(m) => {
+                        let t2 = crate::regression::t_inv_two_sided(alpha, df2);
+                        (Some(m - t2 * se2), Some(m + t2 * se2))
+                    }
+                    None => (None, None),
+                };
+                let nc = n1 + n2;
+                let (mc, sec, sdc, lbc, ubc) = match (m1, m2) {
+                    (Some(a), Some(b)) => {
+                        let muc = (n1 * a + n2 * b) / nc;
+                        let sd_comb = ((df1 * sd1 * sd1
+                            + df2 * sd2 * sd2
+                            + n1 * (a - muc).powi(2)
+                            + n2 * (b - muc).powi(2))
+                            / (nc - 1.0))
+                            .sqrt();
+                        let se_comb = sd_comb / nc.sqrt();
+                        let tc = crate::regression::t_inv_two_sided(alpha, nc - 1.0);
+                        (
+                            Some(muc),
+                            Some(se_comb),
+                            Some(sd_comb),
+                            Some(muc - tc * se_comb),
+                            Some(muc + tc * se_comb),
+                        )
+                    }
+                    _ => (None, None, None, None, None),
+                };
+                println!("Variance ratio test");
+                println!();
+                println!("             Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]");
+                println!("---------------------------------------------------------------------------");
+                println!(
+                    "{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    "x",
+                    n1,
+                    fmt_opt_g(m1),
+                    coef_table::fmt_g(se1, 9),
+                    coef_table::fmt_g(sd1, 9),
+                    fmt_opt_g(lb1),
+                    fmt_opt_g(ub1),
+                );
+                println!(
+                    "{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    "y",
+                    n2,
+                    fmt_opt_g(m2),
+                    coef_table::fmt_g(se2, 9),
+                    coef_table::fmt_g(sd2, 9),
+                    fmt_opt_g(lb2),
+                    fmt_opt_g(ub2),
+                );
+                println!("---------------------------------------------------------------------------");
+                println!(
+                    "Combined   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    nc,
+                    fmt_opt_g(mc),
+                    fmt_opt_g(sec),
+                    fmt_opt_g(sdc),
+                    fmt_opt_g(lbc),
+                    fmt_opt_g(ubc),
+                );
+                println!("---------------------------------------------------------------------------");
+                println!("    ratio = sd(x) / sd(y)                                      f = {f:>8.4}");
+                println!("H0: ratio = 1                                   Degrees of freedom = {df1:>4.0}, {df2:.0}");
+                println!();
+                println!("    Ha: ratio < 1               Ha: ratio != 1               Ha: ratio > 1");
+                println!("  Pr(F < f) = {p_l:.4}          {two_lbl} = {p:.4}          Pr(F > f) = {p_u:.4}");
+            }
+            Ok(())
+        } else {
+            Err(crate::errors::rc_err(198, "sdtesti requires 4 or 6 numeric arguments"))
+        }
     }
 
     pub(super) fn exec_sktest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -2912,15 +3210,26 @@ impl Interpreter {
         let (var_str, qualifiers) = split_qualifiers(main)?;
         let vname = var_str.trim();
 
-        let groups: Vec<Vec<f64>> = {
+        let (var_title, grp_title, groups_labeled): (String, String, Vec<(String, Vec<f64>)>) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let vc = ds.column_index(vname)?;
             let gc = ds.column_index(&gvar)?;
+            let gname = ds.variables[gc].name.clone();
+            let v_title = if ds.variables[vc].label.trim().is_empty() {
+                ds.variables[vc].name.clone()
+            } else {
+                ds.variables[vc].label.trim().to_string()
+            };
+            let g_title = if ds.variables[gc].label.trim().is_empty() {
+                gname.clone()
+            } else {
+                ds.variables[gc].label.trim().to_string()
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gmap: HashMap<String, (String, Vec<f64>)> = HashMap::new();
             let mut gkeys: Vec<String> = Vec::new();
             for (r, row) in ds.rows.iter().enumerate() {
                 if !mask[r] {
@@ -2928,26 +3237,33 @@ impl Interpreter {
                 }
                 if let Some(xv) = row[vc].as_number() {
                     if !row[gc].is_missing() {
-                        let k = match &row[gc] {
-                            Cell::Number(v) => format!("{v:020.6}"),
-                            Cell::String(s) => s.clone(),
+                        let (k, lbl) = match &row[gc] {
+                            Cell::Number(v) => {
+                                let disp = coef_table::fmt_g(*v, 9);
+                                let l = coef_table::lookup_value_label(Some(ds), &gname, &disp)
+                                    .unwrap_or(disp);
+                                (format!("{v:020.6}"), l)
+                            }
+                            Cell::String(s) => (s.clone(), s.clone()),
                             _ => continue,
                         };
                         if !gmap.contains_key(&k) {
                             gkeys.push(k.clone());
                         }
-                        gmap.entry(k).or_default().push(xv);
+                        gmap.entry(k).or_insert_with(|| (lbl, Vec::new())).1.push(xv);
                     }
                 }
             }
             gkeys.sort();
-            gkeys
+            let out = gkeys
                 .into_iter()
                 .filter_map(|k| gmap.remove(&k))
-                .filter(|g| !g.is_empty())
-                .collect()
+                .filter(|(_, g)| !g.is_empty())
+                .collect();
+            (v_title, g_title, out)
         };
 
+        let groups: Vec<Vec<f64>> = groups_labeled.iter().map(|(_, g)| g.clone()).collect();
         let k = groups.len();
         let n: usize = groups.iter().map(Vec::len).sum();
         if k < 2 || n <= k {
@@ -3041,6 +3357,51 @@ impl Interpreter {
         self.r_results.insert("p_w10".to_string(), Cell::Number(p_w10));
 
         if !quiet {
+            let lbl_w = groups_labeled
+                .iter()
+                .map(|(l, _)| l.len())
+                .chain(std::iter::once(grp_title.len()))
+                .chain(std::iter::once(5))
+                .max()
+                .unwrap_or(10)
+                .max(12);
+            let mean_sd = |vals: &[f64]| -> (f64, String) {
+                let gn = vals.len();
+                let m = vals.iter().sum::<f64>() / (gn as f64);
+                let sd_txt = if gn >= 2 {
+                    let v = vals.iter().map(|&x| (x - m).powi(2)).sum::<f64>() / ((gn - 1) as f64);
+                    coef_table::fmt_g(v.sqrt(), 10)
+                } else {
+                    ".".to_string()
+                };
+                (m, sd_txt)
+            };
+            let title_indent = lbl_w + 1;
+            println!("{:indent$}Summary of {var_title}", "", indent = title_indent);
+            println!("{grp_title:>lbl_w$}         Mean   Std. dev.       Freq.");
+            let sep = "-".repeat(lbl_w + 38);
+            println!("{sep}");
+            let mut all_vals = Vec::with_capacity(n);
+            for (lbl, g) in &groups_labeled {
+                let (gm, gsd) = mean_sd(g);
+                println!(
+                    "{lbl:>lbl_w$}   {:>10}  {:>10}  {:>10}",
+                    coef_table::fmt_g(gm, 10),
+                    gsd,
+                    coef_table::fmt_int_commas(g.len()),
+                );
+                all_vals.extend_from_slice(g);
+            }
+            println!("{sep}");
+            let (tm, tsd) = mean_sd(&all_vals);
+            println!(
+                "{:>lbl_w$}   {:>10}  {:>10}  {:>10}",
+                "Total",
+                coef_table::fmt_g(tm, 10),
+                tsd,
+                coef_table::fmt_int_commas(all_vals.len()),
+            );
+            println!();
             println!("W0  = {w0:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w0:.8}");
             println!("W50 = {w50:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w50:.8}");
             println!("W10 = {w10:.8}   df({df1:.0}, {df2:.0})   Pr > F = {p_w10:.8}");
@@ -3565,7 +3926,10 @@ impl Interpreter {
         } else {
             None
         };
+        let p_l = normal_cdf(z);
+        let p_u = 1.0 - p_l;
         self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(nf));
         self.r_results.insert("N_pos".to_string(), Cell::Number(n_pos as f64));
         self.r_results.insert("N_neg".to_string(), Cell::Number(n_neg as f64));
         self.r_results.insert("N_tie".to_string(), Cell::Number(n_tie as f64));
@@ -3574,6 +3938,8 @@ impl Interpreter {
         self.r_results.insert("Var_a".to_string(), Cell::Number(var_a));
         self.r_results.insert("z".to_string(), Cell::Number(z));
         self.r_results.insert("p".to_string(), Cell::Number(p_val));
+        self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+        self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
         if let Some(pe) = p_exact {
             self.r_results.insert("p_exact".to_string(), Cell::Number(pe));
         }
@@ -3594,11 +3960,111 @@ impl Interpreter {
             println!("                      ----------");
             println!("Adjusted variance     {:>10.2}", var_a);
             println!();
+            println!("H0: {lhs} = {rhs}");
             println!("    z = {z:>7.3}");
             println!("Prob > |z| = {p_val:.4}");
             if let Some(pe) = p_exact {
                 println!("Exact prob = {pe:.4}");
             }
+        }
+        Ok(())
+    }
+
+    /// `[R] signrank` sign test of matched pairs (`signtest varname = exp`).
+    pub(super) fn exec_signtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        if !options.trim().is_empty() {
+            return Err(crate::errors::rc_err(198, format!("signtest option is not allowed: {}", options.trim())));
+        }
+        let (expr_part, qualifiers) = split_qualifiers(main)?;
+        let Some(eq_pos) = find_top_level_char(&expr_part, '=') else {
+            return Err(crate::errors::rc_err(198, "signtest requires 'varname = exp'"));
+        };
+        let lhs = expr_part[..eq_pos].trim();
+        let rhs = expr_part[eq_pos + 1..].trim();
+        let (n_pos, n_neg, n_tie) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut pos = 0usize;
+            let mut neg = 0usize;
+            let mut tie = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let env = self.row_env(ds, r);
+                if let (Ok(lv), Ok(rv)) = (evaluate(lhs, &env), evaluate(rhs, &env)) {
+                    if let (Some(a), Some(b)) = (lv.as_number(), rv.as_number()) {
+                        let d = a - b;
+                        if d > 0.0 {
+                            pos += 1;
+                        } else if d < 0.0 {
+                            neg += 1;
+                        } else {
+                            tie += 1;
+                        }
+                    }
+                }
+            }
+            (pos, neg, tie)
+        };
+        let n_all = n_pos + n_neg + n_tie;
+        if n_all == 0 {
+            return Err(crate::errors::rc_err(2000, "no observations"));
+        }
+        let n_nz = n_pos + n_neg;
+        let binom_sf_half = |k: usize, n: usize| -> f64 {
+            if k == 0 {
+                1.0
+            } else if k > n {
+                0.0
+            } else {
+                crate::regression::reg_incomplete_beta(0.5, k as f64, (n - k + 1) as f64)
+            }
+        };
+        let p_u = binom_sf_half(n_pos, n_nz);
+        let p_l = binom_sf_half(n_neg, n_nz);
+        let max_k = n_pos.max(n_neg);
+        let p_two = (2.0 * binom_sf_half(max_k, n_nz)).min(1.0);
+        let exp_pn = 0.5 * (n_nz as f64);
+
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n_all as f64));
+        self.r_results.insert("N_pos".to_string(), Cell::Number(n_pos as f64));
+        self.r_results.insert("N_neg".to_string(), Cell::Number(n_neg as f64));
+        self.r_results.insert("N_tie".to_string(), Cell::Number(n_tie as f64));
+        self.r_results.insert("p".to_string(), Cell::Number(p_two));
+        self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
+        self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
+
+        if !quiet {
+            println!("Sign test");
+            println!();
+            println!("        Sign     Observed     Expected");
+            println!("--------------------------------------");
+            println!("    Positive   {:>10}   {:>10}", n_pos, coef_table::fmt_g(exp_pn, 9));
+            println!("    Negative   {:>10}   {:>10}", n_neg, coef_table::fmt_g(exp_pn, 9));
+            println!("        Zero   {:>10}   {:>10}", n_tie, n_tie);
+            println!("--------------------------------------");
+            println!("         All   {:>10}   {:>10}", n_all, n_all);
+            println!();
+            println!("One-sided tests:");
+            println!("  H0: median of {lhs} - {rhs} = 0 vs.");
+            println!("  Ha: median of {lhs} - {rhs} > 0");
+            println!("      Pr(#positive >= {n_pos}) =");
+            println!("         Binomial(n = {n_nz}, x >= {n_pos}, p = 0.5) = {p_u:.4}");
+            println!("  H0: median of {lhs} - {rhs} = 0 vs.");
+            println!("  Ha: median of {lhs} - {rhs} < 0");
+            println!("      Pr(#negative >= {n_neg}) =");
+            println!("         Binomial(n = {n_nz}, x >= {n_neg}, p = 0.5) = {p_l:.4}");
+            println!("Two-sided test:");
+            println!("  H0: median of {lhs} - {rhs} = 0 vs.");
+            println!("  Ha: median of {lhs} - {rhs} != 0");
+            println!("      Pr(#positive >= {max_k} or #negative >= {max_k}) =");
+            println!("         min(1, 2*Binomial(n = {n_nz}, x >= {max_k}, p = 0.5)) = {p_two:.4}");
         }
         Ok(())
     }
@@ -4977,20 +5443,187 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Compute `(K, M_avg, CV_cluster, C_adj)` for cluster-adjusted proportion/z tests (Ahn, Heo, and Zhang 2015).
+    fn cluster_adj_stats(counts: &HashMap<String, usize>, rho: f64) -> Result<(usize, f64, f64, f64), String> {
+        let k = counts.len();
+        if k == 0 {
+            return Err(crate::errors::rc_err(2000, "no clusters found"));
+        }
+        let n: f64 = counts.values().sum::<usize>() as f64;
+        let m_avg = n / (k as f64);
+        let var_m = counts
+            .values()
+            .map(|&m| ((m as f64) - m_avg).powi(2))
+            .sum::<f64>()
+            / (k as f64);
+        let cv = if m_avg > 0.0 { var_m.sqrt() / m_avg } else { 0.0 };
+        let sum_term: f64 = counts
+            .values()
+            .map(|&m| {
+                let mf = m as f64;
+                mf * (1.0 + rho * (mf - 1.0))
+            })
+            .sum();
+        if sum_term < 0.0 {
+            return Err(crate::errors::rc_err(198, "invalid rho() for observed cluster sizes"));
+        }
+        let c_adj = (sum_term / n).sqrt();
+        Ok((k, m_avg, cv, c_adj))
+    }
+
     pub(super) fn exec_prtest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut by_var: Option<String> = None;
+        let mut level = self.level;
+        let mut cluster_var: Option<String> = None;
+        let mut rho_opt: Option<f64> = None;
+        let mut rho1_opt: Option<f64> = None;
+        let mut rho2_opt: Option<f64> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["by"]) {
-                by_var = Some(inner);
-            } else if parse_paren_option(&opt, &["level", "l", "lev"]).is_some() {
-                // accepted
+                by_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l", "lev"]) {
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                cluster_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho"]) {
+                let rv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid rho({inner})")))?;
+                if !(-1.0..=1.0).contains(&rv) {
+                    return Err(crate::errors::rc_err(198, "rho() must be between -1 and 1"));
+                }
+                rho_opt = Some(rv);
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho1"]) {
+                let rv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid rho1({inner})")))?;
+                if !(-1.0..=1.0).contains(&rv) {
+                    return Err(crate::errors::rc_err(198, "rho1() must be between -1 and 1"));
+                }
+                rho1_opt = Some(rv);
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho2"]) {
+                let rv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid rho2({inner})")))?;
+                if !(-1.0..=1.0).contains(&rv) {
+                    return Err(crate::errors::rc_err(198, "rho2() must be between -1 and 1"));
+                }
+                rho2_opt = Some(rv);
             } else {
                 return Err(format!("prtest option is not implemented: {opt}"));
             }
         }
+        if cluster_var.is_none() && (rho_opt.is_some() || rho1_opt.is_some() || rho2_opt.is_some()) {
+            return Err(crate::errors::rc_err(198, "rho()/rho1()/rho2() require cluster()"));
+        }
+        if rho_opt.is_some() && (rho1_opt.is_some() || rho2_opt.is_some()) {
+            return Err(crate::errors::rc_err(198, "rho() may not be combined with rho1() or rho2()"));
+        }
+        if rho1_opt.is_some() != rho2_opt.is_some() {
+            return Err(crate::errors::rc_err(198, "rho1() and rho2() must be specified together"));
+        }
         let (spec, qualifiers) = split_qualifiers(main)?;
         let spec = spec.trim();
+        let zc = normal_inv_cdf(1.0 - (1.0 - level / 100.0) / 2.0);
+        let lvl_txt = coef_table::fmt_level(level);
+
+        let build_two_sample_table = |col_hdr: &str,
+                                      lbl1: &str,
+                                      lbl2: &str,
+                                      n1: f64,
+                                      n2: f64,
+                                      p1: f64,
+                                      p2: f64,
+                                      se1: f64,
+                                      se2: f64,
+                                      se_diff: f64,
+                                      se0: f64,
+                                      cl_header: Option<String>|
+         -> (HashMap<String, Cell>, String) {
+            let diff = p1 - p2;
+            let z = if se0 > 0.0 { diff / se0 } else { 0.0 };
+            let p_l = normal_cdf(z);
+            let p_u = 1.0 - p_l;
+            let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+            let lb1 = p1 - zc * se1;
+            let ub1 = p1 + zc * se1;
+            let lb2 = p2 - zc * se2;
+            let ub2 = p2 + zc * se2;
+            let lb_diff = diff - zc * se_diff;
+            let ub_diff = diff + zc * se_diff;
+
+            let mut r_map = HashMap::new();
+            r_map.insert("N_1".to_string(), Cell::Number(n1));
+            r_map.insert("N_2".to_string(), Cell::Number(n2));
+            r_map.insert("P_1".to_string(), Cell::Number(p1));
+            r_map.insert("P_2".to_string(), Cell::Number(p2));
+            r_map.insert("P_diff".to_string(), Cell::Number(diff));
+            r_map.insert("se1".to_string(), Cell::Number(se1));
+            r_map.insert("se2".to_string(), Cell::Number(se2));
+            r_map.insert("se_diff".to_string(), Cell::Number(se_diff));
+            r_map.insert("se_diff0".to_string(), Cell::Number(se0));
+            r_map.insert("lb1".to_string(), Cell::Number(lb1));
+            r_map.insert("ub1".to_string(), Cell::Number(ub1));
+            r_map.insert("lb2".to_string(), Cell::Number(lb2));
+            r_map.insert("ub2".to_string(), Cell::Number(ub2));
+            r_map.insert("lb_diff".to_string(), Cell::Number(lb_diff));
+            r_map.insert("ub_diff".to_string(), Cell::Number(ub_diff));
+            r_map.insert("z".to_string(), Cell::Number(z));
+            r_map.insert("p".to_string(), Cell::Number(p_two));
+            r_map.insert("p_l".to_string(), Cell::Number(p_l));
+            r_map.insert("p_u".to_string(), Cell::Number(p_u));
+            r_map.insert("level".to_string(), Cell::Number(level));
+
+            let header = cl_header.unwrap_or_else(|| {
+                format!(
+                    "Two-sample test of proportions                  {lbl1:>8}: Number of obs = {:>7}\n\
+                                                                     {lbl2:>8}: Number of obs = {:>7}",
+                    n1 as usize, n2 as usize
+                )
+            });
+            let tbl = format!(
+                "{header}\n\
+                 ------------------------------------------------------------------------------\n\
+                 {col_hdr:>12}          Mean   Std. err.      z    P>|z|     [{lvl_txt}% conf. interval]\n\
+                 ------------------------------------------------------------------------------\n\
+                 {lbl1:>12}   {:>10}  {:>10}                      {:>10}  {:>10}\n\
+                 {lbl2:>12}   {:>10}  {:>10}                      {:>10}  {:>10}\n\
+                 ------------------------------------------------------------------------------\n\
+                         diff   {:>10}  {:>10}                      {:>10}  {:>10}\n\
+                        under H0:          {:>10}   {z:>6.2}   {p_two:>6.3}\n\
+                 ------------------------------------------------------------------------------\n\
+                         diff = prop({lbl1}) - prop({lbl2})                               z = {z:>8.4}\n\
+                   H0: diff = 0\n\
+                 \n\
+                     Ha: diff < 0                Ha: diff != 0                Ha: diff > 0\n\
+                   Pr(Z < z) = {p_l:.4}          Pr(|Z| > |z|) = {p_two:.4}          Pr(Z > z) = {p_u:.4}",
+                coef_table::fmt_g(p1, 9),
+                coef_table::fmt_g(se1, 9),
+                coef_table::fmt_g(lb1, 9),
+                coef_table::fmt_g(ub1, 9),
+                coef_table::fmt_g(p2, 9),
+                coef_table::fmt_g(se2, 9),
+                coef_table::fmt_g(lb2, 9),
+                coef_table::fmt_g(ub2, 9),
+                coef_table::fmt_g(diff, 9),
+                coef_table::fmt_g(se_diff, 9),
+                coef_table::fmt_g(lb_diff, 9),
+                coef_table::fmt_g(ub_diff, 9),
+                coef_table::fmt_g(se0, 9),
+            );
+            (r_map, tbl)
+        };
 
         let (r_map, summary_line) = {
             let dataset = self
@@ -4998,12 +5631,24 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
-            let mut r_map = HashMap::new();
 
             if let Some(gvar) = by_var {
                 let col = dataset.column_index(spec)?;
                 let gcol = dataset.column_index(&gvar)?;
-                let mut groups: std::collections::BTreeMap<String, (f64, Vec<f64>)> =
+                let gname = dataset.variables[gcol].name.clone();
+                let cl_col = match &cluster_var {
+                    Some(cv) => {
+                        if rho_opt.is_none() && rho1_opt.is_none() {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "cluster() requires rho() or both rho1() and rho2()",
+                            ));
+                        }
+                        Some(dataset.column_index(cv)?)
+                    }
+                    None => None,
+                };
+                let mut groups: std::collections::BTreeMap<String, (f64, Vec<f64>, HashMap<String, usize>)> =
                     std::collections::BTreeMap::new();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel {
@@ -5015,9 +5660,22 @@ impl Interpreter {
                     let Some(gval) = dataset.rows[r][gcol].as_number() else {
                         continue;
                     };
+                    let cl_key = if let Some(cc) = cl_col {
+                        if dataset.rows[r][cc].is_missing() {
+                            continue;
+                        }
+                        Some(format_cell_for_display(&dataset.rows[r][cc]))
+                    } else {
+                        None
+                    };
                     let key = format!("{gval:020.6}");
-                    let entry = groups.entry(key).or_insert_with(|| (gval, Vec::new()));
+                    let entry = groups
+                        .entry(key)
+                        .or_insert_with(|| (gval, Vec::new(), HashMap::new()));
                     entry.1.push(if val != 0.0 { 1.0 } else { 0.0 });
+                    if let Some(ck) = cl_key {
+                        *entry.2.entry(ck).or_insert(0) += 1;
+                    }
                 }
                 if groups.len() != 2 {
                     return Err(format!(
@@ -5026,130 +5684,272 @@ impl Interpreter {
                     ));
                 }
                 let mut iter = groups.into_values();
-                let (gv1, g1) = iter.next().unwrap();
-                let (gv2, g2) = iter.next().unwrap();
+                let (gv1, g1, cl1) = iter.next().unwrap();
+                let (gv2, g2, cl2) = iter.next().unwrap();
                 let n1 = g1.len() as f64;
                 let n2 = g2.len() as f64;
                 let p1 = g1.iter().sum::<f64>() / n1;
                 let p2 = g2.iter().sum::<f64>() / n2;
                 let p_pool = (g1.iter().sum::<f64>() + g2.iter().sum::<f64>()) / (n1 + n2);
-                let se1 = (p1 * (1.0 - p1) / n1).sqrt();
-                let se2 = (p2 * (1.0 - p2) / n2).sqrt();
-                let diff = p1 - p2;
-                let se_diff = (p1 * (1.0 - p1) / n1 + p2 * (1.0 - p2) / n2).sqrt();
-                let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
-                let z = if se0 > 0.0 { diff / se0 } else { 0.0 };
-                let p_l = normal_cdf(z);
-                let p_u = 1.0 - p_l;
-                let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
-                let zc = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-                let lbl1 = coef_table::lookup_value_label(Some(dataset), &gvar, &coef_table::fmt_g(gv1, 9))
+                let lbl1 = coef_table::lookup_value_label(Some(dataset), &gname, &coef_table::fmt_g(gv1, 9))
                     .unwrap_or_else(|| coef_table::fmt_g(gv1, 9));
-                let lbl2 = coef_table::lookup_value_label(Some(dataset), &gvar, &coef_table::fmt_g(gv2, 9))
+                let lbl2 = coef_table::lookup_value_label(Some(dataset), &gname, &coef_table::fmt_g(gv2, 9))
                     .unwrap_or_else(|| coef_table::fmt_g(gv2, 9));
 
-                r_map.insert("N_1".to_string(), Cell::Number(n1));
-                r_map.insert("N_2".to_string(), Cell::Number(n2));
-                r_map.insert("P_1".to_string(), Cell::Number(p1));
-                r_map.insert("P_2".to_string(), Cell::Number(p2));
-                r_map.insert("z".to_string(), Cell::Number(z));
-                r_map.insert("p".to_string(), Cell::Number(p_two));
-                r_map.insert("p_l".to_string(), Cell::Number(p_l));
-                r_map.insert("p_u".to_string(), Cell::Number(p_u));
-                let lvl_txt = coef_table::fmt_level(self.level);
-                let tbl = format!(
-                    "Two-sample test of proportions                  {lbl1:>8}: Number of obs = {:>7}\n\
-                                                                     {lbl2:>8}: Number of obs = {:>7}\n\
-                     ------------------------------------------------------------------------------\n\
-                        Group         Mean   Std. err.      z    P>|z|     [{lvl_txt}% conf. interval]\n\
-                     ------------------------------------------------------------------------------\n\
-                     {lbl1:>12}   {:>10}  {:>10}                      {:>10}  {:>10}\n\
-                     {lbl2:>12}   {:>10}  {:>10}                      {:>10}  {:>10}\n\
-                     ------------------------------------------------------------------------------\n\
-                             diff   {:>10}  {:>10}                      {:>10}  {:>10}\n\
-                            under H0:          {:>10}   {z:>6.2}   {p_two:>6.3}\n\
-                     ------------------------------------------------------------------------------\n\
-                             diff = prop({lbl1}) - prop({lbl2})                               z = {z:>8.4}\n\
-                       H0: diff = 0\n\
-                     \n\
-                         Ha: diff < 0                Ha: diff != 0                Ha: diff > 0\n\
-                       Pr(Z < z) = {p_l:.4}          Pr(|Z| > |z|) = {p_two:.4}          Pr(Z > z) = {p_u:.4}",
-                    n1 as usize,
-                    n2 as usize,
-                    coef_table::fmt_g(p1, 9),
-                    coef_table::fmt_g(se1, 9),
-                    coef_table::fmt_g(p1 - zc * se1, 9),
-                    coef_table::fmt_g(p1 + zc * se1, 9),
-                    coef_table::fmt_g(p2, 9),
-                    coef_table::fmt_g(se2, 9),
-                    coef_table::fmt_g(p2 - zc * se2, 9),
-                    coef_table::fmt_g(p2 + zc * se2, 9),
-                    coef_table::fmt_g(diff, 9),
-                    coef_table::fmt_g(se_diff, 9),
-                    coef_table::fmt_g(diff - zc * se_diff, 9),
-                    coef_table::fmt_g(diff + zc * se_diff, 9),
-                    coef_table::fmt_g(se0, 9),
-                );
-                (r_map, tbl)
-            } else if let Some(eq_pos) = spec.find("==") {
-                let var = spec[..eq_pos].trim();
-                let p0_str = spec[eq_pos + 2..].trim();
-                let p0: f64 = p0_str
-                    .parse()
-                    .map_err(|_| format!("invalid hypothesized proportion '{p0_str}'"))?;
-                let col = dataset.column_index(var)?;
-                let mut vals = Vec::new();
-                for (r, &sel) in mask.iter().enumerate() {
-                    if !sel {
-                        continue;
+                if let Some(cc) = cl_col {
+                    let cl_name = dataset.variables[cc].name.clone();
+                    let rho1 = rho_opt.or(rho1_opt).unwrap();
+                    let rho2 = rho_opt.or(rho2_opt).unwrap();
+                    let (k1, m1, cv1, c_adj1) = Self::cluster_adj_stats(&cl1, rho1)?;
+                    let (k2, m2, cv2, c_adj2) = Self::cluster_adj_stats(&cl2, rho2)?;
+                    let se1 = c_adj1 * (p1 * (1.0 - p1) / n1).sqrt();
+                    let se2 = c_adj2 * (p2 * (1.0 - p2) / n2).sqrt();
+                    let se_diff = (se1 * se1 + se2 * se2).sqrt();
+                    let se0 = (p_pool * (1.0 - p_pool) * (c_adj1 * c_adj1 / n1 + c_adj2 * c_adj2 / n2)).sqrt();
+                    let sz1_line = if cv1 < 1e-12 {
+                        format!("  Cluster size       = {:>10}", coef_table::fmt_g(m1, 9))
+                    } else {
+                        format!("  Avg. cluster size  = {:>10.2}", m1)
+                    };
+                    let sz2_line = if cv2 < 1e-12 {
+                        format!("  Cluster size       = {:>10}", coef_table::fmt_g(m2, 9))
+                    } else {
+                        format!("  Avg. cluster size  = {:>10.2}", m2)
+                    };
+                    let cv_row = if cv1 < 1e-12 && cv2 < 1e-12 {
+                        String::new()
+                    } else {
+                        let c1_txt = if cv1 < 1e-12 {
+                            "                                ".to_string()
+                        } else {
+                            format!("  CV cluster size    = {:>10.4}", cv1)
+                        };
+                        let c2_txt = if cv2 < 1e-12 {
+                            String::new()
+                        } else {
+                            format!("  CV cluster size    = {:>10.4}", cv2)
+                        };
+                        format!("{c1_txt:<45}{c2_txt}\n")
+                    };
+                    let cl_hdr = format!(
+                        "Two-sample test of proportions\n\
+                         Cluster variable: {cl_name}\n\
+                         Group: {lbl1:<38}Group: {lbl2}\n\
+                         {}            Number of obs      = {:>10}\n\
+                         {}            Number of clusters = {:>10}\n\
+                         {}            {}\n\
+                         {cv_row}\
+                         {}            Intraclass corr.   = {:>10.4}",
+                        format_args!("  Number of obs      = {:>10}", n1 as usize),
+                        n2 as usize,
+                        format_args!("  Number of clusters = {:>10}", k1),
+                        k2,
+                        sz1_line,
+                        sz2_line.trim_start(),
+                        format_args!("  Intraclass corr.   = {:>10.4}", rho1),
+                        rho2,
+                    );
+                    let (mut r_map, tbl) = build_two_sample_table(
+                        "Group",
+                        &lbl1,
+                        &lbl2,
+                        n1,
+                        n2,
+                        p1,
+                        p2,
+                        se1,
+                        se2,
+                        se_diff,
+                        se0,
+                        Some(cl_hdr),
+                    );
+                    r_map.insert("K_1".to_string(), Cell::Number(k1 as f64));
+                    r_map.insert("K_2".to_string(), Cell::Number(k2 as f64));
+                    r_map.insert("M_1".to_string(), Cell::Number(m1));
+                    r_map.insert("M_2".to_string(), Cell::Number(m2));
+                    r_map.insert("rho1".to_string(), Cell::Number(rho1));
+                    r_map.insert("rho2".to_string(), Cell::Number(rho2));
+                    if let Some(rv) = rho_opt {
+                        r_map.insert("rho".to_string(), Cell::Number(rv));
                     }
-                    if let Some(v) = dataset.rows[r][col].as_number() {
+                    r_map.insert("CV_cluster1".to_string(), Cell::Number(cv1));
+                    r_map.insert("CV_cluster2".to_string(), Cell::Number(cv2));
+                    (r_map, tbl)
+                } else {
+                    let se1 = (p1 * (1.0 - p1) / n1).sqrt();
+                    let se2 = (p2 * (1.0 - p2) / n2).sqrt();
+                    let se_diff = (se1 * se1 + se2 * se2).sqrt();
+                    let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
+                    build_two_sample_table(
+                        "Group", &lbl1, &lbl2, n1, n2, p1, p2, se1, se2, se_diff, se0, None,
+                    )
+                }
+            } else if let Some(eq_pos) = spec.find("==") {
+                let lhs = spec[..eq_pos].trim();
+                let rhs = spec[eq_pos + 2..].trim();
+                let col1 = dataset.column_index(lhs)?;
+                let var1 = dataset.variables[col1].name.clone();
+                if let Some(col2) = rhs.parse::<f64>().err().and_then(|_| dataset.column_index(rhs).ok()) {
+                    if cluster_var.is_some() {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "cluster() is not allowed with two-sample variable prtest",
+                        ));
+                    }
+                    let var2 = dataset.variables[col2].name.clone();
+                    let mut v1 = Vec::new();
+                    let mut v2 = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            continue;
+                        }
+                        if let Some(v) = dataset.rows[r][col1].as_number() {
+                            v1.push(if v != 0.0 { 1.0 } else { 0.0 });
+                        }
+                        if let Some(v) = dataset.rows[r][col2].as_number() {
+                            v2.push(if v != 0.0 { 1.0 } else { 0.0 });
+                        }
+                    }
+                    let n1 = v1.len() as f64;
+                    let n2 = v2.len() as f64;
+                    if n1 == 0.0 || n2 == 0.0 {
+                        return Err(crate::errors::rc_err(2000, "no observations"));
+                    }
+                    let s1: f64 = v1.iter().sum();
+                    let s2: f64 = v2.iter().sum();
+                    let p1 = s1 / n1;
+                    let p2 = s2 / n2;
+                    let p_pool = (s1 + s2) / (n1 + n2);
+                    let se1 = (p1 * (1.0 - p1) / n1).sqrt();
+                    let se2 = (p2 * (1.0 - p2) / n2).sqrt();
+                    let se_diff = (se1 * se1 + se2 * se2).sqrt();
+                    let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
+                    build_two_sample_table(
+                        "Variable", &var1, &var2, n1, n2, p1, p2, se1, se2, se_diff, se0, None,
+                    )
+                } else {
+                    if rho1_opt.is_some() || rho2_opt.is_some() {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "rho1() and rho2() are only allowed with two-sample prtest, by()",
+                        ));
+                    }
+                    let p0: f64 = rhs
+                        .parse()
+                        .map_err(|_| format!("invalid hypothesized proportion '{rhs}'"))?;
+                    let cl_col = match &cluster_var {
+                        Some(cv) => {
+                            if rho_opt.is_none() {
+                                return Err(crate::errors::rc_err(198, "cluster() requires rho()"));
+                            }
+                            Some(dataset.column_index(cv)?)
+                        }
+                        None => None,
+                    };
+                    let mut vals = Vec::new();
+                    let mut cl_counts: HashMap<String, usize> = HashMap::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if !sel {
+                            continue;
+                        }
+                        let Some(v) = dataset.rows[r][col1].as_number() else {
+                            continue;
+                        };
+                        if let Some(cc) = cl_col {
+                            if dataset.rows[r][cc].is_missing() {
+                                continue;
+                            }
+                            *cl_counts
+                                .entry(format_cell_for_display(&dataset.rows[r][cc]))
+                                .or_insert(0) += 1;
+                        }
                         vals.push(if v != 0.0 { 1.0 } else { 0.0 });
                     }
-                }
-                let n = vals.len() as f64;
-                if n == 0.0 {
-                    return Err("no observations".to_string());
-                }
-                let p = vals.iter().sum::<f64>() / n;
-                let se0 = (p0 * (1.0 - p0) / n).sqrt();
-                let z = if se0 > 0.0 { (p - p0) / se0 } else { 0.0 };
-                let p_l = normal_cdf(z);
-                let p_u = 1.0 - p_l;
-                let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+                    let n = vals.len() as f64;
+                    if n == 0.0 {
+                        return Err(crate::errors::rc_err(2000, "no observations"));
+                    }
+                    let p = vals.iter().sum::<f64>() / n;
+                    let mut se0 = (p0 * (1.0 - p0) / n).sqrt();
+                    let mut se_p = (p * (1.0 - p) / n).sqrt();
+                    let mut r_map = HashMap::new();
+                    let cl_hdr = if let Some(cc) = cl_col {
+                        let cl_name = dataset.variables[cc].name.clone();
+                        let rho = rho_opt.unwrap();
+                        let (k, m_avg, cv, c_adj) = Self::cluster_adj_stats(&cl_counts, rho)?;
+                        se0 *= c_adj;
+                        se_p *= c_adj;
+                        r_map.insert("K".to_string(), Cell::Number(k as f64));
+                        r_map.insert("M".to_string(), Cell::Number(m_avg));
+                        r_map.insert("rho".to_string(), Cell::Number(rho));
+                        r_map.insert("CV_cluster".to_string(), Cell::Number(cv));
+                        let sz_rows = if cv < 1e-12 {
+                            format!(
+                                "                                                        Cluster size       = {:>10}",
+                                coef_table::fmt_g(m_avg, 9)
+                            )
+                        } else {
+                            format!(
+                                "                                                        Avg. cluster size  = {:>10.2}\n\
+                                                                                         CV cluster size    = {:>10.4}",
+                                m_avg, cv
+                            )
+                        };
+                        format!(
+                            "One-sample test of proportion                           Number of obs      = {:>10}\n\
+                             Cluster variable: {cl_name:<38}Number of clusters = {:>10}\n\
+                             {sz_rows}\n\
+                                                                                     Intraclass corr.   = {:>10.4}",
+                            coef_table::fmt_int_commas(n as usize),
+                            k,
+                            rho,
+                        )
+                    } else {
+                        format!(
+                            "One-sample test of proportion                   Number of obs = {:>10}",
+                            coef_table::fmt_int_commas(n as usize)
+                        )
+                    };
+                    let z = if se0 > 0.0 { (p - p0) / se0 } else { 0.0 };
+                    let p_l = normal_cdf(z);
+                    let p_u = 1.0 - p_l;
+                    let p_two = (2.0 * (1.0 - normal_cdf(z.abs()))).clamp(0.0, 1.0);
+                    let ci_lo = p - zc * se_p;
+                    let ci_hi = p + zc * se_p;
 
-                r_map.insert("N".to_string(), Cell::Number(n));
-                r_map.insert("P".to_string(), Cell::Number(p));
-                r_map.insert("z".to_string(), Cell::Number(z));
-                r_map.insert("p".to_string(), Cell::Number(p_two));
-                r_map.insert("p_l".to_string(), Cell::Number(p_l));
-                r_map.insert("p_u".to_string(), Cell::Number(p_u));
-                let se_p = (p * (1.0 - p) / n).sqrt();
-                let zc = normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
-                let ci_lo = p - zc * se_p;
-                let ci_hi = p + zc * se_p;
-                let tbl = format!(
-                    "One-sample test of proportion                   Number of obs = {:>10}\n\
-                     \n\
-                     Variable          Mean   Std. err.      [{}% conf. interval]\n\
-                     ------------------------------------------------------------\n\
-                     {var:>8}   {:>10}  {:>10}      {:>10}  {:>10}\n\
-                     \n\
-                         p = proportion({var})                                z = {z:>8.4}\n\
-                     H0: p = {p0}\n\
-                     \n\
-                         Ha: p < {p0}               Ha: p != {p0}               Ha: p > {p0}\n\
-                     Pr(Z < z) = {p_l:.4}         Pr(|Z| > |z|) = {p_two:.4}         Pr(Z > z) = {p_u:.4}",
-                    coef_table::fmt_int_commas(n as usize),
-                    coef_table::fmt_level(self.level),
-                    coef_table::fmt_g(p, 9),
-                    coef_table::fmt_g(se_p, 9),
-                    coef_table::fmt_g(ci_lo, 9),
-                    coef_table::fmt_g(ci_hi, 9),
-                );
-                (r_map, tbl)
+                    r_map.insert("N".to_string(), Cell::Number(n));
+                    r_map.insert("P".to_string(), Cell::Number(p));
+                    r_map.insert("se".to_string(), Cell::Number(se_p));
+                    r_map.insert("lb".to_string(), Cell::Number(ci_lo));
+                    r_map.insert("ub".to_string(), Cell::Number(ci_hi));
+                    r_map.insert("z".to_string(), Cell::Number(z));
+                    r_map.insert("p".to_string(), Cell::Number(p_two));
+                    r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                    r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                    r_map.insert("level".to_string(), Cell::Number(level));
+
+                    let p0_txt = format!("{p0}");
+                    let tbl = format!(
+                        "{cl_hdr}\n\
+                         \n\
+                         Variable          Mean   Std. err.      [{lvl_txt}% conf. interval]\n\
+                         ------------------------------------------------------------\n\
+                         {var1:>8}   {:>10}  {:>10}      {:>10}  {:>10}\n\
+                         \n\
+                             p = proportion({var1})                               z = {z:>8.4}\n\
+                         H0: p = {p0_txt}\n\
+                         \n\
+                             Ha: p < {p0_txt}               Ha: p != {p0_txt}               Ha: p > {p0_txt}\n\
+                         Pr(Z < z) = {p_l:.4}         Pr(|Z| > |z|) = {p_two:.4}         Pr(Z > z) = {p_u:.4}",
+                        coef_table::fmt_g(p, 9),
+                        coef_table::fmt_g(se_p, 9),
+                        coef_table::fmt_g(ci_lo, 9),
+                        coef_table::fmt_g(ci_hi, 9),
+                    );
+                    (r_map, tbl)
+                }
             } else {
-                return Err("prtest requires either 'var == #' or ', by(groupvar)'".to_string());
+                return Err("prtest requires 'var == #', 'var1 == var2', or ', by(groupvar)'".to_string());
             }
         };
 
@@ -7554,7 +8354,7 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `[R] ztest` immediate `ztesti` (3/4-arg one-sample & 6-arg two-sample normal z-test).
+    /// `[R] ztest` immediate `ztesti` (4-arg one-sample & 6-arg two-sample normal z-test).
     pub(super) fn exec_ztesti(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut level = self.default_level;
@@ -7582,6 +8382,7 @@ impl Interpreter {
         }
         let alpha = 1.0 - level / 100.0;
         let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+        let lvl_txt = coef_table::fmt_level(level);
         if nums.len() == 4 {
             let (n, mean, sd, mu0) = (nums[0], nums[1], nums[2], nums[3]);
             if n <= 0.0 || sd <= 0.0 {
@@ -7592,21 +8393,44 @@ impl Interpreter {
             let p_l = crate::regression::normal_cdf(z);
             let p_u = 1.0 - p_l;
             let p = 2.0 * p_l.min(p_u);
+            let lb = mean - zcrit * se;
+            let ub = mean + zcrit * se;
             self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n));
             self.r_results.insert("N_1".to_string(), Cell::Number(n));
+            self.r_results.insert("mu".to_string(), Cell::Number(mean));
             self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
+            self.r_results.insert("sd".to_string(), Cell::Number(sd));
             self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("lb".to_string(), Cell::Number(lb));
+            self.r_results.insert("ub".to_string(), Cell::Number(ub));
             self.r_results.insert("z".to_string(), Cell::Number(z));
             self.r_results.insert("p".to_string(), Cell::Number(p));
             self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
             self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
             self.r_results.insert("level".to_string(), Cell::Number(level));
             if !quiet {
+                let mu0_txt = coef_table::fmt_g(mu0, 9);
+                println!("One-sample z test");
+                println!();
+                println!("             Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]");
+                println!("---------------------------------------------------------------------------");
                 println!(
-                    "One-sample z test: N = {:.0}, mean = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
-                    n, mean, se, mean - zcrit * se, mean + zcrit * se
+                    "{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    "x",
+                    n,
+                    coef_table::fmt_g(mean, 9),
+                    coef_table::fmt_g(se, 9),
+                    coef_table::fmt_g(sd, 9),
+                    coef_table::fmt_g(lb, 9),
+                    coef_table::fmt_g(ub, 9),
                 );
-                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                println!("---------------------------------------------------------------------------");
+                println!("    mean = mean(x)                                              z = {z:>8.4}");
+                println!("H0: mean = {mu0_txt}");
+                println!();
+                println!("    Ha: mean < {mu0_txt}            Ha: mean != {mu0_txt}            Ha: mean > {mu0_txt}");
+                println!("Pr(Z < z) = {p_l:.4}         Pr(|Z| > |z|) = {p:.4}         Pr(Z > z) = {p_u:.4}");
             }
             Ok(())
         } else if nums.len() == 6 {
@@ -7614,29 +8438,83 @@ impl Interpreter {
             if n1 <= 0.0 || n2 <= 0.0 || sd1 <= 0.0 || sd2 <= 0.0 {
                 return Err(crate::errors::rc_err(198, "ztesti requires positive N and sd"));
             }
-            let se = (sd1 * sd1 / n1 + sd2 * sd2 / n2).sqrt();
+            let se1 = sd1 / n1.sqrt();
+            let se2 = sd2 / n2.sqrt();
+            let se_diff = (se1 * se1 + se2 * se2).sqrt();
             let diff = m1 - m2;
-            let z = diff / se;
+            let z = diff / se_diff;
             let p_l = crate::regression::normal_cdf(z);
             let p_u = 1.0 - p_l;
             let p = 2.0 * p_l.min(p_u);
+            let lb1 = m1 - zcrit * se1;
+            let ub1 = m1 + zcrit * se1;
+            let lb2 = m2 - zcrit * se2;
+            let ub2 = m2 + zcrit * se2;
+            let lb_diff = diff - zcrit * se_diff;
+            let ub_diff = diff + zcrit * se_diff;
             self.r_results.clear();
             self.r_results.insert("N_1".to_string(), Cell::Number(n1));
             self.r_results.insert("N_2".to_string(), Cell::Number(n2));
             self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
             self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
-            self.r_results.insert("se".to_string(), Cell::Number(se));
+            self.r_results.insert("mu_diff".to_string(), Cell::Number(diff));
+            self.r_results.insert("sd_1".to_string(), Cell::Number(sd1));
+            self.r_results.insert("sd_2".to_string(), Cell::Number(sd2));
+            self.r_results.insert("se1".to_string(), Cell::Number(se1));
+            self.r_results.insert("se2".to_string(), Cell::Number(se2));
+            self.r_results.insert("se_diff".to_string(), Cell::Number(se_diff));
+            self.r_results.insert("se".to_string(), Cell::Number(se_diff));
+            self.r_results.insert("lb1".to_string(), Cell::Number(lb1));
+            self.r_results.insert("ub1".to_string(), Cell::Number(ub1));
+            self.r_results.insert("lb2".to_string(), Cell::Number(lb2));
+            self.r_results.insert("ub2".to_string(), Cell::Number(ub2));
+            self.r_results.insert("lb_diff".to_string(), Cell::Number(lb_diff));
+            self.r_results.insert("ub_diff".to_string(), Cell::Number(ub_diff));
             self.r_results.insert("z".to_string(), Cell::Number(z));
             self.r_results.insert("p".to_string(), Cell::Number(p));
             self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
             self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
             self.r_results.insert("level".to_string(), Cell::Number(level));
             if !quiet {
+                println!("Two-sample z test");
+                println!();
+                println!("             Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]");
+                println!("---------------------------------------------------------------------------");
                 println!(
-                    "Two-sample z test: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
-                    diff, se, diff - zcrit * se, diff + zcrit * se
+                    "{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    "x",
+                    n1,
+                    coef_table::fmt_g(m1, 9),
+                    coef_table::fmt_g(se1, 9),
+                    coef_table::fmt_g(sd1, 9),
+                    coef_table::fmt_g(lb1, 9),
+                    coef_table::fmt_g(ub1, 9),
                 );
-                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                println!(
+                    "{:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
+                    "y",
+                    n2,
+                    coef_table::fmt_g(m2, 9),
+                    coef_table::fmt_g(se2, 9),
+                    coef_table::fmt_g(sd2, 9),
+                    coef_table::fmt_g(lb2, 9),
+                    coef_table::fmt_g(ub2, 9),
+                );
+                println!("---------------------------------------------------------------------------");
+                println!(
+                    "{:>8}          {:>10}  {:>10}              {:>10}  {:>10}",
+                    "diff",
+                    coef_table::fmt_g(diff, 9),
+                    coef_table::fmt_g(se_diff, 9),
+                    coef_table::fmt_g(lb_diff, 9),
+                    coef_table::fmt_g(ub_diff, 9),
+                );
+                println!("---------------------------------------------------------------------------");
+                println!("    diff = mean(x) - mean(y)                                    z = {z:>8.4}");
+                println!("H0: diff = 0");
+                println!();
+                println!("    Ha: diff < 0                Ha: diff != 0                Ha: diff > 0");
+                println!("Pr(Z < z) = {p_l:.4}          Pr(|Z| > |z|) = {p:.4}          Pr(Z > z) = {p_u:.4}");
             }
             Ok(())
         } else {
@@ -7644,196 +8522,704 @@ impl Interpreter {
         }
     }
 
-    /// `[R] ztest` (`ztest var == # , sd(#)` or `ztest var1 == var2 , unpaired sd1(#) sd2(#)` or `ztest var, by(g) sd1(#) sd2(#)`).
+    /// `[R] ztest` (one-sample, two-sample `by()` / `unpaired`, paired `corr()` / `sddiff()`, and cluster-adjusted).
     pub(super) fn exec_ztest(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut level = self.default_level;
         let mut sd_opt: Option<f64> = None;
         let mut sd1_opt: Option<f64> = None;
         let mut sd2_opt: Option<f64> = None;
+        let mut sddiff_opt: Option<f64> = None;
+        let mut corr_opt: Option<f64> = None;
         let mut by_var: Option<String> = None;
         let mut unpaired = false;
+        let mut cluster_var: Option<String> = None;
+        let mut rho_opt: Option<f64> = None;
+        let mut rho1_opt: Option<f64> = None;
+        let mut rho2_opt: Option<f64> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
-                level = inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                let lv: f64 = inner
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid level({inner})")))?;
+                if !(10.0..=99.99).contains(&lv) {
+                    return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
+                }
+                level = lv;
             } else if let Some(inner) = parse_paren_option(&opt, &["sd"]) {
-                sd_opt = Some(inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid sd({inner})")))?);
+                let v: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid sd({inner})")))?;
+                if v <= 0.0 {
+                    return Err(crate::errors::rc_err(198, "sd() must be positive"));
+                }
+                sd_opt = Some(v);
             } else if let Some(inner) = parse_paren_option(&opt, &["sd1"]) {
-                sd1_opt = Some(inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid sd1({inner})")))?);
+                let v: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid sd1({inner})")))?;
+                if v <= 0.0 {
+                    return Err(crate::errors::rc_err(198, "sd1() must be positive"));
+                }
+                sd1_opt = Some(v);
             } else if let Some(inner) = parse_paren_option(&opt, &["sd2"]) {
-                sd2_opt = Some(inner.trim().parse::<f64>().map_err(|_| crate::errors::rc_err(198, format!("invalid sd2({inner})")))?);
+                let v: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid sd2({inner})")))?;
+                if v <= 0.0 {
+                    return Err(crate::errors::rc_err(198, "sd2() must be positive"));
+                }
+                sd2_opt = Some(v);
+            } else if let Some(inner) = parse_paren_option(&opt, &["sddiff"]) {
+                let v: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid sddiff({inner})")))?;
+                if v <= 0.0 {
+                    return Err(crate::errors::rc_err(198, "sddiff() must be positive"));
+                }
+                sddiff_opt = Some(v);
+            } else if let Some(inner) = parse_paren_option(&opt, &["corr"]) {
+                let v: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid corr({inner})")))?;
+                if !(-1.0..=1.0).contains(&v) {
+                    return Err(crate::errors::rc_err(198, "corr() must be between -1 and 1"));
+                }
+                corr_opt = Some(v);
             } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
                 by_var = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("unpaired") {
                 unpaired = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+                cluster_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho"]) {
+                let rv: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid rho({inner})")))?;
+                if !(-1.0..=1.0).contains(&rv) {
+                    return Err(crate::errors::rc_err(198, "rho() must be between -1 and 1"));
+                }
+                rho_opt = Some(rv);
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho1"]) {
+                let rv: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid rho1({inner})")))?;
+                if !(-1.0..=1.0).contains(&rv) {
+                    return Err(crate::errors::rc_err(198, "rho1() must be between -1 and 1"));
+                }
+                rho1_opt = Some(rv);
+            } else if let Some(inner) = parse_paren_option(&opt, &["rho2"]) {
+                let rv: f64 = inner.trim().parse().map_err(|_| crate::errors::rc_err(198, format!("invalid rho2({inner})")))?;
+                if !(-1.0..=1.0).contains(&rv) {
+                    return Err(crate::errors::rc_err(198, "rho2() must be between -1 and 1"));
+                }
+                rho2_opt = Some(rv);
             } else {
                 return Err(crate::errors::rc_err(198, format!("ztest option is not implemented: {opt}")));
             }
         }
+        if sd_opt.is_some() && (sd1_opt.is_some() || sd2_opt.is_some()) {
+            return Err(crate::errors::rc_err(198, "sd() may not be combined with sd1() or sd2()"));
+        }
+        if sd1_opt.is_some() != sd2_opt.is_some() {
+            return Err(crate::errors::rc_err(198, "sd1() and sd2() must be specified together"));
+        }
+        if sddiff_opt.is_some() && (corr_opt.is_some() || sd_opt.is_some() || sd1_opt.is_some() || sd2_opt.is_some()) {
+            return Err(crate::errors::rc_err(198, "sddiff() may not be combined with corr(), sd(), sd1(), or sd2()"));
+        }
+        if cluster_var.is_none() && (rho_opt.is_some() || rho1_opt.is_some() || rho2_opt.is_some()) {
+            return Err(crate::errors::rc_err(198, "rho()/rho1()/rho2() require cluster()"));
+        }
+        if rho_opt.is_some() && (rho1_opt.is_some() || rho2_opt.is_some()) {
+            return Err(crate::errors::rc_err(198, "rho() may not be combined with rho1() or rho2()"));
+        }
+        if rho1_opt.is_some() != rho2_opt.is_some() {
+            return Err(crate::errors::rc_err(198, "rho1() and rho2() must be specified together"));
+        }
+
         let (expr_part, qualifiers) = split_qualifiers(main.trim())?;
-        let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
-        let mask = self.selected_mask(ds, &qualifiers)?;
         let alpha = 1.0 - level / 100.0;
         let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
-        if let Some(gname) = by_var {
-            let vcol = ds.column_index(expr_part.trim())?;
-            let gcol = ds.column_index(&gname)?;
-            let mut groups: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
-            for (r, &selected) in mask.iter().enumerate().take(ds.row_count()) {
-                if !selected { continue; }
-                let Some(val) = ds.rows[r][vcol].as_number() else { continue; };
-                if ds.rows[r][gcol].is_missing() { continue; }
-                groups.entry(format_cell_for_display(&ds.rows[r][gcol])).or_default().push(val);
-            }
-            if groups.len() != 2 {
-                return Err(crate::errors::rc_err(420, "ztest by() requires exactly 2 groups"));
-            }
-            let mut it = groups.into_values();
-            let g1 = it.next().unwrap();
-            let g2 = it.next().unwrap();
-            let (n1, n2) = (g1.len() as f64, g2.len() as f64);
-            let m1 = g1.iter().sum::<f64>() / n1;
-            let m2 = g2.iter().sum::<f64>() / n2;
-            let sd1 = sd1_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
-            let sd2 = sd2_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
-            let se = (sd1 * sd1 / n1 + sd2 * sd2 / n2).sqrt();
+        let lvl_txt = coef_table::fmt_level(level);
+
+        let build_two_sample_z = |col_hdr: &str,
+                                  lbl1: &str,
+                                  lbl2: &str,
+                                  n1: f64,
+                                  n2: f64,
+                                  m1: f64,
+                                  m2: f64,
+                                  sd1: f64,
+                                  sd2: f64,
+                                  se1: f64,
+                                  se2: f64,
+                                  se_diff: f64,
+                                  common_sd: Option<f64>,
+                                  cl_hdr: Option<String>|
+         -> (HashMap<String, Cell>, String) {
             let diff = m1 - m2;
-            let z = diff / se;
+            let z = diff / se_diff;
             let p_l = crate::regression::normal_cdf(z);
             let p_u = 1.0 - p_l;
             let p = 2.0 * p_l.min(p_u);
-            self.r_results.clear();
-            self.r_results.insert("N_1".to_string(), Cell::Number(n1));
-            self.r_results.insert("N_2".to_string(), Cell::Number(n2));
-            self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
-            self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
-            self.r_results.insert("se".to_string(), Cell::Number(se));
-            self.r_results.insert("z".to_string(), Cell::Number(z));
-            self.r_results.insert("p".to_string(), Cell::Number(p));
-            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
-            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
-            if !quiet {
-                println!("Two-sample z test: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", diff, se, diff - zcrit * se, diff + zcrit * se);
-                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+            let lb1 = m1 - zcrit * se1;
+            let ub1 = m1 + zcrit * se1;
+            let lb2 = m2 - zcrit * se2;
+            let ub2 = m2 + zcrit * se2;
+            let lb_diff = diff - zcrit * se_diff;
+            let ub_diff = diff + zcrit * se_diff;
+            let mut r_map = HashMap::new();
+            r_map.insert("N_1".to_string(), Cell::Number(n1));
+            r_map.insert("N_2".to_string(), Cell::Number(n2));
+            r_map.insert("mu_1".to_string(), Cell::Number(m1));
+            r_map.insert("mu_2".to_string(), Cell::Number(m2));
+            r_map.insert("mu_diff".to_string(), Cell::Number(diff));
+            if let Some(cs) = common_sd {
+                r_map.insert("sd".to_string(), Cell::Number(cs));
             }
-            return Ok(());
-        }
-        let (lhs, rhs) = if let Some((l, r)) = expr_part.split_once("==") {
-            (l.trim(), r.trim())
-        } else if let Some((l, r)) = expr_part.split_once('=') {
-            (l.trim(), r.trim())
-        } else {
-            return Err(crate::errors::rc_err(198, "ztest requires var == # or var1 == var2"));
+            r_map.insert("sd_1".to_string(), Cell::Number(sd1));
+            r_map.insert("sd_2".to_string(), Cell::Number(sd2));
+            r_map.insert("se1".to_string(), Cell::Number(se1));
+            r_map.insert("se2".to_string(), Cell::Number(se2));
+            r_map.insert("se_diff".to_string(), Cell::Number(se_diff));
+            r_map.insert("se".to_string(), Cell::Number(se_diff));
+            r_map.insert("lb1".to_string(), Cell::Number(lb1));
+            r_map.insert("ub1".to_string(), Cell::Number(ub1));
+            r_map.insert("lb2".to_string(), Cell::Number(lb2));
+            r_map.insert("ub2".to_string(), Cell::Number(ub2));
+            r_map.insert("lb_diff".to_string(), Cell::Number(lb_diff));
+            r_map.insert("ub_diff".to_string(), Cell::Number(ub_diff));
+            r_map.insert("z".to_string(), Cell::Number(z));
+            r_map.insert("p".to_string(), Cell::Number(p));
+            r_map.insert("p_l".to_string(), Cell::Number(p_l));
+            r_map.insert("p_u".to_string(), Cell::Number(p_u));
+            r_map.insert("level".to_string(), Cell::Number(level));
+
+            let header = cl_hdr.unwrap_or_else(|| "Two-sample z test".to_string());
+            let tbl = format!(
+                "{header}\n\
+                 \n\
+                 {col_hdr:>8}     Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]\n\
+                 ---------------------------------------------------------------------------\n\
+                 {lbl1:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                 {lbl2:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                 ---------------------------------------------------------------------------\n\
+                 {:>8}          {:>10}  {:>10}              {:>10}  {:>10}\n\
+                 ---------------------------------------------------------------------------\n\
+                     diff = mean({lbl1}) - mean({lbl2})                            z = {z:>8.4}\n\
+                 H0: diff = 0\n\
+                 \n\
+                     Ha: diff < 0                Ha: diff != 0                Ha: diff > 0\n\
+                 Pr(Z < z) = {p_l:.4}          Pr(|Z| > |z|) = {p:.4}          Pr(Z > z) = {p_u:.4}",
+                n1,
+                coef_table::fmt_g(m1, 9),
+                coef_table::fmt_g(se1, 9),
+                coef_table::fmt_g(sd1, 9),
+                coef_table::fmt_g(lb1, 9),
+                coef_table::fmt_g(ub1, 9),
+                n2,
+                coef_table::fmt_g(m2, 9),
+                coef_table::fmt_g(se2, 9),
+                coef_table::fmt_g(sd2, 9),
+                coef_table::fmt_g(lb2, 9),
+                coef_table::fmt_g(ub2, 9),
+                "diff",
+                coef_table::fmt_g(diff, 9),
+                coef_table::fmt_g(se_diff, 9),
+                coef_table::fmt_g(lb_diff, 9),
+                coef_table::fmt_g(ub_diff, 9),
+            );
+            (r_map, tbl)
         };
-        let col1 = ds.column_index(lhs)?;
-        if let Ok(col2) = ds.column_index(rhs) {
-            if unpaired {
-                let g1: Vec<f64> = (0..ds.row_count()).filter(|&r| mask[r]).filter_map(|r| ds.rows[r][col1].as_number()).collect();
-                let g2: Vec<f64> = (0..ds.row_count()).filter(|&r| mask[r]).filter_map(|r| ds.rows[r][col2].as_number()).collect();
+
+        let (r_map, output) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+
+            if let Some(gname_raw) = by_var {
+                if sddiff_opt.is_some() || corr_opt.is_some() {
+                    return Err(crate::errors::rc_err(198, "sddiff()/corr() may not be combined with by()"));
+                }
+                let vcol = ds.column_index(expr_part.trim())?;
+                let gcol = ds.column_index(&gname_raw)?;
+                let gname = ds.variables[gcol].name.clone();
+                let cl_col = match &cluster_var {
+                    Some(cv) => {
+                        if rho_opt.is_none() && rho1_opt.is_none() {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "cluster() requires rho() or both rho1() and rho2()",
+                            ));
+                        }
+                        Some(ds.column_index(cv)?)
+                    }
+                    None => None,
+                };
+                let mut groups: std::collections::BTreeMap<String, (String, Vec<f64>, HashMap<String, usize>)> =
+                    std::collections::BTreeMap::new();
+                for (r, &selected) in mask.iter().enumerate().take(ds.row_count()) {
+                    if !selected {
+                        continue;
+                    }
+                    let Some(val) = ds.rows[r][vcol].as_number() else {
+                        continue;
+                    };
+                    if ds.rows[r][gcol].is_missing() {
+                        continue;
+                    }
+                    let cl_key = if let Some(cc) = cl_col {
+                        if ds.rows[r][cc].is_missing() {
+                            continue;
+                        }
+                        Some(format_cell_for_display(&ds.rows[r][cc]))
+                    } else {
+                        None
+                    };
+                    let (key, lbl) = match &ds.rows[r][gcol] {
+                        Cell::Number(gv) => {
+                            let disp = coef_table::fmt_g(*gv, 9);
+                            let l = coef_table::lookup_value_label(Some(ds), &gname, &disp)
+                                .unwrap_or(disp);
+                            (format!("{gv:020.6}"), l)
+                        }
+                        Cell::String(s) => (s.clone(), s.clone()),
+                        _ => continue,
+                    };
+                    let entry = groups
+                        .entry(key)
+                        .or_insert_with(|| (lbl, Vec::new(), HashMap::new()));
+                    entry.1.push(val);
+                    if let Some(ck) = cl_key {
+                        *entry.2.entry(ck).or_insert(0) += 1;
+                    }
+                }
+                if groups.len() != 2 {
+                    return Err(crate::errors::rc_err(420, "ztest by() requires exactly 2 groups"));
+                }
+                let mut it = groups.into_values();
+                let (lbl1, g1, cl1) = it.next().unwrap();
+                let (lbl2, g2, cl2) = it.next().unwrap();
                 let (n1, n2) = (g1.len() as f64, g2.len() as f64);
                 let m1 = g1.iter().sum::<f64>() / n1;
                 let m2 = g2.iter().sum::<f64>() / n2;
-                let sd1 = sd1_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
-                let sd2 = sd2_opt.or(sd_opt).ok_or_else(|| crate::errors::rc_err(198, "ztest requires sd1() and sd2()"))?;
-                let se = (sd1 * sd1 / n1 + sd2 * sd2 / n2).sqrt();
-                let diff = m1 - m2;
-                let z = diff / se;
-                let p_l = crate::regression::normal_cdf(z);
-                let p_u = 1.0 - p_l;
-                let p = 2.0 * p_l.min(p_u);
-                self.r_results.clear();
-                self.r_results.insert("N_1".to_string(), Cell::Number(n1));
-                self.r_results.insert("N_2".to_string(), Cell::Number(n2));
-                self.r_results.insert("mu_1".to_string(), Cell::Number(m1));
-                self.r_results.insert("mu_2".to_string(), Cell::Number(m2));
-                self.r_results.insert("se".to_string(), Cell::Number(se));
-                self.r_results.insert("z".to_string(), Cell::Number(z));
-                self.r_results.insert("p".to_string(), Cell::Number(p));
-                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
-                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
-                if !quiet {
-                    println!("Two-sample z test: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", diff, se, diff - zcrit * se, diff + zcrit * se);
-                    println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                let (sd1, sd2, common_sd) = if let (Some(s1), Some(s2)) = (sd1_opt, sd2_opt) {
+                    (s1, s2, None)
+                } else {
+                    let s = sd_opt.unwrap_or(1.0);
+                    (s, s, Some(s))
+                };
+                if let Some(cc) = cl_col {
+                    let cl_name = ds.variables[cc].name.clone();
+                    let rho1 = rho_opt.or(rho1_opt).unwrap();
+                    let rho2 = rho_opt.or(rho2_opt).unwrap();
+                    let (k1, m1_cl, cv1, c_adj1) = Self::cluster_adj_stats(&cl1, rho1)?;
+                    let (k2, m2_cl, cv2, c_adj2) = Self::cluster_adj_stats(&cl2, rho2)?;
+                    let se1 = c_adj1 * sd1 / n1.sqrt();
+                    let se2 = c_adj2 * sd2 / n2.sqrt();
+                    let se_diff = (se1 * se1 + se2 * se2).sqrt();
+                    let sz1_line = if cv1 < 1e-12 {
+                        format!("  Cluster size       = {:>10}", coef_table::fmt_g(m1_cl, 9))
+                    } else {
+                        format!("  Avg. cluster size  = {:>10.2}", m1_cl)
+                    };
+                    let sz2_line = if cv2 < 1e-12 {
+                        format!("Cluster size       = {:>10}", coef_table::fmt_g(m2_cl, 9))
+                    } else {
+                        format!("Avg. cluster size  = {:>10.2}", m2_cl)
+                    };
+                    let cv_row = if cv1 < 1e-12 && cv2 < 1e-12 {
+                        String::new()
+                    } else {
+                        let c1_txt = if cv1 < 1e-12 {
+                            "                                ".to_string()
+                        } else {
+                            format!("  CV cluster size    = {:>10.4}", cv1)
+                        };
+                        let c2_txt = if cv2 < 1e-12 {
+                            String::new()
+                        } else {
+                            format!("CV cluster size    = {:>10.4}", cv2)
+                        };
+                        format!("{c1_txt:<45}{c2_txt}\n")
+                    };
+                    let cl_hdr = format!(
+                        "Two-sample z test\n\
+                         Cluster variable: {cl_name}\n\
+                         Group: {lbl1:<38}Group: {lbl2}\n\
+                         {}            Number of clusters = {:>10}\n\
+                         {sz1_line}            {sz2_line}\n\
+                         {cv_row}\
+                         {}            Intraclass corr.   = {:>10.4}",
+                        format_args!("  Number of clusters = {:>10}", k1),
+                        k2,
+                        format_args!("  Intraclass corr.   = {:>10.4}", rho1),
+                        rho2,
+                    );
+                    let (mut r_map, tbl) = build_two_sample_z(
+                        "Group",
+                        &lbl1,
+                        &lbl2,
+                        n1,
+                        n2,
+                        m1,
+                        m2,
+                        sd1,
+                        sd2,
+                        se1,
+                        se2,
+                        se_diff,
+                        common_sd,
+                        Some(cl_hdr),
+                    );
+                    r_map.insert("K_1".to_string(), Cell::Number(k1 as f64));
+                    r_map.insert("K_2".to_string(), Cell::Number(k2 as f64));
+                    r_map.insert("M_1".to_string(), Cell::Number(m1_cl));
+                    r_map.insert("M_2".to_string(), Cell::Number(m2_cl));
+                    r_map.insert("rho1".to_string(), Cell::Number(rho1));
+                    r_map.insert("rho2".to_string(), Cell::Number(rho2));
+                    if let Some(rv) = rho_opt {
+                        r_map.insert("rho".to_string(), Cell::Number(rv));
+                    }
+                    r_map.insert("CV_cluster1".to_string(), Cell::Number(cv1));
+                    r_map.insert("CV_cluster2".to_string(), Cell::Number(cv2));
+                    (r_map, tbl)
+                } else {
+                    let se1 = sd1 / n1.sqrt();
+                    let se2 = sd2 / n2.sqrt();
+                    let se_diff = (se1 * se1 + se2 * se2).sqrt();
+                    build_two_sample_z(
+                        "Group", &lbl1, &lbl2, n1, n2, m1, m2, sd1, sd2, se1, se2, se_diff,
+                        common_sd, None,
+                    )
                 }
             } else {
-                let diffs: Vec<f64> = (0..ds.row_count())
-                    .filter(|&r| mask[r])
-                    .filter_map(|r| match (ds.rows[r][col1].as_number(), ds.rows[r][col2].as_number()) {
-                        (Some(a), Some(b)) => Some(a - b),
-                        _ => None,
-                    })
-                    .collect();
-                let n = diffs.len() as f64;
-                let mean = diffs.iter().sum::<f64>() / n;
-                let sd = sd_opt.ok_or_else(|| crate::errors::rc_err(198, "paired ztest requires sd()"))?;
-                let se = sd / n.sqrt();
-                let z = mean / se;
-                let p_l = crate::regression::normal_cdf(z);
-                let p_u = 1.0 - p_l;
-                let p = 2.0 * p_l.min(p_u);
-                self.r_results.clear();
-                self.r_results.insert("N_1".to_string(), Cell::Number(n));
-                self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
-                self.r_results.insert("se".to_string(), Cell::Number(se));
-                self.r_results.insert("z".to_string(), Cell::Number(z));
-                self.r_results.insert("p".to_string(), Cell::Number(p));
-                self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
-                self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
-                if !quiet {
-                    println!("Paired z test: N = {:.0}, mean diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]", n, mean, se, mean - zcrit * se, mean + zcrit * se);
-                    println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                let (lhs, rhs) = if let Some((l, r)) = expr_part.split_once("==") {
+                    (l.trim(), r.trim())
+                } else if let Some((l, r)) = expr_part.split_once('=') {
+                    (l.trim(), r.trim())
+                } else {
+                    return Err(crate::errors::rc_err(198, "ztest requires var == # or var1 == var2"));
+                };
+                let col1 = ds.column_index(lhs)?;
+                let var1 = ds.variables[col1].name.clone();
+                if let Some(col2) = rhs.parse::<f64>().err().and_then(|_| ds.column_index(rhs).ok()) {
+                    if cluster_var.is_some() {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "cluster() is not allowed with two-variable ztest",
+                        ));
+                    }
+                    let var2 = ds.variables[col2].name.clone();
+                    if unpaired {
+                        if sddiff_opt.is_some() || corr_opt.is_some() {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "sddiff()/corr() may not be combined with unpaired",
+                            ));
+                        }
+                        let g1: Vec<f64> = (0..ds.row_count())
+                            .filter(|&r| mask[r])
+                            .filter_map(|r| ds.rows[r][col1].as_number())
+                            .collect();
+                        let g2: Vec<f64> = (0..ds.row_count())
+                            .filter(|&r| mask[r])
+                            .filter_map(|r| ds.rows[r][col2].as_number())
+                            .collect();
+                        let (n1, n2) = (g1.len() as f64, g2.len() as f64);
+                        if n1 == 0.0 || n2 == 0.0 {
+                            return Err(crate::errors::rc_err(2000, "no observations"));
+                        }
+                        let m1 = g1.iter().sum::<f64>() / n1;
+                        let m2 = g2.iter().sum::<f64>() / n2;
+                        let (sd1, sd2, common_sd) = if let (Some(s1), Some(s2)) = (sd1_opt, sd2_opt) {
+                            (s1, s2, None)
+                        } else {
+                            let s = sd_opt.unwrap_or(1.0);
+                            (s, s, Some(s))
+                        };
+                        let se1 = sd1 / n1.sqrt();
+                        let se2 = sd2 / n2.sqrt();
+                        let se_diff = (se1 * se1 + se2 * se2).sqrt();
+                        build_two_sample_z(
+                            "Variable", &var1, &var2, n1, n2, m1, m2, sd1, sd2, se1, se2, se_diff,
+                            common_sd, None,
+                        )
+                    } else {
+                        let pairs: Vec<(f64, f64)> = (0..ds.row_count())
+                            .filter(|&r| mask[r])
+                            .filter_map(|r| match (ds.rows[r][col1].as_number(), ds.rows[r][col2].as_number()) {
+                                (Some(a), Some(b)) => Some((a, b)),
+                                _ => None,
+                            })
+                            .collect();
+                        let n = pairs.len() as f64;
+                        if n == 0.0 {
+                            return Err(crate::errors::rc_err(2000, "no observations"));
+                        }
+                        let m1 = pairs.iter().map(|&(a, _)| a).sum::<f64>() / n;
+                        let m2 = pairs.iter().map(|&(_, b)| b).sum::<f64>() / n;
+                        let mean_d = m1 - m2;
+
+                        let mut r_map = HashMap::new();
+                        if let Some(rho_pair) = corr_opt {
+                            let (sd1, sd2, common_sd) = if let (Some(s1), Some(s2)) = (sd1_opt, sd2_opt) {
+                                (s1, s2, None)
+                            } else {
+                                let s = sd_opt.unwrap_or(1.0);
+                                (s, s, Some(s))
+                            };
+                            let var_d = sd1 * sd1 + sd2 * sd2 - 2.0 * rho_pair * sd1 * sd2;
+                            if var_d <= 0.0 {
+                                return Err(crate::errors::rc_err(198, "implied sddiff must be positive"));
+                            }
+                            let sd_diff = var_d.sqrt();
+                            let se1 = sd1 / n.sqrt();
+                            let se2 = sd2 / n.sqrt();
+                            let se_diff = sd_diff / n.sqrt();
+                            let z = mean_d / se_diff;
+                            let p_l = crate::regression::normal_cdf(z);
+                            let p_u = 1.0 - p_l;
+                            let p = 2.0 * p_l.min(p_u);
+                            let lb1 = m1 - zcrit * se1;
+                            let ub1 = m1 + zcrit * se1;
+                            let lb2 = m2 - zcrit * se2;
+                            let ub2 = m2 + zcrit * se2;
+                            let lb_d = mean_d - zcrit * se_diff;
+                            let ub_d = mean_d + zcrit * se_diff;
+                            r_map.insert("N_1".to_string(), Cell::Number(n));
+                            r_map.insert("N_2".to_string(), Cell::Number(n));
+                            r_map.insert("mu_1".to_string(), Cell::Number(m1));
+                            r_map.insert("mu_2".to_string(), Cell::Number(m2));
+                            r_map.insert("mu_diff".to_string(), Cell::Number(mean_d));
+                            r_map.insert("corr".to_string(), Cell::Number(rho_pair));
+                            if let Some(cs) = common_sd {
+                                r_map.insert("sd".to_string(), Cell::Number(cs));
+                            }
+                            r_map.insert("sd_1".to_string(), Cell::Number(sd1));
+                            r_map.insert("sd_2".to_string(), Cell::Number(sd2));
+                            r_map.insert("sd_diff".to_string(), Cell::Number(sd_diff));
+                            r_map.insert("se1".to_string(), Cell::Number(se1));
+                            r_map.insert("se2".to_string(), Cell::Number(se2));
+                            r_map.insert("se_diff".to_string(), Cell::Number(se_diff));
+                            r_map.insert("se".to_string(), Cell::Number(se_diff));
+                            r_map.insert("lb1".to_string(), Cell::Number(lb1));
+                            r_map.insert("ub1".to_string(), Cell::Number(ub1));
+                            r_map.insert("lb2".to_string(), Cell::Number(lb2));
+                            r_map.insert("ub2".to_string(), Cell::Number(ub2));
+                            r_map.insert("lb_diff".to_string(), Cell::Number(lb_d));
+                            r_map.insert("ub_diff".to_string(), Cell::Number(ub_d));
+                            r_map.insert("z".to_string(), Cell::Number(z));
+                            r_map.insert("p".to_string(), Cell::Number(p));
+                            r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                            r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                            r_map.insert("level".to_string(), Cell::Number(level));
+                            let tbl = format!(
+                                "Paired z test\n\
+                                 \n\
+                                 Variable     Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]\n\
+                                 ---------------------------------------------------------------------------\n\
+                                 {var1:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                                 {var2:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                                 ---------------------------------------------------------------------------\n\
+                                 {:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                                 ---------------------------------------------------------------------------\n\
+                                  mean(diff) = mean({var1} - {var2})                            z = {z:>8.4}\n\
+                                 H0: mean(diff) = 0\n\
+                                 \n\
+                                 Ha: mean(diff) < 0          Ha: mean(diff) != 0          Ha: mean(diff) > 0\n\
+                                 Pr(Z < z) = {p_l:.4}        Pr(|Z| > |z|) = {p:.4}        Pr(Z > z) = {p_u:.4}",
+                                n,
+                                coef_table::fmt_g(m1, 9),
+                                coef_table::fmt_g(se1, 9),
+                                coef_table::fmt_g(sd1, 9),
+                                coef_table::fmt_g(lb1, 9),
+                                coef_table::fmt_g(ub1, 9),
+                                n,
+                                coef_table::fmt_g(m2, 9),
+                                coef_table::fmt_g(se2, 9),
+                                coef_table::fmt_g(sd2, 9),
+                                coef_table::fmt_g(lb2, 9),
+                                coef_table::fmt_g(ub2, 9),
+                                "diff",
+                                n,
+                                coef_table::fmt_g(mean_d, 9),
+                                coef_table::fmt_g(se_diff, 9),
+                                coef_table::fmt_g(sd_diff, 9),
+                                coef_table::fmt_g(lb_d, 9),
+                                coef_table::fmt_g(ub_d, 9),
+                            );
+                            (r_map, tbl)
+                        } else if let Some(sd_diff) = sddiff_opt {
+                            let se_diff = sd_diff / n.sqrt();
+                            let z = mean_d / se_diff;
+                            let p_l = crate::regression::normal_cdf(z);
+                            let p_u = 1.0 - p_l;
+                            let p = 2.0 * p_l.min(p_u);
+                            let lb_d = mean_d - zcrit * se_diff;
+                            let ub_d = mean_d + zcrit * se_diff;
+                            r_map.insert("N_1".to_string(), Cell::Number(n));
+                            r_map.insert("N_2".to_string(), Cell::Number(n));
+                            r_map.insert("mu_1".to_string(), Cell::Number(m1));
+                            r_map.insert("mu_2".to_string(), Cell::Number(m2));
+                            r_map.insert("mu_diff".to_string(), Cell::Number(mean_d));
+                            r_map.insert("sd_diff".to_string(), Cell::Number(sd_diff));
+                            r_map.insert("se_diff".to_string(), Cell::Number(se_diff));
+                            r_map.insert("se".to_string(), Cell::Number(se_diff));
+                            r_map.insert("lb_diff".to_string(), Cell::Number(lb_d));
+                            r_map.insert("ub_diff".to_string(), Cell::Number(ub_d));
+                            r_map.insert("z".to_string(), Cell::Number(z));
+                            r_map.insert("p".to_string(), Cell::Number(p));
+                            r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                            r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                            r_map.insert("level".to_string(), Cell::Number(level));
+                            let tbl = format!(
+                                "Paired z test\n\
+                                 \n\
+                                 Variable     Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]\n\
+                                 ---------------------------------------------------------------------------\n\
+                                 {:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                                 ---------------------------------------------------------------------------\n\
+                                  mean(diff) = mean({var1} - {var2})                            z = {z:>8.4}\n\
+                                 H0: mean(diff) = 0\n\
+                                 \n\
+                                 Ha: mean(diff) < 0          Ha: mean(diff) != 0          Ha: mean(diff) > 0\n\
+                                 Pr(Z < z) = {p_l:.4}        Pr(|Z| > |z|) = {p:.4}        Pr(Z > z) = {p_u:.4}",
+                                "diff",
+                                n,
+                                coef_table::fmt_g(mean_d, 9),
+                                coef_table::fmt_g(se_diff, 9),
+                                coef_table::fmt_g(sd_diff, 9),
+                                coef_table::fmt_g(lb_d, 9),
+                                coef_table::fmt_g(ub_d, 9),
+                            );
+                            (r_map, tbl)
+                        } else {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "paired ztest requires either sddiff() or corr()",
+                            ));
+                        }
+                    }
+                } else {
+                    if rho1_opt.is_some() || rho2_opt.is_some() {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "rho1() and rho2() are only allowed with two-sample ztest, by()",
+                        ));
+                    }
+                    if sddiff_opt.is_some() || corr_opt.is_some() {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "sddiff()/corr() are only allowed with paired ztest",
+                        ));
+                    }
+                    let env = self.scalar_env();
+                    let mu0 = match evaluate(rhs, &env)? {
+                        Cell::Number(v) if v.is_finite() => v,
+                        _ => return Err(crate::errors::rc_err(198, format!("ztest invalid hypothesized mean '{rhs}'"))),
+                    };
+                    let cl_col = match &cluster_var {
+                        Some(cv) => {
+                            if rho_opt.is_none() {
+                                return Err(crate::errors::rc_err(198, "cluster() requires rho()"));
+                            }
+                            Some(ds.column_index(cv)?)
+                        }
+                        None => None,
+                    };
+                    let mut vals = Vec::new();
+                    let mut cl_counts: HashMap<String, usize> = HashMap::new();
+                    for r in 0..ds.row_count() {
+                        if !mask[r] {
+                            continue;
+                        }
+                        let Some(v) = ds.rows[r][col1].as_number() else {
+                            continue;
+                        };
+                        if let Some(cc) = cl_col {
+                            if ds.rows[r][cc].is_missing() {
+                                continue;
+                            }
+                            *cl_counts
+                                .entry(format_cell_for_display(&ds.rows[r][cc]))
+                                .or_insert(0) += 1;
+                        }
+                        vals.push(v);
+                    }
+                    let n = vals.len() as f64;
+                    if n == 0.0 {
+                        return Err(crate::errors::rc_err(2000, "no observations"));
+                    }
+                    let mean = vals.iter().sum::<f64>() / n;
+                    let sd = sd_opt.unwrap_or(1.0);
+                    let mut se = sd / n.sqrt();
+                    let mut r_map = HashMap::new();
+                    let cl_hdr = if let Some(cc) = cl_col {
+                        let cl_name = ds.variables[cc].name.clone();
+                        let rho = rho_opt.unwrap();
+                        let (k, m_avg, cv, c_adj) = Self::cluster_adj_stats(&cl_counts, rho)?;
+                        se *= c_adj;
+                        r_map.insert("K".to_string(), Cell::Number(k as f64));
+                        r_map.insert("M".to_string(), Cell::Number(m_avg));
+                        r_map.insert("rho".to_string(), Cell::Number(rho));
+                        r_map.insert("CV_cluster".to_string(), Cell::Number(cv));
+                        if cv < 1e-12 {
+                            format!(
+                                "One-sample z test                                     Number of clusters = {:>10}\n\
+                                 Cluster variable: {cl_name:<36}Cluster size       = {:>10}\n\
+                                                                                       Intraclass corr.   = {:>10.4}",
+                                k,
+                                coef_table::fmt_g(m_avg, 9),
+                                rho,
+                            )
+                        } else {
+                            format!(
+                                "One-sample z test                                     Number of clusters = {:>10}\n\
+                                 Cluster variable: {cl_name:<36}Avg. cluster size  = {:>10.2}\n\
+                                                                                       CV cluster size    = {:>10.4}\n\
+                                                                                       Intraclass corr.   = {:>10.4}",
+                                k, m_avg, cv, rho,
+                            )
+                        }
+                    } else {
+                        "One-sample z test".to_string()
+                    };
+                    let z = (mean - mu0) / se;
+                    let p_l = crate::regression::normal_cdf(z);
+                    let p_u = 1.0 - p_l;
+                    let p = 2.0 * p_l.min(p_u);
+                    let lb = mean - zcrit * se;
+                    let ub = mean + zcrit * se;
+                    r_map.insert("N".to_string(), Cell::Number(n));
+                    r_map.insert("N_1".to_string(), Cell::Number(n));
+                    r_map.insert("mu".to_string(), Cell::Number(mean));
+                    r_map.insert("mu_1".to_string(), Cell::Number(mean));
+                    r_map.insert("sd".to_string(), Cell::Number(sd));
+                    r_map.insert("se".to_string(), Cell::Number(se));
+                    r_map.insert("lb".to_string(), Cell::Number(lb));
+                    r_map.insert("ub".to_string(), Cell::Number(ub));
+                    r_map.insert("z".to_string(), Cell::Number(z));
+                    r_map.insert("p".to_string(), Cell::Number(p));
+                    r_map.insert("p_l".to_string(), Cell::Number(p_l));
+                    r_map.insert("p_u".to_string(), Cell::Number(p_u));
+                    r_map.insert("level".to_string(), Cell::Number(level));
+                    let mu0_txt = coef_table::fmt_g(mu0, 9);
+                    let tbl = format!(
+                        "{cl_hdr}\n\
+                         \n\
+                         Variable     Obs        Mean   Std. err.   Std. dev.   [{lvl_txt}% conf. interval]\n\
+                         ---------------------------------------------------------------------------\n\
+                         {var1:>8}   {:>5.0}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}\n\
+                         ---------------------------------------------------------------------------\n\
+                             mean = mean({var1})                                          z = {z:>8.4}\n\
+                         H0: mean = {mu0_txt}\n\
+                         \n\
+                             Ha: mean < {mu0_txt}            Ha: mean != {mu0_txt}            Ha: mean > {mu0_txt}\n\
+                         Pr(Z < z) = {p_l:.4}         Pr(|Z| > |z|) = {p:.4}         Pr(Z > z) = {p_u:.4}",
+                        n,
+                        coef_table::fmt_g(mean, 9),
+                        coef_table::fmt_g(se, 9),
+                        coef_table::fmt_g(sd, 9),
+                        coef_table::fmt_g(lb, 9),
+                        coef_table::fmt_g(ub, 9),
+                    );
+                    (r_map, tbl)
                 }
             }
-            Ok(())
-        } else {
-            let env = self.scalar_env();
-            let mu0 = match evaluate(rhs, &env)? {
-                Cell::Number(v) if v.is_finite() => v,
-                _ => return Err(crate::errors::rc_err(198, format!("ztest invalid hypothesized mean '{rhs}'"))),
-            };
-            let vals: Vec<f64> = (0..ds.row_count()).filter(|&r| mask[r]).filter_map(|r| ds.rows[r][col1].as_number()).collect();
-            let n = vals.len() as f64;
-            if n == 0.0 {
-                return Err(crate::errors::rc_err(2000, "no observations"));
-            }
-            let mean = vals.iter().sum::<f64>() / n;
-            let sd = sd_opt.ok_or_else(|| crate::errors::rc_err(198, "one-sample ztest requires sd()"))?;
-            let se = sd / n.sqrt();
-            let z = (mean - mu0) / se;
-            let p_l = crate::regression::normal_cdf(z);
-            let p_u = 1.0 - p_l;
-            let p = 2.0 * p_l.min(p_u);
-            self.r_results.clear();
-            self.r_results.insert("N_1".to_string(), Cell::Number(n));
-            self.r_results.insert("mu_1".to_string(), Cell::Number(mean));
-            self.r_results.insert("se".to_string(), Cell::Number(se));
-            self.r_results.insert("z".to_string(), Cell::Number(z));
-            self.r_results.insert("p".to_string(), Cell::Number(p));
-            self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
-            self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
-            if !quiet {
-                println!("One-sample z test");
-                println!();
-                println!("Variable     Obs        Mean    Std. err.   Std. dev.   [{}% conf. interval]", coef_table::fmt_level(level));
-                println!("-----------------------------------------------------------------------------");
-                println!(
-                    "{lhs:>8}   {:>5}  {:>10}  {:>10}  {:>10}  {:>10}  {:>10}",
-                    n as usize,
-                    coef_table::fmt_g(mean, 9),
-                    coef_table::fmt_g(se, 9),
-                    coef_table::fmt_g(sd, 9),
-                    coef_table::fmt_g(mean - zcrit * se, 9),
-                    coef_table::fmt_g(mean + zcrit * se, 9),
-                );
-                println!();
-                println!("    mean = mean({lhs})                                          z = {z:>8.4}");
-                println!("H0: mean = {mu0}");
-                println!();
-                println!("    Ha: mean < {mu0}            Ha: mean != {mu0}            Ha: mean > {mu0}");
-                println!("Pr(Z < z) = {p_l:.4}         Pr(|Z| > |z|) = {p:.4}         Pr(Z > z) = {p_u:.4}");
-            }
-            Ok(())
+        };
+
+        self.r_results = r_map;
+        if !quiet {
+            println!("{output}");
         }
+        Ok(())
     }
 
     /// `[R] prtest` immediate `prtesti` (3-arg one-sample & 4-arg two-sample proportion z-test).
@@ -7867,6 +9253,7 @@ impl Interpreter {
         }
         let alpha = 1.0 - level / 100.0;
         let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+        let lvl_txt = coef_table::fmt_level(level);
         if nums.len() == 3 {
             let (n, p_raw, p0) = (nums[0], nums[1], nums[2]);
             let p_hat = if count_mode { p_raw / n } else { p_raw };
@@ -7879,20 +9266,44 @@ impl Interpreter {
             let p_l = crate::regression::normal_cdf(z);
             let p_u = 1.0 - p_l;
             let p = 2.0 * p_l.min(p_u);
+            let lb = p_hat - zcrit * se_ci;
+            let ub = p_hat + zcrit * se_ci;
             self.r_results.clear();
+            self.r_results.insert("N".to_string(), Cell::Number(n));
             self.r_results.insert("N_1".to_string(), Cell::Number(n));
+            self.r_results.insert("P".to_string(), Cell::Number(p_hat));
             self.r_results.insert("P_1".to_string(), Cell::Number(p_hat));
+            self.r_results.insert("se".to_string(), Cell::Number(se_ci));
+            self.r_results.insert("lb".to_string(), Cell::Number(lb));
+            self.r_results.insert("ub".to_string(), Cell::Number(ub));
             self.r_results.insert("z".to_string(), Cell::Number(z));
             self.r_results.insert("p".to_string(), Cell::Number(p));
             self.r_results.insert("p_l".to_string(), Cell::Number(p_l));
             self.r_results.insert("p_u".to_string(), Cell::Number(p_u));
             self.r_results.insert("level".to_string(), Cell::Number(level));
             if !quiet {
+                let p0_txt = format!("{p0}");
                 println!(
-                    "One-sample test of proportion: N = {:.0}, p = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
-                    n, p_hat, se_ci, p_hat - zcrit * se_ci, p_hat + zcrit * se_ci
+                    "One-sample test of proportion                  x: Number of obs = {:>7}",
+                    n as usize
                 );
-                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                println!();
+                println!("                  Mean   Std. err.                      [{lvl_txt}% conf. interval]");
+                println!("-----------------------------------------------------------------------------");
+                println!(
+                    "{:>12}   {:>7}  {:>10}                      {:>10}  {:>10}",
+                    "x",
+                    coef_table::fmt_g(p_hat, 9),
+                    coef_table::fmt_g(se_ci, 9),
+                    coef_table::fmt_g(lb, 9),
+                    coef_table::fmt_g(ub, 9),
+                );
+                println!("-----------------------------------------------------------------------------");
+                println!("    p = proportion(x)                                            z = {z:>8.4}");
+                println!("H0: p = {p0_txt}");
+                println!();
+                println!("    Ha: p < {p0_txt}               Ha: p != {p0_txt}               Ha: p > {p0_txt}");
+                println!("Pr(Z < z) = {p_l:.4}         Pr(|Z| > |z|) = {p:.4}         Pr(Z > z) = {p_u:.4}");
             }
             Ok(())
         } else if nums.len() == 4 {
@@ -7904,17 +9315,36 @@ impl Interpreter {
             }
             let diff = p1 - p2;
             let p_pool = (n1 * p1 + n2 * p2) / (n1 + n2);
+            let se1 = (p1 * (1.0 - p1) / n1).sqrt();
+            let se2 = (p2 * (1.0 - p2) / n2).sqrt();
             let se0 = (p_pool * (1.0 - p_pool) * (1.0 / n1 + 1.0 / n2)).sqrt();
-            let se_ci = (p1 * (1.0 - p1) / n1 + p2 * (1.0 - p2) / n2).sqrt();
+            let se_ci = (se1 * se1 + se2 * se2).sqrt();
             let z = if se0 > 0.0 { diff / se0 } else { f64::NAN };
             let p_l = if z.is_finite() { crate::regression::normal_cdf(z) } else { f64::NAN };
             let p_u = if p_l.is_finite() { 1.0 - p_l } else { f64::NAN };
             let p = if p_l.is_finite() { 2.0 * p_l.min(p_u) } else { f64::NAN };
+            let lb1 = p1 - zcrit * se1;
+            let ub1 = p1 + zcrit * se1;
+            let lb2 = p2 - zcrit * se2;
+            let ub2 = p2 + zcrit * se2;
+            let lb_diff = diff - zcrit * se_ci;
+            let ub_diff = diff + zcrit * se_ci;
             self.r_results.clear();
             self.r_results.insert("N_1".to_string(), Cell::Number(n1));
             self.r_results.insert("N_2".to_string(), Cell::Number(n2));
             self.r_results.insert("P_1".to_string(), Cell::Number(p1));
             self.r_results.insert("P_2".to_string(), Cell::Number(p2));
+            self.r_results.insert("P_diff".to_string(), Cell::Number(diff));
+            self.r_results.insert("se1".to_string(), Cell::Number(se1));
+            self.r_results.insert("se2".to_string(), Cell::Number(se2));
+            self.r_results.insert("se_diff".to_string(), Cell::Number(se_ci));
+            self.r_results.insert("se_diff0".to_string(), Cell::Number(se0));
+            self.r_results.insert("lb1".to_string(), Cell::Number(lb1));
+            self.r_results.insert("ub1".to_string(), Cell::Number(ub1));
+            self.r_results.insert("lb2".to_string(), Cell::Number(lb2));
+            self.r_results.insert("ub2".to_string(), Cell::Number(ub2));
+            self.r_results.insert("lb_diff".to_string(), Cell::Number(lb_diff));
+            self.r_results.insert("ub_diff".to_string(), Cell::Number(ub_diff));
             if z.is_finite() {
                 self.r_results.insert("z".to_string(), Cell::Number(z));
                 self.r_results.insert("p".to_string(), Cell::Number(p));
@@ -7924,10 +9354,51 @@ impl Interpreter {
             self.r_results.insert("level".to_string(), Cell::Number(level));
             if !quiet {
                 println!(
-                    "Two-sample test of proportions: diff = {:.6}, SE = {:.6}, [{:.6}, {:.6}]",
-                    diff, se_ci, diff - zcrit * se_ci, diff + zcrit * se_ci
+                    "Two-sample test of proportions                  x: Number of obs = {:>7}",
+                    n1 as usize
                 );
-                println!("z = {:.4}, Pr(|Z| > |z|) = {:.4}, Pr(Z < z) = {:.4}, Pr(Z > z) = {:.4}", z, p, p_l, p_u);
+                println!(
+                    "                                                y: Number of obs = {:>7}",
+                    n2 as usize
+                );
+                println!("------------------------------------------------------------------------------");
+                println!("                  Mean   Std. err.      z    P>|z|     [{lvl_txt}% conf. interval]");
+                println!("------------------------------------------------------------------------------");
+                println!(
+                    "{:>12}   {:>10}  {:>10}                      {:>10}  {:>10}",
+                    "x",
+                    coef_table::fmt_g(p1, 9),
+                    coef_table::fmt_g(se1, 9),
+                    coef_table::fmt_g(lb1, 9),
+                    coef_table::fmt_g(ub1, 9),
+                );
+                println!(
+                    "{:>12}   {:>10}  {:>10}                      {:>10}  {:>10}",
+                    "y",
+                    coef_table::fmt_g(p2, 9),
+                    coef_table::fmt_g(se2, 9),
+                    coef_table::fmt_g(lb2, 9),
+                    coef_table::fmt_g(ub2, 9),
+                );
+                println!("------------------------------------------------------------------------------");
+                println!(
+                    "{:>12}   {:>10}  {:>10}                      {:>10}  {:>10}",
+                    "diff",
+                    coef_table::fmt_g(diff, 9),
+                    coef_table::fmt_g(se_ci, 9),
+                    coef_table::fmt_g(lb_diff, 9),
+                    coef_table::fmt_g(ub_diff, 9),
+                );
+                println!(
+                    "       under H0:          {:>10}   {z:>6.2}   {p:>6.3}",
+                    coef_table::fmt_g(se0, 9),
+                );
+                println!("------------------------------------------------------------------------------");
+                println!("        diff = prop(x) - prop(y)                                 z = {z:>8.4}");
+                println!("  H0: diff = 0");
+                println!();
+                println!("    Ha: diff < 0                Ha: diff != 0                Ha: diff > 0");
+                println!("  Pr(Z < z) = {p_l:.4}          Pr(|Z| > |z|) = {p:.4}          Pr(Z > z) = {p_u:.4}");
             }
             Ok(())
         } else {
