@@ -402,6 +402,7 @@ impl Interpreter {
                 | "ci"
                 | "esiz"
                 | "ameans"
+                | "assertnested"
                 | "bitest"
                 | "brier"
                 | "centile"
@@ -3389,6 +3390,9 @@ impl Interpreter {
                     .collect();
                 println!("{}", line.join("  "));
             } else {
+                if self.current_frame != "default" && temp_using_ds.is_none() {
+                    println!("Frame: {}", self.current_frame);
+                }
                 if dataset.dataset_label.is_empty() {
                     println!("Observations: {:>10}", coef_table::fmt_int_commas(n));
                 } else {

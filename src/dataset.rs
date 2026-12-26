@@ -371,7 +371,7 @@ impl Dataset {
         values: Vec<Cell>,
     ) -> Result<(), String> {
         if self.variable_index(&name).is_some() {
-            return Err(format!("variable '{name}' already defined"));
+            return Err(crate::errors::rc_err(110, format!("variable {name} already defined")));
         }
         if values.len() != self.rows.len() {
             return Err(format!(

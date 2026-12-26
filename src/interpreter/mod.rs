@@ -55,6 +55,7 @@ mod extra_est;
 mod iv_cmds;
 mod table_collect;
 mod forecast;
+mod dm_utils;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -1295,7 +1296,9 @@ impl Interpreter {
                 .get(..8)
                 .is_some_and(|head| head.eq_ignore_ascii_case("_assert("));
         let mata_colon = line.len() > 5 && line.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("mata:"));
-        let (command, rest) = if assert_paren {
+        let (command, rest) = if let Some(shell_rest) = line.strip_prefix('!') {
+            ("shell", shell_rest)
+        } else if assert_paren {
             ("assert", &line[6..])
         } else if uassert_paren {
             ("_assert", &line[7..])
@@ -1467,6 +1470,42 @@ impl Interpreter {
             }
             "assert" | "_assert" => {
                 self.exec_assert(rest)?;
+                Ok(Flow::Normal)
+            }
+            "assertnested" => {
+                self.exec_assertnested(rest)?;
+                Ok(Flow::Normal)
+            }
+            "changeeol" => {
+                self.exec_changeeol(rest)?;
+                Ok(Flow::Normal)
+            }
+            "checksum" => {
+                self.exec_checksum(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dir" | "ls" => {
+                self.exec_dir(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "insobs" => {
+                self.exec_insobs(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "zipfile" => {
+                self.exec_zipfile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "unzipfile" => {
+                self.exec_unzipfile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "shell" | "!" => {
+                self.exec_shell(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "splitsample" => {
+                self.exec_splitsample(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "cap" | "capt" | "captu" | "captur" | "capture" => {
@@ -1966,12 +2005,12 @@ impl Interpreter {
                     return Err(format!("{}: {error}", path.display()));
                 }
                 if !quiet {
-                    println!(
-                        "Saved {} ({} observations, {} variables)",
-                        path.display(),
-                        dataset.row_count(),
-                        dataset.variables.len()
-                    );
+                    let shown = if path.extension().is_some() && !raw_path.contains('.') {
+                        format!("{raw_path}.dta")
+                    } else {
+                        raw_path.to_string()
+                    };
+                    println!("file {shown} saved");
                 }
                 Ok(Flow::Normal)
             }
@@ -2121,11 +2160,17 @@ impl Interpreter {
                 let (main, _options) = split_comma(rest);
                 let raw = strip_quotes(main.trim());
                 if raw.is_empty() {
-                    return Err("mkdir requires a directory name".to_string());
+                    return Err(rc_err(198, "mkdir requires a directory name"));
                 }
                 let path = self.resolve_path(raw)?;
+                if path.exists() {
+                    return Err(rc_err(
+                        693,
+                        format!("could not create directory {raw}; already exists"),
+                    ));
+                }
                 fs::create_dir(&path)
-                    .map_err(|err| format!("could not create directory {}: {err}", path.display()))?;
+                    .map_err(|err| rc_err(693, format!("could not create directory {raw}: {err}")))?;
                 Ok(Flow::Normal)
             }
             "rmdir" => {
@@ -2136,7 +2181,7 @@ impl Interpreter {
                 }
                 let path = self.resolve_path(raw)?;
                 fs::remove_dir(&path)
-                    .map_err(|err| rc_err(693, format!("could not remove directory {}: {err}", path.display())))?;
+                    .map_err(|err| rc_err(693, format!("could not remove directory {raw}: {err}")))?;
                 Ok(Flow::Normal)
             }
             "copy" => {
@@ -4512,7 +4557,7 @@ impl Interpreter {
                 self.exec_rocplot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed" | "qqplot" => {
+            "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");

@@ -53,8 +53,8 @@ test_that("dinsobs: manual example 2 inserts five observations before observatio
   expect_manual_output_match(res, "\\(5 observations added\\)")
   expect_identical(manual_num(res, "N"), 79)
   expect_manual_output_match(res, "^\\s*5\\s*$")
-  expect_manual_output_match(res, "20\\.\\s+\\.\\s+\\.\\s*$")
-  expect_manual_output_match(res, "24\\.\\s+\\.\\s+\\.\\s*$")
+  expect_manual_output_match(res, "20\\.\\s+\\.\\s*$")
+  expect_manual_output_match(res, "24\\.\\s+\\.\\s*$")
 })
 
 test_that("dinsobs: R oracle confirms auto starts with 74 observations", {

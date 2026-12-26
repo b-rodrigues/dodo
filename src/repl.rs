@@ -33,7 +33,7 @@ pub struct ReplOptions {
 /// Canonical implemented Stata commands used for completion & syntax highlighting.
 pub const STATA_COMMANDS: &[&str] = &[
     "about", "acprplot", "adopath", "alpha", "ameans", "anova", "append", "areg", "args",
-    "assert", "avplot", "avplots", "bayesboot", "bcskew0", "betareg", "binreg", "biprobit",
+    "assert", "assertnested", "avplot", "avplots", "bayesboot", "bcskew0", "betareg", "binreg", "biprobit",
     "bitest", "bitesti", "bootstrap", "boxcox", "break", "brier", "browse", "bsample", "bsqreg",
     "bstat", "by", "bysort", "capture", "cat", "cc", "cchart", "cci", "cd", "centile", "cf",
     "cfprobit", "cfregress", "char", "churdle", "ci", "cii", "clear", "c_local", "clogit",
