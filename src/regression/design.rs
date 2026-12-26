@@ -293,21 +293,85 @@ pub(super) fn expand_rhs_token(
         }
     };
     if token.contains("##") {
-        let parts: Vec<&str> = token.split("##").collect();
-        if parts.len() != 2 {
-            return Err(format!("only two-way ## interactions are supported: {token}"));
+        let parts: Vec<&str> = token.split("##").map(str::trim).collect();
+        if parts.len() < 2 || parts.iter().any(|p| p.is_empty()) {
+            return Err(format!("invalid ## interaction specification: {token}"));
         }
-        let left = expand_single_factor(dataset, &as_interaction_part(parts[0]), est_rows)?;
-        let right = expand_single_factor(dataset, &as_interaction_part(parts[1]), est_rows)?;
-        let mut out = Vec::new();
-        out.extend(left.clone());
-        out.extend(right.clone());
-        for (ln, lt) in &left {
-            for (rn, rt) in &right {
-                out.push((
-                    format_interaction_name(&[(ln.as_str(), lt), (rn.as_str(), rt)]),
-                    DesignTerm::Product(vec![lt.clone(), rt.clone()]),
-                ));
+        let mut expanded_parts: Vec<Vec<(String, DesignTerm)>> = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let expanded = if part.contains('#') {
+                let subparts: Vec<&str> = part.split('#').map(str::trim).collect();
+                expand_hash_token(dataset, &subparts, est_rows, false)?
+            } else {
+                expand_single_factor(dataset, &as_interaction_part(part), est_rows)?
+            };
+            expanded_parts.push(expanded);
+        }
+        fn subsets_of_size(
+            n: usize,
+            k: usize,
+            start: usize,
+            cur: &mut Vec<usize>,
+            out: &mut Vec<Vec<usize>>,
+        ) {
+            if cur.len() == k {
+                out.push(cur.clone());
+                return;
+            }
+            if n - start < k - cur.len() {
+                return;
+            }
+            for i in start..n {
+                cur.push(i);
+                subsets_of_size(n, k, i + 1, cur, out);
+                cur.pop();
+            }
+        }
+        let k = expanded_parts.len();
+        let mut out: Vec<(String, DesignTerm)> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for deg in 1..=k {
+            let mut cur = Vec::with_capacity(deg);
+            let mut subsets = Vec::new();
+            subsets_of_size(k, deg, 0, &mut cur, &mut subsets);
+            for sub in subsets {
+                if deg == 1 {
+                    for (en, et) in &expanded_parts[sub[0]] {
+                        if !seen.contains(en) {
+                            seen.push(en.clone());
+                            out.push((en.clone(), et.clone()));
+                        }
+                    }
+                } else {
+                    let mut acc: Vec<Vec<(String, DesignTerm)>> = vec![Vec::new()];
+                    for &idx in &sub {
+                        let mut next = Vec::new();
+                        for acc_pairs in &acc {
+                            for (en, et) in &expanded_parts[idx] {
+                                let mut combined = acc_pairs.clone();
+                                combined.push((en.clone(), et.clone()));
+                                next.push(combined);
+                            }
+                        }
+                        acc = next;
+                    }
+                    for pairs in acc {
+                        let refs: Vec<(&str, &DesignTerm)> =
+                            pairs.iter().map(|(n, t)| (n.as_str(), t)).collect();
+                        let name = format_interaction_name(&refs);
+                        if !seen.contains(&name) {
+                            let mut flat_terms: Vec<DesignTerm> = Vec::new();
+                            for (_, t) in pairs {
+                                match t {
+                                    DesignTerm::Product(inner) => flat_terms.extend(inner),
+                                    other => flat_terms.push(other),
+                                }
+                            }
+                            seen.push(name.clone());
+                            out.push((name, DesignTerm::Product(flat_terms)));
+                        }
+                    }
+                }
             }
         }
         return Ok(out);

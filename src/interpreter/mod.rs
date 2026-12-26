@@ -54,6 +54,7 @@ mod diag_cmds;
 mod extra_est;
 mod iv_cmds;
 mod table_collect;
+mod forecast;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -389,6 +390,7 @@ pub struct Interpreter {
     rng_stream_base_seed: u64,
     rngseed_mt64s: String,
     command_history: Vec<String>,
+    forecast_models: forecast::ForecastState,
 }
 
 impl Drop for Interpreter {
@@ -504,6 +506,7 @@ impl Interpreter {
             rng_stream_base_seed: crate::rng::DEFAULT_SEED,
             rngseed_mt64s: String::new(),
             command_history: Vec::new(),
+            forecast_models: forecast::ForecastState::default(),
         }
     }
 
@@ -3102,6 +3105,10 @@ impl Interpreter {
             }
             "reg3" => {
                 self.exec_reg3(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "forecast" | "forecas" | "foreca" | "forec" => {
+                self.exec_forecast(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "expoisson" => {

@@ -26,6 +26,88 @@ pub struct Series {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct SeriesStyle {
+    pub color: Option<String>,
+    pub dasharray: Option<String>,
+    pub stroke_width: Option<f64>,
+}
+
+pub fn parse_stata_color(raw: &str) -> Option<String> {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.starts_with('#') && (t.len() == 4 || t.len() == 7) {
+        return Some(t);
+    }
+    let hex = match t.as_str() {
+        "navy" => "#1a476f",
+        "maroon" => "#90353b",
+        "forest_green" | "forestgreen" => "#55752f",
+        "dkorange" | "darkorange" => "#e37e00",
+        "teal" => "#6e8e84",
+        "cranberry" => "#c10534",
+        "red" => "#d62728",
+        "blue" => "#1f77b4",
+        "green" => "#2ca02c",
+        "black" => "#000000",
+        "white" => "#ffffff",
+        "gray" | "grey" | "gs8" => "#808080",
+        "dkgray" | "dkgrey" | "gs4" => "#404040",
+        "ltgray" | "ltgrey" | "gs12" => "#c0c0c0",
+        "orange" => "#ff7f0e",
+        "purple" => "#9467bd",
+        "gold" => "#ffd200",
+        "olive" | "olive_teal" => "#6e8e84",
+        "emerald" => "#008000",
+        "brown" | "sienna" => "#a0522d",
+        "magenta" => "#ff00ff",
+        "cyan" | "ltblue" => "#add8e6",
+        "midblue" => "#4169e1",
+        "dknavy" => "#0f2c4c",
+        "sand" => "#b8a060",
+        "none" => "none",
+        _ => return None,
+    };
+    Some(hex.to_string())
+}
+
+pub fn parse_stata_lpattern(raw: &str) -> Option<Option<String>> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "solid" | "l" => Some(None),
+        "dash" | "-" => Some(Some("8,4".to_string())),
+        "dot" | "." => Some(Some("2,3".to_string())),
+        "dash_dot" | "-." => Some(Some("8,3,2,3".to_string())),
+        "shortdash" | "--" => Some(Some("4,3".to_string())),
+        "shortdash_dot" => Some(Some("4,3,2,3".to_string())),
+        "longdash" => Some(Some("12,4".to_string())),
+        "longdash_dot" => Some(Some("12,3,2,3".to_string())),
+        "blank" => Some(Some("0,10000".to_string())),
+        _ => None,
+    }
+}
+
+pub fn parse_stata_lwidth(raw: &str) -> Option<f64> {
+    let t = raw.trim().to_ascii_lowercase();
+    if let Ok(v) = t.parse::<f64>() {
+        if v.is_finite() && v > 0.0 {
+            return Some(v * 2.0);
+        }
+    }
+    let w = match t.as_str() {
+        "none" => 0.0,
+        "vvthin" => 0.5,
+        "vthin" => 0.8,
+        "thin" => 1.0,
+        "medthin" => 1.5,
+        "medium" => 2.0,
+        "medthick" => 2.6,
+        "thick" => 3.2,
+        "vthick" => 4.2,
+        "vvthick" => 5.5,
+        _ => return None,
+    };
+    Some(w)
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct GraphOptions {
     pub title: Option<String>,
     pub subtitle: Option<String>,
@@ -45,6 +127,7 @@ pub struct GraphOptions {
     pub bins: Option<usize>,
     pub discrete: bool,
     pub hist_mode: HistMode,
+    pub series_styles: Vec<SeriesStyle>,
 }
 
 #[derive(Debug, Clone)]
@@ -539,7 +622,15 @@ pub fn render_twoway_svg(
 
     // Series
     for (idx, s) in series_list.iter().enumerate() {
-        let color = PALETTE[idx % PALETTE.len()];
+        let st = opts.series_styles.get(idx);
+        let color = st
+            .and_then(|x| x.color.as_deref())
+            .unwrap_or(PALETTE[idx % PALETTE.len()]);
+        let sw = st.and_then(|x| x.stroke_width).unwrap_or(2.0);
+        let dash_attr = match st.and_then(|x| x.dasharray.as_deref()) {
+            Some(da) if !da.is_empty() => format!(" stroke-dasharray=\"{da}\""),
+            _ => String::new(),
+        };
         match s.kind {
             PlotKind::Scatter => {
                 if !opts.hide_markers {
@@ -565,7 +656,7 @@ pub fn render_twoway_svg(
                         }
                     }
                     svg.push_str(&format!(
-                        "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\"/>\n"
+                        "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{sw:.2}\"{dash_attr}/>\n"
                     ));
                     if s.kind == PlotKind::Connected {
                         for &(x, y) in &pts {
@@ -669,12 +760,25 @@ pub fn render_twoway_svg(
         let ly = h - 18.0;
         let step_x = (pw / (series_list.len() as f64)).min(150.0);
         for (idx, s) in series_list.iter().enumerate() {
-            let color = PALETTE[idx % PALETTE.len()];
+            let st = opts.series_styles.get(idx);
+            let color = st
+                .and_then(|x| x.color.as_deref())
+                .unwrap_or(PALETTE[idx % PALETTE.len()]);
             let lx = ml + (idx as f64) * step_x;
-            svg.push_str(&format!(
-                "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\"/>\n",
-                ly - 9.0
-            ));
+            if let Some(da) = st.and_then(|x| x.dasharray.as_deref()).filter(|d| !d.is_empty()) {
+                let sw = st.and_then(|x| x.stroke_width).unwrap_or(2.0);
+                svg.push_str(&format!(
+                    "<line x1=\"{lx:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{color}\" stroke-width=\"{sw:.2}\" stroke-dasharray=\"{da}\"/>\n",
+                    ly - 4.0,
+                    lx + 12.0,
+                    ly - 4.0
+                ));
+            } else {
+                svg.push_str(&format!(
+                    "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\"/>\n",
+                    ly - 9.0
+                ));
+            }
             svg.push_str(&format!(
                 "<text x=\"{:.2}\" y=\"{ly:.2}\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#222222\">{}</text>\n",
                 lx + 16.0,

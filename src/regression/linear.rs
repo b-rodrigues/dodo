@@ -923,7 +923,7 @@ pub fn compute_wald_test(
             if reg.df_r > 0
                 && matches!(
                     reg.extra_e.get("cmd"),
-                    Some(Cell::String(s)) if s == "sureg" || s == "reg3"
+                    Some(Cell::String(s)) if s == "sureg" || s == "reg3" || s == "mvreg"
                 ) =>
         {
             let f_val = w / (m as f64);

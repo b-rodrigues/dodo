@@ -419,6 +419,7 @@ impl Interpreter {
                 let mut kernel = "epanechnikov".to_string();
                 let mut n_grid: usize = 50;
                 let mut range_opt: Option<(f64, f64)> = None;
+                let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
                     if let Some(inner) = parse_paren_option(&opt, &["bwidth", "width", "bw"]) {
                         bw_opt = Some(
@@ -442,8 +443,14 @@ impl Interpreter {
                             }
                             range_opt = Some((nums[0], nums[1]));
                         }
-                    } else if parse_paren_option(&opt, &["lpattern", "lp", "lcolor", "lc", "lwidth", "lw"]).is_some() {
-                        // Accepted cleanly; Series does not currently store per-series stroke styles.
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color"]) {
+                        style.color = crate::graphics::parse_stata_color(&inner);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
+                        if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
+                            style.dasharray = da;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
                     }
                 }
                 let (vals, vlbl) = {
@@ -473,12 +480,16 @@ impl Interpreter {
                 let pxs: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(x, _)| x)).collect();
                 let pys: Vec<f64> = xs.iter().zip(&ds_vals).filter_map(|(a, b)| a.zip(*b).map(|(_, y)| y)).collect();
                 if !pxs.is_empty() {
+                    while gopts.series_styles.len() < all_series.len() {
+                        gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                    }
                     all_series.push(crate::graphics::Series {
                         label: format!("kdensity {vname}"),
                         kind: crate::graphics::PlotKind::Line,
                         xs: pxs,
                         ys: pys,
                     });
+                    gopts.series_styles.push(style);
                 }
                 has_kdensity = true;
                 continue;
@@ -605,6 +616,18 @@ impl Interpreter {
                 x_label = if !xv.label.is_empty() { xv.label.clone() } else { xv.name.clone() };
             }
             let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut layer_style = crate::graphics::SeriesStyle::default();
+            for opt in split_option_tokens(l_opts) {
+                if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color", "mcolor", "mc"]) {
+                    layer_style.color = crate::graphics::parse_stata_color(&inner);
+                } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
+                    if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
+                        layer_style.dasharray = da;
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                    layer_style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
+                }
+            }
             for &y_col in &cols[..cols.len() - 1] {
                 let mut xs = Vec::new();
                 let mut ys = Vec::new();
@@ -621,12 +644,16 @@ impl Interpreter {
                 }
                 let yv = &ds.variables[y_col];
                 let ylbl = if !yv.label.is_empty() { yv.label.clone() } else { yv.name.clone() };
+                while gopts.series_styles.len() < all_series.len() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
                 all_series.push(crate::graphics::Series {
                     label: ylbl,
                     kind,
                     xs,
                     ys,
                 });
+                gopts.series_styles.push(layer_style.clone());
             }
         }
 

@@ -5136,6 +5136,7 @@ impl Interpreter {
         let mut show_or = false;
         let mut df_opt: Option<f64> = None;
         let mut nofvlabel = false;
+        let mut equation_opt: Option<String> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -5146,6 +5147,8 @@ impl Interpreter {
                     .trim()
                     .parse::<f64>()
                     .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
+                equation_opt = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["df"]) {
                 df_opt = Some(
                     inner
@@ -5186,7 +5189,7 @@ impl Interpreter {
                 || low == "vsquish"
                 || low == "nolstretch"
                 || low == "atequations"
-                || parse_paren_option(&opt, &["equation", "fvwrap", "fvwrapon", "cformat", "pformat", "sformat"]).is_some()
+                || parse_paren_option(&opt, &["fvwrap", "fvwrapon", "cformat", "pformat", "sformat"]).is_some()
             {
                 // accepted
             } else {
@@ -5197,7 +5200,7 @@ impl Interpreter {
             show_cieffects = true;
         }
 
-        let reg = self
+        let reg_orig = self
             .last_regression
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
@@ -5207,6 +5210,169 @@ impl Interpreter {
             return Err(rc_err(198, "pwcompare requires a factor variable or interaction"));
         }
 
+        let is_mvreg = matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s.eq_ignore_ascii_case("mvreg"))
+            || matches!(reg_orig.extra_e.get("cmd"), Some(Cell::String(s)) if s.eq_ignore_ascii_case("mvreg"));
+        let multieq = Self::parse_multieq_layout(ds, &reg_orig);
+        let is_eqns_mode = multieq.is_some() && raw_term.eq_ignore_ascii_case("_eqns");
+        let (reg, eq_header_opt): (FittedRegression, Option<String>) = if is_eqns_mode {
+            let mut r = reg_orig.clone();
+            if is_mvreg {
+                if let Some(ref eqs) = multieq {
+                    r.kind = ModelKind::Ols;
+                    r.df_r = r.n_obs.saturating_sub(eqs[0].2);
+                }
+            }
+            (r, None)
+        } else if let Some(ref eqs) = multieq {
+            let ei = Self::resolve_equation_idx(eqs, equation_opt.as_deref().unwrap_or("#1"))?;
+            (Self::slice_equation_reg(&reg_orig, &eqs[ei], is_mvreg), Some(eqs[ei].0.clone()))
+        } else {
+            (reg_orig, None)
+        };
+
+        let est_rows: Vec<usize> = reg
+            .sample_mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &b)| if b { Some(i) } else { None })
+            .collect();
+        if est_rows.is_empty() {
+            return Err("pwcompare: estimation sample is empty".to_string());
+        }
+
+        let (term_header, k, labels, post_names, f_levels, f_bases, c_mat, margins, margin_err, is_balanced, p) = if is_eqns_mode {
+            let eqs = multieq.as_ref().unwrap();
+            let k = eqs.len();
+            if k < 2 {
+                return Err("pwcompare _eqns requires at least 2 equations".to_string());
+            }
+            let p = reg.coefs.len();
+            let labels: Vec<String> = (1..=k).map(|i| format!("{i}")).collect();
+            let post_names: Vec<String> = (1..=k).map(|i| format!("{i}._eqns")).collect();
+            let mut all_indicator_cols: Vec<usize> = Vec::new();
+            for eq in eqs {
+                for term in &eq.3 {
+                    collect_indicator_cols(term, &mut all_indicator_cols);
+                }
+            }
+            let mut other_grid: Vec<Vec<f64>> = vec![Vec::new()];
+            for &oc in &all_indicator_cols {
+                let mut lvls: Vec<f64> = Vec::new();
+                for &r in &est_rows {
+                    if let Some(v) = ds.rows[r][oc].as_number() {
+                        if !lvls.iter().any(|&u| (u - v).abs() < 1e-12) {
+                            lvls.push(v);
+                        }
+                    }
+                }
+                lvls.sort_by(|a, b| a.total_cmp(b));
+                let mut next = Vec::new();
+                for g in &other_grid {
+                    for &lv in &lvls {
+                        let mut c = g.clone();
+                        c.push(lv);
+                        next.push(c);
+                    }
+                }
+                other_grid = next;
+            }
+            let n_other = other_grid.len();
+            let mut cell_counts = vec![0usize; n_other];
+            for &r in &est_rows {
+                if all_indicator_cols.is_empty() {
+                    cell_counts[0] += 1;
+                } else {
+                    for (oi, olv) in other_grid.iter().enumerate() {
+                        if all_indicator_cols.iter().zip(olv.iter()).all(|(&oc, &lv)| {
+                            ds.rows[r][oc].as_number().is_some_and(|v| (v - lv).abs() < 1e-12)
+                        }) {
+                            cell_counts[oi] += 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            let is_balanced = cell_counts.iter().all(|&c| c == cell_counts[0]);
+            let mut c_mat = vec![vec![0.0; p]; k];
+            let mut margins = vec![0.0; k];
+            let mut margin_err = vec![0.0_f64; k];
+            for (gi, eq) in eqs.iter().enumerate() {
+                let (_, off, len, ref eq_terms, _, eq_nocons) = *eq;
+                let has_continuous_cov = eq_terms.iter().any(|t| {
+                    matches!(t, crate::regression::DesignTerm::Continuous(_))
+                        || matches!(t, crate::regression::DesignTerm::Product(ps) if ps.iter().any(|q| matches!(q, crate::regression::DesignTerm::Continuous(_))))
+                });
+                if !asobserved && !all_indicator_cols.is_empty() {
+                    let mut active_o: Vec<usize> = Vec::new();
+                    let mut any_empty = false;
+                    for oi in 0..n_other {
+                        if cell_counts[oi] > 0 {
+                            active_o.push(oi);
+                        } else {
+                            any_empty = true;
+                        }
+                    }
+                    let chosen: Vec<usize> = if emptycells_reweight {
+                        if active_o.is_empty() {
+                            margin_err[gi] = 8.0;
+                        }
+                        active_o
+                    } else {
+                        if any_empty {
+                            margin_err[gi] = 8.0;
+                        }
+                        (0..n_other).collect()
+                    };
+                    if !chosen.is_empty() {
+                        let w_cell = 1.0 / (chosen.len() as f64);
+                        for oi in chosen {
+                            let olv = &other_grid[oi];
+                            if !has_continuous_cov {
+                                let mut row = ds.rows[est_rows[0]].clone();
+                                for (&oc, &lv) in all_indicator_cols.iter().zip(olv.iter()) {
+                                    row[oc] = Cell::Number(lv);
+                                }
+                                for (j, t) in eq_terms.iter().enumerate() {
+                                    c_mat[gi][off + j] += w_cell * t.eval(&row).unwrap_or(0.0);
+                                }
+                                if !eq_nocons && eq_terms.len() < len {
+                                    c_mat[gi][off + eq_terms.len()] += w_cell;
+                                }
+                            } else {
+                                let scale = w_cell / (est_rows.len() as f64);
+                                for &r in &est_rows {
+                                    let mut row = ds.rows[r].clone();
+                                    for (&oc, &lv) in all_indicator_cols.iter().zip(olv.iter()) {
+                                        row[oc] = Cell::Number(lv);
+                                    }
+                                    for (j, t) in eq_terms.iter().enumerate() {
+                                        c_mat[gi][off + j] += scale * t.eval(&row).unwrap_or(0.0);
+                                    }
+                                    if !eq_nocons && eq_terms.len() < len {
+                                        c_mat[gi][off + eq_terms.len()] += scale;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let n_ev = est_rows.len() as f64;
+                    for &r in &est_rows {
+                        let row = &ds.rows[r];
+                        for (j, t) in eq_terms.iter().enumerate() {
+                            c_mat[gi][off + j] += t.eval(row).unwrap_or(0.0) / n_ev;
+                        }
+                        if !eq_nocons && eq_terms.len() < len {
+                            c_mat[gi][off + eq_terms.len()] += 1.0 / n_ev;
+                        }
+                    }
+                }
+                margins[gi] = c_mat[gi].iter().zip(reg.coefs.iter()).map(|(a, b)| a * b).sum();
+            }
+            let f_levels = vec![(1..=k).map(|i| i as f64).collect::<Vec<f64>>()];
+            let f_bases = vec![None];
+            ("_eqns".to_string(), k, labels, post_names, f_levels, f_bases, c_mat, margins, margin_err, is_balanced, p)
+        } else {
         struct PwTermPart {
             name: String,
             base: Option<f64>,
@@ -5266,16 +5432,6 @@ impl Interpreter {
                     is_continuous: false,
                 });
             }
-        }
-
-        let est_rows: Vec<usize> = reg
-            .sample_mask
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &b)| if b { Some(i) } else { None })
-            .collect();
-        if est_rows.is_empty() {
-            return Err("pwcompare: estimation sample is empty".to_string());
         }
 
         // Separate discrete factor parts and continuous slope parts (`c.<var>`)
@@ -5559,6 +5715,8 @@ impl Interpreter {
             }
             margins[gi] = c_mat[gi].iter().zip(reg.coefs.iter()).map(|(a, b)| a * b).sum();
         }
+            (term_header, k, labels, post_names, f_levels, f_bases, c_mat, margins, margin_err, is_balanced, p)
+        };
 
         // V_m = C * V * C'
         let mut cv = vec![vec![0.0; p]; k];
@@ -5901,6 +6059,9 @@ impl Interpreter {
                 println!("{:>nc_w$}     Number of", "");
                 println!("{:>nc_w$}   comparisons", "");
                 println!("{}", "-".repeat(nc_w + 15));
+                if let Some(ref eq_hdr) = eq_header_opt {
+                    println!("{eq_hdr}");
+                }
                 println!("{term_header:>nc_w$}   {m_comp:>11}");
                 println!("{}", "-".repeat(nc_w + 15));
             }
@@ -5981,6 +6142,9 @@ impl Interpreter {
                     );
                 }
                 println!("{}", "-".repeat(lbl_w + 58));
+                if let Some(ref eq_hdr) = eq_header_opt {
+                    println!("{eq_hdr}");
+                }
                 println!("{term_header}");
                 for &idx in &order {
                     let pr = &pair_rows[idx];
