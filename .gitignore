@@ -12,6 +12,8 @@
 
 # Stata Press manual example datasets are downloaded on demand, never commit
 /tests/r/manual-base/data/*.dta
+/tests/r/manual-data/data/*
+!/tests/r/manual-data/data/README.md
 
 # Local downloaded community packages (synced on demand via `dodo pkg sync`)
 /.dodo/

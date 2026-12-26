@@ -34,3 +34,14 @@ jobs:
         run: nix develop --command cargo build --release -p dodo
       - name: Run Stata Base Reference Manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-base/runner.R'
+
+  manual-data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Build release binary for Data Management Reference Manual example tests
+        run: nix develop --command cargo build --release -p dodo
+      - name: Run Stata Data Management Reference Manual example tests
+        run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-data/runner.R'
