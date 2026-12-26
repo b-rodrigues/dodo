@@ -16608,7 +16608,7 @@ impl Interpreter {
                     }
                     let rel_v = (q_cur - q_next).abs() / (q_cur.abs() + 1.0);
                     q_cur = q_next;
-                    if !accepted || max_s * alpha < 1e-10 || (rel_v < 1e-12 && max_s * alpha < 1e-6) {
+                    if !accepted || max_s * alpha < 1e-10 || rel_v < 1e-7 {
                         break;
                     }
                 }
@@ -17227,6 +17227,7 @@ impl Interpreter {
         // Build base sample mask & instrument columns before adding tempvars
         let (
             n_total,
+            row_indices,
             base_rows,
             z_names_eq,
             z_cols_eq,
@@ -17387,6 +17388,7 @@ impl Interpreter {
             }
             (
                 n_total,
+                row_indices,
                 base_rows,
                 z_names_eq,
                 z_cols_eq,
@@ -17406,7 +17408,7 @@ impl Interpreter {
                 .as_mut()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let mut smpl_vals = vec![Cell::Number(0.0); n_total];
-            for &r in &base_rows {
+            for &r in &row_indices {
                 smpl_vals[r] = Cell::Number(1.0);
             }
             ds.add_variable(smpl_name.clone(), VariableType::Byte, smpl_vals)?;
@@ -17559,18 +17561,6 @@ impl Interpreter {
             let n = valid_rows.len();
             if n <= pz {
                 return Err(rc_err(2001, "gmm: insufficient observations"));
-            }
-            // Update sample flag tempvar to the final valid sample
-            if let Some(ds) = self.dataset.as_mut() {
-                if let Ok(sc) = ds.column_index(&smpl_name) {
-                    let oidx_col = ds.column_index(&oidx_name)?;
-                    for r in 0..ds.row_count() {
-                        let keep = ds.rows[r][oidx_col]
-                            .as_number()
-                            .is_some_and(|oi| (oi.round() as usize) < n_total && sample_mask[oi.round() as usize]);
-                        ds.rows[r][sc] = Cell::Number(if keep { 1.0 } else { 0.0 });
-                    }
-                }
             }
 
             let n_w: f64 = w_v.iter().sum();
@@ -17896,7 +17886,7 @@ impl Interpreter {
                     }
                     let rel_v = (q_cur - q_next).abs() / (q_cur.abs() + 1.0);
                     q_cur = q_next;
-                    if !accepted || max_s * alpha < 1e-10 || (rel_v < 1e-12 && max_s * alpha < 1e-6) {
+                    if !accepted || max_s * alpha < 1e-10 || rel_v < 1e-7 {
                         break;
                     }
                 }
@@ -18397,8 +18387,11 @@ impl Interpreter {
                     if std_cols_eq[ei].iter().any(|c| c[r].is_none()) {
                         continue;
                     }
-                    // Per rgmm.txt: exclude rows with NO valid XT instruments if eq has xtinstruments()
-                    if !xt_var_vecs[ei].is_empty() {
+                    // Per rgmm.txt: exclude rows with NO valid XT instruments when the equation has no
+                    // standard instruments; if standard instruments (including _cons) are present, keep
+                    // the row with zeros for unavailable XT instruments (e.g., Blundell-Bond eq. 1 at t=2).
+                    let has_std_inst = !eq_inst_specs[ei].1 || !std_cols_eq[ei].is_empty();
+                    if !xt_var_vecs[ei].is_empty() && !has_std_inst {
                         let t_cur = ts_idx_ref.row_time[r].unwrap();
                         let t_idx = ((t_cur - t_min_data) / delta).round() as i64;
                         let mut any_valid_xt = false;
@@ -18590,10 +18583,11 @@ impl Interpreter {
                     for ei in 0..n_eq {
                         let rows_e = &panel_z[p][ei];
                         let is_diff = xt_types[ei] == 'D';
+                        let h_diag = if is_diff { 1.0 } else { 0.5 };
                         for a in 0..rows_e.len() {
                             let (_, ta, ref za) = rows_e[a];
                             for &(ca, va) in za {
-                                let vad = va / pf;
+                                let vad = h_diag * va / pf;
                                 for &(cb, vb) in za {
                                     lam[ca][cb] += vad * vb;
                                 }

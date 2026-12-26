@@ -4549,12 +4549,18 @@ impl Interpreter {
         };
         let hess_fn = |theta: &[f64]| ee_num_hess_from_grad(&grad_fn, theta);
 
-        let bfgs_max_iter = iterate_opt.unwrap_or(200);
-        let bfgs_tol = tol_opt.unwrap_or(1e-6);
-        let (x_b, _, bfgs_iters) =
-            ee_bfgs_maximize(&total_ll, &grad_fn, &x0, bfgs_max_iter, bfgs_tol);
+        let (x_b, bfgs_iters) = if nrtol_opt.is_some() {
+            // Run NR directly from the logit starting point so Stata's scaled-gradient
+            // nrtol() stopping criterion triggers before BFGS drifts along the flat cloglog ridge.
+            (x0.clone(), 0usize)
+        } else {
+            let bfgs_max_iter = iterate_opt.unwrap_or(200);
+            let bfgs_tol = tol_opt.unwrap_or(1e-6);
+            let (xb, _, it) = ee_bfgs_maximize(&total_ll, &grad_fn, &x0, bfgs_max_iter, bfgs_tol);
+            (xb, it)
+        };
         let nr_max_iter = match iterate_opt {
-            Some(m) => m.saturating_sub(if m == 0 {
+            Some(m) => m.saturating_sub(if m == 0 || nrtol_opt.is_some() {
                 0
             } else {
                 bfgs_iters.saturating_add(1)

@@ -1200,7 +1200,7 @@ impl Interpreter {
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
-                | "xtset" | "tsset" | "svyset" => {
+                | "separate" | "xtset" | "tsset" | "svyset" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -2148,6 +2148,10 @@ impl Interpreter {
             }
             "split" => {
                 self.exec_split(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "separate" => {
+                self.exec_separate(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "mark" => {

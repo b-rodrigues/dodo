@@ -11642,6 +11642,7 @@ impl Interpreter {
             format!("{} = {q_txt}", terms_str.join(" "))
         };
 
+        let is_suest = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "suest");
         let resolve_eq_name = |s: &str| -> String {
             let t = s.trim();
             if let Some(num_str) = t.strip_prefix('#') {
@@ -11659,6 +11660,22 @@ impl Interpreter {
                 if param_names.iter().any(|nm| nm.starts_with(&prefix)) {
                     return t.to_string();
                 }
+                if is_suest {
+                    let pfx = format!("{}_", t.to_ascii_lowercase());
+                    let mut eq_matches: Vec<String> = Vec::new();
+                    for nm in &param_names {
+                        if let Some((eq, _)) = nm.split_once(':') {
+                            if eq.to_ascii_lowercase().starts_with(&pfx)
+                                && !eq_matches.iter().any(|e| e.eq_ignore_ascii_case(eq))
+                            {
+                                eq_matches.push(eq.to_string());
+                            }
+                        }
+                    }
+                    if eq_matches.len() == 1 {
+                        return eq_matches.remove(0);
+                    }
+                }
                 if reg.kind == ModelKind::Mlogit {
                     if let Some(lbl) = coef_table::lookup_value_label(
                         self.dataset.as_ref(),
@@ -11673,6 +11690,86 @@ impl Interpreter {
                 }
                 t.to_string()
             }
+        };
+
+        let rewrite_suest_eq = |s: &str| -> String {
+            if !is_suest {
+                return s.to_string();
+            }
+            let mut eq_names: Vec<String> = Vec::new();
+            for nm in &param_names {
+                if let Some((eq, _)) = nm.split_once(':') {
+                    if !eq_names.iter().any(|x| x.eq_ignore_ascii_case(eq)) {
+                        eq_names.push(eq.to_string());
+                    }
+                }
+            }
+            let expand_eq = |raw_eq: &str| -> String {
+                let req = raw_eq.trim();
+                if req.is_empty() || eq_names.iter().any(|e| e.eq_ignore_ascii_case(req)) {
+                    return req.to_string();
+                }
+                let pfx = format!("{}_", req.to_ascii_lowercase());
+                let matches: Vec<&String> = eq_names
+                    .iter()
+                    .filter(|e| e.to_ascii_lowercase().starts_with(&pfx))
+                    .collect();
+                if matches.len() == 1 {
+                    matches[0].clone()
+                } else {
+                    req.to_string()
+                }
+            };
+            let mut out = String::with_capacity(s.len());
+            let mut chars = s.char_indices().peekable();
+            while let Some((i, ch)) = chars.next() {
+                if ch == '[' {
+                    if let Some(rel) = s[i + 1..].find(']') {
+                        let inner = &s[i + 1..i + 1 + rel];
+                        out.push('[');
+                        if inner.contains('=') {
+                            let mapped: Vec<String> = inner.split('=').map(expand_eq).collect();
+                            out.push_str(&mapped.join("="));
+                        } else {
+                            out.push_str(&expand_eq(inner));
+                        }
+                        out.push(']');
+                        let end = i + 1 + rel + 1;
+                        while let Some(&(ni, _)) = chars.peek() {
+                            if ni < end {
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                out.push(ch);
+            }
+            let mut out2 = String::with_capacity(out.len());
+            let mut tok_start: Option<usize> = None;
+            for (i, ch) in out.char_indices() {
+                if ch == ':' {
+                    if let Some(st) = tok_start.take() {
+                        let eq_tok = &out[st..i];
+                        let expanded = expand_eq(eq_tok);
+                        let new_len = out2.len() - eq_tok.len();
+                        out2.truncate(new_len);
+                        out2.push_str(&expanded);
+                    }
+                    out2.push(':');
+                } else if ch.is_ascii_alphanumeric() || ch == '_' {
+                    if tok_start.is_none() {
+                        tok_start = Some(i);
+                    }
+                    out2.push(ch);
+                } else {
+                    tok_start = None;
+                    out2.push(ch);
+                }
+            }
+            out2
         };
 
         let parse_eq_clause = |clause: &str| -> Result<Vec<(Vec<f64>, f64)>, String> {
@@ -11764,12 +11861,14 @@ impl Interpreter {
                 }
             }
             if ct.contains('=') {
-                return parse_test_equations(ct, &param_names);
+                let ct_rw = rewrite_suest_eq(ct);
+                return parse_test_equations(&ct_rw, &param_names);
             }
             // Bare varlist / coeflist
             let mut out = Vec::new();
             for tok in split_names(ct) {
-                if let Ok(idx) = find_param_index(&param_names, &tok) {
+                let tok_rw = rewrite_suest_eq(&tok);
+                if let Ok(idx) = find_param_index(&param_names, &tok_rw) {
                     let mut row = vec![0.0; p];
                     row[idx] = 1.0;
                     out.push((row, 0.0));
@@ -14145,13 +14244,19 @@ impl Interpreter {
             }
             let mut grads = vec![vec![0.0; np]; g * g];
             let mut th_tmp = st.params.clone();
+            // For LES price elasticities, Stata 19 differentiates the full ratio including w_hat(theta).
+            let fixed_w_arg = if model_low == "les" {
+                None
+            } else {
+                Some(w_hat.as_slice())
+            };
             for p in 0..np {
                 let h = 1e-7 * (1.0 + th_tmp[p].abs());
                 let orig = th_tmp[p];
                 th_tmp[p] = orig + h;
-                let (_, ep, _) = eval_price_all(&th_tmp, Some(&w_hat));
+                let (_, ep, _) = eval_price_all(&th_tmp, fixed_w_arg);
                 th_tmp[p] = orig - h;
-                let (_, em, _) = eval_price_all(&th_tmp, Some(&w_hat));
+                let (_, em, _) = eval_price_all(&th_tmp, fixed_w_arg);
                 th_tmp[p] = orig;
                 for idx in 0..g * g { grads[idx][p] = (ep[idx] - em[idx]) / (2.0 * h); }
             }
@@ -17527,11 +17632,34 @@ impl Interpreter {
                         return Err(rc_err(111, format!("estimation result {name} not found")));
                     }
                 }
+                let est_param_names = |reg: &FittedRegression| -> Vec<String> {
+                    reg.param_names()
+                        .into_iter()
+                        .map(|nm| {
+                            if reg.kind == ModelKind::Mlogit {
+                                if let Some((eq, bare)) = nm.split_once(':') {
+                                    if let Some(lbl) = coef_table::lookup_value_label(
+                                        self.dataset.as_ref(),
+                                        &reg.depvar_name,
+                                        eq,
+                                    ) {
+                                        return format!("{lbl}:{bare}");
+                                    }
+                                }
+                            }
+                            nm
+                        })
+                        .collect()
+                };
+                let reg_pnames: Vec<Vec<String>> = regs
+                    .iter()
+                    .map(|(_, _, reg, _)| est_param_names(reg))
+                    .collect();
                 let mut all_vars: Vec<String> = Vec::new();
-                for (_, _, reg, _) in &regs {
-                    for p in reg.param_names() {
-                        if !all_vars.contains(&p) {
-                            all_vars.push(p);
+                for pnames in &reg_pnames {
+                    for p in pnames {
+                        if !all_vars.contains(p) {
+                            all_vars.push(p.clone());
                         }
                     }
                 }
@@ -17614,7 +17742,7 @@ impl Interpreter {
                 for (m, (raw_nm, _, _, _)) in regs.iter().enumerate() {
                     coef_col_names.push(raw_nm.clone());
                     coef_col_names.push(format!("{raw_nm}_se"));
-                    let pnames = regs[m].2.param_names();
+                    let pnames = &reg_pnames[m];
                     for (r, v) in all_vars.iter().enumerate() {
                         if let Some(pos) = pnames.iter().position(|n| n == v) {
                             coef_data[r * (2 * n_models) + 2 * m] = regs[m].2.coefs[pos];
@@ -17797,8 +17925,8 @@ impl Interpreter {
                             }
                         }
                         print!("{disp_v:>lbl_w$}  ");
-                        for (_, _, reg, _) in &regs {
-                            let pnames = reg.param_names();
+                        for (m, (_, _, reg, _)) in regs.iter().enumerate() {
+                            let pnames = &reg_pnames[m];
                             if let Some(pos) = pnames.iter().position(|n| n == v) {
                                 let b = reg.coefs[pos];
                                 let se = reg.ses[pos];
@@ -17816,8 +17944,8 @@ impl Interpreter {
                         if show_se {
                             let eff_se_fmt = se_fmt.as_ref().or(b_fmt.as_ref()).cloned();
                             print!("{:>lbl_w$}  ", "");
-                            for (_, _, reg, _) in &regs {
-                                let pnames = reg.param_names();
+                            for (m, (_, _, reg, _)) in regs.iter().enumerate() {
+                                let pnames = &reg_pnames[m];
                                 if let Some(pos) = pnames.iter().position(|n| n == v) {
                                     print!(" {:>col_w$}", fmt_val(reg.ses[pos], &eff_se_fmt));
                                 } else {
@@ -19521,7 +19649,7 @@ impl Interpreter {
                     let pv = if tiecorrected {
                         (n_gt as f64 + 0.5 * (hi - lo) as f64) / n0
                     } else {
-                        n_gt as f64 / n0
+                        (ctrls.len() - lo) as f64 / n0
                     };
                     pvs.push(pv);
                 }
