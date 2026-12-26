@@ -291,7 +291,7 @@ fn default_result_label(stat: &str) -> String {
         "mean" => "Mean".to_string(),
         "semean" => "Std. err.".to_string(),
         "variance" => "Variance".to_string(),
-        "sd" => "Std. dev.".to_string(),
+        "sd" => "Standard deviation".to_string(),
         "skewness" => "Skewness".to_string(),
         "kurtosis" => "Kurtosis".to_string(),
         "cv" => "CV".to_string(),
