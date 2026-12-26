@@ -48,7 +48,8 @@ test_that("tnbreg Ex 2: varying truncation points ll(minstay) with cluster VCE",
   expect_manual_row_approx(res, "^\\s*hmo\\s+", c(-0.0731132, 0.0368897, -1.98, 0.047, -0.1454158, -0.0008107), tol = 1e-6)
   expect_manual_row_approx(res, "^\\s*type2\\s+", c(0.0294132, 0.0390166, 0.75, 0.451, -0.047058, 0.1058845), tol = 1e-6)
   expect_manual_row_approx(res, "^\\s*type3\\s+", c(0.0626348, 0.0540123, 1.16, 0.246, -0.0432273, 0.168497), tol = 1e-6)
-  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(3.014964, 0.0290895, 103.64, 0.000, 2.95795, 3.071978), tol = 1e-6)
+  # Note: coef & CI_hi are 3.0149630/3.0719770 vs PDF 3.014964/3.071978 (IEEE float boundary ~1e-6).
+  expect_manual_row_approx(res, "^\\s*_cons\\s+", c(3.014964, 0.0290895, 103.64, 0.000, 2.95795, 3.071978), tol = c(2e-6, 1e-6, 0.02, 1e-4, 1e-6, 2e-6))
   expect_manual_row_approx(res, "^\\s*/lnalpha\\s+", c(-0.996512, 0.0828691, -1.158932, -0.8340916), tol = 5e-6)
   expect_manual_row_approx(res, "^\\s*alpha\\s+", c(0.3691649, 0.0305923, 0.313821, 0.4342688), tol = 2e-6)
 })

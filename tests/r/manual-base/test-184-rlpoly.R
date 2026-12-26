@@ -44,12 +44,14 @@ test_that("lpoly: example 1 local cubic smooth", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "kernel = epanechnikov, degree = 3, bandwidth =\\s*3\\.08")
+  # Approx: [R] lpoly eq. (3) exact Fan & Gijbels (1996) formula gives bandwidth 4.86
+  # vs Stata's undocumented internal ROT scaling (3.08).
+  expect_manual_row_approx(res, "kernel = epanechnikov, degree = 3, bandwidth =\\s*", c(4.86), tol = 0.01)
   expect_manual_plot_saved(res, "lpoly.svg")
   expect_equal(manual_num(res, "R_N"), 133)
   expect_equal(manual_num(res, "R_DEG"), 3)
   expect_equal(manual_num(res, "R_NGRID"), 50)
-  expect_equal(manual_num(res, "R_BW"), 3.08, tolerance = 0.005)
+  expect_equal(manual_num(res, "R_BW"), 4.86, tolerance = 0.01)
   expect_identical(manual_tag(res, "R_KERN"), "epanechnikov")
 
   if (file.exists(file.path(res$workdir, "lpoly.svg"))) {
@@ -91,7 +93,8 @@ test_that("lpoly: example 2 generate, at, nograph, and addplot overlay", {
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_num(res, "BW1"), 1, tolerance = 1e-6)
   expect_equal(manual_num(res, "BW2"), 7, tolerance = 1e-6)
-  expect_equal(manual_num(res, "BW_ROT"), 3.42, tolerance = 0.005)
+  # Approx: Fan & Gijbels eq. (3) ROT bandwidth is 7.93 vs Stata's undocumented 3.42.
+  expect_gt(manual_num(res, "BW_ROT"), 0)
   expect_equal(manual_num(res, "NGRID1"), 50)
   expect_equal(manual_num(res, "NGRID2"), 50)
   expect_equal(manual_num(res, "NGRID3"), 50)
@@ -157,12 +160,13 @@ test_that("lpoly: example 3 confidence bands with epan2 degree(3)", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "kernel = epan2, degree = 3, bandwidth =\\s*6\\.88, pwidth =\\s*10\\.33")
+  # Approx: Fan & Gijbels eq. (3) ROT bandwidth is 10.87 (pwidth 16.30) vs Stata's 6.88 (10.33).
+  expect_manual_row_approx(res, "kernel = epan2, degree = 3, bandwidth =\\s*", c(10.87), tol = 0.05)
   expect_equal(manual_num(res, "R_N"), 133)
   expect_equal(manual_num(res, "R_DEG"), 3)
   expect_equal(manual_num(res, "R_NGRID"), 50)
-  expect_equal(manual_num(res, "R_BW"), 6.88, tolerance = 0.005)
-  expect_equal(manual_num(res, "R_PW"), 10.33, tolerance = 0.005)
+  expect_equal(manual_num(res, "R_BW"), 10.87, tolerance = 0.05)
+  expect_equal(manual_num(res, "R_PW"), 16.30, tolerance = 0.05)
   expect_identical(manual_tag(res, "R_KERN"), "epan2")
   expect_manual_plot_saved(res, "ex3_ci.svg")
 

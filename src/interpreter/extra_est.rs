@@ -3522,6 +3522,10 @@ impl Interpreter {
             // Display main equation via standard table helper, then /lnalpha (or /lndelta) and alpha (or delta).
             let mut main_fitted = fitted.clone();
             main_fitted.term_names = term_names.clone();
+            if !noconstant && main_fitted.term_names.len() < k_beta {
+                main_fitted.term_names.push("_cons".to_string());
+            }
+            main_fitted.noconstant = noconstant;
             main_fitted.coefs = coefs[..k_beta].to_vec();
             main_fitted.ses = ses[..k_beta].to_vec();
             coef_table::print_stata_coef_table_opts(
@@ -8908,7 +8912,11 @@ impl Interpreter {
         coeflegend: bool,
     ) {
         let m_eq = dep_names.len();
-        println!("{}", if nls_only { "NLS regression" } else { "FGNLS regression" });
+        println!(
+            "{} (obs = {})",
+            if nls_only { "NLS regression" } else { "FGNLS regression" },
+            coef_table::fmt_int_commas(n_obs)
+        );
         println!("{}", "-".repeat(78));
         println!(
             "{:>4}   {:<14} {:>6} {:>7} {:>12} {:>11} {:>12}",
@@ -8942,7 +8950,7 @@ impl Interpreter {
                 "{:>4}   {:<14} {:>6} {parms_s} {} {r2_s} {:>12}",
                 e + 1,
                 dep_names[e],
-                n_obs,
+                coef_table::fmt_int_commas(n_obs),
                 ee_fmt_num_col(rmse, 12),
                 const_s
             );

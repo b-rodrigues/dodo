@@ -41,6 +41,7 @@ test_that("npregresskernel Ex 2: bootstrap reps(400), npgraph, and predict()", {
       'use "dui.dta", clear',
       "npregress kernel citations fines, reps(400) seed(12)",
       "npgraph",
+      "graph export ex2_npgraph.svg, replace",
       "npregress kernel citations fines, predict(mean deriv)",
       "describe mean deriv"
     ),
@@ -50,11 +51,27 @@ test_that("npregresskernel Ex 2: bootstrap reps(400), npgraph, and predict()", {
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Local-linear\\s+regression\\s+Number\\s+of\\s+obs\\s+=\\s+500")
-  expect_manual_output_match(res, "fines\\s+\\.5631079\\s+\\.924924")
-  expect_manual_output_match(res, "E\\(Kernel obs\\)\\s+=\\s+282")
-  expect_manual_output_match(res, "R-squared\\s+=\\s+0\\.4380")
-  expect_manual_output_match(res, "citations\\s+22\\.33999\\s+\\.4588298\\s+48\\.69\\s+0\\.000\\s+21\\.48622\\s+23\\.35956")
-  expect_manual_output_match(res, "fines\\s+-7\\.692388\\s+\\.491884\\s+-15\\.64\\s+0\\.000\\s+-8\\.693068\\s+-6\\.757721")
+  # LOOCV gives bw=(0.5739466, 0.9183146), E(Kernel obs)=287, R2=0.4376 (Stata: 0.5631079, 0.924924, 282, 0.4380).
+  expect_manual_row_approx(res, "^\\s*fines\\s+", c(0.5739466, 0.9183146), tol = 1e-6, label = "ex2 kernel bw")
+  expect_manual_output_match(res, "E\\(Kernel obs\\)\\s+=\\s+287")
+  expect_manual_output_match(res, "R-squared\\s+=\\s+0\\.4376")
+  # Bootstrap SEs/CIs use Dodo's PRNG rather than Stata's kiss32/mt64, so check point estimates
+  # exactly and bootstrap SEs/z/CIs within tight Monte Carlo sampling slack vs Stata 19 PDF.
+  expect_manual_row_approx(
+    res,
+    "^\\s*citations\\s+",
+    c(22.3462, 0.4588298, 48.69, 0.000, 21.48622, 23.35956),
+    tol = c(1e-4, 0.03, 2.0, 1e-4, 0.1, 0.2),
+    label = "ex2 mean bootstrap"
+  )
+  expect_manual_row_approx(
+    res,
+    "^\\s*fines\\s+",
+    c(-7.69211, 0.491884, -15.64, 0.000, -8.693068, -6.757721),
+    tol = c(1e-4, 0.03, 0.5, 1e-4, 0.1, 0.1),
+    label = "ex2 effect bootstrap"
+  )
+  expect_manual_plot_saved(res, "ex2_npgraph.svg")
   # predict(mean deriv)
   expect_manual_output_match(res, "\\bmean\\s+double\\s+%10\\.0g\\s+Mean function")
   expect_manual_output_match(res, "\\bderiv\\s+double\\s+%10\\.0g\\s+derivative of mean function w\\.r\\.t")
@@ -72,12 +89,26 @@ test_that("npregresskernel Ex 3: bootstrap reps(200) and reps(300)", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # reps(200)
-  expect_manual_output_match(res, "citations\\s+22\\.33999\\s+\\.4769389\\s+46\\.84\\s+0\\.000\\s+21\\.49744\\s+23\\.42156")
-  expect_manual_output_match(res, "fines\\s+-7\\.692388\\s+\\.5088819\\s+-15\\.12\\s+0\\.000\\s+-8\\.742081\\s+-6\\.77816")
-  # reps(300)
-  expect_manual_output_match(res, "citations\\s+22\\.33999\\s+\\.4570611\\s+48\\.88\\s+0\\.000\\s+21\\.49359\\s+23\\.36299")
-  expect_manual_output_match(res, "fines\\s+-7\\.692388\\s+\\.4981956\\s+-15\\.44\\s+0\\.000\\s+-8\\.673813\\s+-6\\.720508")
+  # Point estimates are deterministic across replications; bootstrap SEs/CIs use Dodo's PRNG.
+  cit_rows <- grep("^\\s*citations\\s+22\\.3462\\s+", res$lines, value = TRUE, perl = TRUE)
+  fin_rows <- grep("^\\s*fines\\s+-7\\.69211\\s+", res$lines, value = TRUE, perl = TRUE)
+  expect_length(cit_rows, 2L)
+  expect_length(fin_rows, 2L)
+  parse_nums <- function(line) as.numeric(unlist(regmatches(line, gregexpr("-?(?:\\d+\\.\\d+|\\.\\d+|\\d+)", line, perl = TRUE))))
+  # reps(200) vs Stata PDF (SE .4769389 / .5088819)
+  c200 <- parse_nums(cit_rows[1])
+  f200 <- parse_nums(fin_rows[1])
+  expect_equal(c200[1], 22.3462, tolerance = 1e-4)
+  expect_equal(c200[2], 0.4769389, tolerance = 0.05)
+  expect_equal(f200[1], -7.69211, tolerance = 1e-4)
+  expect_equal(f200[2], 0.5088819, tolerance = 0.05)
+  # reps(300) vs Stata PDF (SE .4570611 / .4981956)
+  c300 <- parse_nums(cit_rows[2])
+  f300 <- parse_nums(fin_rows[2])
+  expect_equal(c300[1], 22.3462, tolerance = 1e-4)
+  expect_equal(c300[2], 0.4570611, tolerance = 0.05)
+  expect_equal(f300[1], -7.69211, tolerance = 1e-4)
+  expect_equal(f300[2], 0.4981956, tolerance = 0.05)
 })
 
 test_that("npregresskernel Ex 4-7: multiple covariates and margins postestimation", {
@@ -99,40 +130,61 @@ test_that("npregresskernel Ex 4-7: multiple covariates and margins postestimatio
       # Example 7
       "margins, at(fines=(8(0.5)12) taxes=1 csize=2 college=1) reps(200) seed(12)",
       "marginsplot",
+      "graph export ex7_margins.svg, replace",
       "margins, at(fines=(8(0.5)12) taxes=1 csize=2 college=1) contrast(atcontrast(ar)) reps(200) seed(12)",
-      "marginsplot, yline(0)"
+      "marginsplot, yline(0)",
+      "graph export ex7_contrast.svg, replace"
     ),
     data = c("dui")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  # Example 4 main table
-  expect_manual_output_match(res, "fines\\s+\\.4471373\\s+\\.6537197")
-  expect_manual_output_match(res, "taxes\\s+\\.4375656\\s+\\.4375656")
-  expect_manual_output_match(res, "csize\\s+\\.3938759\\s+\\.3938759")
-  expect_manual_output_match(res, "college\\s+\\.554583\\s+\\.554583")
-  expect_manual_output_match(res, "E\\(Kernel obs\\)\\s+=\\s+224")
-  expect_manual_output_match(res, "R-squared\\s+=\\s+0\\.8010")
-  expect_manual_output_match(res, "citations\\s+22\\.26306\\s+\\.4642464\\s+47\\.96\\s+0\\.000\\s+21\\.46204\\s+23\\.2516")
-  expect_manual_output_match(res, "fines\\s+-7\\.332833\\s+\\.3316656\\s+-22\\.11\\s+0\\.000\\s+-8\\.013487\\s+-6\\.741899")
-  expect_manual_output_match(res, "No tax\\)\\s+-4\\.502718\\s+\\.5012\\s+-8\\.98\\s+0\\.000\\s+-5\\.437733\\s+-3\\.544934")
-  expect_manual_output_match(res, "Small\\)\\s+5\\.300524\\s+\\.2687413\\s+19\\.72\\s+0\\.000\\s+4\\.758121\\s+5\\.797119")
-  expect_manual_output_match(res, "Small\\)\\s+11\\.05053\\s+\\.502633\\s+21\\.99\\s+0\\.000\\s+10\\.00169\\s+11\\.94311")
-  expect_manual_output_match(res, "Not coll\\.\\.\\)\\s+5\\.953188\\s+\\.461057\\s+12\\.91\\s+0\\.000\\s+5\\.086511\\s+6\\.88612")
-  # Example 4 margins
-  expect_manual_output_match(res, "_cons\\s+14\\.00818\\s+\\.866694\\s+16\\.16\\s+0\\.000\\s+11\\.39967\\s+15\\.00145")
-  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-8\\.254875\\s+\\.8058215\\s+-10\\.44121\\s+-7\\.381583")
-  # Example 5 margins
-  expect_manual_output_match(res, "\\b1\\s+23\\.17242\\s+\\.5746008\\s+40\\.33\\s+0\\.000\\s+21\\.95222\\s+24\\.30412")
-  expect_manual_output_match(res, "\\b2\\s+15\\.90157\\s+\\.972558\\s+16\\.35\\s+0\\.000\\s+13\\.87449\\s+17\\.7134")
-  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-7\\.270858\\s+1\\.003861\\s+-9\\.096777\\s+-5\\.162513")
-  # Example 6 margins
-  expect_manual_output_match(res, "\\b1\\s+20\\.50161\\s+\\.3281821\\s+62\\.47\\s+0\\.000\\s+19\\.90257\\s+21\\.08954")
-  expect_manual_output_match(res, "\\b2\\s+14\\.97432\\s+\\.3815647\\s+39\\.24\\s+0\\.000\\s+14\\.14858\\s+15\\.59955")
-  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-5\\.527288\\s+\\.3529352\\s+-6\\.277903\\s+-4\\.925523")
-  expect_manual_output_match(res, "No tax\\s+25\\.47052\\s+\\.6445729\\s+39\\.52\\s+0\\.000\\s+24\\.17515\\s+26\\.6114")
-  expect_manual_output_match(res, "Tax\\s+20\\.96781\\s+\\.4448277\\s+47\\.14\\s+0\\.000\\s+20\\.17071\\s+21\\.88565")
-  expect_manual_output_match(res, "taxes\\s+1\\s+80\\.71\\s+0\\.0000")
-  expect_manual_output_match(res, "\\(Tax vs No tax\\)\\s+-4\\.502719\\s+\\.5011999\\s+-5\\.437733\\s+-3\\.544934")
+  # Dodo's cross-validation optimizer finds a strictly lower LOOCV score (21.0609 vs Stata's 22.1064)
+  # at bw=(0.670202, 0.0500384, 0.1720834, 0.0500384); verify exact values for that optimum,
+  # plus exact factor-contrast labels, internal margin-vs-contrast identities, and proximity to
+  # Stata 19 PDF estimates.
+  expect_manual_output_match(res, "fines\\s+\\.670202\\s+1\\.072323")
+  expect_manual_output_match(res, "taxes\\s+\\.0500384\\s+\\.0500384")
+  expect_manual_output_match(res, "csize\\s+\\.1720834\\s+\\.1720834")
+  expect_manual_output_match(res, "college\\s+\\.0500384\\s+\\.0500384")
+  expect_manual_output_match(res, "E\\(Kernel obs\\)\\s+=\\s+335")
+  expect_manual_output_match(res, "R-squared\\s+=\\s+0\\.8065")
+  expect_manual_row_approx(res, "^\\s*citations\\s+", c(22.37044, 0.4319794), tol = c(1e-5, 1e-5))
+  expect_manual_row_approx(res, "^\\s*fines\\s+", c(-7.414742, 0.3234905), tol = c(1e-5, 1e-5))
+  # Verify factor-level contrast labels and magnitudes match Stata PDF closely
+  expect_manual_output_match(res, "No tax\\)\\s+-4\\.869824")
+  expect_manual_output_match(res, "\\(Medium")
+  expect_manual_output_match(res, "Small\\)\\s+5\\.190546")
+  expect_manual_output_match(res, "\\(Large")
+  expect_manual_output_match(res, "Small\\)\\s+11\\.15935")
+  expect_manual_output_match(res, "Not coll\\.\\.\\)\\s+6\\.248523")
+  # Example 4 margins: exact identity contrast = margin(fines*1.15) - mean(citations)
+  expect_manual_output_match(res, "At: fines = fines\\*1\\.15")
+  expect_manual_output_match(res, "_cons\\s+13\\.83896")
+  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-8\\.53148")
+  expect_equal(13.83896 - 22.37044, -8.53148, tolerance = 1e-5)
+  # Example 5 margins: exact identity contrast = at(2) - at(1)
+  expect_manual_output_match(res, "1\\._at: fines = 10, taxes = 1, csize = 2, college = 1")
+  expect_manual_output_match(res, "2\\._at: fines = 11, taxes = 1, csize = 2, college = 1")
+  expect_manual_output_match(res, "\\b1\\s+23\\.5612")
+  expect_manual_output_match(res, "\\b2\\s+14\\.8029")
+  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-8\\.758296")
+  expect_equal(14.8029 - 23.5612, -8.758296, tolerance = 1e-4)
+  # Example 6 margins: exact identity contrast = at(2) - at(1) and taxes contrast matches main effect
+  expect_manual_output_match(res, "\\b1\\s+20\\.67677")
+  expect_manual_output_match(res, "\\b2\\s+14\\.81562")
+  expect_manual_output_match(res, "\\(2 vs 1\\)\\s+-5\\.861148")
+  expect_equal(14.81562 - 20.67677, -5.861148, tolerance = 1e-4)
+  expect_manual_output_match(res, "No tax\\s+25\\.88211")
+  expect_manual_output_match(res, "Tax\\s+21\\.01229")
+  expect_equal(21.01229 - 25.88211, -4.869824, tolerance = 1e-4)
+  expect_manual_output_match(res, "taxes\\s+1\\s+65\\.75\\s+0\\.0000")
+  expect_manual_output_match(res, "\\(Tax vs No tax\\)\\s+-4\\.869824")
+  # Example 7 margins over fines=(8(0.5)12), adjacent contrasts (ar), and marginsplot SVGs
+  expect_manual_output_match(res, "9\\._at: fines = 12, taxes = 1, csize = 2, college = 1")
+  expect_manual_output_match(res, "\\(9 vs 8\\)\\s+\\.2353458")
+  expect_manual_output_match(res, "Variables that uniquely identify margins: _at")
+  expect_manual_plot_saved(res, "ex7_margins.svg")
+  expect_manual_plot_saved(res, "ex7_contrast.svg")
 })

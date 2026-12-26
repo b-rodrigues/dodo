@@ -23,6 +23,10 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["title", "ti"]) {
                 gopts.title = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["subtitle", "subti"]) {
+                gopts.subtitle = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["note"]) {
+                gopts.note = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["xtitle", "xti"]) {
                 gopts.xtitle = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["ytitle", "yti"]) {
@@ -34,6 +38,34 @@ impl Interpreter {
             }
         }
         (gopts, saving)
+    }
+
+    fn parse_legend_labels(opts_str: &str) -> Vec<(usize, String)> {
+        let mut labels = Vec::new();
+        for opt in split_option_tokens(opts_str) {
+            if let Some(leg_inner) = parse_paren_option(&opt, &["legend", "leg"]) {
+                for lopt in split_option_tokens(&leg_inner) {
+                    if let Some(lbl_inner) = parse_paren_option(&lopt, &["label", "lab"]) {
+                        let (idx_tok, text_rest) = split_word(lbl_inner.trim());
+                        if let Ok(idx) = idx_tok.parse::<usize>() {
+                            let text = strip_quotes(text_rest.trim()).to_string();
+                            if idx >= 1 && !text.is_empty() {
+                                labels.push((idx, text));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        labels
+    }
+
+    fn apply_legend_labels(series: &mut [crate::graphics::Series], opts_str: &str) {
+        for (idx, text) in Self::parse_legend_labels(opts_str) {
+            if let Some(s) = series.get_mut(idx - 1) {
+                s.label = text;
+            }
+        }
     }
 
     pub(super) fn maybe_save_svg(&self, svg: &str, saving: Option<(String, bool)>) -> Result<(), String> {
@@ -206,6 +238,9 @@ impl Interpreter {
             let (l_main, l_opts) = split_comma(layer);
             let (ptype, l_rest) = split_word(l_main.trim());
             let ptype_low = ptype.to_ascii_lowercase();
+            if ptype_low.is_empty() {
+                continue;
+            }
             if ptype_low == "lpoly" {
                 let (var_str, qualifiers) = split_qualifiers(l_rest)?;
                 let lnames = split_names(&var_str);
@@ -337,6 +372,7 @@ impl Interpreter {
             }
         }
 
+        Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
         self.last_graph_svg = Some(svg);
@@ -821,6 +857,7 @@ impl Interpreter {
         let mut n_grid: Option<usize> = None;
         let mut at_var: Option<String> = None;
         let mut gen_vars: Vec<String> = Vec::new();
+        let mut addplot_spec: Option<String> = None;
         let mut ci_opt = false;
         let mut nograph = false;
         let (mut gopts, saving) = self.parse_graph_options(opts_str);
@@ -844,6 +881,8 @@ impl Interpreter {
                 at_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
                 gen_vars = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["addplot"]) {
+                addplot_spec = Some(inner);
             }
         }
         let (xs, ys, xname, yname, xlabel, ylabel, at_vals) = {
@@ -1087,6 +1126,54 @@ impl Interpreter {
             } else {
                 series.insert(0, crate::graphics::Series { label: yname, kind: crate::graphics::PlotKind::Scatter, xs, ys });
             }
+            if let Some(ref ap) = addplot_spec {
+                let (ap_main, _ap_opts) = split_comma(ap);
+                let (ap_type, ap_rest) = split_word(ap_main.trim());
+                let ap_kind = match ap_type.to_ascii_lowercase().as_str() {
+                    "line" => Some(crate::graphics::PlotKind::Line),
+                    "scatter" | "sc" => Some(crate::graphics::PlotKind::Scatter),
+                    "connected" | "con" | "conn" => Some(crate::graphics::PlotKind::Connected),
+                    _ => None,
+                };
+                if let Some(kind) = ap_kind {
+                    if let Some(ds) = self.dataset.as_ref() {
+                        let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
+                        if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                            if cols.len() >= 2 {
+                                let x_col = *cols.last().unwrap();
+                                let mask = self.selected_mask(ds, &ap_quals)?;
+                                for &y_col in &cols[..cols.len() - 1] {
+                                    let mut axs = Vec::new();
+                                    let mut ays = Vec::new();
+                                    for (r, &sel) in mask.iter().enumerate() {
+                                        if sel {
+                                            if let (Some(xv), Some(yv)) = (
+                                                ds.rows[r][x_col].as_number(),
+                                                ds.rows[r][y_col].as_number(),
+                                            ) {
+                                                axs.push(xv);
+                                                ays.push(yv);
+                                            }
+                                        }
+                                    }
+                                    let lbl = if ds.variables[y_col].label.is_empty() {
+                                        ds.variables[y_col].name.clone()
+                                    } else {
+                                        ds.variables[y_col].label.clone()
+                                    };
+                                    series.push(crate::graphics::Series {
+                                        label: lbl,
+                                        kind,
+                                        xs: axs,
+                                        ys: ays,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Self::apply_legend_labels(&mut series, opts_str);
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
             self.last_graph_svg = Some(svg);
