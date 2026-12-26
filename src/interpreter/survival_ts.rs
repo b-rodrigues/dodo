@@ -217,23 +217,76 @@ impl Interpreter {
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
+            let n_fail = fitted
+                .extra_e
+                .get("N_fail")
+                .and_then(Cell::as_number)
+                .unwrap_or(0.0) as usize;
+            let ll = fitted.ll.unwrap_or(0.0);
+            let ll_0 = fitted.ll_0.unwrap_or(ll);
+            let df_m = fitted.df_m;
+            let lr_chi2 = fitted.chi2.unwrap_or((2.0 * (ll - ll_0)).max(0.0));
+            let p_chi2 = if df_m > 0 {
+                1.0 - crate::regression::nchi2_cdf(df_m as f64, 0.0, lr_chi2)
+            } else {
+                f64::NAN
+            };
+            let r2_p = if ll_0 < 0.0 { 1.0 - ll / ll_0 } else { f64::NAN };
+            let title = if fitted.extra_e.get("ties").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }) == Some("efron") {
+                "Cox regression -- Efron method for ties"
+            } else {
+                "Cox regression -- Breslow method for ties"
+            };
+            println!();
+            println!("{title}");
+            println!();
+            println!("{:<48}Number of obs     = {:>10}", "No. of subjects = ".to_string() + &crate::interpreter::coef_table::fmt_int_commas(fitted.n_obs), crate::interpreter::coef_table::fmt_int_commas(fitted.n_obs));
+            println!("{:<48}", format!("No. of failures = {}", crate::interpreter::coef_table::fmt_int_commas(n_fail)));
+            println!("{:<48}LR chi2({df_m})        = {:>10.2}", "Entry time _t0", lr_chi2);
+            if p_chi2.is_finite() {
+                println!("{:<48}Prob > chi2       = {:>10.4}", "", p_chi2);
+            }
+            if r2_p.is_finite() {
+                println!("{:<48}Pseudo R2         = {:>10.4}", format!("Log likelihood = {:>11.4}", ll), r2_p);
+            } else {
+                println!("Log likelihood = {:>11.4}", ll);
+            }
+            let lvl = self.level;
+            let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - lvl / 100.0) / 2.0);
+            let col_lbl = if !nohr { "Haz. ratio" } else { "Coefficient" };
+            println!("{}", "-".repeat(78));
             println!(
-                "Cox regression (N = {}, Failures = {}, Log likelihood = {:.6})",
-                fitted.n_obs,
-                fitted
-                    .extra_e
-                    .get("N_fail")
-                    .and_then(Cell::as_number)
-                    .unwrap_or(0.0) as usize,
-                fitted.ll.unwrap_or(0.0)
+                "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{lvl:.0}% conf. interval]",
+                fitted.depvar_name, col_lbl, "Std. err.", "z", "P>|z|"
             );
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                None,
-                if !nohr { Some("Haz. ratio") } else { None },
-                self.level,
-            );
+            println!("{}", "-".repeat(78));
+            for i in 0..fitted.term_names.len() {
+                let raw_b = fitted.coefs[i];
+                let raw_se = fitted.ses[i];
+                let z = if raw_se > 0.0 && raw_se.is_finite() {
+                    raw_b / raw_se
+                } else {
+                    0.0
+                };
+                let pv = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
+                let (disp_b, disp_se, disp_lo, disp_hi) = if !nohr {
+                    let e = raw_b.exp();
+                    (e, e * raw_se, (raw_b - zcrit * raw_se).exp(), (raw_b + zcrit * raw_se).exp())
+                } else {
+                    (raw_b, raw_se, raw_b - zcrit * raw_se, raw_b + zcrit * raw_se)
+                };
+                println!(
+                    "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3}   {:>10} {:>10}",
+                    fitted.term_names[i],
+                    super::coef_table::fmt_g(disp_b, 9),
+                    super::coef_table::fmt_g(disp_se, 9),
+                    z,
+                    pv,
+                    super::coef_table::fmt_g(disp_lo, 9),
+                    super::coef_table::fmt_g(disp_hi, 9),
+                );
+            }
+            println!("{}", "-".repeat(78));
         }
         self.store_fitted_regression(fitted);
         Ok(())
@@ -435,12 +488,42 @@ impl Interpreter {
                 return Err(format!("lrtest option is not implemented: {opt}"));
             }
         }
-        let names = split_names(main.trim());
-        if names.is_empty() {
+        // Parse modelspec groups: either `m1 m2` or parenthesized composite groups `(m1) (m2 m3 ...)`.
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        let mtrimmed = main.trim();
+        if mtrimmed.contains('(') {
+            let mut cur = mtrimmed;
+            while let Some(lp) = cur.find('(') {
+                let before = cur[..lp].trim();
+                for nm in split_names(before) {
+                    groups.push((nm.clone(), vec![nm]));
+                }
+                let rest_g = &cur[lp + 1..];
+                let Some(rp) = rest_g.find(')') else {
+                    return Err(rc_err(198, "unmatched '(' in lrtest"));
+                };
+                let inside = rest_g[..rp].trim();
+                let mems = split_names(inside);
+                if mems.is_empty() {
+                    return Err(rc_err(198, "empty modelspec group in lrtest"));
+                }
+                groups.push((format!("({})", mems.join(" ")), mems));
+                cur = rest_g[rp + 1..].trim();
+            }
+            for nm in split_names(cur) {
+                groups.push((nm.clone(), vec![nm]));
+            }
+        } else {
+            for nm in split_names(mtrimmed) {
+                groups.push((nm.clone(), vec![nm]));
+            }
+        }
+        if groups.is_empty() {
             return Err(rc_err(198, "lrtest requires at least one stored estimation name"));
         }
-        let m1_name = &names[0];
-        let m2_name = names.get(1).map(String::as_str).unwrap_or(".");
+        if groups.len() == 1 {
+            groups.push((".".to_string(), vec![".".to_string()]));
+        }
         let resolve = |nm: &str| -> Result<&FittedRegression, String> {
             if nm == "." {
                 self.last_regression
@@ -452,20 +535,41 @@ impl Interpreter {
                     .ok_or_else(|| rc_err(111, format!("estimation '{nm}' not found")))
             }
         };
-        let m1 = resolve(m1_name)?;
-        let m2 = resolve(m2_name)?;
-        let (Some(ll1), Some(ll2)) = (m1.ll, m2.ll) else {
-            return Err(rc_err(301, "lrtest requires likelihood-based estimation results"));
+        let sum_group = |mems: &[String]| -> Result<(f64, usize), String> {
+            let mut ll_sum = 0.0_f64;
+            let mut rank_sum = 0usize;
+            for nm in mems {
+                let m = resolve(nm)?;
+                let Some(ll) = m.ll else {
+                    return Err(rc_err(301, "lrtest requires likelihood-based estimation results"));
+                };
+                ll_sum += ll;
+                rank_sum += m.rank;
+            }
+            Ok((ll_sum, rank_sum))
         };
+        let (m1_name, m1_mems) = (&groups[0].0, &groups[0].1);
+        let (m2_name, m2_mems) = (&groups[1].0, &groups[1].1);
+        let (ll1, rank1) = sum_group(m1_mems)?;
+        let (ll2, rank2) = sum_group(m2_mems)?;
         let chi2 = (2.0 * (ll1 - ll2).abs()).max(0.0);
-        let df = df_override.unwrap_or_else(|| m1.rank.abs_diff(m2.rank).max(1) as f64);
+        let df = df_override.unwrap_or_else(|| rank1.abs_diff(rank2).max(1) as f64);
         let p = chi2_sf(chi2, df);
         self.r_results.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results.insert("df".to_string(), Cell::Number(df));
         self.r_results.insert("p".to_string(), Cell::Number(p));
         if !quiet {
-            println!("Likelihood-ratio test ({m1_name} vs {m2_name}): LR chi2({df:.0}) = {chi2:.4}, Prob > chi2 = {p:.4}");
+            let (nested, full) = if rank1 <= rank2 {
+                (m1_name.as_str(), m2_name.as_str())
+            } else {
+                (m2_name.as_str(), m1_name.as_str())
+            };
+            println!("Likelihood-ratio test");
+            println!("Assumption: {nested} nested within {full}");
+            println!();
+            println!(" LR chi2({df:.0}) = {chi2:>6.2}");
+            println!("Prob > chi2 = {p:>6.4}");
         }
         Ok(())
     }

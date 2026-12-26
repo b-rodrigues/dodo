@@ -95,7 +95,7 @@ pub fn fit_poisson_mle(
     }
 
     let n = y.len();
-    if n <= p {
+    if n < p {
         return Err("insufficient observations".to_string());
     }
     let sum_w: f64 = w_vec.iter().sum();
@@ -297,7 +297,32 @@ pub fn fit_poisson_mle(
     };
 
     let ses = diag_sqrt(&vcov);
-    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let is_rob = !matches!(vce, VceMode::Ols | VceMode::Oim);
+    let chi2 = if is_rob {
+        let slope_cols: Vec<usize> = active_cols
+            .iter()
+            .copied()
+            .filter(|&c| noconstant || c < p - 1)
+            .collect();
+        let m = slope_cols.len();
+        if m == 0 {
+            0.0
+        } else {
+            let mut r_mat = vec![vec![0.0; p]; m];
+            for (ri, &ci) in slope_cols.iter().enumerate() {
+                r_mat[ri][ci] = 1.0;
+            }
+            let q = vec![0.0; m];
+            wald_stat(&beta, &vcov, &r_mat, &q).unwrap_or(0.0)
+        }
+    } else {
+        (2.0 * (current_ll - ll_0)).max(0.0)
+    };
+    let mut extra_e = HashMap::new();
+    extra_e.insert(
+        "chi2type".to_string(),
+        Cell::String(if is_rob { "Wald" } else { "LR" }.to_string()),
+    );
     let r2_p = if ll_0.abs() > 0.0 {
         1.0 - current_ll / ll_0
     } else {
@@ -342,7 +367,7 @@ pub fn fit_poisson_mle(
         offset_is_log,
         categories: Vec::new(),
         base_outcome: None,
-        extra_e: HashMap::new(),
+        extra_e,
     })
 }
 
@@ -1637,7 +1662,7 @@ pub fn fit_glm_gamma_log(
         sample_mask[row_idx] = true;
     }
     let n = y.len();
-    if n <= p {
+    if n < p {
         return Err("insufficient observations".to_string());
     }
 
@@ -7379,7 +7404,8 @@ pub fn fit_churdle(
     })
 }
 
-/// Stochastic frontier models (`[R] frontier`: half-normal and exponential, optional `vhet`).
+/// Stochastic frontier models (`[R] frontier`: half-normal, exponential, and
+/// Battese–Coelli 1995 truncated-normal / conditional-mean models).
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 pub fn fit_frontier(
     dataset: &Dataset,
@@ -7392,9 +7418,28 @@ pub fn fit_frontier(
     nc_x: bool,
     zv_names: Vec<String>,
     zv_terms: Vec<DesignTerm>,
+    cm_names: Vec<String>,
+    cm_terms: Vec<DesignTerm>,
+    nc_cm: bool,
     row_indices: &[usize],
     vce: VceMode,
 ) -> Result<FittedRegression, String> {
+    if dist.starts_with("tn") || dist == "t" {
+        return fit_frontier_tnormal(
+            dataset,
+            depvar_col,
+            depvar_name,
+            is_cost,
+            x_names,
+            x_terms,
+            nc_x,
+            cm_names,
+            cm_terms,
+            nc_cm,
+            row_indices,
+            vce,
+        );
+    }
     let is_exp = dist.starts_with("exp");
     let has_vhet = !zv_terms.is_empty();
     let px = x_terms.len() + if nc_x { 0 } else { 1 };
@@ -7573,6 +7618,459 @@ pub fn fit_frontier(
     extra_e.insert("chi2_c".to_string(), Cell::Number(chibar2));
     extra_e.insert("p_c".to_string(), Cell::Number(p_chibar2));
     extra_e.insert("sigma_u".to_string(), Cell::Number((0.5 * theta[lu_idx]).exp()));
+
+    Ok(FittedRegression {
+        kind: ModelKind::Ols,
+        depvar_col,
+        depvar_name,
+        term_names: full_names,
+        terms: x_terms,
+        coefs: theta,
+        ses,
+        vcov,
+        noconstant: nc_x,
+        sample_mask,
+        n_obs: n,
+        df_m,
+        df_r: 0,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: Some(ll),
+        ll_0: Some(ll_ols),
+        chi2: chi2_opt,
+        r2_p: None,
+        rank: d_mle,
+        vce,
+        n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e,
+    })
+}
+
+/// Battese–Coelli (1995) truncated-normal and conditional-mean stochastic frontier
+/// (`[R] frontier, distribution(tnormal)` and `cm(varlist [, noconstant])`).
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn fit_frontier_tnormal(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    is_cost: bool,
+    x_names: Vec<String>,
+    x_terms: Vec<DesignTerm>,
+    nc_x: bool,
+    cm_names: Vec<String>,
+    cm_terms: Vec<DesignTerm>,
+    nc_cm: bool,
+    row_indices: &[usize],
+    vce: VceMode,
+) -> Result<FittedRegression, String> {
+    let has_cm = !cm_terms.is_empty();
+    let px = x_terms.len() + if nc_x { 0 } else { 1 };
+    let pm = if has_cm {
+        cm_terms.len() + if nc_cm { 0 } else { 1 }
+    } else {
+        1
+    };
+    if px == 0 {
+        return Err("frontier: model requires at least one regressor or constant".to_string());
+    }
+    let mut x_rows: Vec<Vec<f64>> = Vec::new();
+    let mut cm_rows: Vec<Vec<f64>> = Vec::new();
+    let mut y_vals: Vec<f64> = Vec::new();
+    let mut sample_mask = vec![false; dataset.row_count()];
+
+    for &row_idx in row_indices {
+        let cells = &dataset.rows[row_idx];
+        let Some(yv) = cells[depvar_col].as_number() else { continue; };
+        let mut ok = true;
+        let mut xr = Vec::with_capacity(px);
+        for t in &x_terms {
+            if let Some(v) = t.eval(cells) { xr.push(v); } else { ok = false; break; }
+        }
+        if !ok { continue; }
+        if !nc_x { xr.push(1.0); }
+        if has_cm {
+            let mut cmr = Vec::with_capacity(pm);
+            for t in &cm_terms {
+                if let Some(v) = t.eval(cells) { cmr.push(v); } else { ok = false; break; }
+            }
+            if !ok { continue; }
+            if !nc_cm { cmr.push(1.0); }
+            cm_rows.push(cmr);
+        }
+        x_rows.push(xr);
+        y_vals.push(yv);
+        sample_mask[row_idx] = true;
+    }
+
+    let n = y_vals.len();
+    let d_mle = px + pm + 2;
+    let l_idx = px + pm;
+    let g_idx = px + pm + 1;
+    if n <= d_mle {
+        return Err("frontier: insufficient observations".to_string());
+    }
+    let sgn = if is_cost { -1.0 } else { 1.0 };
+
+    // OLS starting values, comparison log-likelihood, and Coelli (1995) third-moment test
+    let mut xtx = vec![vec![0.0; px]; px];
+    let mut xty = vec![0.0; px];
+    for i in 0..n {
+        for j in 0..px {
+            xty[j] += x_rows[i][j] * y_vals[i];
+            for k in 0..px { xtx[j][k] += x_rows[i][j] * x_rows[i][k]; }
+        }
+    }
+    let b_ols = solve_linear_system(&xtx, &xty)?;
+    let r_ols: Vec<f64> = (0..n)
+        .map(|i| {
+            let xb: f64 = x_rows[i].iter().zip(&b_ols).map(|(a, b)| a * b).sum();
+            y_vals[i] - xb
+        })
+        .collect();
+    let rss: f64 = r_ols.iter().map(|&e| e * e).sum();
+    let s2_ols = (rss / (n as f64)).max(1e-8);
+    let s_ols = s2_ols.sqrt();
+    let ll_ols = -0.5 * (n as f64) * ((2.0 * std::f64::consts::PI).ln() + 1.0 + s2_ols.ln());
+
+    let r_mean = r_ols.iter().sum::<f64>() / (n as f64);
+    let m2 = r_ols.iter().map(|&e| (e - r_mean).powi(2)).sum::<f64>() / (n as f64);
+    let m3 = r_ols.iter().map(|&e| (e - r_mean).powi(3)).sum::<f64>() / (n as f64);
+    let se_m3 = (6.0 * m2 * m2 * m2 / (n as f64)).sqrt();
+    let z_coelli = if se_m3 > 0.0 && se_m3.is_finite() { (-sgn) * m3 / se_m3 } else { 0.0 };
+    let p_z = 1.0 - normal_cdf(z_coelli);
+
+    let sigmoid = |x: f64| -> f64 {
+        if x >= 0.0 {
+            let e = (-x).exp();
+            1.0 / (1.0 + e)
+        } else {
+            let e = x.exp();
+            e / (1.0 + e)
+        }
+    };
+    let tn_ln_cdf = |z: f64| -> f64 {
+        if z > -25.0 {
+            normal_cdf(z).max(1e-300).ln()
+        } else {
+            let inv_z2 = 1.0 / (z * z);
+            let series = 1.0 - inv_z2 + 3.0 * inv_z2 * inv_z2 - 15.0 * inv_z2 * inv_z2 * inv_z2;
+            -0.5 * (2.0 * std::f64::consts::PI).ln()
+                - 0.5 * z * z
+                - (-z).ln()
+                + series.max(1e-12).ln()
+        }
+    };
+    let tn_inv_mills = |z: f64| -> f64 {
+        if z > -25.0 {
+            normal_pdf(z) / normal_cdf(z).max(1e-300)
+        } else {
+            let inv_z = 1.0 / z;
+            let inv_z2 = inv_z * inv_z;
+            -z - inv_z + 2.0 * inv_z * inv_z2 - 10.0 * inv_z * inv_z2 * inv_z2
+        }
+    };
+
+    let ln_2pi_half = 0.5 * (2.0 * std::f64::consts::PI).ln();
+
+    // Parameters: [beta (px), mu (1) or delta (pm), lnsigma2, lgtgamma]
+    let eval_ll = |th: &[f64]| -> f64 {
+        let l = th[l_idx];
+        let g = th[g_idx];
+        if !l.is_finite() || !g.is_finite() || l.abs() > 25.0 || g.abs() > 20.0 {
+            return f64::NEG_INFINITY;
+        }
+        let s_s = (0.5 * l).exp();
+        let inv_s = 1.0 / s_s;
+        let gam = sigmoid(g);
+        let inv_sqrt_gam = 1.0 / gam.sqrt();
+        let exp_hg = (0.5 * g).exp();
+        let exp_mhg = (-0.5 * g).exp();
+        let mut ll = -(n as f64) * (ln_2pi_half + 0.5 * l);
+        for i in 0..n {
+            let xb: f64 = x_rows[i].iter().zip(&th[..px]).map(|(a, b)| a * b).sum();
+            let mu_i: f64 = if has_cm {
+                cm_rows[i].iter().zip(&th[px..l_idx]).map(|(a, b)| a * b).sum()
+            } else {
+                th[px]
+            };
+            let e = y_vals[i] - xb;
+            let a = mu_i * inv_s * inv_sqrt_gam;
+            let b = (mu_i * exp_mhg - sgn * e * exp_hg) * inv_s;
+            let c = (e + sgn * mu_i) * inv_s;
+            ll += -tn_ln_cdf(a) + tn_ln_cdf(b) - 0.5 * c * c;
+        }
+        ll
+    };
+
+    let eval_grad = |th: &[f64]| -> Vec<f64> {
+        let l = th[l_idx].clamp(-25.0, 25.0);
+        let g = th[g_idx].clamp(-20.0, 20.0);
+        let s_s = (0.5 * l).exp();
+        let inv_s = 1.0 / s_s;
+        let gam = sigmoid(g);
+        let omgam = sigmoid(-g);
+        let inv_sqrt_gam = 1.0 / gam.sqrt();
+        let exp_hg = (0.5 * g).exp();
+        let exp_mhg = (-0.5 * g).exp();
+        let mut grad = vec![0.0; d_mle];
+        for i in 0..n {
+            let xb: f64 = x_rows[i].iter().zip(&th[..px]).map(|(a, b)| a * b).sum();
+            let mu_i: f64 = if has_cm {
+                cm_rows[i].iter().zip(&th[px..l_idx]).map(|(a, b)| a * b).sum()
+            } else {
+                th[px]
+            };
+            let e = y_vals[i] - xb;
+            let a = mu_i * inv_s * inv_sqrt_gam;
+            let b = (mu_i * exp_mhg - sgn * e * exp_hg) * inv_s;
+            let c = (e + sgn * mu_i) * inv_s;
+            let ma = tn_inv_mills(a);
+            let mb = tn_inv_mills(b);
+            let d_beta_scale = (sgn * exp_hg * mb + c) * inv_s;
+            for j in 0..px {
+                grad[j] += x_rows[i][j] * d_beta_scale;
+            }
+            let d_mu = (-inv_sqrt_gam * ma + exp_mhg * mb - sgn * c) * inv_s;
+            if has_cm {
+                for j in 0..pm {
+                    grad[px + j] += cm_rows[i][j] * d_mu;
+                }
+            } else {
+                grad[px] += d_mu;
+            }
+            grad[l_idx] += -0.5 + 0.5 * a * ma - 0.5 * b * mb + 0.5 * c * c;
+            grad[g_idx] += 0.5 * omgam * a * ma
+                - 0.5 * mb * (mu_i * exp_mhg + sgn * e * exp_hg) * inv_s;
+        }
+        grad
+    };
+
+    let bfgs_maximize = |init: Vec<f64>, max_iter: usize| -> (Vec<f64>, f64) {
+        let mut theta = init;
+        let mut cur_ll = eval_ll(&theta);
+        let mut cur_g = eval_grad(&theta);
+        let mut h_inv = vec![vec![0.0; d_mle]; d_mle];
+        for i in 0..d_mle {
+            h_inv[i][i] = 1.0;
+        }
+        for _iter in 0..max_iter {
+            let g_norm = cur_g.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            if !g_norm.is_finite() || g_norm < 1e-7 {
+                break;
+            }
+            let mut dir = vec![0.0; d_mle];
+            for i in 0..d_mle {
+                for j in 0..d_mle {
+                    dir[i] += h_inv[i][j] * cur_g[j];
+                }
+            }
+            let mut slope: f64 = dir.iter().zip(&cur_g).map(|(a, b)| a * b).sum();
+            if !slope.is_finite() || slope <= 0.0 {
+                dir.copy_from_slice(&cur_g);
+                for i in 0..d_mle {
+                    for j in 0..d_mle {
+                        h_inv[i][j] = if i == j { 1.0 } else { 0.0 };
+                    }
+                }
+                slope = cur_g.iter().map(|v| v * v).sum();
+            }
+            if !slope.is_finite() || slope <= 0.0 {
+                break;
+            }
+            let mut alpha = 1.0;
+            let mut next_theta = theta.clone();
+            let mut next_ll = cur_ll;
+            let mut accepted = false;
+            for _ls in 0..40 {
+                for i in 0..d_mle {
+                    next_theta[i] = theta[i] + alpha * dir[i];
+                }
+                let cand_ll = eval_ll(&next_theta);
+                if cand_ll.is_finite() && cand_ll >= cur_ll + 1e-4 * alpha * slope {
+                    next_ll = cand_ll;
+                    accepted = true;
+                    break;
+                }
+                alpha *= 0.5;
+            }
+            if !accepted {
+                let mut sa_accepted = false;
+                let scale = 1.0 / g_norm.max(1.0);
+                let mut a = 1.0;
+                for _ls in 0..30 {
+                    for i in 0..d_mle {
+                        next_theta[i] = theta[i] + a * scale * cur_g[i];
+                    }
+                    let cand_ll = eval_ll(&next_theta);
+                    if cand_ll.is_finite() && cand_ll > cur_ll {
+                        next_ll = cand_ll;
+                        sa_accepted = true;
+                        break;
+                    }
+                    a *= 0.5;
+                }
+                if !sa_accepted {
+                    break;
+                }
+                for i in 0..d_mle {
+                    for j in 0..d_mle {
+                        h_inv[i][j] = if i == j { 1.0 } else { 0.0 };
+                    }
+                }
+            }
+            let next_g = eval_grad(&next_theta);
+            if next_g.iter().any(|v| !v.is_finite()) {
+                break;
+            }
+            let s: Vec<f64> = (0..d_mle).map(|i| next_theta[i] - theta[i]).collect();
+            let y: Vec<f64> = (0..d_mle).map(|i| cur_g[i] - next_g[i]).collect();
+            let sy: f64 = s.iter().zip(&y).map(|(a, b)| a * b).sum();
+            if sy > 1e-12 {
+                let rho = 1.0 / sy;
+                let mut hy = vec![0.0; d_mle];
+                for i in 0..d_mle {
+                    for j in 0..d_mle {
+                        hy[i] += h_inv[i][j] * y[j];
+                    }
+                }
+                let yhy: f64 = y.iter().zip(&hy).map(|(a, b)| a * b).sum();
+                let coeff = rho * (1.0 + rho * yhy);
+                for i in 0..d_mle {
+                    for j in 0..d_mle {
+                        h_inv[i][j] += coeff * s[i] * s[j] - rho * (s[i] * hy[j] + hy[i] * s[j]);
+                    }
+                }
+            }
+            let ll_diff = (next_ll - cur_ll).abs();
+            let step_norm = s.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            theta = next_theta;
+            cur_ll = next_ll;
+            cur_g = next_g;
+            if step_norm < 1e-10 && ll_diff < 1e-12 {
+                break;
+            }
+        }
+        (theta, cur_ll)
+    };
+
+    // Evaluate a small grid of starting values and pick the best finite log-likelihood
+    let mut best_init = vec![0.0; d_mle];
+    best_init[..px].copy_from_slice(&b_ols);
+    best_init[l_idx] = s2_ols.ln().clamp(-20.0, 20.0);
+    best_init[g_idx] = 0.0;
+    let mut best_init_ll = eval_ll(&best_init);
+
+    let mu_cands: &[f64] = if has_cm && nc_cm { &[0.0] } else { &[0.0, 0.5 * s_ols, s_ols] };
+    for &gam in &[0.15_f64, 0.5, 0.8] {
+        let l_init = (s2_ols / (1.0 - 0.5 * gam).max(0.1)).max(1e-8).ln().clamp(-20.0, 20.0);
+        let g_init = (gam / (1.0 - gam)).ln();
+        for &mu0 in mu_cands {
+            let shifts: &[f64] = if !nc_x && mu0 > 0.0 { &[0.0, sgn * mu0] } else { &[0.0] };
+            for &shift in shifts {
+                let mut cand = vec![0.0; d_mle];
+                cand[..px].copy_from_slice(&b_ols);
+                if !nc_x {
+                    cand[px - 1] += shift;
+                }
+                if !has_cm || !nc_cm {
+                    cand[l_idx - 1] = mu0;
+                }
+                cand[l_idx] = l_init;
+                cand[g_idx] = g_init;
+                let cll = eval_ll(&cand);
+                if cll.is_finite() && cll > best_init_ll {
+                    best_init_ll = cll;
+                    best_init = cand;
+                }
+            }
+        }
+    }
+
+    let mut fallback_init = vec![0.0; d_mle];
+    fallback_init[..px].copy_from_slice(&b_ols);
+    fallback_init[l_idx] = s2_ols.ln().clamp(-20.0, 20.0);
+    fallback_init[g_idx] = 0.0;
+
+    let try_opt = |start: Vec<f64>| -> Result<(Vec<f64>, f64, Vec<Vec<f64>>), String> {
+        let (th_bfgs, _) = bfgs_maximize(start, 300);
+        let (th, ll, neg_h) = optimize_mle_nr(th_bfgs, &eval_ll, &eval_grad, 100)?;
+        let vcov = invert_matrix(&neg_h)?;
+        if (0..d_mle).all(|j| vcov[j][j].is_finite() && vcov[j][j] > 0.0) {
+            Ok::<_, String>((th, ll, vcov))
+        } else {
+            Err("frontier: non-positive-definite covariance matrix".to_string())
+        }
+    };
+
+    let (theta, ll, vcov) = match try_opt(best_init.clone()) {
+        Ok(res) => res,
+        Err(first_err) => try_opt(fallback_init).or_else(|_| {
+            // Fall back to returning the NR result even if inversion gives a warning-free error
+            let (th_bfgs, _) = bfgs_maximize(best_init, 300);
+            let (th, ll, neg_h) = optimize_mle_nr(th_bfgs, &eval_ll, &eval_grad, 100)?;
+            let vcov = invert_matrix(&neg_h).map_err(|_| first_err)?;
+            Ok::<_, String>((th, ll, vcov))
+        })?,
+    };
+    let ses = diag_sqrt(&vcov);
+
+    let mut full_names = Vec::with_capacity(d_mle);
+    for nm in &x_names { full_names.push(format!("{depvar_name}:{nm}")); }
+    if !nc_x { full_names.push(format!("{depvar_name}:_cons")); }
+    if has_cm {
+        for nm in &cm_names { full_names.push(format!("mu:{nm}")); }
+        if !nc_cm { full_names.push("mu:_cons".to_string()); }
+    } else {
+        full_names.push("/mu".to_string());
+    }
+    full_names.push("/lnsigma2".to_string());
+    full_names.push("/lgtgamma".to_string());
+
+    let df_m = x_terms.len();
+    let chi2_opt = if df_m > 0 {
+        let mut r_mat = vec![vec![0.0; d_mle]; df_m];
+        for j in 0..df_m { r_mat[j][j] = 1.0; }
+        wald_stat(&theta, &vcov, &r_mat, &vec![0.0; df_m]).ok()
+    } else {
+        None
+    };
+
+    let s2 = theta[l_idx].exp();
+    let gam = sigmoid(theta[g_idx]);
+    let omgam = sigmoid(-theta[g_idx]);
+    let su2 = gam * s2;
+    let sv2 = omgam * s2;
+
+    let mut extra_e = HashMap::new();
+    extra_e.insert("cmd".to_string(), Cell::String("frontier".to_string()));
+    extra_e.insert("dist".to_string(), Cell::String("tnormal".to_string()));
+    extra_e.insert(
+        "function".to_string(),
+        Cell::String(if is_cost { "cost" } else { "production" }.to_string()),
+    );
+    extra_e.insert("cost".to_string(), Cell::Number(if is_cost { 1.0 } else { 0.0 }));
+    extra_e.insert("has_cm".to_string(), Cell::Number(if has_cm { 1.0 } else { 0.0 }));
+    extra_e.insert("has_vhet".to_string(), Cell::Number(0.0));
+    extra_e.insert("sigma2".to_string(), Cell::Number(s2));
+    extra_e.insert("gamma".to_string(), Cell::Number(gam));
+    extra_e.insert("sigma_u2".to_string(), Cell::Number(su2));
+    extra_e.insert("sigma_v2".to_string(), Cell::Number(sv2));
+    extra_e.insert("sigma_u".to_string(), Cell::Number(su2.sqrt()));
+    extra_e.insert("sigma_v".to_string(), Cell::Number(sv2.sqrt()));
+    if !has_cm {
+        extra_e.insert("z".to_string(), Cell::Number(z_coelli));
+        extra_e.insert("p_z".to_string(), Cell::Number(p_z));
+    }
 
     Ok(FittedRegression {
         kind: ModelKind::Ols,

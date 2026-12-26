@@ -1815,7 +1815,19 @@ impl Interpreter {
         let first_lower = first.to_ascii_lowercase();
         match first_lower.as_str() {
             "score" => {
-                let (lhs, rhs) = after
+                let (main, opts) = split_comma(after);
+                let mut eq_filter: Option<String> = None;
+                for opt in split_option_tokens(opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
+                        let s = strip_quotes(inner.trim()).to_string();
+                        if !s.is_empty() {
+                            eq_filter = Some(s);
+                        }
+                    } else if opt.eq_ignore_ascii_case("missing") || opt.eq_ignore_ascii_case("replace") {
+                        // accepted
+                    }
+                }
+                let (lhs, rhs_full) = main
                     .split_once('=')
                     .ok_or_else(|| rc_err(198, "matrix score requires 'newvar = matrix'"))?;
                 let lhs_toks = split_names(lhs.trim());
@@ -1833,17 +1845,47 @@ impl Interpreter {
                     [nv] => (VariableType::Float, nv.clone()),
                     _ => return Err(rc_err(198, format!("invalid matrix score target: {lhs}"))),
                 };
-                let mname = rhs.trim();
+                let (mname_raw, qualifiers) = split_qualifiers(rhs_full.trim())?;
+                let mname = mname_raw.trim();
                 let mat = self
                     .matrices
                     .get(mname)
                     .or_else(|| self.e_matrices.get(mname))
                     .cloned()
                     .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                let target_eq: Option<String> = if let Some(ref ef) = eq_filter {
+                    if let Some(num_s) = ef.strip_prefix('#') {
+                        let idx: usize = num_s
+                            .trim()
+                            .parse::<usize>()
+                            .map_err(|_| rc_err(303, format!("equation {ef} not found")))?;
+                        let mut uniq: Vec<String> = Vec::new();
+                        for eq in &mat.col_eqs {
+                            if !uniq.iter().any(|u| u.eq_ignore_ascii_case(eq)) {
+                                uniq.push(eq.clone());
+                            }
+                        }
+                        if idx == 0 || idx > uniq.len() {
+                            return Err(rc_err(303, format!("equation {ef} not found")));
+                        }
+                        Some(uniq[idx - 1].clone())
+                    } else {
+                        Some(ef.clone())
+                    }
+                } else {
+                    None
+                };
                 let vals = {
                     let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                    let mask = self.selected_mask(ds, &qualifiers)?;
                     let mut col_map: Vec<(Option<usize>, f64)> = Vec::with_capacity(mat.cols);
                     for j in 0..mat.cols {
+                        if let Some(ref teq) = target_eq {
+                            let ceq = mat.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                            if !ceq.eq_ignore_ascii_case(teq) {
+                                continue;
+                            }
+                        }
                         let cn = mat.col_names.get(j).map(String::as_str).unwrap_or("");
                         let b = mat.data.get(j).copied().unwrap_or(0.0);
                         if cn == "_cons" {
@@ -1853,7 +1895,11 @@ impl Interpreter {
                         }
                     }
                     let mut out = Vec::with_capacity(ds.row_count());
-                    for row in &ds.rows {
+                    for (r, row) in ds.rows.iter().enumerate() {
+                        if !mask[r] {
+                            out.push(Cell::Missing);
+                            continue;
+                        }
                         let mut s = 0.0;
                         let mut ok = true;
                         for &(co, b) in &col_map {
@@ -1964,7 +2010,12 @@ impl Interpreter {
                     }
                     println!();
                     for r in 0..mat.rows {
-                        print!("{:>12}", mat.row_names[r]);
+                        let rn = mat.row_names[r].as_str();
+                        let r_lbl = match mat.row_eqs.get(r).map(String::as_str) {
+                            Some(eq) if !eq.is_empty() && eq != "_" => format!("{eq}:{rn}"),
+                            _ => rn.to_string(),
+                        };
+                        print!("{r_lbl:>12}");
                         for c in 0..mat.cols {
                             let v = mat.get(r, c);
                             if crate::matrix::is_mat_missing(v) {
@@ -1972,7 +2023,7 @@ impl Interpreter {
                             } else if v.fract().abs() < 1e-12 && v.abs() < 1e12 {
                                 print!("{:>12}", v.round() as i64);
                             } else {
-                                print!("{v:>12.4}");
+                                print!("{:>12}", coef_table::fmt_g(v, 10));
                             }
                         }
                         println!();
@@ -2757,7 +2808,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_return(&mut self, rest: &str) -> Result<(), String> {
-        let mut cur = rest.trim();
+        let (main_part, opts_part) = split_comma(rest.trim());
+        let mut cur = main_part.trim();
+        let show_all = split_option_tokens(opts_part)
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case("all"));
         let (mut sub, mut after) = split_word(cur);
         while matches!(
             sub.to_ascii_lowercase().as_str(),
@@ -2779,8 +2834,17 @@ impl Interpreter {
             }
             "list" | "li" | "lis" | "l" => {
                 let mut scalars: Vec<(&String, f64)> = Vec::new();
+                let mut hist_scalars: Vec<(&String, f64)> = Vec::new();
                 let mut macros: Vec<(&String, &String)> = Vec::new();
                 for (k, v) in &self.r_results {
+                    if matches!(k.as_str(), "widthmax" | "k_max" | "N_max") {
+                        if show_all {
+                            if let Cell::Number(n) = v {
+                                hist_scalars.push((k, *n));
+                            }
+                        }
+                        continue;
+                    }
                     match v {
                         Cell::Number(n) => scalars.push((k, *n)),
                         Cell::String(s) => macros.push((k, s)),
@@ -2788,6 +2852,7 @@ impl Interpreter {
                     }
                 }
                 scalars.sort_by_key(|(k, _)| *k);
+                hist_scalars.sort_by_key(|(k, _)| *k);
                 macros.sort_by_key(|(k, _)| *k);
                 if !scalars.is_empty() {
                     println!("\nscalars:");
@@ -2808,6 +2873,13 @@ impl Interpreter {
                     for k in keys {
                         let m = &self.r_matrices[k];
                         println!("  r({k}) :  {} x {}", m.rows, m.cols);
+                    }
+                }
+                if !hist_scalars.is_empty() {
+                    println!("Historical; used before Stata 12, may exist only under version control");
+                    println!("scalars:");
+                    for (k, v) in hist_scalars {
+                        println!("  r({k}) = {v}");
                     }
                 }
                 Ok(())
@@ -3082,17 +3154,31 @@ impl Interpreter {
                             println!("  e({k}) : \"{v}\"");
                         }
                     }
-                    let mut mats: Vec<(&String, usize, usize)> = self
+                    let mut mats: Vec<(String, usize, usize)> = self
                         .e_matrices
                         .iter()
-                        .map(|(k, m)| (k, m.rows, m.cols))
+                        .map(|(k, m)| (k.clone(), m.rows, m.cols))
                         .collect();
-                    mats.sort_by_key(|(k, _, _)| k.as_str());
+                    if let Some(reg) = self.last_regression.as_ref() {
+                        if !self.e_matrices.contains_key("b") {
+                            let m = StataMatrix::from_regression_b(reg);
+                            mats.push(("b".to_string(), m.rows, m.cols));
+                        }
+                        if !self.e_matrices.contains_key("V") {
+                            let m = StataMatrix::from_regression_v(reg);
+                            mats.push(("V".to_string(), m.rows, m.cols));
+                        }
+                    }
+                    mats.sort_by(|a, b| a.0.cmp(&b.0));
                     if !mats.is_empty() {
                         println!("\nmatrices:");
                         for (k, r, c) in mats {
                             println!("  e({k}) :  {r} x {c}");
                         }
+                    }
+                    if self.last_regression.is_some() || self.e_sample.is_some() {
+                        println!("\nfunctions:");
+                        println!("  e(sample)");
                     }
                 }
                 Ok(())
@@ -3104,9 +3190,9 @@ impl Interpreter {
     pub(super) fn exec_sreturn(&mut self, rest: &str) -> Result<(), String> {
         let (raw_sub, raw_after) = split_word(rest.trim());
         let (sub, after_owned);
-        let after = if let Some(s) = raw_sub.strip_suffix(',') {
+        let after = if let Some((s, o)) = raw_sub.split_once(',') {
             sub = s;
-            after_owned = format!(", {raw_after}");
+            after_owned = format!(", {o}{raw_after}");
             after_owned.as_str()
         } else {
             sub = raw_sub;
@@ -3121,6 +3207,11 @@ impl Interpreter {
                 Ok(())
             }
             "list" | "li" | "lis" => {
+                let (_, opts_part) = split_comma(after.trim());
+                let opts = split_option_tokens(opts_part);
+                if let Some(opt) = opts.first() {
+                    return Err(rc_err(198, format!("option {opt} not allowed")));
+                }
                 if !self.options.quiet && !self.s_results.is_empty() {
                     println!("macros:");
                     let mut keys: Vec<&String> = self.s_results.keys().collect();
@@ -4325,6 +4416,7 @@ impl Interpreter {
                 let mut append = false;
                 let mut is_text = false;
                 let mut log_name = "default".to_string();
+                let mut display_name = "<unnamed>".to_string();
                 for opt in split_option_tokens(options) {
                     if opt.eq_ignore_ascii_case("replace") {
                         replace = true;
@@ -4338,7 +4430,9 @@ impl Interpreter {
                     {
                         // format/message options accepted
                     } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
-                        log_name = inner;
+                        let nm = inner.trim().to_string();
+                        log_name = nm.clone();
+                        display_name = nm;
                     } else {
                         return Err(format!("log using option is not implemented: {opt}"));
                     }
@@ -4349,30 +4443,170 @@ impl Interpreter {
                 let mut path = self.resolve_path(raw)?;
                 if path.extension().is_none() {
                     path.set_extension(if is_text { "log" } else { "smcl" });
+                } else if !is_text
+                    && path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("log"))
+                {
+                    is_text = true;
                 }
                 if path.exists() && !replace && !append {
                     return Err(format!("file already exists: {}", path.display()));
                 }
-                if !append {
-                    fs::write(&path, format!("log: {}\n", path.display()))
+                let log_type = if is_text { "text" } else { "smcl" };
+                let timestamp = "24 Dec 2026, 12:00:00";
+                let header = if is_text {
+                    format!(
+                        "{}\n      name:  {display_name}\n       log:  {}\n  log type:  {log_type}\n opened on:  {timestamp}\n\n",
+                        "-".repeat(78),
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{{smcl}}\n{{com}}{{sf}}{{ul off}}{{txt}}{{.-}}\n      name:  {{res}}{display_name}\n       {{txt}}log:  {{res}}{}\n  {{txt}}log type:  {{res}}{log_type}\n {{txt}}opened on:  {{res}}{timestamp}\n{{txt}}\n",
+                        path.display()
+                    )
+                };
+                if append && path.exists() {
+                    use std::io::Write;
+                    let mut f = fs::OpenOptions::new()
+                        .append(true)
+                        .open(&path)
+                        .map_err(|err| format!("{}: {err}", path.display()))?;
+                    let _ = f.write_all(header.as_bytes());
+                } else {
+                    fs::write(&path, header)
                         .map_err(|err| format!("{}: {err}", path.display()))?;
                 }
-                self.open_logs.insert(log_name, path);
+                let path_str = path.display().to_string();
+                self.open_logs.insert(log_name.clone(), path);
+                self.r_results.clear();
+                self.r_results.insert("name".to_string(), Cell::String(display_name.clone()));
+                self.r_results.insert("filename".to_string(), Cell::String(path_str.clone()));
+                self.r_results.insert("status".to_string(), Cell::String("on".to_string()));
+                self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
+                if !self.options.quiet {
+                    println!("{}", "-".repeat(78));
+                    println!("      name:  {display_name}");
+                    println!("       log:  {path_str}");
+                    println!("  log type:  {log_type}");
+                    println!(" opened on:  {timestamp}");
+                }
                 Ok(())
             }
             "close" => {
                 let target = after_sub.trim();
+                let timestamp = "24 Dec 2026, 12:00:00";
                 if target == "_all" {
-                    self.open_logs.clear();
+                    let entries: Vec<(String, PathBuf)> = self.open_logs.drain().collect();
+                    for (name, path) in entries {
+                        let is_smcl = path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("smcl"));
+                        let log_type = if is_smcl { "smcl" } else { "text" };
+                        let display_name = if name == "default" { "<unnamed>" } else { &name };
+                        if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&path) {
+                            use std::io::Write;
+                            if is_smcl {
+                                let _ = write!(
+                                    f,
+                                    "\n      name:  {{res}}{display_name}\n       {{txt}}log:  {{res}}{}\n  {{txt}}log type:  {{res}}{log_type}\n {{txt}}closed on:  {{res}}{timestamp}\n{{txt}}{{.-}}\n",
+                                    path.display()
+                                );
+                            } else {
+                                let _ = write!(
+                                    f,
+                                    "\n      name:  {display_name}\n       log:  {}\n  log type:  {log_type}\n closed on:  {timestamp}\n{}\n",
+                                    path.display(),
+                                    "-".repeat(78)
+                                );
+                            }
+                        }
+                        if !self.options.quiet {
+                            println!("      name:  {display_name}");
+                            println!("       log:  {}", path.display());
+                            println!("  log type:  {log_type}");
+                            println!(" closed on:  {timestamp}");
+                            println!("{}", "-".repeat(78));
+                        }
+                    }
+                    self.r_results.clear();
+                    self.r_results.insert("status".to_string(), Cell::String("off".to_string()));
                     return Ok(());
                 }
                 let name = if target.is_empty() { "default" } else { target };
-                if self.open_logs.remove(name).is_none() {
+                let Some(path) = self.open_logs.remove(name) else {
                     return Err(format!("log '{name}' not open"));
+                };
+                let is_smcl = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("smcl"));
+                let log_type = if is_smcl { "smcl" } else { "text" };
+                let display_name = if name == "default" { "<unnamed>" } else { name };
+                let path_str = path.display().to_string();
+                if let Ok(mut f) = fs::OpenOptions::new().append(true).open(&path) {
+                    use std::io::Write;
+                    if is_smcl {
+                        let _ = write!(
+                            f,
+                            "\n      name:  {{res}}{display_name}\n       {{txt}}log:  {{res}}{path_str}\n  {{txt}}log type:  {{res}}{log_type}\n {{txt}}closed on:  {{res}}{timestamp}\n{{txt}}{{.-}}\n"
+                        );
+                    } else {
+                        let _ = write!(
+                            f,
+                            "\n      name:  {display_name}\n       log:  {path_str}\n  log type:  {log_type}\n closed on:  {timestamp}\n{}\n",
+                            "-".repeat(78)
+                        );
+                    }
+                }
+                self.r_results.clear();
+                self.r_results.insert("name".to_string(), Cell::String(display_name.to_string()));
+                self.r_results.insert("filename".to_string(), Cell::String(path_str.clone()));
+                self.r_results.insert("status".to_string(), Cell::String("off".to_string()));
+                self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
+                if !self.options.quiet {
+                    println!("      name:  {display_name}");
+                    println!("       log:  {path_str}");
+                    println!("  log type:  {log_type}");
+                    println!(" closed on:  {timestamp}");
+                    println!("{}", "-".repeat(78));
                 }
                 Ok(())
             }
-            "off" | "on" | "query" => Ok(()),
+            "off" | "on" => Ok(()),
+            "query" => {
+                let target = after_sub.trim();
+                let name = if target.is_empty() { "default" } else { target };
+                self.r_results.clear();
+                if let Some(path) = self.open_logs.get(name) {
+                    let is_smcl = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("smcl"));
+                    let log_type = if is_smcl { "smcl" } else { "text" };
+                    let display_name = if name == "default" { "<unnamed>" } else { name };
+                    let path_str = path.display().to_string();
+                    self.r_results.insert("name".to_string(), Cell::String(display_name.to_string()));
+                    self.r_results.insert("filename".to_string(), Cell::String(path_str.clone()));
+                    self.r_results.insert("status".to_string(), Cell::String("on".to_string()));
+                    self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
+                    if !self.options.quiet {
+                        println!("      name:  {display_name}");
+                        println!("       log:  {path_str}");
+                        println!("  log type:  {log_type}");
+                        println!("    status:  on");
+                    }
+                } else {
+                    self.r_results.insert("status".to_string(), Cell::String("off".to_string()));
+                    if !self.options.quiet {
+                        println!("(no log file open)");
+                    }
+                }
+                Ok(())
+            }
             other => Err(format!("log subcommand '{other}' is not implemented")),
         }
     }

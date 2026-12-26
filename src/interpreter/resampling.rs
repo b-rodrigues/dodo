@@ -19,8 +19,10 @@ impl Interpreter {
         let mut saving_path: Option<String> = None;
         let mut saving_replace = false;
         let mut do_bca = false;
+        let mut fweights_varlist: Option<String> = None;
+        let mut iweights_varlist: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["reps", "r"]) {
+            if let Some(inner) = parse_paren_option(&opt, &["reps", "rep", "r"]) {
                 reps = inner
                     .trim()
                     .parse::<usize>()
@@ -36,6 +38,10 @@ impl Interpreter {
                 cluster_var = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
                 strata_var = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["fweights", "fweight", "fw"]) {
+                fweights_varlist = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["iweights", "iweight", "iw"]) {
+                iweights_varlist = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
                 let (p, sopts) = split_comma(&inner);
                 saving_path = Some(strip_quotes(p.trim()).to_string());
@@ -140,35 +146,72 @@ impl Interpreter {
             ((u * (upper as f64)).floor() as usize).min(upper - 1)
         };
 
-        let mut samples: Vec<Vec<f64>> = Vec::with_capacity(reps);
-        for _ in 0..reps {
-            let mut boot_rows = Vec::with_capacity(n_orig);
-            if let Some(ref groups) = cluster_groups {
-                let g_cnt = groups.len();
-                for _ in 0..g_cnt {
-                    let g_idx = draw_idx(&self.rng_state, g_cnt);
-                    for &r in &groups[g_idx] {
-                        boot_rows.push(orig_ds.rows[r].clone());
+        if fweights_varlist.is_some() && iweights_varlist.is_some() {
+            return Err(rc_err(198, "fweights() and iweights() may not be combined"));
+        }
+        let fw_cols: Option<Vec<usize>> = match &fweights_varlist {
+            Some(vl) => Some(expand_varlist_columns(&orig_ds, vl)?),
+            None => None,
+        };
+        let iw_cols: Option<Vec<usize>> = match &iweights_varlist {
+            Some(vl) => Some(expand_varlist_columns(&orig_ds, vl)?),
+            None => None,
+        };
+        let eff_reps = fw_cols
+            .as_ref()
+            .or(iw_cols.as_ref())
+            .map(|v| v.len())
+            .unwrap_or(reps);
+        let (cmd_main, cmd_opts) = split_comma(cmd);
+        let mut samples: Vec<Vec<f64>> = Vec::with_capacity(eff_reps);
+        for rep_idx in 0..eff_reps {
+            let rep_ok = if let Some(ref icols) = iw_cols {
+                let wvar_name = &orig_ds.variables[icols[rep_idx]].name;
+                let weighted_cmd = if cmd_opts.trim().is_empty() {
+                    format!("{} [iweight={wvar_name}]", cmd_main.trim())
+                } else {
+                    format!("{} [iweight={wvar_name}], {}", cmd_main.trim(), cmd_opts.trim())
+                };
+                self.dataset = Some(orig_ds.clone());
+                self.exec_command(&weighted_cmd, true).is_ok()
+            } else {
+                let mut boot_rows = Vec::with_capacity(n_orig);
+                if let Some(ref fcols) = fw_cols {
+                    let wcol = fcols[rep_idx];
+                    for (r, row) in orig_ds.rows.iter().enumerate() {
+                        let w = row[wcol].as_number().unwrap_or(0.0).round() as isize;
+                        for _ in 0..w.max(0) {
+                            boot_rows.push(orig_ds.rows[r].clone());
+                        }
                     }
-                }
-            } else if let Some(ref groups) = strata_groups {
-                for grp in groups {
-                    let ng = grp.len();
-                    for _ in 0..ng {
-                        let pick = grp[draw_idx(&self.rng_state, ng)];
+                } else if let Some(ref groups) = cluster_groups {
+                    let g_cnt = groups.len();
+                    for _ in 0..g_cnt {
+                        let g_idx = draw_idx(&self.rng_state, g_cnt);
+                        for &r in &groups[g_idx] {
+                            boot_rows.push(orig_ds.rows[r].clone());
+                        }
+                    }
+                } else if let Some(ref groups) = strata_groups {
+                    for grp in groups {
+                        let ng = grp.len();
+                        for _ in 0..ng {
+                            let pick = grp[draw_idx(&self.rng_state, ng)];
+                            boot_rows.push(orig_ds.rows[pick].clone());
+                        }
+                    }
+                } else {
+                    for _ in 0..n_orig {
+                        let pick = draw_idx(&self.rng_state, n_orig);
                         boot_rows.push(orig_ds.rows[pick].clone());
                     }
                 }
-            } else {
-                for _ in 0..n_orig {
-                    let pick = draw_idx(&self.rng_state, n_orig);
-                    boot_rows.push(orig_ds.rows[pick].clone());
-                }
-            }
-            let mut boot_ds = orig_ds.clone();
-            boot_ds.rows = boot_rows;
-            self.dataset = Some(boot_ds);
-            if self.exec_command(cmd, true).is_err() {
+                let mut boot_ds = orig_ds.clone();
+                boot_ds.rows = boot_rows;
+                self.dataset = Some(boot_ds);
+                self.exec_command(cmd, true).is_ok()
+            };
+            if !rep_ok {
                 continue;
             }
             let rep_vals: Option<Vec<f64>> = if let Some(ref exprs) = exprs_opt {
@@ -316,7 +359,11 @@ impl Interpreter {
             let vars: Vec<VariableMeta> = names
                 .iter()
                 .map(|nm| VariableMeta {
-                    name: sanitize_stat_varname("_b", nm),
+                    name: if exprs_opt.is_some() {
+                        nm.clone()
+                    } else {
+                        sanitize_stat_varname("_b", nm)
+                    },
                     storage_type: VariableType::Float,
                     format: "%9.0g".to_string(),
                     label: String::new(),
@@ -331,6 +378,49 @@ impl Interpreter {
             bs_ds.variables = vars;
             bs_ds.rows = rows;
             bs_ds.value_labels.clear();
+            bs_ds.characteristics.clear();
+            bs_ds.sort_order.clear();
+            bs_ds.sort_preserve_tags.clear();
+            {
+                use dta::stata::dta::characteristic::CharacteristicTarget;
+                let _ = bs_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "N",
+                    &n_orig.to_string(),
+                );
+                let _ = bs_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "command",
+                    cmd,
+                );
+                let _ = bs_ds.set_characteristic(
+                    CharacteristicTarget::Dataset,
+                    "prefix",
+                    "bootstrap",
+                );
+                for (j, nm) in names.iter().enumerate() {
+                    let vn = bs_ds.variables[j].name.clone();
+                    let _ = bs_ds.set_characteristic(
+                        CharacteristicTarget::Variable(vn.clone()),
+                        "observed",
+                        &format!("{:.17e}", obs_vals[j]),
+                    );
+                    let exp_val = match &exprs_opt {
+                        Some(exprs) => exprs[j].clone(),
+                        None => format!("_b[{nm}]"),
+                    };
+                    let _ = bs_ds.set_characteristic(
+                        CharacteristicTarget::Variable(vn.clone()),
+                        "exp",
+                        &exp_val,
+                    );
+                    let _ = bs_ds.set_characteristic(
+                        CharacteristicTarget::Variable(vn),
+                        "coleq",
+                        "",
+                    );
+                }
+            }
             bs_ds.to_dta(&full_path)?;
         }
 
@@ -439,57 +529,238 @@ impl Interpreter {
     }
 
     pub(super) fn exec_bstat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (_, options) = split_comma(rest);
+        use dta::stata::dta::characteristic::CharacteristicTarget;
+        let (main, options) = split_comma(rest);
         let mut stat_mat_name: Option<String> = None;
         let mut n_obs_opt: Option<usize> = None;
+        let mut level_opt: Option<f64> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["stat"]) {
                 stat_mat_name = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                 n_obs_opt = inner.trim().parse::<usize>().ok();
-            } else if parse_paren_option(&opt, &["level"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level"]) {
+                level_opt = inner.trim().parse::<f64>().ok();
+            } else if matches!(opt.to_ascii_lowercase().as_str(), "noheader" | "nolegend" | "coeflegend" | "all" | "normal" | "percentile" | "bc" | "bca" | "title") {
+                // accepted
+            } else if parse_paren_option(&opt, &["title"]).is_some() {
                 // accepted
             } else {
                 return Err(format!("bstat option not implemented: {opt}"));
             }
         }
-        let mname = stat_mat_name.ok_or_else(|| "bstat requires stat(matrix)".to_string())?;
-        let mat = self.matrices.get(&mname)
-            .ok_or_else(|| format!("matrix {mname} not found"))?.clone();
-        let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+        let main_trim = main.trim();
+        let using_re_pos = main_trim
+            .to_ascii_lowercase()
+            .find(" using ")
+            .map(|p| (p, p + 7))
+            .or_else(|| {
+                if main_trim.to_ascii_lowercase().starts_with("using ") {
+                    Some((0, 6))
+                } else {
+                    None
+                }
+            });
+        let (using_path, varlist_str) = if let Some((pos, after_pos)) = using_re_pos {
+            let before = main_trim[..pos].trim();
+            let after = main_trim[after_pos..].trim();
+            let raw_path = strip_macro_quotes(after).to_string();
+            (Some(raw_path), before)
+        } else {
+            (None, main_trim)
+        };
+        let owned_ds;
+        let ds: &Dataset = if let Some(p) = using_path {
+            let fname = if p.to_ascii_lowercase().ends_with(".dta") {
+                p
+            } else {
+                format!("{p}.dta")
+            };
+            let full_path = self.resolve_path(&fname)?;
+            owned_ds = Dataset::from_dta(&full_path)?;
+            &owned_ds
+        } else {
+            self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?
+        };
         let n_reps = ds.row_count();
-        let n_obs = n_obs_opt.unwrap_or(n_reps);
-        let k = mat.cols.min(ds.variables.len());
-        let alpha = 1.0 - self.level / 100.0;
+        let char_n_obs = ds.characteristics.iter()
+            .find(|c| c.target() == &CharacteristicTarget::Dataset && c.name() == "N")
+            .and_then(|c| c.value().trim().parse::<usize>().ok());
+        let n_obs = n_obs_opt.or(char_n_obs).unwrap_or(n_reps);
+
+        let col_indices: Vec<usize> = if !varlist_str.is_empty() {
+            let mut idxs = Vec::new();
+            for nm in split_names(varlist_str) {
+                idxs.push(ds.column_index(&nm)?);
+            }
+            idxs
+        } else {
+            (0..ds.variables.len()).collect()
+        };
+        let mat_opt = if let Some(mname) = stat_mat_name {
+            Some(
+                self.matrices
+                    .get(&mname)
+                    .ok_or_else(|| format!("matrix {mname} not found"))?
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        let k = if let Some(ref mat) = mat_opt {
+            mat.cols.min(col_indices.len())
+        } else {
+            col_indices.len()
+        };
+        if k == 0 {
+            return Err("bstat: no variables found".to_string());
+        }
+
+        let mut names = Vec::with_capacity(k);
+        let mut obs_vals = Vec::with_capacity(k);
+        let mut mean_bs = Vec::with_capacity(k);
+        let mut se_bs = Vec::with_capacity(k);
+        let mut samples_cols: Vec<Vec<f64>> = Vec::with_capacity(k);
+        for (idx_pos, &ci) in col_indices.iter().take(k).enumerate() {
+            let vname = &ds.variables[ci].name;
+            let disp_name = ds.characteristics.iter()
+                .find(|c| c.target() == &CharacteristicTarget::Variable(vname.clone()) && c.name() == "exp")
+                .and_then(|c| {
+                    let s = c.value().trim();
+                    s.strip_prefix("_b[").and_then(|r| r.strip_suffix(']')).map(str::to_string)
+                })
+                .unwrap_or_else(|| vname.clone());
+            let col: Vec<f64> = ds.rows.iter().filter_map(|r| r[ci].as_number()).collect();
+            let nf = col.len() as f64;
+            let mean = if nf > 0.0 { col.iter().sum::<f64>() / nf } else { f64::NAN };
+            let se = if col.len() > 1 {
+                (col.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt()
+            } else {
+                0.0
+            };
+            let obs = if let Some(ref mat) = mat_opt {
+                mat.data[idx_pos]
+            } else if let Some(v) = ds.characteristics.iter()
+                .find(|c| c.target() == &CharacteristicTarget::Variable(vname.clone()) && c.name() == "observed")
+                .and_then(|c| c.value().trim().parse::<f64>().ok())
+            {
+                v
+            } else {
+                mean
+            };
+            names.push(disp_name);
+            obs_vals.push(obs);
+            mean_bs.push(mean);
+            se_bs.push(se);
+            samples_cols.push(col);
+        }
+
+        // Compute bootstrap VCE matrix
+        let mut v_bs = vec![vec![0.0; k]; k];
+        if n_reps > 1 {
+            for r in 0..n_reps {
+                let mut dev = Vec::with_capacity(k);
+                let mut ok = true;
+                for j in 0..k {
+                    if let Some(v) = ds.rows[r][col_indices[j]].as_number() {
+                        dev.push(v - mean_bs[j]);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    for a in 0..k {
+                        for b in 0..k {
+                            v_bs[a][b] += dev[a] * dev[b];
+                        }
+                    }
+                }
+            }
+            let denom = (n_reps - 1) as f64;
+            for row in &mut v_bs {
+                for v in row.iter_mut() {
+                    *v /= denom;
+                }
+            }
+        }
+        let level = level_opt.unwrap_or(self.level);
+        let alpha = 1.0 - level / 100.0;
         let zcrit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+        let wald_df = if k > 1 && names.last().map(|s| s == "_cons").unwrap_or(false) {
+            k - 1
+        } else {
+            k
+        };
+        let wald_opt = if wald_df > 0 && n_reps > 1 {
+            let mut rm = vec![vec![0.0; k]; wald_df];
+            for j in 0..wald_df {
+                rm[j][j] = 1.0;
+            }
+            crate::regression::wald_stat(&obs_vals, &v_bs, &rm, &vec![0.0; wald_df]).ok()
+        } else {
+            None
+        };
+        let cmd_char: Option<String> = ds
+            .characteristics
+            .iter()
+            .find(|c| c.target() == &CharacteristicTarget::Dataset && c.name() == "command")
+            .map(|c| c.value().trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.e_results.get("command").and_then(|c| match c {
+                    Cell::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    _ => None,
+                })
+            })
+            .or_else(|| {
+                self.e_results.get("cmdline").and_then(|c| match c {
+                    Cell::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    _ => None,
+                })
+            });
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};
             println!("{:<48}Number of obs   = {:>9}", "Bootstrap results", fmt_int_commas(n_obs));
             println!("{:<48}Replications    = {:>9}", "", n_reps);
+            if let Some(w) = wald_opt {
+                let wp = crate::regression::chi2_sf(w, wald_df as f64);
+                println!("{:<48}Wald chi2({})    = {:>9.2}", "", wald_df, w);
+                println!("{:<48}Prob > chi2     = {:>9.4}", "", wp);
+            }
+            if let Some(ref cstr) = cmd_char {
+                println!();
+                println!("{:>12}: {cstr}", "Command");
+            }
             println!("{}", "-".repeat(78));
             println!(
                 "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
-                "", "Observed", "Bootstrap", "z", "P>|z|", fmt_level(self.level)
+                "", "Observed", "Bootstrap", "z", "P>|z|", fmt_level(level)
             );
             println!("{}", "-".repeat(78));
             for j in 0..k {
-                let obs = mat.data[j];
-                let vname = &ds.variables[j].name;
-                let col: Vec<f64> = ds.rows.iter().filter_map(|r| r[j].as_number()).collect();
-                let nf = col.len() as f64;
-                let mean = col.iter().sum::<f64>() / nf;
-                let se = if col.len() > 1 {
-                    (col.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt()
-                } else { 0.0 };
+                let obs = obs_vals[j];
+                let se = se_bs[j];
                 let z = if se > 0.0 { obs / se } else { f64::NAN };
                 let p = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
                 println!(
-                    "{vname:>12}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
-                    fmt_g(obs, 9), fmt_g(se, 9), z, p, fmt_g(obs - zcrit * se, 9), fmt_g(obs + zcrit * se, 9)
+                    "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
+                    names[j], fmt_g(obs, 9), fmt_g(se, 9), z, p, fmt_g(obs - zcrit * se, 9), fmt_g(obs + zcrit * se, 9)
                 );
             }
             println!("{}", "-".repeat(78));
         }
+        let bias_bs: Vec<f64> = (0..k).map(|j| mean_bs[j] - obs_vals[j]).collect();
+        self.e_results.insert("N".to_string(), Cell::Number(n_obs as f64));
+        self.e_results.insert("N_reps".to_string(), Cell::Number(n_reps as f64));
+        self.e_results.insert("reps".to_string(), Cell::Number(n_reps as f64));
+        self.e_results.insert("cmd".to_string(), Cell::String("bstat".to_string()));
+        self.e_matrices.insert("b".to_string(), vec_to_row_matrix(&obs_vals, &names));
+        self.e_matrices.insert("V".to_string(), sq_to_matrix(&v_bs, &names));
+        self.e_matrices.insert("b_bs".to_string(), vec_to_row_matrix(&mean_bs, &names));
+        self.e_matrices.insert("bias".to_string(), vec_to_row_matrix(&bias_bs, &names));
+        self.e_matrices.insert("se".to_string(), vec_to_row_matrix(&se_bs, &names));
+        let _ = samples_cols;
         Ok(())
     }
 
@@ -503,7 +774,7 @@ impl Interpreter {
         let mut reps: usize = 50;
         let mut seed_opt: Option<u64> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["reps", "r"]) {
+            if let Some(inner) = parse_paren_option(&opt, &["reps", "rep", "r"]) {
                 reps = inner.trim().parse::<usize>().map_err(|_| format!("invalid reps({inner})"))?;
             } else if let Some(inner) = parse_paren_option(&opt, &["seed", "rseed"]) {
                 seed_opt = Some(inner.trim().parse::<u64>().map_err(|_| format!("invalid seed({inner})"))?);
@@ -608,8 +879,13 @@ impl Interpreter {
         let (exp_str, options) = split_comma(sim_part);
         let mut reps: usize = 50;
         let mut seed_opt: Option<u64> = None;
+        let mut nodots = false;
+        let mut noisily = false;
+        let mut saving_path: Option<String> = None;
+        let mut saving_replace = false;
+        let mut saving_double = false;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["reps", "r"]) {
+            if let Some(inner) = parse_paren_option(&opt, &["reps", "rep", "r"]) {
                 reps = inner
                     .trim()
                     .parse::<usize>()
@@ -621,51 +897,119 @@ impl Interpreter {
                         .parse::<u64>()
                         .map_err(|_| format!("invalid seed({inner})"))?,
                 );
-            } else if opt.eq_ignore_ascii_case("nodots")
-                || opt.eq_ignore_ascii_case("dots")
-                || opt.eq_ignore_ascii_case("noisily")
-                || parse_paren_option(&opt, &["saving"]).is_some()
-            {
-                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
+                let (p, sopts) = split_comma(&inner);
+                saving_path = Some(strip_quotes(p.trim()).to_string());
+                for sopt in split_option_tokens(sopts) {
+                    if sopt.eq_ignore_ascii_case("replace") {
+                        saving_replace = true;
+                    } else if sopt.eq_ignore_ascii_case("double") {
+                        saving_double = true;
+                    }
+                }
+            } else if opt.eq_ignore_ascii_case("nodots") {
+                nodots = true;
+            } else if opt.eq_ignore_ascii_case("dots") {
+                nodots = false;
+            } else if opt.eq_ignore_ascii_case("noisily") {
+                noisily = true;
             } else {
                 return Err(format!("simulate option is not implemented: {opt}"));
             }
         }
+        let saving_full_path = if let Some(ref spath) = saving_path {
+            let fname = if spath.to_ascii_lowercase().ends_with(".dta") {
+                spath.clone()
+            } else {
+                format!("{spath}.dta")
+            };
+            let full_path = self.resolve_path(&fname)?;
+            if full_path.exists() && !saving_replace {
+                return Err(crate::errors::rc_err(
+                    602,
+                    format!("file {} already exists; specify replace", full_path.display()),
+                ));
+            }
+            Some(full_path)
+        } else {
+            None
+        };
         if let Some(s) = seed_opt {
             self.rng_state.borrow_mut().reseed(s);
         }
-        let exp_specs = if exp_str.trim().is_empty() {
+        let exp_trimmed = exp_str.trim();
+        let needs_pilot = exp_trimmed.is_empty()
+            || exp_trimmed
+                .split_whitespace()
+                .any(|t| t == "_b" || t == "_se");
+        let exp_specs = if needs_pilot {
             let saved_ds = self.dataset.clone();
             let saved_rng = self.rng_state.borrow().clone();
-            self.exec_command(cmd, true)?;
-            let specs = self.collect_prefix_specs("")?;
+            let saved_reg = self.last_regression.clone();
+            let saved_b = self.b_coefs.clone();
+            let saved_se = self.se_coefs.clone();
+            let saved_e = self.e_results.clone();
+            let saved_em = self.e_matrices.clone();
+            let saved_r = self.r_results.clone();
+            let saved_rm = self.r_matrices.clone();
+            let pilot_res = self.exec_command(cmd, true);
+            let specs_res = pilot_res.and_then(|_| self.collect_prefix_specs(exp_trimmed));
             *self.rng_state.borrow_mut() = saved_rng;
             self.dataset = saved_ds;
-            specs
+            self.last_regression = saved_reg;
+            self.b_coefs = saved_b;
+            self.se_coefs = saved_se;
+            self.e_results = saved_e;
+            self.e_matrices = saved_em;
+            self.r_results = saved_r;
+            self.r_matrices = saved_rm;
+            specs_res?
         } else {
-            parse_exp_list(exp_str.trim())?
+            parse_exp_list(exp_trimmed)?
         };
         if exp_specs.is_empty() {
             return Err("simulate requires at least one expression in exp_list".to_string());
         }
 
+        if !quiet {
+            use super::coef_table::fmt_int_commas;
+            let label_w = exp_specs
+                .iter()
+                .map(|(n, _)| n.len())
+                .max()
+                .unwrap_or(0)
+                .max("Command".len())
+                .max(12);
+            println!();
+            println!("{:>label_w$}: {cmd}", "Command");
+            for (name, expr) in &exp_specs {
+                println!("{name:>label_w$}: {expr}");
+            }
+            println!();
+            if !nodots {
+                println!("Simulations ({}):", fmt_int_commas(reps));
+            }
+        }
+
+        let storage_type = if saving_double {
+            VariableType::Double
+        } else {
+            VariableType::Float
+        };
         let vars: Vec<VariableMeta> = exp_specs
             .iter()
-            .map(|(name, _)| VariableMeta {
+            .map(|(name, expr)| VariableMeta {
                 name: name.clone(),
-                storage_type: VariableType::Double,
-                format: default_format(VariableType::Double).to_string(),
+                storage_type,
+                format: default_format(storage_type).to_string(),
                 value_label: String::new(),
-                label: String::new(),
+                label: expr.clone(),
             })
             .collect();
         let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(reps);
         let mut ok_reps = 0usize;
-        for _ in 0..reps {
-            if self.exec_command(cmd, true).is_err() {
-                rows.push(vec![Cell::Missing; vars.len()]);
-                continue;
-            }
+        for rep_idx in 0..reps {
+            self.exec_command(cmd, !noisily)?;
             ok_reps += 1;
             let env = self.scalar_env();
             let mut row = Vec::with_capacity(vars.len());
@@ -674,8 +1018,16 @@ impl Interpreter {
                 row.push(cell);
             }
             rows.push(row);
+            if !quiet && !nodots {
+                print!(".");
+                let done = rep_idx + 1;
+                if done % 50 == 0 || done == reps {
+                    let pad = if done % 50 == 0 { 0 } else { 50 - (done % 50) };
+                    println!("{}{done:>6}", " ".repeat(pad));
+                }
+            }
         }
-        self.dataset = Some(Dataset {
+        let mut sim_ds = Dataset {
             release: Release::V118,
             byte_order: ByteOrder::LittleEndian,
             dataset_label: String::new(),
@@ -686,7 +1038,23 @@ impl Interpreter {
             characteristics: Vec::new(),
             sort_order: Vec::new(),
             sort_preserve_tags: Vec::new(),
-        });
+        };
+        {
+            use dta::stata::dta::characteristic::CharacteristicTarget;
+            let _ = sim_ds.set_characteristic(CharacteristicTarget::Dataset, "command", cmd);
+            let _ = sim_ds.set_characteristic(CharacteristicTarget::Dataset, "prefix", "simulate");
+            for (name, expr) in &exp_specs {
+                let _ = sim_ds.set_characteristic(
+                    CharacteristicTarget::Variable(name.clone()),
+                    "exp",
+                    expr,
+                );
+            }
+        }
+        if let Some(ref full_path) = saving_full_path {
+            sim_ds.to_dta(full_path)?;
+        }
+        self.dataset = Some(sim_ds);
         self.r_results.clear();
         self.r_results
             .insert("N_reps".to_string(), Cell::Number(ok_reps as f64));
@@ -706,9 +1074,9 @@ impl Interpreter {
         let mut idcluster_var: Option<String> = None;
         let mut weight_var: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
+            if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl", "clu", "clus", "clust", "cluste"]) {
                 cluster_var = Some(inner);
-            } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st", "str", "stra", "strat"]) {
                 strata_var = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["idcluster", "idcl"]) {
                 idcluster_var = Some(inner.trim().to_string());
@@ -756,30 +1124,50 @@ impl Interpreter {
             }
             if let Some(ref cvar) = cluster_var {
                 let ccol = ds.column_index(cvar)?;
-                let mut map: HashMap<String, Vec<usize>> = HashMap::new();
-                for &r in &eligible {
-                    map.entry(format!("{:?}", ds.rows[r][ccol])).or_default().push(r);
-                }
-                let mut groups: Vec<Vec<usize>> = map.into_values().collect();
-                groups.sort_by_key(|g| g[0]);
-                let g_cnt = groups.len();
-                let draw_g = if size_expr.is_empty() { g_cnt } else { eval_size_for(ds, &eligible)? };
-                if draw_g > g_cnt {
-                    return Err(crate::errors::rc_err(
-                        498,
-                        format!("sample size {draw_g} exceeds number of clusters {g_cnt}"),
-                    ));
-                }
-                for draw_num in 1..=draw_g {
-                    let g_idx = draw_idx(&self.rng_state, g_cnt);
-                    for &r in &groups[g_idx] {
-                        weights[r] += 1;
-                        if weight_var.is_none() {
-                            new_rows.push(ds.rows[r].clone());
-                            if idcluster_var.is_some() {
-                                new_idcluster.push(Cell::Number(draw_num as f64));
+                let strata_groups: Vec<Vec<usize>> = if let Some(ref svar) = strata_var {
+                    let scol = ds.column_index(svar)?;
+                    let mut smap: HashMap<String, Vec<usize>> = HashMap::new();
+                    for &r in &eligible {
+                        smap.entry(format!("{:?}", ds.rows[r][scol])).or_default().push(r);
+                    }
+                    let mut sgroups: Vec<Vec<usize>> = smap.into_values().collect();
+                    sgroups.sort_by_key(|g| g[0]);
+                    sgroups
+                } else {
+                    vec![eligible.clone()]
+                };
+                let mut next_cluster_id = 1usize;
+                for sgrp in &strata_groups {
+                    let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+                    for &r in sgrp {
+                        map.entry(format!("{:?}", ds.rows[r][ccol])).or_default().push(r);
+                    }
+                    let mut groups: Vec<Vec<usize>> = map.into_values().collect();
+                    groups.sort_by_key(|g| g[0]);
+                    let g_cnt = groups.len();
+                    let draw_g = if size_expr.is_empty() {
+                        g_cnt
+                    } else {
+                        eval_size_for(ds, sgrp)?
+                    };
+                    if draw_g > g_cnt {
+                        return Err(crate::errors::rc_err(
+                            498,
+                            "resample size must not be greater than number of clusters".to_string(),
+                        ));
+                    }
+                    for _ in 0..draw_g {
+                        let g_idx = draw_idx(&self.rng_state, g_cnt);
+                        for &r in &groups[g_idx] {
+                            weights[r] += 1;
+                            if weight_var.is_none() {
+                                new_rows.push(ds.rows[r].clone());
+                                if idcluster_var.is_some() {
+                                    new_idcluster.push(Cell::Number(next_cluster_id as f64));
+                                }
                             }
                         }
+                        next_cluster_id += 1;
                     }
                 }
             } else if let Some(ref svar) = strata_var {
@@ -827,6 +1215,286 @@ impl Interpreter {
                 let _ = ds.drop_variable(&id_name);
             }
             ds.add_variable(id_name, VariableType::Long, new_idcluster)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_expandcl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        use super::coef_table::fmt_int_commas;
+        use std::cmp::Ordering;
+        use std::collections::BTreeMap;
+
+        #[derive(Clone, Debug)]
+        enum ClusterKey {
+            Num(f64),
+            Missing,
+            ExtMissing(i32),
+            Str(String),
+        }
+
+        impl PartialEq for ClusterKey {
+            fn eq(&self, other: &Self) -> bool {
+                self.cmp(other) == Ordering::Equal
+            }
+        }
+        impl Eq for ClusterKey {}
+        impl PartialOrd for ClusterKey {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        impl Ord for ClusterKey {
+            fn cmp(&self, other: &Self) -> Ordering {
+                match (self, other) {
+                    (ClusterKey::Num(a), ClusterKey::Num(b)) => {
+                        let a_norm = if *a == 0.0 { 0.0 } else { *a };
+                        let b_norm = if *b == 0.0 { 0.0 } else { *b };
+                        a_norm.total_cmp(&b_norm)
+                    }
+                    (ClusterKey::Num(_), _) => Ordering::Less,
+                    (_, ClusterKey::Num(_)) => Ordering::Greater,
+                    (ClusterKey::Missing, ClusterKey::Missing) => Ordering::Equal,
+                    (ClusterKey::Missing, _) => Ordering::Less,
+                    (_, ClusterKey::Missing) => Ordering::Greater,
+                    (ClusterKey::ExtMissing(a), ClusterKey::ExtMissing(b)) => a.cmp(b),
+                    (ClusterKey::ExtMissing(_), _) => Ordering::Less,
+                    (_, ClusterKey::ExtMissing(_)) => Ordering::Greater,
+                    (ClusterKey::Str(a), ClusterKey::Str(b)) => a.cmp(b),
+                }
+            }
+        }
+
+        let (main, options) = split_comma(rest);
+        let mut cluster_opt: Option<String> = None;
+        let mut gen_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["cl", "clu", "clus", "clust", "cluste", "cluster"],
+            ) {
+                cluster_opt = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["g", "ge", "gen", "gene", "gener", "genera", "generat", "generate"],
+            ) {
+                gen_var = Some(inner.trim().to_string());
+            } else {
+                return Err(crate::errors::rc_err(
+                    198,
+                    format!("expandcl option is not implemented: {opt}"),
+                ));
+            }
+        }
+        let cluster_raw = cluster_opt
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| crate::errors::rc_err(198, "option cluster() required"))?;
+        let gen_name = gen_var
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| crate::errors::rc_err(198, "option generate() required"))?;
+        if gen_name.split_whitespace().count() != 1 {
+            return Err(crate::errors::rc_err(
+                198,
+                "option generate() requires a single variable name",
+            ));
+        }
+
+        let main = main.trim().strip_prefix('=').unwrap_or(main.trim()).trim();
+        let (expr_str, qualifiers) = split_qualifiers(main)?;
+        let expr_str = expr_str.trim();
+        if expr_str.is_empty() {
+            return Err(crate::errors::rc_err(
+                198,
+                "expandcl requires an expression",
+            ));
+        }
+
+        let (
+            orig_count,
+            new_id_vals,
+            extra_rows,
+            extra_id_vals,
+            n_missing,
+            n_nonint,
+            n_neg,
+            n_zero,
+        ) = {
+            let dataset = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| crate::errors::rc_err(3, "no data in memory"))?;
+            if dataset.variable_index(&gen_name).is_some() {
+                return Err(crate::errors::rc_err(
+                    110,
+                    format!("variable {gen_name} already defined"),
+                ));
+            }
+            let cluster_cols: Vec<usize> = cluster_raw
+                .split_whitespace()
+                .map(|v| dataset.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            if cluster_cols.is_empty() {
+                return Err(crate::errors::rc_err(198, "option cluster() required"));
+            }
+            let mask = self.selected_mask(dataset, &qualifiers)?;
+            let orig_count = dataset.row_count();
+
+            // Group selected observations by cluster(varlist) in sorted key order.
+            let mut groups: BTreeMap<Vec<ClusterKey>, Vec<usize>> = BTreeMap::new();
+            for (r, &selected) in mask.iter().enumerate() {
+                if !selected {
+                    continue;
+                }
+                let key: Vec<ClusterKey> = cluster_cols
+                    .iter()
+                    .map(|&c| match &dataset.rows[r][c] {
+                        Cell::Number(v) => {
+                            if v.is_nan() {
+                                ClusterKey::Missing
+                            } else {
+                                ClusterKey::Num(*v)
+                            }
+                        }
+                        Cell::Missing => ClusterKey::Missing,
+                        Cell::ExtendedMissing(mv) => ClusterKey::ExtMissing(i32::from(mv.code())),
+                        Cell::String(s) => ClusterKey::Str(s.clone()),
+                    })
+                    .collect();
+                groups.entry(key).or_default().push(r);
+            }
+
+            let mut new_id_vals = vec![Cell::Missing; orig_count];
+            let mut extra_rows: Vec<Vec<Cell>> = Vec::new();
+            let mut extra_id_vals: Vec<Cell> = Vec::new();
+            let mut n_missing = 0usize;
+            let mut n_nonint = 0usize;
+            let mut n_neg = 0usize;
+            let mut n_zero = 0usize;
+            let mut next_id = 1usize;
+
+            for grp in groups.into_values() {
+                let mut cluster_k: Option<Option<i64>> = None;
+                for &r in &grp {
+                    let env = self.row_env(dataset, r);
+                    let cell = evaluate(expr_str, &env)?;
+                    let k_opt = match cell {
+                        Cell::Number(v) if v.is_finite() => {
+                            let rounded = v.round();
+                            if v != rounded {
+                                n_nonint += 1;
+                            }
+                            let ki = rounded as i64;
+                            if ki < 0 {
+                                n_neg += 1;
+                            } else if ki == 0 {
+                                n_zero += 1;
+                            }
+                            Some(ki)
+                        }
+                        Cell::Number(_) | Cell::Missing | Cell::ExtendedMissing(_) => {
+                            n_missing += 1;
+                            None
+                        }
+                        Cell::String(_) => {
+                            return Err(crate::errors::rc_err(
+                                109,
+                                "expandcl expression must be numeric",
+                            ));
+                        }
+                    };
+                    match cluster_k {
+                        None => cluster_k = Some(k_opt),
+                        Some(prev) if prev != k_opt => {
+                            return Err(crate::errors::rc_err(
+                                198,
+                                "expression must be constant within cluster",
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let copies = match cluster_k.flatten() {
+                    Some(k) if k > 1 => k as usize,
+                    _ => 1usize,
+                };
+                let extra_needed = (copies - 1)
+                    .checked_mul(grp.len())
+                    .and_then(|n| orig_count.checked_add(extra_rows.len())?.checked_add(n));
+                if extra_needed.is_none_or(|total| total > self.options.max_obs) {
+                    return Err(format!(
+                        "expandcl would exceed observation limit ({})",
+                        self.options.max_obs
+                    ));
+                }
+                let first_id = next_id;
+                next_id += 1;
+                for &r in &grp {
+                    new_id_vals[r] = Cell::Number(first_id as f64);
+                }
+                for _ in 1..copies {
+                    let cid = next_id;
+                    next_id += 1;
+                    for &r in &grp {
+                        extra_rows.push(dataset.rows[r].clone());
+                        extra_id_vals.push(Cell::Number(cid as f64));
+                    }
+                }
+            }
+
+            (
+                orig_count,
+                new_id_vals,
+                extra_rows,
+                extra_id_vals,
+                n_missing,
+                n_nonint,
+                n_neg,
+                n_zero,
+            )
+        };
+
+        let created = extra_rows.len();
+        if orig_count + created > self.options.max_obs {
+            return Err(format!(
+                "expandcl would exceed observation limit ({})",
+                self.options.max_obs
+            ));
+        }
+
+        let dataset = self.dataset.as_mut().unwrap();
+        if created > 0 {
+            dataset.rows.extend(extra_rows);
+            dataset.sort_order.clear();
+        }
+        let mut all_ids = new_id_vals;
+        all_ids.extend(extra_id_vals);
+        dataset.add_variable(gen_name, VariableType::Long, all_ids)?;
+
+        if !quiet {
+            if n_missing > 0 {
+                println!(
+                    "({} missing counts ignored; observations not deleted)",
+                    fmt_int_commas(n_missing)
+                );
+            }
+            if n_nonint > 0 {
+                println!(
+                    "({} noninteger counts rounded to integer)",
+                    fmt_int_commas(n_nonint)
+                );
+            }
+            if n_neg > 0 {
+                println!(
+                    "({} negative counts ignored; observations not deleted)",
+                    fmt_int_commas(n_neg)
+                );
+            }
+            if n_zero > 0 {
+                println!(
+                    "({} zero counts ignored; observations not deleted)",
+                    fmt_int_commas(n_zero)
+                );
+            }
+            println!("({} observations created)", fmt_int_commas(created));
         }
         Ok(())
     }
@@ -913,11 +1581,25 @@ impl Interpreter {
                         let vname = sanitize_stat_varname("_b", &name);
                         specs.push((vname, format!("_b[{name}]")));
                     }
+                } else if let Some(ref bmap) = self.b_coefs {
+                    let mut keys: Vec<&String> = bmap.keys().collect();
+                    keys.sort();
+                    for name in keys {
+                        let vname = sanitize_stat_varname("_b", name);
+                        specs.push((vname, format!("_b[{name}]")));
+                    }
                 }
             } else if tok == "_se" {
                 if let Some(ref reg) = self.last_regression {
                     for name in reg.param_names() {
                         let vname = sanitize_stat_varname("_se", &name);
+                        specs.push((vname, format!("_se[{name}]")));
+                    }
+                } else if let Some(ref semap) = self.se_coefs {
+                    let mut keys: Vec<&String> = semap.keys().collect();
+                    keys.sort();
+                    for name in keys {
+                        let vname = sanitize_stat_varname("_se", name);
                         specs.push((vname, format!("_se[{name}]")));
                     }
                 }

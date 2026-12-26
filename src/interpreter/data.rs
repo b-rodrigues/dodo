@@ -283,7 +283,7 @@ impl Interpreter {
                 if n_changes == 1 {
                     println!("(1 real change made)");
                 } else {
-                    println!("({n_changes} real changes made)");
+                    println!("({} real changes made)", coef_table::fmt_int_commas(n_changes));
                 }
             }
             Ok(())
@@ -1522,16 +1522,18 @@ impl Interpreter {
             });
             return Ok(());
         }
+        if main.trim() == "_all" || main.trim() == "*" {
+            if let Some(dataset) = self.dataset.as_mut() {
+                dataset.variables.clear();
+                dataset.rows.clear();
+                dataset.sort_order.clear();
+            }
+            return Ok(());
+        }
         let dataset = self
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        if main.trim() == "_all" || main.trim() == "*" {
-            dataset.variables.clear();
-            dataset.rows.clear();
-            dataset.sort_order.clear();
-            return Ok(());
-        }
         let cols = expand_varlist_columns(dataset, &main)?;
         if cols.is_empty() {
             return Err("drop requires variable names or an if/in condition".to_string());
@@ -1916,7 +1918,11 @@ impl Interpreter {
             new_variables.push(VariableMeta {
                 name: target.clone(),
                 storage_type: stype,
-                format: default_format(stype).to_string(),
+                format: if dataset.variables[*src_idx].format.is_empty() {
+                    default_format(stype).to_string()
+                } else {
+                    dataset.variables[*src_idx].format.clone()
+                },
                 label: format!("({stat}) {}", dataset.variables[*src_idx].name),
                 value_label: String::new(),
             });
@@ -2341,11 +2347,13 @@ impl Interpreter {
             println!("    Not matched                 {:>13}", n_unmatched);
             println!("        from master             {:>13}  (_merge==1)", counts[1]);
             println!("        from using              {:>13}  (_merge==2)", counts[2]);
-            println!("    Matched                     {:>13}", n_matched);
             if update {
+                println!("    Matched                     {:>13}", n_matched);
                 println!("        not updated             {:>13}  (_merge==3)", counts[3]);
                 println!("        missing updated         {:>13}  (_merge==4)", counts[4]);
                 println!("        nonmissing conflict     {:>13}  (_merge==5)", counts[5]);
+            } else {
+                println!("    Matched                     {:>13}  (_merge==3)", n_matched);
             }
             println!("    -----------------------------------------");
         }
@@ -3294,7 +3302,10 @@ impl Interpreter {
         r_map.insert("N".to_string(), Cell::Number(n as f64));
         r_map.insert("k".to_string(), Cell::Number(k as f64));
         r_map.insert("width".to_string(), Cell::Number(width as f64));
-        r_map.insert("widthmax".to_string(), Cell::Number(393_216.0));
+        r_map.insert("widthmax".to_string(), Cell::Number(1_048_576.0));
+        r_map.insert("k_max".to_string(), Cell::Number(5_000.0));
+        r_map.insert("N_max".to_string(), Cell::Number(2_147_483_619.0));
+        r_map.insert("changed".to_string(), Cell::Number(0.0));
         r_map.insert(
             "datalabel".to_string(),
             Cell::String(dataset.dataset_label.clone()),
@@ -3316,7 +3327,15 @@ impl Interpreter {
                     .collect();
                 println!("{}", line.join("  "));
             } else {
-                println!("Observations: {:>10}", n);
+                if dataset.dataset_label.is_empty() {
+                    println!("Observations: {:>10}", coef_table::fmt_int_commas(n));
+                } else {
+                    println!(
+                        "Observations: {:>10}                  {}",
+                        coef_table::fmt_int_commas(n),
+                        dataset.dataset_label
+                    );
+                }
                 println!("   Variables: {:>10}", k);
                 if !short_mode {
                     println!(
@@ -3335,9 +3354,7 @@ impl Interpreter {
                         );
                     }
                 }
-                if !sortlist.is_empty() {
-                    println!("Sorted by: {sortlist}");
-                }
+                println!("Sorted by: {sortlist}");
             }
         }
         Ok(())
@@ -3369,7 +3386,10 @@ impl Interpreter {
                     | "nodivider"
             ) || parse_paren_option(
                 &opt,
-                &["abbreviate", "ab", "abb", "sep", "separator", "sepby"],
+                &[
+                    "abbreviate", "abbreviat", "abbrevia", "abbrevi", "abbrev", "abbre", "abbr",
+                    "abb", "ab", "sep", "separator", "sepby",
+                ],
             )
             .is_some()
             {
@@ -4442,6 +4462,143 @@ impl Interpreter {
     }
 
     /// Stata `[D] xpose`: transposes the dataset in memory (`xpose, clear [format varname promote]`).
+    pub(super) fn exec_stack(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let mut into_vars: Vec<String> = Vec::new();
+        let mut clear = false;
+        let mut wide = false;
+        let mut group_opt: Option<usize> = None;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "clear" {
+                clear = true;
+            } else if low == "wide" {
+                wide = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["into"]) {
+                into_vars = split_names(&inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["group", "g"]) {
+                group_opt = inner.trim().parse::<usize>().ok();
+            }
+        }
+        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        if !clear {
+            return Err(rc_err(4, "no; data in memory would be lost"));
+        }
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        // Expand varlist without deduplicating: `stack` allows repeating variables across groups
+        // (e.g. `stack id y1 x1 zero one id y2 zero x2 two, into(id y z1 z2 model) clear`).
+        let mut src_cols = Vec::new();
+        for name in split_names(&var_str) {
+            if name == "_all" || name == "*" {
+                src_cols.extend(0..ds.variables.len());
+            } else if let Some((start_name, end_name)) = name.split_once('-') {
+                if !start_name.is_empty() && !end_name.is_empty() && !end_name.contains('-') {
+                    let start_idx = ds.column_index(start_name)?;
+                    let end_idx = ds.column_index(end_name)?;
+                    if start_idx > end_idx {
+                        return Err(format!("variables out of order in varlist range: {name}"));
+                    }
+                    src_cols.extend(start_idx..=end_idx);
+                } else {
+                    src_cols.push(ds.column_index(&name)?);
+                }
+            } else if name.contains('*') || name.contains('?') {
+                for (index, variable) in ds.variables.iter().enumerate() {
+                    if wildcard_match(&name, &variable.name) {
+                        src_cols.push(index);
+                    }
+                }
+            } else {
+                src_cols.push(ds.column_index(&name)?);
+            }
+        }
+        if src_cols.is_empty() {
+            return Err(rc_err(100, "varlist required"));
+        }
+        let k = if let Some(g) = group_opt {
+            g.max(1)
+        } else if !into_vars.is_empty() {
+            into_vars.len()
+        } else {
+            return Err(rc_err(198, "stack requires group(#) or into(newvarlist)"));
+        };
+        if src_cols.len() % k != 0 {
+            return Err(rc_err(198, "number of variables must be a multiple of groups"));
+        }
+        let n_groups = src_cols.len() / k;
+        let out_names: Vec<String> = if !into_vars.is_empty() {
+            if into_vars.len() != k {
+                return Err(rc_err(198, "into() length does not match number of stacked columns"));
+            }
+            into_vars
+        } else {
+            src_cols[..k].iter().map(|&c| ds.variables[c].name.clone()).collect()
+        };
+        let mut new_vars = vec![VariableMeta {
+            name: "_stack".to_string(),
+            storage_type: VariableType::Int,
+            format: "%8.0g".to_string(),
+            value_label: String::new(),
+            label: String::new(),
+        }];
+        for (j, nm) in out_names.iter().enumerate() {
+            let src_meta = &ds.variables[src_cols[j]];
+            new_vars.push(VariableMeta {
+                name: nm.clone(),
+                storage_type: src_meta.storage_type.clone(),
+                format: src_meta.format.clone(),
+                value_label: src_meta.value_label.clone(),
+                label: src_meta.label.clone(),
+            });
+        }
+        let mut wide_cols: Vec<usize> = Vec::new();
+        if wide {
+            for &col in &src_cols {
+                let col_name = &ds.variables[col].name;
+                if !out_names.iter().any(|nm| nm == col_name) && !wide_cols.contains(&col) {
+                    wide_cols.push(col);
+                    new_vars.push(ds.variables[col].clone());
+                }
+            }
+        }
+        let mut new_rows = Vec::new();
+        for g in 0..n_groups {
+            let group_slice = &src_cols[g * k..(g + 1) * k];
+            for (r, row) in ds.rows.iter().enumerate() {
+                if !mask[r] {
+                    continue;
+                }
+                let mut nr = Vec::with_capacity(1 + k + wide_cols.len());
+                nr.push(Cell::Number((g + 1) as f64));
+                for &col in group_slice {
+                    nr.push(row[col].clone());
+                }
+                for &col in &wide_cols {
+                    if group_slice.contains(&col) {
+                        nr.push(row[col].clone());
+                    } else {
+                        nr.push(default_missing_cell(ds.variables[col].storage_type));
+                    }
+                }
+                new_rows.push(nr);
+            }
+        }
+        self.dataset = Some(Dataset {
+            release: ds.release,
+            byte_order: ds.byte_order,
+            dataset_label: ds.dataset_label.clone(),
+            timestamp: ds.timestamp.clone(),
+            variables: new_vars,
+            rows: new_rows,
+            value_labels: ds.value_labels.clone(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        });
+        Ok(())
+    }
+
     pub(super) fn exec_xpose(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         if !main.trim().is_empty() {
@@ -5404,6 +5561,279 @@ impl Interpreter {
             .insert("varlist".to_string(), Cell::String(created.join(" ")));
         if !quiet {
             println!("variables created as string: {}", created.join(" "));
+        }
+        Ok(())
+    }
+
+    /// `[D] separate`: create separate variables containing values from `varname` by group.
+    pub(super) fn exec_separate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_raw: Option<String> = None;
+        let mut gen_stub: Option<String> = None;
+        let mut sequential = false;
+        let mut include_missing = false;
+        let mut shortlabel = false;
+        let mut veryshortlabel = false;
+
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_raw = Some(inner);
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &["generate", "generat", "genera", "gener", "gene", "gen", "g"],
+            ) {
+                gen_stub = Some(strip_quotes(inner.trim()).to_string());
+            } else if low.len() >= 2 && "sequential".starts_with(&low) {
+                sequential = true;
+            } else if !low.is_empty() && "missing".starts_with(&low) {
+                include_missing = true;
+            } else if low.len() >= 2 && "shortlabel".starts_with(&low) {
+                shortlabel = true;
+            } else if !low.is_empty() && "veryshortlabel".starts_with(&low) {
+                veryshortlabel = true;
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+
+        let by_raw = by_raw.ok_or_else(|| rc_err(198, "option by() required"))?;
+        let by_trimmed = by_raw.trim();
+        if by_trimmed.is_empty() {
+            return Err(rc_err(198, "option by() required"));
+        }
+
+        let (var_part, qualifiers) = split_qualifiers(main.trim())?;
+        let var_tokens = split_names(var_part.trim());
+        if var_tokens.is_empty() {
+            return Err(rc_err(198, "separate requires a variable name"));
+        }
+        if var_tokens.len() > 1 {
+            return Err(rc_err(198, format!("too many variables specified: {}", var_part.trim())));
+        }
+        let var_name = &var_tokens[0];
+
+        if let Some(ref stub) = gen_stub {
+            if !is_valid_stata_varname(stub) {
+                return Err(rc_err(198, format!("{stub} invalid stub name")));
+            }
+        }
+
+        let (src_col, src_meta, src_is_str, mask, by_label_text, by_is_str, by_val_label, by_cells, distinct) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let src_col = ds.column_index(var_name)?;
+            let src_meta = ds.variables[src_col].clone();
+            let src_is_str = is_string_type(src_meta.storage_type);
+
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            if !mask.iter().any(|&sel| sel) {
+                return Err(rc_err(2000, "no observations"));
+            }
+
+            let nrows = ds.row_count();
+            let (by_label_text, by_is_str, by_val_label, by_cells) =
+                if is_valid_stata_varname(by_trimmed) {
+                    let by_col = ds.column_index(by_trimmed)?;
+                    let by_meta = &ds.variables[by_col];
+                    let is_str = is_string_type(by_meta.storage_type);
+                    let cells: Vec<Cell> = (0..nrows).map(|r| ds.rows[r][by_col].clone()).collect();
+                    (by_meta.name.clone(), is_str, by_meta.value_label.clone(), cells)
+                } else {
+                    let mut cells = Vec::with_capacity(nrows);
+                    for r in 0..nrows {
+                        let env = self.row_env(ds, r);
+                        let val = evaluate(by_trimmed, &env)?;
+                        let normalized = match val {
+                            Cell::Missing => Cell::Missing,
+                            Cell::ExtendedMissing(mv) => Cell::ExtendedMissing(mv),
+                            Cell::Number(v) => {
+                                if v.is_nan() {
+                                    Cell::Missing
+                                } else if v != 0.0 {
+                                    Cell::Number(1.0)
+                                } else {
+                                    Cell::Number(0.0)
+                                }
+                            }
+                            Cell::String(_) => {
+                                return Err(rc_err(
+                                    109,
+                                    format!("type mismatch in by({by_trimmed})"),
+                                ));
+                            }
+                        };
+                        cells.push(normalized);
+                    }
+                    (by_trimmed.to_string(), false, String::new(), cells)
+                };
+
+            let mut distinct: Vec<Cell> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let cell = &by_cells[r];
+                let is_miss = cell.is_missing() || matches!(cell, Cell::String(s) if s.is_empty());
+                if is_miss && !include_missing {
+                    continue;
+                }
+                if !distinct
+                    .iter()
+                    .any(|c| compare_cells(c, cell) == std::cmp::Ordering::Equal)
+                {
+                    distinct.push(cell.clone());
+                }
+            }
+            if distinct.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            distinct.sort_by(compare_cells);
+
+            (
+                src_col,
+                src_meta,
+                src_is_str,
+                mask,
+                by_label_text,
+                by_is_str,
+                by_val_label,
+                by_cells,
+                distinct,
+            )
+        };
+
+        let is_missing_cell = |c: &Cell| c.is_missing() || matches!(c, Cell::String(s) if s.is_empty());
+        let use_values = !sequential
+            && !by_is_str
+            && distinct
+                .iter()
+                .filter(|c| !is_missing_cell(c))
+                .all(|c| matches!(c, Cell::Number(v) if v.is_finite() && v.fract() == 0.0 && *v >= 0.0 && *v < 10_000.0));
+
+        let mut seq_idx = 0usize;
+        let mut suffixes: Vec<String> = Vec::with_capacity(distinct.len());
+        for c in &distinct {
+            let suffix = match c {
+                Cell::Missing => "_".to_string(),
+                Cell::ExtendedMissing(mv) => {
+                    let s = mv.to_string();
+                    format!("_{}", s.trim_start_matches('.'))
+                }
+                Cell::String(s) if s.is_empty() => "_".to_string(),
+                Cell::Number(v) if use_values => format!("{}", *v as i64),
+                _ => {
+                    seq_idx += 1;
+                    format!("{seq_idx}")
+                }
+            };
+            suffixes.push(suffix);
+        }
+
+        let max_suffix_len = suffixes.iter().map(|s| s.chars().count()).max().unwrap_or(0);
+        let stub = if let Some(ref s) = gen_stub {
+            if s.chars().count() + max_suffix_len > 32 {
+                let bad = suffixes
+                    .iter()
+                    .find(|suf| s.chars().count() + suf.chars().count() > 32)
+                    .map(|suf| format!("{s}{suf}"))
+                    .unwrap_or_else(|| s.clone());
+                return Err(rc_err(198, format!("variable name '{bad}' too long")));
+            }
+            s.clone()
+        } else {
+            let limit = 32usize.saturating_sub(max_suffix_len);
+            src_meta.name.chars().take(limit).collect()
+        };
+
+        let new_names: Vec<String> = suffixes.iter().map(|suf| format!("{stub}{suf}")).collect();
+
+        let created = {
+            let ds = self.dataset.as_mut().unwrap();
+            for new_name in &new_names {
+                if ds.variable_index(new_name).is_some() {
+                    return Err(rc_err(110, format!("variable {new_name} already defined")));
+                }
+            }
+
+            let nrows = ds.row_count();
+            let mut created = Vec::with_capacity(new_names.len());
+            for (group_cell, new_name) in distinct.iter().zip(new_names.into_iter()) {
+                let val_str = match group_cell {
+                    Cell::String(s) => s.clone(),
+                    Cell::Number(v) => {
+                        if !by_val_label.is_empty() && v.is_finite() && v.fract() == 0.0 {
+                            let code = *v as i32;
+                            ds.value_labels
+                                .iter()
+                                .find(|s| s.name() == by_val_label)
+                                .and_then(|s| s.entries().iter().find(|e| e.value() == code))
+                                .map(|e| e.label().to_string())
+                                .unwrap_or_else(|| format_stata_number(*v))
+                        } else {
+                            format_stata_number(*v)
+                        }
+                    }
+                    Cell::Missing => ".".to_string(),
+                    Cell::ExtendedMissing(mv) => mv.to_string(),
+                };
+                let var_label = if veryshortlabel {
+                    val_str
+                } else if shortlabel {
+                    format!("{by_label_text} == {val_str}")
+                } else {
+                    format!("{}, {by_label_text} == {val_str}", src_meta.name)
+                };
+
+                let mut vals = Vec::with_capacity(nrows);
+                for r in 0..nrows {
+                    if mask[r] && compare_cells(&by_cells[r], group_cell) == std::cmp::Ordering::Equal {
+                        vals.push(ds.rows[r][src_col].clone());
+                    } else if src_is_str {
+                        vals.push(Cell::String(String::new()));
+                    } else {
+                        vals.push(Cell::Missing);
+                    }
+                }
+
+                ds.add_variable(new_name.clone(), src_meta.storage_type, vals)?;
+                if let Some(nc) = ds.variable_index(&new_name) {
+                    ds.variables[nc].format = src_meta.format.clone();
+                    ds.variables[nc].value_label = src_meta.value_label.clone();
+                    ds.variables[nc].label = var_label;
+                }
+                created.push(new_name);
+            }
+            created
+        };
+
+        self.r_results.clear();
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(created.join(" ")));
+
+        if !quiet {
+            let ds = self.dataset.as_ref().unwrap();
+            println!(
+                "{:<15} {:<8} {:<10} {:<10} Variable label",
+                "Variable", "Storage", "Display", "Value"
+            );
+            println!("{:<15} {:<8} {:<10} {:<10}", "    name", "  type", " format", "label");
+            println!("{}", "-".repeat(79));
+            for vname in &created {
+                if let Some(idx) = ds.variable_index(vname) {
+                    let v = &ds.variables[idx];
+                    println!(
+                        "{:<15} {:<8} {:<10} {:<10} {}",
+                        v.name,
+                        storage_type_label(v.storage_type),
+                        v.format,
+                        v.value_label,
+                        v.label
+                    );
+                }
+            }
         }
         Ok(())
     }

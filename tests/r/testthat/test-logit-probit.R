@@ -16,7 +16,16 @@ test_that("logit and probit match R glm(binomial) coefficients, SEs, LL, and pre
   xb_log <- as.numeric(predict(fit_logit, type = "link"))
 
   b_prb <- coef(fit_probit)
-  se_prb <- summary(fit_probit)$coefficients[, "Std. Error"]
+  # Stata's `probit` reports OIM (observed negative Hessian) SEs by default,
+  # whereas R's `glm(binomial("probit"))` reports Fisher scoring (EIM) SEs.
+  X_prb <- model.matrix(fit_probit)
+  eta_prb <- as.numeric(predict(fit_probit, type = "link"))
+  phi_prb <- dnorm(eta_prb)
+  p_prb <- pnorm(eta_prb)
+  r1_prb <- phi_prb / p_prb
+  r0_prb <- phi_prb / (1 - p_prb)
+  w_oim_prb <- df$y * r1_prb * (r1_prb + eta_prb) + (1 - df$y) * r0_prb * (r0_prb - eta_prb)
+  se_prb <- sqrt(diag(solve(crossprod(X_prb, X_prb * w_oim_prb))))
   ll_prb <- as.numeric(logLik(fit_probit))
   pr_prb <- as.numeric(predict(fit_probit, type = "response"))
 

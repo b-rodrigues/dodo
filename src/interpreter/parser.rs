@@ -2605,7 +2605,15 @@ pub(super) fn parse_label_pairs(text: &str) -> Result<Vec<(i32, String)>, String
                 index += 1;
             }
         } else {
-            return Err(format!("label define value {value} requires a quoted label"));
+            // Stata allows single-word unquoted value labels (e.g., `label define x 1 yes 2 no`).
+            while index < chars.len() && !chars[index].is_whitespace() {
+                label.push(chars[index]);
+                index += 1;
+            }
+            if label.is_empty() {
+                return Err(format!("label define value {value} requires a label"));
+            }
+            closed = true;
         }
         if !closed {
             return Err("unterminated string in label define".to_string());
@@ -2730,8 +2738,15 @@ pub(crate) fn render_smcl(input: &str) -> String {
                     low.as_str(),
                     "txt" | "res" | "err" | "inp" | "text" | "result" | "error" | "input"
                         | "bf" | "it" | "sf" | "ul" | "ul off" | "ul on" | "smcl" | "asis"
-                        | "p_end" | "reset"
+                        | "p_end" | "reset" | "com"
                 ) {
+                    i += rel_end + 2;
+                    continue;
+                }
+                if low == ".-" {
+                    for _ in 0..78 {
+                        out.push('-');
+                    }
                     i += rel_end + 2;
                     continue;
                 }
@@ -2868,9 +2883,19 @@ pub(super) struct RecodeRule {
 }
 
 pub(super) fn parse_recode_spec(text: &str) -> Result<(Vec<String>, Vec<RecodeRule>), String> {
-    let first_paren = text
-        .find('(')
-        .ok_or_else(|| "recode requires parenthesized rules such as (1=2)".to_string())?;
+    let Some(first_paren) = text.find('(') else {
+        // Support unparenthesized Stata recode rules such as `recode age3 1/2=1 3/4=2 5/6=3`.
+        let toks = split_names(text.trim());
+        let Some(first_rule) = toks.iter().position(|t| t.contains('=')) else {
+            return Err("recode requires rules such as (1=2) or 1=2".to_string());
+        };
+        let var_names = toks[..first_rule].to_vec();
+        let mut rules = Vec::new();
+        for tok in &toks[first_rule..] {
+            rules.push(parse_single_recode_rule(tok)?);
+        }
+        return Ok((var_names, rules));
+    };
     let var_names = split_names(text[..first_paren].trim());
     let rules_str = &text[first_paren..];
 
@@ -3550,10 +3575,9 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(name)
         .trim();
-    // Normalize Stata `[eq]var` and `/eq` syntax into `eq:var` / `eq:_cons`.
-    let normalized = if let Some(eq) = cleaned.strip_prefix('/') {
-        Some(format!("{eq}:_cons"))
-    } else if let Some(rest) = cleaned.strip_prefix('[') {
+    // Normalize Stata `[eq]var` syntax into `eq:var`, and allow `/name` and `name:_cons`
+    // to match each other since estimators may store ancillary/cutpoint parameters either way.
+    let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
             let var = rest[close + 1..].trim();
@@ -3569,6 +3593,16 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let target = normalized.as_deref().unwrap_or(cleaned);
+    let alt_target = if let Some(eq) = target.strip_prefix('/') {
+        let eq = eq.trim();
+        (!eq.is_empty()).then(|| format!("{eq}:_cons"))
+    } else if let Some((eq, var)) = target.split_once(':') {
+        let eq = eq.trim();
+        let var = var.trim();
+        (!eq.is_empty() && var.eq_ignore_ascii_case("_cons")).then(|| format!("/{eq}"))
+    } else {
+        None
+    };
     let canon_factor = |s: &str| -> String {
         s.split('#')
             .map(|part| {
@@ -3592,7 +3626,84 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     {
         return Ok(pos);
     }
-    // Fall back to unambiguous variable-name abbreviation (e.g. `educ` -> `education`)
+    if let Some(alt) = alt_target.as_deref() {
+        let alt_canon = canon_factor(alt);
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(alt) || canon_factor(p) == alt_canon)
+        {
+            return Ok(pos);
+        }
+    }
+    // Also match `#` interactions regardless of part order and optional `c.` prefix
+    // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`).
+    if target.contains('#') {
+        let sorted_parts = |s: &str| -> Vec<String> {
+            let mut v: Vec<String> = canon_factor(s)
+                .split('#')
+                .map(|part| {
+                    part.strip_prefix("c.")
+                        .unwrap_or(part)
+                        .to_string()
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let t_parts = sorted_parts(target);
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.contains('#') && sorted_parts(p) == t_parts)
+        {
+            return Ok(pos);
+        }
+    }
+    // Support Stata `var@lvl.overvar` syntax (e.g. `heartatk@1.sex` after `total ..., over(sex)`).
+    if let Some((lhs_var, rhs_over)) = target.split_once('@') {
+        let lvl = rhs_over
+            .split_once('.')
+            .map(|(l, _)| l)
+            .unwrap_or(rhs_over)
+            .trim();
+        let eq_lvl = format!("{}:{lvl}", lhs_var.trim());
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&eq_lvl) || p.eq_ignore_ascii_case(lvl))
+        {
+            return Ok(pos);
+        }
+        // Also try matching `c.var@lvl.overvar`
+        let c_pref = format!("c.{target}");
+        let c_canon = canon_factor(&c_pref);
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&c_pref) || canon_factor(p) == c_canon)
+        {
+            return Ok(pos);
+        }
+    }
+    // Fall back to unambiguous variable-name abbreviation (e.g. `educ` -> `education`
+    // and equation-qualified `price:displ` -> `price:displacement`).
+    if let Some((eq_q, bare_q)) = target.split_once(':') {
+        if !bare_q.contains('.') && !bare_q.contains('#') {
+            let bl = bare_q.to_ascii_lowercase();
+            let matches: Vec<usize> = param_names
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, p)| {
+                    let (peq, pbare) = p.split_once(':')?;
+                    if peq.eq_ignore_ascii_case(eq_q) && pbare.to_ascii_lowercase().starts_with(&bl) {
+                        Some(idx)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if matches.len() == 1 {
+                return Ok(matches[0]);
+            }
+        }
+    }
     if !target.contains(':') && !target.contains('.') && !target.contains('#') {
         let tl = target.to_ascii_lowercase();
         let matches: Vec<usize> = param_names
@@ -3756,7 +3867,7 @@ pub(super) fn parse_linear_combination(
                     continue;
                 }
                 if op == '/' {
-                    return Err(format!("nonlinear division by parameter '{fac}' in linear combination"));
+                    return Err(crate::errors::rc_err(131, "not possible with test"));
                 }
                 let sub = parse_linear_combination(&fac, param_names)?;
                 if lin_part.is_some() {
@@ -3799,6 +3910,26 @@ pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(V
     let row: Vec<f64> = lhs_w.iter().zip(&rhs_w).map(|(a, b)| a - b).collect();
     let q = rhs_c - lhs_c;
     Ok((row, q))
+}
+
+/// Parse single or chained linear equality constraints (e.g. `a=b=c=0` or `a=b=c`).
+pub(super) fn parse_test_equations(eq: &str, param_names: &[String]) -> Result<Vec<(Vec<f64>, f64)>, String> {
+    let normalized = eq.replace("==", "=");
+    let parts: Vec<&str> = normalized.split('=').collect();
+    if parts.len() < 2 {
+        return Err(format!("test constraint must have '=': {eq}"));
+    }
+    let mut parsed = Vec::with_capacity(parts.len());
+    for part in &parts {
+        parsed.push(parse_linear_combination(part.trim(), param_names)?);
+    }
+    let (ref w0, c0) = parsed[0];
+    let mut out = Vec::with_capacity(parsed.len() - 1);
+    for (wk, ck) in &parsed[1..] {
+        let row: Vec<f64> = w0.iter().zip(wk.iter()).map(|(a, b)| a - b).collect();
+        out.push((row, *ck - c0));
+    }
+    Ok(out)
 }
 
 pub(super) fn compute_tabstat_value(stat: &str, cells: &[&Cell]) -> Result<Cell, String> {
@@ -4559,7 +4690,7 @@ pub(super) fn compute_collapse_stat(
                     }
                 }
                 "median" | "p50" => Ok(weighted_percentile(&mut pairs, 50.0)),
-                "iqr" => {
+                "iqr" | "q" => {
                     let q75 = weighted_percentile(&mut pairs, 75.0);
                     let q25 = weighted_percentile(&mut pairs, 25.0);
                     match (q75, q25) {
@@ -4669,14 +4800,12 @@ pub(super) fn print_tab_summary_row(label: &str, vals: &[f64], weights: Option<&
     let kind = weights.map(|_| WeightKind::FWeight);
     let stats = summary_stats(vals, weights, kind);
     let count = stats.n.round() as usize;
+    let mean_s = super::coef_table::fmt_g(stats.mean, 10);
     if let Some(var) = stats.var.filter(|v| v.is_finite() && *v >= 0.0) {
-        let sd = var.sqrt();
-        println!(
-            "{label:>12} | {:>11.4} {sd:>11.4} {count:>10}",
-            stats.mean
-        );
+        let sd_s = super::coef_table::fmt_g(var.sqrt(), 10);
+        println!("{label:>12}   {mean_s:>10} {sd_s:>10} {count:>10}");
     } else {
-        println!("{label:>12} | {:>11.4}           . {count:>10}", stats.mean);
+        println!("{label:>12}   {mean_s:>10}          . {count:>10}");
     }
 }
 
@@ -4913,6 +5042,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "cd"
             | "clear"
             | "codebook"
+            | "collect"
             | "collapse"
             | "compress"
             | "confirm"
@@ -4973,6 +5103,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "inspect"
             | "isid"
             | "ivregress"
+            | "ivtobit"
             | "keep"
             | "l"
             | "la"
@@ -5098,6 +5229,19 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "datasig"
             | "unab"
             | "xtset"
+            | "pkexamine" | "pkcollapse" | "pkshape" | "pkcross" | "pkequiv" | "pksumm"
+            | "jackknife" | "permute" | "wildbootstrap" | "rwgen" | "nestreg" | "stepwise"
+            | "suest" | "predictnl" | "pwcompare" | "pwmean"
+            | "lv" | "stem" | "ladder" | "gladder" | "qladder" | "lnskew0" | "bcskew0"
+            | "pcorr" | "median" | "symmetry" | "runtest" | "nptrend" | "kapwgt" | "kap"
+            | "kappa" | "tetrachoric" | "orthog" | "makespline" | "mkspline" | "linktest"
+            | "lroc" | "lsens" | "roctab" | "roccomp"
+            | "proportion" | "ratio" | "vwls" | "iqreg" | "tnbreg" | "tpoisson" | "scobit"
+            | "mprobit" | "slogit" | "ziologit" | "zioprobit" | "rocfit" | "rocreg" | "xtgee"
+            | "reri" | "nl" | "nlsur" | "mlexp" | "npregress" | "mfp"
+            | "kdensity" | "lowess" | "lpoly" | "rvfplot" | "cchart" | "serrbar" | "smooth"
+            | "spikeplot" | "sunflower" | "marginsplot" | "rocplot" | "rocregplot"
+            | "set_defaults" | "update" | "view" | "translate" | "print" | "query"
     )
 }
 

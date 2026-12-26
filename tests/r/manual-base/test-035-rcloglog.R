@@ -4,9 +4,9 @@
 # Example 1 fits complementary log–log models of foreign car ownership on
 # weight and mpg using auto.dta, including vce(robust).
 # Example 2 fits union on age grade not_smsa south##c.year using union.dta,
-# first with conventional standard errors and then with clustered standard
-# errors. (The manual's printed command says `vce(cluster id)` while the output
-# reports clusters in `idcode`; the dataset variable is `idcode`.)
+# first with conventional standard errors, then with clustered standard errors
+# (`vce(cluster id)` abbreviates `idcode`), and finally compares against
+# `xtcloglog ..., pa nolog`.
 
 test_that("cloglog: manual examples 1-2 coefficients, standard errors, and fit", {
   res <- run_manual_example(
@@ -19,7 +19,7 @@ test_that("cloglog: manual examples 1-2 coefficients, standard errors, and fit",
       "cloglog foreign weight mpg, vce(robust)",
       'use "union.dta", clear',
       "cloglog union age grade not_smsa south##c.year",
-      "cloglog union age grade not_smsa south##c.year, vce(cluster idcode) nolog"
+      "cloglog union age grade not_smsa south##c.year, vce(cluster id) nolog"
     ),
     data = "union"
   )
@@ -63,12 +63,15 @@ test_that("cloglog: manual examples 1-2 coefficients, standard errors, and fit",
 
   # Example 2: union, clustered.
   expect_manual_output_match(res, "Wald chi2\\(6\\)\\s*=\\s*160\\.76")
+  expect_manual_output_match(res, "Log pseudolikelihood =\\s*-13540\\.607")
   expect_manual_output_match(res, "adjusted for 4,434 clusters in idcode")
   expect_manual_output_match(res, "age\\s+\\.0185346\\s+\\.0084873\\s+2\\.18\\s+0\\.029\\s+\\.0018999\\s+\\.0351694")
   expect_manual_output_match(res, "grade\\s+\\.0452772\\s+\\.0125776\\s+3\\.60\\s+0\\.000\\s+\\.0206255\\s+\\.069929")
   expect_manual_output_match(res, "not_smsa\\s+-?\\.?1886592\\s+\\.0642068\\s+-2\\.94\\s+0\\.003\\s+-?\\.?3145021\\s+-?\\.?0628162")
   expect_manual_output_match(res, "1\\.south\\s+-1\\.422292\\s+\\.506517\\s+-2\\.81\\s+0\\.005\\s+-2\\.415047\\s+-?\\.?4295365")
   expect_manual_output_match(res, "year\\s+-?\\.?0133007\\s+\\.0090628\\s+-1\\.47\\s+0\\.142\\s+-?\\.?0310633\\s+\\.004462")
+  expect_manual_output_match(res, "1\\s+\\.0105659\\s+\\.0063175\\s+1\\.67\\s+0\\.094\\s+-?\\.?0018162\\s+\\.022948")
+  expect_manual_output_match(res, "_cons\\s+-1\\.219801\\s+\\.5175129\\s+-2\\.36\\s+0\\.018\\s+-2\\.234107\\s+-?\\.?2054942")
 })
 
 test_that("cloglog: R oracle reproduces manual examples 1 and 2", {
@@ -143,4 +146,34 @@ test_that("cloglog: R oracle reproduces manual examples 1 and 2", {
   expect_equal(unname(fuc$robust_se),
                c(0.5175129, 0.0084873, 0.0125776, 0.0642068,
                  0.506517, 0.0090628, 0.0063175), tolerance = 2e-4)
+})
+
+test_that("cloglog: manual example 2 xtcloglog population-averaged comparison", {
+  res <- run_manual_example(
+    c(
+      'use "union.dta", clear',
+      "xtcloglog union age grade not_smsa south##c.year, pa nolog"
+    ),
+    data = "union"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "GEE population-averaged model\\s+Number of obs\\s*=\\s*26,200")
+  expect_manual_output_match(res, "Group variable:\\s+idcode\\s+Number of groups\\s*=\\s*4,434")
+  expect_manual_output_match(res, "Family:\\s+Binomial")
+  expect_manual_output_match(res, "Link:\\s+Complementary log- ?log\\s+min\\s*=\\s*1")
+  expect_manual_output_match(res, "Correlation:\\s+exchangeable\\s+avg\\s*=\\s*5\\.9")
+  expect_manual_output_match(res, "max\\s*=\\s*12")
+  expect_manual_output_match(res, "Wald chi2\\(6\\)\\s*=\\s*234\\.66")
+  expect_manual_output_match(res, "Scale parameter\\s*=\\s*1\\s+Prob > chi2\\s*=\\s*0\\.0000")
+  expect_manual_output_match(res, "age\\s+\\.0153737\\s+\\.0081156\\s+1\\.89\\s+0\\.058\\s+-?\\.?0005326\\s+\\.03128")
+  expect_manual_output_match(res, "grade\\s+\\.0549518\\s+\\.0095093\\s+5\\.78\\s+0\\.000\\s+\\.0363139\\s+\\.0735897")
+  expect_manual_output_match(res, "not_smsa\\s+-?\\.?1045232\\s+\\.0431082\\s+-2\\.42\\s+0\\.015\\s+-?\\.?1890138\\s+-?\\.?0200326")
+  expect_manual_output_match(res, "^\\s*south\\s*$")
+  expect_manual_output_match(res, "^\\s*1\\s+-1\\.714868\\s+\\.3384558\\s+-5\\.07\\s+0\\.000\\s+-2\\.378229\\s+-1\\.051507")
+  expect_manual_output_match(res, "year\\s+-?\\.?0115881\\s+\\.0084125\\s+-1\\.38\\s+0\\.168\\s+-?\\.?0280763\\s+\\.0049001")
+  expect_manual_output_match(res, "south#c\\.year")
+  expect_manual_output_match(res, "1\\.south#c\\.year\\s+\\.0149796\\s+\\.0041687\\s+3\\.59\\s+0\\.000\\s+\\.0068091\\s+\\.0231501")
+  expect_manual_output_match(res, "_cons\\s+-1\\.488278\\s+\\.4468005\\s+-3\\.33\\s+0\\.001\\s+-2\\.363991\\s+-?\\.?6125652")
 })

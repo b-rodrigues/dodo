@@ -187,6 +187,9 @@ impl StataMatrix {
         }
         let mut col_names = a.col_names.clone();
         col_names.extend(b.col_names.iter().cloned());
+        if col_names.iter().all(|s| s == "c1") && cols > 1 {
+            col_names = (1..=cols).map(|j| format!("c{j}")).collect();
+        }
         let mut col_eqs = a.col_eqs.clone();
         col_eqs.extend(b.col_eqs.iter().cloned());
         Ok(Self {
@@ -219,6 +222,9 @@ impl StataMatrix {
         data.extend_from_slice(&b.data);
         let mut row_names = a.row_names.clone();
         row_names.extend(b.row_names.iter().cloned());
+        if row_names.iter().all(|s| s == "r1") && rows > 1 {
+            row_names = (1..=rows).map(|i| format!("r{i}")).collect();
+        }
         let mut row_eqs = a.row_eqs.clone();
         row_eqs.extend(b.row_eqs.iter().cloned());
         Ok(Self {
@@ -532,6 +538,9 @@ impl StataMatrix {
         }
         let mut col_names = a.col_names.clone();
         col_names.extend(b.col_names.iter().cloned());
+        if col_names.iter().all(|s| s == "c1") && cols > 1 {
+            col_names = (1..=cols).map(|j| format!("c{j}")).collect();
+        }
         let mut col_eqs = a.col_eqs.clone();
         col_eqs.extend(b.col_eqs.iter().cloned());
         let row_eqs = combined_rows.iter().map(|(e, _)| e.clone()).collect();

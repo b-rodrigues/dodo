@@ -57,10 +57,11 @@ test_that("binreg: manual example 1 risk ratios, coefficients, risk differences,
   res <- run_do_string(
     c(
       'use "binreg.dta", clear',
-      "binreg n_lbw_babies i.social i.alcohol i.smokes, n(n_women) rr",
-      "binreg n_lbw_babies i.social i.alcohol i.smokes, n(n_women) rr coefficients",
-      "binreg n_lbw_babies i.social i.alcohol i.smokes, n(n_women) rd",
-      "binreg n_lbw_babies i.social i.alcohol i.smokes, n(n_women) hr"
+      "list",
+      "binreg n_lbw_babies i.soc i.alc i.smo, n(n_women) rr",
+      "binreg n_lbw_babies i.soc i.alc i.smo, n(n_women) rr coefficients",
+      "binreg n_lbw_babies i.soc i.alc i.smo, n(n_women) rd",
+      "binreg n_lbw_babies i.soc i.alc i.smo, n(n_women) hr"
     ),
     input_df = manual_binreg_df(),
     input_name = "binreg.dta",

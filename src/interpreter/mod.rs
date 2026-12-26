@@ -48,6 +48,13 @@ mod mata_host;
 mod tab_object;
 mod options;
 mod parser;
+mod pk_cmds;
+mod prefix_cmds;
+mod diag_cmds;
+mod extra_est;
+mod iv_cmds;
+mod table_collect;
+mod forecast;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -315,6 +322,7 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
     last_exact: Option<ExactModelState>,
@@ -324,6 +332,9 @@ pub struct Interpreter {
     last_factor: Option<FactorModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
+    transmap: std::collections::BTreeMap<String, String>,
+    translator_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    printers: std::collections::BTreeMap<String, (String, String)>,
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
     stored_eclass: HashMap<String, StoredEclass>,
@@ -367,6 +378,20 @@ pub struct Interpreter {
     constraints: HashMap<usize, String>,
     data_changed: bool,
     webuse_url: String,
+    more_on: bool,
+    pagesize: usize,
+    linesize: usize,
+    httpproxy: bool,
+    httpproxyhost: String,
+    httpproxyport: u16,
+    rng_kind: String,
+    rngstream: u32,
+    rng_streams: HashMap<u32, crate::rng::Mt64>,
+    rng_stream_base_seed: u64,
+    rngseed_mt64s: String,
+    command_history: Vec<String>,
+    results_buffer: Vec<String>,
+    forecast_models: forecast::ForecastState,
 }
 
 impl Drop for Interpreter {
@@ -380,6 +405,7 @@ impl Drop for Interpreter {
 impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
+        coef_table::reset_display_settings();
         let cwd = options.workdir.clone();
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
@@ -413,6 +439,7 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
             last_exact: None,
@@ -422,6 +449,13 @@ impl Interpreter {
             last_factor: None,
             svy_design: None,
             last_graph_svg: None,
+            transmap: std::collections::BTreeMap::new(),
+            translator_settings: Self::default_translator_settings(),
+            printers: {
+                let mut m = std::collections::BTreeMap::new();
+                m.insert("prn".to_string(), ("ps".to_string(), "lpr < @".to_string()));
+                m
+            },
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
             stored_eclass: HashMap::new(),
@@ -461,6 +495,20 @@ impl Interpreter {
             constraints: HashMap::new(),
             data_changed: false,
             webuse_url: DEFAULT_WEBUSE_URL.to_string(),
+            more_on: false,
+            pagesize: 24,
+            linesize: 80,
+            httpproxy: false,
+            httpproxyhost: String::new(),
+            httpproxyport: 8080,
+            rng_kind: "mt64".to_string(),
+            rngstream: 1,
+            rng_streams: HashMap::new(),
+            rng_stream_base_seed: crate::rng::DEFAULT_SEED,
+            rngseed_mt64s: String::new(),
+            command_history: Vec::new(),
+            results_buffer: Vec::new(),
+            forecast_models: forecast::ForecastState::default(),
         }
     }
 
@@ -925,8 +973,8 @@ impl Interpreter {
                 Err(msg) => {
                     let code = error_to_rc(msg);
                     if !quiet {
-                        eprintln!("{}", crate::errors::strip_rc(msg));
-                        eprintln!("r({code});");
+                        println!("{}", crate::errors::strip_rc(msg));
+                        println!("r({code});");
                     }
                     code
                 }
@@ -940,6 +988,9 @@ impl Interpreter {
     fn exec_command(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
         let trimmed_line = line.trim_start();
         if trimmed_line.is_empty() || trimmed_line.starts_with('*') || trimmed_line.starts_with("//") {
+            if trimmed_line.starts_with('*') {
+                self.command_history.push(trimmed_line.to_string());
+            }
             return Ok(Flow::Normal);
         }
         // `level(#)` is applied centrally only for the estimation commands whose output tables
@@ -963,16 +1014,21 @@ impl Interpreter {
                 | "xtreg"
                 | "areg"
                 | "qreg"
+                | "bsqreg"
+                | "sqreg"
                 | "rreg"
                 | "ivregress"
+                | "ivtobit"
                 | "newey"
                 | "ologit"
                 | "oprobit"
                 | "mlogit"
                 | "nbreg"
+                | "gnbreg"
                 | "tobit"
                 | "stcox"
                 | "xtlogit"
+                | "xtcloglog"
                 | "xtpoisson"
                 | "truncreg"
                 | "clogit"
@@ -997,8 +1053,14 @@ impl Interpreter {
         let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
         self.options.quiet = quiet;
-        if !quiet && self.active_ado_ns.is_empty() && !self.open_logs.is_empty() {
-            self.echo_to_open_logs(line);
+        if !quiet && self.active_ado_ns.is_empty() {
+            let trimmed_cmd = line.trim();
+            if !trimmed_cmd.is_empty() {
+                self.results_buffer.push(format!(". {trimmed_cmd}"));
+            }
+            if !self.open_logs.is_empty() {
+                self.echo_to_open_logs(line);
+            }
         }
         let result = self.exec_command_inner(line, quiet);
         self.options.quiet = saved_quiet;
@@ -1027,6 +1089,14 @@ impl Interpreter {
         if self.dots_open && !line.starts_with("_dots") {
             println!();
             self.dots_open = false;
+        }
+        if !line.to_ascii_lowercase().starts_with("#review") {
+            self.command_history.push(line.to_string());
+        } else {
+            self.command_history.push(line.to_string());
+            let args = line["#review".len()..].trim();
+            self.exec_review(args, quiet)?;
+            return Ok(Flow::Normal);
         }
         if line.starts_with('.') {
             self.exec_dot_command(line, quiet)?;
@@ -1129,8 +1199,8 @@ impl Interpreter {
                 | "collapse" | "reshape" | "xpose" | "recode" | "destring" | "tostring" | "encode"
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
-                | "expand" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
-                | "xtset" | "tsset" | "svyset" => {
+                | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
+                | "separate" | "xtset" | "tsset" | "svyset" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -1193,6 +1263,10 @@ impl Interpreter {
             }
             "expand" => {
                 self.exec_expand(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "expandcl" => {
+                self.exec_expandcl(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "drawnorm" => {
@@ -1336,6 +1410,12 @@ impl Interpreter {
                         if let Some(m) = self.mata.as_mut() {
                             m.clear_globals();
                         }
+                    }
+                    "rngstream" => {
+                        self.rng_streams.clear();
+                        self.rngstream = 1;
+                        self.rng_kind = "mt64".to_string();
+                        self.rngseed_mt64s.clear();
                     }
                     other => {
                         return Err(rc_err(198, format!("clear {other} not allowed")));
@@ -1742,6 +1822,18 @@ impl Interpreter {
                 self.exec_tabulate(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "tab1" => {
+                self.exec_tab1(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tab2" => {
+                self.exec_tab2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tabi" => {
+                self.exec_tabi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "list" | "li" | "l" => {
                 self.exec_list(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1772,6 +1864,10 @@ impl Interpreter {
             }
             "reshape" => {
                 self.exec_reshape(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stack" => {
+                self.exec_stack(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xpose" => {
@@ -1939,6 +2035,18 @@ impl Interpreter {
                 self.exec_qreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "bsqreg" => {
+                self.exec_bsqreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sqreg" => {
+                self.exec_sqreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dfbeta" => {
+                self.exec_dfbeta(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "margins" => {
                 self.exec_margins(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2042,6 +2150,10 @@ impl Interpreter {
                 self.exec_split(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "separate" => {
+                self.exec_separate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "mark" => {
                 self.exec_mark(rest)?;
                 Ok(Flow::Normal)
@@ -2095,8 +2207,24 @@ impl Interpreter {
                 self.exec_cci(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "mcc" => {
+                self.exec_mcc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mcci" => {
+                self.exec_mcci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "cc" => {
                 self.exec_cc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tabodds" | "tabodd" | "tabod" | "tabo" => {
+                self.exec_tabodds(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mhodds" | "mhodd" | "mhod" | "mho" => {
+                self.exec_mhodds(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "bitest" | "bites" | "bite" | "bit" => {
@@ -2125,6 +2253,10 @@ impl Interpreter {
             }
             "dstdize" | "dstdiz" | "dstdi" => {
                 self.exec_dstdize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "istdize" | "istdiz" | "istdi" => {
+                self.exec_istdize(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "esize" | "esiz" => {
@@ -2183,6 +2315,18 @@ impl Interpreter {
             }
             "mleval" => {
                 self.exec_mleval(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mlsum" => {
+                self.exec_mlsum(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mlvecsum" => {
+                self.exec_mlvecsum(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mlmatsum" => {
+                self.exec_mlmatsum(rest)?;
                 Ok(Flow::Normal)
             }
             "_vce_parserun" => {
@@ -2260,7 +2404,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "ivregress" => {
-                self.exec_ivregress(rest, quiet)?;
+                self.exec_ivregress_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ivtobit" => {
+                self.exec_ivtobit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtreg" => {
@@ -2427,18 +2575,47 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "query" | "qu" => {
-                if !quiet {
-                    let topic = rest.trim().to_ascii_lowercase();
-                    if topic.starts_with("born") {
-                        println!("19 Nov 2025 (Dodo runtime)");
-                    } else {
-                        println!("Dodo Stata 19-compatible runtime");
-                    }
-                }
+                self.exec_query(rest, quiet);
+                Ok(Flow::Normal)
+            }
+            "set_defaults" => {
+                self.exec_set_defaults(rest, quiet);
+                Ok(Flow::Normal)
+            }
+            "update" => {
+                self.exec_update(rest, quiet);
+                Ok(Flow::Normal)
+            }
+            "view" => {
+                self.exec_view(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "translate" => {
+                self.exec_translate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "transmap" => {
+                self.exec_transmap(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "translator" => {
+                self.exec_translator(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "printer" => {
+                self.exec_printer(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "print" => {
+                self.exec_print(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtlogit" => {
                 self.exec_xtlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtcloglog" => {
+                self.exec_xtcloglog(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtpoisson" => {
@@ -2856,6 +3033,10 @@ impl Interpreter {
                 self.exec_nbreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "gnbreg" => {
+                self.exec_gnbreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "tobit" => {
                 self.exec_tobit(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2972,6 +3153,10 @@ impl Interpreter {
                 self.exec_reg3(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "forecast" | "forecas" | "foreca" | "forec" => {
+                self.exec_forecast(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "expoisson" => {
                 self.exec_expoisson(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3020,6 +3205,10 @@ impl Interpreter {
                 self.exec_signrank(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "signtest" => {
+                self.exec_signtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "oneway" => {
                 self.exec_oneway(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3042,6 +3231,10 @@ impl Interpreter {
             }
             "sdtest" => {
                 self.exec_sdtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sdtesti" => {
+                self.exec_sdtesti(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "robvar" => {
@@ -3359,7 +3552,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "table" => {
-                self.exec_table(rest, quiet)?;
+                self.exec_table_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "collect" => {
+                self.exec_collect(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "label" | "lab" | "la" => {
@@ -3566,6 +3763,7 @@ impl Interpreter {
                 if !quiet {
                     let line = render_smcl(&rendered);
                     println!("{line}");
+                    self.results_buffer.push(line.clone());
                     for path in self.open_logs.values() {
                         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
                             use std::io::Write;
@@ -3756,8 +3954,375 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed" | "kdensity"
-            | "avplots" | "rvfplot" | "rvpplot" | "marginsplot" => {
+            "pkexamine" => {
+                self.exec_pkexamine(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkcollapse" => {
+                self.exec_pkcollapse(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkshape" => {
+                self.exec_pkshape(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkcross" => {
+                self.exec_pkcross(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pkequiv" => {
+                self.exec_pkequiv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pksumm" => {
+                self.exec_pksumm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "jackknife" | "jknife" | "jk" => {
+                self.exec_jackknife(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "jackknife:" | "jknife:" | "jk:" => {
+                self.exec_jackknife(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "permute" => {
+                self.exec_permute(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "wildbootstrap" | "wildboot" => {
+                self.exec_wildbootstrap(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rwgen" => {
+                self.exec_rwgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nestreg" => {
+                self.exec_nestreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nestreg:" => {
+                self.exec_nestreg(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stepwise" | "sw" => {
+                self.exec_stepwise(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stepwise:" | "sw:" => {
+                self.exec_stepwise(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "suest" => {
+                self.exec_suest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "predictnl" => {
+                self.exec_predictnl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pwcompare" => {
+                self.exec_pwcompare(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pwmean" => {
+                self.exec_pwmean(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lv" => {
+                self.exec_lv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stem" => {
+                self.exec_stem(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ladder" => {
+                self.exec_ladder(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gladder" => {
+                self.exec_gladder(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "qladder" => {
+                self.exec_qladder(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pnorm" => {
+                self.exec_pnorm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lnskew0" => {
+                self.exec_lnskew0(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bcskew0" => {
+                self.exec_bcskew0(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pcorr" => {
+                self.exec_pcorr(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "median" => {
+                self.exec_median(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "symmetry" => {
+                self.exec_symmetry(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "symmi" => {
+                self.exec_symmi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "runtest" => {
+                self.exec_runtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nptrend" => {
+                self.exec_nptrend(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kapwgt" => {
+                self.exec_kapwgt(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kap" | "kappa" => {
+                self.exec_kap(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tetrachoric" => {
+                self.exec_tetrachoric(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "orthog" => {
+                self.exec_orthog(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "orthpoly" => {
+                self.exec_orthpoly(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "compare" | "comp" => {
+                self.exec_compare(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "makespline" => {
+                self.exec_makespline(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mkspline" => {
+                self.exec_mkspline(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "linktest" => {
+                self.exec_linktest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lroc" => {
+                self.exec_lroc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lsens" => {
+                self.exec_lsens(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "roctab" => {
+                self.exec_roctab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "roccomp" => {
+                self.exec_roccomp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocgold" => {
+                self.exec_rocgold(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "proportion" | "prop" => {
+                self.exec_proportion(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ratio" => {
+                self.exec_ratio(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "vwls" => {
+                self.exec_vwls(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "iqreg" => {
+                self.exec_iqreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tnbreg" => {
+                self.exec_tnbreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "tpoisson" => {
+                self.exec_tpoisson(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "scobit" => {
+                self.exec_scobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mprobit" => {
+                self.exec_mprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "slogit" => {
+                self.exec_slogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ziologit" => {
+                self.exec_ziologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "zioprobit" => {
+                self.exec_zioprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocfit" => {
+                self.exec_rocfit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocreg" => {
+                self.exec_rocreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtgee" => {
+                self.exec_xtgee(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "reri" => {
+                self.exec_reri(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nl" => {
+                self.exec_nl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlsur" => {
+                self.exec_nlsur(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mlexp" => {
+                self.exec_mlexp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "npregress" => {
+                self.exec_npregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "npgraph" => {
+                self.exec_npgraph(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mfp" => {
+                self.exec_mfp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mfp:" => {
+                self.exec_mfp(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fracplot" => {
+                self.exec_fracplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fracpred" => {
+                self.exec_fracpred(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "kdensity" => {
+                self.exec_kdensity(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lowess" => {
+                self.exec_lowess(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lpoly" => {
+                self.exec_lpoly(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rvfplot" => {
+                self.exec_rvfplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "avplot" => {
+                self.exec_avplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "avplots" => {
+                self.exec_avplots(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cprplot" => {
+                self.exec_cprplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "acprplot" => {
+                self.exec_acprplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rvpplot" => {
+                self.exec_rvpplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lvr2plot" => {
+                self.exec_lvr2plot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cchart" => {
+                self.exec_cchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pchart" => {
+                self.exec_pchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rchart" => {
+                self.exec_rchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xchart" => {
+                self.exec_xchart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "shewhart" => {
+                self.exec_shewhart(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "serrbar" => {
+                self.exec_serrbar(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "smooth" => {
+                self.exec_smooth(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spikeplot" => {
+                self.exec_spikeplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sunflower" => {
+                self.exec_sunflower(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "marginsplot" => {
+                self.exec_marginsplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocplot" | "rocregplot" => {
+                self.exec_rocplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "browse" | "br" | "edit" | "ed" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -3906,6 +4471,7 @@ impl Interpreter {
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_test_rq = None;
     }
 
     fn scalar_env(&self) -> EvalEnv<'_> {
@@ -3927,6 +4493,9 @@ impl Interpreter {
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version);
         env.caller_version = self.caller_version;
+        env.rng_kind = &self.rng_kind;
+        env.rngstream = self.rngstream;
+        env.rngseed_mt64s = &self.rngseed_mt64s;
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -3946,6 +4515,7 @@ impl Interpreter {
         env.noisily = !self.options.quiet;
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
+        env.level = self.default_level;
         env
     }
 
@@ -4027,6 +4597,9 @@ impl Interpreter {
             .with_rc(self.last_rc)
             .with_versions(self.options.stata_version.as_f64(), self.active_version);
         env.caller_version = self.caller_version;
+        env.rng_kind = &self.rng_kind;
+        env.rngstream = self.rngstream;
+        env.rngseed_mt64s = &self.rngseed_mt64s;
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -4046,6 +4619,7 @@ impl Interpreter {
         env.noisily = !self.options.quiet;
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
+        env.level = self.default_level;
         env
     }
 
@@ -4103,21 +4677,30 @@ impl Interpreter {
         };
         for dir in &self.options.adopath {
             let direct = dir.join(&filename);
-            if direct.is_file() {
+            let found = if direct.is_file() {
+                Some(direct)
+            } else if let Some(first_ch) = stem.chars().next() {
+                let sub = dir.join(first_ch.to_string()).join(&filename);
+                sub.is_file().then_some(sub)
+            } else {
+                None
+            };
+            if let Some(path) = found {
                 if !quiet {
-                    println!("{}", direct.display());
+                    println!("{}", path.display());
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        for line in content.lines() {
+                            if line.starts_with("*!") {
+                                println!("{line}");
+                            }
+                        }
+                    }
                 }
                 return Ok(());
             }
-            if let Some(first_ch) = stem.chars().next() {
-                let sub = dir.join(first_ch.to_string()).join(&filename);
-                if sub.is_file() {
-                    if !quiet {
-                        println!("{}", sub.display());
-                    }
-                    return Ok(());
-                }
-            }
+        }
+        if !quiet {
+            println!("command {raw_cmd} not found as either built-in or ado-file");
         }
         Err(rc_err(
             111,
@@ -4171,8 +4754,550 @@ impl Interpreter {
         }
     }
 
+    fn exec_review(&self, args: &str, quiet: bool) -> Result<(), String> {
+        if quiet {
+            return Ok(());
+        }
+        let toks: Vec<&str> = args.split_whitespace().collect();
+        let total = self.command_history.len();
+        let (start_num, count) = match toks.len() {
+            0 => (total, total),
+            1 => (toks[0].parse::<usize>().unwrap_or(total), 10),
+            _ => (
+                toks[0].parse::<usize>().unwrap_or(total),
+                toks[1].parse::<usize>().unwrap_or(10),
+            ),
+        };
+        let start_idx = total.saturating_sub(start_num);
+        let stop_idx = (start_idx + count).min(total);
+        for i in start_idx..stop_idx {
+            let num = total - i;
+            println!("{num:>5}  {}", self.command_history[i]);
+        }
+        Ok(())
+    }
+
+    fn exec_query(&self, rest: &str, quiet: bool) {
+        if quiet {
+            return;
+        }
+        let topic = rest.trim().trim_start_matches(',').trim().to_ascii_lowercase();
+        if topic.starts_with("born") {
+            println!("19 Nov 2025 (Dodo runtime)");
+            return;
+        }
+        let show_all = topic.is_empty();
+        if show_all || topic.starts_with("mem") {
+            println!("Memory settings");
+            println!("    set maxvar          5000");
+            println!("    set niceness        5");
+            println!("    set min_memory      0");
+            println!("    set max_memory      .");
+            println!("    set segmentsize     32m");
+            println!();
+        }
+        if show_all || topic.starts_with("out") {
+            let more_s = if self.more_on { "on" } else { "off" };
+            println!("Output settings");
+            println!("    set more            {more_s}");
+            println!("    set rmsg            off");
+            println!("    set dp              period");
+            println!("    set linesize        {}", self.linesize);
+            println!("    set pagesize        {}", self.pagesize);
+            println!("    set level           {}", coef_table::fmt_level(self.default_level));
+            if let Some(cf) = coef_table::get_cformat() {
+                println!("    set cformat         {cf}");
+            } else {
+                println!("    set cformat         %9.0g");
+            }
+            println!();
+        }
+        if show_all || topic.starts_with("rng") {
+            println!("RNG settings");
+            println!("    set rng             {}", self.rng_kind);
+            println!("    set rngstream       {}", self.rngstream);
+            println!();
+        }
+        if show_all || topic.starts_with("net") {
+            let proxy_s = if self.httpproxy { "on" } else { "off" };
+            println!("Network settings");
+            println!("    set httpproxy       {proxy_s}");
+            println!("    set httpproxyhost   {}", self.httpproxyhost);
+            println!("    set httpproxyport   {}", self.httpproxyport);
+            println!();
+        }
+        if show_all || topic.starts_with("oth") {
+            let ec_s = if coef_table::get_emptycells_drop() { "drop" } else { "keep" };
+            let sec_s = if coef_table::get_show_emptycells() { "on" } else { "off" };
+            let so_s = if coef_table::get_show_omitted() { "on" } else { "off" };
+            let sb_s = match coef_table::get_show_baselevels() {
+                2 => "all",
+                1 => "on",
+                _ => "off",
+            };
+            let fvl_s = if coef_table::get_fvlabel() { "on" } else { "off" };
+            let fvw = coef_table::get_fvwrap();
+            let fvwo_s = coef_table::get_fvwrapon();
+            println!("Other settings");
+            println!("    set emptycells      {ec_s}");
+            println!("    set showemptycells  {sec_s}");
+            println!("    set showomitted     {so_s}");
+            println!("    set showbaselevels  {sb_s}");
+            println!("    set fvlabel         {fvl_s}");
+            println!("    set fvwrap          {fvw}");
+            println!("    set fvwrapon        {fvwo_s}");
+            println!("    set varabbrev       {}", if crate::dataset::varabbrev_enabled() { "on" } else { "off" });
+            let proxy_s = if self.httpproxy { "on" } else { "off" };
+            println!("    set httpproxy       {proxy_s}");
+            if !self.httpproxyhost.is_empty() {
+                println!("    set httpproxyhost   {}", self.httpproxyhost);
+            }
+            println!("    set httpproxyport   {}", self.httpproxyport);
+        }
+    }
+
+    fn exec_set_defaults(&mut self, rest: &str, quiet: bool) {
+        let topic = rest.trim().to_ascii_lowercase();
+        if !quiet {
+            match topic.as_str() {
+                "trace" => {
+                    println!("-> set trace off");
+                    println!("-> set tracedepth 32000");
+                    println!("-> set traceexpand on");
+                    println!("-> set tracesep on");
+                    println!("-> set traceindent on");
+                    println!("-> set tracenumber off");
+                    println!("-> set tracehilite");
+                }
+                _ => {
+                    self.more_on = false;
+                    self.pagesize = 24;
+                    self.linesize = 80;
+                    self.default_level = 95.0;
+                    coef_table::reset_display_settings();
+                    println!("-> set more off");
+                    println!("-> set linesize 80");
+                    println!("-> set pagesize 24");
+                    println!("-> set level 95");
+                }
+            }
+            println!("(preferences reset)");
+        }
+    }
+
+    fn exec_update(&mut self, _rest: &str, quiet: bool) {
+        let dir_exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.display().to_string()))
+            .unwrap_or_else(|| "/usr/local/bin".to_string());
+        self.r_results.clear();
+        self.r_results.insert("name_exe".to_string(), Cell::String("dodo".to_string()));
+        self.r_results.insert("inst_exe".to_string(), Cell::Number(20251119.0));
+        self.r_results.insert("inst_ado".to_string(), Cell::Number(20251119.0));
+        self.r_results.insert("dir_exe".to_string(), Cell::String(dir_exe.clone()));
+        self.r_results.insert("avbl_exe".to_string(), Cell::Missing);
+        if !quiet {
+            println!("Update status");
+            println!("    Last check for updates:  19 Nov 2025");
+            println!("    New update available:    none");
+            println!();
+            println!("Current update level");
+            println!("    Stata executable         19 Nov 2025 ({dir_exe})");
+            println!("    Ado-file updates         19 Nov 2025");
+        }
+    }
+
+    fn exec_view(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (file_part, _opts) = split_comma(rest.trim());
+        let raw = strip_quotes(file_part.trim());
+        if raw.is_empty() {
+            return Err("view requires a filename".to_string());
+        }
+        let path = self.resolve_path(raw)?;
+        let content = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !quiet {
+            for line in content.lines() {
+                println!("{}", render_smcl(line));
+            }
+        }
+        Ok(())
+    }
+
+    fn default_translator_settings() -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+        use std::collections::BTreeMap;
+        let mut all = BTreeMap::new();
+        let names = [
+            "smcl2ps", "log2ps", "txt2ps", "Viewer2ps", "Results2ps",
+            "smcl2prn", "log2prn", "txt2prn", "Results2prn", "Viewer2prn",
+            "smcl2txt", "smcl2log", "Results2txt", "Viewer2txt",
+            "smcl2pdf", "log2pdf", "txt2pdf", "Results2pdf", "Viewer2pdf",
+        ];
+        for name in names {
+            let mut opts = BTreeMap::new();
+            if name.ends_with("2ps") || name.ends_with("2prn") || name.ends_with("2pdf") {
+                opts.insert("header".to_string(), "on".to_string());
+                opts.insert("headertext".to_string(), String::new());
+                opts.insert("logo".to_string(), "on".to_string());
+                opts.insert("user".to_string(), String::new());
+                opts.insert("projecttext".to_string(), String::new());
+                opts.insert("cmdnumber".to_string(), "on".to_string());
+                opts.insert("fontsize".to_string(), "9".to_string());
+                opts.insert("pagesize".to_string(), "letter".to_string());
+                opts.insert("pagewidth".to_string(), "8.50".to_string());
+                opts.insert("pageheight".to_string(), "11.00".to_string());
+                opts.insert("lmargin".to_string(), "1.00".to_string());
+                opts.insert("rmargin".to_string(), "1.00".to_string());
+                opts.insert("tmargin".to_string(), "1.00".to_string());
+                opts.insert("bmargin".to_string(), "1.00".to_string());
+                opts.insert("scheme".to_string(), "monochrome".to_string());
+                if name.ends_with("2ps") {
+                    // Documented smcl2ps/log2ps/txt2ps defaults (Stata 19 [R] translate, p. 10)
+                    opts.insert("cust1_result_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_standard_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_error_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_input_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_link_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_hilite_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_result_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_standard_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_error_color".to_string(), "255    0   0".to_string());
+                    opts.insert("cust2_input_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust2_link_color".to_string(), "0   0 255".to_string());
+                    opts.insert("cust2_hilite_color".to_string(), "0   0   0".to_string());
+                    opts.insert("cust1_result_bold".to_string(), "on".to_string());
+                    opts.insert("cust1_standard_bold".to_string(), "off".to_string());
+                    opts.insert("cust1_error_bold".to_string(), "on".to_string());
+                    opts.insert("cust1_input_bold".to_string(), "off".to_string());
+                    opts.insert("cust1_link_bold".to_string(), "off".to_string());
+                    opts.insert("cust1_hilite_bold".to_string(), "on".to_string());
+                    opts.insert("cust2_result_bold".to_string(), "on".to_string());
+                    opts.insert("cust2_standard_bold".to_string(), "off".to_string());
+                    opts.insert("cust2_error_bold".to_string(), "on".to_string());
+                    opts.insert("cust2_input_bold".to_string(), "off".to_string());
+                    opts.insert("cust2_link_bold".to_string(), "off".to_string());
+                    opts.insert("cust2_hilite_bold".to_string(), "on".to_string());
+                    opts.insert("cust1_link_underline".to_string(), "on".to_string());
+                    opts.insert("cust1_hilite_underline".to_string(), "off".to_string());
+                    opts.insert("cust2_link_underline".to_string(), "on".to_string());
+                    opts.insert("cust2_hilite_underline".to_string(), "off".to_string());
+                }
+            }
+            all.insert(name.to_string(), opts);
+        }
+        all
+    }
+
+    fn canonical_translator_name(&self, name: &str) -> Option<String> {
+        self.translator_settings
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
+    fn resolve_transmap_ext(&self, ext: &str) -> String {
+        let low = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        let dot = format!(".{low}");
+        if let Some(mapped) = self.transmap.get(&dot) {
+            mapped.trim_start_matches('.').to_string()
+        } else {
+            low
+        }
+    }
+
+    fn exec_transmap(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "define" | "def" => {
+                let toks = split_names(after);
+                if toks.is_empty() {
+                    return Err(crate::errors::rc_err(198, "transmap define requires an extension"));
+                }
+                let src_raw = toks[0].trim().to_ascii_lowercase();
+                let src = if src_raw.starts_with('.') { src_raw } else { format!(".{src_raw}") };
+                if toks.len() == 1 {
+                    self.transmap.remove(&src);
+                } else {
+                    let dst_raw = toks[1].trim().to_ascii_lowercase();
+                    let dst = if dst_raw.starts_with('.') { dst_raw } else { format!(".{dst_raw}") };
+                    self.transmap.insert(src, dst);
+                }
+                Ok(())
+            }
+            "query" | "q" | "" => {
+                let ext = after.trim();
+                self.r_results.clear();
+                if !ext.is_empty() {
+                    let mapped = self.resolve_transmap_ext(ext);
+                    let dot_ext = if ext.starts_with('.') { ext.to_ascii_lowercase() } else { format!(".{}", ext.to_ascii_lowercase()) };
+                    if !quiet {
+                        println!("{dot_ext:<12} .{mapped}");
+                    }
+                    self.r_results.insert("suffix".to_string(), Cell::String(mapped));
+                } else if !quiet {
+                    if self.transmap.is_empty() {
+                        println!("(no extension mappings defined)");
+                    } else {
+                        for (k, v) in &self.transmap {
+                            println!("{k:<12} {v}");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            other => Err(crate::errors::rc_err(198, format!("unknown transmap subcommand '{other}'"))),
+        }
+    }
+
+    fn exec_translator(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "query" | "q" | "" => {
+                let name = after.trim();
+                self.r_results.clear();
+                if name.is_empty() {
+                    if !quiet {
+                        for tname in self.translator_settings.keys() {
+                            println!("{tname}");
+                        }
+                    }
+                    return Ok(());
+                }
+                let canon = self
+                    .canonical_translator_name(name)
+                    .ok_or_else(|| crate::errors::rc_err(111, format!("translator {name} not found")))?;
+                if let Some(opts) = self.translator_settings.get(&canon) {
+                    for (k, v) in opts {
+                        self.r_results.insert(k.clone(), Cell::String(v.clone()));
+                        if !quiet {
+                            println!("{k:>20}   {v}");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "set" => {
+                let (tname, rest2) = split_word(after.trim());
+                let (opt, val) = split_word(rest2.trim());
+                if tname.is_empty() || opt.is_empty() {
+                    return Err(crate::errors::rc_err(198, "translator set requires translator name, option, and value"));
+                }
+                let canon = self
+                    .canonical_translator_name(tname)
+                    .ok_or_else(|| crate::errors::rc_err(111, format!("translator {tname} not found")))?;
+                let opt_low = opt.to_ascii_lowercase();
+                let val_clean = strip_quotes(val.trim()).to_string();
+                let val_fmt = if matches!(opt_low.as_str(), "lmargin" | "rmargin" | "tmargin" | "bmargin" | "pagewidth" | "pageheight") {
+                    val_clean.parse::<f64>().map(|x| format!("{x:.2}")).unwrap_or(val_clean)
+                } else {
+                    val_clean
+                };
+                if let Some(opts) = self.translator_settings.get_mut(&canon) {
+                    opts.insert(opt_low.clone(), val_fmt.clone());
+                }
+                if !quiet {
+                    println!("{opt_low:>20}   {val_fmt}");
+                }
+                Ok(())
+            }
+            "reset" => {
+                let name = after.trim();
+                let canon = self
+                    .canonical_translator_name(name)
+                    .ok_or_else(|| crate::errors::rc_err(111, format!("translator {name} not found")))?;
+                let defaults = Self::default_translator_settings();
+                if let Some(def_opts) = defaults.get(&canon) {
+                    self.translator_settings.insert(canon, def_opts.clone());
+                }
+                Ok(())
+            }
+            other => Err(crate::errors::rc_err(198, format!("unknown translator subcommand '{other}'"))),
+        }
+    }
+
+    fn exec_printer(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "define" | "def" => {
+                let (pname, rest2) = split_word(after.trim());
+                if pname.is_empty() {
+                    return Err(crate::errors::rc_err(198, "printer define requires a printer name"));
+                }
+                let key = pname.to_ascii_lowercase();
+                if rest2.trim().is_empty() {
+                    self.printers.remove(&key);
+                } else {
+                    let (suffix, cmd) = split_word(rest2.trim());
+                    let suf = suffix.to_ascii_lowercase();
+                    if suf != "ps" && suf != "txt" {
+                        return Err(crate::errors::rc_err(198, format!("printer format must be ps or txt, got '{suffix}'")));
+                    }
+                    let cmd_clean = strip_quotes(cmd.trim()).to_string();
+                    self.printers.insert(key, (suf, cmd_clean));
+                }
+                Ok(())
+            }
+            "query" | "q" | "" => {
+                let name = after.trim().to_ascii_lowercase();
+                self.r_results.clear();
+                if !name.is_empty() {
+                    let Some((suf, cmd)) = self.printers.get(&name) else {
+                        return Err(crate::errors::rc_err(111, format!("printer {name} not found")));
+                    };
+                    if !quiet {
+                        println!("{name}   {suf}   \"{cmd}\"");
+                    }
+                    self.r_results.insert("suffix".to_string(), Cell::String(suf.clone()));
+                    self.r_results.insert("command".to_string(), Cell::String(cmd.clone()));
+                } else if !quiet {
+                    for (pname, (suf, cmd)) in &self.printers {
+                        println!("{pname}   {suf}   \"{cmd}\"");
+                    }
+                }
+                Ok(())
+            }
+            other => Err(crate::errors::rc_err(198, format!("unknown printer subcommand '{other}'"))),
+        }
+    }
+
+    fn exec_translate(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let parts = split_names(main);
+        if parts.len() < 2 {
+            return Err("translate requires source and destination filenames".to_string());
+        }
+        let src_raw = strip_quotes(&parts[0]);
+        let dst_raw = strip_quotes(&parts[1]);
+        let mut replace = false;
+        let mut forced_translator: Option<String> = None;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if low == "replace" {
+                replace = true;
+            } else if let Some(inner) = parse_paren_option(&tok, &["translator", "translate"]) {
+                forced_translator = Some(inner.trim().to_string());
+            }
+        }
+        let src_ext = if src_raw.starts_with('@') {
+            src_raw[1..].to_string()
+        } else {
+            let raw_ext = std::path::Path::new(src_raw)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            self.resolve_transmap_ext(raw_ext)
+        };
+        let dst_ext = std::path::Path::new(dst_raw)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let tname = forced_translator.unwrap_or_else(|| format!("{src_ext}2{dst_ext}"));
+        let canon_tname = self
+            .canonical_translator_name(&tname)
+            .ok_or_else(|| crate::errors::rc_err(111, format!("translator {tname} not found")))?;
+        let dst = self.resolve_path(dst_raw)?;
+        if dst.exists() && !replace {
+            return Err(format!("file {} already exists", dst.display()));
+        }
+        let content = if src_raw.eq_ignore_ascii_case("@results") {
+            self.results_buffer.join("\n")
+        } else if src_raw.starts_with('@') {
+            String::new()
+        } else {
+            let src = self.resolve_path(src_raw)?;
+            fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?
+        };
+        let canon_low = canon_tname.to_ascii_lowercase();
+        let is_smcl = canon_low.starts_with("smcl");
+        let out_lines: Vec<String> = content
+            .lines()
+            .map(|line| if is_smcl { render_smcl(line) } else { line.to_string() })
+            .collect();
+        let settings = self.translator_settings.get(&canon_tname);
+        if canon_low.ends_with("2ps") {
+            let ps = render_simple_ps(&out_lines, settings);
+            fs::write(&dst, ps).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else if canon_low.ends_with("2pdf") {
+            let pdf = render_simple_pdf(&out_lines, settings);
+            fs::write(&dst, pdf).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else {
+            fs::write(&dst, format!("{}\n", out_lines.join("\n")))
+                .map_err(|e| format!("{}: {e}", dst.display()))?;
+        }
+        if !quiet {
+            println!("(file {} written)", dst.display());
+        }
+        Ok(())
+    }
+
+    fn exec_print(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (file_part, opts) = split_comma(rest.trim());
+        let raw = strip_quotes(file_part.trim());
+        if raw.is_empty() {
+            return Err("print requires a filename".to_string());
+        }
+        let mut like_ext: Option<String> = None;
+        for tok in split_option_tokens(opts) {
+            if let Some(inner) = parse_paren_option(&tok, &["like"]) {
+                like_ext = Some(inner.trim().trim_start_matches('.').to_ascii_lowercase());
+            }
+        }
+        let eff_ext = if raw.starts_with('@') {
+            None
+        } else {
+            let ext = if let Some(lk) = like_ext {
+                lk
+            } else {
+                let raw_ext = std::path::Path::new(raw)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                self.resolve_transmap_ext(raw_ext)
+            };
+            let tname = format!("{ext}2prn");
+            if self.canonical_translator_name(&tname).is_none() {
+                return Err(crate::errors::rc_err(111, format!("translator {tname} not found")));
+            }
+            Some(ext)
+        };
+        let content = if raw.eq_ignore_ascii_case("@results") {
+            self.results_buffer.join("\n")
+        } else if raw.starts_with('@') {
+            String::new()
+        } else {
+            let path = self.resolve_path(raw)?;
+            fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
+        };
+        if !quiet {
+            // Per [R] translate p. 3, like(txt) (and plain .txt/.log files) print raw lines
+            // without rendering SMCL directives.
+            let as_plain = matches!(eff_ext.as_deref(), Some("txt" | "log"));
+            for line in content.lines() {
+                if as_plain {
+                    println!("{line}");
+                } else {
+                    println!("{}", render_smcl(line));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn exec_set(&mut self, rest: &str) -> Result<(), String> {
         let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            self.exec_query("", self.options.quiet);
+            return Ok(());
+        }
+        fn validate_permanently_opt(opts: &str) -> Result<(), String> {
+            for tok in split_option_tokens(opts) {
+                let low = tok.to_ascii_lowercase();
+                if !(low.len() >= 4 && "permanently".starts_with(&low)) {
+                    return Err(rc_err(198, format!("option {tok} not allowed")));
+                }
+            }
+            Ok(())
+        }
         let (setting, value) = split_word(trimmed);
         let setting = setting.to_ascii_lowercase();
         let value = strip_quotes(value.trim());
@@ -4188,18 +5313,195 @@ impl Interpreter {
                     Err(crate::errors::rc_err(198, format!("invalid set dp value '{value}'")))
                 }
             }
-            "seed" => {
+            "seed" | "seed_mt64" => {
                 let seed: u64 = value
                     .parse::<u64>()
                     .map_err(|_| format!("invalid set seed value '{value}'"))?;
-                self.rng_state.borrow_mut().reseed(seed);
+                self.rng_stream_base_seed = seed;
+                self.rng_streams.clear();
+                if self.rng_kind == "mt64s" {
+                    self.rngseed_mt64s = format!("{seed}");
+                    let mixed = if self.rngstream <= 1 {
+                        seed
+                    } else {
+                        seed.wrapping_add((self.rngstream as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    };
+                    self.rng_state.borrow_mut().reseed(mixed);
+                } else {
+                    self.rng_state.borrow_mut().reseed(seed);
+                }
                 Ok(())
             }
-            "rngstate" => {
+            "rngstate" | "rngstate_mt64" | "rngstate_mt64s" => {
                 self.rng_state
                     .borrow_mut()
                     .set_from_str(value)
                     .map_err(|e| crate::errors::rc_err(198, e))?;
+                Ok(())
+            }
+            "rng" => {
+                let low = value.trim().to_ascii_lowercase();
+                if low.is_empty() {
+                    return Err(rc_err(198, "set rng requires a generator name"));
+                }
+                if low == "mt64s" && self.rngseed_mt64s.is_empty() {
+                    self.rngseed_mt64s = format!("{}", self.rng_stream_base_seed);
+                }
+                self.rng_kind = low;
+                Ok(())
+            }
+            "rngstream" => {
+                let s: u32 = value
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| rc_err(198, format!("invalid set rngstream value '{value}'")))?;
+                if s == 0 {
+                    return Err(rc_err(198, "rngstream must be a positive integer"));
+                }
+                self.rng_streams.insert(self.rngstream, self.rng_state.borrow().clone());
+                if self.rng_kind != "mt64s" {
+                    self.rng_kind = "mt64s".to_string();
+                    if self.rngseed_mt64s.is_empty() {
+                        self.rngseed_mt64s = format!("{}", self.rng_stream_base_seed);
+                    }
+                }
+                self.rngstream = s;
+                let next_state = if let Some(saved) = self.rng_streams.get(&s) {
+                    saved.clone()
+                } else {
+                    let mixed = if s == 1 {
+                        self.rng_stream_base_seed
+                    } else {
+                        self.rng_stream_base_seed
+                            .wrapping_add((s as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    };
+                    crate::rng::Mt64::new(mixed)
+                };
+                *self.rng_state.borrow_mut() = next_state;
+                Ok(())
+            }
+            "more" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => self.more_on = true,
+                    "off" => self.more_on = false,
+                    _ => return Err(rc_err(198, format!("invalid set more value '{value}'"))),
+                }
+                Ok(())
+            }
+            "pagesize" => {
+                let sz: usize = value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set pagesize value '{value}'")))?;
+                self.pagesize = sz;
+                Ok(())
+            }
+            "linesize" => {
+                let sz: usize = value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set linesize value '{value}'")))?;
+                self.linesize = sz;
+                Ok(())
+            }
+            "httpproxy" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => self.httpproxy = true,
+                    "off" => self.httpproxy = false,
+                    _ => return Err(rc_err(198, format!("invalid set httpproxy value '{value}'"))),
+                }
+                Ok(())
+            }
+            "httpproxyhost" => {
+                self.httpproxyhost = value.trim().to_string();
+                Ok(())
+            }
+            "httpproxyport" => {
+                let p: u16 = value
+                    .trim()
+                    .parse::<u16>()
+                    .map_err(|_| rc_err(198, format!("invalid set httpproxyport value '{value}'")))?;
+                self.httpproxyport = p;
+                Ok(())
+            }
+            "cformat" => {
+                let (val, _) = split_comma(value);
+                let v = val.trim();
+                if v.is_empty() {
+                    coef_table::set_cformat(None);
+                } else {
+                    coef_table::set_cformat(Some(v.to_string()));
+                }
+                Ok(())
+            }
+            "emptycells" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "keep" => coef_table::set_emptycells_drop(false),
+                    "drop" => coef_table::set_emptycells_drop(true),
+                    _ => return Err(rc_err(198, format!("invalid set emptycells value '{value}'"))),
+                }
+                Ok(())
+            }
+            "showemptycells" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_show_emptycells(true),
+                    "off" => coef_table::set_show_emptycells(false),
+                    "" => coef_table::set_show_emptycells(true),
+                    _ => return Err(rc_err(198, format!("invalid set showemptycells value '{value}'"))),
+                }
+                Ok(())
+            }
+            "showomitted" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_show_omitted(true),
+                    "off" => coef_table::set_show_omitted(false),
+                    "" => coef_table::set_show_omitted(true),
+                    _ => return Err(rc_err(198, format!("invalid set showomitted value '{value}'"))),
+                }
+                Ok(())
+            }
+            "showbaselevels" => {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "all" => coef_table::set_show_baselevels(2),
+                    "on" => coef_table::set_show_baselevels(1),
+                    "off" | "" => coef_table::set_show_baselevels(0),
+                    _ => return Err(rc_err(198, format!("invalid set showbaselevels value '{value}'"))),
+                }
+                Ok(())
+            }
+            "fvlabel" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_fvlabel(true),
+                    "off" => coef_table::set_fvlabel(false),
+                    _ => return Err(rc_err(198, format!("invalid set fvlabel value '{value}'"))),
+                }
+                Ok(())
+            }
+            "fvwrap" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                let n: usize = val
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set fvwrap value '{value}'")))?;
+                if n == 0 {
+                    return Err(rc_err(198, "fvwrap must be an integer >= 1"));
+                }
+                coef_table::set_fvwrap(n);
+                Ok(())
+            }
+            "fvwrapon" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "word" => coef_table::set_fvwrapon("word"),
+                    "width" => coef_table::set_fvwrapon("width"),
+                    _ => return Err(rc_err(198, format!("invalid set fvwrapon value '{value}'"))),
+                }
                 Ok(())
             }
             "matsize" => {
@@ -4266,8 +5568,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "more" | "linesize" | "trace" | "mem" | "memory" | "logtype"
-            | "rmsg" | "segmentsize" | "emptycells" | "sortseed" | "scheme"
+            "trace" | "mem" | "memory" | "logtype"
+            | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
                 Ok(())
             }
@@ -4502,8 +5804,11 @@ impl Interpreter {
                         continue;
                     }
                     if let Some(k) = inner.strip_prefix("r(").and_then(|s| s.strip_suffix(')')) {
-                        if let Some(cell) = self.r_results.get(k.trim()) {
+                        let key = k.trim();
+                        if let Some(cell) = self.r_results.get(key) {
                             output.push_str(&format_cell_for_display(cell));
+                        } else if self.r_matrices.contains_key(key) {
+                            output.push_str("matrix");
                         }
                         index = close + 1;
                         continue;
@@ -4519,8 +5824,18 @@ impl Interpreter {
                         && inner.ends_with(')')
                     {
                         let key = inner[2..inner.len() - 1].trim();
-                        let is_defined_e = inner.starts_with("e(")
-                            && self.e_results.contains_key(key);
+                        let is_e = inner.starts_with("e(");
+                        if is_e
+                            && !self.e_results.contains_key(key)
+                            && (self.e_matrices.contains_key(key)
+                                || (self.last_regression.is_some()
+                                    && matches!(key, "b" | "V")))
+                        {
+                            output.push_str("matrix");
+                            index = close + 1;
+                            continue;
+                        }
+                        let is_defined_e = is_e && self.e_results.contains_key(key);
                         let env = self.scalar_env();
                         if let Ok(cell) = evaluate(&inner, &env) {
                             if !cell.is_missing() || is_defined_e {
@@ -4672,4 +5987,172 @@ impl Interpreter {
         }
         output
     }
+}
+
+fn escape_ps_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '(' => out.push_str("\\("),
+            ')' => out.push_str("\\)"),
+            '\t' => out.push(' '),
+            c if (' '..='~').contains(&c) => out.push(c),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+fn page_layout_params(
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) -> (f64, f64, f64, f64, f64, f64, usize) {
+    let get_f64 = |key: &str, default: f64| -> f64 {
+        settings
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(default)
+    };
+    let page_w = get_f64("pagewidth", 8.5) * 72.0;
+    let page_h = get_f64("pageheight", 11.0) * 72.0;
+    let lmargin = get_f64("lmargin", 1.0) * 72.0;
+    let tmargin = get_f64("tmargin", 1.0) * 72.0;
+    let bmargin = get_f64("bmargin", 1.0) * 72.0;
+    let font_size = get_f64("fontsize", 9.0);
+    let leading = font_size * 1.2;
+    let top_y = (page_h - tmargin - font_size).max(bmargin);
+    let usable_h = (top_y - bmargin).max(leading);
+    let lines_per_page = ((usable_h / leading).floor() as usize + 1).max(1);
+    (page_w, page_h, lmargin, top_y, font_size, leading, lines_per_page)
+}
+
+fn render_simple_ps(
+    lines: &[String],
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) -> String {
+    let (page_w, page_h, lmargin, top_y, font_size, leading, lines_per_page) =
+        page_layout_params(settings);
+    let pages: Vec<&[String]> = if lines.is_empty() {
+        vec![&[][..]]
+    } else {
+        lines.chunks(lines_per_page).collect()
+    };
+
+    let mut out = String::new();
+    out.push_str("%!PS-Adobe-3.0\n");
+    out.push_str(&format!(
+        "%%BoundingBox: 0 0 {} {}\n",
+        page_w.round() as i64,
+        page_h.round() as i64
+    ));
+    out.push_str(&format!("%%Pages: {}\n", pages.len()));
+    out.push_str("%%EndComments\n");
+    for (p_idx, page_lines) in pages.iter().enumerate() {
+        let p_num = p_idx + 1;
+        out.push_str(&format!("%%Page: {p_num} {p_num}\n"));
+        out.push_str(&format!(
+            "/Courier findfont {font_size:.2} scalefont setfont\n"
+        ));
+        for (l_idx, line) in page_lines.iter().enumerate() {
+            let y = top_y - (l_idx as f64) * leading;
+            let esc = escape_ps_string(line);
+            out.push_str(&format!("{lmargin:.2} {y:.2} moveto ({esc}) show\n"));
+        }
+        out.push_str("showpage\n");
+    }
+    out.push_str("%%EOF\n");
+    out
+}
+
+fn render_simple_pdf(
+    lines: &[String],
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) -> Vec<u8> {
+    let (page_w, page_h, lmargin, top_y, font_size, leading, lines_per_page) =
+        page_layout_params(settings);
+    let pages: Vec<&[String]> = if lines.is_empty() {
+        vec![&[][..]]
+    } else {
+        lines.chunks(lines_per_page).collect()
+    };
+
+    let n_pages = pages.len();
+    let total_objs = 3 + 2 * n_pages;
+    let mut out: Vec<u8> = Vec::new();
+    let mut offsets: Vec<usize> = vec![0; total_objs + 1];
+
+    out.extend_from_slice(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+
+    offsets[1] = out.len();
+    out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    let kids: String = (0..n_pages)
+        .map(|i| format!("{} 0 R", 5 + 2 * i))
+        .collect::<Vec<_>>()
+        .join(" ");
+    offsets[2] = out.len();
+    out.extend_from_slice(
+        format!("2 0 obj\n<< /Type /Pages /Kids [ {kids} ] /Count {n_pages} >>\nendobj\n")
+            .as_bytes(),
+    );
+
+    offsets[3] = out.len();
+    out.extend_from_slice(
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+    );
+
+    for (i, page_lines) in pages.iter().enumerate() {
+        let content_id = 4 + 2 * i;
+        let page_id = 5 + 2 * i;
+
+        let mut stream = String::new();
+        stream.push_str(&format!(
+            "BT\n/F1 {font_size:.2} Tf\n{lmargin:.2} {top_y:.2} Td\n{leading:.2} TL\n"
+        ));
+        for (idx, line) in page_lines.iter().enumerate() {
+            let esc = escape_ps_string(line);
+            if idx == 0 {
+                stream.push_str(&format!("({esc}) Tj\n"));
+            } else {
+                stream.push_str(&format!("T* ({esc}) Tj\n"));
+            }
+        }
+        stream.push_str("ET\n");
+        let stream_bytes = stream.as_bytes();
+
+        offsets[content_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{content_id} 0 obj\n<< /Length {} >>\nstream\n",
+                stream_bytes.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(stream_bytes);
+        out.extend_from_slice(b"endstream\nendobj\n");
+
+        offsets[page_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n"
+            )
+            .as_bytes(),
+        );
+    }
+
+    let xref_offset = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", total_objs + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for &off in &offsets[1..=total_objs] {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            total_objs + 1
+        )
+        .as_bytes(),
+    );
+    out
 }

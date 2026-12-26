@@ -1,5 +1,5 @@
-//! `[R] ml` — maximum likelihood estimation (ado `d0`/`d1`/`d2`/`lf` evaluators
-//! and Mata `lf`/`lf0`/`lf1`/`lf2`/`d0`/`d1`/`d2` evaluators bridged via `$ML_M`).
+//! `[R] ml` — maximum likelihood estimation (ado `d0`/`d1`/`d1debug`/`d2`/`d2debug`/`lf`/`lf0`/`lf1`/`lf2`
+//! evaluators and Mata `lf`/`lf0`/`lf1`/`lf2`/`d0`/`d1`/`d2` evaluators bridged via `$ML_M`).
 //! Also includes `_get_mldiopts` and `[R] constraint` (`define`/`free`/`drop`/`list`/`dir`).
 
 use std::cell::RefCell;
@@ -19,6 +19,7 @@ pub(super) struct MlEq {
     pub indepvars: Vec<String>,
     pub noconst: bool,
     pub offset: Option<String>,
+    pub freeparm: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +46,27 @@ pub(super) struct MlModelState {
     pub default_maxiter: usize,
     pub default_nolog: bool,
     pub eval_count: usize,
+    pub lf0: Option<(usize, f64)>,
+    pub crittype_override: Option<String>,
+    pub svy: bool,
+    pub subpop_var: Option<String>,
+    pub svy_n_total: Option<usize>,
+    pub svy_n_sub: Option<usize>,
+    pub svy_n_strata: Option<usize>,
+    pub svy_n_psu: Option<usize>,
+    pub svy_pop_size: Option<f64>,
+    pub svy_subpop_size: Option<f64>,
+    pub svy_full_mask: Option<Vec<bool>>,
+    pub svy_all_strata_psu: Option<Vec<(String, String)>>,
+    pub svy_row_keys: Option<Vec<Option<(String, String)>>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MlDisplayOpts {
+    coeflegend: bool,
+    eform: Option<String>,
+    first: bool,
+    cformat: Option<String>,
 }
 
 impl MlModelState {
@@ -238,6 +260,7 @@ fn parse_single_ml_eq(raw: &str, idx: usize, ds: Option<&Dataset>) -> Result<MlE
             indepvars: Vec::new(),
             noconst: false,
             offset: None,
+            freeparm: true,
         });
     }
     let inner = s
@@ -345,6 +368,7 @@ fn parse_single_ml_eq(raw: &str, idx: usize, ds: Option<&Dataset>) -> Result<MlE
         indepvars,
         noconst,
         offset,
+        freeparm: false,
     })
 }
 
@@ -617,6 +641,329 @@ impl Interpreter {
         Ok(())
     }
 
+    fn ml_eq_offset_and_len(st: &MlModelState, eq1: usize) -> Result<(usize, usize), String> {
+        if eq1 == 0 || eq1 > st.equations.len() {
+            return Err(rc_err(303, format!("equation {eq1} not found")));
+        }
+        let mut off = 0usize;
+        for eq in &st.equations[..eq1 - 1] {
+            off += eq.indepvars.len() + usize::from(!eq.noconst);
+        }
+        let eq = &st.equations[eq1 - 1];
+        let len = eq.indepvars.len() + usize::from(!eq.noconst);
+        Ok((off, len))
+    }
+
+    fn ml_helper_sample_indices(
+        &self,
+        ds: &Dataset,
+        quals: &Qualifiers,
+    ) -> Result<(Vec<usize>, Option<Vec<f64>>), String> {
+        let n_all = ds.row_count();
+        let mut mask = self.selected_mask(ds, quals)?;
+        let weight_values = if let Some(st) = self.ml_state.as_ref() {
+            if st.sample_mask.len() == n_all {
+                for (r, m) in mask.iter_mut().enumerate() {
+                    *m = *m && st.sample_mask[r];
+                }
+            } else if let Some(sv) = self.globals.get("ML_samp") {
+                if let Ok(col) = ds.column_index(sv) {
+                    for (r, m) in mask.iter_mut().enumerate() {
+                        if *m {
+                            *m = matches!(
+                                ds.rows[r][col],
+                                Cell::Number(x) if x != 0.0 && x.is_finite()
+                            );
+                        }
+                    }
+                }
+            }
+            st.weight_values.clone()
+        } else {
+            if let Some(sv) = self.globals.get("ML_samp") {
+                if let Ok(col) = ds.column_index(sv) {
+                    for (r, m) in mask.iter_mut().enumerate() {
+                        if *m {
+                            *m = matches!(
+                                ds.rows[r][col],
+                                Cell::Number(x) if x != 0.0 && x.is_finite()
+                            );
+                        }
+                    }
+                }
+            }
+            None
+        };
+        let idx: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &ok)| if ok { Some(i) } else { None })
+            .collect();
+        Ok((idx, weight_values))
+    }
+
+    /// `[R] ml` helper: `mlsum scalarnamelnf = exp [if] [in] [, noweight eq(#)]`
+    pub(super) fn exec_mlsum(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mlsum: '=' required"))?;
+        let scalar_name = lhs.trim();
+        if scalar_name.is_empty() {
+            return Err(rc_err(198, "mlsum: scalar name required"));
+        }
+        let (expr_str, quals) = split_qualifiers(rhs.trim())?;
+        if expr_str.trim().is_empty() {
+            return Err(rc_err(198, "mlsum: expression required"));
+        }
+        let mut noweight = false;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if matches!(
+                low.as_str(),
+                "noweight" | "noweigh" | "noweig" | "nowei" | "nowe" | "now"
+            ) {
+                noweight = true;
+            } else if parse_paren_option(&tok, &["eq"]).is_some() {
+                // accepted optional eq() qualifier
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("mlsum: option {tok} not allowed")));
+            }
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let (sample_idx, weight_values) = self.ml_helper_sample_indices(ds, &quals)?;
+        let mut total = 0.0;
+        let mut has_missing = false;
+        for &r in &sample_idx {
+            let w = if noweight {
+                1.0
+            } else {
+                weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0)
+            };
+            match self.ml_eval_row_expr(ds, r, &expr_str)? {
+                Cell::Number(x) if x.is_finite() => total += w * x,
+                _ => {
+                    has_missing = true;
+                    break;
+                }
+            }
+        }
+        let result = if has_missing || !total.is_finite() {
+            Cell::Missing
+        } else {
+            Cell::Number(total)
+        };
+        self.scalars.insert(scalar_name.to_string(), result);
+        Ok(())
+    }
+
+    /// `[R] ml` helper: `mlvecsum scalarnamelnf rowvecname = exp [if] [in] [, eq(#)]`
+    pub(super) fn exec_mlvecsum(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mlvecsum: '=' required"))?;
+        let lhs_toks: Vec<&str> = lhs.split_whitespace().collect();
+        if lhs_toks.len() < 2 {
+            return Err(rc_err(
+                198,
+                "mlvecsum: scalar name and row vector name required",
+            ));
+        }
+        let lnf_name = lhs_toks[0];
+        let vec_name = lhs_toks[1];
+        let (expr_str, quals) = split_qualifiers(rhs.trim())?;
+        if expr_str.trim().is_empty() {
+            return Err(rc_err(198, "mlvecsum: expression required"));
+        }
+        let mut eq1 = 1usize;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if let Some(es) = parse_paren_option(&tok, &["eq"]) {
+                let env = self.scalar_env();
+                match evaluate(es.trim(), &env)? {
+                    Cell::Number(v) if v.is_finite() && v >= 1.0 => eq1 = v.round() as usize,
+                    _ => return Err(rc_err(198, format!("mlvecsum: invalid eq({es})"))),
+                }
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("mlvecsum: option {tok} not allowed")));
+            }
+        }
+        let st = self
+            .ml_state
+            .as_ref()
+            .ok_or_else(|| rc_err(119, "ml model not defined"))?
+            .clone();
+        let (col_off, k_eq) = Self::ml_eq_offset_and_len(&st, eq1)?;
+        let eq = &st.equations[eq1 - 1];
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let (sample_idx, weight_values) = self.ml_helper_sample_indices(ds, &quals)?;
+        let mut g = vec![0.0; k_eq];
+        let mut has_missing = false;
+        for &r in &sample_idx {
+            let w = weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+            match self.ml_eval_row_expr(ds, r, &expr_str)? {
+                Cell::Number(e) if e.is_finite() => {
+                    let we = w * e;
+                    for (j, v) in eq.indepvars.iter().enumerate() {
+                        if let Some(xv) = ml_eval_term(ds, r, v) {
+                            g[j] += we * xv;
+                        }
+                    }
+                    if !eq.noconst {
+                        g[eq.indepvars.len()] += we;
+                    }
+                }
+                _ => {
+                    has_missing = true;
+                    break;
+                }
+            }
+        }
+        if has_missing {
+            self.scalars.insert(lnf_name.to_string(), Cell::Missing);
+            g.fill(MISSING);
+        }
+        let mat = StataMatrix {
+            rows: 1,
+            cols: k_eq,
+            data: g,
+            row_names: vec!["y1".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: st.col_names[col_off..col_off + k_eq].to_vec(),
+            col_eqs: st.col_eqs[col_off..col_off + k_eq].to_vec(),
+        };
+        self.matrices.insert(vec_name.to_string(), mat);
+        Ok(())
+    }
+
+    /// `[R] ml` helper: `mlmatsum scalarnamelnf matrixname = exp [if] [in] [, eq(#i[, #j])]`
+    pub(super) fn exec_mlmatsum(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mlmatsum: '=' required"))?;
+        let lhs_toks: Vec<&str> = lhs.split_whitespace().collect();
+        if lhs_toks.len() < 2 {
+            return Err(rc_err(
+                198,
+                "mlmatsum: scalar name and matrix name required",
+            ));
+        }
+        let lnf_name = lhs_toks[0];
+        let mat_name = lhs_toks[1];
+        let (expr_str, quals) = split_qualifiers(rhs.trim())?;
+        if expr_str.trim().is_empty() {
+            return Err(rc_err(198, "mlmatsum: expression required"));
+        }
+        let mut eq1 = 1usize;
+        let mut eq2 = 1usize;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if let Some(es) = parse_paren_option(&tok, &["eq"]) {
+                let parts: Vec<&str> = es.split(',').map(str::trim).collect();
+                let env = self.scalar_env();
+                let parse_eq = |s: &str| -> Result<usize, String> {
+                    match evaluate(s, &env)? {
+                        Cell::Number(v) if v.is_finite() && v >= 1.0 => Ok(v.round() as usize),
+                        _ => Err(rc_err(198, format!("mlmatsum: invalid eq({es})"))),
+                    }
+                };
+                match parts.as_slice() {
+                    [a] => {
+                        let i = parse_eq(a)?;
+                        eq1 = i;
+                        eq2 = i;
+                    }
+                    [a, b] => {
+                        eq1 = parse_eq(a)?;
+                        eq2 = parse_eq(b)?;
+                    }
+                    _ => return Err(rc_err(198, format!("mlmatsum: invalid eq({es})"))),
+                }
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("mlmatsum: option {tok} not allowed")));
+            }
+        }
+        let st = self
+            .ml_state
+            .as_ref()
+            .ok_or_else(|| rc_err(119, "ml model not defined"))?
+            .clone();
+        let (off1, k1) = Self::ml_eq_offset_and_len(&st, eq1)?;
+        let (off2, k2) = Self::ml_eq_offset_and_len(&st, eq2)?;
+        let e1 = &st.equations[eq1 - 1];
+        let e2 = &st.equations[eq2 - 1];
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let (sample_idx, weight_values) = self.ml_helper_sample_indices(ds, &quals)?;
+        let mut h = vec![0.0; k1 * k2];
+        let mut x1 = vec![0.0; k1];
+        let mut x2 = vec![0.0; k2];
+        let mut has_missing = false;
+        for &r in &sample_idx {
+            let w = weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+            match self.ml_eval_row_expr(ds, r, &expr_str)? {
+                Cell::Number(e) if e.is_finite() => {
+                    let we = w * e;
+                    for (a, v) in e1.indepvars.iter().enumerate() {
+                        x1[a] = ml_eval_term(ds, r, v).unwrap_or(0.0);
+                    }
+                    if !e1.noconst {
+                        x1[e1.indepvars.len()] = 1.0;
+                    }
+                    for (b, v) in e2.indepvars.iter().enumerate() {
+                        x2[b] = ml_eval_term(ds, r, v).unwrap_or(0.0);
+                    }
+                    if !e2.noconst {
+                        x2[e2.indepvars.len()] = 1.0;
+                    }
+                    for a in 0..k1 {
+                        let wex1 = we * x1[a];
+                        for b in 0..k2 {
+                            h[a * k2 + b] += wex1 * x2[b];
+                        }
+                    }
+                }
+                _ => {
+                    has_missing = true;
+                    break;
+                }
+            }
+        }
+        if has_missing {
+            self.scalars.insert(lnf_name.to_string(), Cell::Missing);
+            h.fill(MISSING);
+        } else if eq1 == eq2 {
+            for a in 0..k1 {
+                for b in (a + 1)..k1 {
+                    let avg = 0.5 * (h[a * k1 + b] + h[b * k1 + a]);
+                    h[a * k1 + b] = avg;
+                    h[b * k1 + a] = avg;
+                }
+            }
+        }
+        let mat = StataMatrix {
+            rows: k1,
+            cols: k2,
+            data: h,
+            row_names: st.col_names[off1..off1 + k1].to_vec(),
+            row_eqs: st.col_eqs[off1..off1 + k1].to_vec(),
+            col_names: st.col_names[off2..off2 + k2].to_vec(),
+            col_eqs: st.col_eqs[off2..off2 + k2].to_vec(),
+        };
+        self.matrices.insert(mat_name.to_string(), mat);
+        Ok(())
+    }
+
     pub(super) fn exec_ml(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         let (sub_token, after_sub) = split_word(trimmed);
@@ -657,6 +1004,11 @@ impl Interpreter {
                 Ok(())
             }
             "se" | "sea" | "sear" | "searc" | "search" => Ok(()),
+            "rep" | "repo" | "repor" | "report" => self.exec_ml_report(quiet),
+            "foo" | "foot" | "footn" | "footno" | "footnot" | "footnote" => {
+                self.exec_ml_footnote(quiet)
+            }
+            "sc" | "sco" | "scor" | "score" => self.exec_ml_score(tail, quiet),
             "" => Err(rc_err(198, "ml subcommand required")),
             other => Err(rc_err(198, format!("ml subcommand '{other}' is not implemented"))),
         }
@@ -686,7 +1038,10 @@ impl Interpreter {
         let (main, opts) = split_comma(tail.trim());
         let (method_raw, after_method) = split_word(main.trim());
         let method = method_raw.to_ascii_lowercase();
-        if !matches!(method.as_str(), "lf" | "lf0" | "lf1" | "lf2" | "d0" | "d1" | "d2") {
+        if !matches!(
+            method.as_str(),
+            "lf" | "lf0" | "lf1" | "lf2" | "d0" | "d1" | "d1debug" | "d2" | "d2debug"
+        ) {
             return Err(rc_err(
                 198,
                 format!("ml model: evaluator type '{method_raw}' is not supported"),
@@ -711,6 +1066,7 @@ impl Interpreter {
         // Parse options
         let mut missing_ok = false;
         let mut vce_type = "oim".to_string();
+        let mut vce_specified = false;
         let mut cluster_var: Option<String> = None;
         let mut title = String::new();
         let mut obs_override: Option<usize> = None;
@@ -722,6 +1078,11 @@ impl Interpreter {
         let mut maxiter = 16000usize;
         let mut constraint_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
+        let mut lf0: Option<(usize, f64)> = None;
+        let mut continue_opt = false;
+        let mut crittype_opt: Option<String> = None;
+        let mut svy_opt = false;
+        let mut subpop_var: Option<String> = None;
 
         for tok in split_option_tokens(opts) {
             let low = tok.to_ascii_lowercase();
@@ -737,17 +1098,28 @@ impl Interpreter {
                 nolog = false;
             } else if low == "noclear" {
                 noclear = true;
+            } else if low == "svy" {
+                svy_opt = true;
+            } else if let Some(sp) = parse_paren_option(&tok, &["subpop", "sub"]) {
+                let sv = sp.trim().to_string();
+                if sv.is_empty() {
+                    return Err(rc_err(198, "ml model: subpop() requires a variable name"));
+                }
+                subpop_var = Some(sv);
             } else if matches!(low.as_str(), "r" | "ro" | "rob" | "robu" | "robus" | "robust") {
                 vce_type = "robust".to_string();
+                vce_specified = true;
             } else if let Some(cl) = parse_paren_option(&tok, &["cluster", "cl", "clu", "clus", "clust", "cluste"]) {
                 let cv = cl.trim().to_string();
                 if !cv.is_empty() {
                     vce_type = "cluster".to_string();
                     cluster_var = Some(cv);
+                    vce_specified = true;
                 }
             } else if let Some(vc) = parse_paren_option(&tok, &["vce"]) {
                 let (vt, va) = split_word(vc.trim());
                 let vtl = vt.to_ascii_lowercase();
+                vce_specified = true;
                 if matches!(vtl.as_str(), "r" | "ro" | "rob" | "robu" | "robus" | "robust") {
                     vce_type = "robust".to_string();
                 } else if matches!(vtl.as_str(), "cl" | "clu" | "clus" | "clust" | "cluste" | "cluster") {
@@ -780,6 +1152,28 @@ impl Interpreter {
                 if let Cell::Number(v) = evaluate(lv.trim(), &env)? {
                     level_opt = Some(v);
                 }
+            } else if matches!(low.as_str(), "continue" | "cont" | "conti" | "contin" | "continu") {
+                continue_opt = true;
+            } else if let Some(lf0_s) = parse_paren_option(&tok, &["lf0"]) {
+                let toks: Vec<&str> = lf0_s.split_whitespace().collect();
+                if toks.len() != 2 {
+                    return Err(rc_err(198, "ml model: lf0() requires #k #ll"));
+                }
+                let env = self.scalar_env();
+                let k0 = match evaluate(toks[0], &env)? {
+                    Cell::Number(v) if v.is_finite() && v >= 0.0 => v.round() as usize,
+                    _ => return Err(rc_err(198, "ml model: invalid #k in lf0()")),
+                };
+                let ll0 = match evaluate(toks[1], &env)? {
+                    Cell::Number(v) if v.is_finite() => v,
+                    _ => return Err(rc_err(198, "ml model: invalid #ll in lf0()")),
+                };
+                lf0 = Some((k0, ll0));
+            } else if let Some(ct) = parse_paren_option(&tok, &["crittype", "crittyp", "critty", "critt", "crit"]) {
+                let s = strip_quotes(ct.trim()).trim().to_string();
+                if !s.is_empty() {
+                    crittype_opt = Some(s);
+                }
             } else if matches!(
                 low.as_str(),
                 "collinear" | "nopreserve" | "nocnsnotes" | "nocnsnote" | "difficult" | "diff"
@@ -787,14 +1181,14 @@ impl Interpreter {
                     | "shownrtolerance" | "shownrtol" | "nonrtolerance" | "nonrtol"
                     | "qtolerance" | "qtol" | "nodots" | "dots" | "waldtest"
                     | "constraints()" | "init()" | "vce()" | "title()"
-                    | "negh" | "continue" | "cont" | "lrtest" | "nolrtest"
+                    | "negh" | "lrtest" | "nolrtest"
                     | "nofootnote" | "noheader" | "nocnsreport" | "cnsreport"
             ) || parse_paren_option(
                 &tok,
                 &[
                     "technique", "tech", "tolerance", "tol", "ltolerance", "ltol",
                     "nrtolerance", "nrtol", "gtolerance", "gtol", "search", "repeat",
-                    "waldtest", "wald", "diparm", "neq", "lf0", "crittype", "svy", "subpop",
+                    "waldtest", "wald", "diparm", "neq",
                     "p", "deriv", "score", "scores", "moptobj", "cformat", "pformat", "sformat",
                 ],
             )
@@ -804,6 +1198,56 @@ impl Interpreter {
             } else if !low.is_empty() {
                 return Err(rc_err(198, format!("ml model: option {tok} not allowed")));
             }
+        }
+
+        if subpop_var.is_some() && !svy_opt {
+            return Err(rc_err(198, "subpop() requires the svy option"));
+        }
+        let svy_design_opt = if svy_opt {
+            if weight_spec.is_some() {
+                return Err(rc_err(198, "weights not allowed with svy"));
+            }
+            if vce_specified {
+                return Err(rc_err(198, "vce() not allowed with svy"));
+            }
+            if matches!(method.as_str(), "d0" | "d1" | "d2" | "d1debug" | "d2debug") {
+                return Err(rc_err(
+                    198,
+                    format!("svy is not allowed with method {method}"),
+                ));
+            }
+            let d = self
+                .svy_design
+                .clone()
+                .ok_or_else(|| rc_err(119, "data not set up for svy, use svyset"))?;
+            vce_type = "linearized".to_string();
+            Some(d)
+        } else {
+            None
+        };
+
+        if method == "d0" && (vce_type == "robust" || vce_type == "cluster") {
+            return Err(rc_err(
+                198,
+                format!("vce({vce_type}) is not allowed with method d0"),
+            ));
+        }
+
+        if continue_opt {
+            let ll0 = self
+                .e_results
+                .get("ll")
+                .and_then(Cell::as_number)
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let k0 = self
+                .e_results
+                .get("rank")
+                .or_else(|| self.e_results.get("k"))
+                .and_then(Cell::as_number)
+                .map(|v| v.round().max(0.0) as usize)
+                .unwrap_or(0);
+            lf0 = Some((k0, ll0));
         }
 
         // Clear any previous ml state
@@ -840,7 +1284,166 @@ impl Interpreter {
             }
             weight_values = Some(wvals);
         }
-        if !missing_ok {
+        let mut svy_n_total: Option<usize> = None;
+        let mut svy_n_sub: Option<usize> = None;
+        let mut svy_n_strata: Option<usize> = None;
+        let mut svy_n_psu: Option<usize> = None;
+        let mut svy_pop_size: Option<f64> = None;
+        let mut svy_subpop_size: Option<f64> = None;
+        let mut svy_full_mask: Option<Vec<bool>> = None;
+        let mut svy_all_strata_psu: Option<Vec<(String, String)>> = None;
+        let mut svy_row_keys: Option<Vec<Option<(String, String)>>> = None;
+
+        if let Some(ref design) = svy_design_opt {
+            let psu_col = match design.psu.as_deref() {
+                Some(v) if v != "_n" => Some(ds_ref.column_index(v)?),
+                _ => None,
+            };
+            let strata_col = match design.strata.as_deref() {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
+            let pw_col = match design.pweight.as_deref() {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
+            let sub_col = match &subpop_var {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
+
+            let mut wvals = vec![1.0; n_all];
+            if let Some(pw_name) = &design.pweight {
+                weight_type = Some("pweight".to_string());
+                weight_exp = Some(format!("={pw_name}"));
+            }
+            for (r, m) in mask.iter_mut().enumerate().take(n_all) {
+                if !*m {
+                    continue;
+                }
+                if let Some(wc) = pw_col {
+                    match ds_ref.rows[r][wc].as_number() {
+                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] = x,
+                        _ => {
+                            *m = false;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(sc) = strata_col {
+                    if ds_ref.rows[r][sc].is_missing() {
+                        *m = false;
+                        continue;
+                    }
+                }
+                if let Some(pc) = psu_col {
+                    if ds_ref.rows[r][pc].is_missing() {
+                        *m = false;
+                        continue;
+                    }
+                }
+                if let Some(sbc) = sub_col {
+                    if ds_ref.rows[r][sbc].is_missing() {
+                        *m = false;
+                        continue;
+                    }
+                }
+            }
+            weight_values = Some(wvals.clone());
+
+            let mut full_mask = mask.clone();
+            let mut est_mask = mask.clone();
+            if let Some(sbc) = sub_col {
+                for r in 0..n_all {
+                    if est_mask[r] {
+                        let in_sub = matches!(ds_ref.rows[r][sbc].as_number(), Some(v) if v != 0.0);
+                        if !in_sub {
+                            est_mask[r] = false;
+                        }
+                    }
+                }
+            }
+            if !missing_ok {
+                for eq in &equations {
+                    for v in eq.depvars.iter().chain(eq.indepvars.iter()) {
+                        let col = ml_base_var_col(ds_ref, v)
+                            .ok_or_else(|| rc_err(111, format!("variable {v} not found")))?;
+                        for r in 0..n_all {
+                            if est_mask[r]
+                                && !matches!(ds_ref.rows[r][col], Cell::Number(x) if x.is_finite())
+                            {
+                                est_mask[r] = false;
+                                full_mask[r] = false;
+                            }
+                        }
+                    }
+                    if let Some(off) = &eq.offset {
+                        for r in 0..n_all {
+                            if est_mask[r]
+                                && !matches!(self.ml_eval_row_expr(ds_ref, r, off)?, Cell::Number(x) if x.is_finite())
+                            {
+                                est_mask[r] = false;
+                                full_mask[r] = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let svy_key = |c: &Cell| -> String {
+                match c {
+                    Cell::Number(x) => {
+                        let v = if *x == 0.0 { 0.0 } else { *x };
+                        format!("n:{}", v.to_bits())
+                    }
+                    Cell::String(s) => format!("s:{s}"),
+                    _ => "m".to_string(),
+                }
+            };
+            let mut all_pairs: Vec<(String, String)> = Vec::new();
+            let mut row_keys: Vec<Option<(String, String)>> = vec![None; n_all];
+            let mut strata_set: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            let mut psu_set: std::collections::HashSet<(String, String)> =
+                std::collections::HashSet::new();
+            let mut pop = 0.0;
+            let mut sub_pop = 0.0;
+            let mut n_tot = 0usize;
+            let mut n_sub = 0usize;
+            for r in 0..n_all {
+                if !full_mask[r] {
+                    continue;
+                }
+                let sk = strata_col
+                    .map(|c| svy_key(&ds_ref.rows[r][c]))
+                    .unwrap_or_else(|| "1".to_string());
+                let pk = psu_col
+                    .map(|c| svy_key(&ds_ref.rows[r][c]))
+                    .unwrap_or_else(|| r.to_string());
+                strata_set.insert(sk.clone());
+                psu_set.insert((sk.clone(), pk.clone()));
+                all_pairs.push((sk.clone(), pk.clone()));
+                row_keys[r] = Some((sk, pk));
+                pop += wvals[r];
+                n_tot += 1;
+                if est_mask[r] {
+                    sub_pop += wvals[r];
+                    n_sub += 1;
+                }
+            }
+            mask = est_mask;
+            svy_n_total = Some(n_tot);
+            if sub_col.is_some() {
+                svy_n_sub = Some(n_sub);
+                svy_subpop_size = Some(sub_pop);
+            }
+            svy_n_strata = Some(strata_set.len());
+            svy_n_psu = Some(psu_set.len());
+            svy_pop_size = Some(pop);
+            svy_full_mask = Some(full_mask);
+            svy_all_strata_psu = Some(all_pairs);
+            svy_row_keys = Some(row_keys);
+        } else if !missing_ok {
             for eq in &equations {
                 for v in eq.depvars.iter().chain(eq.indepvars.iter()) {
                     let col = ml_base_var_col(ds_ref, v)
@@ -930,11 +1533,11 @@ impl Interpreter {
         }
         self.globals.insert("ML_samp".to_string(), samp_name.clone());
 
-        // Set `$ML_y1`, `$ML_y2`, ... globals
+        // Set `$ML_y1`, `$ML_y2`, ... globals (one per depvar across all equations)
         let mut y_idx = 1usize;
         for eq in &equations {
-            if !eq.depvars.is_empty() {
-                self.globals.insert(format!("ML_y{y_idx}"), eq.depvars.join(" "));
+            for dv in &eq.depvars {
+                self.globals.insert(format!("ML_y{y_idx}"), dv.clone());
                 y_idx += 1;
             }
         }
@@ -962,6 +1565,19 @@ impl Interpreter {
             default_maxiter: maxiter,
             default_nolog: nolog,
             eval_count: 0,
+            lf0,
+            crittype_override: crittype_opt,
+            svy: svy_opt,
+            subpop_var,
+            svy_n_total,
+            svy_n_sub,
+            svy_n_strata,
+            svy_n_psu,
+            svy_pop_size,
+            svy_subpop_size,
+            svy_full_mask,
+            svy_all_strata_psu,
+            svy_row_keys,
         };
 
         // Parse constraints if given
@@ -1136,37 +1752,61 @@ impl Interpreter {
                 }
             }
         } else {
-            // Matrix name
-            let mname = main.split_whitespace().next().unwrap_or("");
-            let mat = resolve_matrix(
-                mname,
-                &self.matrices,
-                &self.r_matrices,
-                &self.e_matrices,
-                self.last_regression.as_ref(),
-            )
-            .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
-            if copy {
-                if mat.data.len() != st.k() {
+            let toks: Vec<&str> = main.split_whitespace().collect();
+            let parsed_nums: Option<Vec<f64>> = if !toks.is_empty() {
+                toks.iter()
+                    .map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+                    .collect()
+            } else {
+                None
+            };
+            if let Some(nums) = parsed_nums {
+                if nums.len() != st.k() && !skip {
                     return Err(rc_err(
                         503,
                         format!(
                             "ml init: initial value vector has {} elements, expected {}",
-                            mat.data.len(),
+                            nums.len(),
                             st.k()
                         ),
                     ));
                 }
-                st.b0 = mat.data.clone();
+                for (i, v) in nums.into_iter().take(st.k()).enumerate() {
+                    st.b0[i] = v;
+                }
             } else {
-                for j in 0..mat.data.len() {
-                    let eq = mat.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
-                    let eq = if eq == "_" { "" } else { eq };
-                    let cn = mat.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
-                    if let Some(idx) = st.param_index(eq, cn) {
-                        st.b0[idx] = mat.data[j];
-                    } else if !skip && !is_ml_base_or_omitted(cn) && j < st.k() {
-                        return Err(rc_err(111, format!("parameter {eq}:{cn} not found")));
+                // Matrix name
+                let mname = toks.first().copied().unwrap_or("");
+                let mat = resolve_matrix(
+                    mname,
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                )
+                .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                if copy {
+                    if mat.data.len() != st.k() {
+                        return Err(rc_err(
+                            503,
+                            format!(
+                                "ml init: initial value vector has {} elements, expected {}",
+                                mat.data.len(),
+                                st.k()
+                            ),
+                        ));
+                    }
+                    st.b0 = mat.data.clone();
+                } else {
+                    for j in 0..mat.data.len() {
+                        let eq = mat.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
+                        let eq = if eq == "_" { "" } else { eq };
+                        let cn = mat.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
+                        if let Some(idx) = st.param_index(eq, cn) {
+                            st.b0[idx] = mat.data[j];
+                        } else if !skip && !is_ml_base_or_omitted(cn) && j < st.k() {
+                            return Err(rc_err(111, format!("parameter {eq}:{cn} not found")));
+                        }
                     }
                 }
             }
@@ -1213,25 +1853,1093 @@ impl Interpreter {
         Ok(())
     }
 
+    fn exec_ml_report(&mut self, quiet: bool) -> Result<(), String> {
+        let Some(st) = self.ml_state.clone() else {
+            return Err(rc_err(119, "ml model not defined"));
+        };
+        if quiet {
+            return Ok(());
+        }
+        self.ml_emit(&format!(
+            "\nml model report\n  Method:     {}\n  Program:    {}\n  Equations:  {}\n  Parameters: {}\n",
+            st.method,
+            st.evaluator,
+            st.equations.len(),
+            st.k()
+        ));
+        if !st.title.is_empty() {
+            self.ml_emit(&format!("  Title:      {}\n", st.title));
+        }
+        if !st.is_mata {
+            let fixed = st.fixed_mask();
+            if let Ok((lnf, g, _)) = self.eval_ado_ml_full(&st, &st.b0, &fixed) {
+                if !is_miss(lnf) && lnf.is_finite() {
+                    self.ml_emit(&format!("  f(b) =      {lnf:.6}\n"));
+                    self.ml_emit("  Parameter       Value     Gradient\n");
+                    for j in 0..st.k() {
+                        let label = if st.equations.len() > 1 {
+                            format!("{}:{}", st.col_eqs[j], st.col_names[j])
+                        } else {
+                            st.col_names[j].clone()
+                        };
+                        let gv = g.get(j).copied().unwrap_or(f64::NAN);
+                        self.ml_emit(&format!("  {label:<12} {:>10.5} {:>12.5}\n", st.b0[j], gv));
+                    }
+                } else {
+                    self.ml_emit("  f(b) =      . (not feasible)\n");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_ml_footnote(&mut self, quiet: bool) -> Result<(), String> {
+        if !self.e_matrices.contains_key("b")
+            && !self.e_results.contains_key("cmd")
+            && self.ml_state.is_none()
+        {
+            return Err(rc_err(301, "last estimates not found"));
+        }
+        if quiet {
+            return Ok(());
+        }
+        if let Some(Cell::Number(0.0)) = self.e_results.get("converged") {
+            self.ml_emit("Warning: convergence not achieved\n");
+        }
+        if let Some(Cell::Number(rc)) = self.e_results.get("rc") {
+            if rc.is_finite() && *rc != 0.0 {
+                self.ml_emit(&format!("Note: return code = {}\n", rc.round() as i64));
+            }
+        }
+        if let (Some(Cell::Number(ng)), Some(Cell::String(cv))) =
+            (self.e_results.get("N_clust"), self.e_results.get("clustvar"))
+        {
+            self.ml_emit(&format!(
+                "(Std. err. adjusted for {} clusters in {cv})\n",
+                ng.round() as i64
+            ));
+        }
+        if let Some(cns) = self.e_matrices.get("Cns") {
+            self.ml_emit(&format!("({} constraint(s) imposed)\n", cns.rows));
+        }
+        Ok(())
+    }
+
     fn exec_ml_display(&mut self, tail: &str, quiet: bool) -> Result<(), String> {
         if quiet {
             return Ok(());
         }
         let (_, opts) = split_comma(tail.trim());
         let mut level = self.level;
+        let mut noheader = false;
+        let mut notable = false;
+        let mut diopts = MlDisplayOpts::default();
         for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
             if let Some(lv) = parse_paren_option(&tok, &["level", "lev"]) {
                 let env = self.scalar_env();
                 if let Cell::Number(v) = evaluate(lv.trim(), &env)? {
                     level = v;
                 }
+            } else if low == "noheader" || low == "nohead" {
+                noheader = true;
+            } else if low == "notable" || low == "notab" {
+                notable = true;
+            } else if low == "coeflegend" || low == "coefleg" || low == "coefle" || low == "coefl" {
+                diopts.coeflegend = true;
+            } else if low == "eform" || low == "efor" || low == "efo" || low == "ef" {
+                diopts.eform = Some("exp(b)".to_string());
+            } else if let Some(ef) = parse_paren_option(&tok, &["eform", "efor", "efo", "ef"]) {
+                let s = strip_quotes(ef.trim()).trim().to_string();
+                diopts.eform = Some(if s.is_empty() {
+                    "exp(b)".to_string()
+                } else {
+                    s
+                });
+            } else if low == "first" || low == "firs" || low == "fir" {
+                diopts.first = true;
+            } else if let Some(cf) =
+                parse_paren_option(&tok, &["cformat", "cform", "cfor", "cfo", "cf"])
+            {
+                diopts.cformat = Some(cf.trim().to_string());
             }
         }
+        if !self.e_matrices.contains_key("b") {
+            if self.e_results.contains_key("cmd") {
+                return Ok(());
+            }
+            return Err(rc_err(301, "last estimates not found"));
+        }
+        if !noheader {
+            self.emit_ml_header();
+        }
+        if !notable {
+            let freeparm_eqs: Vec<String> = self
+                .ml_state
+                .as_ref()
+                .map(|st| {
+                    st.equations
+                        .iter()
+                        .filter(|e| e.freeparm)
+                        .map(|e| e.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.emit_ml_coef_table(level, &freeparm_eqs, &diopts)?;
+        }
+        Ok(())
+    }
+
+    fn emit_ml_header(&self) {
+        let title = match self.e_results.get("title") {
+            Some(Cell::String(s)) => s.as_str(),
+            _ => "",
+        };
+        if !title.is_empty() {
+            self.ml_emit(&format!("\n{title}\n"));
+        }
+        let n_obs = self
+            .e_results
+            .get("N")
+            .and_then(Cell::as_number)
+            .map(|v| v.round() as i64);
+        let lnf = self.e_results.get("ll").and_then(Cell::as_number);
+        let chi2 = self.e_results.get("chi2").and_then(Cell::as_number);
+        let pv = self.e_results.get("p").and_then(Cell::as_number);
+        let crit_label = match self.e_results.get("crittype") {
+            Some(Cell::String(s)) if s.eq_ignore_ascii_case("log pseudolikelihood") => {
+                "Log pseudolikelihood"
+            }
+            Some(Cell::String(s)) if !s.is_empty() && !s.eq_ignore_ascii_case("log likelihood") => {
+                s.as_str()
+            }
+            _ => "Log likelihood",
+        };
+        let chi2type = match self.e_results.get("chi2type") {
+            Some(Cell::String(s)) if !s.is_empty() => s.as_str(),
+            _ => "Wald",
+        };
+        let df_w: Option<usize> = if chi2type.eq_ignore_ascii_case("LR") {
+            self.e_results
+                .get("df_m")
+                .and_then(Cell::as_number)
+                .map(|v| v.round().max(0.0) as usize)
+        } else {
+            self.e_matrices
+                .get("b")
+                .map(|bm| {
+                    (0..bm.cols)
+                        .filter(|&j| bm.col_names.get(j).map(|s| s != "_cons").unwrap_or(true))
+                        .count()
+                })
+                .or_else(|| {
+                    self.e_results
+                        .get("df_m")
+                        .and_then(Cell::as_number)
+                        .map(|v| v.round().max(0.0) as usize)
+                })
+        };
+        if let (Some(n), Some(ll), Some(w), Some(p), Some(df)) = (n_obs, lnf, chi2, pv, df_w) {
+            let crit_lhs = format!("{crit_label} = {ll:.6}");
+            let chi2_lhs = format!("{chi2type} chi2({df})");
+            self.ml_emit(&format!(
+                "{:<48}Number of obs = {:>10}\n{:<48}{chi2_lhs:<13} = {:>10.2}\n{crit_lhs:<48}Prob > chi2   = {:>10.4}\n\n",
+                "", n, "", w, p
+            ));
+        } else if let (Some(n), Some(ll)) = (n_obs, lnf) {
+            self.ml_emit(&format!(
+                "Number of obs = {n:>10}\n{crit_label} = {ll:>12.6}\n\n"
+            ));
+        }
+    }
+
+    fn emit_ml_coef_table(
+        &mut self,
+        level: f64,
+        freeparm_eqs: &[String],
+        diopts: &MlDisplayOpts,
+    ) -> Result<(), String> {
+        let is_robust = matches!(
+            self.e_results.get("vcetype"),
+            Some(Cell::String(s)) if s == "Robust"
+        );
+        let is_opg = matches!(
+            self.e_results.get("vcetype"),
+            Some(Cell::String(s)) if s == "OPG"
+        );
+        let use_custom = is_robust
+            || is_opg
+            || !freeparm_eqs.is_empty()
+            || diopts.coeflegend
+            || diopts.eform.is_some()
+            || diopts.first
+            || diopts.cformat.is_some();
+        if !use_custom {
+            let saved_level = self.level;
+            self.level = level;
+            let res = self.exec_coef_table(&format!(", level({level})"), false);
+            self.level = saved_level;
+            return res;
+        }
+        // Populate r(table) via exec_coef_table quietly, then emit with custom styling.
         let saved_level = self.level;
         self.level = level;
-        let res = self.exec_coef_table(&format!(", level({level})"), quiet);
+        let res = self.exec_coef_table(&format!(", level({level})"), true);
         self.level = saved_level;
-        res
+        res?;
+        if self.options.quiet {
+            return Ok(());
+        }
+        let Some(table) = self.r_matrices.get("table").cloned() else {
+            return Ok(());
+        };
+        let depvar = self
+            .e_results
+            .get("depvar")
+            .map(format_cell_for_display)
+            .unwrap_or_default();
+        let df_exists = self.e_results.get("df_r").and_then(Cell::as_number).is_some();
+        let stat = if df_exists { "t" } else { "z" };
+        let k = table.cols;
+        let dash = "-".repeat(78);
+        let ci_head = format!("[{}% conf. interval]", coef_table::fmt_level(level));
+        let pcol = format!("P>|{stat}|");
+        let coef_hdr = diopts.eform.as_deref().unwrap_or("Coefficient");
+        let mut out = String::new();
+        out.push_str(&format!("{dash}\n"));
+        if diopts.coeflegend {
+            out.push_str(&format!("{depvar:>12} | {coef_hdr:>11}  Legend\n"));
+        } else if is_robust {
+            out.push_str(&format!("{:>12} |               Robust\n", ""));
+            out.push_str(&format!(
+                "{depvar:>12} | {coef_hdr:>11}  std. err.      {stat}    {pcol}     {ci_head}\n"
+            ));
+        } else if is_opg {
+            out.push_str(&format!("{:>12} |               OPG\n", ""));
+            out.push_str(&format!(
+                "{depvar:>12} | {coef_hdr:>11}  std. err.      {stat}    {pcol}     {ci_head}\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "{depvar:>12} | {coef_hdr:>11}  Std. err.      {stat}    {pcol}     {ci_head}\n"
+            ));
+        }
+        out.push_str(&format!("{}+{}\n", "-".repeat(13), "-".repeat(64)));
+        let first_eq = table.col_eqs.first().map(|s| s.as_str()).unwrap_or("");
+        let multi_eq = {
+            let mut eqs: Vec<&str> = table
+                .col_eqs
+                .iter()
+                .map(|s| if s == "_" { "" } else { s.as_str() })
+                .filter(|s| !s.is_empty())
+                .collect();
+            eqs.sort_unstable();
+            eqs.dedup();
+            eqs.len() > 1
+        };
+        let mut last_eq = String::new();
+        let exp_f = |x: f64| if x.is_finite() { x.exp() } else { x };
+        for j in 0..k {
+            let eq = table.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
+            if diopts.first && eq != first_eq {
+                continue;
+            }
+            let name = table.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
+            let eq_label = if eq == "_" { "" } else { eq };
+            let is_fp = !eq_label.is_empty()
+                && name == "_cons"
+                && freeparm_eqs.iter().any(|fp| fp == eq_label);
+            let nm: String = if is_fp {
+                format!("/{eq_label}").chars().take(12).collect()
+            } else {
+                if !eq_label.is_empty() && eq_label != last_eq {
+                    out.push_str(&format!("{eq_label:<12} |\n"));
+                    last_eq = eq_label.to_string();
+                }
+                name.chars().take(12).collect()
+            };
+            let bj = table.data[j];
+            let se = table.data[k + j];
+            let zj = table.data[2 * k + j];
+            let p = table.data[3 * k + j];
+            let ll = table.data[4 * k + j];
+            let ul = table.data[5 * k + j];
+            let (bj_d, se_d, ll_d, ul_d) = if diopts.eform.is_some() {
+                let eb = exp_f(bj);
+                let se_e = if se.is_finite() && eb.is_finite() {
+                    se * eb
+                } else {
+                    se
+                };
+                (eb, se_e, exp_f(ll), exp_f(ul))
+            } else {
+                (bj, se, ll, ul)
+            };
+            if diopts.coeflegend {
+                let legend = if is_fp {
+                    format!("_b[/{eq_label}]")
+                } else if multi_eq && !eq_label.is_empty() {
+                    format!("_b[{eq_label}:{name}]")
+                } else {
+                    format!("_b[{name}]")
+                };
+                out.push_str(&format!(
+                    "{nm:>12} |{:>11}  {legend}\n",
+                    coef_table::fmt_with_cformat(bj_d, 9, diopts.cformat.as_deref()),
+                ));
+            } else {
+                let zs = if zj.is_finite() {
+                    format!("{zj:.2}")
+                } else {
+                    ".".to_string()
+                };
+                let ps = if p.is_finite() {
+                    format!("{p:.3}")
+                } else {
+                    ".".to_string()
+                };
+                out.push_str(&format!(
+                    "{nm:>12} |{:>11}{:>11}{zs:>9}{ps:>8}{:>13}{:>12}\n",
+                    coef_table::fmt_with_cformat(bj_d, 9, diopts.cformat.as_deref()),
+                    coef_table::fmt_with_cformat(se_d, 9, diopts.cformat.as_deref()),
+                    coef_table::fmt_with_cformat(ll_d, 9, diopts.cformat.as_deref()),
+                    coef_table::fmt_with_cformat(ul_d, 9, diopts.cformat.as_deref()),
+                ));
+            }
+        }
+        out.push_str(&format!("{dash}\n"));
+        self.ml_emit(&out);
+        Ok(())
+    }
+
+    /// Compute observation-level equation scores `d ln L_i / d (xb_m)` over `sample_idx`
+    /// for each requested equation index in `eq_indices`.
+    /// Works for ado `lf`/`lf0` (via central finite differences on `xb_m`, 2 calls per eq)
+    /// and ado `lf1`/`lf2` (analytic equation score variables, 1 call total).
+    fn eval_ado_ml_eq_scores(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        sample_idx: &[usize],
+        eq_indices: &[usize],
+    ) -> Result<Vec<Vec<f64>>, String> {
+        let ns = sample_idx.len();
+        if ns == 0 || eq_indices.is_empty() {
+            return Ok(vec![Vec::new(); eq_indices.len()]);
+        }
+        if let Some(cur) = self.ml_state.as_mut() {
+            cur.eval_count += 1;
+        }
+        if st.method == "lf" || st.method == "lf0" {
+            let lnf_var = self.ml_fresh_name("__ml_lnf");
+            let n_all = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(2000, "no observations"))?
+                .row_count();
+            let mut added_vars = Vec::with_capacity(1 + st.equations.len());
+            {
+                let ds_mut = self.dataset.as_mut().unwrap();
+                ds_mut.add_variable(
+                    lnf_var.clone(),
+                    VariableType::Double,
+                    vec![Cell::Missing; n_all],
+                )?;
+            }
+            added_vars.push(lnf_var.clone());
+
+            let mut xb_vars = Vec::with_capacity(st.equations.len());
+            let mut xb_vals: Vec<Vec<f64>> = Vec::with_capacity(st.equations.len());
+            let mut col_off = 0usize;
+            for (ei, eq) in st.equations.iter().enumerate() {
+                let xb_var = self.ml_fresh_name(&format!("__ml_xb{}_", ei + 1));
+                let mut cells = vec![Cell::Missing; n_all];
+                let mut base = Vec::with_capacity(ns);
+                let ds = self.dataset.as_ref().unwrap();
+                for &r in sample_idx {
+                    let mut val = 0.0;
+                    for (j, v) in eq.indepvars.iter().enumerate() {
+                        if let Some(xv) = ml_eval_term(ds, r, v) {
+                            val += xv * b[col_off + j];
+                        }
+                    }
+                    if !eq.noconst {
+                        val += b[col_off + eq.indepvars.len()];
+                    }
+                    if let Some(off_expr) = &eq.offset {
+                        if let Cell::Number(ov) = self.ml_eval_row_expr(ds, r, off_expr)? {
+                            val += ov;
+                        }
+                    }
+                    cells[r] = Cell::Number(val);
+                    base.push(val);
+                }
+                col_off += eq.indepvars.len() + usize::from(!eq.noconst);
+                let ds_mut = self.dataset.as_mut().unwrap();
+                ds_mut.add_variable(xb_var.clone(), VariableType::Double, cells)?;
+                xb_vars.push(xb_var.clone());
+                xb_vals.push(base);
+                added_vars.push(xb_var);
+            }
+
+            let cmd = format!("{} {} {}", st.evaluator, lnf_var, xb_vars.join(" "));
+            let saved_r = std::mem::take(&mut self.r_results);
+            let saved_rm = std::mem::take(&mut self.r_matrices);
+            let mut out = Vec::with_capacity(eq_indices.len());
+            let mut eval_err: Option<String> = None;
+
+            for &ei in eq_indices {
+                let xb_name = &xb_vars[ei];
+                let base = &xb_vals[ei];
+                let eps: Vec<f64> = base.iter().map(|&v| 1e-6 * v.abs().max(1.0)).collect();
+
+                // Forward perturbation: xb_ei + eps
+                {
+                    let ds_mut = self.dataset.as_mut().unwrap();
+                    let xb_col = ds_mut.column_index(xb_name).unwrap();
+                    let lnf_col = ds_mut.column_index(&lnf_var).unwrap();
+                    for (pos, &r) in sample_idx.iter().enumerate() {
+                        ds_mut.rows[r][xb_col] = Cell::Number(base[pos] + eps[pos]);
+                        ds_mut.rows[r][lnf_col] = Cell::Missing;
+                    }
+                }
+                if let Err(e) = self.exec_command_line(&cmd, true) {
+                    eval_err = Some(e);
+                    break;
+                }
+                let lp: Vec<f64> = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    match ds.column_index(&lnf_var) {
+                        Ok(col) => sample_idx
+                            .iter()
+                            .map(|&r| match ds.rows[r][col] {
+                                Cell::Number(x) if x.is_finite() => x,
+                                _ => f64::NAN,
+                            })
+                            .collect(),
+                        Err(_) => vec![f64::NAN; ns],
+                    }
+                };
+
+                // Backward perturbation: xb_ei - eps
+                {
+                    let ds_mut = self.dataset.as_mut().unwrap();
+                    let xb_col = ds_mut.column_index(xb_name).unwrap();
+                    let lnf_col = ds_mut.column_index(&lnf_var).unwrap();
+                    for (pos, &r) in sample_idx.iter().enumerate() {
+                        ds_mut.rows[r][xb_col] = Cell::Number(base[pos] - eps[pos]);
+                        ds_mut.rows[r][lnf_col] = Cell::Missing;
+                    }
+                }
+                if let Err(e) = self.exec_command_line(&cmd, true) {
+                    eval_err = Some(e);
+                    break;
+                }
+                let lm: Vec<f64> = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    match ds.column_index(&lnf_var) {
+                        Ok(col) => sample_idx
+                            .iter()
+                            .map(|&r| match ds.rows[r][col] {
+                                Cell::Number(x) if x.is_finite() => x,
+                                _ => f64::NAN,
+                            })
+                            .collect(),
+                        Err(_) => vec![f64::NAN; ns],
+                    }
+                };
+
+                // Restore xb_ei to baseline
+                {
+                    let ds_mut = self.dataset.as_mut().unwrap();
+                    let xb_col = ds_mut.column_index(xb_name).unwrap();
+                    for (pos, &r) in sample_idx.iter().enumerate() {
+                        ds_mut.rows[r][xb_col] = Cell::Number(base[pos]);
+                    }
+                }
+
+                let mut g = Vec::with_capacity(ns);
+                for pos in 0..ns {
+                    let val = if lp[pos].is_finite() && lm[pos].is_finite() {
+                        (lp[pos] - lm[pos]) / (2.0 * eps[pos])
+                    } else {
+                        f64::NAN
+                    };
+                    g.push(val);
+                }
+                out.push(g);
+            }
+
+            self.r_results = saved_r;
+            self.r_matrices = saved_rm;
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                for vn in added_vars.iter().rev() {
+                    let _ = ds_mut.drop_variable(vn);
+                }
+            }
+            if let Some(e) = eval_err {
+                return Err(e);
+            }
+            Ok(out)
+        } else if st.method == "lf1" || st.method == "lf2" {
+            let k = st.k();
+            let b_name = self.ml_fresh_name("__ml_b");
+            let lnf_var = self.ml_fresh_name("__ml_lnf");
+            let h_name = self.ml_fresh_name("__ml_H");
+            let m_eq = st.equations.len();
+            let n_all = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(2000, "no observations"))?
+                .row_count();
+            let b_mat = StataMatrix {
+                rows: 1,
+                cols: k,
+                data: b.to_vec(),
+                row_names: vec!["y1".to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: st.col_names.clone(),
+                col_eqs: st.col_eqs.clone(),
+            };
+            self.matrices.insert(b_name.clone(), b_mat);
+            let mut added_vars = Vec::with_capacity(1 + m_eq);
+            {
+                let ds_mut = self.dataset.as_mut().unwrap();
+                ds_mut.add_variable(
+                    lnf_var.clone(),
+                    VariableType::Double,
+                    vec![Cell::Missing; n_all],
+                )?;
+            }
+            added_vars.push(lnf_var.clone());
+            let mut g_vars = Vec::with_capacity(m_eq);
+            for ei in 0..m_eq {
+                let gv = self.ml_fresh_name(&format!("__ml_g{}_", ei + 1));
+                let ds_mut = self.dataset.as_mut().unwrap();
+                ds_mut.add_variable(
+                    gv.clone(),
+                    VariableType::Double,
+                    vec![Cell::Missing; n_all],
+                )?;
+                g_vars.push(gv.clone());
+                added_vars.push(gv);
+            }
+            let cmd = if st.method == "lf2" {
+                format!(
+                    "{} 1 {} {} {} {}",
+                    st.evaluator,
+                    b_name,
+                    lnf_var,
+                    g_vars.join(" "),
+                    h_name
+                )
+            } else {
+                format!(
+                    "{} 1 {} {} {}",
+                    st.evaluator,
+                    b_name,
+                    lnf_var,
+                    g_vars.join(" ")
+                )
+            };
+            let saved_r = std::mem::take(&mut self.r_results);
+            let saved_rm = std::mem::take(&mut self.r_matrices);
+            let run_res = self.exec_command_line(&cmd, true);
+            self.r_results = saved_r;
+            self.r_matrices = saved_rm;
+            let mut out = Vec::with_capacity(eq_indices.len());
+            if run_res.is_ok() {
+                let ds = self.dataset.as_ref().unwrap();
+                for &ei in eq_indices {
+                    let g = match ds.column_index(&g_vars[ei]) {
+                        Ok(col) => sample_idx
+                            .iter()
+                            .map(|&r| match ds.rows[r][col] {
+                                Cell::Number(x) if x.is_finite() => x,
+                                _ => f64::NAN,
+                            })
+                            .collect(),
+                        Err(_) => vec![f64::NAN; ns],
+                    };
+                    out.push(g);
+                }
+            }
+            self.matrices.remove(&h_name);
+            self.matrices.remove(&b_name);
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                for vn in added_vars.iter().rev() {
+                    let _ = ds_mut.drop_variable(vn);
+                }
+            }
+            run_res?;
+            Ok(out)
+        } else {
+            Err(rc_err(
+                198,
+                format!("ml score: observation-level scores not supported for method {}", st.method),
+            ))
+        }
+    }
+
+    /// Reconstruct an `MlModelState` from active `e()` results (used by `ml score`
+    /// after `ml maximize` cleared `ml_state`).
+    fn reconstruct_ml_state_from_e(&self) -> Option<(MlModelState, Vec<f64>)> {
+        match self.e_results.get("cmd") {
+            Some(Cell::String(s)) if s == "ml" => {}
+            _ => return None,
+        }
+        let method = match self.e_results.get("ml_method") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return None,
+        };
+        let evaluator = match self.e_results.get("user") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => return None,
+        };
+        let b_mat = self.e_matrices.get("b")?;
+        let n_all = self.dataset.as_ref()?.row_count();
+        let mut equations: Vec<MlEq> = Vec::new();
+        for j in 0..b_mat.cols {
+            let eq_name = b_mat
+                .col_eqs
+                .get(j)
+                .cloned()
+                .unwrap_or_else(|| "eq1".to_string());
+            let cn = b_mat.col_names.get(j).cloned().unwrap_or_default();
+            if equations.last().map(|e| e.name.as_str()) != Some(eq_name.as_str()) {
+                equations.push(MlEq {
+                    name: eq_name,
+                    depvars: Vec::new(),
+                    indepvars: Vec::new(),
+                    noconst: true,
+                    offset: None,
+                    freeparm: false,
+                });
+            }
+            let eq = equations.last_mut().unwrap();
+            if cn == "_cons" {
+                eq.noconst = false;
+            } else {
+                eq.indepvars.push(cn);
+            }
+        }
+        if equations.is_empty() {
+            return None;
+        }
+        if let Some(Cell::String(dv)) = self.e_results.get("depvar") {
+            equations[0].depvars = dv.split_whitespace().map(|s| s.to_string()).collect();
+        }
+        let sample_mask = match self.e_sample.as_ref() {
+            Some(es) if es.len() == n_all => es.clone(),
+            _ => vec![true; n_all],
+        };
+        let st = MlModelState {
+            method,
+            evaluator,
+            is_mata: false,
+            mata_handle_name: None,
+            equations,
+            col_names: b_mat.col_names.clone(),
+            col_eqs: b_mat.col_eqs.clone(),
+            b0: b_mat.data.clone(),
+            sample_mask,
+            sample_var: None,
+            weight_type: None,
+            weight_exp: None,
+            weight_values: None,
+            vce_type: "oim".to_string(),
+            cluster_var: None,
+            cluster_ids: None,
+            constraints: Vec::new(),
+            title: String::new(),
+            obs_override: None,
+            default_maxiter: 0,
+            default_nolog: true,
+            eval_count: 0,
+            lf0: None,
+            crittype_override: None,
+            svy: false,
+            subpop_var: None,
+            svy_n_total: None,
+            svy_n_sub: None,
+            svy_n_strata: None,
+            svy_n_psu: None,
+            svy_pop_size: None,
+            svy_subpop_size: None,
+            svy_full_mask: None,
+            svy_all_strata_psu: None,
+            svy_row_keys: None,
+        };
+        Some((st, b_mat.data.clone()))
+    }
+
+    /// `[R] ml score newvar [if] [in] [, equation(eq) missing]`
+    fn exec_ml_score(&mut self, tail: &str, quiet: bool) -> Result<(), String> {
+        let _ = quiet;
+        let (main, opts) = split_comma(tail.trim());
+        let (main_no_q, quals) = split_qualifiers(main.trim())?;
+        let mut tokens: Vec<&str> = main_no_q.split_whitespace().collect();
+        if tokens.is_empty() {
+            return Err(rc_err(198, "ml score: new variable name required"));
+        }
+        let mut var_type = VariableType::Double;
+        if tokens.len() >= 2 {
+            match tokens[0].to_ascii_lowercase().as_str() {
+                "byte" => { var_type = VariableType::Byte; tokens.remove(0); }
+                "int" => { var_type = VariableType::Int; tokens.remove(0); }
+                "long" => { var_type = VariableType::Long; tokens.remove(0); }
+                "float" => { var_type = VariableType::Float; tokens.remove(0); }
+                "double" => { var_type = VariableType::Double; tokens.remove(0); }
+                _ => {}
+            }
+        }
+        let newvar = tokens[0].to_string();
+        let mut eq_spec: Option<String> = None;
+        let mut missing_ok = false;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if let Some(ev) = parse_paren_option(
+                &tok,
+                &["equation", "equatio", "equati", "equat", "equa", "equ", "eq"],
+            ) {
+                eq_spec = Some(ev.trim().to_string());
+            } else if low == "missing" || low == "missin" || low == "missi" {
+                missing_ok = true;
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("ml score: option {tok} not allowed")));
+            }
+        }
+
+        let (st, b_vec, restored_globals) = if let Some(cur) = self.ml_state.clone() {
+            let b_vec = match (self.e_results.get("cmd"), self.e_matrices.get("b")) {
+                (Some(Cell::String(cmd)), Some(bm)) if cmd == "ml" && bm.cols == cur.k() => {
+                    bm.data.clone()
+                }
+                _ => cur.b0.clone(),
+            };
+            (cur, b_vec, false)
+        } else if let Some((rec_st, b_vec)) = self.reconstruct_ml_state_from_e() {
+            (rec_st, b_vec, true)
+        } else {
+            return Err(rc_err(119, "ml model not defined"));
+        };
+
+        if st.is_mata {
+            return Err(rc_err(
+                198,
+                "ml score: Mata evaluators are not supported by ml score",
+            ));
+        }
+
+        let eq_idx = if let Some(spec) = eq_spec {
+            let stripped = spec.strip_prefix('#').unwrap_or(spec.as_str());
+            if let Ok(n) = stripped.parse::<usize>() {
+                if n == 0 || n > st.equations.len() {
+                    return Err(rc_err(303, format!("equation {spec} not found")));
+                }
+                n - 1
+            } else if let Some(pos) = st.equations.iter().position(|e| e.name == spec) {
+                pos
+            } else {
+                return Err(rc_err(303, format!("equation {spec} not found")));
+            }
+        } else {
+            0
+        };
+
+        let (n_all, sample_idx) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(2000, "no observations"))?;
+            if ds.column_index(&newvar).is_ok() {
+                return Err(rc_err(110, format!("variable {newvar} already defined")));
+            }
+            let n_all = ds.row_count();
+            let mut qmask = self.selected_mask(ds, &quals)?;
+            if !missing_ok && st.sample_mask.len() == n_all {
+                for (r, m) in qmask.iter_mut().enumerate() {
+                    *m = *m && st.sample_mask[r];
+                }
+            }
+            let idx: Vec<usize> = qmask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &ok)| if ok { Some(i) } else { None })
+                .collect();
+            (n_all, idx)
+        };
+
+        // Temporarily bind `$ML_y*` and `$ML_samp` if reconstructed from `e()`.
+        let mut saved_globals: Vec<(String, Option<String>)> = Vec::new();
+        let mut temp_samp_var: Option<String> = None;
+        if restored_globals {
+            let mut y_idx = 1usize;
+            for eq in &st.equations {
+                for dv in &eq.depvars {
+                    let key = format!("ML_y{y_idx}");
+                    saved_globals.push((key.clone(), self.globals.insert(key, dv.clone())));
+                    y_idx += 1;
+                }
+            }
+            let samp_name = self.ml_fresh_name("__ml_samp");
+            let samp_cells: Vec<Cell> = (0..n_all)
+                .map(|r| {
+                    let ok = st.sample_mask.get(r).copied().unwrap_or(false);
+                    Cell::Number(if ok { 1.0 } else { 0.0 })
+                })
+                .collect();
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                ds_mut.add_variable(samp_name.clone(), VariableType::Byte, samp_cells)?;
+            }
+            saved_globals.push((
+                "ML_samp".to_string(),
+                self.globals.insert("ML_samp".to_string(), samp_name.clone()),
+            ));
+            temp_samp_var = Some(samp_name);
+        }
+
+        let scores_res = self.eval_ado_ml_eq_scores(&st, &b_vec, &sample_idx, &[eq_idx]);
+
+        if let Some(sv) = temp_samp_var {
+            if let Some(ds_mut) = self.dataset.as_mut() {
+                let _ = ds_mut.drop_variable(&sv);
+            }
+        }
+        for (key, prev) in saved_globals {
+            if let Some(v) = prev {
+                self.globals.insert(key, v);
+            } else {
+                self.globals.remove(&key);
+            }
+        }
+
+        let g_vec = scores_res?.into_iter().next().unwrap_or_default();
+        let mut cells = vec![Cell::Missing; n_all];
+        for (pos, &r) in sample_idx.iter().enumerate() {
+            if let Some(&v) = g_vec.get(pos) {
+                if v.is_finite() {
+                    cells[r] = Cell::Number(v);
+                }
+            }
+        }
+        let ds_mut = self.dataset.as_mut().unwrap();
+        ds_mut.add_variable(newvar, var_type, cells)?;
+        Ok(())
+    }
+
+    /// Compute observation-level parameter score vectors (`ns x k`, row-major) over `sample_mask`.
+    fn compute_ado_obs_scores(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+    ) -> Result<Option<(Vec<usize>, Vec<f64>)>, String> {
+        if !matches!(st.method.as_str(), "lf" | "lf0" | "lf1" | "lf2") {
+            return Ok(None);
+        }
+        let k = st.k();
+        let sample_idx = st.sample_indices();
+        let ns = sample_idx.len();
+        if ns == 0 {
+            return Ok(None);
+        }
+        let eq_indices: Vec<usize> = (0..st.equations.len()).collect();
+        let eq_scores = self.eval_ado_ml_eq_scores(st, b, &sample_idx, &eq_indices)?;
+
+        // Expand equation scores to observation-level k-vector parameter scores s_i
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let mut obs_scores = vec![0.0; ns * k];
+        for pos in 0..ns {
+            let r = sample_idx[pos];
+            let mut col_off = 0usize;
+            for (ei, eq) in st.equations.iter().enumerate() {
+                let gi = eq_scores[ei][pos];
+                if gi.is_finite() {
+                    for (j, v) in eq.indepvars.iter().enumerate() {
+                        if let Some(xv) = ml_eval_term(ds, r, v) {
+                            obs_scores[pos * k + col_off + j] = gi * xv;
+                        }
+                    }
+                    if !eq.noconst {
+                        obs_scores[pos * k + col_off + eq.indepvars.len()] = gi;
+                    }
+                }
+                col_off += eq.indepvars.len() + usize::from(!eq.noconst);
+            }
+        }
+        Ok(Some((sample_idx, obs_scores)))
+    }
+
+    /// Compute OPG variance matrix `V_opg = (G'G)^{-1}` (respecting fixed constraints).
+    fn compute_ado_opg_vce(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        fixed: &[bool],
+    ) -> Result<Option<Mat>, String> {
+        let Some((sample_idx, obs_scores)) = self.compute_ado_obs_scores(st, b)? else {
+            return Ok(None);
+        };
+        let k = st.k();
+        let ns = sample_idx.len();
+        let mut neg_opg = vec![0.0; k * k];
+        for pos in 0..ns {
+            let r = sample_idx[pos];
+            let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+            for a in 0..k {
+                let sa = obs_scores[pos * k + a];
+                for c in 0..k {
+                    neg_opg[a * k + c] -= wi * sa * obs_scores[pos * k + c];
+                }
+            }
+        }
+        let v_opg = sym_neg_inv_constrained(&Mat { r: k, c: k, d: neg_opg }, fixed)?;
+        Ok(Some(v_opg))
+    }
+
+    /// Compute sandwich VCE `V_rob = B * M * B` where `B = (-H)^{-1}` and `M` is the
+    /// outer product of observation (or cluster-summed) parameter score vectors.
+    fn compute_ado_sandwich_vce(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        v_mb: &Mat,
+    ) -> Result<Option<Mat>, String> {
+        let Some((sample_idx, obs_scores)) = self.compute_ado_obs_scores(st, b)? else {
+            return Ok(None);
+        };
+        let k = st.k();
+        let ns = sample_idx.len();
+
+        let mut meat = vec![0.0; k * k];
+        if st.vce_type == "linearized" {
+            let mut strata_psus: std::collections::BTreeMap<
+                String,
+                std::collections::BTreeMap<String, Vec<f64>>,
+            > = std::collections::BTreeMap::new();
+            if let Some(pairs) = &st.svy_all_strata_psu {
+                for (sk, pk) in pairs {
+                    strata_psus
+                        .entry(sk.clone())
+                        .or_default()
+                        .entry(pk.clone())
+                        .or_insert_with(|| vec![0.0; k]);
+                }
+            }
+            if let Some(row_keys) = &st.svy_row_keys {
+                for pos in 0..ns {
+                    let r = sample_idx[pos];
+                    let Some((sk, pk)) = row_keys.get(r).and_then(|o| o.as_ref()) else {
+                        continue;
+                    };
+                    let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                    let entry = strata_psus
+                        .entry(sk.clone())
+                        .or_default()
+                        .entry(pk.clone())
+                        .or_insert_with(|| vec![0.0; k]);
+                    for j in 0..k {
+                        entry[j] += wi * obs_scores[pos * k + j];
+                    }
+                }
+            }
+            for psu_map in strata_psus.values() {
+                let n_h = psu_map.len();
+                if n_h < 2 {
+                    continue;
+                }
+                let mut u_bar = vec![0.0; k];
+                for u_hi in psu_map.values() {
+                    for j in 0..k {
+                        u_bar[j] += u_hi[j];
+                    }
+                }
+                for v in &mut u_bar {
+                    *v /= n_h as f64;
+                }
+                let mult = n_h as f64 / (n_h - 1) as f64;
+                for u_hi in psu_map.values() {
+                    for a in 0..k {
+                        let da = u_hi[a] - u_bar[a];
+                        for c in 0..k {
+                            meat[a * k + c] += mult * da * (u_hi[c] - u_bar[c]);
+                        }
+                    }
+                }
+            }
+        } else if st.vce_type == "cluster" {
+            if let Some(cids) = &st.cluster_ids {
+                let mut by_c: std::collections::BTreeMap<i64, Vec<f64>> =
+                    std::collections::BTreeMap::new();
+                for pos in 0..ns.min(cids.len()) {
+                    let r = sample_idx[pos];
+                    let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                    let entry = by_c.entry(cids[pos]).or_insert_with(|| vec![0.0; k]);
+                    for j in 0..k {
+                        entry[j] += wi * obs_scores[pos * k + j];
+                    }
+                }
+                let nc = by_c.len() as f64;
+                let mult = if nc > 1.0 { nc / (nc - 1.0) } else { 1.0 };
+                for sv in by_c.values() {
+                    for a in 0..k {
+                        for c in 0..k {
+                            meat[a * k + c] += mult * sv[a] * sv[c];
+                        }
+                    }
+                }
+            }
+        } else {
+            let mult = if ns > 1 {
+                ns as f64 / (ns - 1) as f64
+            } else {
+                1.0
+            };
+            for pos in 0..ns {
+                let r = sample_idx[pos];
+                let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                let w2 = mult * wi * wi;
+                for a in 0..k {
+                    let sa = obs_scores[pos * k + a];
+                    for c in 0..k {
+                        meat[a * k + c] += w2 * sa * obs_scores[pos * k + c];
+                    }
+                }
+            }
+        }
+
+        // V_rob = B * meat * B
+        let mut tmp = vec![0.0; k * k];
+        for i in 0..k {
+            for j in 0..k {
+                let mut s = 0.0;
+                for l in 0..k {
+                    s += v_mb.at(i, l) * meat[l * k + j];
+                }
+                tmp[i * k + j] = s;
+            }
+        }
+        let mut v_rob = vec![0.0; k * k];
+        for i in 0..k {
+            for j in 0..k {
+                let mut s = 0.0;
+                for l in 0..k {
+                    s += tmp[i * k + l] * v_mb.at(l, j);
+                }
+                v_rob[i * k + j] = s;
+            }
+        }
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let avg = 0.5 * (v_rob[i * k + j] + v_rob[j * k + i]);
+                v_rob[i * k + j] = avg;
+                v_rob[j * k + i] = avg;
+            }
+        }
+        Ok(Some(Mat { r: k, c: k, d: v_rob }))
     }
 
     /// Evaluate an ado `d0`/`d1`/`d2`/`lf` evaluator at `b`.
@@ -1468,7 +3176,7 @@ impl Interpreter {
             run_res?;
             Ok((if bad { MISSING } else { lnf }, g_out, h_out))
         } else {
-            // `d0` / `d1` / `d2` evaluator: `<prog> todo b lnf [g [H]]`
+            // `d0` / `d1` / `d1debug` / `d2` / `d2debug` evaluator: `<prog> todo b lnf [g [H]]`
             let b_name = self.ml_fresh_name("__ml_b");
             let lnf_name = self.ml_fresh_name("__ml_lnf");
             let g_name = self.ml_fresh_name("__ml_g");
@@ -1486,7 +3194,9 @@ impl Interpreter {
             self.scalars.insert(lnf_name.clone(), Cell::Missing);
             let cmd = match st.method.as_str() {
                 "d0" => format!("{} {} {} {}", st.evaluator, todo, b_name, lnf_name),
-                "d1" => format!("{} {} {} {} {}", st.evaluator, todo, b_name, lnf_name, g_name),
+                "d1" | "d1debug" => {
+                    format!("{} {} {} {} {}", st.evaluator, todo, b_name, lnf_name, g_name)
+                }
                 _ => format!(
                     "{} {} {} {} {} {}",
                     st.evaluator, todo, b_name, lnf_name, g_name, h_name
@@ -1529,9 +3239,9 @@ impl Interpreter {
         let (lnf, g_opt, h_opt) = self.eval_ado_ml(
             st,
             b,
-            if st.method == "d2" || st.method == "lf2" {
+            if matches!(st.method.as_str(), "d2" | "d2debug" | "lf2") {
                 2
-            } else if st.method == "d1" || st.method == "lf1" {
+            } else if matches!(st.method.as_str(), "d1" | "d1debug" | "lf1") {
                 1
             } else {
                 0
@@ -1565,7 +3275,7 @@ impl Interpreter {
             _ => {
                 let mut hd = vec![0.0; k * k];
                 let free: Vec<usize> = (0..k).filter(|&i| !fixed[i]).collect();
-                if st.method == "d1" || st.method == "lf1" {
+                if matches!(st.method.as_str(), "d1" | "d1debug" | "lf1") {
                     for &j in &free {
                         let eps = 1e-6 * b[j].abs().max(1.0);
                         let mut bp = b.to_vec();
@@ -1589,9 +3299,9 @@ impl Interpreter {
                     }
                 } else {
                     for (ii, &i) in free.iter().enumerate() {
-                        let hi = 1e-5 * b[i].abs().max(1.0);
+                        let hi = 1e-4 * b[i].abs().max(1e-3);
                         for &j in &free[ii..] {
-                            let hj = 1e-5 * b[j].abs().max(1.0);
+                            let hj = 1e-4 * b[j].abs().max(1e-3);
                             if i == j {
                                 let mut bp = b.to_vec();
                                 let mut bm = b.to_vec();
@@ -1624,6 +3334,127 @@ impl Interpreter {
             }
         };
         Ok((lnf, g, hh))
+    }
+
+    /// Print a concise derivative check summary for `d1debug` / `d2debug` evaluators.
+    fn debug_check_ado_derivatives(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        fixed: &[bool],
+    ) -> Result<(), String> {
+        let k = st.k();
+        let is_d2 = st.method == "d2debug";
+        let todo = if is_d2 { 2 } else { 1 };
+        let (lnf, g_opt, h_opt) = self.eval_ado_ml(st, b, todo)?;
+        let dash = "-".repeat(78);
+        self.ml_emit(&format!(
+            "\n{dash}\nTest: Derivative check (method {})\n",
+            st.method
+        ));
+        if is_miss(lnf) || !lnf.is_finite() {
+            self.ml_emit("  f(b) is missing/non-finite; derivative check skipped\n");
+            self.ml_emit(&format!("{dash}\n"));
+            return Ok(());
+        }
+        self.ml_emit(&format!("  f(b) = {lnf:.6}\n"));
+        // Numeric gradient via central differences on f(b)
+        let mut g_num = vec![0.0; k];
+        for j in 0..k {
+            if fixed[j] {
+                continue;
+            }
+            let eps = 1e-6 * b[j].abs().max(1.0);
+            let mut bp = b.to_vec();
+            let mut bm = b.to_vec();
+            bp[j] += eps;
+            bm[j] -= eps;
+            let (fp, _, _) = self.eval_ado_ml(st, &bp, 0)?;
+            let (fm, _, _) = self.eval_ado_ml(st, &bm, 0)?;
+            g_num[j] = (fp - fm) / (2.0 * eps);
+        }
+        if let Some(ref g_ana) = g_opt {
+            if g_ana.len() == k {
+                let mut max_abs = 0.0f64;
+                let mut max_rel = 0.0f64;
+                for j in 0..k {
+                    if fixed[j] {
+                        continue;
+                    }
+                    let diff = (g_ana[j] - g_num[j]).abs();
+                    let rel = diff / g_num[j].abs().max(1.0);
+                    if !diff.is_finite() {
+                        max_abs = f64::NAN;
+                        max_rel = f64::NAN;
+                        break;
+                    }
+                    max_abs = max_abs.max(diff);
+                    max_rel = max_rel.max(rel);
+                }
+                self.ml_emit(&format!(
+                    "  Gradient check: max abs diff = {max_abs:.3e}, max rel diff = {max_rel:.3e}\n"
+                ));
+            } else {
+                self.ml_emit(&format!(
+                    "  Gradient check: FAILED (expected length {k}, got {})\n",
+                    g_ana.len()
+                ));
+            }
+        } else {
+            self.ml_emit("  Gradient check: FAILED (gradient matrix not returned)\n");
+        }
+        if is_d2 {
+            let free: Vec<usize> = (0..k).filter(|&i| !fixed[i]).collect();
+            let mut h_num = vec![0.0; k * k];
+            for &j in &free {
+                let eps = 1e-6 * b[j].abs().max(1.0);
+                let mut bp = b.to_vec();
+                let mut bm = b.to_vec();
+                bp[j] += eps;
+                bm[j] -= eps;
+                let (_, gp, _) = self.eval_ado_ml(st, &bp, 1)?;
+                let (_, gm, _) = self.eval_ado_ml(st, &bm, 1)?;
+                if let (Some(gp), Some(gm)) = (gp, gm) {
+                    if gp.len() == k && gm.len() == k {
+                        for &i in &free {
+                            h_num[i * k + j] = (gp[i] - gm[i]) / (2.0 * eps);
+                        }
+                    }
+                }
+            }
+            if let Some(ref h_ana) = h_opt {
+                if h_ana.len() == k * k {
+                    let mut max_abs = 0.0f64;
+                    let mut max_rel = 0.0f64;
+                    'hess_chk: for &i in &free {
+                        for &j in &free {
+                            let diff = (h_ana[i * k + j] - h_num[i * k + j]).abs();
+                            let rel = diff / h_num[i * k + j].abs().max(1.0);
+                            if !diff.is_finite() {
+                                max_abs = f64::NAN;
+                                max_rel = f64::NAN;
+                                break 'hess_chk;
+                            }
+                            max_abs = max_abs.max(diff);
+                            max_rel = max_rel.max(rel);
+                        }
+                    }
+                    self.ml_emit(&format!(
+                        "  Hessian check:  max abs diff = {max_abs:.3e}, max rel diff = {max_rel:.3e}\n"
+                    ));
+                } else {
+                    self.ml_emit(&format!(
+                        "  Hessian check:  FAILED (expected {} elements, got {})\n",
+                        k * k,
+                        h_ana.len()
+                    ));
+                }
+            } else {
+                self.ml_emit("  Hessian check:  FAILED (Hessian matrix not returned)\n");
+            }
+        }
+        self.ml_emit(&format!("{dash}\n"));
+        Ok(())
     }
 
     fn exec_ml_maximize(&mut self, tail: &str, quiet: bool) -> Result<(), String> {
@@ -1680,7 +3511,7 @@ impl Interpreter {
 
         let k = st.k();
         let fixed = st.fixed_mask();
-        let (b_hat, v_mat, lnf, converged, iters) = if st.is_mata {
+        let (b_hat, v_mat, v_modelbased_opt, lnf, converged, iters, grad_final, ilog_vals) = if st.is_mata {
             let hname = st
                 .mata_handle_name
                 .clone()
@@ -1708,12 +3539,31 @@ impl Interpreter {
             self.mata = Some(mata);
             run_res?;
             let ms = opt_rc.borrow();
+            let v_mb_opt = if st.vce_type == "robust"
+                || st.vce_type == "cluster"
+                || st.vce_type == "linearized"
+            {
+                ms.hessian
+                    .as_ref()
+                    .and_then(|h| sym_neg_inv_constrained(h, &fixed).ok())
+            } else {
+                None
+            };
+            let grad_final = ms
+                .gradient
+                .clone()
+                .map(|m| m.d)
+                .unwrap_or_else(|| vec![0.0; k]);
+            let ilog_vals = vec![ms.value];
             (
                 ms.coefs.clone().unwrap_or_else(|| Mat::filled(1, k, 0.0)).d,
                 ms.v.clone().unwrap_or_else(|| Mat::filled(k, k, 0.0)),
+                v_mb_opt,
                 ms.value,
                 ms.converged,
                 ms.iterations,
+                grad_final,
+                ilog_vals,
             )
         } else {
             let mut b = st.b0.clone();
@@ -1721,8 +3571,22 @@ impl Interpreter {
             if is_miss(lnf) || !lnf.is_finite() {
                 return Err(rc_err(430, "initial values not feasible"));
             }
+            if !quiet && matches!(st.method.as_str(), "d1debug" | "d2debug") {
+                self.debug_check_ado_derivatives(&st, &b, &fixed)?;
+            }
+            let mut ilog_vals = vec![lnf];
+            let crit_iter_label = if let Some(ref ct) = st.crittype_override {
+                ct.as_str()
+            } else if st.vce_type == "robust"
+                || st.vce_type == "cluster"
+                || st.vce_type == "linearized"
+            {
+                "log pseudolikelihood"
+            } else {
+                "log likelihood"
+            };
             if !quiet && !nolog {
-                self.ml_emit(&format!("Iteration 0:   log likelihood = {lnf:>12.5}\n"));
+                self.ml_emit(&format!("Iteration 0:   {crit_iter_label} = {lnf:>12.5}\n"));
             }
             let mut converged = false;
             let mut iters = 0usize;
@@ -1762,9 +3626,12 @@ impl Interpreter {
                             hess = h3;
                             accepted = true;
                             iters = it + 1;
+                            if ilog_vals.len() < 20 {
+                                ilog_vals.push(lnf);
+                            }
                             if !quiet && !nolog {
                                 self.ml_emit(&format!(
-                                    "Iteration {iters}:   log likelihood = {lnf:>12.5}\n"
+                                    "Iteration {iters}:   {crit_iter_label} = {lnf:>12.5}\n"
                                 ));
                             }
                             if dnorm < 1e-10 && vdiff < 1e-12 && nr.abs() < 1e-6 {
@@ -1788,13 +3655,32 @@ impl Interpreter {
             if maxiter == 0 {
                 converged = true;
             }
-            let v_mat = sym_neg_inv_constrained(&hess, &fixed)?;
-            (b, v_mat, lnf, converged, iters)
+            let v_mb = sym_neg_inv_constrained(&hess, &fixed)?;
+            let (v_mat, v_mb_opt) = if st.vce_type == "robust"
+                || st.vce_type == "cluster"
+                || st.vce_type == "linearized"
+            {
+                if let Some(v_rob) = self.compute_ado_sandwich_vce(&st, &b, &v_mb)? {
+                    (v_rob, Some(v_mb))
+                } else {
+                    (v_mb, None)
+                }
+            } else if st.vce_type == "opg" {
+                if let Some(v_opg) = self.compute_ado_opg_vce(&st, &b, &fixed)? {
+                    (v_opg, None)
+                } else {
+                    (v_mb, None)
+                }
+            } else {
+                (v_mb, None)
+            };
+            (b, v_mat, v_mb_opt, lnf, converged, iters, g, ilog_vals)
         };
 
         // Post e() results
         let n_obs = st
             .obs_override
+            .or(st.svy_n_total)
             .unwrap_or_else(|| st.sample_indices().len());
         let rank = fixed.iter().filter(|&&f| !f).count();
         let k_eq = st.equations.len();
@@ -1826,7 +3712,11 @@ impl Interpreter {
         self.e_results.clear();
         self.e_matrices.clear();
         self.last_regression = None;
-        self.e_sample = Some(st.sample_mask.clone());
+        self.e_sample = Some(
+            st.svy_full_mask
+                .clone()
+                .unwrap_or_else(|| st.sample_mask.clone()),
+        );
 
         let mut bc = HashMap::new();
         let mut sc = HashMap::new();
@@ -1843,6 +3733,50 @@ impl Interpreter {
 
         self.e_matrices.insert("b".to_string(), b_mat);
         self.e_matrices.insert("V".to_string(), v_sm);
+        if let Some(v_mb) = v_modelbased_opt {
+            self.e_matrices.insert(
+                "V_modelbased".to_string(),
+                StataMatrix {
+                    rows: k,
+                    cols: k,
+                    data: v_mb.d,
+                    row_names: st.col_names.clone(),
+                    row_eqs: st.col_eqs.clone(),
+                    col_names: st.col_names.clone(),
+                    col_eqs: st.col_eqs.clone(),
+                },
+            );
+        }
+        self.e_matrices.insert(
+            "gradient".to_string(),
+            StataMatrix {
+                rows: 1,
+                cols: k,
+                data: grad_final,
+                row_names: vec!["y1".to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: st.col_names.clone(),
+                col_eqs: st.col_eqs.clone(),
+            },
+        );
+        let ilog_data = if ilog_vals.is_empty() {
+            vec![lnf]
+        } else {
+            ilog_vals
+        };
+        let ilog_len = ilog_data.len();
+        self.e_matrices.insert(
+            "ilog".to_string(),
+            StataMatrix {
+                rows: 1,
+                cols: ilog_len,
+                data: ilog_data,
+                row_names: vec!["r1".to_string()],
+                row_eqs: vec!["_".to_string()],
+                col_names: (1..=ilog_len).map(|i| format!("c{i}")).collect(),
+                col_eqs: vec!["_".to_string(); ilog_len],
+            },
+        );
         if !st.constraints.is_empty() {
             let nc = st.constraints.len();
             let mut cdata = vec![0.0; nc * (k + 1)];
@@ -1889,9 +3823,51 @@ impl Interpreter {
         self.e_results.insert("depvar".to_string(), Cell::String(depvars.join(" ")));
         self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
         self.e_results.insert("vce".to_string(), Cell::String(st.vce_type.clone()));
-        self.e_results.insert("crittype".to_string(), Cell::String("log likelihood".to_string()));
+        self.e_results.insert("opt".to_string(), Cell::String("moptimize".to_string()));
+        self.e_results.insert("which".to_string(), Cell::String("max".to_string()));
+        self.e_results.insert("deriv_useminbound".to_string(), Cell::String("off".to_string()));
+        let crittype = if let Some(ref ct) = st.crittype_override {
+            ct.as_str()
+        } else if st.vce_type == "robust"
+            || st.vce_type == "cluster"
+            || st.vce_type == "linearized"
+        {
+            "Log pseudolikelihood"
+        } else {
+            "log likelihood"
+        };
+        self.e_results.insert("crittype".to_string(), Cell::String(crittype.to_string()));
         if st.vce_type == "robust" {
             self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+        } else if st.vce_type == "opg" {
+            self.e_results.insert("vcetype".to_string(), Cell::String("OPG".to_string()));
+        } else if st.vce_type == "linearized" {
+            self.e_results.insert("vcetype".to_string(), Cell::String("Linearized".to_string()));
+            self.e_results.insert("prefix".to_string(), Cell::String("svy".to_string()));
+            if let Some(n_sub) = st.svy_n_sub {
+                self.e_results.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+            }
+            if let Some(ref sp) = st.subpop_var {
+                self.e_results.insert("subpop".to_string(), Cell::String(sp.clone()));
+            }
+            if let Some(ns) = st.svy_n_strata {
+                self.e_results.insert("N_strata".to_string(), Cell::Number(ns as f64));
+            }
+            if let Some(np) = st.svy_n_psu {
+                self.e_results.insert("N_psu".to_string(), Cell::Number(np as f64));
+            }
+            if let (Some(ns), Some(np)) = (st.svy_n_strata, st.svy_n_psu) {
+                self.e_results.insert(
+                    "df_r".to_string(),
+                    Cell::Number(np.saturating_sub(ns).max(1) as f64),
+                );
+            }
+            if let Some(pop) = st.svy_pop_size {
+                self.e_results.insert("N_pop".to_string(), Cell::Number(pop));
+            }
+            if let Some(spop) = st.svy_subpop_size {
+                self.e_results.insert("N_subpop".to_string(), Cell::Number(spop));
+            }
         } else if st.vce_type == "cluster" {
             self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
             if let Some(cv) = &st.cluster_var {
@@ -1904,23 +3880,68 @@ impl Interpreter {
                 }
             }
         }
+        for (ei, eq) in st.equations.iter().enumerate() {
+            if let Some(ref off) = eq.offset {
+                self.e_results
+                    .insert(format!("offset{}", ei + 1), Cell::String(off.clone()));
+                if ei == 0 {
+                    self.e_results
+                        .insert("offset".to_string(), Cell::String(off.clone()));
+                }
+            }
+        }
         if let (Some(wt), Some(we)) = (&st.weight_type, &st.weight_exp) {
             self.e_results.insert("wtype".to_string(), Cell::String(wt.clone()));
             self.e_results.insert("wexp".to_string(), Cell::String(we.clone()));
         }
 
+        // Compute model LR chi2 when lf0() / continue was specified, else Wald chi2.
+        if let Some((k0, ll0)) = st.lf0 {
+            let df_lr = rank.saturating_sub(k0);
+            let lr_chi2 = (2.0 * (lnf - ll0)).max(0.0);
+            self.e_results
+                .insert("ll_0".to_string(), Cell::Number(ll0));
+            self.e_results
+                .insert("df_m".to_string(), Cell::Number(df_lr as f64));
+            self.e_results
+                .insert("chi2type".to_string(), Cell::String("LR".to_string()));
+            self.e_results
+                .insert("chi2".to_string(), Cell::Number(lr_chi2));
+            if df_lr > 0 {
+                let pv = crate::regression::chi2_sf(lr_chi2, df_lr as f64);
+                self.e_results.insert("p".to_string(), Cell::Number(pv));
+            }
+        } else if let (Some(bm), Some(vm)) = (self.e_matrices.get("b"), self.e_matrices.get("V")) {
+            let slope_idxs: Vec<usize> = (0..bm.cols)
+                .filter(|&j| bm.col_names.get(j).map(|s| s != "_cons").unwrap_or(true))
+                .collect();
+            let df_w = slope_idxs.len();
+            if df_w > 0 {
+                let bs: Vec<f64> = slope_idxs.iter().map(|&j| bm.data[j]).collect();
+                let vs: Vec<Vec<f64>> = slope_idxs
+                    .iter()
+                    .map(|&a| slope_idxs.iter().map(|&b| vm.data[a * vm.cols + b]).collect())
+                    .collect();
+                if let Ok(sol) = crate::regression::solve_linear_system(&vs, &bs) {
+                    let w: f64 = bs.iter().zip(&sol).map(|(a, b)| a * b).sum::<f64>().max(0.0);
+                    let pv = crate::regression::chi2_sf(w, df_w as f64);
+                    self.e_results.insert("chi2type".to_string(), Cell::String("Wald".to_string()));
+                    self.e_results.insert("chi2".to_string(), Cell::Number(w));
+                    self.e_results.insert("p".to_string(), Cell::Number(pv));
+                }
+            }
+        }
+
         // Print output table
         if !quiet && !nooutput {
-            if !st.title.is_empty() {
-                self.ml_emit(&format!("\n{}\n", st.title));
-            }
-            self.ml_emit(&format!(
-                "Number of obs = {n_obs:>10}\nLog likelihood = {lnf:>12.5}\n\n"
-            ));
-            let saved_level = self.level;
-            self.level = level;
-            let _ = self.exec_coef_table(&format!(", level({level})"), false);
-            self.level = saved_level;
+            self.emit_ml_header();
+            let freeparm_eqs: Vec<String> = st
+                .equations
+                .iter()
+                .filter(|e| e.freeparm)
+                .map(|e| e.name.clone())
+                .collect();
+            let _ = self.emit_ml_coef_table(level, &freeparm_eqs, &MlDisplayOpts::default());
         }
 
         if !noclear {

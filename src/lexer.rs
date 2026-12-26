@@ -52,6 +52,9 @@ pub fn prepare_lines(text: &str) -> Vec<String> {
             && current.trim().is_empty()
             && cleaned.trim_start().starts_with('*')
         {
+            if !continuation {
+                statements.push(cleaned.trim_start().to_string());
+            }
             current.clear();
             star_comment_continuation = continuation;
             continue;

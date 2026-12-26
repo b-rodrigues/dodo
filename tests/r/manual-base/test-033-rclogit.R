@@ -18,12 +18,19 @@ test_that("clogit: manual examples 1-4 estimates, odds ratios, and group counts"
       "tabulate k1",
       "tabulate T",
       'use "lowbirth2.dta", clear',
+      "describe",
+      "list low lwt smoke pairid in 1/10",
       "clogit low lwt smoke ptd ht ui i.race, group(pairid) nolog",
       "clogit, or",
       "test 2.race 3.race",
       "clogit low smoke, group(pairid) or",
+      "keep low smoke pairid",
+      "reshape wide smoke, i(pairid) j(low 0 1)",
       'use "union.dta", clear',
       "clogit union age grade not_smsa south black, group(idcode)",
+      "by idcode, sort: generate fraction = sum(union)/sum(union < .)",
+      "by idcode: replace fraction = . if _n < _N",
+      "tabulate fraction",
       "clear",
       "input id case exposed weight",
       "1 1 1 8",
@@ -43,6 +50,12 @@ test_that("clogit: manual examples 1-4 estimates, odds ratios, and group counts"
 
   expect_identical(res$status, 0L, info = res$output)
 
+  # Example 1: listed rows.
+  expect_manual_row_approx(res, "^\\s*1\\.\\s+", c(0, 0, 4, 1014), tol = 1e-6, label = "clogitid row 1")
+  expect_manual_row_approx(res, "^\\s*4\\.\\s+", c(1, 1, 8, 1014), tol = 1e-6, label = "clogitid row 4")
+  expect_manual_row_approx(res, "^\\s*7\\.\\s+", c(1, 1, 10, 1017), tol = 1e-6, label = "clogitid row 7")
+  expect_manual_row_approx(res, "^\\s*11\\.\\s+", c(1, 1, 9, 1019), tol = 1e-6, label = "clogitid row 11")
+
   # Example 1.
   expect_manual_output_match(res, "Number of obs =\\s+369")
   expect_manual_output_match(res, "LR chi2\\(2\\) =\\s+9\\.07")
@@ -56,6 +69,17 @@ test_that("clogit: manual examples 1-4 estimates, odds ratios, and group counts"
   # First row of group-size table T in clogitid.dta is T = 2 (5 groups, 7.58%).
   expect_manual_output_match(res, "2\\s+5\\s+7\\.58\\s+7\\.58")
   expect_manual_output_match(res, "10\\s+2\\s+3\\.03\\s+100\\.00")
+
+  # Example 2: describe and list.
+  expect_manual_output_match(res, "Observations:\\s+112")
+  expect_manual_output_match(res, "Variables:\\s+9")
+  expect_manual_output_match(res, "pairid\\s+byte\\s+%8\\.0g\\s+Case-control pair ID")
+  expect_manual_output_match(res, "low\\s+byte\\s+%8\\.0g\\s+Baby has low birthweight")
+  expect_manual_output_match(res, "lwt\\s+int\\s+%8\\.0g\\s+Mother's last menstrual weight")
+  expect_manual_output_match(res, "race\\s+byte\\s+%9\\.0g\\s+race\\s+Race of mother")
+  expect_manual_row_approx(res, "^\\s*1\\.\\s+", c(0, 135, 0, 1), tol = 1e-6, label = "lowbirth2 row 1")
+  expect_manual_row_approx(res, "^\\s*2\\.\\s+", c(1, 101, 1, 1), tol = 1e-6, label = "lowbirth2 row 2")
+  expect_manual_row_approx(res, "^\\s*10\\.\\s+", c(1, 110, 1, 5), tol = 1e-6, label = "lowbirth2 row 10")
 
   # Example 2.
   expect_manual_output_match(res, "Number of obs =\\s+112")
@@ -89,6 +113,9 @@ test_that("clogit: manual examples 1-4 estimates, odds ratios, and group counts"
   expect_manual_output_match(res, "not_smsa\\s+\\.0083678\\s+\\.1127963\\s+0\\.07\\s+0\\.941\\s+-?\\.?2127088\\s+\\.2294445")
   expect_manual_output_match(res, "south\\s+-?\\.?748023\\s+\\.1251752\\s+-5\\.98\\s+0\\.000\\s+-?\\.?9933619\\s+-?\\.?5026842")
   expect_manual_output_match(res, "black\\s+0\\s+\\(omitted\\)")
+  expect_manual_row_approx(res, "^\\s*0\\s+", c(2481, 55.95, 55.95), tol = 1e-2, label = "fraction==0")
+  expect_manual_row_approx(res, "^\\s*1\\s+", c(263, 5.93, 100.00), tol = 1e-2, label = "fraction==1")
+  expect_manual_row_approx(res, "^\\s*Total\\s+", c(4434, 100.00), tol = 1e-2, label = "fraction Total")
 
   # Example 3: weighted 1:1 matched data.
   expect_manual_output_match(res, "frequency weights assumed")
@@ -207,4 +234,84 @@ test_that("clogit: R oracle reproduces conditional logistic fits and omitted gro
   expect_equal(all0 + all1, 2744)
   expect_equal(sum(lengths(sp)[keep]), 12035)
   expect_equal(max(tapply(u$black, u$idcode, function(z) max(z) - min(z))), 0)
+})
+
+test_that("clogit: stored e() results match Stata 19 manual", {
+  res <- run_manual_example(
+    c(
+      'use "clogitid.dta", clear',
+      "clogit y x1 x2, group(id)",
+      'display "E1_N=" e(N)',
+      'display "E1_K=" e(k)',
+      'display "E1_DFM=" e(df_m)',
+      'display "E1_LL=" e(ll)',
+      'display "E1_LL0=" e(ll_0)',
+      'display "E1_CHI2=" e(chi2)',
+      'display "E1_P=" e(p)',
+      'display "E1_R2P=" e(r2_p)',
+      'display "E1_CONV=" e(converged)',
+      'display "E1_CMD=" e(cmd)',
+      'display "E1_DEP=" e(depvar)',
+      'display "E1_GRP=" e(group)',
+      'display "E1_MULT=" e(multiple)',
+      'display "E1_CT=" e(chi2type)',
+      'use "union.dta", clear',
+      "clogit union age grade not_smsa south black, group(idcode)",
+      'display "E4_N=" e(N)',
+      'display "E4_NDROP=" e(N_drop)',
+      'display "E4_NGDROP=" e(N_group_drop)',
+      'display "E4_K=" e(k)',
+      'display "E4_DFM=" e(df_m)',
+      'display "E4_LL=" e(ll)',
+      'display "E4_CHI2=" e(chi2)',
+      'display "E4_R2P=" e(r2_p)'
+    ),
+    data = c("clogitid", "union")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "E1_N"), 369)
+  expect_equal(manual_num(res, "E1_K"), 2)
+  expect_equal(manual_num(res, "E1_DFM"), 2)
+  expect_equal(manual_num(res, "E1_LL"), -123.41386, tolerance = 1e-5)
+  expect_equal(manual_num(res, "E1_CHI2"), 9.07, tolerance = 5e-3)
+  expect_equal(manual_num(res, "E1_P"), 0.0107, tolerance = 1e-4)
+  expect_equal(manual_num(res, "E1_R2P"), 0.0355, tolerance = 1e-4)
+  expect_equal(manual_num(res, "E1_CONV"), 1)
+  expect_identical(manual_tag(res, "E1_CMD"), "clogit")
+  expect_identical(manual_tag(res, "E1_DEP"), "y")
+  expect_identical(manual_tag(res, "E1_GRP"), "id")
+  expect_identical(manual_tag(res, "E1_MULT"), "multiple")
+  expect_identical(manual_tag(res, "E1_CT"), "LR")
+
+  expect_equal(manual_num(res, "E4_N"), 12035)
+  expect_equal(manual_num(res, "E4_NDROP"), 14165)
+  expect_equal(manual_num(res, "E4_NGDROP"), 2744)
+  expect_equal(manual_num(res, "E4_K"), 5)
+  expect_equal(manual_num(res, "E4_DFM"), 4)
+  expect_equal(manual_num(res, "E4_LL"), -4516.1385, tolerance = 1e-4)
+  expect_equal(manual_num(res, "E4_CHI2"), 68.09, tolerance = 1e-2)
+  expect_equal(manual_num(res, "E4_R2P"), 0.0075, tolerance = 1e-4)
+})
+
+test_that("clogit: Example 2 technical note mcc comparison", {
+  res <- run_manual_example(
+    c(
+      'use "lowbirth2.dta", clear',
+      "keep low smoke pairid",
+      "reshape wide smoke, i(pairid) j(low 0 1)",
+      "mcc smoke1 smoke0"
+    ),
+    data = c("lowbirth2")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "McNemar's chi2\\(1\\)\\s*=\\s*6\\.53\\s+Prob > chi2\\s*=\\s*0\\.0106")
+  expect_manual_output_match(res, "Exact McNemar significance probability\\s*=\\s*0\\.0161")
+  expect_manual_row_approx(res, "^\\s*difference\\s+", c(0.25, 0.0519726, 0.4480274), tol = 1e-6)
+  expect_manual_row_approx(res, "^\\s*ratio\\s+", c(1.875, 1.148685, 3.060565), tol = 1e-5)
+  expect_manual_row_approx(res, "^\\s*rel\\. diff\\.\\s+", c(0.35, 0.1336258, 0.5663742), tol = 1e-6)
+  expect_manual_row_approx(res, "^\\s*odds ratio\\s+", c(2.75, 1.179154, 7.143667), tol = 1e-5)
 })
