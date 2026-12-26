@@ -1699,7 +1699,7 @@ impl Interpreter {
     /// Stata 19 `[R] table`: flexible tables of frequencies, summaries, and command results.
     pub(super) fn exec_table_v2(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main_raw, options_raw) = split_comma(rest);
-        let (main_no_wt, _wt) = split_weight_clause(main_raw.trim())?;
+        let (main_no_wt, wt_clause) = split_weight_clause(main_raw.trim())?;
         let (specs_raw, qualifiers) = split_qualifiers(&main_no_wt)?;
         let slots = parse_table_main_slots(&specs_raw);
 
@@ -1947,24 +1947,39 @@ impl Interpreter {
                 .map(|n| dataset.column_index(n))
                 .collect::<Result<Vec<_>, _>>()?;
 
+            // Optional frequency-weight column `[fw=var]`.
+            let fw_col = match &wt_clause {
+                Some((WeightKind::FWeight, wvar)) => Some(dataset.column_index(wvar.trim())?),
+                Some(_) => {
+                    return Err(rc_err(101, "only frequency weights are supported in table"));
+                }
+                None => None,
+            };
+
             // Filter rows: respect `if`/`in` and exclude missing in any data dim unless `missing`.
-            let active_rows: Vec<usize> = mask
-                .iter()
-                .enumerate()
-                .filter_map(|(r, &sel)| {
-                    if !sel {
-                        return None;
-                    }
-                    if !include_missing {
-                        for &c in &dim_cols {
-                            if dataset.rows[r][c].is_missing() {
-                                return None;
-                            }
+            let mut active_rows: Vec<usize> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                if !include_missing && dim_cols.iter().any(|&c| dataset.rows[r][c].is_missing()) {
+                    continue;
+                }
+                if let Some(wc) = fw_col {
+                    match dataset.rows[r][wc].as_number() {
+                        Some(w) if w.is_finite() && w >= 0.0 && (w - w.round()).abs() < 1e-9 => {
+                            let cnt = w.round() as usize;
+                            active_rows.extend(std::iter::repeat_n(r, cnt));
                         }
+                        Some(_) => {
+                            return Err(rc_err(401, "may not use noninteger or negative frequency weights"));
+                        }
+                        None => continue,
                     }
-                    Some(r)
-                })
-                .collect();
+                } else {
+                    active_rows.push(r);
+                }
+            }
 
             // Sorted unique levels per categorical dimension
             let mut dim_levels: Vec<Vec<Cell>> = Vec::with_capacity(dim_cols.len());

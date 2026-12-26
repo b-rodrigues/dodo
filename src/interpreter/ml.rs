@@ -1,5 +1,5 @@
-//! `[R] ml` — maximum likelihood estimation (ado `d0`/`d1`/`d2`/`lf` evaluators
-//! and Mata `lf`/`lf0`/`lf1`/`lf2`/`d0`/`d1`/`d2` evaluators bridged via `$ML_M`).
+//! `[R] ml` — maximum likelihood estimation (ado `d0`/`d1`/`d1debug`/`d2`/`d2debug`/`lf`/`lf0`/`lf1`/`lf2`
+//! evaluators and Mata `lf`/`lf0`/`lf1`/`lf2`/`d0`/`d1`/`d2` evaluators bridged via `$ML_M`).
 //! Also includes `_get_mldiopts` and `[R] constraint` (`define`/`free`/`drop`/`list`/`dir`).
 
 use std::cell::RefCell;
@@ -630,6 +630,329 @@ impl Interpreter {
         Ok(())
     }
 
+    fn ml_eq_offset_and_len(st: &MlModelState, eq1: usize) -> Result<(usize, usize), String> {
+        if eq1 == 0 || eq1 > st.equations.len() {
+            return Err(rc_err(303, format!("equation {eq1} not found")));
+        }
+        let mut off = 0usize;
+        for eq in &st.equations[..eq1 - 1] {
+            off += eq.indepvars.len() + usize::from(!eq.noconst);
+        }
+        let eq = &st.equations[eq1 - 1];
+        let len = eq.indepvars.len() + usize::from(!eq.noconst);
+        Ok((off, len))
+    }
+
+    fn ml_helper_sample_indices(
+        &self,
+        ds: &Dataset,
+        quals: &Qualifiers,
+    ) -> Result<(Vec<usize>, Option<Vec<f64>>), String> {
+        let n_all = ds.row_count();
+        let mut mask = self.selected_mask(ds, quals)?;
+        let weight_values = if let Some(st) = self.ml_state.as_ref() {
+            if st.sample_mask.len() == n_all {
+                for (r, m) in mask.iter_mut().enumerate() {
+                    *m = *m && st.sample_mask[r];
+                }
+            } else if let Some(sv) = self.globals.get("ML_samp") {
+                if let Ok(col) = ds.column_index(sv) {
+                    for (r, m) in mask.iter_mut().enumerate() {
+                        if *m {
+                            *m = matches!(
+                                ds.rows[r][col],
+                                Cell::Number(x) if x != 0.0 && x.is_finite()
+                            );
+                        }
+                    }
+                }
+            }
+            st.weight_values.clone()
+        } else {
+            if let Some(sv) = self.globals.get("ML_samp") {
+                if let Ok(col) = ds.column_index(sv) {
+                    for (r, m) in mask.iter_mut().enumerate() {
+                        if *m {
+                            *m = matches!(
+                                ds.rows[r][col],
+                                Cell::Number(x) if x != 0.0 && x.is_finite()
+                            );
+                        }
+                    }
+                }
+            }
+            None
+        };
+        let idx: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &ok)| if ok { Some(i) } else { None })
+            .collect();
+        Ok((idx, weight_values))
+    }
+
+    /// `[R] ml` helper: `mlsum scalarnamelnf = exp [if] [in] [, noweight eq(#)]`
+    pub(super) fn exec_mlsum(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mlsum: '=' required"))?;
+        let scalar_name = lhs.trim();
+        if scalar_name.is_empty() {
+            return Err(rc_err(198, "mlsum: scalar name required"));
+        }
+        let (expr_str, quals) = split_qualifiers(rhs.trim())?;
+        if expr_str.trim().is_empty() {
+            return Err(rc_err(198, "mlsum: expression required"));
+        }
+        let mut noweight = false;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if matches!(
+                low.as_str(),
+                "noweight" | "noweigh" | "noweig" | "nowei" | "nowe" | "now"
+            ) {
+                noweight = true;
+            } else if parse_paren_option(&tok, &["eq"]).is_some() {
+                // accepted optional eq() qualifier
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("mlsum: option {tok} not allowed")));
+            }
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let (sample_idx, weight_values) = self.ml_helper_sample_indices(ds, &quals)?;
+        let mut total = 0.0;
+        let mut has_missing = false;
+        for &r in &sample_idx {
+            let w = if noweight {
+                1.0
+            } else {
+                weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0)
+            };
+            match self.ml_eval_row_expr(ds, r, &expr_str)? {
+                Cell::Number(x) if x.is_finite() => total += w * x,
+                _ => {
+                    has_missing = true;
+                    break;
+                }
+            }
+        }
+        let result = if has_missing || !total.is_finite() {
+            Cell::Missing
+        } else {
+            Cell::Number(total)
+        };
+        self.scalars.insert(scalar_name.to_string(), result);
+        Ok(())
+    }
+
+    /// `[R] ml` helper: `mlvecsum scalarnamelnf rowvecname = exp [if] [in] [, eq(#)]`
+    pub(super) fn exec_mlvecsum(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mlvecsum: '=' required"))?;
+        let lhs_toks: Vec<&str> = lhs.split_whitespace().collect();
+        if lhs_toks.len() < 2 {
+            return Err(rc_err(
+                198,
+                "mlvecsum: scalar name and row vector name required",
+            ));
+        }
+        let lnf_name = lhs_toks[0];
+        let vec_name = lhs_toks[1];
+        let (expr_str, quals) = split_qualifiers(rhs.trim())?;
+        if expr_str.trim().is_empty() {
+            return Err(rc_err(198, "mlvecsum: expression required"));
+        }
+        let mut eq1 = 1usize;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if let Some(es) = parse_paren_option(&tok, &["eq"]) {
+                let env = self.scalar_env();
+                match evaluate(es.trim(), &env)? {
+                    Cell::Number(v) if v.is_finite() && v >= 1.0 => eq1 = v.round() as usize,
+                    _ => return Err(rc_err(198, format!("mlvecsum: invalid eq({es})"))),
+                }
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("mlvecsum: option {tok} not allowed")));
+            }
+        }
+        let st = self
+            .ml_state
+            .as_ref()
+            .ok_or_else(|| rc_err(119, "ml model not defined"))?
+            .clone();
+        let (col_off, k_eq) = Self::ml_eq_offset_and_len(&st, eq1)?;
+        let eq = &st.equations[eq1 - 1];
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let (sample_idx, weight_values) = self.ml_helper_sample_indices(ds, &quals)?;
+        let mut g = vec![0.0; k_eq];
+        let mut has_missing = false;
+        for &r in &sample_idx {
+            let w = weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+            match self.ml_eval_row_expr(ds, r, &expr_str)? {
+                Cell::Number(e) if e.is_finite() => {
+                    let we = w * e;
+                    for (j, v) in eq.indepvars.iter().enumerate() {
+                        if let Some(xv) = ml_eval_term(ds, r, v) {
+                            g[j] += we * xv;
+                        }
+                    }
+                    if !eq.noconst {
+                        g[eq.indepvars.len()] += we;
+                    }
+                }
+                _ => {
+                    has_missing = true;
+                    break;
+                }
+            }
+        }
+        if has_missing {
+            self.scalars.insert(lnf_name.to_string(), Cell::Missing);
+            g.fill(MISSING);
+        }
+        let mat = StataMatrix {
+            rows: 1,
+            cols: k_eq,
+            data: g,
+            row_names: vec!["y1".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: st.col_names[col_off..col_off + k_eq].to_vec(),
+            col_eqs: st.col_eqs[col_off..col_off + k_eq].to_vec(),
+        };
+        self.matrices.insert(vec_name.to_string(), mat);
+        Ok(())
+    }
+
+    /// `[R] ml` helper: `mlmatsum scalarnamelnf matrixname = exp [if] [in] [, eq(#i[, #j])]`
+    pub(super) fn exec_mlmatsum(&mut self, rest: &str) -> Result<(), String> {
+        let (main, opts) = split_comma(rest.trim());
+        let (lhs, rhs) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "mlmatsum: '=' required"))?;
+        let lhs_toks: Vec<&str> = lhs.split_whitespace().collect();
+        if lhs_toks.len() < 2 {
+            return Err(rc_err(
+                198,
+                "mlmatsum: scalar name and matrix name required",
+            ));
+        }
+        let lnf_name = lhs_toks[0];
+        let mat_name = lhs_toks[1];
+        let (expr_str, quals) = split_qualifiers(rhs.trim())?;
+        if expr_str.trim().is_empty() {
+            return Err(rc_err(198, "mlmatsum: expression required"));
+        }
+        let mut eq1 = 1usize;
+        let mut eq2 = 1usize;
+        for tok in split_option_tokens(opts) {
+            let low = tok.to_ascii_lowercase();
+            if let Some(es) = parse_paren_option(&tok, &["eq"]) {
+                let parts: Vec<&str> = es.split(',').map(str::trim).collect();
+                let env = self.scalar_env();
+                let parse_eq = |s: &str| -> Result<usize, String> {
+                    match evaluate(s, &env)? {
+                        Cell::Number(v) if v.is_finite() && v >= 1.0 => Ok(v.round() as usize),
+                        _ => Err(rc_err(198, format!("mlmatsum: invalid eq({es})"))),
+                    }
+                };
+                match parts.as_slice() {
+                    [a] => {
+                        let i = parse_eq(a)?;
+                        eq1 = i;
+                        eq2 = i;
+                    }
+                    [a, b] => {
+                        eq1 = parse_eq(a)?;
+                        eq2 = parse_eq(b)?;
+                    }
+                    _ => return Err(rc_err(198, format!("mlmatsum: invalid eq({es})"))),
+                }
+            } else if !low.is_empty() {
+                return Err(rc_err(198, format!("mlmatsum: option {tok} not allowed")));
+            }
+        }
+        let st = self
+            .ml_state
+            .as_ref()
+            .ok_or_else(|| rc_err(119, "ml model not defined"))?
+            .clone();
+        let (off1, k1) = Self::ml_eq_offset_and_len(&st, eq1)?;
+        let (off2, k2) = Self::ml_eq_offset_and_len(&st, eq2)?;
+        let e1 = &st.equations[eq1 - 1];
+        let e2 = &st.equations[eq2 - 1];
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no observations"))?;
+        let (sample_idx, weight_values) = self.ml_helper_sample_indices(ds, &quals)?;
+        let mut h = vec![0.0; k1 * k2];
+        let mut x1 = vec![0.0; k1];
+        let mut x2 = vec![0.0; k2];
+        let mut has_missing = false;
+        for &r in &sample_idx {
+            let w = weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+            match self.ml_eval_row_expr(ds, r, &expr_str)? {
+                Cell::Number(e) if e.is_finite() => {
+                    let we = w * e;
+                    for (a, v) in e1.indepvars.iter().enumerate() {
+                        x1[a] = ml_eval_term(ds, r, v).unwrap_or(0.0);
+                    }
+                    if !e1.noconst {
+                        x1[e1.indepvars.len()] = 1.0;
+                    }
+                    for (b, v) in e2.indepvars.iter().enumerate() {
+                        x2[b] = ml_eval_term(ds, r, v).unwrap_or(0.0);
+                    }
+                    if !e2.noconst {
+                        x2[e2.indepvars.len()] = 1.0;
+                    }
+                    for a in 0..k1 {
+                        let wex1 = we * x1[a];
+                        for b in 0..k2 {
+                            h[a * k2 + b] += wex1 * x2[b];
+                        }
+                    }
+                }
+                _ => {
+                    has_missing = true;
+                    break;
+                }
+            }
+        }
+        if has_missing {
+            self.scalars.insert(lnf_name.to_string(), Cell::Missing);
+            h.fill(MISSING);
+        } else if eq1 == eq2 {
+            for a in 0..k1 {
+                for b in (a + 1)..k1 {
+                    let avg = 0.5 * (h[a * k1 + b] + h[b * k1 + a]);
+                    h[a * k1 + b] = avg;
+                    h[b * k1 + a] = avg;
+                }
+            }
+        }
+        let mat = StataMatrix {
+            rows: k1,
+            cols: k2,
+            data: h,
+            row_names: st.col_names[off1..off1 + k1].to_vec(),
+            row_eqs: st.col_eqs[off1..off1 + k1].to_vec(),
+            col_names: st.col_names[off2..off2 + k2].to_vec(),
+            col_eqs: st.col_eqs[off2..off2 + k2].to_vec(),
+        };
+        self.matrices.insert(mat_name.to_string(), mat);
+        Ok(())
+    }
+
     pub(super) fn exec_ml(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         let (sub_token, after_sub) = split_word(trimmed);
@@ -704,7 +1027,10 @@ impl Interpreter {
         let (main, opts) = split_comma(tail.trim());
         let (method_raw, after_method) = split_word(main.trim());
         let method = method_raw.to_ascii_lowercase();
-        if !matches!(method.as_str(), "lf" | "lf0" | "lf1" | "lf2" | "d0" | "d1" | "d2") {
+        if !matches!(
+            method.as_str(),
+            "lf" | "lf0" | "lf1" | "lf2" | "d0" | "d1" | "d1debug" | "d2" | "d2debug"
+        ) {
             return Err(rc_err(
                 198,
                 format!("ml model: evaluator type '{method_raw}' is not supported"),
@@ -2563,7 +2889,7 @@ impl Interpreter {
             run_res?;
             Ok((if bad { MISSING } else { lnf }, g_out, h_out))
         } else {
-            // `d0` / `d1` / `d2` evaluator: `<prog> todo b lnf [g [H]]`
+            // `d0` / `d1` / `d1debug` / `d2` / `d2debug` evaluator: `<prog> todo b lnf [g [H]]`
             let b_name = self.ml_fresh_name("__ml_b");
             let lnf_name = self.ml_fresh_name("__ml_lnf");
             let g_name = self.ml_fresh_name("__ml_g");
@@ -2581,7 +2907,9 @@ impl Interpreter {
             self.scalars.insert(lnf_name.clone(), Cell::Missing);
             let cmd = match st.method.as_str() {
                 "d0" => format!("{} {} {} {}", st.evaluator, todo, b_name, lnf_name),
-                "d1" => format!("{} {} {} {} {}", st.evaluator, todo, b_name, lnf_name, g_name),
+                "d1" | "d1debug" => {
+                    format!("{} {} {} {} {}", st.evaluator, todo, b_name, lnf_name, g_name)
+                }
                 _ => format!(
                     "{} {} {} {} {} {}",
                     st.evaluator, todo, b_name, lnf_name, g_name, h_name
@@ -2624,9 +2952,9 @@ impl Interpreter {
         let (lnf, g_opt, h_opt) = self.eval_ado_ml(
             st,
             b,
-            if st.method == "d2" || st.method == "lf2" {
+            if matches!(st.method.as_str(), "d2" | "d2debug" | "lf2") {
                 2
-            } else if st.method == "d1" || st.method == "lf1" {
+            } else if matches!(st.method.as_str(), "d1" | "d1debug" | "lf1") {
                 1
             } else {
                 0
@@ -2660,7 +2988,7 @@ impl Interpreter {
             _ => {
                 let mut hd = vec![0.0; k * k];
                 let free: Vec<usize> = (0..k).filter(|&i| !fixed[i]).collect();
-                if st.method == "d1" || st.method == "lf1" {
+                if matches!(st.method.as_str(), "d1" | "d1debug" | "lf1") {
                     for &j in &free {
                         let eps = 1e-6 * b[j].abs().max(1.0);
                         let mut bp = b.to_vec();
@@ -2719,6 +3047,127 @@ impl Interpreter {
             }
         };
         Ok((lnf, g, hh))
+    }
+
+    /// Print a concise derivative check summary for `d1debug` / `d2debug` evaluators.
+    fn debug_check_ado_derivatives(
+        &mut self,
+        st: &MlModelState,
+        b: &[f64],
+        fixed: &[bool],
+    ) -> Result<(), String> {
+        let k = st.k();
+        let is_d2 = st.method == "d2debug";
+        let todo = if is_d2 { 2 } else { 1 };
+        let (lnf, g_opt, h_opt) = self.eval_ado_ml(st, b, todo)?;
+        let dash = "-".repeat(78);
+        self.ml_emit(&format!(
+            "\n{dash}\nTest: Derivative check (method {})\n",
+            st.method
+        ));
+        if is_miss(lnf) || !lnf.is_finite() {
+            self.ml_emit("  f(b) is missing/non-finite; derivative check skipped\n");
+            self.ml_emit(&format!("{dash}\n"));
+            return Ok(());
+        }
+        self.ml_emit(&format!("  f(b) = {lnf:.6}\n"));
+        // Numeric gradient via central differences on f(b)
+        let mut g_num = vec![0.0; k];
+        for j in 0..k {
+            if fixed[j] {
+                continue;
+            }
+            let eps = 1e-6 * b[j].abs().max(1.0);
+            let mut bp = b.to_vec();
+            let mut bm = b.to_vec();
+            bp[j] += eps;
+            bm[j] -= eps;
+            let (fp, _, _) = self.eval_ado_ml(st, &bp, 0)?;
+            let (fm, _, _) = self.eval_ado_ml(st, &bm, 0)?;
+            g_num[j] = (fp - fm) / (2.0 * eps);
+        }
+        if let Some(ref g_ana) = g_opt {
+            if g_ana.len() == k {
+                let mut max_abs = 0.0f64;
+                let mut max_rel = 0.0f64;
+                for j in 0..k {
+                    if fixed[j] {
+                        continue;
+                    }
+                    let diff = (g_ana[j] - g_num[j]).abs();
+                    let rel = diff / g_num[j].abs().max(1.0);
+                    if !diff.is_finite() {
+                        max_abs = f64::NAN;
+                        max_rel = f64::NAN;
+                        break;
+                    }
+                    max_abs = max_abs.max(diff);
+                    max_rel = max_rel.max(rel);
+                }
+                self.ml_emit(&format!(
+                    "  Gradient check: max abs diff = {max_abs:.3e}, max rel diff = {max_rel:.3e}\n"
+                ));
+            } else {
+                self.ml_emit(&format!(
+                    "  Gradient check: FAILED (expected length {k}, got {})\n",
+                    g_ana.len()
+                ));
+            }
+        } else {
+            self.ml_emit("  Gradient check: FAILED (gradient matrix not returned)\n");
+        }
+        if is_d2 {
+            let free: Vec<usize> = (0..k).filter(|&i| !fixed[i]).collect();
+            let mut h_num = vec![0.0; k * k];
+            for &j in &free {
+                let eps = 1e-6 * b[j].abs().max(1.0);
+                let mut bp = b.to_vec();
+                let mut bm = b.to_vec();
+                bp[j] += eps;
+                bm[j] -= eps;
+                let (_, gp, _) = self.eval_ado_ml(st, &bp, 1)?;
+                let (_, gm, _) = self.eval_ado_ml(st, &bm, 1)?;
+                if let (Some(gp), Some(gm)) = (gp, gm) {
+                    if gp.len() == k && gm.len() == k {
+                        for &i in &free {
+                            h_num[i * k + j] = (gp[i] - gm[i]) / (2.0 * eps);
+                        }
+                    }
+                }
+            }
+            if let Some(ref h_ana) = h_opt {
+                if h_ana.len() == k * k {
+                    let mut max_abs = 0.0f64;
+                    let mut max_rel = 0.0f64;
+                    'hess_chk: for &i in &free {
+                        for &j in &free {
+                            let diff = (h_ana[i * k + j] - h_num[i * k + j]).abs();
+                            let rel = diff / h_num[i * k + j].abs().max(1.0);
+                            if !diff.is_finite() {
+                                max_abs = f64::NAN;
+                                max_rel = f64::NAN;
+                                break 'hess_chk;
+                            }
+                            max_abs = max_abs.max(diff);
+                            max_rel = max_rel.max(rel);
+                        }
+                    }
+                    self.ml_emit(&format!(
+                        "  Hessian check:  max abs diff = {max_abs:.3e}, max rel diff = {max_rel:.3e}\n"
+                    ));
+                } else {
+                    self.ml_emit(&format!(
+                        "  Hessian check:  FAILED (expected {} elements, got {})\n",
+                        k * k,
+                        h_ana.len()
+                    ));
+                }
+            } else {
+                self.ml_emit("  Hessian check:  FAILED (Hessian matrix not returned)\n");
+            }
+        }
+        self.ml_emit(&format!("{dash}\n"));
+        Ok(())
     }
 
     fn exec_ml_maximize(&mut self, tail: &str, quiet: bool) -> Result<(), String> {
@@ -2831,6 +3280,9 @@ impl Interpreter {
             let (mut lnf, mut g, mut hess) = self.eval_ado_ml_full(&st, &b, &fixed)?;
             if is_miss(lnf) || !lnf.is_finite() {
                 return Err(rc_err(430, "initial values not feasible"));
+            }
+            if !quiet && matches!(st.method.as_str(), "d1debug" | "d2debug") {
+                self.debug_check_ado_derivatives(&st, &b, &fixed)?;
             }
             let mut ilog_vals = vec![lnf];
             let crit_iter_label = if let Some(ref ct) = st.crittype_override {

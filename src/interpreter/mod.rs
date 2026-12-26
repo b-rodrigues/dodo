@@ -2213,6 +2213,14 @@ impl Interpreter {
                 self.exec_cc(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "tabodds" | "tabodd" | "tabod" | "tabo" => {
+                self.exec_tabodds(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mhodds" | "mhodd" | "mhod" | "mho" => {
+                self.exec_mhodds(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "bitest" | "bites" | "bite" | "bit" => {
                 self.exec_bitest(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2301,6 +2309,18 @@ impl Interpreter {
             }
             "mleval" => {
                 self.exec_mleval(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mlsum" => {
+                self.exec_mlsum(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mlvecsum" => {
+                self.exec_mlvecsum(rest)?;
+                Ok(Flow::Normal)
+            }
+            "mlmatsum" => {
+                self.exec_mlmatsum(rest)?;
                 Ok(Flow::Normal)
             }
             "_vce_parserun" => {
@@ -4094,6 +4114,10 @@ impl Interpreter {
             }
             "roccomp" => {
                 self.exec_roccomp(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rocgold" => {
+                self.exec_rocgold(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "proportion" | "prop" => {

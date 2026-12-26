@@ -6030,6 +6030,7 @@ impl Interpreter {
         let mut use_hanley = false;
         let mut use_binomial = false;
         let mut show_graph = false;
+        let mut show_lorenz = false;
         let mut norefline = false;
         let mut nodraw = false;
         let mut nolabel = false;
@@ -6050,6 +6051,8 @@ impl Interpreter {
                 use_binomial = true;
             } else if low == "graph" {
                 show_graph = true;
+            } else if low == "lorenz" {
+                show_lorenz = true;
             } else if low == "norefline" {
                 norefline = true;
             } else if low == "nodraw" {
@@ -6214,15 +6217,79 @@ impl Interpreter {
             (auc - zc * se, auc + zc * se)
         };
 
+        // Lorenz curve & Pietra/Gini indices (Lee 1999): sort rating groups by LR = p1/p0 ascending.
+        let (pietra, gini, lorenz_xs, lorenz_ys) = if show_lorenz {
+            let mut groups: Vec<(f64, f64, f64)> = cuts_with_labels
+                .iter()
+                .map(|&(cv, _)| {
+                    let c0 = neg.iter().filter(|&&v| (v - cv).abs() == 0.0).count() as f64;
+                    let c1 = pos.iter().filter(|&&v| (v - cv).abs() == 0.0).count() as f64;
+                    let lr = if c0 == 0.0 { f64::INFINITY } else { c1 / c0 };
+                    (lr, c0, c1)
+                })
+                .collect();
+            groups.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut xs = Vec::with_capacity(groups.len() + 1);
+            let mut ys = Vec::with_capacity(groups.len() + 1);
+            xs.push(0.0);
+            ys.push(0.0);
+            let mut cum0 = 0.0_f64;
+            let mut cum1 = 0.0_f64;
+            let mut max_diff = 0.0_f64;
+            let mut area_l = 0.0_f64;
+            for &(_, c0, c1) in &groups {
+                cum0 += c0;
+                cum1 += c1;
+                let xn = cum0 / nn as f64;
+                let yn = cum1 / na as f64;
+                let xp = *xs.last().unwrap();
+                let yp = *ys.last().unwrap();
+                area_l += (xn - xp) * (yp + yn) * 0.5;
+                let d = (xn - yn).abs();
+                if d > max_diff {
+                    max_diff = d;
+                }
+                xs.push(xn);
+                ys.push(yn);
+            }
+            (Some(max_diff), Some(2.0 * (0.5 - area_l).abs()), xs, ys)
+        } else {
+            (None, None, Vec::new(), Vec::new())
+        };
+
         if show_graph && !nodraw {
-            let svg = diag_default_roc_graph_svg(
-                &pos,
-                &neg,
-                &format!("ROC curve ({cls_name})"),
-                "1 - Specificity",
-                "Sensitivity",
-                norefline,
-            )?;
+            let svg = if show_lorenz {
+                let mut series = vec![crate::graphics::Series {
+                    label: "Lorenz curve".to_string(),
+                    kind: crate::graphics::PlotKind::Connected,
+                    xs: lorenz_xs,
+                    ys: lorenz_ys,
+                }];
+                if !norefline {
+                    series.push(crate::graphics::Series {
+                        label: "Reference".to_string(),
+                        kind: crate::graphics::PlotKind::Line,
+                        xs: vec![0.0, 1.0],
+                        ys: vec![0.0, 1.0],
+                    });
+                }
+                let gopts = crate::graphics::GraphOptions {
+                    title: Some("Lorenz curve".to_string()),
+                    xtitle: Some(format!("Cumulative % of {ref_name}=0")),
+                    ytitle: Some(format!("Cumulative % of {ref_name}=1")),
+                    ..Default::default()
+                };
+                crate::graphics::render_twoway_svg(&series, &format!("Cumulative % of {ref_name}=0"), &gopts)?
+            } else {
+                diag_default_roc_graph_svg(
+                    &pos,
+                    &neg,
+                    &format!("ROC curve ({cls_name})"),
+                    "1 - Specificity",
+                    "Sensitivity",
+                    norefline,
+                )?
+            };
             self.maybe_save_svg(&svg, saving)?;
             self.last_graph_svg = Some(svg);
         }
@@ -6310,22 +6377,31 @@ impl Interpreter {
                 println!("{}", "-".repeat(78));
             }
             if show_summary {
-                let ci_note = if use_binomial {
-                    "- Binomial exact -"
+                if show_lorenz {
+                    let pv = pietra.unwrap_or(f64::NAN);
+                    let gv = gini.unwrap_or(f64::NAN);
+                    println!(" Lorenz curve");
+                    println!();
+                    println!("  Pietra index = {:>10.4}", pv);
+                    println!("  Gini index   = {:>10.4}", gv);
                 } else {
-                    "- Asymptotic normal -"
-                };
-                println!(
-                    "                      ROC                     {ci_note}"
-                );
-                println!(
-                    "           Obs       area     Std. err.      [{}% conf. interval]",
-                    coef_table::fmt_level(level)
-                );
-                println!("{}", "-".repeat(70));
-                println!(
-                    "     {n:>9}     {auc:>6.4}       {se:>6.4}        {lb:>7.5}     {ub:>7.5}"
-                );
+                    let ci_note = if use_binomial {
+                        "- Binomial exact -"
+                    } else {
+                        "- Asymptotic normal -"
+                    };
+                    println!(
+                        "                      ROC                     {ci_note}"
+                    );
+                    println!(
+                        "           Obs       area     Std. err.      [{}% conf. interval]",
+                        coef_table::fmt_level(level)
+                    );
+                    println!("{}", "-".repeat(70));
+                    println!(
+                        "     {n:>9}     {auc:>6.4}       {se:>6.4}        {lb:>7.5}     {ub:>7.5}"
+                    );
+                }
             }
         }
 
@@ -6338,6 +6414,12 @@ impl Interpreter {
         self.r_results.insert("ub".to_string(), Cell::Number(ub));
         self.r_results
             .insert("level".to_string(), Cell::Number(level));
+        if let Some(pv) = pietra {
+            self.r_results.insert("pietra".to_string(), Cell::Number(pv));
+        }
+        if let Some(gv) = gini {
+            self.r_results.insert("gini".to_string(), Cell::Number(gv));
+        }
         Ok(())
     }
 
@@ -6691,6 +6773,266 @@ impl Interpreter {
         self.r_matrices.clear();
         self.r_matrices.insert("b".to_string(), b_mat);
         self.r_matrices.insert("V".to_string(), v_mat);
+        Ok(())
+    }
+
+    // =======================================================================
+    // 20. rocgold — Compare multiple ROC areas against a gold standard
+    // =======================================================================
+    pub(super) fn exec_rocgold(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut show_graph = false;
+        let mut show_summary = false;
+        let mut norefline = false;
+        let mut use_sidak = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "graph" {
+                show_graph = true;
+            } else if low == "summary" || low == "sum" {
+                show_summary = true;
+            } else if low == "norefline" {
+                norefline = true;
+            } else if low == "sidak" || low == "sid" {
+                use_sidak = true;
+            } else if low == "bonferroni" || low == "bonf" || low == "bon" {
+                use_sidak = false;
+            }
+        }
+        let saving = diag_parse_saving(options);
+        if !show_graph {
+            show_summary = true;
+        }
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        if let Some((wkind, _)) = &weight_spec {
+            if *wkind != WeightKind::FWeight {
+                return Err(rc_err(101, "only fweights are allowed"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+
+        let (names, aucs, cov_mat, graph_curves): (
+            Vec<String>,
+            Vec<f64>,
+            Vec<Vec<f64>>,
+            Vec<(String, Vec<f64>, Vec<f64>)>,
+        ) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            let cols = expand_varlist_columns(ds, &var_str)?;
+            if cols.len() < 3 {
+                return Err(rc_err(
+                    198,
+                    "rocgold requires refvar, goldvar, and at least one classvar",
+                ));
+            }
+            let w_col = match &weight_spec {
+                Some((_, wvar)) => Some(ds.column_index(wvar)?),
+                None => None,
+            };
+            let row_weight = |r: usize| -> Result<Option<usize>, String> {
+                match w_col {
+                    None => Ok(Some(1usize)),
+                    Some(wc) => match ds.rows[r][wc].as_number() {
+                        Some(w) => {
+                            if !w.is_finite() || w < 0.0 || (w - w.round()).abs() > 1e-9 {
+                                return Err(rc_err(401, "may not use noninteger frequency weights"));
+                            }
+                            let wi = w.round() as usize;
+                            if wi == 0 { Ok(None) } else { Ok(Some(wi)) }
+                        }
+                        None => Ok(None),
+                    },
+                }
+            };
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let rc = cols[0];
+            let mod_cols = &cols[1..];
+            let k = mod_cols.len();
+            let mut pos_mods = vec![Vec::<f64>::new(); k];
+            let mut neg_mods = vec![Vec::<f64>::new(); k];
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let Some(w) = row_weight(r)? else { continue };
+                let Some(rv) = ds.rows[r][rc].as_number() else {
+                    continue;
+                };
+                let mut vals = Vec::with_capacity(k);
+                let mut ok = true;
+                for &mc in mod_cols {
+                    match ds.rows[r][mc].as_number() {
+                        Some(v) => vals.push(v),
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                for j in 0..k {
+                    if rv != 0.0 {
+                        pos_mods[j].extend(std::iter::repeat_n(vals[j], w));
+                    } else {
+                        neg_mods[j].extend(std::iter::repeat_n(vals[j], w));
+                    }
+                }
+            }
+            let na = pos_mods[0].len();
+            let nn = neg_mods[0].len();
+            if na < 2 || nn < 2 {
+                return Err(rc_err(2000, "insufficient observations"));
+            }
+            let mut a_vec = Vec::with_capacity(k);
+            let mut v10_all = Vec::with_capacity(k);
+            let mut v01_all = Vec::with_capacity(k);
+            let mut nms = Vec::with_capacity(k);
+            let mut gcurves = Vec::with_capacity(k);
+            for j in 0..k {
+                let (auc, v10, v01) = diag_roc_delong(&pos_mods[j], &neg_mods[j]);
+                let (fpr, tpr) = diag_roc_curve_points(&pos_mods[j], &neg_mods[j]);
+                let nm = ds.variables[mod_cols[j]].name.clone();
+                nms.push(nm.clone());
+                a_vec.push(auc);
+                v10_all.push(v10);
+                v01_all.push(v01);
+                gcurves.push((nm, fpr, tpr));
+            }
+            let mut s_mat = vec![vec![0.0; k]; k];
+            for i in 0..k {
+                for j in 0..k {
+                    let s10: f64 = (0..na)
+                        .map(|t| (v10_all[i][t] - a_vec[i]) * (v10_all[j][t] - a_vec[j]))
+                        .sum::<f64>()
+                        / (na - 1) as f64;
+                    let s01: f64 = (0..nn)
+                        .map(|t| (v01_all[i][t] - a_vec[i]) * (v01_all[j][t] - a_vec[j]))
+                        .sum::<f64>()
+                        / (nn - 1) as f64;
+                    s_mat[i][j] = s10 / na as f64 + s01 / nn as f64;
+                }
+            }
+            (nms, a_vec, s_mat, gcurves)
+        };
+
+        let k = names.len();
+        if show_graph {
+            let mut series: Vec<crate::graphics::Series> = graph_curves
+                .into_iter()
+                .map(|(lbl, xs, ys)| crate::graphics::Series {
+                    label: lbl,
+                    kind: crate::graphics::PlotKind::Connected,
+                    xs,
+                    ys,
+                })
+                .collect();
+            if !norefline {
+                series.push(crate::graphics::Series {
+                    label: "Reference".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: vec![0.0, 1.0],
+                    ys: vec![0.0, 1.0],
+                });
+            }
+            let gopts = crate::graphics::GraphOptions {
+                title: Some("ROC curves".to_string()),
+                xtitle: Some("1 - Specificity".to_string()),
+                ytitle: Some("Sensitivity".to_string()),
+                ..Default::default()
+            };
+            let svg = crate::graphics::render_twoway_svg(&series, "1 - Specificity", &gopts)?;
+            self.maybe_save_svg(&svg, saving)?;
+            self.last_graph_svg = Some(svg);
+        }
+
+        let m = k - 1;
+        let mut chi2_vec = Vec::with_capacity(m);
+        let df_vec = vec![1.0_f64; m];
+        let mut p_vec = Vec::with_capacity(m);
+        let mut p_adj_vec = Vec::with_capacity(m);
+        for j in 1..k {
+            let diff = aucs[0] - aucs[j];
+            let vdiff = cov_mat[0][0] + cov_mat[j][j] - 2.0 * cov_mat[0][j];
+            let c2 = if vdiff > 0.0 { diff * diff / vdiff } else { f64::NAN };
+            let pv = if c2.is_finite() { chi2_sf(c2, 1.0) } else { f64::NAN };
+            let padj = if pv.is_finite() {
+                if use_sidak {
+                    1.0 - (1.0 - pv).powi(m as i32)
+                } else {
+                    (pv * m as f64).min(1.0)
+                }
+            } else {
+                f64::NAN
+            };
+            chi2_vec.push(c2);
+            p_vec.push(pv);
+            p_adj_vec.push(padj);
+        }
+
+        if !quiet && show_summary {
+            let adj_lbl = if use_sidak { "Sidak" } else { "Bonferroni" };
+            println!(
+                "                      ROC                                      {adj_lbl}"
+            );
+            println!(
+                "                     area   Std. err.      chi2     df  Pr>chi2   Pr>chi2"
+            );
+            println!("{}", "-".repeat(74));
+            let gold_se = cov_mat[0][0].max(0.0).sqrt();
+            let gold_lbl = format!("{} (standard)", names[0]);
+            println!("{gold_lbl:<19} {:>6.4}      {:>6.4}", aucs[0], gold_se);
+            for j in 1..k {
+                let se = cov_mat[j][j].max(0.0).sqrt();
+                println!(
+                    "{:<19} {:>6.4}      {:>6.4}  {:>8.4}  {:>5.0}   {:>6.4}    {:>6.4}",
+                    names[j],
+                    aucs[j],
+                    se,
+                    chi2_vec[j - 1],
+                    df_vec[j - 1],
+                    p_vec[j - 1],
+                    p_adj_vec[j - 1]
+                );
+            }
+            println!("{}", "-".repeat(74));
+        }
+
+        let mut v_flat = Vec::with_capacity(k * k);
+        for row in &cov_mat {
+            v_flat.extend_from_slice(row);
+        }
+        let mut v_mat = StataMatrix::new(k, k, v_flat);
+        v_mat.row_names = names.clone();
+        v_mat.col_names = names.clone();
+
+        let cmp_names = names[1..].to_vec();
+        let mut c_mat = StataMatrix::new(1, m, chi2_vec);
+        c_mat.col_names = cmp_names.clone();
+        c_mat.row_names = vec!["chi2".to_string()];
+        let mut d_mat = StataMatrix::new(1, m, df_vec);
+        d_mat.col_names = cmp_names.clone();
+        d_mat.row_names = vec!["df".to_string()];
+        let mut p_mat = StataMatrix::new(1, m, p_vec);
+        p_mat.col_names = cmp_names.clone();
+        p_mat.row_names = vec!["p".to_string()];
+        let mut pa_mat = StataMatrix::new(1, m, p_adj_vec);
+        pa_mat.col_names = cmp_names;
+        pa_mat.row_names = vec!["p_adj".to_string()];
+
+        self.r_results.clear();
+        self.r_results
+            .insert("N_g".to_string(), Cell::Number(k as f64));
+        self.r_matrices.clear();
+        self.r_matrices.insert("V".to_string(), v_mat);
+        self.r_matrices.insert("chi2".to_string(), c_mat);
+        self.r_matrices.insert("df".to_string(), d_mat);
+        self.r_matrices.insert("p".to_string(), p_mat);
+        self.r_matrices.insert("p_adj".to_string(), pa_mat);
         Ok(())
     }
 }

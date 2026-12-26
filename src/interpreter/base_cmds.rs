@@ -4624,6 +4624,912 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_tabodds(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut show_or = false;
+        let mut woolf = false;
+        let mut base_arg: Option<usize> = None;
+        let mut adjust_vars: Vec<String> = Vec::new();
+        let mut bin_var: Option<String> = None;
+        let mut level = self.level;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "or" {
+                show_or = true;
+            } else if low == "woolf" {
+                woolf = true;
+            } else if low == "cornfield" || low == "corn" || low == "graph" || low == "ciplot"
+                || low == "nolabel" || low == "missing"
+            {
+                // Accepted compatibility options
+            } else if let Some(inner) = parse_paren_option(&opt, &["adjust", "adj"]) {
+                adjust_vars.extend(split_names(inner.trim()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["base", "b"]) {
+                base_arg = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid base({inner})")))?,
+                );
+            } else if let Some(inner) = parse_paren_option(&opt, &["binomial", "bin"]) {
+                bin_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            }
+        }
+        let (main_nw, weight_clause) = split_weight_clause(main)?;
+        if let Some((wkind, _)) = &weight_clause {
+            if *wkind != WeightKind::FWeight {
+                return Err(rc_err(101, "only fweights are allowed"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(&main_nw)?;
+        let vars = split_names(var_str.trim());
+        if vars.is_empty() || vars.len() > 2 {
+            return Err(rc_err(198, "tabodds requires casevar [expvar]"));
+        }
+        let has_exp = vars.len() == 2;
+        let z = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
+
+        // Key normalization for floating-point BTreeMap keys
+        let norm_bits = |v: f64| -> u64 {
+            if v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() }
+        };
+
+        let (
+            exp_name,
+            adj_names,
+            levels,
+            totals_by_level,
+            strata_by_level,
+            overall_a,
+            overall_c,
+        ) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let c_case = ds.column_index(&vars[0])?;
+            let c_exp = if has_exp { Some(ds.column_index(&vars[1])?) } else { None };
+            let c_w = match &weight_clause {
+                Some((_, wv)) => Some(ds.column_index(wv)?),
+                None => None,
+            };
+            let c_bin = match &bin_var {
+                Some(bv) => Some(ds.column_index(bv)?),
+                None => None,
+            };
+            let adj_cols: Vec<usize> = adjust_vars
+                .iter()
+                .map(|v| ds.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            let exp_nm = c_exp.map(|c| ds.variables[c].name.clone()).unwrap_or_default();
+            let adj_nms: Vec<String> = adj_cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+            let mask = self.selected_mask(ds, &qualifiers)?;
+
+            let mut lvl_map: std::collections::BTreeMap<u64, (f64, String, f64, f64)> =
+                std::collections::BTreeMap::new();
+            // stratum_key -> (level_bits -> (cases, controls))
+            let mut strata_map: std::collections::BTreeMap<Vec<u64>, std::collections::BTreeMap<u64, (f64, f64)>> =
+                std::collections::BTreeMap::new();
+            let (mut oa, mut oc) = (0.0_f64, 0.0_f64);
+
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let Some(yv) = ds.rows[r][c_case].as_number() else {
+                    continue;
+                };
+                let w = match c_w {
+                    Some(wc) => match ds.rows[r][wc].as_number() {
+                        Some(wv) => wv,
+                        None => continue,
+                    },
+                    None => 1.0,
+                };
+                if w <= 0.0 {
+                    continue;
+                }
+                let (cases, ctrls) = if let Some(bc) = c_bin {
+                    let Some(nv) = ds.rows[r][bc].as_number() else {
+                        continue;
+                    };
+                    (yv * w, (nv - yv).max(0.0) * w)
+                } else if yv != 0.0 {
+                    (w, 0.0)
+                } else {
+                    (0.0, w)
+                };
+                oa += cases;
+                oc += ctrls;
+                if let Some(ec) = c_exp {
+                    let Some(ev) = ds.rows[r][ec].as_number() else {
+                        oa -= cases;
+                        oc -= ctrls;
+                        continue;
+                    };
+                    let mut skey = Vec::with_capacity(adj_cols.len());
+                    let mut ok_adj = true;
+                    for &ac in &adj_cols {
+                        match ds.rows[r][ac].as_number() {
+                            Some(av) => skey.push(norm_bits(av)),
+                            None => {
+                                ok_adj = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !ok_adj {
+                        oa -= cases;
+                        oc -= ctrls;
+                        continue;
+                    }
+                    let ebits = norm_bits(ev);
+                    let entry = lvl_map.entry(ebits).or_insert_with(|| {
+                        let lbl = value_label_text(ds, ec, ev)
+                            .unwrap_or_else(|| coef_table::fmt_g(ev, 8));
+                        (ev, lbl, 0.0, 0.0)
+                    });
+                    entry.2 += cases;
+                    entry.3 += ctrls;
+                    let s_entry = strata_map.entry(skey).or_default();
+                    let lc = s_entry.entry(ebits).or_insert((0.0, 0.0));
+                    lc.0 += cases;
+                    lc.1 += ctrls;
+                }
+            }
+
+            let mut lvls: Vec<(u64, f64, String, f64, f64)> = lvl_map
+                .into_iter()
+                .map(|(bits, (v, lbl, a, c))| (bits, v, lbl, a, c))
+                .collect();
+            lvls.sort_by(|x, y| x.1.partial_cmp(&y.1).unwrap_or(std::cmp::Ordering::Equal));
+            let totals: Vec<(f64, f64)> = lvls.iter().map(|x| (x.3, x.4)).collect();
+            let lvl_info: Vec<(u64, f64, String)> =
+                lvls.into_iter().map(|(b, v, l, _, _)| (b, v, l)).collect();
+            (exp_nm, adj_nms, lvl_info, totals, strata_map, oa, oc)
+        };
+
+        self.r_results.clear();
+
+        if !has_exp {
+            if overall_a + overall_c <= 0.0 {
+                return Err(rc_err(2000, "no observations"));
+            }
+            let odds = if overall_c > 0.0 { overall_a / overall_c } else { f64::NAN };
+            let (lb, ub) = if overall_a > 0.0 && overall_c > 0.0 {
+                let se = (1.0 / overall_a + 1.0 / overall_c).sqrt();
+                (odds * (-z * se).exp(), odds * (z * se).exp())
+            } else {
+                (f64::NAN, f64::NAN)
+            };
+            if !quiet {
+                println!(
+                    "     Cases   Controls          Odds    [{}% conf. interval]",
+                    coef_table::fmt_level(level)
+                );
+                println!("{}", "-".repeat(60));
+                println!(
+                    "{:>10.0} {:>10.0} {:>12.5}    {:>9.5}  {:>9.5}",
+                    overall_a, overall_c, odds, lb, ub
+                );
+            }
+            self.r_results.insert("odds".to_string(), Cell::Number(odds));
+            self.r_results.insert("lb_odds".to_string(), Cell::Number(lb));
+            self.r_results.insert("ub_odds".to_string(), Cell::Number(ub));
+            return Ok(());
+        }
+
+        let k = levels.len();
+        if k == 0 {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let base_idx = match base_arg {
+            Some(b) if b >= 1 && b <= k => b - 1,
+            Some(b) => return Err(rc_err(198, format!("base({b}) out of range"))),
+            None => 0,
+        };
+
+        let is_adjusted = !adj_names.is_empty();
+        let has_hom = !is_adjusted && k >= 2;
+        let mut chi2_hom = f64::NAN;
+        let df_hom = k.saturating_sub(1);
+        let mut p_hom = f64::NAN;
+        let mut chi2_tr = f64::NAN;
+        let mut p_trend = f64::NAN;
+
+        // Score test for trend (unadjusted or stratified across adjust_vars)
+        {
+            let (mut u_tot, mut v_tot) = (0.0_f64, 0.0_f64);
+            for s_map in strata_by_level.values() {
+                let (mut m1, mut m0, mut sl1, mut sl0, mut sl, mut sl2) =
+                    (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+                for &(bits, lval, _) in &levels {
+                    if let Some(&(a, c)) = s_map.get(&bits) {
+                        let n = a + c;
+                        m1 += a;
+                        m0 += c;
+                        sl1 += a * lval;
+                        sl0 += c * lval;
+                        sl += n * lval;
+                        sl2 += n * lval * lval;
+                    }
+                }
+                let t = m1 + m0;
+                if t > 1.0 && m1 > 0.0 && m0 > 0.0 {
+                    let u_s = (m1 * m0 / t) * (sl1 / m1 - sl0 / m0);
+                    let v_s = (m1 * m0 / t) * (sl2 - sl * sl / t) / (t - 1.0);
+                    u_tot += u_s;
+                    v_tot += v_s;
+                }
+            }
+            if v_tot > 0.0 {
+                chi2_tr = (u_tot * u_tot) / v_tot;
+                p_trend = chi2_sf(chi2_tr, 1.0);
+            }
+        }
+
+        if has_hom {
+            let m1: f64 = totals_by_level.iter().map(|x| x.0).sum();
+            let m0: f64 = totals_by_level.iter().map(|x| x.1).sum();
+            let t = m1 + m0;
+            if t > 1.0 && m1 > 0.0 && m0 > 0.0 {
+                let mut sum_term = 0.0_f64;
+                for &(a, c) in &totals_by_level {
+                    let n = a + c;
+                    if n > 0.0 {
+                        let e = m1 * n / t;
+                        sum_term += (a - e) * (a - e) / n;
+                    }
+                }
+                chi2_hom = (t * (t - 1.0) / (m1 * m0)) * sum_term;
+                p_hom = chi2_sf(chi2_hom, df_hom as f64);
+            }
+        }
+
+        let mut last_odds = f64::NAN;
+        let mut last_lb = f64::NAN;
+        let mut last_ub = f64::NAN;
+
+        if !show_or && !is_adjusted {
+            if !quiet {
+                println!(
+                    "{:>14} {:>10} {:>10} {:>12}    [{}% conf. interval]",
+                    exp_name,
+                    "Cases",
+                    "Controls",
+                    "Odds",
+                    coef_table::fmt_level(level)
+                );
+                println!("{}", "-".repeat(74));
+            }
+            for (i, &(_, _, ref lbl)) in levels.iter().enumerate() {
+                let (a, c) = totals_by_level[i];
+                let odds = if c > 0.0 { a / c } else { f64::NAN };
+                let (lb, ub) = if a > 0.0 && c > 0.0 {
+                    let se = (1.0 / a + 1.0 / c).sqrt();
+                    (odds * (-z * se).exp(), odds * (z * se).exp())
+                } else {
+                    (f64::NAN, f64::NAN)
+                };
+                last_odds = odds;
+                last_lb = lb;
+                last_ub = ub;
+                if !quiet {
+                    println!(
+                        "{:>14} {:>10.0} {:>10.0} {:>12.5}    {:>9.5}  {:>9.5}",
+                        lbl, a, c, odds, lb, ub
+                    );
+                }
+            }
+            if !quiet {
+                println!();
+                if has_hom && chi2_hom.is_finite() {
+                    println!(
+                        "Test of homogeneity (equal odds): chi2({df_hom}) = {chi2_hom:>8.2}"
+                    );
+                    println!("                                  Pr>chi2 = {p_hom:>6.4}");
+                }
+                if chi2_tr.is_finite() {
+                    println!("Score test for trend of odds:     chi2(1) = {chi2_tr:>8.2}");
+                    println!("                                  Pr>chi2 = {p_trend:>6.4}");
+                }
+            }
+            self.r_results.insert("odds".to_string(), Cell::Number(last_odds));
+            self.r_results.insert("lb_odds".to_string(), Cell::Number(last_lb));
+            self.r_results.insert("ub_odds".to_string(), Cell::Number(last_ub));
+        } else {
+            if !quiet {
+                if is_adjusted {
+                    println!(
+                        "Mantel- Haenszel odds ratios adjusted for {}",
+                        adj_names.join(" ")
+                    );
+                }
+                println!(
+                    "{:>14} {:>12} {:>10} {:>10}   [{}% conf. interval]",
+                    exp_name,
+                    "Odds ratio",
+                    "chi2",
+                    "P>chi2",
+                    coef_table::fmt_level(level)
+                );
+                println!("{}", "-".repeat(78));
+            }
+            let base_bits = levels[base_idx].0;
+            for (i, &(ebits, _, ref lbl)) in levels.iter().enumerate() {
+                if i == base_idx {
+                    if !quiet {
+                        println!(
+                            "{:>14} {:>12.6} {:>10} {:>10} {:>12} {:>12}",
+                            lbl, 1.0, ".", ".", ".", "."
+                        );
+                    }
+                    continue;
+                }
+                let (mut r_sum, mut s_sum, mut u_sum, mut v_sum) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+                let (mut a1_tot, mut c1_tot, mut a0_tot, mut c0_tot) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+                for s_map in strata_by_level.values() {
+                    let (a1, c1) = s_map.get(&ebits).copied().unwrap_or((0.0, 0.0));
+                    let (a0, c0) = s_map.get(&base_bits).copied().unwrap_or((0.0, 0.0));
+                    let nn = a1 + c1 + a0 + c0;
+                    if nn <= 1.0 {
+                        continue;
+                    }
+                    a1_tot += a1;
+                    c1_tot += c1;
+                    a0_tot += a0;
+                    c0_tot += c0;
+                    r_sum += a1 * c0 / nn;
+                    s_sum += a0 * c1 / nn;
+                    let m1 = a1 + a0;
+                    let m0 = c1 + c0;
+                    let n1 = a1 + c1;
+                    let n0 = a0 + c0;
+                    u_sum += a1 - m1 * n1 / nn;
+                    v_sum += (m1 * m0 * n1 * n0) / (nn * nn * (nn - 1.0));
+                }
+                let or_val = if s_sum > 0.0 { r_sum / s_sum } else { f64::NAN };
+                let chi2 = if v_sum > 0.0 { u_sum * u_sum / v_sum } else { f64::NAN };
+                let p_val = if chi2.is_finite() { chi2_sf(chi2, 1.0) } else { f64::NAN };
+                let (lb, ub) = if or_val.is_finite() && or_val > 0.0 {
+                    let se = if woolf && !is_adjusted && a1_tot > 0.0 && c1_tot > 0.0 && a0_tot > 0.0 && c0_tot > 0.0 {
+                        (1.0 / a1_tot + 1.0 / c1_tot + 1.0 / a0_tot + 1.0 / c0_tot).sqrt()
+                    } else if v_sum > 0.0 && r_sum > 0.0 && s_sum > 0.0 {
+                        (v_sum / (r_sum * s_sum)).sqrt()
+                    } else {
+                        f64::NAN
+                    };
+                    if se.is_finite() {
+                        (or_val * (-z * se).exp(), or_val * (z * se).exp())
+                    } else {
+                        (f64::NAN, f64::NAN)
+                    }
+                } else {
+                    (f64::NAN, f64::NAN)
+                };
+                if !quiet {
+                    println!(
+                        "{:>14} {:>12.6} {:>10.2} {:>10.4} {:>12.6} {:>12.6}",
+                        lbl, or_val, chi2, p_val, lb, ub
+                    );
+                }
+            }
+            if !quiet {
+                println!();
+                if has_hom && chi2_hom.is_finite() {
+                    println!(
+                        "Test of homogeneity (equal odds): chi2({df_hom}) = {chi2_hom:>8.2}"
+                    );
+                    println!("                                  Pr>chi2 = {p_hom:>6.4}");
+                }
+                if chi2_tr.is_finite() {
+                    println!("Score test for trend of odds: chi2(1) = {chi2_tr:>8.2}");
+                    println!("                              Pr>chi2 = {p_trend:>6.4}");
+                }
+            }
+        }
+
+        if has_hom && chi2_hom.is_finite() {
+            self.r_results.insert("chi2_hom".to_string(), Cell::Number(chi2_hom));
+            self.r_results.insert("df_hom".to_string(), Cell::Number(df_hom as f64));
+            self.r_results.insert("p_hom".to_string(), Cell::Number(p_hom));
+        }
+        if chi2_tr.is_finite() {
+            self.r_results.insert("chi2_tr".to_string(), Cell::Number(chi2_tr));
+            self.r_results.insert("p_trend".to_string(), Cell::Number(p_trend));
+            self.r_results.insert("p_tr".to_string(), Cell::Number(p_trend));
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_mhodds(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut compare_pair: Option<(f64, f64)> = None;
+        let mut by_vars: Vec<String> = Vec::new();
+        let mut bin_var: Option<String> = None;
+        let mut level = self.level;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["compare", "comp"]) {
+                let parts: Vec<&str> = inner.split(',').collect();
+                if parts.len() != 2 {
+                    return Err(rc_err(198, format!("invalid compare({inner})")));
+                }
+                let v1 = parts[0]
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid compare({inner})")))?;
+                let v2 = parts[1]
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid compare({inner})")))?;
+                compare_pair = Some((v1, v2));
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                let by_main = inner.split(',').next().unwrap_or("");
+                by_vars.extend(split_names(by_main.trim()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["binomial", "bin"]) {
+                bin_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            } else if low == "missing" || low == "nolabel" {
+                // accepted
+            }
+        }
+        let (main_nw, weight_clause) = split_weight_clause(main)?;
+        if let Some((wkind, _)) = &weight_clause {
+            if *wkind != WeightKind::FWeight {
+                return Err(rc_err(101, "only fweights are allowed"));
+            }
+        }
+        let (var_str, qualifiers) = split_qualifiers(&main_nw)?;
+        let vars = split_names(var_str.trim());
+        if vars.len() < 2 {
+            return Err(rc_err(198, "mhodds requires casevar xvar [varsadjust]"));
+        }
+        let z = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
+        let norm_bits = |v: f64| -> u64 {
+            if v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() }
+        };
+
+        struct MhRow {
+            x: f64,
+            cases: f64,
+            ctrls: f64,
+            by_key: Vec<u64>,
+            by_lbl: String,
+            adj_key: Vec<u64>,
+        }
+
+        let (x_name, adj_names, by_names, rows, unique_x) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+            let c_case = ds.column_index(&vars[0])?;
+            let c_x = ds.column_index(&vars[1])?;
+            let adj_cols: Vec<usize> = vars[2..]
+                .iter()
+                .map(|v| ds.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            let by_cols: Vec<usize> = by_vars
+                .iter()
+                .map(|v| ds.column_index(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            let c_w = match &weight_clause {
+                Some((_, wv)) => Some(ds.column_index(wv)?),
+                None => None,
+            };
+            let c_bin = match &bin_var {
+                Some(bv) => Some(ds.column_index(bv)?),
+                None => None,
+            };
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut out = Vec::new();
+            let mut x_set: std::collections::BTreeMap<u64, f64> = std::collections::BTreeMap::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let (Some(yv), Some(xv)) = (
+                    ds.rows[r][c_case].as_number(),
+                    ds.rows[r][c_x].as_number(),
+                ) else {
+                    continue;
+                };
+                let w = match c_w {
+                    Some(wc) => match ds.rows[r][wc].as_number() {
+                        Some(wv) => wv,
+                        None => continue,
+                    },
+                    None => 1.0,
+                };
+                if w <= 0.0 {
+                    continue;
+                }
+                let mut adj_key = Vec::with_capacity(adj_cols.len());
+                let mut ok = true;
+                for &ac in &adj_cols {
+                    match ds.rows[r][ac].as_number() {
+                        Some(av) => adj_key.push(norm_bits(av)),
+                        None => { ok = false; break; }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let mut by_key = Vec::with_capacity(by_cols.len());
+                let mut by_parts = Vec::with_capacity(by_cols.len());
+                for &bc in &by_cols {
+                    match ds.rows[r][bc].as_number() {
+                        Some(bv) => {
+                            by_key.push(norm_bits(bv));
+                            by_parts.push(
+                                value_label_text(ds, bc, bv)
+                                    .unwrap_or_else(|| coef_table::fmt_g(bv, 8)),
+                            );
+                        }
+                        None => { ok = false; break; }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let (cases, ctrls) = if let Some(bc) = c_bin {
+                    let Some(nv) = ds.rows[r][bc].as_number() else {
+                        continue;
+                    };
+                    (yv * w, (nv - yv).max(0.0) * w)
+                } else if yv != 0.0 {
+                    (w, 0.0)
+                } else {
+                    (0.0, w)
+                };
+                x_set.insert(norm_bits(xv), xv);
+                out.push(MhRow {
+                    x: xv,
+                    cases,
+                    ctrls,
+                    by_key,
+                    by_lbl: by_parts.join(" "),
+                    adj_key,
+                });
+            }
+            let mut ux: Vec<f64> = x_set.into_values().collect();
+            ux.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            (
+                ds.variables[c_x].name.clone(),
+                adj_cols.iter().map(|&c| ds.variables[c].name.clone()).collect::<Vec<_>>(),
+                by_cols.iter().map(|&c| ds.variables[c].name.clone()).collect::<Vec<_>>(),
+                out,
+                ux,
+            )
+        };
+
+        let active_compare: Option<(f64, f64)> = if compare_pair.is_some() {
+            compare_pair
+        } else if unique_x.len() == 2 {
+            Some((unique_x[1], unique_x[0]))
+        } else {
+            None
+        };
+        let has_by = !by_names.is_empty();
+
+        // Group observations by (by_key) -> (adj_key) -> Vec<&MhRow>
+        let mut by_groups: std::collections::BTreeMap<
+            Vec<u64>,
+            (String, std::collections::BTreeMap<Vec<u64>, Vec<(f64, f64, f64)>>),
+        > = std::collections::BTreeMap::new();
+        for row in &rows {
+            if let Some((v1, v2)) = active_compare {
+                if (row.x - v1).abs() > 0.0 && (row.x - v2).abs() > 0.0 {
+                    continue;
+                }
+            }
+            let g_entry = by_groups
+                .entry(row.by_key.clone())
+                .or_insert_with(|| (row.by_lbl.clone(), std::collections::BTreeMap::new()));
+            g_entry
+                .1
+                .entry(row.adj_key.clone())
+                .or_default()
+                .push((row.x, row.cases, row.ctrls));
+        }
+
+        if by_groups.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+
+        // Accumulate per-by-group stats
+        struct GroupStats {
+            lbl: String,
+            or: f64,
+            chi2: f64,
+            p: f64,
+            lb: f64,
+            ub: f64,
+            r: f64,
+            s: f64,
+            u: f64,
+            v: f64,
+        }
+
+        let mut g_stats: Vec<GroupStats> = Vec::new();
+        let mut total_strata = 0usize;
+        let mut informative_strata = 0usize;
+        let (mut r_tot, mut s_tot, mut u_tot, mut v_tot) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+
+        for (_, (lbl, strata_map)) in &by_groups {
+            let (mut r_g, mut s_g, mut u_g, mut v_g) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+            for pts in strata_map.values() {
+                total_strata += 1;
+                if let Some((v1, v2)) = active_compare {
+                    let (mut a1, mut c1, mut a0, mut c0) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+                    for &(x, cs, ct) in pts {
+                        if (x - v1).abs() == 0.0 {
+                            a1 += cs;
+                            c1 += ct;
+                        } else if (x - v2).abs() == 0.0 {
+                            a0 += cs;
+                            c0 += ct;
+                        }
+                    }
+                    let nn = a1 + c1 + a0 + c0;
+                    if nn <= 1.0 {
+                        continue;
+                    }
+                    let m1 = a1 + a0;
+                    let m0 = c1 + c0;
+                    let n1 = a1 + c1;
+                    let n0 = a0 + c0;
+                    let v_s = (m1 * m0 * n1 * n0) / (nn * nn * (nn - 1.0));
+                    if v_s > 0.0 {
+                        informative_strata += 1;
+                    }
+                    r_g += a1 * c0 / nn;
+                    s_g += a0 * c1 / nn;
+                    u_g += a1 - m1 * n1 / nn;
+                    v_g += v_s;
+                } else {
+                    let (mut m1, mut m0, mut sl1, mut sl0, mut sl, mut sl2) =
+                        (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+                    for &(x, cs, ct) in pts {
+                        let n = cs + ct;
+                        m1 += cs;
+                        m0 += ct;
+                        sl1 += cs * x;
+                        sl0 += ct * x;
+                        sl += n * x;
+                        sl2 += n * x * x;
+                    }
+                    let t = m1 + m0;
+                    if t <= 1.0 || m1 <= 0.0 || m0 <= 0.0 {
+                        continue;
+                    }
+                    let u_s = (m1 * m0 / t) * (sl1 / m1 - sl0 / m0);
+                    let v_s = (m1 * m0 / t) * (sl2 - sl * sl / t) / (t - 1.0);
+                    if v_s > 0.0 {
+                        informative_strata += 1;
+                    }
+                    u_g += u_s;
+                    v_g += v_s;
+                }
+            }
+            r_tot += r_g;
+            s_tot += s_g;
+            u_tot += u_g;
+            v_tot += v_g;
+            let (or_g, chi2_g, p_g, lb_g, ub_g) = if active_compare.is_some() {
+                let orv = if s_g > 0.0 { r_g / s_g } else { f64::NAN };
+                let c2 = if v_g > 0.0 { u_g * u_g / v_g } else { f64::NAN };
+                let pv = if c2.is_finite() { chi2_sf(c2, 1.0) } else { f64::NAN };
+                let (lbv, ubv) = if orv.is_finite() && orv > 0.0 && v_g > 0.0 && r_g > 0.0 && s_g > 0.0 {
+                    let se = (v_g / (r_g * s_g)).sqrt();
+                    (orv * (-z * se).exp(), orv * (z * se).exp())
+                } else {
+                    (f64::NAN, f64::NAN)
+                };
+                (orv, c2, pv, lbv, ubv)
+            } else {
+                let orv = if v_g > 0.0 { (u_g / v_g).exp() } else { f64::NAN };
+                let c2 = if v_g > 0.0 { u_g * u_g / v_g } else { f64::NAN };
+                let pv = if c2.is_finite() { chi2_sf(c2, 1.0) } else { f64::NAN };
+                let (lbv, ubv) = if v_g > 0.0 {
+                    let se = 1.0 / v_g.sqrt();
+                    (orv * (-z * se).exp(), orv * (z * se).exp())
+                } else {
+                    (f64::NAN, f64::NAN)
+                };
+                (orv, c2, pv, lbv, ubv)
+            };
+            g_stats.push(GroupStats {
+                lbl: lbl.clone(),
+                or: or_g,
+                chi2: chi2_g,
+                p: p_g,
+                lb: lb_g,
+                ub: ub_g,
+                r: r_g,
+                s: s_g,
+                u: u_g,
+                v: v_g,
+            });
+        }
+
+        let (or_mh, chi2_mh, p_mh, lb_mh, ub_mh) = if active_compare.is_some() {
+            let orv = if s_tot > 0.0 { r_tot / s_tot } else { f64::NAN };
+            let c2 = if v_tot > 0.0 { u_tot * u_tot / v_tot } else { f64::NAN };
+            let pv = if c2.is_finite() { chi2_sf(c2, 1.0) } else { f64::NAN };
+            let (lbv, ubv) =
+                if orv.is_finite() && orv > 0.0 && v_tot > 0.0 && r_tot > 0.0 && s_tot > 0.0 {
+                    let se = (v_tot / (r_tot * s_tot)).sqrt();
+                    (orv * (-z * se).exp(), orv * (z * se).exp())
+                } else {
+                    (f64::NAN, f64::NAN)
+                };
+            (orv, c2, pv, lbv, ubv)
+        } else {
+            let orv = if v_tot > 0.0 { (u_tot / v_tot).exp() } else { f64::NAN };
+            let c2 = if v_tot > 0.0 { u_tot * u_tot / v_tot } else { f64::NAN };
+            let pv = if c2.is_finite() { chi2_sf(c2, 1.0) } else { f64::NAN };
+            let (lbv, ubv) = if v_tot > 0.0 {
+                let se = 1.0 / v_tot.sqrt();
+                (orv * (-z * se).exp(), orv * (z * se).exp())
+            } else {
+                (f64::NAN, f64::NAN)
+            };
+            (orv, c2, pv, lbv, ubv)
+        };
+
+        let mut chi2_hom = f64::NAN;
+        let mut df_hom = 0usize;
+        let mut p_hom = f64::NAN;
+        if has_by {
+            let valid: Vec<&GroupStats> = g_stats.iter().filter(|g| g.v > 0.0).collect();
+            if valid.len() >= 2 {
+                df_hom = valid.len() - 1;
+                if active_compare.is_some() {
+                    if or_mh.is_finite() && or_mh > 0.0 {
+                        chi2_hom = valid
+                            .iter()
+                            .map(|g| {
+                                let d = g.r - or_mh * g.s;
+                                (d * d) / (or_mh * g.v)
+                            })
+                            .sum();
+                        p_hom = chi2_sf(chi2_hom, df_hom as f64);
+                    }
+                } else if v_tot > 0.0 {
+                    let s_uv: f64 = valid.iter().map(|g| (g.u * g.u) / g.v).sum();
+                    chi2_hom = (s_uv - (u_tot * u_tot) / v_tot).max(0.0);
+                    p_hom = chi2_sf(chi2_hom, df_hom as f64);
+                }
+            }
+        }
+
+        if !quiet {
+            if let Some((v1, v2)) = active_compare {
+                if adj_names.is_empty() && !has_by {
+                    println!(
+                        "Maximum likelihood estimate of the odds ratio comparing {x_name}=={}",
+                        coef_table::fmt_g(v1, 8)
+                    );
+                    println!("  vs. {x_name}=={}", coef_table::fmt_g(v2, 8));
+                } else {
+                    println!(
+                        "Mantel- Haenszel estimate of the odds ratio comparing {x_name}=={} vs.",
+                        coef_table::fmt_g(v1, 8)
+                    );
+                    println!("  {x_name}=={}", coef_table::fmt_g(v2, 8));
+                }
+            } else {
+                println!("Score test for trend of odds with {x_name}");
+            }
+            if !adj_names.is_empty() {
+                println!("  controlling for {}", adj_names.join(" "));
+            }
+            if has_by {
+                println!("  by {}", by_names.join(" "));
+                println!();
+                println!(
+                    "{:>12} {:>12} {:>10} {:>10}   [{}% conf. interval]",
+                    by_names.join(" "),
+                    "Odds ratio",
+                    "chi2(1)",
+                    "P>chi2",
+                    coef_table::fmt_level(level)
+                );
+                println!("{}", "-".repeat(72));
+                for g in &g_stats {
+                    println!(
+                        "{:>12} {:>12.6} {:>10.2} {:>10.4} {:>12.5} {:>12.5}",
+                        g.lbl, g.or, g.chi2, g.p, g.lb, g.ub
+                    );
+                }
+                if informative_strata < total_strata {
+                    println!();
+                    println!(
+                        "Notes: Only {informative_strata} of the {total_strata} strata formed in this analysis contribute information"
+                    );
+                    println!("       about the effect of the explanatory variable.");
+                }
+                let mut ctrl_all = adj_names.clone();
+                ctrl_all.extend(by_names.iter().cloned());
+                println!(
+                    "Mantel- Haenszel estimate controlling for {}",
+                    ctrl_all.join(" and ")
+                );
+            }
+            println!();
+            println!(
+                "{:>14} {:>10} {:>10}   [{}% conf. interval]",
+                "Odds ratio",
+                "chi2(1)",
+                "P>chi2",
+                coef_table::fmt_level(level)
+            );
+            println!("{}", "-".repeat(66));
+            println!(
+                "{:>14.6} {:>10.2} {:>10.4} {:>12.6} {:>12.6}",
+                or_mh, chi2_mh, p_mh, lb_mh, ub_mh
+            );
+            if !has_by && informative_strata < total_strata && total_strata > 1 {
+                println!();
+                println!(
+                    "Note: Only {informative_strata} of the {total_strata} strata formed in this analysis contribute"
+                );
+                println!("      information about the effect of the explanatory variable.");
+            }
+            if active_compare.is_none() {
+                println!();
+                println!("Note: The Odds ratio estimate is an approximation to the odds ratio");
+                println!("      for a one-unit increase in {x_name}.");
+            }
+            if has_by && chi2_hom.is_finite() {
+                println!();
+                println!(
+                    "Approximate test of homogeneity of odds ratios: chi2({df_hom}) = {chi2_hom:>8.2}"
+                );
+                println!(
+                    "                                                Pr>chi2 = {p_hom:>6.4}"
+                );
+            }
+        }
+
+        self.r_results.clear();
+        self.r_results.insert("or".to_string(), Cell::Number(or_mh));
+        self.r_results.insert("lb_or".to_string(), Cell::Number(lb_mh));
+        self.r_results.insert("ub_or".to_string(), Cell::Number(ub_mh));
+        self.r_results.insert("chi2".to_string(), Cell::Number(chi2_mh));
+        self.r_results.insert("p".to_string(), Cell::Number(p_mh));
+        self.r_matrices.clear();
+        if has_by {
+            if chi2_hom.is_finite() {
+                self.r_results.insert("chi2_hom".to_string(), Cell::Number(chi2_hom));
+                self.r_results.insert("df_hom".to_string(), Cell::Number(df_hom as f64));
+                self.r_results.insert("p_hom".to_string(), Cell::Number(p_hom));
+            }
+            let mut st_data = Vec::with_capacity(g_stats.len() * 5);
+            let mut row_names = Vec::with_capacity(g_stats.len());
+            for g in &g_stats {
+                row_names.push(g.lbl.clone());
+                st_data.extend_from_slice(&[g.or, g.chi2, g.p, g.lb, g.ub]);
+            }
+            let mut st_mat = StataMatrix::new(g_stats.len(), 5, st_data);
+            st_mat.row_names = row_names;
+            st_mat.col_names = vec![
+                "or".to_string(),
+                "chi2".to_string(),
+                "p".to_string(),
+                "lb_or".to_string(),
+                "ub_or".to_string(),
+            ];
+            self.r_matrices.insert("strata_table".to_string(), st_mat);
+        }
+        Ok(())
+    }
+
     /// Stata `[R] icc`: Intraclass correlation coefficients (one-way RE, two-way RE, two-way ME).
     pub(super) fn exec_icc(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
