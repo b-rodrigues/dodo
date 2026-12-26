@@ -2605,7 +2605,15 @@ pub(super) fn parse_label_pairs(text: &str) -> Result<Vec<(i32, String)>, String
                 index += 1;
             }
         } else {
-            return Err(format!("label define value {value} requires a quoted label"));
+            // Stata allows single-word unquoted value labels (e.g., `label define x 1 yes 2 no`).
+            while index < chars.len() && !chars[index].is_whitespace() {
+                label.push(chars[index]);
+                index += 1;
+            }
+            if label.is_empty() {
+                return Err(format!("label define value {value} requires a label"));
+            }
+            closed = true;
         }
         if !closed {
             return Err("unterminated string in label define".to_string());

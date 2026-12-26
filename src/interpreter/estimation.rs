@@ -9,17 +9,41 @@ impl Interpreter {
         let (main_no_weight, weight_clause) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
         let raw_tokens = split_names(&varlist_str);
-        let Some((depvar, rhs_tokens)) = raw_tokens.split_first() else {
+        let Some((depvar, raw_rhs)) = raw_tokens.split_first() else {
             return Err("anova requires a dependent variable".to_string());
         };
+        let mut rhs_tokens: Vec<String> = Vec::with_capacity(raw_rhs.len());
+        let mut error_term_for: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut pending_terms: Vec<String> = Vec::new();
+        let mut pending_slash = false;
+        for tok in raw_rhs {
+            for (pi, piece) in tok.split('/').enumerate() {
+                if pi > 0 && !pending_terms.is_empty() {
+                    pending_slash = true;
+                }
+                let t = piece.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                if pending_slash {
+                    for prev in pending_terms.drain(..) {
+                        error_term_for.insert(prev.to_ascii_lowercase(), t.to_ascii_lowercase());
+                    }
+                    pending_slash = false;
+                }
+                rhs_tokens.push(t.to_string());
+                pending_terms.push(t.to_string());
+            }
+        }
         let mut rhs_tokens_eff: Vec<String> = Vec::with_capacity(rhs_tokens.len());
         let mut nested_terms: Vec<(String, String)> = Vec::new(); // (child, parent)
-        for tok in rhs_tokens {
+        for tok in &rhs_tokens {
             if let Some((child, parent)) = tok.split_once('|') {
                 nested_terms.push((child.trim().to_string(), parent.trim().to_string()));
             }
         }
-        for tok in rhs_tokens {
+        for tok in &rhs_tokens {
             if let Some((child, _parent)) = tok.split_once('|') {
                 rhs_tokens_eff.push(child.trim().to_string());
             } else if nested_terms.iter().any(|(_, pr)| pr.eq_ignore_ascii_case(tok.trim())) {
@@ -60,19 +84,254 @@ impl Interpreter {
             reg_rest.push_str(options.trim());
         }
         self.exec_regress(&reg_rest, true)?;
-        if !quiet {
-            if let Some(fitted) = self.last_regression.as_ref() {
-                let tss = fitted.mss + fitted.rss;
-                let df_t = fitted.df_m + fitted.df_r;
-                let ms_m = if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { f64::NAN };
-                let ms_r = if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { f64::NAN };
-                let ms_t = if df_t > 0 { tss / df_t as f64 } else { f64::NAN };
-                let f_val = fitted.f_stat.unwrap_or(if ms_r > 0.0 { ms_m / ms_r } else { f64::NAN });
-                let p_val = if f_val.is_finite() {
-                    crate::regression::f_sf(f_val, fitted.df_m as f64, fitted.df_r as f64)
-                } else {
-                    f64::NAN
-                };
+        let mut term_rows: Vec<(String, f64, usize, f64, f64, f64)> = Vec::new();
+        if let Some(fitted) = self.last_regression.as_ref() {
+            let tss = fitted.mss + fitted.rss;
+            let df_t = fitted.df_m + fitted.df_r;
+            let ms_m = if fitted.df_m > 0 { fitted.mss / fitted.df_m as f64 } else { f64::NAN };
+            let ms_r = if fitted.df_r > 0 { fitted.rss / fitted.df_r as f64 } else { f64::NAN };
+            let ms_t = if df_t > 0 { tss / df_t as f64 } else { f64::NAN };
+            let f_val = fitted.f_stat.unwrap_or(if ms_r > 0.0 { ms_m / ms_r } else { f64::NAN });
+            let p_val = if f_val.is_finite() {
+                crate::regression::f_sf(f_val, fitted.df_m as f64, fitted.df_r as f64)
+            } else {
+                f64::NAN
+            };
+            let term_label = rhs_tokens.first().map(String::as_str).unwrap_or("model");
+            if rhs_tokens.len() == 1 && !rhs_tokens[0].contains("##") {
+                term_rows.push((term_label.to_string(), fitted.mss, fitted.df_m, ms_m, f_val, p_val));
+            } else {
+                // Compute exact Type-III partial SS for each ANOVA term via Wald F test.
+                // For a main effect `A` that also appears in `A#B`, average over all
+                // levels of `B` (including base level): H0: beta_{A_k} + (1/L_B) sum_{j!=b} beta_{A_k#B_j} = 0.
+                let pnames = fitted.param_names();
+                let p = pnames.len();
+                let mut display_terms: Vec<String> = Vec::new();
+                for tok in &rhs_tokens {
+                    let t = tok.trim();
+                    if t.contains("##") {
+                        let parts: Vec<&str> = t.split("##").map(str::trim).collect();
+                        if parts.len() == 2 {
+                            for pt in &parts {
+                                if !display_terms.iter().any(|x| x.eq_ignore_ascii_case(pt)) {
+                                    display_terms.push((*pt).to_string());
+                                }
+                            }
+                            let inter = format!("{}#{}", parts[0], parts[1]);
+                            if !display_terms.iter().any(|x| x.eq_ignore_ascii_case(&inter)) {
+                                display_terms.push(inter);
+                            }
+                            continue;
+                        }
+                    }
+                    if !display_terms.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        display_terms.push(t.to_string());
+                    }
+                }
+                for base_tok in &display_terms {
+                    let base_tok = base_tok.as_str();
+                    // Nested term `child|parent`: H0 is equality of `child` effects within each `parent` level.
+                    if let Some((child_raw, parent_raw)) = base_tok.split_once('|') {
+                        let child = child_raw.trim();
+                        let parent = parent_raw.trim();
+                        if let Some(ds) = self.dataset.as_ref() {
+                            if let (Ok(cc), Ok(pc)) = (ds.column_index(child), ds.column_index(parent)) {
+                                // Map each child value to its parent value using estimation sample
+                                let mut child_parent: std::collections::BTreeMap<i64, i64> =
+                                    std::collections::BTreeMap::new();
+                                for (r, &sel) in fitted.sample_mask.iter().enumerate() {
+                                    if !sel { continue; }
+                                    if let (Some(cv), Some(pv)) = (ds.rows[r][cc].as_number(), ds.rows[r][pc].as_number()) {
+                                        child_parent.entry(cv.round() as i64).or_insert(pv.round() as i64);
+                                    }
+                                }
+                                // Group columns (plus base level represented as None) by parent
+                                let mut seen_children: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+                                let mut p_groups: std::collections::BTreeMap<i64, Vec<Option<usize>>> =
+                                    std::collections::BTreeMap::new();
+                                let child_l = child.to_ascii_lowercase();
+                                for (j, pn) in pnames.iter().enumerate() {
+                                    if pn == "_cons" || pn.contains('#') { continue; }
+                                    if let Some((lvl_s, vname)) = pn.split_once('.') {
+                                        if vname.to_ascii_lowercase() == child_l {
+                                            if let Ok(lv) = lvl_s.parse::<i64>() {
+                                                seen_children.insert(lv);
+                                                if let Some(&pv) = child_parent.get(&lv) {
+                                                    p_groups.entry(pv).or_default().push(Some(j));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                for (&lv, &pv) in &child_parent {
+                                    if !seen_children.contains(&lv) {
+                                        p_groups.entry(pv).or_default().push(None);
+                                    }
+                                }
+                                let mut r_mat: Vec<Vec<f64>> = Vec::new();
+                                for members in p_groups.values() {
+                                    if members.len() < 2 { continue; }
+                                    let ref_col = members[0];
+                                    for &m_col in &members[1..] {
+                                        let mut row = vec![0.0; p];
+                                        if let Some(c) = m_col { row[c] += 1.0; }
+                                        if let Some(rc) = ref_col { row[rc] -= 1.0; }
+                                        r_mat.push(row);
+                                    }
+                                }
+                                if !r_mat.is_empty() {
+                                    let q_vec = vec![0.0; r_mat.len()];
+                                    if let Ok(w) = crate::regression::compute_wald_test(fitted, &r_mat, &q_vec) {
+                                        let df_t_i = w.df;
+                                        let f_t = w.stat;
+                                        let p_t = w.p_value;
+                                        let ms_t_i = f_t * ms_r;
+                                        let ss_t_i = ms_t_i * (df_t_i as f64);
+                                        term_rows.push((base_tok.to_string(), ss_t_i, df_t_i, ms_t_i, f_t, p_t));
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    // If `base_tok` is the parent of a nested term `child|parent`, test equality of
+                    // mean `child` effect across levels of `parent`!
+                    if let Some((child_name, _)) = nested_terms.iter().find(|(_, pr)| pr.eq_ignore_ascii_case(base_tok)) {
+                        if let Some(ds) = self.dataset.as_ref() {
+                            if let (Ok(cc), Ok(pc)) = (ds.column_index(child_name), ds.column_index(base_tok)) {
+                                let mut child_parent: std::collections::BTreeMap<i64, i64> =
+                                    std::collections::BTreeMap::new();
+                                for (r, &sel) in fitted.sample_mask.iter().enumerate() {
+                                    if !sel { continue; }
+                                    if let (Some(cv), Some(pv)) = (ds.rows[r][cc].as_number(), ds.rows[r][pc].as_number()) {
+                                        child_parent.entry(cv.round() as i64).or_insert(pv.round() as i64);
+                                    }
+                                }
+                                let mut seen_children: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+                                let mut p_groups: std::collections::BTreeMap<i64, Vec<Option<usize>>> =
+                                    std::collections::BTreeMap::new();
+                                let child_l = child_name.to_ascii_lowercase();
+                                for (j, pn) in pnames.iter().enumerate() {
+                                    if pn == "_cons" || pn.contains('#') { continue; }
+                                    if let Some((lvl_s, vname)) = pn.split_once('.') {
+                                        if vname.to_ascii_lowercase() == child_l {
+                                            if let Ok(lv) = lvl_s.parse::<i64>() {
+                                                seen_children.insert(lv);
+                                                if let Some(&pv) = child_parent.get(&lv) {
+                                                    p_groups.entry(pv).or_default().push(Some(j));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                for (&lv, &pv) in &child_parent {
+                                    if !seen_children.contains(&lv) {
+                                        p_groups.entry(pv).or_default().push(None);
+                                    }
+                                }
+                                let groups: Vec<&Vec<Option<usize>>> = p_groups.values().collect();
+                                if groups.len() >= 2 {
+                                    let mut r_mat: Vec<Vec<f64>> = Vec::new();
+                                    let w0 = 1.0 / (groups[0].len() as f64);
+                                    for g in &groups[1..] {
+                                        let mut row = vec![0.0; p];
+                                        let wk = 1.0 / (g.len() as f64);
+                                        for &mc in g.iter() {
+                                            if let Some(c) = mc { row[c] += wk; }
+                                        }
+                                        for &mc in groups[0].iter() {
+                                            if let Some(c) = mc { row[c] -= w0; }
+                                        }
+                                        r_mat.push(row);
+                                    }
+                                    let q_vec = vec![0.0; r_mat.len()];
+                                    if let Ok(w) = crate::regression::compute_wald_test(fitted, &r_mat, &q_vec) {
+                                        let df_t_i = w.df;
+                                        let f_t = w.stat;
+                                        let p_t = w.p_value;
+                                        let ms_t_i = f_t * ms_r;
+                                        let ss_t_i = ms_t_i * (df_t_i as f64);
+                                        term_rows.push((base_tok.to_string(), ss_t_i, df_t_i, ms_t_i, f_t, p_t));
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let want_parts: Vec<String> = base_tok
+                        .split('#')
+                        .map(|pt| {
+                            pt.rsplit('.').next().unwrap_or(pt).trim().to_ascii_lowercase()
+                        })
+                        .collect();
+                    let mut idxs = Vec::new();
+                    for (j, pn) in pnames.iter().enumerate() {
+                        if pn == "_cons" { continue; }
+                        let pn_parts: Vec<String> = pn
+                            .split('#')
+                            .map(|pt| {
+                                pt.rsplit('.').next().unwrap_or(pt).trim().to_ascii_lowercase()
+                            })
+                            .collect();
+                        if pn_parts == want_parts {
+                            idxs.push(j);
+                        }
+                    }
+                    if idxs.is_empty() { continue; }
+                    let mut r_mat = vec![vec![0.0; p]; idxs.len()];
+                    for (ri, &col) in idxs.iter().enumerate() {
+                        r_mat[ri][col] = 1.0;
+                        if want_parts.len() == 1 {
+                            let main_lbl = pnames[col].to_ascii_lowercase();
+                            // Find distinct partner variables and non-base levels in interactions containing `main_lbl`.
+                            let mut partner_terms: std::collections::BTreeMap<String, Vec<usize>> =
+                                std::collections::BTreeMap::new();
+                            for (k, pn) in pnames.iter().enumerate() {
+                                if !pn.contains('#') { continue; }
+                                let parts_l: Vec<String> = pn.split('#').map(|s| s.to_ascii_lowercase()).collect();
+                                if parts_l.contains(&main_lbl) && parts_l.len() == 2 {
+                                    let other = parts_l.iter().find(|s| *s != &main_lbl).unwrap();
+                                    let other_var = other.rsplit('.').next().unwrap_or(other).to_string();
+                                    partner_terms.entry(other_var).or_default().push(k);
+                                }
+                            }
+                            for (_ovar, o_idxs) in partner_terms {
+                                let n_levels = (o_idxs.len() + 1) as f64;
+                                for ok in o_idxs {
+                                    r_mat[ri][ok] += 1.0 / n_levels;
+                                }
+                            }
+                        }
+                    }
+                    let q_vec = vec![0.0; idxs.len()];
+                    if let Ok(w) = crate::regression::compute_wald_test(fitted, &r_mat, &q_vec) {
+                        let df_t_i = w.df;
+                        let f_t = w.stat;
+                        let p_t = w.p_value;
+                        let ms_t_i = f_t * ms_r;
+                        let ss_t_i = ms_t_i * (df_t_i as f64);
+                        term_rows.push((base_tok.to_string(), ss_t_i, df_t_i, ms_t_i, f_t, p_t));
+                    }
+                }
+            }
+            // Apply `/` error-term F-tests when a term is separated from its error term by `/`.
+            if !error_term_for.is_empty() {
+                let err_stats: std::collections::HashMap<String, (f64, usize)> = term_rows
+                    .iter()
+                    .map(|(nm, _ss, df_i, ms_i, _f_i, _p_i)| (nm.to_ascii_lowercase(), (*ms_i, *df_i)))
+                    .collect();
+                for (nm, _ss, df_i, ms_i, f_i, p_i) in &mut term_rows {
+                    if let Some(err_name) = error_term_for.get(&nm.to_ascii_lowercase()) {
+                        if let Some(&(err_ms, err_df)) = err_stats.get(err_name) {
+                            if err_ms > 0.0 && err_df > 0 && *df_i > 0 {
+                                *f_i = *ms_i / err_ms;
+                                *p_i = crate::regression::f_sf(*f_i, *df_i as f64, err_df as f64);
+                            }
+                        }
+                    }
+                }
+            }
+            if !quiet {
                 println!(
                     "                         Number of obs = {:>10}     R-squared     = {:>9.4}",
                     fitted.n_obs, fitted.r2
@@ -92,250 +351,15 @@ impl Interpreter {
                     f_val,
                     p_val
                 );
-                let term_label = rhs_tokens.first().map(String::as_str).unwrap_or("model");
-                if rhs_tokens.len() == 1 && !rhs_tokens[0].contains("##") {
+                for (base_tok, ss_t_i, df_t_i, ms_t_i, f_t, p_t) in &term_rows {
                     println!(
-                        "{term_label:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
-                        coef_table::fmt_g(fitted.mss, 10),
-                        fitted.df_m,
-                        coef_table::fmt_g(ms_m, 10),
-                        f_val,
-                        p_val
+                        "{base_tok:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
+                        coef_table::fmt_g(*ss_t_i, 10),
+                        df_t_i,
+                        coef_table::fmt_g(*ms_t_i, 10),
+                        f_t,
+                        p_t
                     );
-                } else {
-                    // Compute exact Type-III partial SS for each ANOVA term via Wald F test.
-                    // For a main effect `A` that also appears in `A#B`, average over all
-                    // levels of `B` (including base level): H0: beta_{A_k} + (1/L_B) sum_{j!=b} beta_{A_k#B_j} = 0.
-                    let pnames = fitted.param_names();
-                    let p = pnames.len();
-                    let mut display_terms: Vec<String> = Vec::new();
-                    for tok in rhs_tokens {
-                        let t = tok.trim();
-                        if t.contains("##") {
-                            let parts: Vec<&str> = t.split("##").map(str::trim).collect();
-                            if parts.len() == 2 {
-                                for pt in &parts {
-                                    if !display_terms.iter().any(|x| x.eq_ignore_ascii_case(pt)) {
-                                        display_terms.push((*pt).to_string());
-                                    }
-                                }
-                                let inter = format!("{}#{}", parts[0], parts[1]);
-                                if !display_terms.iter().any(|x| x.eq_ignore_ascii_case(&inter)) {
-                                    display_terms.push(inter);
-                                }
-                                continue;
-                            }
-                        }
-                        if !display_terms.iter().any(|x| x.eq_ignore_ascii_case(t)) {
-                            display_terms.push(t.to_string());
-                        }
-                    }
-                    for base_tok in &display_terms {
-                        let base_tok = base_tok.as_str();
-                        // Nested term `child|parent`: H0 is equality of `child` effects within each `parent` level.
-                        if let Some((child_raw, parent_raw)) = base_tok.split_once('|') {
-                            let child = child_raw.trim();
-                            let parent = parent_raw.trim();
-                            if let Some(ds) = self.dataset.as_ref() {
-                                if let (Ok(cc), Ok(pc)) = (ds.column_index(child), ds.column_index(parent)) {
-                                    // Map each child value to its parent value using estimation sample
-                                    let mut child_parent: std::collections::BTreeMap<i64, i64> =
-                                        std::collections::BTreeMap::new();
-                                    for (r, &sel) in fitted.sample_mask.iter().enumerate() {
-                                        if !sel { continue; }
-                                        if let (Some(cv), Some(pv)) = (ds.rows[r][cc].as_number(), ds.rows[r][pc].as_number()) {
-                                            child_parent.entry(cv.round() as i64).or_insert(pv.round() as i64);
-                                        }
-                                    }
-                                    // Group columns (plus base level represented as None) by parent
-                                    let mut seen_children: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
-                                    let mut p_groups: std::collections::BTreeMap<i64, Vec<Option<usize>>> =
-                                        std::collections::BTreeMap::new();
-                                    let child_l = child.to_ascii_lowercase();
-                                    for (j, pn) in pnames.iter().enumerate() {
-                                        if pn == "_cons" || pn.contains('#') { continue; }
-                                        if let Some((lvl_s, vname)) = pn.split_once('.') {
-                                            if vname.to_ascii_lowercase() == child_l {
-                                                if let Ok(lv) = lvl_s.parse::<i64>() {
-                                                    seen_children.insert(lv);
-                                                    if let Some(&pv) = child_parent.get(&lv) {
-                                                        p_groups.entry(pv).or_default().push(Some(j));
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    for (&lv, &pv) in &child_parent {
-                                        if !seen_children.contains(&lv) {
-                                            p_groups.entry(pv).or_default().push(None);
-                                        }
-                                    }
-                                    let mut r_mat: Vec<Vec<f64>> = Vec::new();
-                                    for members in p_groups.values() {
-                                        if members.len() < 2 { continue; }
-                                        let ref_col = members[0];
-                                        for &m_col in &members[1..] {
-                                            let mut row = vec![0.0; p];
-                                            if let Some(c) = m_col { row[c] += 1.0; }
-                                            if let Some(rc) = ref_col { row[rc] -= 1.0; }
-                                            r_mat.push(row);
-                                        }
-                                    }
-                                    if !r_mat.is_empty() {
-                                        let q_vec = vec![0.0; r_mat.len()];
-                                        if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_mat, &q_vec) {
-                                            let df_t_i = w.df;
-                                            let f_t = w.stat;
-                                            let p_t = w.p_value;
-                                            let ms_t_i = f_t * ms_r;
-                                            let ss_t_i = ms_t_i * (df_t_i as f64);
-                                            println!(
-                                                "{base_tok:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
-                                                coef_table::fmt_g(ss_t_i, 10),
-                                                df_t_i,
-                                                coef_table::fmt_g(ms_t_i, 10),
-                                                f_t,
-                                                p_t
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        // If `base_tok` is the parent of a nested term `child|parent`, test equality of
-                        // mean `child` effect across levels of `parent`!
-                        if let Some((child_name, _)) = nested_terms.iter().find(|(_, pr)| pr.eq_ignore_ascii_case(base_tok)) {
-                            if let Some(ds) = self.dataset.as_ref() {
-                                if let (Ok(cc), Ok(pc)) = (ds.column_index(child_name), ds.column_index(base_tok)) {
-                                    let mut child_parent: std::collections::BTreeMap<i64, i64> =
-                                        std::collections::BTreeMap::new();
-                                    for (r, &sel) in fitted.sample_mask.iter().enumerate() {
-                                        if !sel { continue; }
-                                        if let (Some(cv), Some(pv)) = (ds.rows[r][cc].as_number(), ds.rows[r][pc].as_number()) {
-                                            child_parent.entry(cv.round() as i64).or_insert(pv.round() as i64);
-                                        }
-                                    }
-                                    let mut seen_children: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
-                                    let mut p_groups: std::collections::BTreeMap<i64, Vec<Option<usize>>> =
-                                        std::collections::BTreeMap::new();
-                                    let child_l = child_name.to_ascii_lowercase();
-                                    for (j, pn) in pnames.iter().enumerate() {
-                                        if pn == "_cons" || pn.contains('#') { continue; }
-                                        if let Some((lvl_s, vname)) = pn.split_once('.') {
-                                            if vname.to_ascii_lowercase() == child_l {
-                                                if let Ok(lv) = lvl_s.parse::<i64>() {
-                                                    seen_children.insert(lv);
-                                                    if let Some(&pv) = child_parent.get(&lv) {
-                                                        p_groups.entry(pv).or_default().push(Some(j));
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    for (&lv, &pv) in &child_parent {
-                                        if !seen_children.contains(&lv) {
-                                            p_groups.entry(pv).or_default().push(None);
-                                        }
-                                    }
-                                    let groups: Vec<&Vec<Option<usize>>> = p_groups.values().collect();
-                                    if groups.len() >= 2 {
-                                        let mut r_mat: Vec<Vec<f64>> = Vec::new();
-                                        let w0 = 1.0 / (groups[0].len() as f64);
-                                        for g in &groups[1..] {
-                                            let mut row = vec![0.0; p];
-                                            let wk = 1.0 / (g.len() as f64);
-                                            for &mc in g.iter() {
-                                                if let Some(c) = mc { row[c] += wk; }
-                                            }
-                                            for &mc in groups[0].iter() {
-                                                if let Some(c) = mc { row[c] -= w0; }
-                                            }
-                                            r_mat.push(row);
-                                        }
-                                        let q_vec = vec![0.0; r_mat.len()];
-                                        if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_mat, &q_vec) {
-                                            let df_t_i = w.df;
-                                            let f_t = w.stat;
-                                            let p_t = w.p_value;
-                                            let ms_t_i = f_t * ms_r;
-                                            let ss_t_i = ms_t_i * (df_t_i as f64);
-                                            println!(
-                                                "{base_tok:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
-                                                coef_table::fmt_g(ss_t_i, 10),
-                                                df_t_i,
-                                                coef_table::fmt_g(ms_t_i, 10),
-                                                f_t,
-                                                p_t
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        let want_parts: Vec<String> = base_tok
-                            .split('#')
-                            .map(|pt| {
-                                pt.rsplit('.').next().unwrap_or(pt).trim().to_ascii_lowercase()
-                            })
-                            .collect();
-                        let mut idxs = Vec::new();
-                        for (j, pn) in pnames.iter().enumerate() {
-                            if pn == "_cons" { continue; }
-                            let pn_parts: Vec<String> = pn
-                                .split('#')
-                                .map(|pt| {
-                                    pt.rsplit('.').next().unwrap_or(pt).trim().to_ascii_lowercase()
-                                })
-                                .collect();
-                            if pn_parts == want_parts {
-                                idxs.push(j);
-                            }
-                        }
-                        if idxs.is_empty() { continue; }
-                        let mut r_mat = vec![vec![0.0; p]; idxs.len()];
-                        for (ri, &col) in idxs.iter().enumerate() {
-                            r_mat[ri][col] = 1.0;
-                            if want_parts.len() == 1 {
-                                let main_lbl = pnames[col].to_ascii_lowercase();
-                                // Find distinct partner variables and non-base levels in interactions containing `main_lbl`.
-                                let mut partner_terms: std::collections::BTreeMap<String, Vec<usize>> =
-                                    std::collections::BTreeMap::new();
-                                for (k, pn) in pnames.iter().enumerate() {
-                                    if !pn.contains('#') { continue; }
-                                    let parts_l: Vec<String> = pn.split('#').map(|s| s.to_ascii_lowercase()).collect();
-                                    if parts_l.contains(&main_lbl) && parts_l.len() == 2 {
-                                        let other = parts_l.iter().find(|s| *s != &main_lbl).unwrap();
-                                        let other_var = other.rsplit('.').next().unwrap_or(other).to_string();
-                                        partner_terms.entry(other_var).or_default().push(k);
-                                    }
-                                }
-                                for (_ovar, o_idxs) in partner_terms {
-                                    let n_levels = (o_idxs.len() + 1) as f64;
-                                    for ok in o_idxs {
-                                        r_mat[ri][ok] += 1.0 / n_levels;
-                                    }
-                                }
-                            }
-                        }
-                        let q_vec = vec![0.0; idxs.len()];
-                        if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_mat, &q_vec) {
-                            let df_t_i = w.df;
-                            let f_t = w.stat;
-                            let p_t = w.p_value;
-                            let ms_t_i = f_t * ms_r;
-                            let ss_t_i = ms_t_i * (df_t_i as f64);
-                            println!(
-                                "{base_tok:>12}  {:>11} {:>10} {:>11} {:>8.2}     {:>6.4}",
-                                coef_table::fmt_g(ss_t_i, 10),
-                                df_t_i,
-                                coef_table::fmt_g(ms_t_i, 10),
-                                f_t,
-                                p_t
-                            );
-                        }
-                    }
                 }
                 println!(
                     "    Residual  {:>11} {:>10} {:>11}",
@@ -355,6 +379,17 @@ impl Interpreter {
             .insert("cmd".to_string(), Cell::String("anova".to_string()));
         self.e_results
             .insert("cmdline".to_string(), Cell::String(format!("anova {rest}")));
+        for (idx, (_name, ss, df_i, _ms, f_i, _p_i)) in term_rows.iter().enumerate() {
+            let n = idx + 1;
+            self.e_results.insert(format!("F_{n}"), Cell::Number(*f_i));
+            self.e_results.insert(format!("df_{n}"), Cell::Number(*df_i as f64));
+            self.e_results.insert(format!("ss_{n}"), Cell::Number(*ss));
+            if let Some(ref mut reg) = self.last_regression {
+                reg.extra_e.insert(format!("F_{n}"), Cell::Number(*f_i));
+                reg.extra_e.insert(format!("df_{n}"), Cell::Number(*df_i as f64));
+                reg.extra_e.insert(format!("ss_{n}"), Cell::Number(*ss));
+            }
+        }
         Ok(())
     }
 
@@ -2316,6 +2351,9 @@ impl Interpreter {
                 corr = true;
             } else if opt.eq_ignore_ascii_case("notable")
                 || opt.eq_ignore_ascii_case("noheader")
+                || opt.eq_ignore_ascii_case("vsquish")
+                || opt.eq_ignore_ascii_case("nofvlabel")
+                || opt.eq_ignore_ascii_case("fvlabel")
                 || parse_paren_option(&opt, &["level", "l"]).is_some()
             {
                 // accepted
@@ -3880,22 +3918,336 @@ impl Interpreter {
     }
 
     pub(super) fn exec_mlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let mlogit_cat_key = |cat_val: f64| -> String {
+            if (cat_val - cat_val.round()).abs() < 1e-9 {
+                format!("{}", cat_val.round() as i64)
+            } else {
+                format!("{cat_val}")
+            }
+        };
+        let mlogit_cat_label = |ds: Option<&Dataset>, depvar: &str, cat_val: f64| -> String {
+            let key = mlogit_cat_key(cat_val);
+            coef_table::lookup_value_label(ds, depvar, &key).unwrap_or(key)
+        };
+        let build_mlogit_r_table = |fitted: &FittedRegression, ds: Option<&Dataset>, rrr: bool, level: f64| -> StataMatrix {
+            let pnames = fitted.param_names();
+            let alpha = 1.0 - level / 100.0;
+            let crit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+            // Collect per-equation parameter indices keyed by numeric eq string.
+            let mut eq_indices: std::collections::HashMap<String, Vec<(usize, String)>> =
+                std::collections::HashMap::new();
+            let mut base_terms: Vec<String> = Vec::new();
+            for (i, raw) in pnames.iter().enumerate() {
+                if let Some((eq, nm)) = raw.split_once(':') {
+                    let entry = eq_indices.entry(eq.to_string()).or_default();
+                    if base_terms.is_empty() || entry.len() < base_terms.len() {
+                        // Track canonical term order from first non-base equation
+                    }
+                    entry.push((i, nm.to_string()));
+                }
+            }
+            if let Some((_, first_eq)) = eq_indices.iter().next() {
+                base_terms = first_eq.iter().map(|(_, nm)| nm.clone()).collect();
+            }
+            let cats: Vec<f64> = if !fitted.categories.is_empty() {
+                fitted.categories.clone()
+            } else {
+                let mut cs = Vec::new();
+                for eq in eq_indices.keys() {
+                    if let Ok(v) = eq.parse::<f64>() {
+                        cs.push(v);
+                    }
+                }
+                cs.sort_by(|a, b| a.total_cmp(b));
+                cs
+            };
+            let mut col_names: Vec<String> = Vec::new();
+            let mut col_eqs: Vec<String> = Vec::new();
+            // (b, se, z, p, ll, ul)
+            let mut cols_data: Vec<[f64; 6]> = Vec::new();
+            let eform_val = if rrr { 1.0 } else { 0.0 };
+            for &cat_val in &cats {
+                let eq_key = mlogit_cat_key(cat_val);
+                let eq_lbl = mlogit_cat_label(ds, &fitted.depvar_name, cat_val);
+                let is_base = fitted.base_outcome.is_some_and(|b| (b - cat_val).abs() < 1e-9);
+                if is_base {
+                    for nm in &base_terms {
+                        col_eqs.push(eq_lbl.clone());
+                        col_names.push(nm.clone());
+                        cols_data.push([0.0, 0.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN]);
+                    }
+                } else if let Some(entries) = eq_indices.get(&eq_key) {
+                    for (idx, nm) in entries {
+                        let b = fitted.coefs[*idx];
+                        let se = fitted.ses[*idx];
+                        col_eqs.push(eq_lbl.clone());
+                        col_names.push(nm.clone());
+                        if b == 0.0 && se == 0.0 {
+                            cols_data.push([0.0, 0.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN]);
+                        } else {
+                            let z = if se > 0.0 && se.is_finite() { b / se } else { f64::NAN };
+                            let p = if z.is_finite() {
+                                2.0 * (1.0 - crate::regression::normal_cdf(z.abs()))
+                            } else {
+                                f64::NAN
+                            };
+                            let (lo, hi) = (b - crit * se, b + crit * se);
+                            if rrr {
+                                let eb = b.exp();
+                                cols_data.push([eb, eb * se, z, p, lo.exp(), hi.exp()]);
+                            } else {
+                                cols_data.push([b, se, z, p, lo, hi]);
+                            }
+                        }
+                    }
+                }
+            }
+            let k = cols_data.len();
+            let mut data = vec![f64::NAN; 9 * k];
+            for (j, vals) in cols_data.iter().enumerate() {
+                for r in 0..6 {
+                    data[r * k + j] = vals[r];
+                }
+                data[6 * k + j] = f64::NAN;
+                data[7 * k + j] = crit;
+                data[8 * k + j] = eform_val;
+            }
+            StataMatrix {
+                rows: 9,
+                cols: k,
+                data,
+                row_names: ["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                row_eqs: vec!["_".to_string(); 9],
+                col_names,
+                col_eqs,
+            }
+        };
+        let print_mlogit_output = |fitted: &FittedRegression, ds: Option<&Dataset>, rrr: bool, level: f64, is_wald: bool| {
+            let chi2_val = fitted.chi2.unwrap_or(f64::NAN);
+            let chi2_p = if chi2_val.is_finite() {
+                crate::regression::chi2_sf(chi2_val, fitted.df_m as f64)
+            } else {
+                f64::NAN
+            };
+            let is_pseudo_ll = matches!(fitted.vce, VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_));
+            println!(
+                "{:<48}Number of obs = {:>10}",
+                "Multinomial logistic regression",
+                coef_table::fmt_int_commas(fitted.n_obs)
+            );
+            if is_wald {
+                println!("{:<48}Wald chi2({}) = {:>10.2}", "", fitted.df_m, chi2_val);
+            } else {
+                println!("{:<48}LR chi2({})   = {:>10.2}", "", fitted.df_m, chi2_val);
+            }
+            let ll_label = if is_pseudo_ll { "Log pseudolikelihood" } else { "Log likelihood" };
+            let ll_str = format!("{ll_label} = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10));
+            if is_wald {
+                println!("{ll_str:<48}Prob > chi2   = {:>10.4}", chi2_p);
+            } else {
+                println!("{:<48}Prob > chi2   = {:>10.4}", "", chi2_p);
+                println!(
+                    "{ll_str:<48}Pseudo R2     = {:>10.4}",
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            }
+            let first = if rrr { "RRR" } else { "Coefficient" };
+            let level_txt = coef_table::fmt_level(level);
+            let alpha = 1.0 - level / 100.0;
+            let crit = crate::regression::normal_inv_cdf(1.0 - alpha / 2.0);
+            let ci_head = format!("[{level_txt}% conf. interval]");
+            println!("{}", "-".repeat(78));
+            println!(
+                "{:>12}   {first:>11} {:>10} {:>7} {:>8}     {ci_head}",
+                fitted.depvar_name, "Std. err.", "z", "P>|z|"
+            );
+            println!("{}", "-".repeat(78));
+            let pnames = fitted.param_names();
+            let mut eq_indices: std::collections::HashMap<String, Vec<(usize, String)>> =
+                std::collections::HashMap::new();
+            for (i, raw) in pnames.iter().enumerate() {
+                if let Some((eq, nm)) = raw.split_once(':') {
+                    eq_indices.entry(eq.to_string()).or_default().push((i, nm.to_string()));
+                }
+            }
+            let cats: Vec<f64> = if !fitted.categories.is_empty() {
+                fitted.categories.clone()
+            } else {
+                let mut cs = Vec::new();
+                for eq in eq_indices.keys() {
+                    if let Ok(v) = eq.parse::<f64>() {
+                        cs.push(v);
+                    }
+                }
+                cs.sort_by(|a, b| a.total_cmp(b));
+                cs
+            };
+            for &cat_val in &cats {
+                let eq_key = mlogit_cat_key(cat_val);
+                let eq_lbl = mlogit_cat_label(ds, &fitted.depvar_name, cat_val);
+                let is_base = fitted.base_outcome.is_some_and(|b| (b - cat_val).abs() < 1e-9);
+                if is_base {
+                    println!("{eq_lbl:<12}  (base outcome)");
+                    continue;
+                }
+                let Some(entries) = eq_indices.get(&eq_key) else { continue; };
+                println!("{eq_lbl:<12}");
+                let mut last_factor_var = String::new();
+                for &(idx, ref term_name) in entries {
+                    let is_simple_factor = term_name.contains('.') && !term_name.contains('#') && !term_name.contains('(');
+                    let display_name = if is_simple_factor {
+                        if let Some((lvl_part, vname)) = term_name.split_once('.') {
+                            let is_ts = crate::dataset::parse_ts_op(term_name).is_some();
+                            let code_part = if is_ts {
+                                if lvl_part.eq_ignore_ascii_case("L") {
+                                    "L1.".to_string()
+                                } else if lvl_part.eq_ignore_ascii_case("F") {
+                                    "F1.".to_string()
+                                } else if lvl_part.eq_ignore_ascii_case("D") {
+                                    "D1.".to_string()
+                                } else {
+                                    format!("{lvl_part}.")
+                                }
+                            } else {
+                                lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').to_string()
+                            };
+                            if vname != last_factor_var {
+                                println!("{vname:>12}");
+                                last_factor_var = vname.to_string();
+                            }
+                            if is_ts {
+                                code_part
+                            } else {
+                                coef_table::lookup_value_label(ds, vname, &code_part)
+                                    .unwrap_or(code_part)
+                            }
+                        } else {
+                            last_factor_var.clear();
+                            term_name.to_string()
+                        }
+                    } else if term_name.contains('#') {
+                        last_factor_var.clear();
+                        let has_cont = term_name.split('#').any(|pt| pt.starts_with("c.") || pt.starts_with("C."));
+                        term_name
+                            .split('#')
+                            .map(|part| {
+                                if let Some((ls, vn)) = part.split_once('.') {
+                                    if ls.eq_ignore_ascii_case("c") {
+                                        part.to_string()
+                                    } else {
+                                        let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                                        coef_table::lookup_value_label(ds, vn, code).unwrap_or_else(|| {
+                                            if has_cont { part.to_string() } else { code.to_string() }
+                                        })
+                                    }
+                                } else {
+                                    part.to_string()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("#")
+                    } else {
+                        last_factor_var.clear();
+                        term_name.to_string()
+                    };
+                    let b = fitted.coefs[idx];
+                    let se = fitted.ses[idx];
+                    let is_omitted = b == 0.0
+                        && se == 0.0
+                        && !term_name.starts_with("0b.")
+                        && !term_name.contains("b.");
+                    if is_omitted {
+                        println!("{display_name:>12}            0  (omitted)");
+                        continue;
+                    }
+                    let s = if se > 0.0 && se.is_finite() { b / se } else { f64::NAN };
+                    let p = if s.is_finite() {
+                        2.0 * (1.0 - crate::regression::normal_cdf(s.abs()))
+                    } else {
+                        f64::NAN
+                    };
+                    let (lo, hi) = (b - crit * se, b + crit * se);
+                    let (c, e, l, h) = if rrr {
+                        let eb = b.exp();
+                        (eb, eb * se, lo.exp(), hi.exp())
+                    } else {
+                        (b, se, lo, hi)
+                    };
+                    let s_str = if !s.is_finite() {
+                        ".".to_string()
+                    } else if s.abs() >= 10000.0 {
+                        let raw = format!("{s:.1e}");
+                        if let Some((m, ex)) = raw.split_once('e') {
+                            let exp: i32 = ex.parse().unwrap_or(0);
+                            format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+                        } else {
+                            raw
+                        }
+                    } else {
+                        format!("{s:.2}")
+                    };
+                    let p_str = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
+                    println!(
+                        "{display_name:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
+                        coef_table::fmt_with_cformat(c, 9, None),
+                        coef_table::fmt_with_cformat(e, 9, None),
+                        coef_table::fmt_with_cformat(l, 9, None),
+                        coef_table::fmt_with_cformat(h, 9, None)
+                    );
+                }
+            }
+            println!("{}", "-".repeat(78));
+            if rrr {
+                println!("Note: _cons estimates baseline relative risk for each outcome.");
+            }
+        };
+
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("mlogit", options);
         let noconstant = opts.flag(NOCONSTANT_ALIASES);
         let rrr = opts.flag(&["rrr"]);
-        opts.accept_flag(&["nolog", "coef"]);
+        let coef_flag = opts.flag(&["coef"]);
+        let use_rrr = rrr && !coef_flag;
+        let cns_raw = opts.value(&[
+            "constraints", "constraint", "constrain", "constrai", "constra", "constr", "const",
+            "cons", "con", "co", "c",
+        ]);
+        opts.accept_flag(&["nolog"]);
         let base_outcome_opt = opts.value_f64(&["baseoutcome", "base", "b", "basecategory"])?;
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_value(&["level", "l"]);
+        let level = opts.value_f64(&["level", "l"])?.unwrap_or(self.level);
         opts.finish()?;
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        // Replay mode: `mlogit` or `mlogit, rrr` / `coef` / `level(#)`
+        if tokens.is_empty()
+            && qualifiers.condition.is_none()
+            && qualifiers.in_range.is_none()
+            && weight_raw.is_none()
+        {
+            let Some(fitted) = self.last_regression.clone() else {
+                return Err(rc_err(301, "last estimates not found"));
+            };
+            if !matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "mlogit") {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            let r_tab = build_mlogit_r_table(&fitted, self.dataset.as_ref(), use_rrr, level);
+            self.r_matrices.insert("table".to_string(), r_tab);
+            if !quiet {
+                let is_wald = matches!(self.e_results.get("chi2type"), Some(Cell::String(s)) if s == "Wald")
+                    || matches!(fitted.vce, VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_));
+                print_mlogit_output(&fitted, self.dataset.as_ref(), use_rrr, level, is_wald);
+            }
+            return Ok(());
+        }
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err("mlogit requires a dependent variable".to_string());
         };
-        let fitted = {
+        let mut fitted = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -3929,46 +4281,466 @@ impl Interpreter {
                 weights,
             )?
         };
+        let has_constraints = cns_raw.is_some();
+        if let Some(ref cns_spec) = cns_raw {
+            let mut cns_ids: Vec<usize> = Vec::new();
+            for tok in cns_spec.replace(',', " ").split_whitespace() {
+                if let Some((a, b)) = tok.split_once('-').or_else(|| tok.split_once('/')) {
+                    if let (Ok(lo), Ok(hi)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) {
+                        let (start, end) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+                        for id in start..=end {
+                            cns_ids.push(id);
+                        }
+                        continue;
+                    }
+                }
+                if let Ok(id) = tok.parse::<usize>() {
+                    cns_ids.push(id);
+                }
+            }
+            if cns_ids.is_empty() {
+                return Err(rc_err(198, format!("invalid constraints({cns_spec})")));
+            }
+            let pnames = fitted.param_names();
+            let p = pnames.len();
+            // Build label -> numeric eq key map for resolving `[Uninsure]` etc.
+            let ds_ref = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mut lbl_to_eq: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            for &cat_val in &fitted.categories {
+                let eq_key = mlogit_cat_key(cat_val);
+                let eq_lbl = mlogit_cat_label(Some(ds_ref), &fitted.depvar_name, cat_val);
+                lbl_to_eq.insert(eq_key.to_ascii_lowercase(), eq_key.clone());
+                lbl_to_eq.insert(eq_lbl.to_ascii_lowercase(), eq_key);
+            }
+            let normalize_eq_brackets = |s: &str| -> String {
+                let mut out = String::with_capacity(s.len());
+                let chars: Vec<char> = s.chars().collect();
+                let mut i = 0;
+                while i < chars.len() {
+                    if chars[i] == '[' {
+                        if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == ']') {
+                            let inner: String = chars[i + 1..i + 1 + rel_end].iter().collect();
+                            let key = lbl_to_eq
+                                .get(&inner.trim().to_ascii_lowercase())
+                                .cloned()
+                                .unwrap_or(inner);
+                            out.push('[');
+                            out.push_str(&key);
+                            out.push(']');
+                            i += rel_end + 2;
+                            continue;
+                        }
+                    }
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                out
+            };
+            let mut r_rows: Vec<Vec<f64>> = Vec::new();
+            let mut q_vals: Vec<f64> = Vec::new();
+            let mut fixed_zero_idxs: Vec<(usize, f64)> = Vec::new();
+            for cid in &cns_ids {
+                let def = self
+                    .constraints
+                    .get(cid)
+                    .ok_or_else(|| rc_err(111, format!("constraint {cid} not defined")))?;
+                let def_t = def.trim();
+                if let Some((lhs_raw, rhs_raw)) = def_t.split_once('=') {
+                    let lhs_t = lhs_raw.trim();
+                    let rhs_t = rhs_raw.trim();
+                    // Check bare `[eq1] = [eq2]` form
+                    let lhs_bare_eq = lhs_t.strip_prefix('[').and_then(|s| s.strip_suffix(']')).filter(|s| !s.contains(']'));
+                    let rhs_bare_eq = rhs_t.strip_prefix('[').and_then(|s| s.strip_suffix(']')).filter(|s| !s.contains(']'));
+                    if let (Some(e1), Some(e2)) = (lhs_bare_eq, rhs_bare_eq) {
+                        let k1 = lbl_to_eq
+                            .get(&e1.trim().to_ascii_lowercase())
+                            .cloned()
+                            .ok_or_else(|| rc_err(303, format!("equation [{e1}] not found")))?;
+                        let k2 = lbl_to_eq
+                            .get(&e2.trim().to_ascii_lowercase())
+                            .cloned()
+                            .ok_or_else(|| rc_err(303, format!("equation [{e2}] not found")))?;
+                        let prefix1 = format!("{k1}:");
+                        for (j, pn) in pnames.iter().enumerate() {
+                            if let Some(bare) = pn.strip_prefix(&prefix1) {
+                                if bare == "_cons" {
+                                    continue;
+                                }
+                                let want2 = format!("{k2}:{bare}");
+                                if let Some(j2) = pnames.iter().position(|x| x == &want2) {
+                                    let mut row = vec![0.0; p];
+                                    row[j] = 1.0;
+                                    row[j2] = -1.0;
+                                    r_rows.push(row);
+                                    q_vals.push(0.0);
+                                }
+                            }
+                        }
+                    } else {
+                        let lhs_n = normalize_eq_brackets(lhs_t);
+                        let rhs_n = normalize_eq_brackets(rhs_t);
+                        let (wl, cl) = parse_linear_combination(lhs_n.trim(), &pnames)?;
+                        let (wr, cr) = parse_linear_combination(rhs_n.trim(), &pnames)?;
+                        let row: Vec<f64> = (0..p).map(|j| wl[j] - wr[j]).collect();
+                        let q = cr - cl;
+                        let nnz: Vec<usize> = row.iter().enumerate().filter(|(_, &v)| v.abs() > 1e-12).map(|(j, _)| j).collect();
+                        if nnz.len() == 1 {
+                            fixed_zero_idxs.push((nnz[0], q / row[nnz[0]]));
+                        }
+                        r_rows.push(row);
+                        q_vals.push(q);
+                    }
+                } else if let Some(eq_inner) = def_t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    // Whole-equation constraint `[Uninsure]`: constrain all non-constant slopes in that equation to 0.
+                    let eq_key = lbl_to_eq
+                        .get(&eq_inner.trim().to_ascii_lowercase())
+                        .cloned()
+                        .ok_or_else(|| rc_err(303, format!("equation [{eq_inner}] not found")))?;
+                    let prefix = format!("{eq_key}:");
+                    for (j, pn) in pnames.iter().enumerate() {
+                        if let Some(bare) = pn.strip_prefix(&prefix) {
+                            if bare == "_cons" {
+                                continue;
+                            }
+                            let mut row = vec![0.0; p];
+                            row[j] = 1.0;
+                            r_rows.push(row);
+                            q_vals.push(0.0);
+                            fixed_zero_idxs.push((j, 0.0));
+                        }
+                    }
+                } else {
+                    return Err(rc_err(198, format!("invalid constraint {cid}: {def}")));
+                }
+            }
+            if !r_rows.is_empty() {
+                // Solve constrained mlogit MLE via KKT Newton-Raphson:
+                // [ H  R' ] [ db   ] = [  g      ]
+                // [ R  0  ] [ dlam ]   [ q - Rb  ]
+                let base_val = fitted.base_outcome.ok_or_else(|| rc_err(498, "mlogit: missing base outcome"))?;
+                let non_base: Vec<f64> = fitted
+                    .categories
+                    .iter()
+                    .copied()
+                    .filter(|&c| (c - base_val).abs() >= 1e-9)
+                    .collect();
+                let n_eq = non_base.len();
+                let k_per_eq = fitted.terms.len() + if fitted.noconstant { 0 } else { 1 };
+                let w_col = match &weight_raw {
+                    Some((_wk, wvar)) => Some(ds_ref.column_index(wvar)?),
+                    None => None,
+                };
+                let mut x_rows: Vec<Vec<f64>> = Vec::new();
+                let mut y_eq: Vec<Option<usize>> = Vec::new();
+                let mut w_vals: Vec<f64> = Vec::new();
+                for (r, &keep) in fitted.sample_mask.iter().enumerate() {
+                    if !keep { continue; }
+                    let Some(yv) = ds_ref.rows[r][fitted.depvar_col].as_number() else { continue; };
+                    let wv = match w_col {
+                        Some(wc) => match ds_ref.rows[r][wc].as_number() {
+                            Some(v) if v > 0.0 => v,
+                            _ => continue,
+                        },
+                        None => 1.0,
+                    };
+                    let mut xr = Vec::with_capacity(k_per_eq);
+                    let mut ok = true;
+                    for term in &fitted.terms {
+                        match term.eval(&ds_ref.rows[r]) {
+                            Some(v) => xr.push(v),
+                            None => { ok = false; break; }
+                        }
+                    }
+                    if !ok { continue; }
+                    if !fitted.noconstant { xr.push(1.0); }
+                    let eq_opt = if (yv - base_val).abs() < 1e-9 {
+                        None
+                    } else {
+                        match non_base.iter().position(|&c| (c - yv).abs() < 1e-9) {
+                            Some(pos) => Some(pos),
+                            None => continue,
+                        }
+                    };
+                    x_rows.push(xr);
+                    y_eq.push(eq_opt);
+                    w_vals.push(wv);
+                }
+                let n = y_eq.len();
+                let eval_mlogit_ll = |b: &[f64]| -> f64 {
+                    let mut ll = 0.0;
+                    let mut etas = vec![0.0; n_eq];
+                    for i in 0..n {
+                        let mut max_eta = 0.0_f64;
+                        for m in 0..n_eq {
+                            let mut e = 0.0;
+                            let m_off = m * k_per_eq;
+                            for j in 0..k_per_eq {
+                                e += x_rows[i][j] * b[m_off + j];
+                            }
+                            if e > max_eta { max_eta = e; }
+                            etas[m] = e;
+                        }
+                        let mut denom = (-max_eta).exp();
+                        for &e in &etas {
+                            denom += (e - max_eta).exp();
+                        }
+                        let log_denom = max_eta + denom.ln();
+                        let chosen = match y_eq[i] { Some(m) => etas[m], None => 0.0 };
+                        ll += w_vals[i] * (chosen - log_denom);
+                    }
+                    ll
+                };
+                let m_cns = r_rows.len();
+                let dim = p + m_cns;
+                let mut beta = fitted.coefs.clone();
+                let mut last_kkt = vec![vec![0.0; dim]; dim];
+                let mut probs = vec![0.0; n_eq];
+                for _iter in 0..80 {
+                    let mut g = vec![0.0; p];
+                    let mut h = vec![vec![0.0; p]; p];
+                    for i in 0..n {
+                        let wi = w_vals[i];
+                        let mut max_eta = 0.0_f64;
+                        for m in 0..n_eq {
+                            let mut e = 0.0;
+                            let m_off = m * k_per_eq;
+                            for j in 0..k_per_eq {
+                                e += x_rows[i][j] * beta[m_off + j];
+                            }
+                            if e > max_eta { max_eta = e; }
+                            probs[m] = e;
+                        }
+                        let mut denom = (-max_eta).exp();
+                        for pm in &mut probs {
+                            let ex = (*pm - max_eta).exp();
+                            *pm = ex;
+                            denom += ex;
+                        }
+                        for pm in &mut probs {
+                            *pm /= denom;
+                        }
+                        for m in 0..n_eq {
+                            let ind = if y_eq[i] == Some(m) { 1.0 } else { 0.0 };
+                            let s = wi * (ind - probs[m]);
+                            let m_off = m * k_per_eq;
+                            for j in 0..k_per_eq {
+                                g[m_off + j] += s * x_rows[i][j];
+                            }
+                            for l in m..n_eq {
+                                let h_ml = wi * probs[m] * (if m == l { 1.0 } else { 0.0 } - probs[l]);
+                                let l_off = l * k_per_eq;
+                                for j in 0..k_per_eq {
+                                    let xij = x_rows[i][j];
+                                    for k in 0..k_per_eq {
+                                        h[m_off + j][l_off + k] += h_ml * xij * x_rows[i][k];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for r in 0..p {
+                        for c in 0..r {
+                            h[r][c] = h[c][r];
+                        }
+                    }
+                    let mut kkt = vec![vec![0.0; dim]; dim];
+                    let mut rhs_kkt = vec![0.0; dim];
+                    let mut max_feas = 0.0_f64;
+                    for j in 0..p {
+                        rhs_kkt[j] = g[j];
+                        for k in 0..p {
+                            kkt[j][k] = h[j][k];
+                        }
+                    }
+                    for c in 0..m_cns {
+                        let mut rb = 0.0;
+                        for j in 0..p {
+                            kkt[j][p + c] = r_rows[c][j];
+                            kkt[p + c][j] = r_rows[c][j];
+                            rb += r_rows[c][j] * beta[j];
+                        }
+                        let resid = q_vals[c] - rb;
+                        if resid.abs() > max_feas { max_feas = resid.abs(); }
+                        rhs_kkt[p + c] = resid;
+                    }
+                    let Ok(sol) = crate::regression::solve_linear_system(&kkt, &rhs_kkt) else { break; };
+                    last_kkt = kkt;
+                    let max_step = sol[..p].iter().fold(0.0_f64, |a, &v| a.max(v.abs()));
+                    let mut alpha = 1.0;
+                    if max_feas < 1e-8 {
+                        let cur_ll = eval_mlogit_ll(&beta);
+                        let mut cand = beta.clone();
+                        while alpha >= 1e-6 {
+                            for j in 0..p { cand[j] = beta[j] + alpha * sol[j]; }
+                            let cll = eval_mlogit_ll(&cand);
+                            if cll.is_finite() && cll >= cur_ll - 1e-12 {
+                                break;
+                            }
+                            alpha *= 0.5;
+                        }
+                    }
+                    for j in 0..p {
+                        beta[j] += alpha * sol[j];
+                    }
+                    if max_step * alpha < 1e-10 && max_feas < 1e-10 {
+                        break;
+                    }
+                }
+                for &(idx, val) in &fixed_zero_idxs {
+                    beta[idx] = val;
+                }
+                // Recompute final KKT inverse for exact constrained covariance matrix.
+                let mut h = vec![vec![0.0; p]; p];
+                for i in 0..n {
+                    let wi = w_vals[i];
+                    let mut max_eta = 0.0_f64;
+                    for m in 0..n_eq {
+                        let mut e = 0.0;
+                        let m_off = m * k_per_eq;
+                        for j in 0..k_per_eq {
+                            e += x_rows[i][j] * beta[m_off + j];
+                        }
+                        if e > max_eta { max_eta = e; }
+                        probs[m] = e;
+                    }
+                    let mut denom = (-max_eta).exp();
+                    for pm in &mut probs {
+                        let ex = (*pm - max_eta).exp();
+                        *pm = ex;
+                        denom += ex;
+                    }
+                    for pm in &mut probs {
+                        *pm /= denom;
+                    }
+                    for m in 0..n_eq {
+                        let m_off = m * k_per_eq;
+                        for l in m..n_eq {
+                            let h_ml = wi * probs[m] * (if m == l { 1.0 } else { 0.0 } - probs[l]);
+                            let l_off = l * k_per_eq;
+                            for j in 0..k_per_eq {
+                                let xij = x_rows[i][j];
+                                for k in 0..k_per_eq {
+                                    h[m_off + j][l_off + k] += h_ml * xij * x_rows[i][k];
+                                }
+                            }
+                        }
+                    }
+                }
+                for r in 0..p {
+                    for c in 0..r {
+                        h[r][c] = h[c][r];
+                    }
+                }
+                let mut kkt = vec![vec![0.0; dim]; dim];
+                for j in 0..p {
+                    for k in 0..p { kkt[j][k] = h[j][k]; }
+                }
+                for c in 0..m_cns {
+                    for j in 0..p {
+                        kkt[j][p + c] = r_rows[c][j];
+                        kkt[p + c][j] = r_rows[c][j];
+                    }
+                }
+                let inv_src = if let Ok(inv) = crate::regression::invert_matrix(&kkt) {
+                    inv
+                } else {
+                    crate::regression::invert_matrix(&last_kkt).unwrap_or_else(|_| vec![vec![0.0; dim]; dim])
+                };
+                let mut vcov: Vec<Vec<f64>> = (0..p)
+                    .map(|j| (0..p).map(|k| inv_src[j][k]).collect())
+                    .collect();
+                for &(idx, _val) in &fixed_zero_idxs {
+                    for k in 0..p {
+                        vcov[idx][k] = 0.0;
+                        vcov[k][idx] = 0.0;
+                    }
+                }
+                let ses: Vec<f64> = (0..p)
+                    .map(|j| if vcov[j][j] > 1e-24 { vcov[j][j].sqrt() } else { 0.0 })
+                    .collect();
+                let ll = eval_mlogit_ll(&beta);
+                fitted.coefs = beta;
+                fitted.vcov = vcov;
+                fitted.ses = ses;
+                fitted.ll = Some(ll);
+                if let Some(ll0) = fitted.ll_0 {
+                    fitted.r2_p = if ll0.abs() > 0.0 { Some(1.0 - ll / ll0) } else { Some(0.0) };
+                }
+                fitted.rank = p.saturating_sub(m_cns);
+                // Compute Wald chi2 test of all unconstrained non-constant coefficients = 0.
+                let slope_idxs: Vec<usize> = (0..p)
+                    .filter(|&j| !pnames[j].ends_with(":_cons") && fitted.ses[j] > 1e-12)
+                    .collect();
+                if !slope_idxs.is_empty() {
+                    let mut r_wald = vec![vec![0.0; p]; slope_idxs.len()];
+                    for (ri, &col) in slope_idxs.iter().enumerate() {
+                        r_wald[ri][col] = 1.0;
+                    }
+                    let q_wald = vec![0.0; slope_idxs.len()];
+                    if let Ok(w) = crate::regression::compute_wald_test(&fitted, &r_wald, &q_wald) {
+                        fitted.chi2 = Some(w.stat);
+                        fitted.df_m = w.df;
+                    } else {
+                        fitted.df_m = slope_idxs.len();
+                    }
+                } else {
+                    fitted.chi2 = Some(0.0);
+                    fitted.df_m = 0;
+                }
+            }
+        }
+        // Populate Stata 19 mlogit e() metadata
+        let is_wald = has_constraints
+            || matches!(fitted.vce, VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_));
+        let k_out = fitted.categories.len();
+        let k_per_eq = fitted.terms.len() + if fitted.noconstant { 0 } else { 1 };
+        let k_total = k_out * k_per_eq;
+        let base_pos = fitted
+            .base_outcome
+            .and_then(|b| fitted.categories.iter().position(|&c| (c - b).abs() < 1e-9))
+            .unwrap_or(0);
+        let baselab = fitted
+            .base_outcome
+            .map(|b| mlogit_cat_label(self.dataset.as_ref(), &fitted.depvar_name, b))
+            .unwrap_or_default();
+        let eqnames: String = fitted
+            .categories
+            .iter()
+            .map(|&c| mlogit_cat_label(self.dataset.as_ref(), &fitted.depvar_name, c))
+            .collect::<Vec<_>>()
+            .join(" ");
+        fitted.extra_e.insert("k".to_string(), Cell::Number(k_total as f64));
+        fitted.extra_e.insert("k_eq".to_string(), Cell::Number(k_out as f64));
+        fitted.extra_e.insert("k_eq_model".to_string(), Cell::Number(k_out.saturating_sub(1) as f64));
+        fitted.extra_e.insert("k_dv".to_string(), Cell::Number(1.0));
+        fitted.extra_e.insert("k_eq_base".to_string(), Cell::Number((base_pos + 1) as f64));
+        fitted.extra_e.insert(
+            "chi2type".to_string(),
+            Cell::String(if is_wald { "Wald" } else { "LR" }.to_string()),
+        );
+        fitted.extra_e.insert("baselab".to_string(), Cell::String(baselab));
+        fitted.extra_e.insert("eqnames".to_string(), Cell::String(eqnames));
+        fitted.extra_e.insert("cmdline".to_string(), Cell::String(format!("mlogit {rest}")));
+
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
-        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
+        let r_tab = build_mlogit_r_table(&fitted, self.dataset.as_ref(), use_rrr, level);
+        self.r_matrices.insert("table".to_string(), r_tab);
         if !quiet {
-            let chi2_val = fitted.chi2.unwrap_or(f64::NAN);
-            let chi2_p = if chi2_val.is_finite() {
-                crate::regression::chi2_sf(chi2_val, fitted.df_m as f64)
-            } else {
-                f64::NAN
-            };
-            let is_wald = matches!(fitted.vce, VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 | VceMode::Cluster(_));
-            println!(
-                "{:<48}Number of obs = {:>10}",
-                "Multinomial logistic regression",
-                coef_table::fmt_int_commas(fitted.n_obs)
-            );
-            if is_wald {
-                println!("{:<48}Wald chi2({}) = {:>10.2}", "", fitted.df_m, chi2_val);
-            } else {
-                println!("{:<48}LR chi2({})   = {:>10.2}", "", fitted.df_m, chi2_val);
-            }
-            println!("{:<48}Prob > chi2   = {:>10.4}", "", chi2_p);
-            let ll_label = if is_wald { "Log pseudolikelihood" } else { "Log likelihood" };
-            let ll_str = format!("{ll_label} = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10));
-            println!(
-                "{ll_str:<48}Pseudo R2     = {:>10.4}",
-                fitted.r2_p.unwrap_or(0.0)
-            );
-            coef_table::print_stata_coef_table(
-                &fitted,
-                self.dataset.as_ref(),
-                &fitted.depvar_name,
-                None,
-                if rrr { Some("RRR") } else { None },
-                self.level,
-                &[],
-            );
+            print_mlogit_output(&fitted, self.dataset.as_ref(), use_rrr, level, is_wald);
         }
+        let e_out_mat = StataMatrix {
+            rows: 1,
+            cols: k_out,
+            data: fitted.categories.clone(),
+            row_names: vec!["r1".to_string()],
+            row_eqs: vec![String::new()],
+            col_names: (1..=k_out).map(|i| format!("c{i}")).collect(),
+            col_eqs: vec![String::new(); k_out],
+        };
         self.store_fitted_regression(fitted);
+        self.e_matrices.insert("out".to_string(), e_out_mat);
         Ok(())
     }
 

@@ -815,17 +815,39 @@ fn prepare_factor_codes(
 }
 
 /// Omnibus measure of separability of treatment and carryover: `100 * (1 - V)`
-/// where `V` is Cramér's V on the `(carry, treat)` contingency table.
-fn compute_separability(ds: &Dataset, rows: &[usize], treat_col: usize, carry_col: usize) -> Option<f64> {
+/// where `V` is Cramér's V on the design `(carry, treat)` contingency table
+/// (one entry per unique `(sequence, period)` pair when `seq_col` and `per_col`
+/// are supplied, so the measure reflects the study design rather than unequal
+/// subject counts per sequence).
+fn compute_separability(
+    ds: &Dataset,
+    rows: &[usize],
+    treat_col: usize,
+    carry_col: usize,
+    seq_col: Option<usize>,
+    per_col: Option<usize>,
+) -> Option<f64> {
     let mut row_keys: BTreeSet<String> = BTreeSet::new();
     let mut col_keys: BTreeSet<String> = BTreeSet::new();
     let mut counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut seen_design: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
     let mut n = 0usize;
     for &r in rows {
         let tc = &ds.rows[r][treat_col];
         let cc = &ds.rows[r][carry_col];
         if tc.is_missing() || cc.is_missing() {
             continue;
+        }
+        if let (Some(sc), Some(pc)) = (seq_col, per_col) {
+            let s_cell = &ds.rows[r][sc];
+            let p_cell = &ds.rows[r][pc];
+            if s_cell.is_missing() || p_cell.is_missing() {
+                continue;
+            }
+            if !seen_design.insert((cell_sort_key(s_cell), cell_sort_key(p_cell))) {
+                continue;
+            }
         }
         let rk = cell_sort_key(cc);
         let ck = cell_sort_key(tc);
@@ -1654,7 +1676,12 @@ impl Interpreter {
                 .map(|(i, s)| ((i + 1) as i32, s.clone()))
                 .collect();
 
+            let extra_cols: Vec<usize> = (0..ds.variables.len())
+                .filter(|c| !cols.contains(c))
+                .collect();
+
             let mut out = make_empty_dataset(ds.release, ds.byte_order);
+            out.value_labels = ds.value_labels.clone();
             out.variables.push(ds.variables[id_col].clone());
             out.variables.push(VariableMeta {
                 name: out_seq.clone(),
@@ -1691,6 +1718,9 @@ impl Interpreter {
                 label: "Period".to_string(),
                 value_label: String::new(),
             });
+            for &ec in &extra_cols {
+                out.variables.push(ds.variables[ec].clone());
+            }
 
             out.define_value_label("seqlbl", &seq_label_entries, false);
             out.define_value_label("treatlbl", &treat_label_entries, false);
@@ -1704,14 +1734,17 @@ impl Interpreter {
                     let c_ch = if p_idx == 0 { '0' } else { seq_chars[p_idx - 1] };
                     let t_num = treat_code[&t_ch] as f64;
                     let c_num = treat_code[&c_ch] as f64;
-                    out.rows.push(vec![
-                        row[id_col].clone(),
-                        Cell::Number(s_idx as f64),
-                        row[p_col].clone(),
-                        Cell::Number(t_num),
-                        Cell::Number(c_num),
-                        Cell::Number(period_num),
-                    ]);
+                    let mut out_row = Vec::with_capacity(6 + extra_cols.len());
+                    out_row.push(row[id_col].clone());
+                    out_row.push(Cell::Number(s_idx as f64));
+                    out_row.push(row[p_col].clone());
+                    out_row.push(Cell::Number(t_num));
+                    out_row.push(Cell::Number(c_num));
+                    out_row.push(Cell::Number(period_num));
+                    for &ec in &extra_cols {
+                        out_row.push(row[ec].clone());
+                    }
+                    out.rows.push(out_row);
                 }
             }
             out
@@ -1845,7 +1878,7 @@ impl Interpreter {
                 );
                 println!(
                     "                         Root MSE      = {:>10}     Adj R-squared = {:>9.4}",
-                    coef_table::fmt_g(rmse, 9),
+                    coef_table::fmt_g(rmse, 8),
                     r2_a
                 );
                 let ss_hdr = if sequential { "Seq. SS" } else { "Partial SS" };
@@ -1854,7 +1887,25 @@ impl Interpreter {
                     ss_hdr, "df", "MS", "F", "Prob > F"
                 );
                 println!();
-                format_anova_row("Model", fit.model_ss, fit.model_df, Some(ms_r), Some(fit.df_r));
+                let print_model_row =
+                    |lbl: &str, ss: f64, df: usize, mr: Option<f64>, dr: Option<usize>| {
+                        let ms = if df > 0 { ss / (df as f64) } else { f64::NAN };
+                        let ss_s = coef_table::fmt_g(ss, 11);
+                        let ms_s = coef_table::fmt_g(ms, 11);
+                        match (mr, dr) {
+                            (Some(mrv), Some(drv)) if df > 0 && drv > 0 && mrv > 0.0 && ms.is_finite() => {
+                                let fv = ms / mrv;
+                                let pv = f_sf(fv, df as f64, drv as f64);
+                                println!(
+                                    "{lbl:>25}  {ss_s:>12} {df:>6} {ms_s:>12} {fv:>9.2} {pv:>10.4}"
+                                );
+                            }
+                            _ => {
+                                println!("{lbl:>25}  {ss_s:>12} {df:>6} {ms_s:>12}");
+                            }
+                        }
+                    };
+                print_model_row("Model", fit.model_ss, fit.model_df, Some(ms_r), Some(fit.df_r));
                 println!();
                 for tr in &fit.terms {
                     let (ss, df) = if sequential {
@@ -1862,15 +1913,17 @@ impl Interpreter {
                     } else {
                         (tr.partial_ss, tr.partial_df)
                     };
-                    format_anova_row(&tr.name, ss, df, Some(ms_r), Some(fit.df_r));
+                    print_model_row(&tr.name, ss, df, Some(ms_r), Some(fit.df_r));
                 }
                 println!();
-                format_anova_row("Residual", fit.rss, fit.df_r, None, None);
+                print_model_row("Residual", fit.rss, fit.df_r, None, None);
                 println!();
-                format_anova_row("Total", fit.total_ss, fit.total_df, None, None);
+                print_model_row("Total", fit.total_ss, fit.total_df, None, None);
                 if let (Ok(tc), Some(cv)) = (ds.column_index(&treat_var), carry_var.as_ref()) {
                     if let Ok(cc) = ds.column_index(cv) {
-                        if let Some(sep) = compute_separability(ds, &rows, tc, cc) {
+                        let sc = ds.column_index(&seq_var).ok();
+                        let pc = ds.column_index(&period_var).ok();
+                        if let Some(sep) = compute_separability(ds, &rows, tc, cc, sc, pc) {
                             println!(
                                 "      Omnibus measure of separability of treatment and carryover = {sep:.4}%"
                             );
@@ -1918,7 +1971,7 @@ impl Interpreter {
         let n_trt = count_levels(trt_col);
         let is_2x2 = n_seq == 2 && n_per == 2 && n_trt == 2;
 
-        let ss_hdr = if sequential { "Seq. SS" } else { "Partial SS" };
+        let ss_hdr = if sequential { "SS" } else { "Partial SS" };
         let print_header = || {
             println!("{:>58} = {seq_var}", "Sequence variable");
             println!("{:>58} = {period_var}", "Period variable");
@@ -1941,7 +1994,9 @@ impl Interpreter {
 
         let print_sep = || {
             if let Some(cc) = car_col {
-                if let Some(sep) = compute_separability(ds, &rows, trt_col, cc) {
+                if let Some(sep) =
+                    compute_separability(ds, &rows, trt_col, cc, Some(seq_col), Some(per_col))
+                {
                     println!(
                         "      Omnibus measure of separability of treatment and carryover = {sep:.4}%"
                     );
@@ -2076,7 +2131,14 @@ impl Interpreter {
                 "{:>25}  {seq_ss:>12.2} {seq_df:>6} {seq_ms:>12.2} {seq_f:>9.2} {seq_p:>10.4}",
                 "Sequence effect"
             );
-            format_anova_row("Residuals", sub_rss, sub_df, Some(intra_ms), Some(intra_df));
+            let mut rem_ss = (full_fit.total_ss - seq_ss - sub_rss).max(0.0);
+            let mut rem_df = full_fit.total_df.saturating_sub(seq_df + sub_df);
+            let (inter_err_ms, inter_err_df) = if sequential && rem_df > 0 {
+                (rem_ss / (rem_df as f64), rem_df)
+            } else {
+                (intra_ms, intra_df)
+            };
+            format_anova_row("Residuals", sub_rss, sub_df, Some(inter_err_ms), Some(inter_err_df));
             println!();
             println!("      Intrasubjects");
             for (i, (_, lbl)) in intra_terms.iter().enumerate() {
@@ -2086,7 +2148,18 @@ impl Interpreter {
                 } else {
                     (tr.partial_ss, tr.partial_df)
                 };
-                format_anova_row(lbl, ss, df, Some(intra_ms), Some(intra_df));
+                if sequential {
+                    rem_ss = (rem_ss - ss).max(0.0);
+                    rem_df = rem_df.saturating_sub(df);
+                    let err_ms = if rem_df > 0 {
+                        rem_ss / (rem_df as f64)
+                    } else {
+                        f64::NAN
+                    };
+                    format_anova_row(lbl, ss, df, Some(err_ms), Some(rem_df));
+                } else {
+                    format_anova_row(lbl, ss, df, Some(intra_ms), Some(intra_df));
+                }
             }
             println!(
                 "{:>25}  {intra_rss:>12.2} {intra_df:>6} {intra_ms:>12.2}",

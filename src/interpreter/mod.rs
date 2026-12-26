@@ -4160,6 +4160,30 @@ impl Interpreter {
                 self.exec_rvfplot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "avplot" => {
+                self.exec_avplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "avplots" => {
+                self.exec_avplots(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cprplot" => {
+                self.exec_cprplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "acprplot" => {
+                self.exec_acprplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rvpplot" => {
+                self.exec_rvpplot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lvr2plot" => {
+                self.exec_lvr2plot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "cchart" => {
                 self.exec_cchart(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -4204,8 +4228,7 @@ impl Interpreter {
                 self.exec_rocplot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed"
-            | "avplots" | "rvpplot" => {
+            "browse" | "br" | "edit" | "ed" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");

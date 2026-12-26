@@ -35,6 +35,9 @@ pub struct GraphOptions {
     pub ylabel_map: Vec<(f64, String)>,
     pub ylines: Vec<f64>,
     pub yline_labels: Vec<(f64, String)>,
+    pub xlines: Vec<f64>,
+    pub point_labels: Vec<(f64, f64, String)>,
+    pub hide_markers: bool,
     pub xticks: Option<Vec<f64>>,
     pub xmticks: Option<Vec<f64>>,
     pub yticks: Option<Vec<f64>>,
@@ -268,6 +271,18 @@ pub fn render_histogram_svg(
         ));
     }
 
+    // Optional marker text labels
+    for (lx, ly, text) in &opts.point_labels {
+        if lx.is_finite() && ly.is_finite() {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                sx(*lx),
+                sy(*ly) - (if opts.hide_markers { 0.0 } else { 5.0 }),
+                xml_escape(text)
+            ));
+        }
+    }
+
     // Axes lines
     svg.push_str(&format!(
         "<line x1=\"{ml}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#222222\" stroke-width=\"1.2\"/>\n",
@@ -365,6 +380,12 @@ pub fn render_twoway_svg(
         if yl.is_finite() {
             y_min = y_min.min(yl);
             y_max = y_max.max(yl);
+        }
+    }
+    for &xl in &opts.xlines {
+        if xl.is_finite() {
+            x_min = x_min.min(xl);
+            x_max = x_max.max(xl);
         }
     }
     let (mut x_lo, mut x_hi, mut x_ticks) = nice_ticks(x_min, x_max, 6);
@@ -504,17 +525,31 @@ pub fn render_twoway_svg(
         }
     }
 
+    // Reference xlines
+    for &xl in &opts.xlines {
+        if xl.is_finite() {
+            let px = sx(xl);
+            svg.push_str(&format!(
+                "<line data-xline=\"{}\" x1=\"{px:.2}\" y1=\"{mt}\" x2=\"{px:.2}\" y2=\"{}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                format_tick(xl),
+                mt + ph
+            ));
+        }
+    }
+
     // Series
     for (idx, s) in series_list.iter().enumerate() {
         let color = PALETTE[idx % PALETTE.len()];
         match s.kind {
             PlotKind::Scatter => {
-                for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
-                    svg.push_str(&format!(
-                        "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n",
-                        sx(x),
-                        sy(y)
-                    ));
+                if !opts.hide_markers {
+                    for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
+                        svg.push_str(&format!(
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n",
+                            sx(x),
+                            sy(y)
+                        ));
+                    }
                 }
             }
             PlotKind::Line | PlotKind::Connected => {
@@ -557,6 +592,18 @@ pub fn render_twoway_svg(
                     ));
                 }
             }
+        }
+    }
+
+    // Optional marker text labels
+    for (lx, ly, text) in &opts.point_labels {
+        if lx.is_finite() && ly.is_finite() {
+            svg.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" fill=\"#222222\">{}</text>\n",
+                sx(*lx),
+                sy(*ly) - (if opts.hide_markers { 0.0 } else { 5.0 }),
+                xml_escape(text)
+            ));
         }
     }
 

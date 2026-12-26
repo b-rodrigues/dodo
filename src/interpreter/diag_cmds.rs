@@ -2471,6 +2471,7 @@ impl Interpreter {
         let mut score_resp: Option<Vec<f64>> = None;
         let mut score_grp: Option<Vec<f64>> = None;
         let mut exact = false;
+        let mut exact_enumerate = false;
         let mut exact_show = false;
         let mut exact_reps: usize = 10_000;
         let mut exact_dots: usize = 100;
@@ -2498,7 +2499,13 @@ impl Interpreter {
                 exact = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["exact"]) {
                 exact = true;
-                let (_, sub_opts) = split_comma(&inner);
+                let (first, sub_opts) = split_comma(&inner);
+                let first_low = first.trim().to_ascii_lowercase();
+                if first_low.starts_with("enum") {
+                    exact_enumerate = true;
+                } else if first_low.starts_with("monte") || first_low == "mc" {
+                    exact_enumerate = false;
+                }
                 let tokens = if sub_opts.trim().is_empty() {
                     split_option_tokens(&inner)
                 } else {
@@ -2506,7 +2513,11 @@ impl Interpreter {
                 };
                 for sub in tokens {
                     let sl = sub.to_ascii_lowercase();
-                    if sl == "show" {
+                    if sl.starts_with("enum") {
+                        exact_enumerate = true;
+                    } else if sl.starts_with("monte") || sl == "mc" {
+                        exact_enumerate = false;
+                    } else if sl == "show" {
                         exact_show = true;
                     } else if let Some(rv) = parse_paren_option(&sub, &["reps"]) {
                         exact_reps = rv
@@ -2690,31 +2701,28 @@ impl Interpreter {
                 (st, se_v, zv, pv, dc, dd, dp, "Cochran-Armitage test for trend")
             }
             "jterpstra" => {
-                // Sum of Mann-Whitney U statistics across all ordered group pairs i < j
-                let mut u = 0.0;
+                // T = sum_{j < j'} (C_{jj'} - D_{jj'}) per [R] nptrend Methods and formulas.
                 let mut grp_counts = vec![0usize; k_grp];
                 let mut grp_ys: Vec<Vec<f64>> = vec![Vec::new(); k_grp];
                 for i in 0..n {
                     grp_counts[g_idx[i]] += 1;
                     grp_ys[g_idx[i]].push(y_scores[i]);
                 }
+                let mut jt = 0.0;
                 for a in 0..k_grp {
                     for b in (a + 1)..k_grp {
                         for &ya in &grp_ys[a] {
                             for &yb in &grp_ys[b] {
                                 if yb > ya {
-                                    u += 1.0;
-                                } else if yb == ya {
-                                    u += 0.5;
+                                    jt += 1.0;
+                                } else if yb < ya {
+                                    jt -= 1.0;
                                 }
                             }
                         }
                     }
                 }
-                let n2 = nf * nf;
-                let s_ni2: f64 = grp_counts.iter().map(|&c| (c * c) as f64).sum();
-                let mu = (n2 - s_ni2) / 4.0;
-                // Tie-corrected variance for Jonckheere-Terpstra
+                // Exact tie-corrected variance for T = sum(C - D).
                 let mut tie_counts = Vec::<usize>::new();
                 let mut sy = y_scores.clone();
                 sy.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -2727,7 +2735,7 @@ impl Interpreter {
                     tie_counts.push(j - i);
                     i = j;
                 }
-                let t1 = nf * (nf - 1.0) * (2.0 * nf + 5.0)
+                let t1 = (nf * (nf - 1.0) * (2.0 * nf + 5.0)
                     - grp_counts
                         .iter()
                         .map(|&c| {
@@ -2741,47 +2749,56 @@ impl Interpreter {
                             let tf = t as f64;
                             tf * (tf - 1.0) * (2.0 * tf + 5.0)
                         })
-                        .sum::<f64>();
-                let t2 = grp_counts
-                    .iter()
-                    .map(|&c| {
-                        let cf = c as f64;
-                        cf * (cf - 1.0) * (cf - 2.0)
-                    })
-                    .sum::<f64>()
-                    * tie_counts
+                        .sum::<f64>())
+                    / 18.0;
+                let t2 = if nf > 1.0 {
+                    grp_counts
                         .iter()
-                        .map(|&t| {
-                            let tf = t as f64;
-                            tf * (tf - 1.0) * (tf - 2.0)
+                        .map(|&c| {
+                            let cf = c as f64;
+                            cf * (cf - 1.0)
                         })
                         .sum::<f64>()
-                    / (9.0 * nf * (nf - 1.0) * (nf - 2.0)).max(1.0);
-                let t3 = grp_counts
-                    .iter()
-                    .map(|&c| {
-                        let cf = c as f64;
-                        cf * (cf - 1.0)
-                    })
-                    .sum::<f64>()
-                    * tie_counts
+                        * tie_counts
+                            .iter()
+                            .map(|&t| {
+                                let tf = t as f64;
+                                tf * (tf - 1.0)
+                            })
+                            .sum::<f64>()
+                        / (2.0 * nf * (nf - 1.0))
+                } else {
+                    0.0
+                };
+                let t3 = if nf > 2.0 {
+                    grp_counts
                         .iter()
-                        .map(|&t| {
-                            let tf = t as f64;
-                            tf * (tf - 1.0)
+                        .map(|&c| {
+                            let cf = c as f64;
+                            cf * (cf - 1.0) * (cf - 2.0)
                         })
                         .sum::<f64>()
-                    / (2.0 * nf * (nf - 1.0)).max(1.0);
-                let var = (t1 / 72.0 + t2 + t3).max(0.0);
+                        * tie_counts
+                            .iter()
+                            .map(|&t| {
+                                let tf = t as f64;
+                                tf * (tf - 1.0) * (tf - 2.0)
+                            })
+                            .sum::<f64>()
+                        / (9.0 * nf * (nf - 1.0) * (nf - 2.0))
+                } else {
+                    0.0
+                };
+                let var = (t1 + t2 + t3).max(0.0);
                 let se_v = var.sqrt();
-                let zv = if se_v > 0.0 { (u - mu) / se_v } else { f64::NAN };
+                let zv = if se_v > 0.0 { jt / se_v } else { f64::NAN };
                 let pv = if zv.is_finite() {
                     2.0 * (1.0 - normal_cdf(zv.abs()))
                 } else {
                     f64::NAN
                 };
                 (
-                    u,
+                    jt,
                     se_v,
                     zv,
                     pv,
@@ -2799,9 +2816,10 @@ impl Interpreter {
                     .zip(resp_for_stat.iter())
                     .map(|(&g, &y)| (g - gbar) * (y - ybar))
                     .sum();
-                let var_t = (syy * sgg / (nf - 1.0)).max(0.0);
+                let st = sgy / nf;
+                let var_t = (syy * sgg / (nf * nf * (nf - 1.0))).max(0.0);
                 let se_v = var_t.sqrt();
-                let zv = if se_v > 0.0 { sgy / se_v } else { f64::NAN };
+                let zv = if se_v > 0.0 { st / se_v } else { f64::NAN };
                 let pv = if zv.is_finite() {
                     2.0 * (1.0 - normal_cdf(zv.abs()))
                 } else {
@@ -2810,19 +2828,145 @@ impl Interpreter {
                 let ttl = if test_kind == "linear" {
                     "Linear-by-linear test for trend"
                 } else {
-                    "Cuzick's test for trend"
+                    "Cuzick's test with rank scores"
                 };
-                (sgy, se_v, zv, pv, None, None, None, ttl)
+                (st, se_v, zv, pv, None, None, None, ttl)
             }
             _ => unreachable!(),
         };
 
-        // Optional Monte Carlo permutation exact test
-        let mc_res = if exact {
+        // Optional exact permutation test (Monte Carlo or complete enumeration).
+        let mut rng_state_str: Option<String> = None;
+        let mut actual_n_perm: usize = exact_reps;
+        let mc_res = if exact && exact_enumerate {
+            // Sort responses ascending and enumerate all distinct multiset permutations of group labels.
+            let mut y_order: Vec<usize> = (0..n).collect();
+            y_order.sort_by(|&a, &b| {
+                resp_for_stat[a]
+                    .partial_cmp(&resp_for_stat[b])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let y_sorted: Vec<f64> = y_order.iter().map(|&i| resp_for_stat[i]).collect();
+            let ybar_s = y_sorted.iter().sum::<f64>() / nf;
+            let y_sorted_c: Vec<f64> = y_sorted.iter().map(|&y| y - ybar_s).collect();
+            // Build tie-block ranges for fast O(n * k) JT C - D evaluation.
+            let mut tie_blocks: Vec<(usize, usize)> = Vec::new();
+            let mut bi = 0usize;
+            while bi < n {
+                let mut bj = bi + 1;
+                while bj < n && (y_sorted[bj] - y_sorted[bi]).abs() == 0.0 {
+                    bj += 1;
+                }
+                tie_blocks.push((bi, bj));
+                bi = bj;
+            }
+            let mut perm_g = g_idx.clone();
+            perm_g.sort_unstable();
+            let mut grp_counts = vec![0usize; k_grp];
+            for &g in &perm_g {
+                grp_counts[g] += 1;
+            }
+            let mut total_log = ln_gamma(n as f64 + 1.0);
+            for &c in &grp_counts {
+                total_log -= ln_gamma(c as f64 + 1.0);
+            }
+            let total_est = total_log.exp();
+            if !quiet {
+                if total_est <= 1e9 {
+                    println!(
+                        "(enumerating all {} possible permutations)",
+                        coef_table::fmt_int_commas(total_est.round() as usize)
+                    );
+                } else {
+                    println!("(enumerating all {total_est:.2e} possible permutations)");
+                }
+            }
+            let mut c_lower = 0usize;
+            let mut c_upper = 0usize;
+            let mut n_enum = 0usize;
+            let eps = 1e-12 * stat.abs().max(1.0);
+            let mut seen = vec![0i64; k_grp];
+            let mut blk_cnt = vec![0i64; k_grp];
+            loop {
+                let t_perm = if test_kind == "carmitage" {
+                    let sgy_p: f64 = perm_g
+                        .iter()
+                        .zip(y_sorted_c.iter())
+                        .map(|(&g, &yc)| (g_score_vals[g] - gbar) * yc)
+                        .sum();
+                    sgy_p / sgg
+                } else if test_kind == "jterpstra" {
+                    // Since y_sorted is non-decreasing, for each tie block [start, end),
+                    // every earlier block has strictly smaller y. For obs in this block with group g:
+                    //   concordant = sum_{h < g} seen[h]
+                    //   discordant = sum_{h > g} seen[h]
+                    seen.fill(0);
+                    let mut cd = 0i64;
+                    for &(start, end) in &tie_blocks {
+                        blk_cnt.fill(0);
+                        for &g in &perm_g[start..end] {
+                            blk_cnt[g] += 1;
+                            let mut less = 0i64;
+                            let mut greater = 0i64;
+                            for h in 0..g {
+                                less += seen[h];
+                            }
+                            for h in (g + 1)..k_grp {
+                                greater += seen[h];
+                            }
+                            cd += less - greater;
+                        }
+                        for h in 0..k_grp {
+                            seen[h] += blk_cnt[h];
+                        }
+                    }
+                    cd as f64
+                } else {
+                    let sgy_p: f64 = perm_g
+                        .iter()
+                        .zip(y_sorted_c.iter())
+                        .map(|(&g, &yc)| (g_score_vals[g] - gbar) * yc)
+                        .sum();
+                    sgy_p / nf
+                };
+                if t_perm <= stat + eps {
+                    c_lower += 1;
+                }
+                if t_perm >= stat - eps {
+                    c_upper += 1;
+                }
+                n_enum += 1;
+                let _ = exact_dots;
+                // Advance to next distinct lexicographic permutation of perm_g.
+                let mut i = n.saturating_sub(1);
+                while i > 0 && perm_g[i - 1] >= perm_g[i] {
+                    i -= 1;
+                }
+                if i == 0 {
+                    break;
+                }
+                let mut j = n - 1;
+                while perm_g[j] <= perm_g[i - 1] {
+                    j -= 1;
+                }
+                perm_g.swap(i - 1, j);
+                perm_g[i..].reverse();
+            }
+            actual_n_perm = n_enum;
+            let rn = n_enum as f64;
+            let p_lo = c_lower as f64 / rn;
+            let p_hi = c_upper as f64 / rn;
+            let p_two = (2.0 * p_lo.min(p_hi)).min(1.0);
+            Some((
+                c_lower, c_upper, p_lo, p_hi, p_two, 0.0, 0.0, 0.0, p_lo, p_lo, p_hi, p_hi,
+                p_two, p_two,
+            ))
+        } else if exact {
             let mut local_rng = match exact_seed {
                 Some(s) => crate::rng::Mt64::new(s),
                 None => self.rng_state.borrow().clone(),
             };
+            rng_state_str = Some(local_rng.to_state_string());
             let ybar_s = resp_for_stat.iter().sum::<f64>() / nf;
             let g_centered: Vec<f64> = g_scores.iter().map(|&g| g - gbar).collect();
             let mut perm = resp_for_stat.clone();
@@ -2843,25 +2987,26 @@ impl Interpreter {
                         .sum();
                     sgy_p / sgg
                 } else if test_kind == "jterpstra" {
-                    let mut u_p = 0.0;
+                    let mut jt_p = 0.0;
                     for i in 0..n {
                         for j in 0..n {
                             if g_idx[i] < g_idx[j] {
                                 if perm[j] > perm[i] {
-                                    u_p += 1.0;
-                                } else if perm[j] == perm[i] {
-                                    u_p += 0.5;
+                                    jt_p += 1.0;
+                                } else if perm[j] < perm[i] {
+                                    jt_p -= 1.0;
                                 }
                             }
                         }
                     }
-                    u_p
+                    jt_p
                 } else {
                     g_centered
                         .iter()
                         .zip(perm.iter())
                         .map(|(&gc, &y)| gc * (y - ybar_s))
-                        .sum()
+                        .sum::<f64>()
+                        / nf
                 };
                 if t_perm <= stat + eps {
                     c_lower += 1;
@@ -2883,7 +3028,8 @@ impl Interpreter {
             let se_two = (p_two * (1.0 - p_two) / rn).sqrt();
             let (lb_lo, ub_lo) = diag_exact_binom_ci(c_lower as f64, rn, 95.0);
             let (lb_hi, ub_hi) = diag_exact_binom_ci(c_upper as f64, rn, 95.0);
-            let (lb_two, ub_two) = diag_exact_binom_ci((c_lower.min(c_upper) * 2).min(exact_reps) as f64, rn, 95.0);
+            let (lb_two, ub_two) =
+                diag_exact_binom_ci((c_lower.min(c_upper) * 2).min(exact_reps) as f64, rn, 95.0);
             Some((
                 c_lower, c_upper, p_lo, p_hi, p_two, se_lo, se_hi, se_two, lb_lo, ub_lo, lb_hi,
                 ub_hi, lb_two, ub_two,
@@ -2896,12 +3042,17 @@ impl Interpreter {
             if let Some((c_lo, c_hi, p_lo, p_hi, p_two, se_lo, se_hi, se_two, lb_lo, ub_lo, lb_hi, ub_hi, lb_two, ub_two)) =
                 &mc_res
             {
-                if exact_show {
+                if exact_show && !exact_enumerate {
+                    let perm_var = if test_kind == "carmitage" && n_resp == 2 {
+                        &y_name
+                    } else {
+                        &g_name
+                    };
                     println!(
                         "Monte Carlo permutation results                     Number of observations = {n:>7}"
                     );
                     println!(
-                        "Permutation variable: {y_name:<25}     Number of permutations = {:>7}",
+                        "Permutation variable: {perm_var:<25}     Number of permutations = {:>7}",
                         coef_table::fmt_int_commas(exact_reps)
                     );
                     println!();
@@ -2953,7 +3104,7 @@ impl Interpreter {
                 println!("{g_name:>13}");
                 for (gi, (_, lbl)) in g_labels.iter().enumerate() {
                     let gs_v = g_score_vals[gi];
-                    let ys_g: Vec<f64> = resp_for_stat
+                    let ys_g: Vec<f64> = y_scores
                         .iter()
                         .enumerate()
                         .filter(|&(i, _)| g_idx[i] == gi)
@@ -2979,10 +3130,17 @@ impl Interpreter {
             println!("                          z = {z:>10.3}");
             println!("                 Prob > |z| = {p_asym:>10.4}");
             if let Some((_, _, _, _, p_two, _, _, _, _, _, _, _, _, _)) = mc_res {
-                println!(
-                    "                 Exact prob = {p_two:>10.4} ({} Monte Carlo permutations)",
-                    coef_table::fmt_int_commas(exact_reps)
-                );
+                if exact_enumerate {
+                    println!(
+                        "                 Exact prob = {p_two:>10.4} (enumerated all {} permutations)",
+                        coef_table::fmt_int_commas(actual_n_perm)
+                    );
+                } else {
+                    println!(
+                        "                 Exact prob = {p_two:>10.4} ({} Monte Carlo permutations)",
+                        coef_table::fmt_int_commas(actual_n_perm)
+                    );
+                }
             }
             if let (Some(dc), Some(dd), Some(dp)) = (dep_chi2, dep_df, dep_p) {
                 println!("Test of departure from trend:");
@@ -2991,27 +3149,95 @@ impl Interpreter {
             }
         }
 
+        let p_l_asym = if z.is_finite() {
+            normal_cdf(z)
+        } else {
+            f64::NAN
+        };
+        let p_u_asym = if z.is_finite() {
+            1.0 - normal_cdf(z)
+        } else {
+            f64::NAN
+        };
+
+        // Build 4 x k_grp summary matrix r(table): row 0 = group value, 1 = group score,
+        // 2 = mean response score, 3 = count.
+        let mut tbl_data = Vec::with_capacity(4 * k_grp);
+        for &(gv, _) in &g_labels {
+            tbl_data.push(gv);
+        }
+        for &gs_v in &g_score_vals {
+            tbl_data.push(gs_v);
+        }
+        let mut grp_cnts = vec![0.0_f64; k_grp];
+        let mut grp_sums = vec![0.0_f64; k_grp];
+        for i in 0..n {
+            grp_cnts[g_idx[i]] += 1.0;
+            grp_sums[g_idx[i]] += y_scores[i];
+        }
+        for gi in 0..k_grp {
+            tbl_data.push(if grp_cnts[gi] > 0.0 {
+                grp_sums[gi] / grp_cnts[gi]
+            } else {
+                f64::NAN
+            });
+        }
+        tbl_data.extend_from_slice(&grp_cnts);
+
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("N".to_string(), Cell::Number(nf));
         self.r_results
             .insert("n_groups".to_string(), Cell::Number(k_grp as f64));
         self.r_results
-            .insert("n_scores".to_string(), Cell::Number(n_resp as f64));
-        self.r_results
-            .insert("statistic".to_string(), Cell::Number(stat));
+            .insert("n_rsp_levels".to_string(), Cell::Number(n_resp as f64));
+        if test_kind == "carmitage" {
+            self.r_results.insert("beta".to_string(), Cell::Number(stat));
+        }
+        self.r_results.insert("T".to_string(), Cell::Number(stat));
         self.r_results.insert("se".to_string(), Cell::Number(se));
         self.r_results.insert("z".to_string(), Cell::Number(z));
         self.r_results.insert("p".to_string(), Cell::Number(p_asym));
+        self.r_results
+            .insert("p_l".to_string(), Cell::Number(p_l_asym));
+        self.r_results
+            .insert("p_u".to_string(), Cell::Number(p_u_asym));
+        self.r_results
+            .insert("test".to_string(), Cell::String(test_kind.to_string()));
+        self.r_results
+            .insert("group".to_string(), Cell::String(g_name));
+        self.r_matrices
+            .insert("table".to_string(), StataMatrix::new(4, k_grp, tbl_data));
         if let (Some(dc), Some(dd), Some(dp)) = (dep_chi2, dep_df, dep_p) {
-            self.r_results.insert("chi2".to_string(), Cell::Number(dc));
             self.r_results
-                .insert("df".to_string(), Cell::Number(dd as f64));
+                .insert("chi2_depart".to_string(), Cell::Number(dc));
             self.r_results
-                .insert("p_dep".to_string(), Cell::Number(dp));
+                .insert("df_depart".to_string(), Cell::Number(dd as f64));
+            self.r_results
+                .insert("p_depart".to_string(), Cell::Number(dp));
         }
-        if let Some((_, _, _, _, p_two, _, _, _, _, _, _, _, _, _)) = mc_res {
+        if let Some((_, _, p_lo, p_hi, p_two, _, _, _, _, _, _, _, _, _)) = mc_res {
             self.r_results
                 .insert("p_exact".to_string(), Cell::Number(p_two));
+            self.r_results
+                .insert("p_l_exact".to_string(), Cell::Number(p_lo));
+            self.r_results
+                .insert("p_u_exact".to_string(), Cell::Number(p_hi));
+            self.r_results
+                .insert("n_perm".to_string(), Cell::Number(actual_n_perm as f64));
+            if exact_enumerate {
+                self.r_results
+                    .insert("exact".to_string(), Cell::String("enumerate".to_string()));
+            } else {
+                self.r_results
+                    .insert("exact".to_string(), Cell::String("montecarlo".to_string()));
+                self.r_results
+                    .insert("n_reps".to_string(), Cell::Number(exact_reps as f64));
+                if let Some(rs) = rng_state_str {
+                    self.r_results
+                        .insert("rngstate".to_string(), Cell::String(rs));
+                }
+            }
         }
         Ok(())
     }
@@ -3026,6 +3252,22 @@ impl Interpreter {
             return Err(rc_err(198, "kapwgt requires a weight matrix name"));
         }
         let body = body.trim();
+        if body.is_empty() {
+            let key = format!("__kapwgt_{name}");
+            let mat = self
+                .matrices
+                .get(&key)
+                .ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
+            if !quiet {
+                for i in 0..mat.rows {
+                    let line: Vec<String> = (0..=i)
+                        .map(|j| format!("{:>6.4}", mat.data[i * mat.cols + j]))
+                        .collect();
+                    println!(" {}", line.join(" "));
+                }
+            }
+            return Ok(());
+        }
         let rows_raw: Vec<&str> = body.split('\\').map(str::trim).filter(|s| !s.is_empty()).collect();
         if rows_raw.is_empty() {
             return Err(rc_err(198, "kapwgt requires matrix entries"));
@@ -3081,8 +3323,15 @@ impl Interpreter {
             }
         }
 
-        let (var_str, qualifiers) = split_qualifiers(main)?;
-        let (names, rows_data, labels_vec): (Vec<String>, Vec<Vec<f64>>, Vec<(f64, String)>) = {
+        let (main_no_w, weight_spec) = split_weight_clause(main)?;
+        let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let (names, var_labels, rows_data, row_weights, labels_vec): (
+            Vec<String>,
+            Vec<String>,
+            Vec<Vec<f64>>,
+            Vec<f64>,
+            Vec<(f64, String)>,
+        ) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -3091,13 +3340,31 @@ impl Interpreter {
             if cols.len() < 2 {
                 return Err(rc_err(198, "kap requires at least two variables"));
             }
+            let w_col = match &weight_spec {
+                Some((_, wvar)) => Some(ds.column_index(wvar)?),
+                None => None,
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut rdata = Vec::new();
+            let mut rwts = Vec::new();
             let mut lset = BTreeSet::<u64>::new();
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel {
                     continue;
                 }
+                let wt = if let Some(wc) = w_col {
+                    match ds.rows[r][wc].as_number() {
+                        Some(w) if w.is_finite() && w >= 0.0 => {
+                            if w == 0.0 {
+                                continue;
+                            }
+                            w
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    1.0
+                };
                 let mut vals = Vec::with_capacity(cols.len());
                 let mut ok = true;
                 for &c in &cols {
@@ -3119,20 +3386,249 @@ impl Interpreter {
                         }
                     }
                     rdata.push(vals);
+                    rwts.push(wt);
                 }
             }
             let mut lvals: Vec<f64> = lset.into_iter().map(f64::from_bits).collect();
             lvals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let nms: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+            let vlbls: Vec<String> = cols
+                .iter()
+                .enumerate()
+                .map(|(i, &c)| {
+                    let l = ds.variables[c].label.trim();
+                    if l.is_empty() {
+                        format!("Category {}", i + 1)
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect();
             let lbls: Vec<(f64, String)> = lvals
                 .iter()
                 .map(|&v| (v, diag_fmt_val_label(ds, &nms[0], v, false)))
                 .collect();
-            (nms, rdata, lbls)
+            (nms, vlbls, rdata, rwts, lbls)
         };
         let n = rows_data.len();
         if n == 0 {
             return Err(rc_err(2000, "no observations"));
+        }
+
+        // Detect `kappa` frequency-count mode (non-negative integer counts with zeros,
+        // and no `kap`-only options like wgt(), tab, absolute, or weights).
+        // NOTE: `mod.rs` routes both `"kap"` and `"kappa"` to `exec_kap`.
+        let kap_only_opts = wgt_opt.is_some() || show_tab || absolute || weight_spec.is_some();
+        let all_nonneg_int = rows_data.iter().all(|row| {
+            row.iter()
+                .filter(|v| v.is_finite())
+                .all(|&v| v >= 0.0 && (v - v.round()).abs() < 1e-12)
+        });
+        let has_zero = rows_data
+            .iter()
+            .any(|row| row.iter().any(|&v| v.is_finite() && v == 0.0));
+        let max_val = rows_data
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .filter(|v| v.is_finite())
+            .fold(0.0_f64, f64::max);
+        let is_freq_kappa = !kap_only_opts
+            && all_nonneg_int
+            && has_zero
+            && ((names.len() == 2 && max_val >= 2.0) || names.len() >= 3);
+
+        if is_freq_kappa {
+            // Multi-rater frequency-count Fleiss kappa (`kappa` command).
+            let k = names.len();
+            let valid: Vec<&Vec<f64>> = rows_data
+                .iter()
+                .filter(|row| {
+                    row.iter().all(|v| v.is_finite()) && row.iter().sum::<f64>() > 0.0
+                })
+                .collect();
+            let nv = valid.len();
+            if nv == 0 {
+                return Err(rc_err(2000, "no observations"));
+            }
+            let nvf = nv as f64;
+            let mi: Vec<f64> = valid.iter().map(|r| r.iter().sum::<f64>()).collect();
+            let m_sum: f64 = mi.iter().sum();
+            let m_bar = m_sum / nvf;
+            let const_m = mi.iter().all(|&m| (m - mi[0]).abs() < 1e-12);
+
+            if k == 2 {
+                // Binary multiple-rater kappa (`[R] kappa`, m > 2, k = 2).
+                let p = valid.iter().map(|r| r[0]).sum::<f64>() / m_sum;
+                let q = 1.0 - p;
+                let b_val = valid
+                    .iter()
+                    .zip(mi.iter())
+                    .map(|(r, &mf)| (r[0] - mf * p).powi(2) / mf)
+                    .sum::<f64>()
+                    / nvf;
+                let w_val = valid
+                    .iter()
+                    .zip(mi.iter())
+                    .map(|(r, &mf)| r[0] * (mf - r[0]) / mf)
+                    .sum::<f64>()
+                    / (nvf * (m_bar - 1.0)).max(1e-300);
+                let kappa = (b_val - w_val) / (b_val + (m_bar - 1.0) * w_val).max(1e-300);
+                let m_h = nvf / mi.iter().map(|&mf| 1.0 / mf).sum::<f64>();
+                let se = if m_bar > 1.0 && p * q > 0.0 {
+                    let inner = (2.0 * (m_h - 1.0)
+                        + (m_bar - m_h) * (1.0 - 4.0 * p * q) / (m_bar * p * q))
+                        .max(0.0);
+                    inner.sqrt() / ((m_bar - 1.0) * (nvf * m_h).sqrt())
+                } else {
+                    f64::NAN
+                };
+                let z = if se.is_finite() && se > 0.0 {
+                    kappa / se
+                } else {
+                    f64::NAN
+                };
+                let p_val = if z.is_finite() {
+                    1.0 - normal_cdf(z)
+                } else {
+                    f64::NAN
+                };
+                if !quiet {
+                    println!("Two-outcomes, multiple raters:");
+                    println!("         Kappa         Z     Prob>Z");
+                    println!("{}", "-".repeat(36));
+                    if z.is_finite() {
+                        println!("       {kappa:>7.4}    {z:>6.2}     {p_val:>6.4}");
+                    } else {
+                        println!("       {kappa:>7.4}    {:>6}     {:>6}", ".", ".");
+                    }
+                }
+                self.r_results.clear();
+                self.r_results
+                    .insert("kappa".to_string(), Cell::Number(kappa));
+                self.r_results.insert(
+                    "se".to_string(),
+                    if se.is_finite() {
+                        Cell::Number(se)
+                    } else {
+                        Cell::Missing
+                    },
+                );
+                self.r_results.insert(
+                    "z".to_string(),
+                    if z.is_finite() {
+                        Cell::Number(z)
+                    } else {
+                        Cell::Missing
+                    },
+                );
+                if p_val.is_finite() {
+                    self.r_results
+                        .insert("p_z".to_string(), Cell::Number(p_val));
+                }
+                return Ok(());
+            }
+
+            // Multi-category multiple-rater kappa (`[R] kappa`, m > 2, k > 2).
+            let mut pj = vec![0.0; k];
+            let mut kj = vec![0.0; k];
+            let mut num = 0.0;
+            let mut den = 0.0;
+            for j in 0..k {
+                let tot_j: f64 = valid.iter().map(|r| r[j]).sum();
+                let p = tot_j / m_sum;
+                let q = 1.0 - p;
+                pj[j] = p;
+                let b_j = valid
+                    .iter()
+                    .zip(mi.iter())
+                    .map(|(r, &mf)| (r[j] - mf * p).powi(2) / mf)
+                    .sum::<f64>()
+                    / nvf;
+                let w_j = valid
+                    .iter()
+                    .zip(mi.iter())
+                    .map(|(r, &mf)| r[j] * (mf - r[j]) / mf)
+                    .sum::<f64>()
+                    / (nvf * (m_bar - 1.0)).max(1e-300);
+                kj[j] = (b_j - w_j) / (b_j + (m_bar - 1.0) * w_j).max(1e-300);
+                num += p * q * kj[j];
+                den += p * q;
+            }
+            let kappa = if den > 0.0 { num / den } else { f64::NAN };
+            let se = if const_m && mi[0] >= 2.0 && den > 0.0 {
+                let m = mi[0];
+                let s1 = pj.iter().map(|&p| p * (1.0 - p)).sum::<f64>();
+                let s2 = pj
+                    .iter()
+                    .map(|&p| {
+                        let q = 1.0 - p;
+                        p * q * (q - p)
+                    })
+                    .sum::<f64>();
+                (2.0_f64.sqrt() / (s1 * (nvf * m * (m - 1.0)).sqrt()))
+                    * (s1 * s1 - s2).max(0.0).sqrt()
+            } else {
+                f64::NAN
+            };
+            let z = if se.is_finite() && se > 0.0 {
+                kappa / se
+            } else {
+                f64::NAN
+            };
+            let p_val = if z.is_finite() {
+                1.0 - normal_cdf(z)
+            } else {
+                f64::NAN
+            };
+            if !quiet {
+                println!("        Outcome       Kappa        Z      Prob>Z");
+                println!("{}", "-".repeat(48));
+                for (j, lbl) in var_labels.iter().enumerate() {
+                    if const_m && mi[0] >= 2.0 {
+                        let m = mi[0];
+                        let sej = (2.0 / (nvf * m * (m - 1.0))).sqrt();
+                        let zj = kj[j] / sej;
+                        let pj_val = 1.0 - normal_cdf(zj);
+                        println!("{lbl:>15}     {:>7.4}   {zj:>6.2}      {pj_val:>6.4}", kj[j]);
+                    } else {
+                        println!("{lbl:>15}     {:>7.4}   {:>6}      {:>6}", kj[j], ".", ".");
+                    }
+                }
+                println!("{}", "-".repeat(48));
+                if z.is_finite() {
+                    println!("       combined     {kappa:>7.4}   {z:>6.2}      {p_val:>6.4}");
+                } else {
+                    println!("       combined     {kappa:>7.4}   {:>6}      {:>6}", ".", ".");
+                }
+                if !const_m {
+                    println!("Note: Number of ratings per subject vary; cannot calculate test");
+                    println!("      statistics.");
+                }
+            }
+            self.r_results.clear();
+            self.r_results
+                .insert("kappa".to_string(), Cell::Number(kappa));
+            self.r_results.insert(
+                "se".to_string(),
+                if se.is_finite() {
+                    Cell::Number(se)
+                } else {
+                    Cell::Missing
+                },
+            );
+            self.r_results.insert(
+                "z".to_string(),
+                if z.is_finite() {
+                    Cell::Number(z)
+                } else {
+                    Cell::Missing
+                },
+            );
+            if p_val.is_finite() {
+                self.r_results
+                    .insert("p_z".to_string(), Cell::Number(p_val));
+            }
+            return Ok(());
         }
 
         if names.len() == 2 {
@@ -3149,7 +3645,8 @@ impl Interpreter {
                 labels_vec.len()
             };
             let mut tab = vec![vec![0.0_f64; k]; k];
-            for row in &rows_data {
+            let mut nf = 0.0_f64;
+            for (row, &wt) in rows_data.iter().zip(row_weights.iter()) {
                 let (i, j) = if absolute {
                     ((row[0].round() as i64 - 1) as usize, (row[1].round() as i64 - 1) as usize)
                 } else {
@@ -3157,9 +3654,12 @@ impl Interpreter {
                     let j = labels_vec.iter().position(|&(v, _)| (v - row[1]).abs() == 0.0).unwrap();
                     (i, j)
                 };
-                tab[i][j] += 1.0;
+                tab[i][j] += wt;
+                nf += wt;
             }
-            let nf = n as f64;
+            if nf <= 0.0 {
+                return Err(rc_err(2000, "no observations"));
+            }
             let mut pr = vec![0.0; k];
             let mut pc = vec![0.0; k];
             for i in 0..k {
@@ -3275,14 +3775,35 @@ impl Interpreter {
                         }
                         println!(" | {rs:>9.0}");
                     }
+                    print!("{:>10} |", "Total");
+                    for j in 0..k {
+                        let cs: f64 = (0..k).map(|i| tab[i][j]).sum();
+                        print!(" {cs:>9.0}");
+                    }
+                    println!(" | {nf:>9.0}");
                     println!();
                 }
                 if wgt_opt.is_some() {
                     println!();
                     println!("Ratings weighted by:");
-                    for row in &wmat {
-                        for &v in row {
-                            print!("  {v:>6.4}");
+                    let disp_idx: Vec<usize> = if absolute {
+                        labels_vec
+                            .iter()
+                            .filter_map(|(v, _)| {
+                                let idx = v.round() as i64 - 1;
+                                if idx >= 0 && (idx as usize) < k {
+                                    Some(idx as usize)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect()
+                    } else {
+                        (0..k).collect()
+                    };
+                    for &i in &disp_idx {
+                        for &j in &disp_idx {
+                            print!("  {:>6.4}", wmat[i][j]);
                         }
                         println!();
                     }
@@ -3390,38 +3911,62 @@ impl Interpreter {
             if !quiet {
                 if const_m {
                     println!("There are {} raters per subject:", mi[0]);
+                } else {
+                    let mut ms: Vec<f64> = mi.iter().map(|&c| c as f64).collect();
+                    ms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let m_min = ms.first().copied().unwrap_or(0.0) as usize;
+                    let m_max = ms.last().copied().unwrap_or(0.0) as usize;
+                    let m_med = diag_median_sorted(&ms);
+                    println!(
+                        "There are between {m_min} and {m_max} (median = {m_med:.2}) raters per subject:"
+                    );
                 }
                 println!("        Outcome       Kappa        Z      Prob>Z");
                 println!("{}", "-".repeat(48));
                 for (j, (_, lbl)) in labels_vec.iter().enumerate() {
-                    let sej = if const_m && mi[0] >= 2 {
+                    if const_m && mi[0] >= 2 {
                         let m = mi[0] as f64;
-                        (2.0 / (n as f64 * m * (m - 1.0))).sqrt()
+                        let sej = (2.0 / (n as f64 * m * (m - 1.0))).sqrt();
+                        let zj = kj[j] / sej;
+                        let pj_val = 1.0 - normal_cdf(zj);
+                        println!("{lbl:>15}     {:>7.4}   {zj:>6.2}      {pj_val:>6.4}", kj[j]);
                     } else {
-                        f64::NAN
-                    };
-                    let zj = if sej.is_finite() && sej > 0.0 {
-                        kj[j] / sej
-                    } else {
-                        f64::NAN
-                    };
-                    let pj_val = if zj.is_finite() {
-                        1.0 - normal_cdf(zj)
-                    } else {
-                        f64::NAN
-                    };
-                    println!("{lbl:>15}     {:>7.4}   {zj:>6.2}      {pj_val:>6.4}", kj[j]);
+                        println!("{lbl:>15}     {:>7.4}   {:>6}      {:>6}", kj[j], ".", ".");
+                    }
                 }
                 println!("{}", "-".repeat(48));
-                println!("       Combined     {kappa:>7.4}   {z:>6.2}      {p_val:>6.4}");
+                if z.is_finite() {
+                    println!("       combined     {kappa:>7.4}   {z:>6.2}      {p_val:>6.4}");
+                } else {
+                    println!("       combined     {kappa:>7.4}   {:>6}      {:>6}", ".", ".");
+                }
+                if !const_m {
+                    println!("Note: Number of ratings per subject vary; cannot calculate test");
+                    println!("      statistics.");
+                }
             }
             self.r_results.clear();
             self.r_results
                 .insert("N".to_string(), Cell::Number(n as f64));
             self.r_results
                 .insert("kappa".to_string(), Cell::Number(kappa));
-            if z.is_finite() {
-                self.r_results.insert("z".to_string(), Cell::Number(z));
+            self.r_results.insert(
+                "se".to_string(),
+                if se.is_finite() {
+                    Cell::Number(se)
+                } else {
+                    Cell::Missing
+                },
+            );
+            self.r_results.insert(
+                "z".to_string(),
+                if z.is_finite() {
+                    Cell::Number(z)
+                } else {
+                    Cell::Missing
+                },
+            );
+            if p_val.is_finite() {
                 self.r_results
                     .insert("p_z".to_string(), Cell::Number(p_val));
             }

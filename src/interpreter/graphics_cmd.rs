@@ -38,6 +38,18 @@ impl Interpreter {
                         gopts.ylines.push(v);
                     }
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["xline", "xlin"]) {
+                let (vals_part, _) = split_comma(&inner);
+                for tok in vals_part.split_whitespace() {
+                    if let Ok(v) = tok.parse::<f64>() {
+                        gopts.xlines.push(v);
+                    }
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["m", "msymbol", "msym"]) {
+                let m = inner.trim().to_ascii_lowercase();
+                if m == "none" || m == "i" {
+                    gopts.hide_markers = true;
+                }
             } else if let Some(inner) = parse_paren_option(&opt, &["xlabel", "xlab", "xla"]) {
                 let (vals_part, _) = split_comma(&inner);
                 let parsed = Self::parse_graph_numlist(&vals_part);
@@ -1250,6 +1262,513 @@ impl Interpreter {
         self.last_graph_svg = Some(svg);
         if !quiet {
             println!("(rvfplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    fn diag_collect_design(
+        ds: &Dataset,
+        fitted: &FittedRegression,
+    ) -> (Vec<usize>, Vec<Vec<f64>>, Vec<f64>, Vec<f64>) {
+        let mut rows = Vec::new();
+        let mut x_mat = Vec::new();
+        let mut y_vec = Vec::new();
+        let mut res_vec = Vec::new();
+        for r in 0..ds.row_count() {
+            if !fitted.sample_mask.get(r).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some(yv) = ds.rows[r][fitted.depvar_col].as_number() else { continue };
+            let Some(rv) = fitted.predict_residual(ds, r) else { continue };
+            let mut xr = Vec::with_capacity(fitted.terms.len() + 1);
+            let mut ok = true;
+            for t in &fitted.terms {
+                match t.eval(&ds.rows[r]) {
+                    Some(v) => xr.push(v),
+                    None => { ok = false; break; }
+                }
+            }
+            if !ok { continue; }
+            if !fitted.noconstant {
+                xr.push(1.0);
+            }
+            rows.push(r);
+            x_mat.push(xr);
+            y_vec.push(yv);
+            res_vec.push(rv);
+        }
+        (rows, x_mat, y_vec, res_vec)
+    }
+
+    fn diag_mspline(xs: &[f64], ys: &[f64], bands: usize) -> Option<(Vec<f64>, Vec<f64>)> {
+        if xs.len() < 4 {
+            return None;
+        }
+        let mut pts: Vec<(f64, f64)> = xs.iter().copied().zip(ys.iter().copied()).collect();
+        pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let nb = bands.max(2).min(pts.len());
+        let mut mx = Vec::with_capacity(nb);
+        let mut my = Vec::with_capacity(nb);
+        let median = |v: &mut Vec<f64>| -> f64 {
+            v.sort_by(|a, b| a.total_cmp(b));
+            let m = v.len();
+            if m % 2 == 1 { v[m / 2] } else { 0.5 * (v[m / 2 - 1] + v[m / 2]) }
+        };
+        for b in 0..nb {
+            let lo = b * pts.len() / nb;
+            let hi = ((b + 1) * pts.len() / nb).max(lo + 1).min(pts.len());
+            let mut bx: Vec<f64> = pts[lo..hi].iter().map(|p| p.0).collect();
+            let mut by: Vec<f64> = pts[lo..hi].iter().map(|p| p.1).collect();
+            mx.push(median(&mut bx));
+            my.push(median(&mut by));
+        }
+        Some((mx, my))
+    }
+
+    fn diag_parse_mlabel_var(opts_str: &str) -> Option<String> {
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["mlabel", "mlab"]) {
+                let s = inner.trim();
+                if !s.is_empty() {
+                    return Some(s.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    fn diag_parse_mspline_bands(opts_str: &str) -> Option<usize> {
+        let mut has_mspline = false;
+        let mut bands = 10usize;
+        for opt in split_option_tokens(opts_str) {
+            let low = opt.to_ascii_lowercase();
+            if low == "mspline" || low == "ms" {
+                has_mspline = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["msopts"]) {
+                has_mspline = true;
+                for sub in split_option_tokens(&inner) {
+                    if let Some(b_str) = parse_paren_option(&sub, &["bands", "band"]) {
+                        if let Ok(b) = b_str.trim().parse::<usize>() {
+                            bands = b.max(2);
+                        }
+                    }
+                }
+            }
+        }
+        if has_mspline { Some(bands) } else { None }
+    }
+
+    fn diag_avplot_svg(
+        &self,
+        ds: &Dataset,
+        fitted: &FittedRegression,
+        j: usize,
+        opts_str: &str,
+    ) -> Result<String, String> {
+        let pnames = fitted.param_names();
+        let p = pnames.len();
+        let (rows, x_mat, _y_vec, res_vec) = Self::diag_collect_design(ds, fitted);
+        let n = rows.len();
+        if n == 0 {
+            return Err("avplot: no observations".to_string());
+        }
+        // Regress X_j on X_{-j} to obtain e(x_j | X_{-j})
+        let other_cols: Vec<usize> = (0..p).filter(|&c| c != j).collect();
+        let q = other_cols.len();
+        let mut e_x = vec![0.0_f64; n];
+        if q == 0 {
+            for i in 0..n { e_x[i] = x_mat[i][j]; }
+        } else {
+            let mut xtx = vec![vec![0.0_f64; q]; q];
+            let mut xty = vec![0.0_f64; q];
+            for i in 0..n {
+                let yj = x_mat[i][j];
+                for a in 0..q {
+                    let xa = x_mat[i][other_cols[a]];
+                    xty[a] += xa * yj;
+                    for b in 0..q {
+                        xtx[a][b] += xa * x_mat[i][other_cols[b]];
+                    }
+                }
+            }
+            if let Ok(beta) = crate::regression::solve_linear_system(&xtx, &xty) {
+                for i in 0..n {
+                    let mut hat = 0.0;
+                    for a in 0..q { hat += x_mat[i][other_cols[a]] * beta[a]; }
+                    e_x[i] = x_mat[i][j] - hat;
+                }
+            } else {
+                for i in 0..n { e_x[i] = x_mat[i][j]; }
+            }
+        }
+        let bj = fitted.coefs[j];
+        let sej = fitted.ses[j];
+        let tj = if sej > 0.0 { bj / sej } else { f64::NAN };
+        let e_y: Vec<f64> = (0..n).map(|i| res_vec[i] + bj * e_x[i]).collect();
+
+        let (mut gopts, _) = self.parse_graph_options(opts_str);
+        if let Some(mlab_var) = Self::diag_parse_mlabel_var(opts_str) {
+            if let Ok(mc) = ds.column_index(&mlab_var) {
+                for (i, &r) in rows.iter().enumerate() {
+                    let lbl = match &ds.rows[r][mc] {
+                        Cell::String(s) => s.clone(),
+                        Cell::Number(v) => coef_table::fmt_g(*v, 9),
+                        _ => String::new(),
+                    };
+                    if !lbl.is_empty() {
+                        gopts.point_labels.push((e_x[i], e_y[i], lbl));
+                    }
+                }
+            }
+        }
+        let xmin = e_x.iter().copied().fold(f64::INFINITY, f64::min);
+        let xmax = e_x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let xtitle = format!("e( {} | X )", pnames[j]);
+        let ytitle = format!("e( {} | X )", fitted.depvar_name);
+        if gopts.xtitle.is_none() { gopts.xtitle = Some(xtitle.clone()); }
+        if gopts.ytitle.is_none() { gopts.ytitle = Some(ytitle); }
+        if gopts.note.is_none() {
+            gopts.note = Some(format!(
+                "coef = {}, se = {}, t = {:.2}",
+                coef_table::fmt_g(bj, 10),
+                coef_table::fmt_g(sej, 10),
+                tj
+            ));
+        }
+        let series = vec![
+            crate::graphics::Series {
+                label: pnames[j].clone(),
+                kind: crate::graphics::PlotKind::Scatter,
+                xs: e_x,
+                ys: e_y,
+            },
+            crate::graphics::Series {
+                label: "fit".to_string(),
+                kind: crate::graphics::PlotKind::Line,
+                xs: vec![xmin, xmax],
+                ys: vec![bj * xmin, bj * xmax],
+            },
+        ];
+        crate::graphics::render_twoway_svg(&series, &xtitle, &gopts)
+    }
+
+    pub(super) fn exec_avplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let vname = main.trim();
+        let Some(fitted) = self.last_regression.clone() else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let Some(ds) = self.dataset.as_ref() else {
+            return Err(rc_err(3, "no data in memory"));
+        };
+        let pnames = fitted.param_names();
+        let j = pnames
+            .iter()
+            .position(|pn| pn.eq_ignore_ascii_case(vname))
+            .ok_or_else(|| rc_err(111, format!("{vname} not found in model")))?;
+        let (_, saving) = self.parse_graph_options(opts_str);
+        let svg = self.diag_avplot_svg(ds, &fitted, j, opts_str)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(avplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_avplots(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_str) = split_comma(rest);
+        let Some(fitted) = self.last_regression.clone() else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let Some(ds) = self.dataset.as_ref() else {
+            return Err(rc_err(3, "no data in memory"));
+        };
+        let (_, saving) = self.parse_graph_options(opts_str);
+        let pnames = fitted.param_names();
+        let indices: Vec<usize> = pnames
+            .iter()
+            .enumerate()
+            .filter_map(|(j, pn)| if pn == "_cons" { None } else { Some(j) })
+            .collect();
+        if indices.is_empty() {
+            return Err(rc_err(198, "avplots: no non-constant regressors"));
+        }
+        let strip_svg = |s: &str| -> String {
+            let body = s.split_once('>').map(|(_, r)| r).unwrap_or(s);
+            body.strip_suffix("</svg>\n").or_else(|| body.strip_suffix("</svg>")).unwrap_or(body).to_string()
+        };
+        let cols = 2usize;
+        let n_rows = (indices.len() + cols - 1) / cols;
+        let total_w = (cols as f64) * 720.0;
+        let total_h = (n_rows as f64) * 550.0;
+        let mut combined = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"{total_h}\" viewBox=\"0 0 {total_w} {total_h}\">\n"
+        );
+        for (idx, &j) in indices.iter().enumerate() {
+            let panel = self.diag_avplot_svg(ds, &fitted, j, opts_str)?;
+            let tx = ((idx % cols) as f64) * 720.0;
+            let ty = ((idx / cols) as f64) * 550.0;
+            combined.push_str(&format!(
+                "<g transform=\"translate({tx},{ty})\">\n{}\n</g>\n",
+                strip_svg(&panel)
+            ));
+        }
+        combined.push_str("</svg>\n");
+        self.maybe_save_svg(&combined, saving)?;
+        self.last_graph_svg = Some(combined);
+        if !quiet {
+            println!("(avplots rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_cprplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let vname = main.trim();
+        let Some(fitted) = self.last_regression.clone() else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let Some(ds) = self.dataset.as_ref() else {
+            return Err(rc_err(3, "no data in memory"));
+        };
+        let pnames = fitted.param_names();
+        let j = pnames
+            .iter()
+            .position(|pn| pn.eq_ignore_ascii_case(vname))
+            .ok_or_else(|| rc_err(111, format!("{vname} not found in model")))?;
+        let (_, x_mat, _y_vec, res_vec) = Self::diag_collect_design(ds, &fitted);
+        let bj = fitted.coefs[j];
+        let xs: Vec<f64> = x_mat.iter().map(|r| r[j]).collect();
+        let ys: Vec<f64> = (0..xs.len()).map(|i| bj * xs[i] + res_vec[i]).collect();
+        let x_lbl = ds.column_index(vname)
+            .ok()
+            .map(|c| if !ds.variables[c].label.is_empty() { ds.variables[c].label.clone() } else { ds.variables[c].name.clone() })
+            .unwrap_or_else(|| pnames[j].clone());
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        if gopts.ytitle.is_none() { gopts.ytitle = Some("Component plus residual".to_string()); }
+        if gopts.xtitle.is_none() { gopts.xtitle = Some(x_lbl.clone()); }
+        let xmin = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let xmax = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let mut series = vec![
+            crate::graphics::Series {
+                label: "Component plus residual".to_string(),
+                kind: crate::graphics::PlotKind::Scatter,
+                xs: xs.clone(),
+                ys: ys.clone(),
+            },
+            crate::graphics::Series {
+                label: "fit".to_string(),
+                kind: crate::graphics::PlotKind::Line,
+                xs: vec![xmin, xmax],
+                ys: vec![bj * xmin, bj * xmax],
+            },
+        ];
+        if let Some(bands) = Self::diag_parse_mspline_bands(opts_str) {
+            if let Some((mx, my)) = Self::diag_mspline(&xs, &ys, bands) {
+                series.push(crate::graphics::Series {
+                    label: "median spline".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: mx,
+                    ys: my,
+                });
+            }
+        }
+        let svg = crate::graphics::render_twoway_svg(&series, &x_lbl, &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(cprplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_acprplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let vname = main.trim();
+        let Some(fitted) = self.last_regression.clone() else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let Some(ds) = self.dataset.as_ref() else {
+            return Err(rc_err(3, "no data in memory"));
+        };
+        let pnames = fitted.param_names();
+        let j = pnames
+            .iter()
+            .position(|pn| pn.eq_ignore_ascii_case(vname))
+            .ok_or_else(|| rc_err(111, format!("{vname} not found in model")))?;
+        let (_, x_mat, y_vec, res_vec) = Self::diag_collect_design(ds, &fitted);
+        let n = x_mat.len();
+        let p = pnames.len();
+        let q = p + 1;
+        let xs: Vec<f64> = x_mat.iter().map(|r| r[j]).collect();
+        // Augment X with x_j^2
+        let mut xtx = vec![vec![0.0_f64; q]; q];
+        let mut xty = vec![0.0_f64; q];
+        for i in 0..n {
+            let x2 = xs[i] * xs[i];
+            let get = |c: usize| if c < p { x_mat[i][c] } else { x2 };
+            for a in 0..q {
+                let xa = get(a);
+                xty[a] += xa * y_vec[i];
+                for b in 0..q { xtx[a][b] += xa * get(b); }
+            }
+        }
+        let ys: Vec<f64> = if let Ok(beta) = crate::regression::solve_linear_system(&xtx, &xty) {
+            (0..n).map(|i| {
+                let x2 = xs[i] * xs[i];
+                let mut hat = 0.0;
+                for c in 0..p { hat += x_mat[i][c] * beta[c]; }
+                hat += x2 * beta[p];
+                beta[j] * xs[i] + beta[p] * x2 + (y_vec[i] - hat)
+            }).collect()
+        } else {
+            let bj = fitted.coefs[j];
+            (0..n).map(|i| bj * xs[i] + res_vec[i]).collect()
+        };
+        let x_lbl = ds.column_index(vname)
+            .ok()
+            .map(|c| if !ds.variables[c].label.is_empty() { ds.variables[c].label.clone() } else { ds.variables[c].name.clone() })
+            .unwrap_or_else(|| pnames[j].clone());
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        if gopts.ytitle.is_none() { gopts.ytitle = Some("Augmented component plus residual".to_string()); }
+        if gopts.xtitle.is_none() { gopts.xtitle = Some(x_lbl.clone()); }
+        let mut series = vec![crate::graphics::Series {
+            label: "Augmented component plus residual".to_string(),
+            kind: crate::graphics::PlotKind::Scatter,
+            xs: xs.clone(),
+            ys: ys.clone(),
+        }];
+        if let Some(bands) = Self::diag_parse_mspline_bands(opts_str) {
+            if let Some((mx, my)) = Self::diag_mspline(&xs, &ys, bands) {
+                series.push(crate::graphics::Series {
+                    label: "median spline".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: mx,
+                    ys: my,
+                });
+            }
+        }
+        let svg = crate::graphics::render_twoway_svg(&series, &x_lbl, &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(acprplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_rvpplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let vname = main.trim();
+        let Some(fitted) = self.last_regression.clone() else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let Some(ds) = self.dataset.as_ref() else {
+            return Err(rc_err(3, "no data in memory"));
+        };
+        let xc = ds.column_index(vname)?;
+        let x_lbl = if !ds.variables[xc].label.is_empty() {
+            ds.variables[xc].label.clone()
+        } else {
+            ds.variables[xc].name.clone()
+        };
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        if gopts.ytitle.is_none() { gopts.ytitle = Some("Residuals".to_string()); }
+        if gopts.xtitle.is_none() { gopts.xtitle = Some(x_lbl.clone()); }
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for r in 0..ds.row_count() {
+            if !fitted.sample_mask.get(r).copied().unwrap_or(false) { continue; }
+            if let (Some(xv), Some(rv)) = (ds.rows[r][xc].as_number(), fitted.predict_residual(ds, r)) {
+                xs.push(xv);
+                ys.push(rv);
+            }
+        }
+        let series = vec![crate::graphics::Series {
+            label: "Residuals".to_string(),
+            kind: crate::graphics::PlotKind::Scatter,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, &x_lbl, &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(rvpplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_lvr2plot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (_, opts_str) = split_comma(rest);
+        let Some(fitted) = self.last_regression.clone() else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let Some(ds) = self.dataset.as_ref() else {
+            return Err(rc_err(3, "no data in memory"));
+        };
+        let (rows, x_mat, _y_vec, res_vec) = Self::diag_collect_design(ds, &fitted);
+        let n = rows.len();
+        let p = fitted.param_names().len();
+        if n == 0 || p == 0 {
+            return Err(rc_err(198, "lvr2plot: no observations"));
+        }
+        let mut xtx = vec![vec![0.0_f64; p]; p];
+        for xr in &x_mat {
+            for a in 0..p {
+                for b in 0..p {
+                    xtx[a][b] += xr[a] * xr[b];
+                }
+            }
+        }
+        let xtx_inv = crate::regression::invert_matrix(&xtx)?;
+        let rss: f64 = res_vec.iter().map(|r| r * r).sum();
+        if rss <= 0.0 {
+            return Err(rc_err(198, "lvr2plot: zero residual sum of squares"));
+        }
+        let mut xs = Vec::with_capacity(n);
+        let mut ys = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut h = 0.0;
+            for a in 0..p {
+                let mut s = 0.0;
+                for b in 0..p { s += xtx_inv[a][b] * x_mat[i][b]; }
+                h += x_mat[i][a] * s;
+            }
+            xs.push(res_vec[i] * res_vec[i] / rss);
+            ys.push(h);
+        }
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        if let Some(mlab_var) = Self::diag_parse_mlabel_var(opts_str) {
+            if let Ok(mc) = ds.column_index(&mlab_var) {
+                for (i, &r) in rows.iter().enumerate() {
+                    let lbl = match &ds.rows[r][mc] {
+                        Cell::String(s) => s.clone(),
+                        Cell::Number(v) => coef_table::fmt_g(*v, 9),
+                        _ => String::new(),
+                    };
+                    if !lbl.is_empty() {
+                        gopts.point_labels.push((xs[i], ys[i], lbl));
+                    }
+                }
+            }
+        }
+        if gopts.ytitle.is_none() { gopts.ytitle = Some("Leverage".to_string()); }
+        if gopts.xtitle.is_none() { gopts.xtitle = Some("Normalized residual squared".to_string()); }
+        if gopts.ylines.is_empty() { gopts.ylines.push((p as f64) / (n as f64)); }
+        if gopts.xlines.is_empty() { gopts.xlines.push(1.0 / (n as f64)); }
+        let series = vec![crate::graphics::Series {
+            label: "Leverage".to_string(),
+            kind: crate::graphics::PlotKind::Scatter,
+            xs,
+            ys,
+        }];
+        let svg = crate::graphics::render_twoway_svg(&series, "Normalized residual squared", &gopts)?;
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(lvr2plot rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
     }

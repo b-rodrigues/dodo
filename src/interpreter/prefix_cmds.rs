@@ -289,23 +289,89 @@ fn term_name_to_expr(name: &str) -> String {
     t.to_string()
 }
 
-/// Build an explicit `_b[...]` linear predictor expression for `eqspec` (empty, `#k`, or eqname).
-fn build_xb_expr(reg: &FittedRegression, eqspec: &str) -> String {
-    let names = reg.param_names();
+fn format_cat_code(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+fn regression_eq_list(reg: &FittedRegression) -> Vec<String> {
     let mut eq_list: Vec<String> = Vec::new();
-    for nm in &names {
+    for nm in reg.param_names() {
         let eq = nm.split_once(':').map(|(e, _)| e.to_string()).unwrap_or_default();
         if !eq_list.contains(&eq) {
             eq_list.push(eq);
         }
     }
-    let target_eq: Option<String> = if eqspec.is_empty() {
+    eq_list
+}
+
+fn resolve_outcome_value(reg: &FittedRegression, ds: Option<&Dataset>, raw: &str) -> Option<f64> {
+    let trimmed = strip_quotes(raw.trim());
+    if let Some(idx_s) = trimmed.strip_prefix('#') {
+        let k = idx_s.trim().parse::<usize>().ok()?.checked_sub(1)?;
+        return reg.categories.get(k).copied();
+    }
+    if let Ok(v) = trimmed.parse::<f64>() {
+        return reg
+            .categories
+            .iter()
+            .copied()
+            .find(|&c| (c - v).abs() < 1e-9)
+            .or(Some(v));
+    }
+    let ds = ds?;
+    let col = ds.column_index(&reg.depvar_name).ok().unwrap_or(reg.depvar_col);
+    let lname = ds.variables.get(col)?.value_label.as_str();
+    if lname.is_empty() {
+        return None;
+    }
+    let sl = ds.value_labels.iter().find(|s| s.name() == lname)?;
+    sl.entries()
+        .iter()
+        .find(|e| e.label().eq_ignore_ascii_case(trimmed))
+        .map(|e| e.value() as f64)
+}
+
+/// Build an explicit `_b[...]` linear predictor expression for `eqspec` (empty, `#k`, eqname, or value label).
+fn build_xb_expr(reg: &FittedRegression, ds: Option<&Dataset>, eqspec: &str) -> String {
+    let names = reg.param_names();
+    let eq_list = regression_eq_list(reg);
+    let spec = strip_quotes(eqspec.trim());
+    let target_eq: Option<String> = if spec.is_empty() {
         eq_list.first().cloned()
-    } else if let Some(num_s) = eqspec.strip_prefix('#') {
-        let idx = num_s.trim().parse::<usize>().unwrap_or(1).saturating_sub(1);
-        eq_list.get(idx).cloned()
+    } else if let Some(num_s) = spec.strip_prefix('#') {
+        num_s
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|idx| eq_list.get(idx).cloned())
+    } else if let Some(found) = eq_list.iter().find(|e| e.eq_ignore_ascii_case(spec)) {
+        Some(found.clone())
+    } else if reg.kind == ModelKind::Mlogit {
+        if let Some(oc) = resolve_outcome_value(reg, ds, spec) {
+            if reg.base_outcome.is_some_and(|b| (b - oc).abs() < 1e-9) {
+                return "0".to_string();
+            }
+            let cs = format_cat_code(oc);
+            eq_list.iter().find(|e| e.eq_ignore_ascii_case(&cs)).cloned()
+        } else {
+            None
+        }
     } else {
-        Some(eqspec.to_string())
+        eq_list
+            .iter()
+            .find(|eq| {
+                lookup_value_label(ds, &reg.depvar_name, eq)
+                    .is_some_and(|lbl| lbl.eq_ignore_ascii_case(spec))
+            })
+            .cloned()
+    };
+    let Some(target_eq) = target_eq else {
+        return "0".to_string();
     };
     let mut parts: Vec<String> = Vec::new();
     for (j, nm) in names.iter().enumerate() {
@@ -313,7 +379,7 @@ fn build_xb_expr(reg: &FittedRegression, eqspec: &str) -> String {
             break;
         }
         let (eq, bare) = nm.split_once(':').unwrap_or(("", nm.as_str()));
-        if target_eq.as_deref().is_some_and(|te| te != eq) {
+        if eq != target_eq {
             continue;
         }
         if bare.starts_with('/') {
@@ -334,13 +400,58 @@ fn build_xb_expr(reg: &FittedRegression, eqspec: &str) -> String {
 }
 
 /// Build an explicit prediction formula referencing `xb()` / `_b[...]`.
-fn build_predict_expr(reg: &FittedRegression, opt: &str) -> String {
-    let low = opt.trim().to_ascii_lowercase();
-    if low == "xb" {
-        return build_xb_expr(reg, "");
+fn build_predict_expr(reg: &FittedRegression, ds: Option<&Dataset>, opt: &str) -> String {
+    let trimmed = opt.trim();
+    let low = trimmed.to_ascii_lowercase();
+    let normalized = trimmed.replace(',', " ");
+    let mut outcome_arg: Option<String> = None;
+    let mut has_xb = low == "xb";
+    for tok in split_option_tokens(&normalized) {
+        if let Some(inner) = parse_paren_option(&tok, &["outcome", "o"]) {
+            outcome_arg = Some(inner);
+        } else if tok.eq_ignore_ascii_case("xb") {
+            has_xb = true;
+        }
+    }
+
+    if reg.kind == ModelKind::Mlogit {
+        let eq_list = regression_eq_list(reg);
+        let outcome_code = if let Some(ref raw_out) = outcome_arg {
+            resolve_outcome_value(reg, ds, raw_out)
+        } else {
+            reg.categories.first().copied()
+        };
+        if let Some(oc) = outcome_code {
+            let is_base = reg.base_outcome.is_some_and(|b| (b - oc).abs() < 1e-9);
+            if has_xb {
+                if is_base {
+                    return "0".to_string();
+                }
+                let cs = format_cat_code(oc);
+                return build_xb_expr(reg, ds, &cs);
+            }
+            let mut denom_terms = vec!["1".to_string()];
+            for eq in &eq_list {
+                let xb_m = build_xb_expr(reg, ds, eq);
+                denom_terms.push(format!("exp({xb_m})"));
+            }
+            let denom = denom_terms.join("+");
+            if is_base {
+                return format!("(1/({denom}))");
+            }
+            let cs = format_cat_code(oc);
+            if eq_list.iter().any(|e| e.eq_ignore_ascii_case(&cs)) {
+                let xb_k = build_xb_expr(reg, ds, &cs);
+                return format!("(exp({xb_k})/({denom}))");
+            }
+        }
+    }
+
+    if has_xb && outcome_arg.is_none() {
+        return build_xb_expr(reg, ds, "");
     }
     if low == "pr" || low == "p" || low == "mu" || low == "mean" || low.is_empty() {
-        let xb = build_xb_expr(reg, "");
+        let xb = build_xb_expr(reg, ds, "");
         return match reg.kind {
             ModelKind::Logit | ModelKind::Clogit => format!("invlogit({xb})"),
             ModelKind::Probit => format!("normal({xb})"),
@@ -349,7 +460,7 @@ fn build_predict_expr(reg: &FittedRegression, opt: &str) -> String {
             _ => xb,
         };
     }
-    build_xb_expr(reg, "")
+    build_xb_expr(reg, ds, "")
 }
 
 /// Parse a simple linear constraint like `tenure = 0`, `x1 - x2 = 1`, `x1 = x2` into `(R, rhs, label)`.
@@ -1983,12 +2094,25 @@ impl Interpreter {
             }
             let vars: Vec<VariableMeta> = names
                 .iter()
-                .map(|nm| VariableMeta {
-                    name: sanitize_stat_varname("_pm", nm),
-                    storage_type: VariableType::Double,
-                    format: "%9.0g".to_string(),
-                    label: String::new(),
-                    value_label: String::new(),
+                .map(|nm| {
+                    let clean: String = nm
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+                        .collect();
+                    let vname = if clean.is_empty() {
+                        "_pm_1".to_string()
+                    } else if clean.starts_with(|c: char| c.is_ascii_digit()) {
+                        format!("_{clean}")
+                    } else {
+                        clean
+                    };
+                    VariableMeta {
+                        name: vname,
+                        storage_type: VariableType::Double,
+                        format: "%9.0g".to_string(),
+                        label: String::new(),
+                        value_label: String::new(),
+                    }
                 })
                 .collect();
             let rows: Vec<Vec<Cell>> = samples
@@ -2076,7 +2200,9 @@ impl Interpreter {
         self.r_matrices.clear();
         self.r_results.insert("N".to_string(), Cell::Number(n_obs_used as f64));
         self.r_results.insert("N_reps".to_string(), Cell::Number(n_done as f64));
+        self.r_results.insert("n_reps".to_string(), Cell::Number(n_done as f64));
         self.r_results.insert("k_exp".to_string(), Cell::Number(k as f64));
+        self.r_results.insert("k_eexp".to_string(), Cell::Number(0.0));
         self.r_results.insert("level".to_string(), Cell::Number(level));
         self.r_results.insert("cmd".to_string(), Cell::String("permute".to_string()));
         self.r_results.insert("command".to_string(), Cell::String(cmd.to_string()));
@@ -2087,6 +2213,7 @@ impl Interpreter {
         }
         if !strata_vars.is_empty() {
             self.r_results.insert("N_strata".to_string(), Cell::Number(perm_groups.len() as f64));
+            self.r_results.insert("n_strata".to_string(), Cell::Number(perm_groups.len() as f64));
             self.r_results.insert("strata".to_string(), Cell::String(strata_vars.join(" ")));
         }
         if has_missing {
@@ -2123,8 +2250,14 @@ impl Interpreter {
         self.r_matrices.insert("ci_p_twosided".to_string(), mk_ci_mat(&ci_two));
 
         if !quiet {
+            if enumerate {
+                println!(
+                    "(enumerating all {} possible permutations)",
+                    fmt_int_commas(n_done)
+                );
+            }
             let default_title = if enumerate {
-                "Exact permutation results"
+                "Enumeration permutation results"
             } else {
                 "Monte Carlo permutation results"
             };
@@ -2134,6 +2267,13 @@ impl Interpreter {
                     "{title:<50}Number of observations = {:>7}",
                     fmt_int_commas(n_obs_used)
                 );
+                if !strata_vars.is_empty() {
+                    println!(
+                        "{:<50}Number of strata       = {:>7}",
+                        "",
+                        fmt_int_commas(perm_groups.len())
+                    );
+                }
                 println!(
                     "Permutation variable: {permvar_name:<28}Number of permutations = {:>7}",
                     fmt_int_commas(n_done)
@@ -2156,53 +2296,93 @@ impl Interpreter {
                     s
                 }
             };
-            println!("{}", "-".repeat(88));
             let t_hdr = if standardize { "T(obs,std)" } else { "T(obs)" };
-            println!(
-                "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8}   [{}% CI(p)]",
-                "T", t_hdr, "Test", "c", "n", "p", "SE(p)", fmt_level(level)
-            );
-            println!("{}", "-".repeat(88));
-            for m in 0..k {
-                let disp_t = if standardize { b_std[m] } else { obs_vals[m] };
+            if enumerate {
+                println!("{}", "-".repeat(62));
                 println!(
-                    "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
-                    names[m],
-                    fmt_g(disp_t, 9),
-                    "lower",
-                    c_lo[m],
-                    n_valid[m],
-                    fmt_p4(p_lo[m]),
-                    fmt_p4(se_lo[m]),
-                    fmt_p4(ci_lo[0][m]),
-                    fmt_p4(ci_lo[1][m])
+                    "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8}",
+                    "T", t_hdr, "Test", "c", "n", "p"
                 );
+                println!("{}", "-".repeat(62));
+                for m in 0..k {
+                    let disp_t = if standardize { b_std[m] } else { obs_vals[m] };
+                    println!(
+                        "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8}",
+                        names[m],
+                        fmt_g(disp_t, 9),
+                        "lower",
+                        c_lo[m],
+                        n_valid[m],
+                        fmt_p4(p_lo[m])
+                    );
+                    println!(
+                        "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8}",
+                        "",
+                        "",
+                        "upper",
+                        c_hi[m],
+                        n_valid[m],
+                        fmt_p4(p_hi[m])
+                    );
+                    println!(
+                        "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8}",
+                        "",
+                        "",
+                        "two-sided",
+                        "",
+                        "",
+                        fmt_p4(p_two[m])
+                    );
+                }
+                println!("{}", "-".repeat(62));
+            } else {
+                println!("{}", "-".repeat(88));
                 println!(
-                    "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
-                    "",
-                    "",
-                    "upper",
-                    c_hi[m],
-                    n_valid[m],
-                    fmt_p4(p_hi[m]),
-                    fmt_p4(se_hi[m]),
-                    fmt_p4(ci_hi[0][m]),
-                    fmt_p4(ci_hi[1][m])
+                    "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8}   [{}% CI(p)]",
+                    "T", t_hdr, "Test", "c", "n", "p", "SE(p)", fmt_level(level)
                 );
-                println!(
-                    "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
-                    "",
-                    "",
-                    "two-sided",
-                    "",
-                    "",
-                    fmt_p4(p_two[m]),
-                    fmt_p4(se_two[m]),
-                    fmt_p4(ci_two[0][m]),
-                    fmt_p4(ci_two[1][m])
-                );
+                println!("{}", "-".repeat(88));
+                for m in 0..k {
+                    let disp_t = if standardize { b_std[m] } else { obs_vals[m] };
+                    println!(
+                        "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+                        names[m],
+                        fmt_g(disp_t, 9),
+                        "lower",
+                        c_lo[m],
+                        n_valid[m],
+                        fmt_p4(p_lo[m]),
+                        fmt_p4(se_lo[m]),
+                        fmt_p4(ci_lo[0][m]),
+                        fmt_p4(ci_lo[1][m])
+                    );
+                    println!(
+                        "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+                        "",
+                        "",
+                        "upper",
+                        c_hi[m],
+                        n_valid[m],
+                        fmt_p4(p_hi[m]),
+                        fmt_p4(se_hi[m]),
+                        fmt_p4(ci_hi[0][m]),
+                        fmt_p4(ci_hi[1][m])
+                    );
+                    println!(
+                        "{:>12} {:>10} {:>10} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+                        "",
+                        "",
+                        "two-sided",
+                        "",
+                        "",
+                        fmt_p4(p_two[m]),
+                        fmt_p4(se_two[m]),
+                        fmt_p4(ci_two[0][m]),
+                        fmt_p4(ci_two[1][m])
+                    );
+                }
+                println!("{}", "-".repeat(88));
             }
-            println!("{}", "-".repeat(88));
         }
         Ok(())
     }
@@ -4131,7 +4311,6 @@ impl Interpreter {
     // =========================================================================
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_predictnl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let _ = quiet;
         let (main, options) = split_comma(rest.trim());
         let Some(eq_pos) = find_top_level_char(main, '=') else {
             return Err("predictnl requires 'newvar = exp'".to_string());
@@ -4209,9 +4388,17 @@ impl Interpreter {
         let param_names = reg.param_names();
         let p = param_names.len();
 
+        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let n = ds.row_count();
+        let mask = self.selected_mask(ds, &qualifiers)?;
+
         // Expand predict(...) first (which may emit xb(...)), then expand xb(...)
-        let exp1 = replace_fn_calls(rhs_expr.trim(), &["predict"], &|arg| Ok(build_predict_expr(&reg, arg)))?;
-        let expanded = replace_fn_calls(&exp1, &["xb"], &|arg| Ok(build_xb_expr(&reg, arg)))?;
+        let exp1 = replace_fn_calls(rhs_expr.trim(), &["predict"], &|arg| {
+            Ok(build_predict_expr(&reg, Some(ds), arg))
+        })?;
+        let expanded = replace_fn_calls(&exp1, &["xb"], &|arg| {
+            Ok(build_xb_expr(&reg, Some(ds), arg))
+        })?;
 
         // Determine which parameters appear in `expanded` so we only differentiate wrt active params
         let active_params: Vec<usize> = (0..p)
@@ -4229,10 +4416,6 @@ impl Interpreter {
             Some(d) => t_inv_two_sided(alpha, d),
             None => normal_inv_cdf(1.0 - alpha / 2.0),
         };
-
-        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
-        let n = ds.row_count();
-        let mask = self.selected_mask(ds, &qualifiers)?;
 
         let mut pred_cells = vec![Cell::Missing; n];
         let mut se_cells = vec![Cell::Missing; n];
@@ -4323,6 +4506,10 @@ impl Interpreter {
             }
         }
 
+        let n_miss = pred_cells.iter().filter(|c| c.is_missing()).count();
+        let has_wald_or_p = wald_var.is_some() || p_var.is_some();
+        let has_ci = ci_vars.is_some();
+
         let ds = self.dataset.as_mut().unwrap();
         let add_col = |ds: &mut Dataset, name: String, st: VariableType, cells: Vec<Cell>| -> Result<(), String> {
             if ds.variable_index(&name).is_some() {
@@ -4350,6 +4537,21 @@ impl Interpreter {
         if let Some(stub) = g_stub {
             for (j, cells) in g_cells.into_iter().enumerate() {
                 add_col(ds, format!("{stub}{}", j + 1), storage_type, cells)?;
+            }
+        }
+        if !quiet {
+            if df_opt.is_none() && reg.df_r == 0 {
+                if has_wald_or_p {
+                    println!("note: p-values are with respect to the chi-squared(1) distribution.");
+                }
+                if has_ci {
+                    println!("note: confidence intervals calculated using Z critical values.");
+                }
+            }
+            if n_miss == 1 {
+                println!("(1 missing value generated)");
+            } else if n_miss > 1 {
+                println!("({n_miss} missing values generated)");
             }
         }
         Ok(())
