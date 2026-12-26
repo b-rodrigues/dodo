@@ -934,25 +934,54 @@ impl Interpreter {
                 if vname.is_empty() {
                     continue;
                 }
-                let vlabel = if rest_after_var.trim().is_empty() {
-                    String::new()
+                let rest_t = rest_after_var.trim();
+                if rest_t.is_empty() {
+                    variables.push(VariableMeta {
+                        name: vname.to_string(),
+                        storage_type: stype,
+                        format: default_format(stype).to_string(),
+                        label: String::new(),
+                        value_label: String::new(),
+                    });
+                } else if rest_t.starts_with('"') || rest_t.starts_with('\'') {
+                    variables.push(VariableMeta {
+                        name: vname.to_string(),
+                        storage_type: stype,
+                        format: default_format(stype).to_string(),
+                        label: strip_quotes(rest_t).to_string(),
+                        value_label: String::new(),
+                    });
                 } else {
-                    strip_quotes(rest_after_var.trim()).to_string()
-                };
-                variables.push(VariableMeta {
-                    name: vname.to_string(),
-                    storage_type: stype,
-                    format: default_format(stype).to_string(),
-                    label: vlabel,
-                    value_label: String::new(),
-                });
+                    // Multiple bare variable names on one line (e.g. `acc_rate spdlimit acc_pts`)
+                    variables.push(VariableMeta {
+                        name: vname.to_string(),
+                        storage_type: stype,
+                        format: default_format(stype).to_string(),
+                        label: String::new(),
+                        value_label: String::new(),
+                    });
+                    let mut cur_t = stype;
+                    for tok in rest_t.split_whitespace() {
+                        if let Some(vt) = parse_type(tok) {
+                            cur_t = vt;
+                        } else {
+                            variables.push(VariableMeta {
+                                name: tok.to_string(),
+                                storage_type: cur_t,
+                                format: default_format(cur_t).to_string(),
+                                label: String::new(),
+                                value_label: String::new(),
+                            });
+                        }
+                    }
+                }
             }
             if variables.is_empty() {
                 return Err(rc_err(613, "infile dictionary defines no variables"));
             }
 
             let data_text = if let Some(data_file_raw) = override_data_file.or(data_file_from_dct) {
-                let data_path = {
+                let mut data_path = {
                     let p = Path::new(&data_file_raw);
                     if p.is_absolute() {
                         p.to_path_buf()
@@ -967,12 +996,25 @@ impl Interpreter {
                         self.resolve_path(&data_file_raw)?
                     }
                 };
+                if !data_path.exists() && data_path.extension().is_none() {
+                    data_path.set_extension("raw");
+                }
                 fs::read_to_string(&data_path).map_err(|e| {
                     rc_err(601, format!("file {} not found: {e}", data_path.display()))
                 })?
             } else {
                 trailing_data.to_string()
             };
+            if !quiet {
+                println!("infile dictionary {{");
+                for raw_line in body.lines() {
+                    let l = raw_line.trim_end();
+                    if !l.trim().is_empty() {
+                        println!("{l}");
+                    }
+                }
+                println!("}}");
+            }
             (variables, data_text, first_line)
         } else {
             let (before_using, after_using) = split_using_clause(main_trimmed)
@@ -1019,7 +1061,37 @@ impl Interpreter {
                     .next()
                     .unwrap_or_default()
             } else {
-                split_quoted_tokens(raw_line)
+                let mut out = Vec::new();
+                let mut chars = raw_line.chars().peekable();
+                while let Some(&ch) = chars.peek() {
+                    if ch.is_whitespace() {
+                        chars.next();
+                        continue;
+                    }
+                    if ch == '"' || ch == '\'' {
+                        let quote = ch;
+                        chars.next();
+                        let mut s = String::new();
+                        for c in chars.by_ref() {
+                            if c == quote {
+                                break;
+                            }
+                            s.push(c);
+                        }
+                        out.push(s);
+                    } else {
+                        let mut s = String::new();
+                        while let Some(&c) = chars.peek() {
+                            if c.is_whitespace() {
+                                break;
+                            }
+                            s.push(c);
+                            chars.next();
+                        }
+                        out.push(s);
+                    }
+                }
+                out
             };
             let mut row = Vec::with_capacity(nvars);
             for (c, vmeta) in variables.iter().enumerate() {

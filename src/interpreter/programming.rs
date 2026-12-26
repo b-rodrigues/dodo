@@ -5808,10 +5808,20 @@ impl Interpreter {
 
         let ds = self.dataset.as_mut().unwrap();
         ds.add_variable(link_var.clone(), VariableType::Long, link_vals)?;
+        let tgt_key_names: String = tgt_cols
+            .iter()
+            .map(|&c| target_ds.variables[c].name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
         let _ = ds.set_characteristic(
             dta::stata::dta::characteristic::CharacteristicTarget::Variable(link_var.clone()),
             "_frlink_frame",
             &target_frame,
+        );
+        let _ = ds.set_characteristic(
+            dta::stata::dta::characteristic::CharacteristicTarget::Variable(link_var.clone()),
+            "_frlink_keys",
+            &tgt_key_names,
         );
         self.r_results.clear();
         self.r_results
@@ -5819,7 +5829,17 @@ impl Interpreter {
         self.r_results
             .insert("matched".to_string(), Cell::Number(matched as f64));
         if !quiet && !self.options.quiet {
-            println!("  ({unmatched} observations in frame {} unmatched)", self.current_frame);
+            if unmatched == 0 {
+                println!(
+                    "  (all observations in frame {} matched)",
+                    self.current_frame
+                );
+            } else {
+                println!(
+                    "  ({unmatched} observations in frame {} unmatched)",
+                    self.current_frame
+                );
+            }
         }
         Ok(())
     }
@@ -5848,7 +5868,7 @@ impl Interpreter {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| crate::errors::rc_err(198, "frget requires from(linkvar)"))?;
 
-        let (link_col, target_frame) = {
+        let (link_col, target_frame, link_keys) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -5868,7 +5888,24 @@ impl Interpreter {
                 .map(|c| c.value().trim().to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| canonical_link.clone());
-            (col, frame_name)
+            let keys: std::collections::HashSet<String> = ds
+                .characteristics
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                            if v == &canonical_link
+                    ) && c.name() == "_frlink_keys"
+                })
+                .map(|c| {
+                    c.value()
+                        .split_whitespace()
+                        .map(|s| s.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            (col, frame_name, keys)
         };
 
         let target_ds = if target_frame == self.current_frame {
@@ -5929,7 +5966,7 @@ impl Interpreter {
                 let cols = expand_varlist_columns(&target_ds, item)?;
                 for c in cols {
                     let orig = &target_ds.variables[c].name;
-                    if orig.starts_with('_') || excluded.contains(&c) {
+                    if orig.starts_with('_') || excluded.contains(&c) || link_keys.contains(orig) {
                         continue;
                     }
                     let new_name = format!("{prefix}{orig}{suffix}");
@@ -5943,6 +5980,7 @@ impl Interpreter {
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
         let mut created: Vec<String> = Vec::new();
+        let mut sources: Vec<String> = Vec::new();
         let nrows = ds.row_count();
         for (new_name, tcol) in copy_plan {
             if ds.variable_index(&new_name).is_some() {
@@ -5992,14 +6030,24 @@ impl Interpreter {
                     }
                 }
             }
+            sources.push(tmeta.name.clone());
             created.push(new_name);
         }
 
         self.r_results.clear();
         self.r_results
+            .insert("k".to_string(), Cell::Number(created.len() as f64));
+        self.r_results
             .insert("newlist".to_string(), Cell::String(created.join(" ")));
+        self.r_results
+            .insert("srclist".to_string(), Cell::String(sources.join(" ")));
         if !quiet && !self.options.quiet {
-            println!("  ({} variables copied from linked frame)", created.len());
+            let noun = if created.len() == 1 {
+                "variable"
+            } else {
+                "variables"
+            };
+            println!("  ({} {noun} copied from linked frame)", created.len());
         }
         Ok(())
     }
