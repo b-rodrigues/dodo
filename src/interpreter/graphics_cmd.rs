@@ -2874,37 +2874,143 @@ impl Interpreter {
 
     pub(super) fn exec_rocplot(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (_, opts_str) = split_comma(rest);
-        let (gopts, saving) = self.parse_graph_options(opts_str);
-        let (xs, ys): (Vec<f64>, Vec<f64>) = if let Some(ref fitted) = self.last_regression {
-            if let Some(ds) = self.dataset.as_ref() {
-                if let Ok(yc) = ds.column_index(&fitted.depvar_name) {
-                    let mut pairs: Vec<(f64, bool)> = Vec::new();
-                    for r in 0..ds.row_count() {
-                        if !fitted.sample_mask.get(r).copied().unwrap_or(false) {
-                            continue;
-                        }
-                        if let (Some(score), Some(y)) =
-                            (fitted.predict_xb(ds, r), ds.rows[r][yc].as_number())
-                        {
-                            if score.is_finite() {
-                                pairs.push((score, y > 0.0));
+        let confband = split_option_tokens(opts_str)
+            .iter()
+            .any(|o| o.to_ascii_lowercase().starts_with("confb") || o.eq_ignore_ascii_case("cb"));
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        let is_rocfit = matches!(
+            self.e_results.get("cmd"),
+            Some(Cell::String(s)) if s == "rocfit"
+        );
+        let (svg, area_opt, se_opt) = if is_rocfit {
+            let a = self.e_results.get("area").and_then(Cell::as_number);
+            let se_a = self.e_results.get("se_area").and_then(Cell::as_number);
+            let (int_b, slope_b) = {
+                let b_mat = self.e_matrices.get("b");
+                let get_b = |want: &str, fallback: f64| -> f64 {
+                    b_mat
+                        .and_then(|m| {
+                            m.col_names
+                                .iter()
+                                .position(|cn| cn.to_ascii_lowercase().contains(want))
+                                .and_then(|j| m.data.get(j).copied())
+                        })
+                        .unwrap_or(fallback)
+                };
+                (get_b("intercept", 0.0), get_b("slope", 1.0))
+            };
+            let v_mat = self.e_matrices.get("V");
+            let v_idx = |want: &str| -> Option<usize> {
+                self.e_matrices
+                    .get("b")
+                    .and_then(|m| m.col_names.iter().position(|cn| cn.to_ascii_lowercase().contains(want)))
+            };
+            let (i_idx, s_idx) = (v_idx("intercept"), v_idx("slope"));
+            let zcrit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+            let npts = 100usize;
+            let mut fprs = Vec::with_capacity(npts + 2);
+            let mut tprs = Vec::with_capacity(npts + 2);
+            let mut lo_pts = Vec::with_capacity(npts + 2);
+            let mut hi_pts = Vec::with_capacity(npts + 2);
+            fprs.push(0.0); tprs.push(0.0); lo_pts.push(0.0); hi_pts.push(0.0);
+            for k in 1..=npts {
+                let f = (k as f64) / ((npts + 1) as f64);
+                let zf = crate::regression::normal_inv_cdf(f);
+                let eta = int_b + slope_b * zf;
+                let se_eta = match (v_mat, i_idx, s_idx) {
+                    (Some(vm), Some(ii), Some(si)) => {
+                        let vaa = vm.data.get(ii * vm.cols + ii).copied().unwrap_or(0.0);
+                        let vbb = vm.data.get(si * vm.cols + si).copied().unwrap_or(0.0);
+                        let vab = vm.data.get(ii * vm.cols + si).copied().unwrap_or(0.0);
+                        (vaa + 2.0 * zf * vab + zf * zf * vbb).max(0.0).sqrt()
+                    }
+                    _ => 0.0,
+                };
+                fprs.push(f);
+                tprs.push(crate::regression::normal_cdf(eta));
+                lo_pts.push(crate::regression::normal_cdf(eta - zcrit * se_eta));
+                hi_pts.push(crate::regression::normal_cdf(eta + zcrit * se_eta));
+            }
+            fprs.push(1.0); tprs.push(1.0); lo_pts.push(1.0); hi_pts.push(1.0);
+
+            if gopts.ytitle.is_none() { gopts.ytitle = Some("Sensitivity".to_string()); }
+            if gopts.xtitle.is_none() { gopts.xtitle = Some("1 - specificity".to_string()); }
+            gopts.xticks = Some(vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+            gopts.yticks = Some(vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+            if gopts.note.is_none() {
+                if let (Some(av), Some(sv)) = (a, se_a) {
+                    gopts.note = Some(format!("Area under curve = {av:.4} se(area) = {sv:.4}"));
+                }
+            }
+            let series = vec![
+                crate::graphics::Series { label: "ROC curve".to_string(), kind: crate::graphics::PlotKind::Line, xs: fprs.clone(), ys: tprs },
+                crate::graphics::Series { label: "Reference".to_string(), kind: crate::graphics::PlotKind::Line, xs: vec![0.0, 1.0], ys: vec![0.0, 1.0] },
+            ];
+            let mut svg = crate::graphics::render_twoway_svg(&series, "1 - specificity", &gopts)?;
+            if confband {
+                // Inject confidence band polygon inside the [0,1]x[0,1] plot box
+                let ml = 75.0_f64;
+                let mr = 30.0_f64;
+                let extra_top = (if gopts.title.is_some() { 25.0 } else { 0.0 })
+                    + (if gopts.subtitle.is_some() { 18.0 } else { 0.0 });
+                let extra_bot = 30.0 + (if gopts.note.is_some() { 18.0 } else { 0.0 });
+                let h = 500.0 + extra_bot + (if gopts.subtitle.is_some() { 18.0 } else { 0.0 });
+                let mt = 30.0 + extra_top;
+                let mb = 65.0 + extra_bot;
+                let pw = 720.0 - ml - mr;
+                let ph = h - mt - mb;
+                let sx = |x: f64| ml + x * pw;
+                let sy = |y: f64| mt + ph - y * ph;
+                let mut pts = String::new();
+                for i in 0..fprs.len() {
+                    pts.push_str(&format!("{:.2},{:.2} ", sx(fprs[i]), sy(hi_pts[i])));
+                }
+                for i in (0..fprs.len()).rev() {
+                    pts.push_str(&format!("{:.2},{:.2} ", sx(fprs[i]), sy(lo_pts[i])));
+                }
+                let poly = format!(
+                    "<polygon points=\"{}\" fill=\"#1a476f\" fill-opacity=\"0.18\" stroke=\"none\"/>\n",
+                    pts.trim_end()
+                );
+                if let Some(pos) = svg.find("<path ") {
+                    svg.insert_str(pos, &poly);
+                }
+            }
+            (svg, a, se_a)
+        } else {
+            let (xs, ys): (Vec<f64>, Vec<f64>) = if let Some(ref fitted) = self.last_regression {
+                if let Some(ds) = self.dataset.as_ref() {
+                    if let Ok(yc) = ds.column_index(&fitted.depvar_name) {
+                        let mut pairs: Vec<(f64, bool)> = Vec::new();
+                        for r in 0..ds.row_count() {
+                            if !fitted.sample_mask.get(r).copied().unwrap_or(false) {
+                                continue;
+                            }
+                            if let (Some(score), Some(y)) =
+                                (fitted.predict_xb(ds, r), ds.rows[r][yc].as_number())
+                            {
+                                if score.is_finite() {
+                                    pairs.push((score, y > 0.0));
+                                }
                             }
                         }
-                    }
-                    let pos = pairs.iter().filter(|&&(_, is_p)| is_p).count() as f64;
-                    let neg = pairs.iter().filter(|&&(_, is_p)| !is_p).count() as f64;
-                    if pos > 0.0 && neg > 0.0 {
-                        pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-                        let mut fprs = vec![0.0];
-                        let mut tprs = vec![0.0];
-                        let mut tp = 0.0;
-                        let mut fp = 0.0;
-                        for &(_, is_p) in &pairs {
-                            if is_p { tp += 1.0; } else { fp += 1.0; }
-                            fprs.push(fp / neg);
-                            tprs.push(tp / pos);
+                        let pos = pairs.iter().filter(|&&(_, is_p)| is_p).count() as f64;
+                        let neg = pairs.iter().filter(|&&(_, is_p)| !is_p).count() as f64;
+                        if pos > 0.0 && neg > 0.0 {
+                            pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+                            let mut fprs = vec![0.0];
+                            let mut tprs = vec![0.0];
+                            let mut tp = 0.0;
+                            let mut fp = 0.0;
+                            for &(_, is_p) in &pairs {
+                                if is_p { tp += 1.0; } else { fp += 1.0; }
+                                fprs.push(fp / neg);
+                                tprs.push(tp / pos);
+                            }
+                            (fprs, tprs)
+                        } else {
+                            (vec![0.0, 1.0], vec![0.0, 1.0])
                         }
-                        (fprs, tprs)
                     } else {
                         (vec![0.0, 1.0], vec![0.0, 1.0])
                     }
@@ -2912,23 +3018,24 @@ impl Interpreter {
                     (vec![0.0, 1.0], vec![0.0, 1.0])
                 }
             } else {
-                (vec![0.0, 1.0], vec![0.0, 1.0])
-            }
-        } else {
-            return Err(crate::errors::rc_err(301, "last estimates not found"));
+                return Err(crate::errors::rc_err(301, "last estimates not found"));
+            };
+            let series = vec![
+                crate::graphics::Series { label: "ROC".to_string(), kind: crate::graphics::PlotKind::Line, xs, ys },
+                crate::graphics::Series { label: "Reference".to_string(), kind: crate::graphics::PlotKind::Line, xs: vec![0.0, 1.0], ys: vec![0.0, 1.0] },
+            ];
+            if gopts.ytitle.is_none() { gopts.ytitle = Some("Sensitivity".to_string()); }
+            let svg = crate::graphics::render_twoway_svg(&series, "1 - Specificity", &gopts)?;
+            (
+                svg,
+                self.e_results.get("area").and_then(Cell::as_number),
+                self.e_results.get("se_area").and_then(Cell::as_number),
+            )
         };
-        let series = vec![
-            crate::graphics::Series { label: "ROC".to_string(), kind: crate::graphics::PlotKind::Line, xs, ys },
-            crate::graphics::Series { label: "Reference".to_string(), kind: crate::graphics::PlotKind::Line, xs: vec![0.0, 1.0], ys: vec![0.0, 1.0] },
-        ];
-        let svg = crate::graphics::render_twoway_svg(&series, "1 - Specificity", &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
         self.last_graph_svg = Some(svg);
         if !quiet {
-            if let (Some(area), Some(se)) = (
-                self.e_results.get("area").and_then(Cell::as_number),
-                self.e_results.get("se_area").and_then(Cell::as_number),
-            ) {
+            if let (Some(area), Some(se)) = (area_opt, se_opt) {
                 println!("Area under curve = {area:.4} se(area) = {se:.4}");
             }
             println!("(rocplot rendered; use `graph export file.svg, replace` to save)");

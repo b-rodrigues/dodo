@@ -1863,6 +1863,7 @@ impl Interpreter {
         let mut citype = "logit".to_string();
         let mut percent = false;
         let mut noheader = false;
+        let mut coeflegend = false;
         let mut cluster_var: Option<String> = None;
         let mut level = self.level;
 
@@ -1896,8 +1897,9 @@ impl Interpreter {
                 percent = true;
             } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
                 noheader = true;
+            } else if opt.eq_ignore_ascii_case("coeflegend") {
+                coeflegend = true;
             } else if opt.eq_ignore_ascii_case("nolabel")
-                || opt.eq_ignore_ascii_case("coeflegend")
                 || opt.eq_ignore_ascii_case("dofsubpop")
                 || opt.eq_ignore_ascii_case("nostdrescale")
                 || parse_paren_option(&opt, &["stdize", "stdweight"]).is_some()
@@ -1916,10 +1918,30 @@ impl Interpreter {
         if var_tokens.is_empty() {
             return Err(rc_err(100, "proportion requires a varlist"));
         }
-        let mut var_cols = Vec::new();
+        // Each varlist token may be a single variable or an interaction `v1#v2[#...]`.
+        let mut term_cols: Vec<Vec<usize>> = Vec::with_capacity(var_tokens.len());
+        let mut term_names: Vec<String> = Vec::with_capacity(var_tokens.len());
+        let mut all_var_cols: Vec<usize> = Vec::new();
         for tok in &var_tokens {
-            let c = ds.column_index(tok)?;
-            var_cols.push(c);
+            let mut cols = Vec::new();
+            let mut cnames = Vec::new();
+            for part in tok.split('#').filter(|s| !s.is_empty()) {
+                let raw_name = part
+                    .strip_prefix("i.")
+                    .or_else(|| part.strip_prefix("I."))
+                    .unwrap_or(part);
+                let c = ds.column_index(raw_name)?;
+                cols.push(c);
+                cnames.push(ds.variables[c].name.clone());
+                if !all_var_cols.contains(&c) {
+                    all_var_cols.push(c);
+                }
+            }
+            if cols.is_empty() {
+                return Err(rc_err(198, format!("invalid variable specification '{tok}'")));
+            }
+            term_cols.push(cols);
+            term_names.push(cnames.join("#"));
         }
         let mut over_cols = Vec::new();
         for ov in &over_vars {
@@ -1944,7 +1966,7 @@ impl Interpreter {
             if !keep {
                 continue;
             }
-            if !var_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
+            if !all_var_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
                 continue;
             }
             if !over_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
@@ -1962,16 +1984,32 @@ impl Interpreter {
             return Err(rc_err(2000, "no observations"));
         }
 
-        // Collect sorted unique levels per variable and sorted unique over() tuples.
-        let mut var_levels: Vec<Vec<f64>> = Vec::with_capacity(var_cols.len());
-        for &c in &var_cols {
-            let mut lvls: Vec<f64> = valid_rows
-                .iter()
-                .map(|&r| ds.rows[r][c].as_number().unwrap())
-                .collect();
-            lvls.sort_by(f64::total_cmp);
-            lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
-            var_levels.push(lvls);
+        // Collect sorted unique Cartesian-product levels per term and sorted unique over() tuples.
+        let mut term_levels: Vec<Vec<Vec<f64>>> = Vec::with_capacity(term_cols.len());
+        for cols in &term_cols {
+            let mut per_col: Vec<Vec<f64>> = Vec::with_capacity(cols.len());
+            for &c in cols {
+                let mut lvls: Vec<f64> = valid_rows
+                    .iter()
+                    .map(|&r| ds.rows[r][c].as_number().unwrap())
+                    .collect();
+                lvls.sort_by(f64::total_cmp);
+                lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                per_col.push(lvls);
+            }
+            let mut prod: Vec<Vec<f64>> = vec![Vec::new()];
+            for lvls in &per_col {
+                let mut next = Vec::with_capacity(prod.len() * lvls.len());
+                for prefix in &prod {
+                    for &lv in lvls {
+                        let mut combo = prefix.clone();
+                        combo.push(lv);
+                        next.push(combo);
+                    }
+                }
+                prod = next;
+            }
+            term_levels.push(prod);
         }
 
         let mut over_keys: Vec<Vec<f64>> = Vec::new();
@@ -2022,13 +2060,14 @@ impl Interpreter {
         }
         let g_count = over_keys.len();
 
-        // Build parameter list: for each var v, for each level l, for each over-group g.
+        // Build parameter list: for each term v, for each level tuple l, for each over-group g.
         let mut names: Vec<String> = Vec::new();
         let mut b_vec: Vec<f64> = Vec::new();
+        let mut freq_vec: Vec<f64> = Vec::new();
         let mut n_sub_vec: Vec<f64> = Vec::new();
         let mut cell_group: Vec<usize> = Vec::new();
-        let mut cell_var_idx: Vec<usize> = Vec::new();
-        let mut cell_level: Vec<f64> = Vec::new();
+        let mut cell_term_idx: Vec<usize> = Vec::new();
+        let mut cell_levels: Vec<Vec<f64>> = Vec::new();
         let mut display_labels: Vec<(String, String)> = Vec::new(); // (header_eq, row_label)
 
         let mut group_w = vec![0.0_f64; g_count];
@@ -2061,24 +2100,40 @@ impl Interpreter {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        let matches_cell = |r: usize, cols: &[usize], lvls: &[f64]| -> bool {
+            cols.iter()
+                .zip(lvls.iter())
+                .all(|(&c, &lv)| (ds.rows[r][c].as_number().unwrap() - lv).abs() < 1e-12)
+        };
 
-        for (vi, &col) in var_cols.iter().enumerate() {
-            let vname = ds.variables[col].name.clone();
+        for (vi, cols) in term_cols.iter().enumerate() {
+            let tname = term_names[vi].clone();
             let header = if over_cols.is_empty() {
-                vname.clone()
+                tname.clone()
             } else {
-                format!("{vname}@{}", over_vars.join("#"))
+                format!("{tname}@{}", over_vars.join("#"))
             };
-            for &lvl in &var_levels[vi] {
-                let lvl_code = ee_fmt_cat_val(lvl);
-                let lvl_lbl = ee_extract_value_label(Some(ds), &vname, lvl)
-                    .unwrap_or_else(|| lvl_code.clone());
+            for lvls in &term_levels[vi] {
+                let term_code = cols
+                    .iter()
+                    .zip(lvls.iter())
+                    .map(|(&c, &lv)| format!("{}.{}", ee_fmt_cat_val(lv), ds.variables[c].name))
+                    .collect::<Vec<_>>()
+                    .join("#");
+                let lvl_lbl = cols
+                    .iter()
+                    .zip(lvls.iter())
+                    .map(|(&c, &lv)| {
+                        let vn = &ds.variables[c].name;
+                        ee_extract_value_label(Some(ds), vn, lv)
+                            .unwrap_or_else(|| ee_fmt_cat_val(lv))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("#");
                 for g in 0..g_count {
                     let mut w_cell = 0.0_f64;
                     for &r in &valid_rows {
-                        if row_over_idx[&r] == g
-                            && (ds.rows[r][col].as_number().unwrap() - lvl).abs() < 1e-12
-                        {
+                        if row_over_idx[&r] == g && matches_cell(r, cols, lvls) {
                             w_cell += ee_row_weight(ds, r, wspec).unwrap_or(1.0);
                         }
                     }
@@ -2088,9 +2143,9 @@ impl Interpreter {
                         0.0
                     };
                     let pname = if over_cols.is_empty() {
-                        format!("{lvl_code}.{vname}")
+                        term_code.clone()
                     } else {
-                        format!("{lvl_code}.{vname}@{}", over_group_code(g))
+                        format!("{term_code}@{}", over_group_code(g))
                     };
                     let rlabel = if over_cols.is_empty() {
                         lvl_lbl.clone()
@@ -2099,10 +2154,11 @@ impl Interpreter {
                     };
                     names.push(pname);
                     b_vec.push(p_hat);
+                    freq_vec.push(w_cell);
                     n_sub_vec.push(group_w[g]);
                     cell_group.push(g);
-                    cell_var_idx.push(vi);
-                    cell_level.push(lvl);
+                    cell_term_idx.push(vi);
+                    cell_levels.push(lvls.clone());
                     display_labels.push((header.clone(), rlabel));
                 }
             }
@@ -2127,10 +2183,7 @@ impl Interpreter {
                 let sc = cluster_scores.entry(ckey).or_insert_with(|| vec![0.0; p]);
                 for idx in 0..p {
                     if cell_group[idx] == g {
-                        let col = var_cols[cell_var_idx[idx]];
-                        let ind = if (ds.rows[r][col].as_number().unwrap() - cell_level[idx]).abs()
-                            < 1e-12
-                        {
+                        let ind = if matches_cell(r, &term_cols[cell_term_idx[idx]], &cell_levels[idx]) {
                             1.0
                         } else {
                             0.0
@@ -2170,9 +2223,7 @@ impl Interpreter {
                     if cell_group[a] != g {
                         continue;
                     }
-                    let ca = var_cols[cell_var_idx[a]];
-                    let ia = if (ds.rows[r][ca].as_number().unwrap() - cell_level[a]).abs() < 1e-12
-                    {
+                    let ia = if matches_cell(r, &term_cols[cell_term_idx[a]], &cell_levels[a]) {
                         1.0
                     } else {
                         0.0
@@ -2182,13 +2233,11 @@ impl Interpreter {
                         if cell_group[b] != g {
                             continue;
                         }
-                        let cb = var_cols[cell_var_idx[b]];
-                        let ib =
-                            if (ds.rows[r][cb].as_number().unwrap() - cell_level[b]).abs() < 1e-12 {
-                                1.0
-                            } else {
-                                0.0
-                            };
+                        let ib = if matches_cell(r, &term_cols[cell_term_idx[b]], &cell_levels[b]) {
+                            1.0
+                        } else {
+                            0.0
+                        };
                         vcov[a][b] += inv_wg2 * da * (ib - b_vec[b]);
                     }
                 }
@@ -2211,10 +2260,11 @@ impl Interpreter {
         };
         let ses = ee_diag_sqrt(&vcov);
         let alpha = 1.0 - level / 100.0;
+        let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
         let t_crit = if df_r > 0 {
             t_inv_two_sided(alpha, df_r as f64)
         } else {
-            normal_inv_cdf(1.0 - alpha / 2.0)
+            z_crit
         };
 
         let title = if percent {
@@ -2239,63 +2289,96 @@ impl Interpreter {
             }
             let mult = if percent { 100.0 } else { 1.0 };
             let col_head = if percent { "Percent" } else { "Proportion" };
-            let lvl_txt = ee_fmt_level(level);
-            let ci_hdr = format!("[{lvl_txt}% conf. interval]");
-            println!("{:>52}{ci_label}", "");
-            println!("{}", "-".repeat(78));
-            println!(
-                "{:>18} {:>11} {:>11}     {ci_hdr}",
-                "", col_head, "Std. err."
-            );
-            println!("{}", "-".repeat(78));
-            let mut last_eq = String::new();
-            for i in 0..p {
-                let (ref eq, ref lbl) = display_labels[i];
-                if eq != &last_eq {
-                    println!("{eq:>18}");
-                    last_eq = eq.clone();
-                }
-                let phat = b_vec[i];
-                let se = ses[i];
-                let n_g = n_sub_vec[i];
-                if phat <= 0.0 || se <= 0.0 {
+            if coeflegend {
+                println!("{}", "-".repeat(78));
+                println!("{:>18} {:>11}   Legend", "", col_head);
+                println!("{}", "-".repeat(78));
+                let mut last_eq = String::new();
+                for i in 0..p {
+                    let (ref eq, ref lbl) = display_labels[i];
+                    if eq != &last_eq {
+                        println!("{eq:>18}");
+                        last_eq = eq.clone();
+                    }
+                    let phat = b_vec[i];
                     let val_s = if percent {
                         format!("{:>11.2}", phat * mult)
                     } else {
                         ee_fmt_num_col(phat, 11)
                     };
-                    println!("{lbl:>18} {val_s}  (no observations)");
-                    continue;
+                    println!("{lbl:>18} {val_s}   _b[{}]", names[i]);
                 }
-                let (lb, ub) = ee_proportion_ci(phat, se, n_g, t_crit, &citype);
-                if percent {
-                    println!(
-                        "{lbl:>18} {:>11.2} {:>11.2}   {:>11.2} {:>11.2}",
-                        phat * 100.0,
-                        se * 100.0,
-                        lb * 100.0,
-                        ub * 100.0
+                println!("{}", "-".repeat(78));
+            } else {
+                let lvl_txt = ee_fmt_level(level);
+                let ci_hdr = format!("[{lvl_txt}% conf. interval]");
+                println!("{:>52}{ci_label}", "");
+                println!("{}", "-".repeat(78));
+                println!(
+                    "{:>18} {:>11} {:>11}     {ci_hdr}",
+                    "", col_head, "Std. err."
+                );
+                println!("{}", "-".repeat(78));
+                let mut last_eq = String::new();
+                for i in 0..p {
+                    let (ref eq, ref lbl) = display_labels[i];
+                    if eq != &last_eq {
+                        println!("{eq:>18}");
+                        last_eq = eq.clone();
+                    }
+                    let phat = b_vec[i];
+                    let se = ses[i];
+                    let n_g = n_sub_vec[i];
+                    if phat <= 0.0 || se <= 0.0 {
+                        let val_s = if percent {
+                            format!("{:>11.2}", phat * mult)
+                        } else {
+                            ee_fmt_num_col(phat, 11)
+                        };
+                        println!("{lbl:>18} {val_s}  (no observations)");
+                        continue;
+                    }
+                    let (lb, ub) = ee_proportion_ci(
+                        phat,
+                        se,
+                        n_g,
+                        alpha,
+                        t_crit,
+                        z_crit,
+                        use_linearized,
+                        &citype,
                     );
-                } else {
-                    println!(
-                        "{lbl:>18} {} {}   {} {}",
-                        ee_fmt_num_col(phat, 11),
-                        ee_fmt_num_col(se, 11),
-                        ee_fmt_num_col(lb, 11),
-                        ee_fmt_num_col(ub, 11)
-                    );
+                    if percent {
+                        println!(
+                            "{lbl:>18} {:>11.2} {:>11.2}   {:>11.2} {:>11.2}",
+                            phat * 100.0,
+                            se * 100.0,
+                            lb * 100.0,
+                            ub * 100.0
+                        );
+                    } else {
+                        println!(
+                            "{lbl:>18} {} {}   {} {}",
+                            ee_fmt_num_col(phat, 11),
+                            ee_fmt_num_col(se, 11),
+                            ee_fmt_num_col(lb, 11),
+                            ee_fmt_num_col(ub, 11)
+                        );
+                    }
                 }
+                println!("{}", "-".repeat(78));
             }
-            println!("{}", "-".repeat(78));
         }
 
         let mut eres = HashMap::new();
         eres.insert("cmd".to_string(), Cell::String("proportion".to_string()));
         eres.insert("cmdline".to_string(), Cell::String(format!("proportion {rest}")));
         eres.insert("title".to_string(), Cell::String(title.to_string()));
-        eres.insert("varlist".to_string(), Cell::String(var_tokens.join(" ")));
+        eres.insert("varlist".to_string(), Cell::String(term_names.join(" ")));
+        eres.insert("estat_cmd".to_string(), Cell::String("proportion_estat".to_string()));
+        eres.insert("marginsnotok".to_string(), Cell::String("stdp".to_string()));
         eres.insert("N".to_string(), Cell::Number(n_obs_eff as f64));
-        eres.insert("k_eq".to_string(), Cell::Number(var_cols.len() as f64));
+        eres.insert("k_eq".to_string(), Cell::Number(term_cols.len() as f64));
         eres.insert("N_over".to_string(), Cell::Number(g_count as f64));
         if !over_vars.is_empty() {
             eres.insert("over".to_string(), Cell::String(over_vars.join(" ")));
@@ -2313,7 +2396,25 @@ impl Interpreter {
         let n_mat = StataMatrix {
             rows: 1,
             cols: p,
-            data: n_sub_vec,
+            data: n_sub_vec.clone(),
+            row_names: vec!["r1".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: names.clone(),
+            col_eqs: vec!["_".to_string(); p],
+        };
+        let freq_mat = StataMatrix {
+            rows: 1,
+            cols: p,
+            data: freq_vec,
+            row_names: vec!["r1".to_string()],
+            row_eqs: vec!["_".to_string()],
+            col_names: names.clone(),
+            col_eqs: vec!["_".to_string(); p],
+        };
+        let error_mat = StataMatrix {
+            rows: 1,
+            cols: p,
+            data: vec![0.0; p],
             row_names: vec!["r1".to_string()],
             row_eqs: vec!["_".to_string()],
             col_names: names.clone(),
@@ -2327,51 +2428,101 @@ impl Interpreter {
             sample_mask,
             Some(df_r as f64),
             eres,
-            vec![("_N".to_string(), n_mat)],
+            vec![
+                ("_N".to_string(), n_mat),
+                ("freq".to_string(), freq_mat),
+                ("error".to_string(), error_mat),
+            ],
         );
+        // Update r(table) ll/ul rows to match the active CI type (default logit).
+        if let Some(rt) = self.r_matrices.get_mut("table") {
+            if rt.rows >= 6 && rt.cols == p {
+                for j in 0..p {
+                    let phat = b_vec[j];
+                    let se = ses[j];
+                    if phat > 0.0 && se > 0.0 && se.is_finite() {
+                        let (lb, ub) = ee_proportion_ci(
+                            phat,
+                            se,
+                            n_sub_vec[j],
+                            alpha,
+                            t_crit,
+                            z_crit,
+                            use_linearized,
+                            &citype,
+                        );
+                        rt.data[4 * p + j] = lb;
+                        rt.data[5 * p + j] = ub;
+                    } else {
+                        rt.data[4 * p + j] = f64::NAN;
+                        rt.data[5 * p + j] = f64::NAN;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }
 
-fn ee_proportion_ci(p: f64, se: f64, n: f64, t_crit: f64, citype: &str) -> (f64, f64) {
+#[allow(clippy::too_many_arguments)]
+fn ee_proportion_ci(
+    p: f64,
+    se: f64,
+    n: f64,
+    alpha: f64,
+    t_crit: f64,
+    z_crit: f64,
+    use_linearized: bool,
+    citype: &str,
+) -> (f64, f64) {
+    let n_eff_nonwald = || -> f64 {
+        if use_linearized && se > 0.0 && t_crit > 0.0 {
+            let ratio = z_crit / t_crit;
+            (p * (1.0 - p) / (se * se)) * ratio * ratio
+        } else {
+            n
+        }
+    };
     match citype {
         "normal" | "wald" => ((p - t_crit * se).clamp(0.0, 1.0), (p + t_crit * se).clamp(0.0, 1.0)),
         "wilson" => {
-            let z2 = t_crit * t_crit;
-            let n_eff = if se > 0.0 { p * (1.0 - p) / (se * se) } else { n };
+            let z2 = z_crit * z_crit;
+            let n_eff = n_eff_nonwald();
             let denom = 1.0 + z2 / n_eff;
             let center = (p + z2 / (2.0 * n_eff)) / denom;
-            let half = t_crit * ((p * (1.0 - p) / n_eff + z2 / (4.0 * n_eff * n_eff)).max(0.0)).sqrt() / denom;
+            let half =
+                z_crit * ((p * (1.0 - p) / n_eff + z2 / (4.0 * n_eff * n_eff)).max(0.0)).sqrt()
+                    / denom;
             ((center - half).clamp(0.0, 1.0), (center + half).clamp(0.0, 1.0))
         }
         "agresti" => {
-            let z2 = t_crit * t_crit;
-            let n_eff = if se > 0.0 { p * (1.0 - p) / (se * se) } else { n };
+            let z2 = z_crit * z_crit;
+            let n_eff = n_eff_nonwald();
             let n_t = n_eff + z2;
             let p_t = (p * n_eff + 0.5 * z2) / n_t;
-            let half = t_crit * (p_t * (1.0 - p_t) / n_t).max(0.0).sqrt();
+            let half = z_crit * (p_t * (1.0 - p_t) / n_t).max(0.0).sqrt();
             ((p_t - half).clamp(0.0, 1.0), (p_t + half).clamp(0.0, 1.0))
         }
         "exact" => {
-            let k = p * n;
-            let alpha = 2.0 * (1.0 - normal_cdf(t_crit));
+            let n_eff = n_eff_nonwald();
+            let k = p * n_eff;
             let lb = if k <= 0.0 {
                 0.0
             } else {
-                ee_beta_inv(alpha / 2.0, k, n - k + 1.0)
+                ee_beta_inv(alpha / 2.0, k, n_eff - k + 1.0)
             };
-            let ub = if k >= n {
+            let ub = if k >= n_eff {
                 1.0
             } else {
-                ee_beta_inv(1.0 - alpha / 2.0, k + 1.0, n - k)
+                ee_beta_inv(1.0 - alpha / 2.0, k + 1.0, n_eff - k)
             };
             (lb, ub)
         }
         "jeffreys" => {
-            let k = p * n;
-            let alpha = 2.0 * (1.0 - normal_cdf(t_crit));
-            let lb = ee_beta_inv(alpha / 2.0, k + 0.5, n - k + 0.5);
-            let ub = ee_beta_inv(1.0 - alpha / 2.0, k + 0.5, n - k + 0.5);
+            let n_eff = n_eff_nonwald();
+            let k = p * n_eff;
+            let lb = ee_beta_inv(alpha / 2.0, k + 0.5, n_eff - k + 0.5);
+            let ub = ee_beta_inv(1.0 - alpha / 2.0, k + 0.5, n_eff - k + 0.5);
             (lb, ub)
         }
         _ => {
@@ -11736,10 +11887,25 @@ impl Interpreter {
             })
         };
 
+        let fp_df = |active: bool, pws: &[f64]| -> usize {
+            if !active || pws.is_empty() {
+                0
+            } else if pws.len() == 1 && (pws[0] - 1.0).abs() < 1e-12 {
+                1
+            } else {
+                pws.len() * 2
+            }
+        };
+        let fmt_pow = |p: f64| -> String { coef_table::fmt_g(p, 6) };
+        let fmt_pow_list = |pws: &[f64]| -> String {
+            pws.iter().map(|&p| fmt_pow(p)).collect::<Vec<_>>().join(" ")
+        };
+
         // Determine xorder(+) processing order: most significant linear term first
         // using LR deviance difference against the full linear model.
         let mut proc_order: Vec<usize> = (0..vars.len()).collect();
-        if let Some(dev_full) = fit_deviance(&vars) {
+        let dev_init = fit_deviance(&vars);
+        if let Some(dev_full) = dev_init {
             let mut pvals: Vec<(usize, f64)> = Vec::with_capacity(vars.len());
             for vi in 0..vars.len() {
                 let mut sp_drop = vars.clone();
@@ -11753,18 +11919,37 @@ impl Interpreter {
             proc_order = pvals.into_iter().map(|(vi, _)| vi).collect();
         }
 
+        if !quiet {
+            if let Some(d0) = dev_init {
+                println!(
+                    "Deviance for model with all terms untransformed = {d0:.3}, {} observations",
+                    row_indices.len()
+                );
+            }
+            println!("Variable    Model (vs.)      Deviance    Dev diff.    P       Powers   (vs.)");
+            println!();
+        }
+
         // Royston-Altman / closed-test cycle selection algorithm
         let mut converged_cycle = 1usize;
+        let mut prev_cycle_dev: Option<f64> = None;
         for cycle in 1..=max_cycles {
             converged_cycle = cycle;
-            let mut changed = false;
-            if !quiet {
-                println!("Cycle {cycle}:");
-                println!("Variable    Model    Deviance   Dev diff.    P      Powers");
-            }
+            let mut pws_changed = false;
+            let mut df_changed = false;
             for &vi in &proc_order {
+                let prev_active = vars[vi].active;
+                let prev_pws = vars[vi].chosen_powers.clone();
+                let prev_df = fp_df(prev_active, &prev_pws);
+
                 if vars[vi].df <= 1 {
                     if vars[vi].sel_p >= 1.0 {
+                        if !quiet {
+                            println!(
+                                "[{} included with {} df in model]",
+                                vars[vi].name, vars[vi].df
+                            );
+                        }
                         continue;
                     }
                     let mut sp_in = vars.clone();
@@ -11776,10 +11961,26 @@ impl Interpreter {
                         let diff = (d_out - d_in).max(0.0);
                         let pv = chi2_sf(diff, 1.0);
                         let keep = pv <= vars[vi].sel_p;
-                        if keep != vars[vi].active {
-                            vars[vi].active = keep;
-                            changed = true;
+                        vars[vi].active = keep;
+                        vars[vi].chosen_powers = if keep { vec![1.0] } else { Vec::new() };
+                        if !quiet {
+                            let star = if keep { "*" } else { " " };
+                            println!(
+                                "{:<11} null    Lin.     {:>8.3}  {:>8.3}  {:>5.3}{}   .        1",
+                                vars[vi].name, d_out, diff, pv, star
+                            );
+                            let (fdev, fpstr) = if keep { (d_in, "1") } else { (d_out, ".") };
+                            println!(
+                                "{:<11} Final            {:>8.3}                         {fpstr}",
+                                "", fdev
+                            );
                         }
+                    }
+                    if vars[vi].active != prev_active || vars[vi].chosen_powers != prev_pws {
+                        pws_changed = true;
+                    }
+                    if fp_df(vars[vi].active, &vars[vi].chosen_powers) != prev_df {
+                        df_changed = true;
                     }
                     continue;
                 }
@@ -11826,9 +12027,6 @@ impl Interpreter {
                     }
                 }
 
-                let prev_active = vars[vi].active;
-                let prev_pws = vars[vi].chosen_powers.clone();
-
                 // Closed-test procedure (RA2)
                 if vars[vi].df >= 4 && best_fp2.0.is_finite() {
                     let d_vs_null = (dev_null - best_fp2.0).max(0.0);
@@ -11838,23 +12036,35 @@ impl Interpreter {
                     let d_vs_fp1 = (best_fp1.0 - best_fp2.0).max(0.0);
                     let p_fp1 = chi2_sf(d_vs_fp1, 2.0);
                     if !quiet {
+                        let star = if p_null <= vars[vi].sel_p { "*" } else { " " };
                         println!(
-                            "{:<11} Lin.     {:>8.3}  {:>8.3}  {:>5.3}{}   1",
+                            "{:<11} null    FP2      {:>8.3}  {:>8.3}  {:>5.3}{}   .        {}",
                             vars[vi].name,
-                            dev_lin,
-                            d_vs_lin,
-                            p_lin,
-                            if p_lin <= alpha { "+" } else { " " }
+                            dev_null,
+                            d_vs_null,
+                            p_null,
+                            star,
+                            fmt_pow_list(&best_fp2.1)
                         );
-                        println!(
-                            "{:<11} FP1      {:>8.3}  {:>8.3}  {:>5.3}{}   {}",
-                            "",
-                            best_fp1.0,
-                            d_vs_fp1,
-                            p_fp1,
-                            if p_fp1 <= alpha { "+" } else { " " },
-                            best_fp1.1
-                        );
+                        if p_null <= vars[vi].sel_p {
+                            println!(
+                                "{:<11} Lin.             {:>8.3}  {:>8.3}  {:>5.3}{}   1",
+                                "",
+                                dev_lin,
+                                d_vs_lin,
+                                p_lin,
+                                if p_lin <= alpha { "+" } else { " " }
+                            );
+                            println!(
+                                "{:<11} FP1              {:>8.3}  {:>8.3}  {:>5.3}{}   {}",
+                                "",
+                                best_fp1.0,
+                                d_vs_fp1,
+                                p_fp1,
+                                if p_fp1 <= alpha { "+" } else { " " },
+                                fmt_pow(best_fp1.1)
+                            );
+                        }
                     }
                     if p_null > vars[vi].sel_p {
                         vars[vi].active = false;
@@ -11875,6 +12085,28 @@ impl Interpreter {
                     let p_null = chi2_sf(d_vs_null, 2.0);
                     let d_vs_lin = (dev_lin - best_fp1.0).max(0.0);
                     let p_lin = chi2_sf(d_vs_lin, 1.0);
+                    if !quiet {
+                        let star = if p_null <= vars[vi].sel_p { "*" } else { " " };
+                        println!(
+                            "{:<11} null    FP1      {:>8.3}  {:>8.3}  {:>5.3}{}   .        {}",
+                            vars[vi].name,
+                            dev_null,
+                            d_vs_null,
+                            p_null,
+                            star,
+                            fmt_pow(best_fp1.1)
+                        );
+                        if p_null <= vars[vi].sel_p {
+                            println!(
+                                "{:<11} Lin.             {:>8.3}  {:>8.3}  {:>5.3}{}   1",
+                                "",
+                                dev_lin,
+                                d_vs_lin,
+                                p_lin,
+                                if p_lin <= alpha { "+" } else { " " }
+                            );
+                        }
+                    }
                     if p_null > vars[vi].sel_p {
                         vars[vi].active = false;
                         vars[vi].chosen_powers.clear();
@@ -11886,35 +12118,56 @@ impl Interpreter {
                         vars[vi].chosen_powers = vec![best_fp1.1];
                     }
                 }
-                if !quiet && vars[vi].active {
-                    let final_dev = match vars[vi].chosen_powers.len() {
-                        2 => best_fp2.0,
-                        1 if (vars[vi].chosen_powers[0] - 1.0).abs() > 1e-12 => best_fp1.0,
-                        _ => dev_lin,
-                    };
-                    let pstr = vars[vi]
-                        .chosen_powers
-                        .iter()
-                        .map(|p| coef_table::fmt_g(*p, 6))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    println!(
-                        "{:<11} Final    {:>8.3}                  {pstr}",
-                        "", final_dev
-                    );
+                if !quiet {
+                    if vars[vi].active {
+                        let final_dev = match vars[vi].chosen_powers.len() {
+                            2 => best_fp2.0,
+                            1 if (vars[vi].chosen_powers[0] - 1.0).abs() > 1e-12 => best_fp1.0,
+                            _ => dev_lin,
+                        };
+                        let pstr = fmt_pow_list(&vars[vi].chosen_powers);
+                        println!(
+                            "{:<11} Final            {:>8.3}                         {pstr}",
+                            "", final_dev
+                        );
+                    } else {
+                        println!(
+                            "{:<11} Final            {:>8.3}                         .",
+                            "", dev_null
+                        );
+                    }
                 }
                 if vars[vi].active != prev_active || vars[vi].chosen_powers != prev_pws {
-                    changed = true;
+                    pws_changed = true;
+                }
+                if fp_df(vars[vi].active, &vars[vi].chosen_powers) != prev_df {
+                    df_changed = true;
                 }
             }
-            if !changed {
+            let end_dev = fit_deviance(&vars);
+            let dev_close = match (prev_cycle_dev, end_dev) {
+                (Some(pd), Some(cd)) => (pd - cd).abs() < 1.0,
+                _ => false,
+            };
+            // Match Stata mfp convergence: stop when powers are unchanged, or when
+            // inclusion status / FP degrees are unchanged and deviance stabilized.
+            if !pws_changed || (!df_changed && dev_close) {
                 break;
             }
+            if !quiet {
+                if let Some(ed) = end_dev {
+                    println!();
+                    println!("End of Cycle {cycle}: Deviance = {ed:>10.3}");
+                    println!();
+                }
+            }
+            prev_cycle_dev = end_dev;
         }
 
         // Generate final `I{first4}__1`, `I{first4}__2` variables in dataset
         let mut final_rhs = Vec::new();
         let mut gen_vars = Vec::new();
+        let mut transform_lines: Vec<String> = Vec::new();
         let nr = ds.row_count();
         let mut to_add: Vec<(String, Vec<Cell>)> = Vec::new();
         for fv in &vars {
@@ -11925,6 +12178,7 @@ impl Interpreter {
                 final_rhs.push(fv.name.clone());
             } else {
                 let short: String = fv.name.chars().take(4).collect();
+                let xm = fv.mean_scaled;
                 for (pi, &pw) in fv.chosen_powers.iter().enumerate() {
                     let is_rep = pi == 1 && (pw - fv.chosen_powers[0]).abs() < 1e-12;
                     let gname = format!("I{short}__{}", pi + 1);
@@ -11934,9 +12188,43 @@ impl Interpreter {
                             cvals[r] = Cell::Number(v);
                         }
                     }
+                    let (term_expr, center_val) = if is_rep {
+                        if pw == 0.0 {
+                            ("ln(X)^2".to_string(), xm.ln() * xm.ln())
+                        } else {
+                            (
+                                format!("X^{}*ln(X)", fmt_pow(pw)),
+                                xm.powf(pw) * xm.ln(),
+                            )
+                        }
+                    } else if pw == 0.0 {
+                        ("ln(X)".to_string(), xm.ln())
+                    } else {
+                        (format!("X^{}", fmt_pow(pw)), xm.powf(pw))
+                    };
+                    let c_expr = if center_val >= 0.0 {
+                        format!("-{}", coef_table::fmt_g(center_val, 12))
+                    } else {
+                        format!("+{}", coef_table::fmt_g(-center_val, 12))
+                    };
+                    transform_lines.push(format!(
+                        "-> gen double {gname} = {term_expr}{c_expr} if e(sample)"
+                    ));
                     to_add.push((gname.clone(), cvals));
                     final_rhs.push(gname.clone());
                     gen_vars.push(gname);
+                }
+                let scale_s = coef_table::fmt_g(fv.scale, 12);
+                let shift_s = coef_table::fmt_g(fv.shift, 12);
+                if fv.shift != 0.0 || (fv.scale - 1.0).abs() > 1e-12 {
+                    let where_expr = if fv.shift == 0.0 {
+                        format!("{}/{scale_s}", fv.name)
+                    } else if (fv.scale - 1.0).abs() <= 1e-12 {
+                        format!("{}+{shift_s}", fv.name)
+                    } else {
+                        format!("({}+{shift_s})/{scale_s}", fv.name)
+                    };
+                    transform_lines.push(format!("   (where: X = {where_expr})"));
                 }
             }
         }
@@ -11947,8 +12235,47 @@ impl Interpreter {
             }
         }
 
+        let dep_label = if is_stcox {
+            "_t".to_string()
+        } else {
+            depvar_opt.clone().unwrap_or_default()
+        };
+
         if !quiet {
-            println!("Fractional polynomial fitting algorithm converged after {converged_cycle} cycles.");
+            println!();
+            println!(
+                "Fractional polynomial fitting algorithm converged after {converged_cycle} cycles."
+            );
+            if !transform_lines.is_empty() {
+                println!("Transformations of covariates:");
+                for line in &transform_lines {
+                    println!("{line}");
+                }
+            }
+            println!();
+            println!("Final multivariable fractional polynomial model for {dep_label}");
+            println!();
+            println!("     Variable             Initial                           Final");
+            println!("                   df      Select      Alpha     Status       df      Powers");
+            println!("{}", "-".repeat(78));
+            for fv in &vars {
+                let status = if fv.active && !fv.chosen_powers.is_empty() {
+                    "in"
+                } else {
+                    "out"
+                };
+                let fdf = fp_df(fv.active, &fv.chosen_powers);
+                let pstr = if status == "in" {
+                    fmt_pow_list(&fv.chosen_powers)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "{:>13}  {:>6}  {:>10.4} {:>10.4}  {:>8}   {:>6}      {pstr}",
+                    fv.name, fv.df, fv.sel_p, alpha, status, fdf
+                );
+            }
+            println!("{}", "-".repeat(78));
             println!();
         }
 
@@ -11974,6 +12301,27 @@ impl Interpreter {
         };
         let _ = self.exec_command_line(&final_cmd, quiet)?;
 
+        // Ensure r(table) is 9 x k (e.g., stcox emits a 6 x k table from build_r_table).
+        let need_rt_upgrade = self.r_matrices.get("table").is_some_and(|m| m.rows != 9);
+        if need_rt_upgrade {
+            if let Some(rt) = self.r_matrices.get("table").cloned() {
+                let k = rt.cols;
+                if rt.rows >= 2 && k > 0 {
+                    let b_slice = &rt.data[0..k];
+                    let se_slice = &rt.data[k..2 * k];
+                    let t_df = self.e_results.get("df_r").and_then(Cell::as_number);
+                    let rt9 = ee_build_r_table_custom(
+                        &rt.col_names,
+                        b_slice,
+                        se_slice,
+                        t_df,
+                        self.level,
+                    );
+                    self.r_matrices.insert("table".to_string(), rt9);
+                }
+            }
+        }
+
         if let Some(Cell::Number(ll)) = self.e_results.get("ll").cloned() {
             let dev = -2.0 * ll;
             if !quiet {
@@ -11983,7 +12331,41 @@ impl Interpreter {
                 .insert("fp_dev".to_string(), Cell::Number(dev));
         }
         self.e_results
-            .insert("fp_cmd".to_string(), Cell::String("mfp".to_string()));
+            .insert("fp_cmd".to_string(), Cell::String("fracpoly".to_string()));
+        self.e_results
+            .insert("fp_cmd2".to_string(), Cell::String("mfp".to_string()));
+        self.e_results
+            .insert("cmdline".to_string(), Cell::String(format!("mfp {rest}")));
+        self.e_results
+            .insert("fp_nx".to_string(), Cell::Number(vars.len() as f64));
+        self.e_results
+            .insert("fp_depv".to_string(), Cell::String(dep_label));
+        self.e_results
+            .insert("fp_fvl".to_string(), Cell::String(final_rhs.join(" ")));
+        self.e_results
+            .insert("fp_opts".to_string(), Cell::String(sub_opts.trim().to_string()));
+        for (i, fv) in vars.iter().enumerate() {
+            let idx = i + 1;
+            let k_str = if fv.active && !fv.chosen_powers.is_empty() {
+                fmt_pow_list(&fv.chosen_powers)
+            } else {
+                ".".to_string()
+            };
+            self.e_results
+                .insert(format!("fp_x{idx}"), Cell::String(fv.name.clone()));
+            self.e_results
+                .insert(format!("fp_k{idx}"), Cell::String(k_str));
+            self.e_results
+                .insert(format!("Fp_id{idx}"), Cell::Number(fv.df as f64));
+            self.e_results.insert(
+                format!("Fp_fd{idx}"),
+                Cell::Number(fp_df(fv.active, &fv.chosen_powers) as f64),
+            );
+            self.e_results
+                .insert(format!("Fp_al{idx}"), Cell::Number(alpha));
+            self.e_results
+                .insert(format!("Fp_se{idx}"), Cell::Number(fv.sel_p));
+        }
         self.e_results
             .insert("fp_subcmd".to_string(), Cell::String(subcmd));
         self.e_results

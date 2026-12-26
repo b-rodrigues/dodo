@@ -7170,10 +7170,12 @@ impl Interpreter {
             println!("{}", "-".repeat(78));
             println!("{:>12}   {:>11} {:>10} {:>10}     [{}% conf. interval]", state.depvar, col_lbl, st_lbl, p_lbl, super::coef_table::fmt_level(level));
             println!("{}", "-".repeat(78));
+            let mut any_mue = false;
             for j in 0..state.term_names.len() {
                 let (est, is_m, stat, pv, lo, hi) = Self::solve_cond_pmf(
                     &state.pmfs[j], state.t_obs[j], level, state.midp, state.is_mue[j], test_m,
                 );
+                if is_m { any_mue = true; }
                 let (e_d, l_d, h_d) = if coef_m { (est, lo, hi) } else { (est.exp(), lo.exp(), hi.exp()) };
                 let fmt_b = |v: f64| {
                     if v.is_infinite() { if v > 0.0 { "+inf".to_string() } else { "-inf".to_string() } }
@@ -7197,6 +7199,9 @@ impl Interpreter {
                 println!("{disp:>12}   {:>11} {:>10} {:>10.4} {:>11} {:>11}", est_s, st_s, pv, fmt_b(l_d), fmt_b(h_d));
             }
             println!("{}", "-".repeat(78));
+            if any_mue {
+                println!("(*) median unbiased estimates (MUE)");
+            }
         };
         if varlist_s.trim().is_empty() {
             let st = self.last_exact.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
@@ -7274,8 +7279,8 @@ impl Interpreter {
             for ((sy, sv), lw) in &dp_all {
                 if *sy == y_tot && *sv == t_obs_all { n_possible += lw.exp(); }
             }
-            let mut pmfs = Vec::with_capacity(n_show);
-            let mut t_obs_f = Vec::with_capacity(n_show);
+            let mut pmfs: Vec<Vec<(f64, f64)>> = Vec::with_capacity(n_show);
+            let mut t_obs_f: Vec<f64> = Vec::with_capacity(n_show);
             for j in 0..n_show {
                 let mut pmf_map: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
                 for ((sy, sv), &lw) in &dp_all {
@@ -7328,12 +7333,71 @@ impl Interpreter {
             }
             self.e_results.clear();
             self.e_results.insert("cmd".to_string(), Cell::String("exlogistic".to_string()));
+            self.e_results.insert("depvar".to_string(), Cell::String(dep_name.clone()));
+            self.e_results.insert("indvars".to_string(), Cell::String(all_names[..n_show].join(" ")));
+            if !cond_vars.is_empty() {
+                self.e_results.insert("condvars".to_string(), Cell::String(cond_vars.join(" ")));
+            }
+            if let Some(ref bv) = binom_var {
+                self.e_results.insert("binomial".to_string(), Cell::String(bv.clone()));
+            }
+            self.e_results.insert("properties".to_string(), Cell::String("b".to_string()));
             self.e_results.insert("N".to_string(), Cell::Number(n_obs as f64));
+            self.e_results.insert("sum_y".to_string(), Cell::Number(y_tot as f64));
+            self.e_results.insert("k_indvars".to_string(), Cell::Number(n_show as f64));
+            self.e_results.insert("k_condvars".to_string(), Cell::Number(cond_vars.len() as f64));
+            self.e_results.insert("condcons".to_string(), Cell::Number(1.0));
+            self.e_results.insert("midp".to_string(), Cell::Number(if midp { 1.0 } else { 0.0 }));
+            self.e_results.insert("level".to_string(), Cell::Number(self.level));
             self.e_results.insert("n_possible".to_string(), Cell::Number(n_possible.round()));
+            // Compute exact CMLEs, sufficient/score tests, CIs, and MUE flags for e() matrices
+            let shown_names = &all_names[..n_show];
+            let mut b_vals = Vec::with_capacity(n_show);
+            let mut p_suff = Vec::with_capacity(n_show);
+            let mut sc_vals = Vec::with_capacity(n_show);
+            let mut p_sc = Vec::with_capacity(n_show);
+            let mut ci_data = vec![0.0_f64; 2 * n_show];
+            let mut mue_flags = Vec::with_capacity(n_show);
+            let mut bmap = HashMap::new();
+            for j in 0..n_show {
+                let (est, is_m, _st_s, pv_s, lo, hi) =
+                    Self::solve_cond_pmf(&pmfs[j], t_obs_f[j], self.level, midp, false, "suff");
+                let (_, _, st_sc, pv_sc, _, _) =
+                    Self::solve_cond_pmf(&pmfs[j], t_obs_f[j], self.level, midp, is_m, "score");
+                b_vals.push(est);
+                p_suff.push(pv_s);
+                sc_vals.push(st_sc);
+                p_sc.push(pv_sc);
+                ci_data[j] = lo;
+                ci_data[n_show + j] = hi;
+                mue_flags.push(if is_m { 1.0 } else { 0.0 });
+                bmap.insert(shown_names[j].clone(), est);
+            }
+            self.b_coefs = Some(bmap);
+            self.se_coefs = None;
             self.e_matrices.clear();
+            let mut b_mat = vec_to_row_matrix(&b_vals, shown_names);
+            b_mat.row_names = vec!["y1".to_string()];
+            self.e_matrices.insert("b".to_string(), b_mat);
             let mut suff_mat = vec_to_row_matrix(&suff_full, &suff_names);
             suff_mat.row_names = vec!["r1".to_string()];
             self.e_matrices.insert("sufficient".to_string(), suff_mat);
+            let mut psuff_mat = vec_to_row_matrix(&p_suff, shown_names);
+            psuff_mat.row_names = vec!["r1".to_string()];
+            self.e_matrices.insert("p_sufficient".to_string(), psuff_mat);
+            let mut sc_mat = vec_to_row_matrix(&sc_vals, shown_names);
+            sc_mat.row_names = vec!["r1".to_string()];
+            self.e_matrices.insert("scoretest".to_string(), sc_mat);
+            let mut psc_mat = vec_to_row_matrix(&p_sc, shown_names);
+            psc_mat.row_names = vec!["r1".to_string()];
+            self.e_matrices.insert("p_scoretest".to_string(), psc_mat);
+            let mut mue_mat = vec_to_row_matrix(&mue_flags, shown_names);
+            mue_mat.row_names = vec!["r1".to_string()];
+            self.e_matrices.insert("mue_indicators".to_string(), mue_mat);
+            let mut ci_mat = StataMatrix::new(2, n_show, ci_data);
+            ci_mat.row_names = vec!["ll".to_string(), "ul".to_string()];
+            ci_mat.col_names = shown_names.to_vec();
+            self.e_matrices.insert("ci".to_string(), ci_mat);
             let exl_cells: Vec<(Vec<i64>, usize)> = cells.iter().zip(x_int.iter()).map(|(c, xv)| (xv.clone(), c.2)).collect();
             // Default x0 for estat predict: per-indicator median over the expanded sample (total n_obs).
             let exl_default_x0: Vec<i64> = (0..k).map(|j| {

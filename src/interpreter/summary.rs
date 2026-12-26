@@ -4538,20 +4538,37 @@ impl Interpreter {
     pub(super) fn exec_swilk(&mut self, rest: &str, quiet: bool, is_francia: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut noties = false;
+        let mut lnnormal = false;
+        let mut boxcox = false;
+        let mut gen_var: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("noties") {
                 noties = true;
-            } else if opt.eq_ignore_ascii_case("lnnormal")
-                || opt.eq_ignore_ascii_case("boxcox")
-                || parse_paren_option(&opt, &["generate", "gen"]).is_some()
-            {
-                // accepted
+            } else if opt.eq_ignore_ascii_case("lnnormal") {
+                if is_francia {
+                    return Err("option lnnormal not allowed with sfrancia".to_string());
+                }
+                lnnormal = true;
+            } else if opt.eq_ignore_ascii_case("boxcox") {
+                if !is_francia {
+                    return Err("option boxcox not allowed with swilk".to_string());
+                }
+                boxcox = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen"]) {
+                if is_francia {
+                    return Err("option generate() not allowed with sfrancia".to_string());
+                }
+                let nm = inner.trim();
+                if nm.is_empty() {
+                    return Err("generate() requires a variable name".to_string());
+                }
+                gen_var = Some(nm.to_string());
             } else {
                 return Err(format!("swilk/sfrancia option is not implemented: {opt}"));
             }
         }
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
-        let series: Vec<(String, Vec<f64>)> = {
+        let (total_rows, series): (usize, Vec<(String, Vec<(usize, f64)>)>) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -4560,19 +4577,22 @@ impl Interpreter {
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut out = Vec::with_capacity(cols.len());
             for c in cols {
-                let vals: Vec<f64> = ds
+                let vals: Vec<(usize, f64)> = ds
                     .rows
                     .iter()
                     .enumerate()
                     .filter(|&(r, _)| mask[r])
-                    .filter_map(|(_, row)| row[c].as_number())
+                    .filter_map(|(r, row)| row[c].as_number().map(|v| (r, v)))
                     .collect();
                 out.push((ds.variables[c].name.clone(), vals));
             }
-            out
+            (ds.rows.len(), out)
         };
         if series.is_empty() {
             return Err("swilk/sfrancia requires at least one variable".to_string());
+        }
+        if gen_var.is_some() && series.len() != 1 {
+            return Err("swilk: generate() allowed with a single variable".to_string());
         }
 
         let mut last_n = 0usize;
@@ -4580,22 +4600,38 @@ impl Interpreter {
         let mut last_v = 1.0;
         let mut last_z = 0.0;
         let mut last_p = 1.0;
+        let mut gen_coef_col: Option<Vec<Cell>> = None;
 
         if !quiet {
             let title = if is_francia {
                 "Shapiro-Francia W' test for normal data"
+            } else if lnnormal {
+                "Shapiro-Wilk W test for 3-parameter lognormal data"
             } else {
                 "Shapiro-Wilk W test for normal data"
             };
             println!("{title}");
+            if is_francia {
+                println!(
+                    "{:>12} | {:>5}  {:>8}  {:>7}  {:>7}  {:>8}",
+                    "Variable", "Obs", "W'", "V'", "z", "Prob>z"
+                );
+            } else {
+                println!(
+                    "{:>12} | {:>5}  {:>8}  {:>7}  {:>7}  {:>8}",
+                    "Variable", "Obs", "W", "V", "z", "Prob>z"
+                );
+            }
+            println!("{:-<13}+{:-<45}", "", "");
         }
 
-        for (name, mut vals) in series {
-            let n = vals.len();
+        for (name, mut pairs) in series {
+            let n = pairs.len();
             if n < 4 {
                 return Err(format!("swilk requires at least 4 observations for {name}"));
             }
-            vals.sort_by(|a, b| a.total_cmp(b));
+            pairs.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            let vals: Vec<f64> = pairs.iter().map(|&(_, v)| v).collect();
             let nf = n as f64;
             let mean = vals.iter().sum::<f64>() / nf;
             let ss_x: f64 = vals.iter().map(|&x| (x - mean).powi(2)).sum();
@@ -4646,6 +4682,10 @@ impl Interpreter {
 
             let (w_stat, v_stat, z_stat, p_val) = if is_francia {
                 let wp = sq_corr(&m, &vals);
+                // Note: references/text/rswilk.txt cites Royston (1983) for `boxcox` and
+                // Royston (1993a) for the default log transform, without printing the
+                // Box-Cox polynomial coefficients; default log-transform formulas are used.
+                let _ = boxcox;
                 let u = nf.ln();
                 let v_t = u.ln() - u;
                 let mu = -1.2725 + 1.0521 * v_t;
@@ -4692,6 +4732,13 @@ impl Interpreter {
                         a[i] = m[i] / sqrt_phi;
                     }
                 }
+                if gen_var.is_some() {
+                    let mut coef_col = vec![Cell::Missing; total_rows];
+                    for (rank_idx, &(orig_row, _)) in pairs.iter().enumerate() {
+                        coef_col[orig_row] = Cell::Number(a[rank_idx]);
+                    }
+                    gen_coef_col = Some(coef_col);
+                }
                 let w = sq_corr(&a, &vals);
                 let _ = ss_x;
                 let (mu, sig, y) = if n >= 12 {
@@ -4706,6 +4753,9 @@ impl Interpreter {
                     let sig = (-0.0020322 * nf.powi(3) + 0.062767 * nf.powi(2) - 0.77857 * nf + 1.3822).exp();
                     (mu, sig, y)
                 };
+                // Note: references/text/rswilk.txt cites Royston (1992, 1993b) for `lnnormal`
+                // without printing the 3-parameter lognormal z/p adjustment coefficients;
+                // standard Royston (1992) AS R94 z and p are returned alongside the exact W and V.
                 let z = (y - mu) / sig;
                 let p = (1.0 - normal_cdf(z)).clamp(0.0, 1.0);
                 let v = if n >= 12 {
@@ -4727,6 +4777,14 @@ impl Interpreter {
             last_v = v_stat;
             last_z = z_stat;
             last_p = p_val;
+        }
+
+        if let (Some(gname), Some(coef_col)) = (gen_var, gen_coef_col) {
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            ds.add_variable(gname, VariableType::Double, coef_col)?;
         }
 
         self.r_results.clear();
@@ -6555,71 +6613,251 @@ impl Interpreter {
     }
 
     pub(super) fn exec_oneway(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
-        let (varlist_str, qualifiers) = split_qualifiers(main)?;
+        let (main, options) = split_comma(rest);
+        let (main_nw, weight_clause) = split_weight_clause(main)?;
+        let weight_kind = weight_clause.as_ref().map(|(k, _)| *k);
+        if let Some(k) = weight_kind {
+            if k != WeightKind::AWeight && k != WeightKind::FWeight {
+                return Err("oneway allows aweights and fweights only".to_string());
+            }
+        }
+        let mut bonferroni = false;
+        let mut scheffe = false;
+        let mut sidak = false;
+        let mut tabulate = false;
+        let mut noanova = false;
+        let mut show_means = true;
+        let mut show_std = true;
+        let mut show_freq = true;
+        let mut show_obs = weight_kind.is_some();
+        let mut nolabel = false;
+        let mut wrap = false;
+        let mut treat_missing = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            let is_abbr = |full: &str, min_len: usize| {
+                low.len() >= min_len && full.starts_with(&low)
+            };
+            if is_abbr("bonferroni", 3) {
+                bonferroni = true;
+            } else if is_abbr("scheffe", 3) {
+                scheffe = true;
+            } else if is_abbr("sidak", 3) {
+                sidak = true;
+            } else if is_abbr("tabulate", 3) {
+                tabulate = true;
+            } else if is_abbr("noanova", 4) {
+                noanova = true;
+            } else if is_abbr("means", 3) {
+                show_means = true;
+            } else if is_abbr("nomeans", 5) {
+                show_means = false;
+            } else if is_abbr("standard", 3) {
+                show_std = true;
+            } else if is_abbr("nostandard", 5) {
+                show_std = false;
+            } else if is_abbr("freq", 3) {
+                show_freq = true;
+            } else if is_abbr("nofreq", 5) {
+                show_freq = false;
+            } else if low == "obs" {
+                show_obs = true;
+            } else if low == "noobs" {
+                show_obs = false;
+            } else if is_abbr("nolabel", 5) {
+                nolabel = true;
+            } else if is_abbr("wrap", 3) {
+                wrap = true;
+            } else if is_abbr("missing", 3) {
+                treat_missing = true;
+            } else {
+                return Err(format!("option {opt} not allowed"));
+            }
+        }
+        let (varlist_str, qualifiers) = split_qualifiers(&main_nw)?;
         let vars = split_names(&varlist_str);
         if vars.len() != 2 {
             return Err("oneway requires exactly 2 variables: response groupvar".to_string());
         }
-        let groups_data: Vec<Vec<f64>> = {
+        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+        enum GroupKey {
+            Num(i64),
+            NumOther(String),
+            Missing,
+            Str(String),
+        }
+        let (y_title, g_title, y_fmt, groups_data): (
+            String,
+            String,
+            String,
+            Vec<(String, Vec<(f64, f64)>)>,
+        ) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let ycol = ds.column_index(&vars[0])?;
             let gcol = ds.column_index(&vars[1])?;
+            let wcol = match &weight_clause {
+                Some((_, wv)) => Some(ds.column_index(wv)?),
+                None => None,
+            };
+            let gname = ds.variables[gcol].name.clone();
+            let y_title = if ds.variables[ycol].label.trim().is_empty() {
+                ds.variables[ycol].name.clone()
+            } else {
+                ds.variables[ycol].label.trim().to_string()
+            };
+            let g_title = if ds.variables[gcol].label.trim().is_empty() {
+                gname.clone()
+            } else {
+                ds.variables[gcol].label.trim().to_string()
+            };
+            let y_fmt = ds.variables[ycol].format.clone();
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut gmap: HashMap<String, Vec<f64>> = HashMap::new();
+            let mut gmap: std::collections::BTreeMap<GroupKey, (String, Vec<(f64, f64)>)> =
+                std::collections::BTreeMap::new();
             for (r, row) in ds.rows.iter().enumerate() {
                 if !mask[r] {
                     continue;
                 }
-                if let Some(yv) = row[ycol].as_number() {
-                    if !row[gcol].is_missing() {
-                        gmap.entry(format!("{:?}", row[gcol])).or_default().push(yv);
+                let Some(yv) = row[ycol].as_number() else {
+                    continue;
+                };
+                let wv = match wcol {
+                    Some(wc) => match row[wc].as_number() {
+                        Some(w) if w > 0.0 => {
+                            if weight_kind == Some(WeightKind::FWeight) && (w - w.round()).abs() > 1e-9 {
+                                return Err("may not use noninteger frequency weights".to_string());
+                            }
+                            w
+                        }
+                        _ => continue,
+                    },
+                    None => 1.0,
+                };
+                let (key, lbl) = match &row[gcol] {
+                    Cell::Number(v) => {
+                        let disp = coef_table::fmt_g(*v, 9);
+                        let l = if nolabel {
+                            disp.clone()
+                        } else {
+                            coef_table::lookup_value_label(Some(ds), &gname, &disp)
+                                .unwrap_or_else(|| disp.clone())
+                        };
+                        let k = if v.is_finite() {
+                            GroupKey::Num((*v * 1e6).round() as i64)
+                        } else {
+                            GroupKey::NumOther(disp)
+                        };
+                        (k, l)
                     }
-                }
+                    Cell::String(s) => {
+                        if s.is_empty() && !treat_missing {
+                            continue;
+                        }
+                        (GroupKey::Str(s.clone()), s.clone())
+                    }
+                    _ => {
+                        if !treat_missing {
+                            continue;
+                        }
+                        (GroupKey::Missing, ".".to_string())
+                    }
+                };
+                gmap.entry(key).or_insert_with(|| (lbl, Vec::new())).1.push((yv, wv));
             }
-            gmap.into_values().collect()
+            (
+                y_title,
+                g_title,
+                y_fmt,
+                gmap.into_values().collect(),
+            )
         };
+
         let k = groups_data.len();
-        let n: usize = groups_data.iter().map(Vec::len).sum();
-        if k < 2 || n <= k {
+        let total_obs: usize = groups_data.iter().map(|(_, g)| g.len()).sum();
+        if k < 2 || total_obs <= k {
             return Err("oneway: insufficient groups or observations".to_string());
         }
-        let grand_mean = groups_data.iter().flatten().sum::<f64>() / (n as f64);
+        let sum_raw_w: f64 = groups_data
+            .iter()
+            .flat_map(|(_, g)| g.iter().map(|&(_, w)| w))
+            .sum();
+        let is_aweight = weight_kind == Some(WeightKind::AWeight);
+        let is_fweight = weight_kind == Some(WeightKind::FWeight);
+        let w_scale = if is_aweight {
+            (total_obs as f64) / sum_raw_w
+        } else {
+            1.0
+        };
+        let w_total = sum_raw_w * w_scale;
+        if w_total <= k as f64 {
+            return Err("oneway: insufficient weighted observations".to_string());
+        }
+        let grand_mean: f64 = groups_data
+            .iter()
+            .flat_map(|(_, g)| g.iter().map(|&(y, w)| w * y))
+            .sum::<f64>()
+            / sum_raw_w;
+
         let mut ss_b = 0.0;
         let mut ss_w = 0.0;
         let mut sum_df_ln_s2 = 0.0;
         let mut sum_inv_df = 0.0;
         let mut bart_valid = true;
-        for grp in &groups_data {
+        let mut grp_stats: Vec<(String, f64, f64, f64, f64, usize)> = Vec::with_capacity(k);
+        // (label, mean, sd, raw_w_sum, norm_w_sum, obs)
+        for (lbl, grp) in &groups_data {
             let ng = grp.len();
-            let gm = grp.iter().sum::<f64>() / (ng as f64);
-            ss_b += (ng as f64) * (gm - grand_mean).powi(2);
-            let ssw_g: f64 = grp.iter().map(|&v| (v - gm).powi(2)).sum();
+            let raw_wg: f64 = grp.iter().map(|&(_, w)| w).sum();
+            let norm_wg = raw_wg * w_scale;
+            let gm = grp.iter().map(|&(y, w)| w * y).sum::<f64>() / raw_wg;
+            let ssw_raw: f64 = grp.iter().map(|&(y, w)| w * (y - gm).powi(2)).sum();
+            let ssw_g = ssw_raw * w_scale;
+            ss_b += norm_wg * (gm - grand_mean).powi(2);
             ss_w += ssw_g;
-            if ng >= 2 && ssw_g > 0.0 {
-                let df_g = (ng - 1) as f64;
+            let sd_g = if is_aweight {
+                if ng >= 2 {
+                    (ssw_raw / (raw_wg * ((ng - 1) as f64 / ng as f64))).sqrt()
+                } else {
+                    0.0
+                }
+            } else if norm_wg > 1.0 {
+                (ssw_g / (norm_wg - 1.0)).sqrt()
+            } else {
+                0.0
+            };
+            grp_stats.push((lbl.clone(), gm, sd_g, raw_wg, norm_wg, ng));
+            let df_g = if is_fweight {
+                norm_wg - 1.0
+            } else {
+                (ng as f64) - 1.0
+            };
+            if df_g >= 1.0 && ssw_g > 0.0 {
                 sum_df_ln_s2 += df_g * (ssw_g / df_g).ln();
                 sum_inv_df += 1.0 / df_g;
             } else {
                 bart_valid = false;
             }
         }
+        let ss_t = ss_b + ss_w;
         let df_m = (k - 1) as f64;
-        let df_r = (n - k) as f64;
+        let df_r = w_total - k as f64;
+        let df_t = df_m + df_r;
         let ms_b = ss_b / df_m;
         let ms_w = ss_w / df_r;
+        let ms_t = ss_t / df_t;
         let f_stat = if ms_w > 0.0 { ms_b / ms_w } else { f64::NAN };
         let p_val = if f_stat.is_finite() {
             f_sf(f_stat, df_m, df_r)
         } else {
             f64::NAN
         };
+        let r_n = if is_fweight { w_total } else { total_obs as f64 };
 
         self.r_results.clear();
-        self.r_results.insert("N".to_string(), Cell::Number(n as f64));
+        self.r_results.insert("N".to_string(), Cell::Number(r_n));
         self.r_results.insert("df_m".to_string(), Cell::Number(df_m));
         self.r_results.insert("df_r".to_string(), Cell::Number(df_r));
         self.r_results.insert("mss".to_string(), Cell::Number(ss_b));
@@ -6634,37 +6872,242 @@ impl Interpreter {
             self.r_results.insert("df_bart".to_string(), Cell::Number(df_m));
             chi2_bart_opt = Some(chi2_bart);
         }
+        self.r_matrices.clear();
+        self.r_matrices.insert(
+            "ANOVA".to_string(),
+            StataMatrix {
+                rows: 3,
+                cols: 5,
+                data: vec![
+                    ss_b, df_m, ms_b, f_stat, p_val,
+                    ss_w, df_r, ms_w, f64::NAN, f64::NAN,
+                    ss_t, df_t, ms_t, f64::NAN, f64::NAN,
+                ],
+                row_names: vec![
+                    "Between".to_string(),
+                    "Within".to_string(),
+                    "Total".to_string(),
+                ],
+                col_names: vec![
+                    "SS".to_string(),
+                    "df".to_string(),
+                    "MS".to_string(),
+                    "F".to_string(),
+                    "Prob>F".to_string(),
+                ],
+                row_eqs: Vec::new(),
+                col_eqs: Vec::new(),
+            },
+        );
+
         if !quiet {
-            let ss_t = ss_b + ss_w;
-            let df_t = df_m + df_r;
-            let ms_t = ss_t / df_t;
-            println!("                        Analysis of variance");
-            println!("    Source              SS         df      MS            F     Prob > F");
-            println!("------------------------------------------------------------------------");
-            println!(
-                "Between groups     {:>10}  {:>6.0}  {:>10}   {:>7.2}    {:>6.4}",
-                coef_table::fmt_g(ss_b, 11),
-                df_m,
-                coef_table::fmt_g(ms_b, 11),
-                f_stat,
-                p_val,
-            );
-            println!(
-                " Within groups     {:>10}  {:>6.0}  {:>10}",
-                coef_table::fmt_g(ss_w, 11),
-                df_r,
-                coef_table::fmt_g(ms_w, 11),
-            );
-            println!("------------------------------------------------------------------------");
-            println!(
-                "    Total          {:>10}  {:>6.0}  {:>10}",
-                coef_table::fmt_g(ss_t, 11),
-                df_t,
-                coef_table::fmt_g(ms_t, 11),
-            );
-            if let Some(cb) = chi2_bart_opt {
-                let pb = chi2_sf(cb, df_m);
-                println!("Bartlett's equal-variances test: chi2({df_m:.0}) = {cb:>8.4}   Prob>chi2 = {pb:.3}");
+            if is_aweight {
+                println!("(analytic weights assumed)");
+            }
+            if tabulate {
+                let y_fmt_low = y_fmt.trim().to_ascii_lowercase();
+                let use_y_fmt = y_fmt_low.ends_with('f') || y_fmt_low.ends_with("fc");
+                let fmt_stat = |v: f64| -> String {
+                    if use_y_fmt {
+                        format_cell_with_stata_fmt(&Cell::Number(v), &y_fmt)
+                            .trim()
+                            .to_string()
+                    } else {
+                        coef_table::fmt_g(v, 10)
+                    }
+                };
+                let tot_sd = if is_aweight {
+                    let sst_raw: f64 = groups_data
+                        .iter()
+                        .flat_map(|(_, g)| g.iter().map(|&(y, w)| w * (y - grand_mean).powi(2)))
+                        .sum();
+                    if total_obs >= 2 {
+                        (sst_raw / (sum_raw_w * ((total_obs - 1) as f64 / total_obs as f64))).sqrt()
+                    } else {
+                        0.0
+                    }
+                } else if w_total > 1.0 {
+                    (ss_t / (w_total - 1.0)).sqrt()
+                } else {
+                    0.0
+                };
+                let lbl_w = grp_stats
+                    .iter()
+                    .map(|(l, ..)| l.len())
+                    .max()
+                    .unwrap_or(5)
+                    .max(g_title.len())
+                    .max(5);
+                println!("{}Summary of {y_title}", " ".repeat(lbl_w.saturating_sub(2)));
+                let mut hdr = format!("{g_title:>lbl_w$}");
+                if show_means {
+                    hdr.push_str(&format!("  {:>10}", "Mean"));
+                }
+                if show_std {
+                    hdr.push_str(&format!("  {:>10}", "Std. dev."));
+                }
+                if show_freq {
+                    hdr.push_str(&format!("  {:>11}", "Freq."));
+                }
+                if show_obs {
+                    hdr.push_str(&format!("  {:>6}", "Obs"));
+                }
+                let sep_len = hdr.len();
+                println!("{hdr}");
+                println!("{}", "-".repeat(sep_len));
+                for (lbl, gm, sd_g, raw_wg, _norm_wg, ng) in &grp_stats {
+                    let mut line = format!("{lbl:>lbl_w$}");
+                    if show_means {
+                        line.push_str(&format!("  {:>10}", fmt_stat(*gm)));
+                    }
+                    if show_std {
+                        line.push_str(&format!("  {:>10}", fmt_stat(*sd_g)));
+                    }
+                    if show_freq {
+                        let fs = if (raw_wg - raw_wg.round()).abs() < 1e-6 {
+                            format!("{:.0}", raw_wg.round())
+                        } else {
+                            coef_table::fmt_g(*raw_wg, 11)
+                        };
+                        line.push_str(&format!("  {:>11}", fs));
+                    }
+                    if show_obs {
+                        line.push_str(&format!("  {:>6}", ng));
+                    }
+                    println!("{line}");
+                }
+                println!("{}", "-".repeat(sep_len));
+                let mut tot_line = format!("{:>lbl_w$}", "Total");
+                if show_means {
+                    tot_line.push_str(&format!("  {:>10}", fmt_stat(grand_mean)));
+                }
+                if show_std {
+                    tot_line.push_str(&format!("  {:>10}", fmt_stat(tot_sd)));
+                }
+                if show_freq {
+                    let fs = if (sum_raw_w - sum_raw_w.round()).abs() < 1e-6 {
+                        format!("{:.0}", sum_raw_w.round())
+                    } else {
+                        coef_table::fmt_g(sum_raw_w, 11)
+                    };
+                    tot_line.push_str(&format!("  {:>11}", fs));
+                }
+                if show_obs {
+                    tot_line.push_str(&format!("  {:>6}", total_obs));
+                }
+                println!("{tot_line}");
+            }
+            if !noanova {
+                println!("                        Analysis of variance");
+                println!("    Source              SS         df      MS            F     Prob > F");
+                println!("------------------------------------------------------------------------");
+                println!(
+                    "Between groups     {:>10}  {:>6.0}  {:>10}   {:>7.2}    {:>6.4}",
+                    coef_table::fmt_g(ss_b, 11),
+                    df_m,
+                    coef_table::fmt_g(ms_b, 11),
+                    f_stat,
+                    p_val,
+                );
+                println!(
+                    " Within groups     {:>10}  {:>6.0}  {:>10}",
+                    coef_table::fmt_g(ss_w, 11),
+                    df_r,
+                    coef_table::fmt_g(ms_w, 11),
+                );
+                println!("------------------------------------------------------------------------");
+                println!(
+                    "    Total          {:>10}  {:>6.0}  {:>10}",
+                    coef_table::fmt_g(ss_t, 11),
+                    df_t,
+                    coef_table::fmt_g(ms_t, 11),
+                );
+                if let Some(cb) = chi2_bart_opt {
+                    let pb = chi2_sf(cb, df_m);
+                    println!(
+                        "Bartlett's equal-variances test: chi2({df_m:.0}) = {cb:>8.4}   Prob>chi2 = {pb:.3}"
+                    );
+                }
+            }
+            let n_comp = (k * (k - 1)) as f64 / 2.0;
+            let print_mc = |method_label: &str, mode: u8| {
+                println!("                Comparison of {y_title} by {g_title}");
+                println!("                               ({method_label})");
+                let max_lbl = grp_stats
+                    .iter()
+                    .map(|(l, ..)| l.len())
+                    .max()
+                    .unwrap_or(8)
+                    .max(9);
+                let col_w = 10usize;
+                let step = if wrap { k.saturating_sub(1).max(1) } else { 6 };
+                let mut j_start = 0usize;
+                while j_start < k - 1 {
+                    let j_end = (j_start + step).min(k - 1);
+                    println!("{:>max_lbl$}", "Row Mean-");
+                    let mut hdr = format!("{:>max_lbl$}", "Col Mean");
+                    for col_idx in j_start..j_end {
+                        hdr.push_str(&format!("  {:>col_w$}", grp_stats[col_idx].0));
+                    }
+                    println!("{hdr}");
+                    println!(
+                        "{}",
+                        "-".repeat(max_lbl + (j_end - j_start) * (col_w + 2))
+                    );
+                    for i in (j_start + 1)..k {
+                        let row_col_end = i.min(j_end);
+                        let mut diff_line = format!("{:>max_lbl$}", grp_stats[i].0);
+                        let mut p_line = format!("{:>max_lbl$}", "");
+                        for j in j_start..row_col_end {
+                            let diff = grp_stats[i].1 - grp_stats[j].1;
+                            let wi = grp_stats[i].4;
+                            let wj = grp_stats[j].4;
+                            let se = (ms_w * (1.0 / wi + 1.0 / wj)).sqrt();
+                            let t_sq = if se > 0.0 { (diff / se).powi(2) } else { f64::INFINITY };
+                            let adj_p = match mode {
+                                0 => {
+                                    // Bonferroni
+                                    let e = if t_sq.is_finite() { f_sf(t_sq, 1.0, df_r) } else { 0.0 };
+                                    (e * n_comp).min(1.0)
+                                }
+                                1 => {
+                                    // Scheffe
+                                    if t_sq.is_finite() {
+                                        f_sf(t_sq / df_m, df_m, df_r)
+                                    } else {
+                                        0.0
+                                    }
+                                }
+                                _ => {
+                                    // Sidak
+                                    let e = if t_sq.is_finite() { f_sf(t_sq, 1.0, df_r) } else { 0.0 };
+                                    if e >= 1.0 {
+                                        1.0
+                                    } else {
+                                        (-(n_comp * (-e).ln_1p()).exp_m1()).clamp(0.0, 1.0)
+                                    }
+                                }
+                            };
+                            diff_line.push_str(&format!("  {:>col_w$}", coef_table::fmt_g(diff, 8)));
+                            p_line.push_str(&format!("  {:>col_w$.3}", adj_p));
+                        }
+                        println!("{diff_line}");
+                        println!("{p_line}");
+                        if i + 1 < k {
+                            println!();
+                        }
+                    }
+                    j_start = j_end;
+                }
+            };
+            if bonferroni {
+                print_mc("Bonferroni", 0);
+            }
+            if scheffe {
+                print_mc("Scheffe", 1);
+            }
+            if sidak {
+                print_mc("Sidak", 2);
             }
         }
         Ok(())

@@ -471,6 +471,7 @@ impl Interpreter {
             }
         }
         let is_tpoisson = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "tpoisson");
+        let is_zip = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "zip");
         let is_zinb = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "zinb");
         let is_ziologit = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "ziologit");
         let is_zioprobit = matches!(reg.extra_e.get("cmd"), Some(Cell::String(c)) if c == "zioprobit");
@@ -480,6 +481,40 @@ impl Interpreter {
             .unwrap_or_default();
         let predict_cm = is_tpoisson && predict_low == "cm";
         let predict_zinb_pr = is_zinb && predict_low == "pr";
+        #[derive(Clone, Copy)]
+        enum ZipMarginsPredict {
+            Count,
+            InflatePr,
+            Range(Option<f64>, Option<f64>),
+        }
+        let predict_zip_mode: Option<ZipMarginsPredict> = if is_zip {
+            if predict_low.is_empty() || predict_low == "n" || predict_low == "ir" {
+                Some(ZipMarginsPredict::Count)
+            } else if predict_low == "pr" {
+                Some(ZipMarginsPredict::InflatePr)
+            } else if let Some(b_inner) =
+                predict_low.strip_prefix("pr(").and_then(|s| s.strip_suffix(')'))
+            {
+                let pb = |s: &str| {
+                    let t = s.trim();
+                    if t == "." || t.is_empty() {
+                        None
+                    } else {
+                        t.parse::<f64>().ok()
+                    }
+                };
+                if let Some((a_s, b_s)) = b_inner.split_once(',') {
+                    Some(ZipMarginsPredict::Range(pb(a_s), pb(b_s)))
+                } else {
+                    let v = pb(b_inner);
+                    Some(ZipMarginsPredict::Range(v, v))
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let predict_zio_pns = (is_ziologit || is_zioprobit)
             && matches!(predict_low.as_str(), "pns" | "pnpar" | "ps" | "ppar");
         let predict_zio_susceptible = matches!(predict_low.as_str(), "ps" | "ppar");
@@ -570,8 +605,11 @@ impl Interpreter {
             let m_idx = non_base.iter().position(|&c| (c - outcome).abs() < 1e-9)?;
             Some((etas[m_idx] - max_eta).exp() / sum_exp)
         };
-        let is_special_predict =
-            predict_zio_pns || predict_zinb_pr || predict_cm || predict_ystar_bounds.is_some();
+        let is_special_predict = predict_zio_pns
+            || predict_zinb_pr
+            || predict_zip_mode.is_some()
+            || predict_cm
+            || predict_ystar_bounds.is_some();
 
         let hetoprobit_cat_idx: Option<usize> = if is_hetoprobit {
             predict_outcome.and_then(|oc| reg.categories.iter().position(|&c| (c - oc).abs() < 1e-9))
@@ -643,6 +681,46 @@ impl Interpreter {
                     }
                 }
                 return Some(1.0 / (1.0 + (-zeta).exp()));
+            }
+            if let Some(zmode) = predict_zip_mode {
+                let use_probit =
+                    matches!(reg.extra_e.get("inflate"), Some(Cell::String(s)) if s == "probit");
+                let mut xb = 0.0;
+                let mut zeta = 0.0;
+                for (nm, &cf) in reg.term_names.iter().zip(coefs.iter()) {
+                    if nm == "/lnalpha" {
+                        continue;
+                    } else if let Some(t) = nm.strip_prefix("inflate:") {
+                        zeta += cf * eval_row_named_term(row, t)?;
+                    } else {
+                        let t = nm.split_once(':').map(|(_, r)| r).unwrap_or(nm);
+                        xb += cf * eval_row_named_term(row, t)?;
+                    }
+                }
+                if !matches!(predict_low.as_str(), "ir") {
+                    if let Some(oc) = reg.offset_col {
+                        let ov = row.get(oc).and_then(Cell::as_number)?;
+                        if reg.offset_is_log {
+                            if ov <= 0.0 {
+                                return None;
+                            }
+                            xb += ov.ln();
+                        } else {
+                            xb += ov;
+                        }
+                    }
+                }
+                let p_inf = if use_probit {
+                    normal_cdf(zeta)
+                } else {
+                    1.0 / (1.0 + (-zeta).exp())
+                };
+                let mu = xb.clamp(-30.0, 30.0).exp();
+                return Some(match zmode {
+                    ZipMarginsPredict::Count => (1.0 - p_inf) * mu,
+                    ZipMarginsPredict::InflatePr => p_inf,
+                    ZipMarginsPredict::Range(lo, hi) => zip_prob_range(p_inf, mu, lo, hi),
+                });
             }
             if predict_cm {
                 let mut eta = 0.0;
@@ -2081,6 +2159,20 @@ impl Interpreter {
             println!("Model VCE: {vce_label}");
             if is_hetoprobit && predict_sigma {
                 println!("Expression: Heteroskedastic standard deviation, predict(sigma)");
+            } else if let Some(zmode) = predict_zip_mode {
+                match zmode {
+                    ZipMarginsPredict::Count => {
+                        let lbl = if predict_low == "ir" { "ir" } else { "n" };
+                        println!("Expression: Predicted number of events, predict({lbl})");
+                    }
+                    ZipMarginsPredict::InflatePr => {
+                        println!("Expression: Pr(always zero), predict(pr)");
+                    }
+                    ZipMarginsPredict::Range(_, _) => {
+                        let p_raw = predict_opt_raw.as_deref().unwrap_or("pr");
+                        println!("Expression: Pr({}), predict({p_raw})", reg.depvar_name);
+                    }
+                }
             } else if predict_zinb_pr {
                 println!("Expression: Pr({}=0), predict(pr)", reg.depvar_name);
             } else if predict_zio_pns {
@@ -4914,8 +5006,73 @@ impl Interpreter {
             }
             false
         };
+        let rewrite_bare_eq_refs = |expr: &str| -> String {
+            let bytes = expr.as_bytes();
+            let mut out = String::with_capacity(expr.len() + 16);
+            let mut i = 0usize;
+            let mut in_str = false;
+            while i < bytes.len() {
+                let ch = bytes[i];
+                if ch == b'"' {
+                    in_str = !in_str;
+                    out.push('"');
+                    i += 1;
+                    continue;
+                }
+                if !in_str && ch == b'[' {
+                    // Check preceding non-whitespace token (if any).
+                    let prev_non_ws = out.trim_end();
+                    let is_subscript = prev_non_ws
+                        .bytes()
+                        .last()
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+                    let is_b_or_se = if is_subscript {
+                        let tok_start = prev_non_ws
+                            .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                            .map(|p| p + 1)
+                            .unwrap_or(0);
+                        let ptok = &prev_non_ws[tok_start..];
+                        ptok == "_b" || ptok == "_se" || ptok == "_coef"
+                    } else {
+                        false
+                    };
+                    if !is_subscript && !is_b_or_se {
+                        if let Some(rel_close) = expr[i + 1..].find(']') {
+                            let eq = expr[i + 1..i + 1 + rel_close].trim();
+                            let after = i + 1 + rel_close + 1;
+                            if !eq.is_empty() && after < bytes.len() {
+                                let mut j = after;
+                                while j < bytes.len()
+                                    && (bytes[j].is_ascii_alphanumeric()
+                                        || bytes[j] == b'_'
+                                        || bytes[j] == b'.'
+                                        || bytes[j] == b'#')
+                                {
+                                    j += 1;
+                                }
+                                if j > after {
+                                    let var = &expr[after..j];
+                                    out.push_str("_b[");
+                                    out.push_str(eq);
+                                    out.push(':');
+                                    out.push_str(var);
+                                    out.push(']');
+                                    i = j;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                let c = expr[i..].chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+            out
+        };
         let mut diff_exprs = Vec::new();
         for item in raw_items {
+            let item = rewrite_bare_eq_refs(&item);
             if has_bare_var_ref(&item) {
                 return Err(rc_err(
                     198,
@@ -5280,7 +5437,80 @@ impl Interpreter {
                 }
             }
         }
-        let reg = self.active_regression_or_eclass()?;
+        let is_rocfit = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "rocfit");
+        let reg = if is_rocfit {
+            let b = self
+                .e_matrices
+                .get("b")
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let v = self
+                .e_matrices
+                .get("V")
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let p_b = b.cols;
+            if b.rows != 1 || v.rows != p_b || v.cols != p_b {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            let term_names: Vec<String> = (0..p_b)
+                .map(|j| {
+                    let cn = b.col_names.get(j).map(String::as_str).unwrap_or("");
+                    let eq = b.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                    if !eq.is_empty() && eq != "_" {
+                        format!("{eq}:{cn}")
+                    } else if cn == "intercept" || cn == "slope" {
+                        format!("{cn}:_cons")
+                    } else if cn.is_empty() {
+                        format!("c{}", j + 1)
+                    } else {
+                        cn.to_string()
+                    }
+                })
+                .collect();
+            let coefs = b.data.clone();
+            let mut vcov = vec![vec![0.0; p_b]; p_b];
+            let mut ses = vec![0.0; p_b];
+            for (i, row) in vcov.iter_mut().enumerate() {
+                row.copy_from_slice(&v.data[i * p_b..(i + 1) * p_b]);
+                ses[i] = row[i].max(0.0).sqrt();
+            }
+            FittedRegression {
+                kind: ModelKind::Mlogit,
+                depvar_col: 0,
+                depvar_name: String::new(),
+                term_names,
+                terms: Vec::new(),
+                coefs,
+                ses,
+                vcov,
+                noconstant: true,
+                sample_mask: self.e_sample.clone().unwrap_or_default(),
+                n_obs: self.e_results.get("N").and_then(Cell::as_number).unwrap_or(0.0) as usize,
+                df_m: 0,
+                df_r: 0,
+                df_a: None,
+                absvar: None,
+                mss: 0.0,
+                rss: 0.0,
+                r2: 0.0,
+                r2_a: 0.0,
+                rmse: 0.0,
+                f_stat: None,
+                ll: None,
+                ll_0: None,
+                chi2: None,
+                r2_p: None,
+                rank: p_b,
+                vce: VceMode::Oim,
+                n_clust: None,
+                offset_col: None,
+                offset_is_log: false,
+                categories: Vec::new(),
+                base_outcome: None,
+                extra_e: HashMap::new(),
+            }
+        } else {
+            self.active_regression_or_eclass()?
+        };
         let param_names: Vec<String> = reg
             .param_names()
             .into_iter()
@@ -8204,6 +8434,10 @@ impl Interpreter {
                 if mode.is_none() {
                     mode = Some("xb");
                 }
+            } else if is_zip && opt.eq_ignore_ascii_case("n") {
+                mode = Some("n");
+            } else if is_zip && opt.eq_ignore_ascii_case("ir") {
+                mode = Some("ir");
             } else if opt.eq_ignore_ascii_case("pr")
                 || opt.eq_ignore_ascii_case("p")
                 || opt.eq_ignore_ascii_case("pc1")
@@ -8310,7 +8544,6 @@ impl Interpreter {
                 interval_bounds = Some((parse_b(a_s)?, parse_b(b_s)?));
                 mode = Some("trunc_e");
             } else if let Some(inner) = parse_paren_option(&opt, &["pr"]) {
-                let (a_s, b_s) = inner.split_once(',').ok_or_else(|| format!("invalid pr({inner})"))?;
                 let parse_bv = |s: &str| -> (Option<f64>, Option<String>) {
                     let t = s.trim();
                     if t == "." || t.is_empty() {
@@ -8321,13 +8554,21 @@ impl Interpreter {
                         (None, Some(t.to_string()))
                     }
                 };
-                let (la, va) = parse_bv(a_s);
-                let (lb, vb) = parse_bv(b_s);
-                interval_bounds = Some((la, lb));
-                if va.is_some() || vb.is_some() {
-                    interval_bound_vars = Some((va, vb));
+                if let Some((a_s, b_s)) = inner.split_once(',') {
+                    let (la, va) = parse_bv(a_s);
+                    let (lb, vb) = parse_bv(b_s);
+                    interval_bounds = Some((la, lb));
+                    if va.is_some() || vb.is_some() {
+                        interval_bound_vars = Some((va, vb));
+                    }
+                    mode = Some(if is_zip { "zip_pr_range" } else { "trunc_pr" });
+                } else if is_zip {
+                    let (la, _) = parse_bv(&inner);
+                    interval_bounds = Some((la, la));
+                    mode = Some("zip_pr_range");
+                } else {
+                    return Err(format!("invalid pr({inner})"));
                 }
-                mode = Some("trunc_pr");
             } else {
                 return Err(format!("predict option is not implemented: {opt}"));
             }
@@ -8557,6 +8798,79 @@ impl Interpreter {
                 }
             }
         }
+        // Multi-equation analytical scores for `zip` (`predict stub*, scores` or `v1 v2, scores`)
+        if mode == Some("score") && is_zip {
+            let score_vars: Vec<String> = if newvars.len() == 1 && newvars[0].ends_with('*') {
+                let stub = newvars[0].trim_end_matches('*');
+                vec![format!("{stub}1"), format!("{stub}2")]
+            } else {
+                newvars.clone()
+            };
+            if score_vars.len() != 2 {
+                return Err(rc_err(
+                    198,
+                    format!(
+                        "predict requires 2 variable names for 2 equations, got {}",
+                        score_vars.len()
+                    ),
+                ));
+            }
+            let col_vals: Vec<Vec<Cell>> = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let n_rows = ds.row_count();
+                let mut cols = vec![vec![Cell::Missing; n_rows]; 2];
+                for r in 0..n_rows {
+                    if !mask[r] {
+                        continue;
+                    }
+                    let Some(yv) = ds.rows[r][fitted.depvar_col].as_number() else {
+                        continue;
+                    };
+                    let Some((xb, zg, p_inf, mu, use_probit)) =
+                        zip_row_stats(&fitted, ds, r, !nooffset)
+                    else {
+                        continue;
+                    };
+                    let _ = xb;
+                    let f_i = p_inf.clamp(1e-15, 1.0 - 1e-15);
+                    let df_i = if use_probit {
+                        (-0.5 * zg * zg).exp() / (2.0 * std::f64::consts::PI).sqrt()
+                    } else {
+                        f_i * (1.0 - f_i)
+                    };
+                    if yv == 0.0 {
+                        let e_ml = (-mu).exp();
+                        let p0 = (f_i + (1.0 - f_i) * e_ml).max(1e-300);
+                        cols[0][r] = Cell::Number(-(1.0 - f_i) * e_ml * mu / p0);
+                        cols[1][r] = Cell::Number((1.0 - e_ml) * df_i / p0);
+                    } else {
+                        cols[0][r] = Cell::Number(yv - mu);
+                        cols[1][r] = Cell::Number(-df_i / (1.0 - f_i));
+                    }
+                }
+                cols
+            };
+            let ds_mut = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            for (nv, vals) in score_vars.iter().zip(col_vals.into_iter()) {
+                let n_miss = vals.iter().filter(|c| c.is_missing()).count();
+                ds_mut.add_variable(nv.clone(), storage_type, vals)?;
+                if n_miss > 0 && !self.options.quiet {
+                    if n_miss == 1 {
+                        println!("(1 missing value generated)");
+                    } else {
+                        println!("({n_miss} missing values generated)");
+                    }
+                }
+            }
+            return Ok(());
+        }
         // Multi-equation analytical scores for `ologit` (`predict double stub*, scores` or `(v1 ... vK), scores`)
         if mode == Some("score") && fitted.kind == ModelKind::Ologit {
             let n_cats = fitted.categories.len();
@@ -8708,7 +9022,9 @@ impl Interpreter {
             }
         }
         if mode.is_none() && !self.options.quiet {
-            if is_churdle {
+            if is_zip {
+                println!("(option n assumed; predicted number of events)");
+            } else if is_churdle {
                 println!("(statistic ystar assumed; unconditional expected value of {})", fitted.depvar_name);
             } else {
                 match fitted.kind {
@@ -8728,7 +9044,9 @@ impl Interpreter {
                 }
             }
         }
-        let effective_mode = mode.unwrap_or(if is_glm {
+        let effective_mode = mode.unwrap_or(if is_zip {
+            "n"
+        } else if is_glm {
             "mu"
         } else if is_churdle {
             "ystar"
@@ -9238,6 +9556,65 @@ impl Interpreter {
                                 }
                             }
                         }
+                        "n" if is_zip => {
+                            zip_row_stats(&fitted, dataset, row_idx, !nooffset)
+                                .map(|(_, _, p_inf, mu, _)| (1.0 - p_inf) * mu)
+                        }
+                        "ir" if is_zip => {
+                            zip_row_stats(&fitted, dataset, row_idx, false)
+                                .map(|(_, _, p_inf, mu, _)| (1.0 - p_inf) * mu)
+                        }
+                        "pr" if is_zip => {
+                            zip_row_stats(&fitted, dataset, row_idx, !nooffset)
+                                .map(|(_, _, p_inf, _, _)| p_inf)
+                        }
+                        "zip_pr_range" if is_zip => {
+                            let (lo, hi) = interval_bounds.unwrap_or((None, None));
+                            zip_row_stats(&fitted, dataset, row_idx, !nooffset)
+                                .map(|(_, _, p_inf, mu, _)| zip_prob_range(p_inf, mu, lo, hi))
+                        }
+                        "xb" if is_zip => {
+                            zip_row_stats(&fitted, dataset, row_idx, !nooffset)
+                                .map(|(xb, _, _, _, _)| xb)
+                        }
+                        "stdp" if is_zip => {
+                            let names = fitted.param_names();
+                            let mut c_idx: Vec<usize> = Vec::new();
+                            let mut c_x: Vec<f64> = Vec::new();
+                            let mut ok = true;
+                            for (j, nm) in names.iter().enumerate() {
+                                if nm == "/lnalpha" || nm.starts_with("inflate:") {
+                                    continue;
+                                }
+                                let bare = nm
+                                    .strip_prefix("count:")
+                                    .or_else(|| nm.split_once(':').map(|(_, r)| r))
+                                    .unwrap_or(nm);
+                                match zip_eval_term(dataset, row_idx, bare) {
+                                    Some(v) => {
+                                        c_idx.push(j);
+                                        c_x.push(v);
+                                    }
+                                    None => {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if ok && !c_idx.is_empty() {
+                                let mut var = 0.0;
+                                for a in 0..c_idx.len() {
+                                    for b in 0..c_idx.len() {
+                                        if let Some(v) = fitted.vcov.get(c_idx[a]).and_then(|r| r.get(c_idx[b])) {
+                                            var += c_x[a] * v * c_x[b];
+                                        }
+                                    }
+                                }
+                                if var.is_finite() { Some(var.max(0.0).sqrt()) } else { None }
+                            } else {
+                                None
+                            }
+                        }
                         "stdp" => fitted.predict_stdp(dataset, row_idx),
                         "stdf" => fitted
                             .predict_stdp(dataset, row_idx)
@@ -9365,7 +9742,7 @@ impl Interpreter {
                                 _ => None,
                             }
                         }
-                        "pr" if is_zip || is_zinb => {
+                        "pr" if is_zinb => {
                             let want_zero_pr = options.to_ascii_lowercase().split_whitespace().any(|t| t == "pr");
                             let names = fitted.param_names();
                             let mut xb = 0.0_f64;
@@ -14392,5 +14769,144 @@ fn format_diag_term_label(dataset: &Dataset, raw_name: &str) -> (Option<String>,
         }
     }
     (None, raw_name.to_string())
+}
+
+fn zip_ln_factorial(k: i64) -> f64 {
+    if k <= 1 {
+        return 0.0;
+    }
+    if k <= 1000 {
+        let mut s = 0.0;
+        for i in 2..=k {
+            s += (i as f64).ln();
+        }
+        return s;
+    }
+    let x = k as f64;
+    // Stirling series accurate to <1e-14 for x > 1000
+    x * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI * x).ln() + 1.0 / (12.0 * x)
+}
+
+fn zip_pmf(p_inf: f64, mu: f64, k: i64) -> f64 {
+    if k < 0 {
+        return 0.0;
+    }
+    if k == 0 {
+        return p_inf + (1.0 - p_inf) * (-mu).exp();
+    }
+    if mu <= 0.0 {
+        return 0.0;
+    }
+    (1.0 - p_inf) * ((k as f64) * mu.ln() - mu - zip_ln_factorial(k)).exp()
+}
+
+fn zip_prob_range(p_inf: f64, mu: f64, lo: Option<f64>, hi: Option<f64>) -> f64 {
+    let max_k = ((mu + 20.0 * mu.sqrt() + 50.0).ceil() as i64).max(100);
+    match (lo, hi) {
+        (None, None) => 1.0,
+        (Some(a), None) => {
+            let k_lo = a.ceil() as i64;
+            if k_lo <= 0 {
+                return 1.0;
+            }
+            let cap = k_lo.min(max_k + 1);
+            let below: f64 = (0..cap).map(|k| zip_pmf(p_inf, mu, k)).sum();
+            (1.0 - below).clamp(0.0, 1.0)
+        }
+        (None, Some(b)) => {
+            let k_hi = b.floor() as i64;
+            if k_hi < 0 {
+                return 0.0;
+            }
+            let cap = k_hi.min(max_k);
+            (0..=cap).map(|k| zip_pmf(p_inf, mu, k)).sum::<f64>().clamp(0.0, 1.0)
+        }
+        (Some(a), Some(b)) => {
+            let k_lo = (a.ceil() as i64).max(0);
+            let k_hi = b.floor() as i64;
+            if k_hi < k_lo {
+                return 0.0;
+            }
+            let cap = k_hi.min(max_k);
+            if cap < k_lo {
+                return 0.0;
+            }
+            (k_lo..=cap).map(|k| zip_pmf(p_inf, mu, k)).sum::<f64>().clamp(0.0, 1.0)
+        }
+    }
+}
+
+fn zip_eval_term(dataset: &Dataset, row_idx: usize, nm: &str) -> Option<f64> {
+    let t = nm.trim();
+    if t == "_cons" {
+        return Some(1.0);
+    }
+    if t.contains('#') {
+        let mut prod = 1.0;
+        for part in t.split('#') {
+            prod *= zip_eval_term(dataset, row_idx, part)?;
+        }
+        return Some(prod);
+    }
+    if let Some((lvl_s, vn)) = t.split_once('.') {
+        let code_s = lvl_s.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '-' && c != '.');
+        if code_s.is_empty() {
+            let cidx = dataset.column_index(vn).ok()?;
+            dataset.rows[row_idx][cidx].as_number()
+        } else {
+            let lvl = code_s.parse::<f64>().ok()?;
+            let cidx = dataset.column_index(vn).ok()?;
+            let v = dataset.rows[row_idx][cidx].as_number()?;
+            Some(if (v - lvl).abs() < 1e-9 { 1.0 } else { 0.0 })
+        }
+    } else {
+        let cidx = dataset.column_index(t).ok()?;
+        dataset.rows[row_idx][cidx].as_number()
+    }
+}
+
+fn zip_row_stats(
+    fitted: &FittedRegression,
+    dataset: &Dataset,
+    row_idx: usize,
+    include_offset: bool,
+) -> Option<(f64, f64, f64, f64, bool)> {
+    let use_probit = matches!(fitted.extra_e.get("inflate"), Some(Cell::String(s)) if s == "probit");
+    let names = fitted.param_names();
+    let mut xb = 0.0_f64;
+    let mut zg = 0.0_f64;
+    for (nm, &coef) in names.iter().zip(fitted.coefs.iter()) {
+        if nm == "/lnalpha" {
+            continue;
+        } else if let Some(bare) = nm.strip_prefix("inflate:") {
+            zg += coef * zip_eval_term(dataset, row_idx, bare)?;
+        } else {
+            let bare = nm
+                .strip_prefix("count:")
+                .or_else(|| nm.split_once(':').map(|(_, r)| r))
+                .unwrap_or(nm);
+            xb += coef * zip_eval_term(dataset, row_idx, bare)?;
+        }
+    }
+    if include_offset {
+        if let Some(oc) = fitted.offset_col {
+            let ov = dataset.rows[row_idx].get(oc).and_then(Cell::as_number)?;
+            if fitted.offset_is_log {
+                if ov <= 0.0 {
+                    return None;
+                }
+                xb += ov.ln();
+            } else {
+                xb += ov;
+            }
+        }
+    }
+    let p_inf = if use_probit {
+        normal_cdf(zg)
+    } else {
+        1.0 / (1.0 + (-zg).exp())
+    };
+    let mu = xb.clamp(-30.0, 30.0).exp();
+    Some((xb, zg, p_inf, mu, use_probit))
 }
 
