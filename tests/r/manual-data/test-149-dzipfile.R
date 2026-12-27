@@ -11,6 +11,7 @@
 test_that("dzipfile: manual example 1 zips top-level .dta files", {
   res <- run_manual_example(
     c(
+      "shell rm -f auto.dta",
       "zipfile *.dta, saving(myfiles)",
       "shell test -s myfiles.zip && echo ZIPOK",
       "display \"ARCHIVED=\" r(archived)",
@@ -34,6 +35,7 @@ test_that("dzipfile: manual example 1 zips top-level .dta files", {
 test_that("dzipfile: manual example 1 replaces archive and zips subdirectories", {
   res <- run_manual_example(
     c(
+      "shell rm -f auto.dta",
       "zipfile *.dta, saving(myfiles)",
       "zipfile ???/*.dta, saving(myfiles, replace)",
       "display \"ARCHIVED=\" r(archived)",
@@ -57,6 +59,7 @@ test_that("dzipfile: manual example 1 replaces archive and zips subdirectories",
 test_that("dzipfile: manual example 2 unzips myfiles and replaces existing files", {
   res <- run_manual_example(
     c(
+      "shell rm -f auto.dta",
       "zipfile *.dta, saving(myfiles)",
       "shell rm -f a.dta b.dta",
       "unzipfile myfiles, replace",

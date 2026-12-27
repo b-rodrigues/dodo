@@ -7546,6 +7546,138 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "language" | "lang" | "lan" | "la" => {
+                use dta::stata::dta::characteristic::CharacteristicTarget;
+                let (main, options) = split_comma(rest.trim());
+                let lang_name = main.trim();
+                let mut is_new = false;
+                let mut is_copy = false;
+                let mut is_rename = false;
+                let mut is_delete = false;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "new" {
+                        is_new = true;
+                    } else if low == "copy" {
+                        is_copy = true;
+                    } else if low == "rename" {
+                        is_rename = true;
+                    } else if low == "delete" || low == "del" {
+                        is_delete = true;
+                    }
+                }
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                let get_d = |d: &Dataset, k: &str| -> Option<String> {
+                    d.characteristics
+                        .iter()
+                        .find(|c| matches!(c.target(), CharacteristicTarget::Dataset) && c.name() == k)
+                        .map(|c| c.value().to_string())
+                };
+                let get_v = |d: &Dataset, vn: &str, k: &str| -> Option<String> {
+                    d.characteristics
+                        .iter()
+                        .find(|c| matches!(c.target(), CharacteristicTarget::Variable(v) if v == vn) && c.name() == k)
+                        .map(|c| c.value().to_string())
+                };
+                let save_cur = |d: &mut Dataset, cur: &str| {
+                    let lbl = d.dataset_label.clone();
+                    let _ = d.set_characteristic(CharacteristicTarget::Dataset, &format!("_lang_d_{cur}"), &lbl);
+                    let snap: Vec<(String, String, String)> = d
+                        .variables
+                        .iter()
+                        .map(|v| (v.name.clone(), v.label.clone(), v.value_label.clone()))
+                        .collect();
+                    for (vn, vl, vlab) in snap {
+                        let _ = d.set_characteristic(
+                            CharacteristicTarget::Variable(vn.clone()),
+                            &format!("_lang_v_{cur}"),
+                            &vl,
+                        );
+                        let _ = d.set_characteristic(
+                            CharacteristicTarget::Variable(vn),
+                            &format!("_lang_l_{cur}"),
+                            &vlab,
+                        );
+                    }
+                };
+                let load_lang = |d: &mut Dataset, lang: &str| {
+                    d.dataset_label = get_d(d, &format!("_lang_d_{lang}")).unwrap_or_default();
+                    let vnames: Vec<String> = d.variables.iter().map(|v| v.name.clone()).collect();
+                    for (idx, vn) in vnames.iter().enumerate() {
+                        let vl = get_v(d, vn, &format!("_lang_v_{lang}")).unwrap_or_default();
+                        let vlab = get_v(d, vn, &format!("_lang_l_{lang}")).unwrap_or_default();
+                        d.variables[idx].label = vl;
+                        d.variables[idx].value_label = vlab;
+                    }
+                };
+                let mut langs: Vec<String> = get_d(ds, "_lang_list")
+                    .map(|s| split_names(&s))
+                    .unwrap_or_default();
+                let cur = get_d(ds, "_lang_c").unwrap_or_else(|| "default".to_string());
+                if langs.is_empty() {
+                    langs.push(cur.clone());
+                }
+                if lang_name.is_empty() {
+                    if !self.options.quiet {
+                        println!("Language for variable and value labels");
+                        println!("  In this dataset, label language is currently set to: {cur}");
+                        println!("  Available languages:");
+                        for l in &langs {
+                            println!("    {l}");
+                        }
+                    }
+                    self.r_results.clear();
+                    self.r_results.insert("language".to_string(), Cell::String(cur));
+                    self.r_results.insert("languages".to_string(), Cell::String(langs.join(" ")));
+                    self.r_results.insert("k".to_string(), Cell::Number(langs.len() as f64));
+                    return Ok(());
+                }
+                if is_rename {
+                    save_cur(ds, &cur);
+                    if let Some(pos) = langs.iter().position(|l| l == &cur) {
+                        langs[pos] = lang_name.to_string();
+                    } else {
+                        langs.push(lang_name.to_string());
+                    }
+                    save_cur(ds, lang_name);
+                    let _ = ds.set_characteristic(CharacteristicTarget::Dataset, "_lang_c", lang_name);
+                    let _ = ds.set_characteristic(CharacteristicTarget::Dataset, "_lang_list", &langs.join(" "));
+                } else if is_new {
+                    save_cur(ds, &cur);
+                    if !langs.iter().any(|l| l == lang_name) {
+                        langs.push(lang_name.to_string());
+                    }
+                    if is_copy {
+                        save_cur(ds, lang_name);
+                    } else {
+                        ds.dataset_label.clear();
+                        for v in &mut ds.variables {
+                            v.label.clear();
+                            v.value_label.clear();
+                        }
+                        save_cur(ds, lang_name);
+                    }
+                    let _ = ds.set_characteristic(CharacteristicTarget::Dataset, "_lang_c", lang_name);
+                    let _ = ds.set_characteristic(CharacteristicTarget::Dataset, "_lang_list", &langs.join(" "));
+                } else if is_delete {
+                    if lang_name == cur {
+                        return Err(rc_err(198, "cannot delete currently active language"));
+                    }
+                    langs.retain(|l| l != lang_name);
+                    let _ = ds.set_characteristic(CharacteristicTarget::Dataset, "_lang_list", &langs.join(" "));
+                } else {
+                    if !langs.iter().any(|l| l == lang_name) {
+                        return Err(rc_err(111, format!("language {lang_name} not defined")));
+                    }
+                    save_cur(ds, &cur);
+                    load_lang(ds, lang_name);
+                    let _ = ds.set_characteristic(CharacteristicTarget::Dataset, "_lang_c", lang_name);
+                }
+                Ok(())
+            }
             other => Err(subcommand_err("label", other)),
         }
     }
