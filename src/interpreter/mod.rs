@@ -1474,6 +1474,10 @@ impl Interpreter {
                 self.exec_assertnested(rest)?;
                 Ok(Flow::Normal)
             }
+            "bcal" => {
+                self.exec_bcal(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "labelbook" => {
                 self.exec_labelbook(rest, quiet)?;
                 Ok(Flow::Normal)

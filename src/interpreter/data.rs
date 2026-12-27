@@ -3961,6 +3961,7 @@ impl Interpreter {
                         if (vfmt.starts_with("%td")
                             || vfmt.starts_with("%tc")
                             || vfmt.starts_with("%tC")
+                            || vfmt.starts_with("%tb")
                             || vfmt.starts_with("%tm")
                             || vfmt.starts_with("%tq")
                             || vfmt.starts_with("%th")
@@ -3968,7 +3969,8 @@ impl Interpreter {
                             || vfmt.starts_with("%ty")
                             || vfmt.starts_with("%-td")
                             || vfmt.starts_with("%-tc")
-                            || vfmt.starts_with("%-tC"))
+                            || vfmt.starts_with("%-tC")
+                            || vfmt.starts_with("%-tb"))
                             && num.is_finite()
                         {
                             let s = crate::expression::format_with_stata_fmt(*num, vfmt);

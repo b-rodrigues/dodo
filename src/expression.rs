@@ -346,6 +346,134 @@ const UTC_LEAP_SECOND_DAYS: &[f64] = &[
     13148.0, 13695.0, 14244.0, 16801.0, 17897.0, 19174.0, 20269.0, 20819.0,
 ];
 
+#[derive(Clone, Debug)]
+pub struct BusinessCalendar {
+    pub name: String,
+    pub purpose: String,
+    pub range_start: f64,
+    pub range_end: f64,
+    pub center_date: f64,
+    pub included_days: Vec<f64>, // sorted Stata daily dates
+    pub omitted_count: usize,
+    pub file_path: String,
+}
+
+impl BusinessCalendar {
+    pub fn bofd(&self, td: f64) -> Option<f64> {
+        let d = td.floor();
+        let center_idx = self.included_days.iter().position(|&x| (x - self.center_date).abs() < 0.5)?;
+        let idx = self.included_days.iter().position(|&x| (x - d).abs() < 0.5)?;
+        Some((idx as i64 - center_idx as i64) as f64)
+    }
+    pub fn dofb(&self, bday: f64) -> Option<f64> {
+        let center_idx = self.included_days.iter().position(|&x| (x - self.center_date).abs() < 0.5)? as i64;
+        let idx = center_idx + bday.floor() as i64;
+        if idx >= 0 && (idx as usize) < self.included_days.len() {
+            Some(self.included_days[idx as usize])
+        } else {
+            None
+        }
+    }
+}
+
+static BIZ_CALS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, BusinessCalendar>>> =
+    std::sync::OnceLock::new();
+
+pub fn biz_cal_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, BusinessCalendar>> {
+    BIZ_CALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> {
+    {
+        if let Ok(m) = biz_cal_map().lock() {
+            if let Some(c) = m.get(name) {
+                return Some(c.clone());
+            }
+        }
+    }
+    let path = dir.join(format!("{name}.stbcal"));
+    let text = std::fs::read_to_string(&path).ok()?;
+    let cal = parse_stbcal(name, &text, &path.display().to_string())?;
+    if let Ok(mut m) = biz_cal_map().lock() {
+        m.insert(name.to_string(), cal.clone());
+    }
+    Some(cal)
+}
+
+pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessCalendar> {
+    let mut purpose = String::new();
+    let mut range_start: Option<f64> = None;
+    let mut range_end: Option<f64> = None;
+    let mut center_date: Option<f64> = None;
+    let mut omit_dows: Vec<i64> = Vec::new();
+    let mut omit_dates: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('*') {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        if let Some(rest) = low.strip_prefix("purpose ") {
+            let off = line.len() - rest.len();
+            let raw_p = line[off..].trim();
+            purpose = raw_p.trim_matches('"').to_string();
+        } else if let Some(rest) = low.strip_prefix("range ") {
+            let toks: Vec<&str> = rest.split_whitespace().collect();
+            if toks.len() >= 2 {
+                range_start = parse_stata_td(toks[0]);
+                range_end = parse_stata_td(toks[1]);
+            }
+        } else if let Some(rest) = low.strip_prefix("centerdate ") {
+            center_date = parse_stata_td(rest.trim());
+        } else if let Some(rest) = low.strip_prefix("omit dayofweek") {
+            let inner = rest.trim().trim_start_matches('(').trim_end_matches(')');
+            for tok in inner.split_whitespace() {
+                let d = match tok.to_ascii_lowercase().as_str() {
+                    "su" | "sun" | "sunday" => Some(0),
+                    "mo" | "mon" | "monday" => Some(1),
+                    "tu" | "tue" | "tuesday" => Some(2),
+                    "we" | "wed" | "wednesday" => Some(3),
+                    "th" | "thu" | "thursday" => Some(4),
+                    "fr" | "fri" | "friday" => Some(5),
+                    "sa" | "sat" | "saturday" => Some(6),
+                    _ => None,
+                };
+                if let Some(dw) = d {
+                    omit_dows.push(dw);
+                }
+            }
+        } else if let Some(rest) = low.strip_prefix("omit date ") {
+            if let Some(d) = parse_stata_td(rest.trim()) {
+                omit_dates.insert(d.floor() as i64);
+            }
+        }
+    }
+    let rs = range_start?.floor() as i64;
+    let re = range_end?.floor() as i64;
+    let mut included_days = Vec::new();
+    let mut omitted_count = 0usize;
+    for d in rs..=re {
+        let dow = (d + 5).rem_euclid(7);
+        if omit_dows.contains(&dow) || omit_dates.contains(&d) {
+            omitted_count += 1;
+        } else {
+            included_days.push(d as f64);
+        }
+    }
+    let cd = center_date.unwrap_or_else(|| included_days.first().copied().unwrap_or(rs as f64));
+    Some(BusinessCalendar {
+        name: name.to_string(),
+        purpose,
+        range_start: rs as f64,
+        range_end: re as f64,
+        center_date: cd,
+        included_days,
+        omitted_count,
+        file_path: file_path.to_string(),
+    })
+}
+
 pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
     let normalized = quote_stata_date_pseudofns(text);
     let tokens = tokenize(&normalized)?;
@@ -2896,6 +3024,34 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             None => Ok(Cell::Missing),
         },
+        "bofd" => {
+            if values.len() < 2 {
+                return Err("bofd() requires 2 arguments".to_string());
+            }
+            let cname = string_arg(&values, 0)?.trim().to_string();
+            let Some(td) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::Missing);
+            };
+            let cal = load_stbcal_from_dir(&cname, env.cwd);
+            Ok(cal
+                .and_then(|c| c.bofd(td))
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "dofb" => {
+            if values.len() < 2 {
+                return Err("dofb() requires 2 arguments".to_string());
+            }
+            let Some(bd) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let cname = string_arg(&values, 1)?.trim().to_string();
+            let cal = load_stbcal_from_dir(&cname, env.cwd);
+            Ok(cal
+                .and_then(|c| c.dofb(bd))
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
         "hours" => match numeric_arg(&values, 0)? {
             Some(ms) => Ok(Cell::Number(ms / 3_600_000.0)),
             None => Ok(Cell::Missing),
@@ -4751,6 +4907,19 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
             }
         }
         return out;
+    }
+    if body_low.starts_with("tb") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        let cname = body[2..].split(':').next().unwrap_or("").trim();
+        let cal_opt = biz_cal_map().lock().ok().and_then(|m| m.get(cname).cloned());
+        if let Some(cal) = cal_opt {
+            if let Some(td) = cal.dofb(val) {
+                return format_with_stata_fmt(td, "%td");
+            }
+        }
+        return format!("{val}");
     }
     if body_low.starts_with("tm") {
         if !val.is_finite() {

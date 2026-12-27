@@ -3565,4 +3565,173 @@ impl Interpreter {
         self.data_changed = true;
         Ok(())
     }
+
+    /// `[D] bcal check|dir|describe|load|create`
+    pub(super) fn exec_bcal(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (sub, after) = split_word(trimmed);
+        let sub_low = sub.to_ascii_lowercase();
+        match sub_low.as_str() {
+            "check" => {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                for v in &ds.variables {
+                    if let Some(cal_name) = v.format.strip_prefix("%tb") {
+                        let cname = cal_name.split(':').next().unwrap_or(cal_name).trim();
+                        if !cname.is_empty() {
+                            let ok = crate::expression::load_stbcal_from_dir(cname, &self.cwd).is_some();
+                            if !quiet && !self.options.quiet {
+                                if ok {
+                                    println!("  %tb{cname}:  defined, used by variable {}", v.name);
+                                } else {
+                                    println!("  %tb{cname}:  NOT defined, used by variable {}", v.name);
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "dir" => {
+                let mut found: Vec<crate::expression::BusinessCalendar> = Vec::new();
+                if let Ok(entries) = std::fs::read_dir(&self.cwd) {
+                    for e in entries.flatten() {
+                        let p = e.path();
+                        if p.extension().and_then(|s| s.to_str()) == Some("stbcal") {
+                            if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                                if let Some(cal) = crate::expression::load_stbcal_from_dir(stem, &self.cwd) {
+                                    found.push(cal);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Ok(m) = crate::expression::biz_cal_map().lock() {
+                    for (k, v) in m.iter() {
+                        if !found.iter().any(|c| &c.name == k) {
+                            found.push(v.clone());
+                        }
+                    }
+                }
+                found.sort_by(|a, b| a.name.cmp(&b.name));
+                if !quiet && !self.options.quiet {
+                    for cal in &found {
+                        println!("  {}:  {}", cal.name, cal.file_path);
+                    }
+                }
+                Ok(())
+            }
+            "describe" | "des" => {
+                let cname = after.trim();
+                let cal = crate::expression::load_stbcal_from_dir(cname, &self.cwd)
+                    .ok_or_else(|| rc_err(601, format!("business calendar {cname} not found")))?;
+                if !quiet && !self.options.quiet {
+                    let rs = crate::expression::format_with_stata_fmt(cal.range_start, "%td");
+                    let re = crate::expression::format_with_stata_fmt(cal.range_end, "%td");
+                    println!("  Business calendar {} (format %tb{}):", cal.name, cal.name);
+                    println!("    Purpose:  {}", cal.purpose);
+                    println!("      Range:  {rs}  {re}");
+                    println!("    Omitted:  {} days", cal.omitted_count);
+                    println!("   Included:  {} days", cal.included_days.len());
+                }
+                Ok(())
+            }
+            "load" => {
+                let cname = after.trim();
+                crate::expression::load_stbcal_from_dir(cname, &self.cwd)
+                    .ok_or_else(|| rc_err(601, format!("business calendar {cname} not found")))?;
+                Ok(())
+            }
+            "create" => {
+                let (main, options) = split_comma(after);
+                let cname = strip_quotes(main.trim()).to_string();
+                if cname.is_empty() {
+                    return Err(rc_err(198, "bcal create requires a calendar name"));
+                }
+                let mut from_var: Option<String> = None;
+                let mut purpose = String::new();
+                let mut gen_var: Option<String> = None;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["from"]) {
+                        from_var = Some(inner.trim().to_string());
+                    } else if let Some(inner) = parse_paren_option(&opt, &["purpose", "pur"]) {
+                        purpose = strip_quotes(inner.trim()).to_string();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen", "g"]) {
+                        gen_var = Some(inner.trim().to_string());
+                    }
+                }
+                let fvar = from_var.ok_or_else(|| rc_err(198, "option from() required"))?;
+                let (rs, re, included_days) = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    let col = ds.column_index(&fvar)?;
+                    let mut set = std::collections::BTreeSet::<i64>::new();
+                    for row in &ds.rows {
+                        if let Some(v) = row[col].as_number() {
+                            if v.is_finite() {
+                                set.insert(v.floor() as i64);
+                            }
+                        }
+                    }
+                    if set.is_empty() {
+                        return Err(rc_err(2000, "no observations"));
+                    }
+                    let rs = *set.iter().next().unwrap();
+                    let re = *set.iter().next_back().unwrap();
+                    let inc: Vec<f64> = set.into_iter().map(|d| d as f64).collect();
+                    (rs as f64, re as f64, inc)
+                };
+                let omitted_count = ((re - rs) as usize + 1).saturating_sub(included_days.len());
+                let file_path = self.cwd.join(format!("{cname}.stbcal"));
+                let cal = crate::expression::BusinessCalendar {
+                    name: cname.clone(),
+                    purpose: purpose.clone(),
+                    range_start: rs,
+                    range_end: re,
+                    center_date: included_days[0],
+                    included_days,
+                    omitted_count,
+                    file_path: file_path.display().to_string(),
+                };
+                if let Ok(mut m) = crate::expression::biz_cal_map().lock() {
+                    m.insert(cname.clone(), cal.clone());
+                }
+                if let Some(ref gv) = gen_var {
+                    let ds = self.dataset.as_mut().unwrap();
+                    let fcol = ds.column_index(&fvar)?;
+                    let cells: Vec<Cell> = ds
+                        .rows
+                        .iter()
+                        .map(|row| match row[fcol].as_number() {
+                            Some(d) => cal.bofd(d).map(Cell::Number).unwrap_or(Cell::Missing),
+                            None => Cell::Missing,
+                        })
+                        .collect();
+                    ds.add_variable(gv.clone(), VariableType::Int, cells)?;
+                    if let Some(v) = ds.variables.last_mut() {
+                        v.format = format!("%tb{cname}");
+                    }
+                    self.data_changed = true;
+                }
+                if !quiet && !self.options.quiet {
+                    let rs_s = crate::expression::format_with_stata_fmt(cal.range_start, "%td");
+                    let re_s = crate::expression::format_with_stata_fmt(cal.range_end, "%td");
+                    println!("  Business calendar {} (format %tb{}):", cal.name, cal.name);
+                    println!("    Purpose:  {}", cal.purpose);
+                    println!("      Range:  {rs_s}  {re_s}");
+                    println!("    Omitted:  {} days", cal.omitted_count);
+                    println!("   Included:  {} days", cal.included_days.len());
+                    if let Some(gv) = gen_var {
+                        println!("  Variable {gv} created");
+                    }
+                }
+                Ok(())
+            }
+            other => Err(subcommand_err("bcal", other)),
+        }
+    }
 }
