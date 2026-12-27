@@ -1719,7 +1719,37 @@ pub(super) fn collect_rename_pairs(
     new_pattern: &str,
     pairs: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
-    if old_pattern.contains('*') || old_pattern.contains('?') {
+    if old_pattern.contains('#') {
+        // Stata rule 12: `#` matches one or more ASCII digits.
+        let hash_pos = old_pattern.find('#').unwrap();
+        let prefix = &old_pattern[..hash_pos];
+        let suffix = &old_pattern[hash_pos + 1..];
+        let mut matched = false;
+        for variable in &dataset.variables {
+            let vn = &variable.name;
+            if vn.len() > prefix.len() + suffix.len()
+                && vn.starts_with(prefix)
+                && vn.ends_with(suffix)
+            {
+                let digits = &vn[prefix.len()..vn.len() - suffix.len()];
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    let new_name = if new_pattern.contains('#') {
+                        new_pattern.replacen('#', digits, 1)
+                    } else if new_pattern.contains('=') {
+                        new_pattern.replacen('=', vn, 1)
+                    } else {
+                        new_pattern.to_string()
+                    };
+                    pairs.push((vn.clone(), new_name));
+                    matched = true;
+                }
+            }
+        }
+        if !matched {
+            return Err(format!("no variables match rename pattern '{old_pattern}'"));
+        }
+        Ok(())
+    } else if old_pattern.contains('*') || old_pattern.contains('?') {
         let mut matched = false;
         for variable in &dataset.variables {
             if wildcard_match(old_pattern, &variable.name) {

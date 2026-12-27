@@ -6505,15 +6505,29 @@ impl Interpreter {
     pub(super) fn exec_rename(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let trimmed = main.trim();
-        let option_text = options.trim().to_ascii_lowercase();
+        let mut upper = false;
+        let mut lower = false;
+        let mut addnumber = false;
+        let mut renumber = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "upper" {
+                upper = true;
+            } else if low == "lower" {
+                lower = true;
+            } else if low == "addnumber" || low == "addnum" {
+                addnumber = true;
+            } else if low == "renumber" || low == "renum" {
+                renumber = true;
+            } else {
+                return Err(format!("rename option is not implemented: {opt}"));
+            }
+        }
         let dataset = self
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        if !option_text.is_empty() {
-            if option_text != "upper" && option_text != "lower" {
-                return Err(format!("rename option is not implemented: {}", options.trim()));
-            }
+        if upper || lower {
             let names = split_names(trimmed);
             if names.is_empty() {
                 return Err("rename requires variable names".to_string());
@@ -6525,7 +6539,7 @@ impl Interpreter {
             };
             let mut pairs = Vec::new();
             for name in targets {
-                let new_name = if option_text == "upper" {
+                let new_name = if upper {
                     name.to_ascii_uppercase()
                 } else {
                     name.to_ascii_lowercase()
@@ -6542,28 +6556,56 @@ impl Interpreter {
                 .ok_or_else(|| "missing ')' in rename variable list".to_string())?;
             let old_patterns = split_names(&trimmed[1..first_close]);
             let rest_after = trimmed[first_close + 1..].trim_start();
-            if !rest_after.starts_with('(') {
+            if rest_after.starts_with('(') {
+                let second_close = rest_after
+                    .find(')')
+                    .ok_or_else(|| "missing ')' in rename new-name list".to_string())?;
+                if !rest_after[second_close + 1..].trim().is_empty() {
+                    return Err("unexpected text after rename new-name list".to_string());
+                }
+                let new_patterns = split_names(&rest_after[1..second_close]);
+                if old_patterns.len() != new_patterns.len() {
+                    return Err("rename lists must have the same length".to_string());
+                }
+                for (old_pattern, new_pattern) in old_patterns.iter().zip(&new_patterns) {
+                    collect_rename_pairs(dataset, old_pattern, new_pattern, &mut pairs)?;
+                }
+            } else if !rest_after.is_empty() {
+                // Stata rules 11 / 18: `rename (a b c) admit=` or `rename (a b c) v#, addnumber`
+                let rhs = rest_after.trim();
+                for (i, old_name) in old_patterns.iter().enumerate() {
+                    if dataset.variable_index(old_name).is_none() {
+                        return Err(rc_err(111, format!("variable '{old_name}' not found")));
+                    }
+                    let new_name = if rhs.contains('#') && (addnumber || renumber) {
+                        rhs.replacen('#', &(i + 1).to_string(), 1)
+                    } else if rhs.contains('=') {
+                        rhs.replacen('=', old_name, 1)
+                    } else if rhs.ends_with('*') {
+                        format!("{}{}", &rhs[..rhs.len() - 1], old_name)
+                    } else {
+                        return Err("rename requires (old names) (new names)".to_string());
+                    };
+                    pairs.push((old_name.clone(), new_name));
+                }
+            } else {
                 return Err("rename requires (old names) (new names)".to_string());
-            }
-            let second_close = rest_after
-                .find(')')
-                .ok_or_else(|| "missing ')' in rename new-name list".to_string())?;
-            if !rest_after[second_close + 1..].trim().is_empty() {
-                return Err("unexpected text after rename new-name list".to_string());
-            }
-            let new_patterns = split_names(&rest_after[1..second_close]);
-            if old_patterns.len() != new_patterns.len() {
-                return Err("rename lists must have the same length".to_string());
-            }
-            for (old_pattern, new_pattern) in old_patterns.iter().zip(&new_patterns) {
-                collect_rename_pairs(dataset, old_pattern, new_pattern, &mut pairs)?;
             }
         } else {
             let names = split_names(trimmed);
             if names.len() != 2 {
                 return Err("rename requires old new or (old list) (new list)".to_string());
             }
-            collect_rename_pairs(dataset, &names[0], &names[1], &mut pairs)?;
+            if (addnumber || renumber) && names[1].contains('#') {
+                let mut matched = Vec::new();
+                collect_rename_pairs(dataset, &names[0], &names[1], &mut matched)?;
+                for (i, (old_name, _)) in matched.into_iter().enumerate() {
+                    let new_name = names[1].replacen('#', &(i + 1).to_string(), 1);
+                    pairs.push((old_name, new_name));
+                }
+            } else {
+                collect_rename_pairs(dataset, &names[0], &names[1], &mut pairs)?;
+            }
         }
         dataset.rename_variables(&pairs)
     }
