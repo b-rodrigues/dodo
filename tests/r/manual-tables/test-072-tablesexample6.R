@@ -31,7 +31,7 @@ test_that("tablesexample6: comparing two regressions with testparm results", {
       'collect label levels result p_d "Diabetes p-value" r2 "R-squared", modify',
       "collect style cell result[p_d], nformat(%5.3f) minimum(0.001)",
       "collect preview",
-      'collect stars _r_p 0.01 "***"           0.05 "** " 0.1 "*      ", attach(_r_b) shownote',
+      'collect stars _r_p 0.01 "***" 0.05 "** " 0.1 "*  ", attach(_r_b) shownote',
       "collect preview"
     ),
     data = "nhanes2l"
@@ -64,7 +64,7 @@ test_that("tablesexample6: comparing two regressions with testparm results", {
   expect_manual_output_match(res, "Female\\s+1\\.11\\s+0\\.95")
   expect_manual_output_match(res, "Std\\. error\\s+\\(0\\.47\\)\\s+\\(0\\.48\\)")
   expect_manual_output_match(res, "Diabetic x Female\\s+3\\.15")
-  expect_manual_output_match(res, "Diabetic x Female\\s+\\(2\\.05\\)")
+  expect_manual_output_match(res, "^\\s*\\(2\\.05\\)\\s*$")
   expect_manual_output_match(res, "Intercept\\s+98\\.41\\s+98\\.52")
   expect_manual_output_match(res, "Std\\. error\\s+\\(1\\.24\\)\\s+\\(1\\.24\\)")
   expect_manual_output_match(res, "R-squared\\s+0\\.10\\s+0\\.10")

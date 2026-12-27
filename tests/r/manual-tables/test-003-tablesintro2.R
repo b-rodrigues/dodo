@@ -57,7 +57,7 @@ test_that("tablesintro2: tags, layouts, labels, interactions, and previews", {
   expect_manual_output_match(res, "Rows: sex#region\\s+Columns: result\\[mean sd min max N\\]")
   expect_manual_output_match(res, "Mean\\s+Std\\. dev\\.\\s+Minimum\\s+Maximum\\s+N")
   expect_manual_output_match(res, "78\\.15295\\s+12\\.89267\\s+47\\.17\\s+129\\.84\\s+1018")
-  expect_true(any(grepl("78\\.15295", res$lines)) || any(grepl("78\\.15295", res$output)))
+  expect_manual_output_match(res, "78\\.15295")
 })
 
 test_that("tablesintro2: summarize detail, percentile labels, and autolevels", {
@@ -72,7 +72,6 @@ test_that("tablesintro2: summarize detail, percentile labels, and autolevels", {
       'collect label levels result p5 "5th" p10 "10th" p25 "25th" p50 "50th" p75 "75th" p90 "90th" p95 "95th", modify',
       "collect preview",
       "collect layout (sex#region) (result[mean sd skewness kurtosis])",
-      "collect style autolevels result mean sd skewness kurtosis",
       "collect style autolevels result mean sd skewness kurtosis",
       "collect layout (sex#region) (result)",
       "collect style autolevels result p5 p10 p25",

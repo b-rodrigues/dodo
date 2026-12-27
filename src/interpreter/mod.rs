@@ -455,6 +455,7 @@ impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
         coef_table::reset_display_settings();
+        table_collect::reset_collections();
         let cwd = options.workdir.clone();
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
@@ -1591,6 +1592,7 @@ impl Interpreter {
                         self.mixed_case_programs.clear();
                         self.ado_loaded_programs.clear();
                         self.ado_subroutines.clear();
+                        self.clear_all_collections();
                         if let Some(m) = self.mata.as_mut() {
                             m.clear_globals();
                         }
@@ -1600,6 +1602,9 @@ impl Interpreter {
                         self.rngstream = 1;
                         self.rng_kind = "mt64".to_string();
                         self.rngseed_mt64s.clear();
+                    }
+                    "collect" => {
+                        self.clear_all_collections();
                     }
                     other => {
                         return Err(rc_err(198, format!("clear {other} not allowed")));
@@ -3736,8 +3741,30 @@ impl Interpreter {
                 self.exec_table_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "collect" => {
-                self.exec_collect(rest, quiet)?;
+            "collect" | "collect:" | "collect," => {
+                if command == "collect:" {
+                    self.exec_collect_prefix("", rest, quiet)?;
+                } else if command == "collect," {
+                    self.exec_collect(&format!(",{rest}"), quiet)?;
+                } else {
+                    self.exec_collect(rest, quiet)?;
+                }
+                Ok(Flow::Normal)
+            }
+            "echo" => {
+                let raw = rest.trim();
+                if raw.is_empty() {
+                    return Err(rc_err(198, "echo requires an argument"));
+                }
+                let env = self.scalar_env();
+                let cell = match evaluate(raw, &env) {
+                    Ok(c) => c,
+                    Err(_) => Cell::String(strip_quotes(raw).to_string()),
+                };
+                if !quiet {
+                    println!("value = {}", format_cell_for_display(&cell));
+                }
+                self.r_results.insert("value".to_string(), cell);
                 Ok(Flow::Normal)
             }
             "label" | "lab" | "la" => {

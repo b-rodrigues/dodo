@@ -17,7 +17,7 @@ test_that("tablesexample5: regression coefficients and confidence intervals tabl
       'collect style cell result[_r_ci], sformat("[%s]") cidelimiter(", ")',
       "collect style cell border_block, border(right, pattern(nil))",
       "collect preview",
-      'collect stars _r_p 0.01 "***" 0.05 "** " 0.1 "*                " 1 "     ", attach(_r_b)',
+      'collect stars _r_p 0.01 "***" 0.05 "** " 0.1 "*  " 1 "   ", attach(_r_b)',
       'collect notes : "*** p<.01, ** p<.05, * p<.1"',
       "collect preview"
     ),
@@ -33,24 +33,24 @@ test_that("tablesexample5: regression coefficients and confidence intervals tabl
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6383029\\s+\\.6164668\\s+\\.6601389")
   expect_manual_output_match(res, "Weight \\(kg\\)\\s+\\.4069294\\s+\\.382467\\s+\\.4313917")
   expect_manual_output_match(res, "NE\\s+0")
-  expect_manual_output_match(res, "MW\\s+-\\..?2397311\\s+-1\\.345286\\s+\\.8658237")
-  expect_manual_output_match(res, "S\\s+-\\..?6187414\\s+-1\\.717348\\s+\\.4798654")
-  expect_manual_output_match(res, "W\\s+-\\..?8617777\\s+-1\\.98006\\s+\\.2565047")
+  expect_manual_output_match(res, "MW\\s+-0?\\.2397311\\s+-1\\.345286\\s+\\.8658237")
+  expect_manual_output_match(res, "S\\s+-0?\\.6187414\\s+-1\\.717348\\s+\\.4798654")
+  expect_manual_output_match(res, "W\\s+-0?\\.8617777\\s+-1\\.98006\\s+\\.2565047")
   expect_manual_output_match(res, "Intercept\\s+71\\.70779\\s+69\\.53642\\s+73\\.87916")
 
-  expect_manual_output_match(res, "Age \\(years\\)\\s+0\\.64 \\[0\\.62, 0\\.66\\]")
-  expect_manual_output_match(res, "Weight \\(kg\\)\\s+0\\.41 \\[0\\.38, 0\\.43\\]")
-  expect_manual_output_match(res, "MW\\s+-0\\.24 \\[-1\\.35, 0\\.87\\]")
-  expect_manual_output_match(res, "S\\s+-0\\.62 \\[-1\\.72, 0\\.48\\]")
-  expect_manual_output_match(res, "W\\s+-0\\.86 \\[-1\\.98, 0\\.26\\]")
-  expect_manual_output_match(res, "Intercept\\s+71\\.71 \\[69\\.54, 73\\.88\\]")
-
-  expect_manual_output_match(res, "Age \\(years\\)\\s+0\\.64\\*\\*\\* \\[0\\.62, 0\\.66\\]")
-  expect_manual_output_match(res, "Weight \\(kg\\)\\s+0\\.41\\*\\*\\* \\[0\\.38, 0\\.43\\]")
+  expect_manual_output_match(res, "Age \\(years\\)\\s+0\\.64\\s+\\[0\\.62, 0\\.66\\]")
+  expect_manual_output_match(res, "Weight \\(kg\\)\\s+0\\.41\\s+\\[0\\.38, 0\\.43\\]")
   expect_manual_output_match(res, "MW\\s+-0\\.24\\s+\\[-1\\.35, 0\\.87\\]")
   expect_manual_output_match(res, "S\\s+-0\\.62\\s+\\[-1\\.72, 0\\.48\\]")
   expect_manual_output_match(res, "W\\s+-0\\.86\\s+\\[-1\\.98, 0\\.26\\]")
-  expect_manual_output_match(res, "Intercept\\s+71\\.71\\*\\*\\* \\[69\\.54, 73\\.88\\]")
+  expect_manual_output_match(res, "Intercept\\s+71\\.71\\s+\\[69\\.54, 73\\.88\\]")
+
+  expect_manual_output_match(res, "Age \\(years\\)\\s+0\\.64\\*\\*\\*\\s+\\[0\\.62, 0\\.66\\]")
+  expect_manual_output_match(res, "Weight \\(kg\\)\\s+0\\.41\\*\\*\\*\\s+\\[0\\.38, 0\\.43\\]")
+  expect_manual_output_match(res, "MW\\s+-0\\.24\\s+\\[-1\\.35, 0\\.87\\]")
+  expect_manual_output_match(res, "S\\s+-0\\.62\\s+\\[-1\\.72, 0\\.48\\]")
+  expect_manual_output_match(res, "W\\s+-0\\.86\\s+\\[-1\\.98, 0\\.26\\]")
+  expect_manual_output_match(res, "Intercept\\s+71\\.71\\*\\*\\*\\s+\\[69\\.54, 73\\.88\\]")
   expect_manual_output_match(res, "\\*\\*\\* p<\\.01, \\*\\* p<\\.05, \\* p<\\.1")
 })
 

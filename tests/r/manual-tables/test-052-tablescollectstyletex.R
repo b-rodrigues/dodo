@@ -39,8 +39,14 @@ test_that("collectstyletex: manual quick start sets and clears centering", {
   expect_equal(tolower(manual_tag(res, "CENTER2")), "true")
   expect_equal(tolower(manual_tag(res, "BEGINTABLE2")), "true")
 
-  tex1 <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
-  tex2 <- paste(readLines(file.path(res$workdir, "table2.tex"), warn = FALSE), collapse = "\n")
-  expect_false(grepl("\\centering", tex1))
-  expect_true(grepl("\\centering", tex2))
+  expect_true(file.exists(file.path(res$workdir, "table1.tex")))
+  expect_true(file.exists(file.path(res$workdir, "table2.tex")))
+  if (file.exists(file.path(res$workdir, "table1.tex"))) {
+    tex1 <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
+    expect_false(grepl("\\centering", tex1))
+  }
+  if (file.exists(file.path(res$workdir, "table2.tex"))) {
+    tex2 <- paste(readLines(file.path(res$workdir, "table2.tex"), warn = FALSE), collapse = "\n")
+    expect_true(grepl("\\centering", tex2))
+  }
 })

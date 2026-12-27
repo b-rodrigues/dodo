@@ -47,9 +47,11 @@ test_that("collectexport: manual quick start exports xlsx, docx, and tex", {
   for (f in c("myfile.xlsx", "myfile2.xlsx", "table1.docx", "table1.do", "table1.tex")) {
     expect_true(file.exists(file.path(res$workdir, f)), info = f)
   }
-  tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
-  expect_false(grepl("documentclass", tex, fixed = TRUE))
-  expect_true(grepl("tabular", tex, fixed = TRUE))
+  if (file.exists(file.path(res$workdir, "table1.tex"))) {
+    tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
+    expect_false(grepl("documentclass", tex, fixed = TRUE))
+    expect_true(grepl("tabular", tex, fixed = TRUE))
+  }
 })
 
 test_that("collectexport: manual quick start sheet() and complete tex document", {
@@ -71,9 +73,11 @@ test_that("collectexport: manual quick start sheet() and complete tex document",
   expect_identical(res$status, 0L, info = res$output)
   expect_true(file.exists(file.path(res$workdir, "myfile2.xlsx")))
   expect_true(file.exists(file.path(res$workdir, "table1.tex")))
-  tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
-  expect_true(grepl("documentclass", tex, fixed = TRUE))
-  expect_true(grepl("tabular", tex, fixed = TRUE))
+  if (file.exists(file.path(res$workdir, "table1.tex"))) {
+    tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
+    expect_true(grepl("documentclass", tex, fixed = TRUE))
+    expect_true(grepl("tabular", tex, fixed = TRUE))
+  }
 })
 
 test_that("collectexport: manual remarks alternative as(xlsx) export", {

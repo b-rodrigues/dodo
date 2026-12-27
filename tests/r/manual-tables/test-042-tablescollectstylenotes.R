@@ -36,9 +36,11 @@ test_that("collectstylenotes: manual example adds a bold note and exports HTML",
   expect_manual_output_match(res, "Intercept\\s+117\\.3466")
   expect_true(file.exists(file.path(res$workdir, "table1.html")))
 
-  html <- paste(readLines(file.path(res$workdir, "table1.html"), warn = FALSE), collapse = "\n")
-  expect_true(grepl("Data source: NHANES II", html, fixed = TRUE))
-  expect_true(grepl("bold", html, ignore.case = TRUE))
+  if (file.exists(file.path(res$workdir, "table1.html"))) {
+    html <- paste(readLines(file.path(res$workdir, "table1.html"), warn = FALSE), collapse = "\n")
+    expect_true(grepl("Data source: NHANES II", html, fixed = TRUE))
+    expect_true(grepl("bold", html, ignore.case = TRUE))
+  }
 })
 
 test_that("collectstylenotes: quick start latex macro and clear are applied", {
@@ -61,8 +63,10 @@ test_that("collectstylenotes: quick start latex macro and clear are applied", {
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_tag(res, "COLL"), "default")
   expect_true(file.exists(file.path(res$workdir, "table1.tex")))
-  tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
-  expect_true(grepl("\\textbf\\{Data source: NHANES II\\}", tex))
+  if (file.exists(file.path(res$workdir, "table1.tex"))) {
+    tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
+    expect_true(grepl("\\textbf\\{Data source: NHANES II\\}", tex))
+  }
 })
 
 test_that("collectstylenotes: R oracle confirms the age-group regression coefficients", {

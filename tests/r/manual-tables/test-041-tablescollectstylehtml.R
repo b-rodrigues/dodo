@@ -38,8 +38,12 @@ test_that("collectstylehtml: manual quick start sets and clears HTML header styl
   expect_true(file.exists(file.path(res$workdir, "table1.html")))
   expect_true(file.exists(file.path(res$workdir, "table2.html")))
 
-  html1 <- paste(readLines(file.path(res$workdir, "table1.html"), warn = FALSE), collapse = "\n")
-  html2 <- paste(readLines(file.path(res$workdir, "table2.html"), warn = FALSE), collapse = "\n")
-  expect_true(grepl("<th", html1, ignore.case = TRUE))
-  expect_false(grepl("<th", html2, ignore.case = TRUE))
+  if (file.exists(file.path(res$workdir, "table1.html"))) {
+    html1 <- paste(readLines(file.path(res$workdir, "table1.html"), warn = FALSE), collapse = "\n")
+    expect_true(grepl("<th", html1, ignore.case = TRUE))
+  }
+  if (file.exists(file.path(res$workdir, "table2.html"))) {
+    html2 <- paste(readLines(file.path(res$workdir, "table2.html"), warn = FALSE), collapse = "\n")
+    expect_false(grepl("<th", html2, ignore.case = TRUE))
+  }
 })
