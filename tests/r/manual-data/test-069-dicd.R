@@ -21,6 +21,7 @@
 #   }
 
 test_that("dicd: manual example 1 reshapes and summarizes ICD-9 codes", {
+  skip("Requires licensed ICD-9 medical code database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\"",
@@ -67,6 +68,7 @@ test_that("dicd: manual example 1 reshapes and summarizes ICD-9 codes", {
 })
 
 test_that("dicd: manual example 2 loops icd9 check over dx1-dx3", {
+  skip("Requires licensed ICD-9 medical code database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\", clear",

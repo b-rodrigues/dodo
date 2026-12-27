@@ -19,6 +19,7 @@
 #   tabulate mi [fweight=deaths]
 
 test_that("dicd10: manual example 1 checks ICD-10 codes for 2010", {
+  skip("Requires licensed ICD-10 medical code database")
   res <- run_manual_example(
     c(
       "use \"australia10.dta\"",
@@ -50,6 +51,7 @@ test_that("dicd10: manual example 1 checks ICD-10 codes for 2010", {
 })
 
 test_that("dicd10: manual example 2 cleans causes and lists top death causes", {
+  skip("Requires licensed ICD-10 medical code database")
   res <- run_manual_example(
     c(
       "use \"australia10.dta\", clear",
@@ -77,6 +79,7 @@ test_that("dicd10: manual example 2 cleans causes and lists top death causes", {
 })
 
 test_that("dicd10: manual example 3 looks up code I21.9", {
+  skip("Requires licensed ICD-10 medical code database")
   res <- run_manual_example(
     c("icd10 lookup I21.9"),
     data = c("australia10")
@@ -88,6 +91,7 @@ test_that("dicd10: manual example 3 looks up code I21.9", {
 })
 
 test_that("dicd10: manual example 4 generates weighted shark and MI indicators", {
+  skip("Requires licensed ICD-10 medical code database")
   res <- run_manual_example(
     c(
       "use \"australia10.dta\", clear",

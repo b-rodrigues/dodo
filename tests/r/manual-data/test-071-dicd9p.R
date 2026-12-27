@@ -15,6 +15,7 @@
 #   icd9 generate chf = dx1, range(398.91 428*))
 
 test_that("dicd9p: manual example 1 cleans procedure codes and lists first five", {
+  skip("Requires licensed ICD-9-CM procedure database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\"",
@@ -35,6 +36,7 @@ test_that("dicd9p: manual example 1 cleans procedure codes and lists first five"
 })
 
 test_that("dicd9p: manual example 2 looks up procedure code 38.34", {
+  skip("Requires licensed ICD-9-CM procedure database")
   res <- run_manual_example(
     c(
       "icd9p lookup 38.34",
@@ -50,6 +52,7 @@ test_that("dicd9p: manual example 2 looks up procedure code 38.34", {
 })
 
 test_that("dicd9p: manual example 3 checks and labels procedures among CHF discharges", {
+  skip("Requires licensed ICD-9-CM procedure database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\"",

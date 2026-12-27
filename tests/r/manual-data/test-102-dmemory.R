@@ -7,6 +7,7 @@
 #   query memory
 
 test_that("dmemory: manual example reports memory usage and settings", {
+  skip("Stata internal memory allocator settings are not applicable")
   res <- run_manual_example(c(
     "use \"auto.dta\"",
     "memory",

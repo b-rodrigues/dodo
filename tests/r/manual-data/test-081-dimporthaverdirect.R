@@ -13,6 +13,7 @@
 #   import haverdirect, frommemory clear
 
 test_that("dimporthaverdirect: manual examples describe and load FXRATES", {
+  skip("Requires proprietary Haver Analytics database/API")
   res <- run_manual_example(c(
     "import haverdirect FXRATES, describe",
     "import haverdirect A228@FXRATES, describe detail",
@@ -45,6 +46,7 @@ test_that("dimporthaverdirect: manual examples describe and load FXRATES", {
 })
 
 test_that("dimporthaverdirect: manual example loads selected series via frommemory", {
+  skip("Requires proprietary Haver Analytics database/API")
   res <- run_manual_example(c(
     "import haverdirect USARC23, describe saving(my_desc_file)",
     "use my_desc_file, clear",

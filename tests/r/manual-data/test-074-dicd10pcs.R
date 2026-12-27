@@ -19,6 +19,7 @@ pcs_setup <- c(
 )
 
 test_that("dicd10pcs: manual example 1 drops pre-October records and checks proc1", {
+  skip("Requires licensed ICD-10-PCS procedure database")
   res <- run_manual_example(
     c(
       pcs_setup,
@@ -35,6 +36,7 @@ test_that("dicd10pcs: manual example 1 drops pre-October records and checks proc
 })
 
 test_that("dicd10pcs: manual example 2 cleans proc1 in place", {
+  skip("Requires licensed ICD-10-PCS procedure database")
   res <- run_manual_example(
     c(
       pcs_setup,
@@ -50,6 +52,7 @@ test_that("dicd10pcs: manual example 2 cleans proc1 in place", {
 })
 
 test_that("dicd10pcs: manual example 3 summarizes billed amounts for top3 procedures", {
+  skip("Requires licensed ICD-10-PCS procedure database")
   res <- run_manual_example(
     c(
       pcs_setup,
@@ -71,6 +74,7 @@ test_that("dicd10pcs: manual example 3 summarizes billed amounts for top3 proced
 })
 
 test_that("dicd10pcs: manual example 4 looks up top procedure descriptions", {
+  skip("Requires licensed ICD-10-PCS procedure database")
   res <- run_manual_example(
     c("icd10pcs lookup 10E0XZZ 10D00Z1 0SRC0J9, version(2016)"),
     data = c("hosp2015")

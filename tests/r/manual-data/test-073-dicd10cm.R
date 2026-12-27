@@ -17,6 +17,7 @@
 #   icd10cm search sepsis, version(2016)
 
 test_that("dicd10cm: manual example 1 checks diagnosis codes before and after Oct 2015", {
+  skip("Requires licensed ICD-10-CM medical code database")
   res <- run_manual_example(
     c(
       "use \"hosp2015.dta\"",
@@ -45,6 +46,7 @@ test_that("dicd10cm: manual example 1 checks diagnosis codes before and after Oc
 })
 
 test_that("dicd10cm: manual example 2 cleans codes with pad and tabulates pdx", {
+  skip("Requires licensed ICD-10-CM medical code database")
   res <- run_manual_example(
     c(
       "use \"hosp2015.dta\"",
@@ -72,6 +74,7 @@ test_that("dicd10cm: manual example 2 cleans codes with pad and tabulates pdx", 
 })
 
 test_that("dicd10cm: manual example 3 generates and labels the sepsis indicator", {
+  skip("Requires licensed ICD-10-CM medical code database")
   res <- run_manual_example(
     c(
       "use \"hosp2015.dta\"",
@@ -95,6 +98,7 @@ test_that("dicd10cm: manual example 3 generates and labels the sepsis indicator"
 })
 
 test_that("dicd10cm: manual example 4 searches ICD-10-CM descriptions for sepsis", {
+  skip("Requires licensed ICD-10-CM medical code database")
   res <- run_manual_example(
     c("icd10cm search sepsis, version(2016)"),
     data = c("hosp2015")

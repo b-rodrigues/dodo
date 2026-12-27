@@ -12,6 +12,7 @@
 #   import haver, frommemory clear
 
 test_that("dimporthaver: manual example describes Haver database contents", {
+  skip("Requires proprietary Haver Analytics database/API")
   res <- run_manual_example(c(
     "import haver haverd, describe",
     "import haver FXTWB@haverd, describe detail"
@@ -33,6 +34,7 @@ test_that("dimporthaver: manual example describes Haver database contents", {
 })
 
 test_that("dimporthaver: manual example loads haverd and prints its summary", {
+  skip("Requires proprietary Haver Analytics database/API")
   res <- run_manual_example(c(
     "import haver haverd, clear",
     "describe",
@@ -57,6 +59,7 @@ test_that("dimporthaver: manual example loads haverd and prints its summary", {
 })
 
 test_that("dimporthaver: manual example loads selected series via frommemory", {
+  skip("Requires proprietary Haver Analytics database/API")
   res <- run_manual_example(c(
     "import haver havermqa, describe saving(my_desc_file)",
     "use my_desc_file, clear",

@@ -14,6 +14,7 @@
 # rather than a fixed end date.
 
 test_that("dimportfred: manual example 1 searches and imports EXJPUS", {
+  skip("Requires external FRED API access and key")
   res <- run_manual_example(c(
     "fredsearch us dollar yen exchange rate monthly",
     "import fred EXJPUS",
