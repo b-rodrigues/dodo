@@ -2019,6 +2019,18 @@ impl Interpreter {
                 })
                 .collect()
         };
+        let sheet_idx = workbook
+            .sheet_names()
+            .iter()
+            .position(|n| n == &target_sheet)
+            .unwrap_or(0);
+        let excel_col_fmts = read_xlsx_col_formats(
+            &path,
+            sheet_idx,
+            r_start + if firstrow { 1 } else { 0 },
+            c_start,
+            ncols,
+        );
         let mut variables: Vec<VariableMeta> = Vec::with_capacity(ncols);
         let mut columns: Vec<Vec<Cell>> = Vec::with_capacity(ncols);
         let parse_iso_ymd = |s: &str| -> Option<f64> {
@@ -2128,6 +2140,8 @@ impl Interpreter {
                     } else {
                         "%td".to_string()
                     }
+                } else if let Some(Some(nf)) = excel_col_fmts.get(c) {
+                    nf.clone()
                 } else {
                     default_format(VariableType::Double).to_string()
                 };
@@ -2489,6 +2503,7 @@ impl Interpreter {
                         val: ExcelVal::Str(hdr),
                         bold: false,
                         italic: false,
+                        num_fmt: None,
                     },
                 );
             }
@@ -2520,12 +2535,18 @@ impl Interpreter {
                             Some(s) => ExcelVal::Str(s),
                             None => ExcelVal::Num(*v),
                         };
+                        let nf = if matches!(val, ExcelVal::Num(_)) {
+                            stata_fmt_to_excel(&ds.variables[c].format)
+                        } else {
+                            None
+                        };
                         sheet_cells.insert(
                             (row_out, start_c + c_out as u16),
                             ExcelCell {
                                 val,
                                 bold: false,
                                 italic: false,
+                                num_fmt: nf,
                             },
                         );
                     }
@@ -2536,6 +2557,7 @@ impl Interpreter {
                                 val: ExcelVal::Str(s.clone()),
                                 bold: false,
                                 italic: false,
+                                num_fmt: None,
                             },
                         );
                     }
@@ -2815,6 +2837,7 @@ impl Interpreter {
                             val: cell_val,
                             bold,
                             italic,
+                            num_fmt: None,
                         },
                     );
                 }
@@ -2838,6 +2861,7 @@ pub(super) struct ExcelCell {
     pub(super) val: ExcelVal,
     pub(super) bold: bool,
     pub(super) italic: bool,
+    pub(super) num_fmt: Option<String>,
 }
 
 pub(super) type ExcelSheetMap = std::collections::BTreeMap<(u32, u16), ExcelCell>;
@@ -2997,6 +3021,7 @@ fn load_xlsx_sheets(path: &Path) -> Result<ExcelSheetList, String> {
                                 val,
                                 bold: false,
                                 italic: false,
+                                num_fmt: None,
                             },
                         );
                     }
@@ -3008,20 +3033,188 @@ fn load_xlsx_sheets(path: &Path) -> Result<ExcelSheetList, String> {
     Ok(out)
 }
 
+fn stata_fmt_to_excel(fmt: &str) -> Option<String> {
+    let f = fmt.trim().trim_start_matches('%').trim_start_matches('-');
+    if f.is_empty() || f.starts_with('t') || f.ends_with('s') {
+        return None;
+    }
+    let has_comma = f.ends_with('c');
+    let body = f.trim_end_matches('c');
+    let kind = body.chars().last()?;
+    if kind != 'f' && kind != 'g' {
+        return None;
+    }
+    let num_part = &body[..body.len() - 1];
+    let dec = num_part
+        .split_once('.')
+        .and_then(|(_, d)| d.parse::<usize>().ok())
+        .unwrap_or(0);
+    if has_comma {
+        if dec > 0 {
+            Some(format!("#,##0.{}", "0".repeat(dec)))
+        } else {
+            Some("#,##0".to_string())
+        }
+    } else if kind == 'f' && dec > 0 {
+        Some(format!("0.{}", "0".repeat(dec)))
+    } else {
+        None
+    }
+}
+
+fn excel_num_fmt_to_stata(nf: &str) -> Option<String> {
+    let s = nf.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("General") {
+        return None;
+    }
+    let has_comma = s.contains(',');
+    let dec = s
+        .split_once('.')
+        .map(|(_, frac)| frac.chars().take_while(|c| *c == '0' || *c == '#').count())
+        .unwrap_or(0);
+    if has_comma && dec == 0 {
+        Some("%10.0gc".to_string())
+    } else if has_comma && dec > 0 {
+        Some(format!("%14.{dec}fc"))
+    } else if dec >= 2 {
+        Some(format!("%14.{dec}f"))
+    } else {
+        None
+    }
+}
+
+fn read_xlsx_col_formats(
+    path: &Path,
+    sheet_idx: usize,
+    data_row_0based: u32,
+    c_start: u32,
+    ncols: usize,
+) -> Vec<Option<String>> {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return vec![None; ncols];
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return vec![None; ncols];
+    };
+    let mut styles_xml = String::new();
+    if let Ok(mut entry) = archive.by_name("xl/styles.xml") {
+        let _ = entry.read_to_string(&mut styles_xml);
+    }
+    let sheet_xml_name = format!("xl/worksheets/sheet{}.xml", sheet_idx + 1);
+    let mut sheet_xml = String::new();
+    if let Ok(mut entry) = archive.by_name(&sheet_xml_name) {
+        let _ = entry.read_to_string(&mut sheet_xml);
+    }
+    if styles_xml.is_empty() || sheet_xml.is_empty() {
+        return vec![None; ncols];
+    }
+    // Parse custom numFmts: numFmtId -> formatCode
+    let mut custom_fmts: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+    let mut pos = 0usize;
+    while let Some(idx) = styles_xml[pos..].find("<numFmt ") {
+        let abs = pos + idx;
+        let end = styles_xml[abs..].find('>').map(|e| abs + e).unwrap_or(styles_xml.len());
+        let tag = &styles_xml[abs..end];
+        let id = extract_xml_attr(tag, "numFmtId").and_then(|v| v.parse::<u32>().ok());
+        let code = extract_xml_attr(tag, "formatCode");
+        if let (Some(id), Some(code)) = (id, code) {
+            custom_fmts.insert(id, code);
+        }
+        pos = end.saturating_add(1);
+    }
+    // Parse cellXfs numFmtId list
+    let mut xf_num_fmts: Vec<u32> = Vec::new();
+    if let Some(xf_start) = styles_xml.find("<cellXfs") {
+        let xf_end = styles_xml[xf_start..]
+            .find("</cellXfs>")
+            .map(|e| xf_start + e)
+            .unwrap_or(styles_xml.len());
+        let xfs = &styles_xml[xf_start..xf_end];
+        let mut p = 0usize;
+        while let Some(idx) = xfs[p..].find("<xf ") {
+            let abs = p + idx;
+            let end = xfs[abs..].find('>').map(|e| abs + e).unwrap_or(xfs.len());
+            let tag = &xfs[abs..end];
+            let id = extract_xml_attr(tag, "numFmtId")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(0);
+            xf_num_fmts.push(id);
+            p = end.saturating_add(1);
+        }
+    }
+    // Scan target 1-based row in sheet XML for cell `r="A2"` and `s="idx"`
+    let target_r = data_row_0based + 1;
+    let mut out = vec![None; ncols];
+    let mut p = 0usize;
+    while let Some(idx) = sheet_xml[p..].find("<c ") {
+        let abs = p + idx;
+        let end = sheet_xml[abs..].find('>').map(|e| abs + e).unwrap_or(sheet_xml.len());
+        let tag = &sheet_xml[abs..end];
+        if let Some(cell_ref) = extract_xml_attr(tag, "r") {
+            let letters: String = cell_ref.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+            let row_num = cell_ref[letters.len()..].parse::<u32>().unwrap_or(0);
+            if row_num == target_r {
+                let mut col_idx = 0u32;
+                for ch in letters.bytes() {
+                    col_idx = col_idx * 26 + ((ch.to_ascii_uppercase() - b'A') as u32 + 1);
+                }
+                let col_0 = col_idx.saturating_sub(1);
+                if col_0 >= c_start && ((col_0 - c_start) as usize) < ncols {
+                    if let Some(s_idx) = extract_xml_attr(tag, "s").and_then(|v| v.parse::<usize>().ok()) {
+                        if let Some(&nf_id) = xf_num_fmts.get(s_idx) {
+                            let code = match nf_id {
+                                3 => Some("#,##0"),
+                                4 => Some("#,##0.00"),
+                                2 => Some("0.00"),
+                                _ => custom_fmts.get(&nf_id).map(String::as_str),
+                            };
+                            if let Some(cstr) = code {
+                                out[(col_0 - c_start) as usize] = excel_num_fmt_to_stata(cstr);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        p = end.saturating_add(1);
+    }
+    out
+}
+
+fn extract_xml_attr(tag: &str, attr: &str) -> Option<String> {
+    let needle = format!("{attr}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')?;
+    Some(tag[start..start + end].to_string())
+}
+
 fn save_xlsx_sheets(path: &Path, sheets: &[(String, ExcelSheetMap)]) -> Result<(), String> {
     let mut wb = rust_xlsxwriter::Workbook::new();
-    let fmt_bold = rust_xlsxwriter::Format::new().set_bold();
-    let fmt_italic = rust_xlsxwriter::Format::new().set_italic();
-    let fmt_bold_italic = rust_xlsxwriter::Format::new().set_bold().set_italic();
+    let mut fmt_cache: std::collections::HashMap<(bool, bool, Option<String>), rust_xlsxwriter::Format> =
+        std::collections::HashMap::new();
     for (name, cells) in sheets {
         let ws = wb.add_worksheet();
         let _ = ws.set_name(name);
         for (&(r, c), cell) in cells {
-            let fmt = match (cell.bold, cell.italic) {
-                (true, true) => Some(&fmt_bold_italic),
-                (true, false) => Some(&fmt_bold),
-                (false, true) => Some(&fmt_italic),
-                (false, false) => None,
+            let needs_fmt = cell.bold || cell.italic || cell.num_fmt.is_some();
+            let fmt = if needs_fmt {
+                let key = (cell.bold, cell.italic, cell.num_fmt.clone());
+                Some(fmt_cache.entry(key).or_insert_with(|| {
+                    let mut f = rust_xlsxwriter::Format::new();
+                    if cell.bold {
+                        f = f.set_bold();
+                    }
+                    if cell.italic {
+                        f = f.set_italic();
+                    }
+                    if let Some(ref nf) = cell.num_fmt {
+                        f = f.set_num_format(nf);
+                    }
+                    f
+                }))
+            } else {
+                None
             };
             match (&cell.val, fmt) {
                 (ExcelVal::Num(v), Some(f)) => {

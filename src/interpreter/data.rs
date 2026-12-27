@@ -242,6 +242,7 @@ impl Interpreter {
                 return Ok(());
             }
             let mut n_changes = 0usize;
+            let mut n_to_missing = 0usize;
             for (row, &should_replace) in mask.iter().enumerate() {
                 if should_replace {
                     let env = self.row_env(&dataset, row);
@@ -275,6 +276,9 @@ impl Interpreter {
                     let coerced = crate::dataset::coerce_cell(value, storage_type);
                     if dataset.rows[row][column] != coerced {
                         n_changes += 1;
+                        if coerced.is_missing() && !dataset.rows[row][column].is_missing() {
+                            n_to_missing += 1;
+                        }
                     }
                     dataset.rows[row][column] = coerced;
                 }
@@ -283,7 +287,14 @@ impl Interpreter {
                 dataset.sort_order.clear();
             }
             if !self.options.quiet {
-                if n_changes == 1 {
+                if n_to_missing > 0 {
+                    let word = if n_changes == 1 { "change" } else { "changes" };
+                    println!(
+                        "({} real {word} made, {} to missing)",
+                        coef_table::fmt_int_commas(n_changes),
+                        coef_table::fmt_int_commas(n_to_missing)
+                    );
+                } else if n_changes == 1 {
                     println!("(1 real change made)");
                 } else {
                     println!("({} real changes made)", coef_table::fmt_int_commas(n_changes));
@@ -2011,8 +2022,16 @@ impl Interpreter {
             new_variables.push(dataset.variables[col].clone());
         }
         for (stat, target, src_idx) in &resolved_specs {
+            let src_stype = dataset.variables[*src_idx].storage_type;
             let stype = if matches!(stat.as_str(), "first" | "last" | "firstnm" | "lastnm") {
-                dataset.variables[*src_idx].storage_type
+                src_stype
+            } else if stat == "mean"
+                && matches!(
+                    src_stype,
+                    VariableType::Byte | VariableType::Int | VariableType::Float
+                )
+            {
+                VariableType::Float
             } else {
                 VariableType::Double
             };
@@ -2042,7 +2061,16 @@ impl Interpreter {
             for (stat, _, src_idx) in &resolved_specs {
                 let cells: Vec<&Cell> = group.iter().map(|&r| &dataset.rows[r][*src_idx]).collect();
                 let w_arg = group_w.as_ref().map(|(v, k)| (v.as_slice(), *k));
-                row.push(compute_collapse_stat(stat, &cells, w_arg)?);
+                let cell = compute_collapse_stat(stat, &cells, w_arg)?;
+                let cell = match (stat.as_str(), cell, dataset.variables[*src_idx].storage_type) {
+                    (
+                        "mean",
+                        Cell::Number(v),
+                        VariableType::Byte | VariableType::Int | VariableType::Float,
+                    ) if v.is_finite() => Cell::Number((v as f32) as f64),
+                    (_, other, _) => other,
+                };
+                row.push(cell);
             }
             new_rows.push(row);
         }

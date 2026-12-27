@@ -662,7 +662,7 @@ impl Interpreter {
     ///     [rround] [rseed(#)] [show]`
     pub(super) fn exec_splitsample(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let (_, qualifiers) = split_qualifiers(main.trim())?;
+        let (varlist_str, qualifiers) = split_qualifiers(main.trim())?;
 
         let mut gen_var: Option<String> = None;
         let mut gen_replace = false;
@@ -737,31 +737,41 @@ impl Interpreter {
         };
         let k = probs.len();
 
-        // Compute integer group sizes matching Stata's rounding rule (largest-remainder + optional rround).
+        // Compute integer group sizes matching Stata's [D] splitsample cumulative-rounding rule
+        // (and optional rround randomized tie-breaking).
         let allocate_counts = |n: usize, rng: &mut crate::rng::Mt64| -> Vec<usize> {
+            if !rround {
+                let mut counts = Vec::with_capacity(k);
+                let mut cum_p = 0.0f64;
+                let mut prev = 0usize;
+                for (i, &p) in probs.iter().enumerate() {
+                    cum_p += p;
+                    let target = if i + 1 == k {
+                        n
+                    } else {
+                        ((cum_p * (n as f64)) + 0.5).floor() as usize
+                    };
+                    let target = target.min(n).max(prev);
+                    counts.push(target - prev);
+                    prev = target;
+                }
+                return counts;
+            }
             let exact: Vec<f64> = probs.iter().map(|p| p * (n as f64)).collect();
             let mut counts: Vec<usize> = exact.iter().map(|x| x.floor() as usize).collect();
             let mut rem = n - counts.iter().sum::<usize>();
             if rem > 0 {
                 let mut order: Vec<usize> = (0..k).collect();
-                if rround {
-                    for i in (1..order.len()).rev() {
-                        let u = (rng.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
-                        let j = (u * ((i + 1) as f64)) as usize;
-                        order.swap(i, j.min(i));
-                    }
-                    order.sort_by(|&a, &b| {
-                        let fa = exact[a] - exact[a].floor();
-                        let fb = exact[b] - exact[b].floor();
-                        fb.total_cmp(&fa)
-                    });
-                } else {
-                    order.sort_by(|&a, &b| {
-                        let fa = exact[a] - exact[a].floor();
-                        let fb = exact[b] - exact[b].floor();
-                        fb.total_cmp(&fa).then_with(|| a.cmp(&b))
-                    });
+                for i in (1..order.len()).rev() {
+                    let u = (rng.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+                    let j = (u * ((i + 1) as f64)) as usize;
+                    order.swap(i, j.min(i));
                 }
+                order.sort_by(|&a, &b| {
+                    let fa = exact[a] - exact[a].floor();
+                    let fb = exact[b] - exact[b].floor();
+                    fb.total_cmp(&fa)
+                });
                 for idx in order.into_iter().take(rem) {
                     counts[idx] += 1;
                     rem -= 1;
@@ -778,8 +788,16 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
-            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut mask = self.selected_mask(ds, &qualifiers)?;
             let nrows = ds.row_count();
+            if !varlist_str.trim().is_empty() {
+                let vcols = expand_varlist_columns(ds, varlist_str.trim())?;
+                for r in 0..nrows {
+                    if mask[r] && vcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
+                        mask[r] = false;
+                    }
+                }
+            }
             let mut out = vec![Cell::Missing; nrows];
             let mut rng = match rseed {
                 Some(s) => crate::rng::Mt64::new(s),
@@ -834,17 +852,17 @@ impl Interpreter {
                 }
                 if show {
                     let total = keys.len();
-                    lines.push(format!("{target_name:>12} |      Freq.     Percent        Cum."));
-                    lines.push("-------------+-----------------------------------".to_string());
+                    lines.push(format!("{target_name:>12}        Freq.     Percent        Cum."));
+                    lines.push("-------------------------------------------------".to_string());
                     let mut cum = 0usize;
                     for (g, &c) in cluster_counts.iter().enumerate() {
                         cum += c;
                         let pct = 100.0 * (c as f64) / (total.max(1) as f64);
                         let cpct = 100.0 * (cum as f64) / (total.max(1) as f64);
-                        lines.push(format!("{:>12} | {c:>10}  {pct:>10.2}  {cpct:>10.2}", g + 1));
+                        lines.push(format!("{:>12}   {c:>10}  {pct:>10.2}  {cpct:>10.2}", g + 1));
                     }
-                    lines.push("-------------+-----------------------------------".to_string());
-                    lines.push(format!("{:>12} | {total:>10}      100.00", "Total"));
+                    lines.push("-------------------------------------------------".to_string());
+                    lines.push(format!("{:>12}   {total:>10}      100.00", "Total"));
                     lines.push("Total is number of clusters.".to_string());
                 }
             } else if !balance_vars.is_empty() {
@@ -917,17 +935,17 @@ impl Interpreter {
                     out[r] = Cell::Number(val as f64);
                 }
                 if show {
-                    lines.push(format!("{target_name:>12} |      Freq.     Percent        Cum."));
-                    lines.push("-------------+-----------------------------------".to_string());
+                    lines.push(format!("{target_name:>12}        Freq.     Percent        Cum."));
+                    lines.push("-------------------------------------------------".to_string());
                     let mut cum = 0usize;
                     for (g, &c) in counts.iter().enumerate() {
                         cum += c;
                         let pct = 100.0 * (c as f64) / (total.max(1) as f64);
                         let cpct = 100.0 * (cum as f64) / (total.max(1) as f64);
-                        lines.push(format!("{:>12} | {c:>10}  {pct:>10.2}  {cpct:>10.2}", g + 1));
+                        lines.push(format!("{:>12}   {c:>10}  {pct:>10.2}  {cpct:>10.2}", g + 1));
                     }
-                    lines.push("-------------+-----------------------------------".to_string());
-                    lines.push(format!("{:>12} | {total:>10}      100.00", "Total"));
+                    lines.push("-------------------------------------------------".to_string());
+                    lines.push(format!("{:>12}   {total:>10}      100.00", "Total"));
                 }
             }
 
