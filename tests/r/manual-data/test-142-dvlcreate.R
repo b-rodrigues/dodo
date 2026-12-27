@@ -132,7 +132,7 @@ test_that("dvlcreate: manual example uses lists with summarize and regress", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Variable\\s+Obs\\s+Mean\\s+Std\\. dev\\s+Min\\s+Max")
+  expect_manual_output_match(res, "Variable\\s+Obs\\s+Mean\\s+Std\\. dev\\.?\\s+Min\\s+Max")
   expect_manual_output_match(res, "w1\\s+5\\s+1\\s+0\\s+1\\s+1")
   expect_manual_output_match(res, "w2\\s+5\\s+2\\s+0\\s+2\\s+2")
   expect_manual_output_match(res, "w3\\s+5\\s+3\\s+0\\s+3\\s+3")

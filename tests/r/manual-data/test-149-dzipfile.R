@@ -20,7 +20,8 @@ test_that("dzipfile: manual example 1 zips top-level .dta files", {
       "a.dta" = "a",
       "b.dta" = "b",
       "notes.txt" = "ignore"
-    )
+    ),
+    data = character(0)
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
@@ -66,7 +67,8 @@ test_that("dzipfile: manual example 2 unzips myfiles and replaces existing files
     files = list(
       "a.dta" = "a",
       "b.dta" = "b"
-    )
+    ),
+    data = character(0)
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 

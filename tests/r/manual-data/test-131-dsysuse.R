@@ -23,11 +23,14 @@ test_that("dsysuse: manual example lists shipped datasets and rejects bare use",
 })
 
 test_that("dsysuse: manual example loads lifeexp with sysuse", {
-  res <- run_manual_example(c(
-    "sysuse lifeexp",
-    "describe",
-    "notes"
-  ))
+  res <- run_manual_example(
+    c(
+      "sysuse lifeexp",
+      "describe",
+      "notes"
+    ),
+    data = c("lifeexp")
+  )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
