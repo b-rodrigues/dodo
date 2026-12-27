@@ -410,6 +410,9 @@ pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> 
     Some(cal)
 }
 
+/// Maximum span (in days) allowed when creating or loading a business calendar.
+pub const MAX_BCAL_DAYS: i64 = 200_000;
+
 pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessCalendar> {
     let mut purpose = String::new();
     let mut range_start: Option<f64> = None;
@@ -472,6 +475,9 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
     }
     let rs = range_start?.floor() as i64;
     let re = range_end?.floor() as i64;
+    if re < rs || re.saturating_sub(rs) > MAX_BCAL_DAYS {
+        return None;
+    }
     let mut included_days = Vec::new();
     let mut omitted_count = 0usize;
     for d in rs..=re {
@@ -3649,7 +3655,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(Cell::ExtendedMissing(m)) => Ok(Cell::String(m.to_string())),
             Some(Cell::Number(n)) => {
                 if let Some(Cell::String(fmt)) = values.get(1) {
-                    Ok(Cell::String(format_with_stata_fmt(*n, fmt)))
+                    Ok(Cell::String(format_with_stata_fmt_in_dir(*n, fmt, Some(env.cwd))))
                 } else if n.fract() == 0.0 {
                     Ok(Cell::String(format!("{n:.0}")))
                 } else {
@@ -4886,6 +4892,10 @@ fn canonicalize_est_term(term: &str) -> Vec<String> {
 }
 
 pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
+    format_with_stata_fmt_in_dir(val, fmt, None)
+}
+
+pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> String {
     let f = fmt.trim();
     let Some(body) = f.strip_prefix('%') else {
         return String::new();
@@ -4898,32 +4908,37 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         }
         let is_big_tc = body.starts_with("tC");
         let is_tc = is_big_tc || body_low.starts_with("tc");
-        let (day_num, sec_of_day) = if is_big_tc {
+        let (day_num, sec_of_day, ms_of_sec) = if is_big_tc {
             let mut offset = 0.0_f64;
-            let mut leap_day: Option<i64> = None;
+            let mut leap_day: Option<(i64, i64)> = None;
             for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
                 let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
                 let end = start + 1000.0;
                 if val >= end {
                     offset += 1000.0;
                 } else if val >= start {
-                    leap_day = Some(ls_day.floor() as i64);
+                    let ms = (val - start).floor().clamp(0.0, 999.0) as i64;
+                    leap_day = Some((ls_day.floor() as i64, ms));
                     break;
                 } else {
                     break;
                 }
             }
-            if let Some(ld) = leap_day {
-                (ld, 86_400i64)
+            if let Some((ld, ms)) = leap_day {
+                (ld, 86_400i64, ms)
             } else {
-                let total_secs = ((val - offset) / 1000.0).floor() as i64;
-                (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400))
+                let total_ms = (val - offset).floor() as i64;
+                let total_secs = total_ms.div_euclid(1000);
+                let ms = total_ms.rem_euclid(1000);
+                (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400), ms)
             }
         } else if is_tc {
-            let total_secs = (val / 1000.0).floor() as i64;
-            (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400))
+            let total_ms = val.floor() as i64;
+            let total_secs = total_ms.div_euclid(1000);
+            let ms = total_ms.rem_euclid(1000);
+            (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400), ms)
         } else {
-            (val.floor() as i64, 0i64)
+            (val.floor() as i64, 0i64, 0i64)
         };
         // Stata daily date: 0 = 01jan1960; civil_from_days(z) uses 1970-01-01 = 0, so shift by -3653.
         let unix_days = day_num - 3653;
@@ -5027,6 +5042,15 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
             } else if rem.starts_with("SS") {
                 out.push_str(&format!("{second:02}"));
                 i += 2;
+            } else if rem.starts_with("sss") {
+                out.push_str(&format!("{ms_of_sec:03}"));
+                i += 3;
+            } else if rem.starts_with("ss") {
+                out.push_str(&format!("{:02}", ms_of_sec / 10));
+                i += 2;
+            } else if rem.starts_with('s') && out.ends_with('.') {
+                out.push_str(&format!("{}", ms_of_sec / 100));
+                i += 1;
             } else if rem.starts_with("am") {
                 out.push_str(if is_pm { "pm" } else { "am" });
                 i += 2;
@@ -5046,10 +5070,7 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
             return ".".to_string();
         }
         let cname = body[2..].split(':').next().unwrap_or("").trim();
-        let cal_opt = biz_cal_map()
-            .lock()
-            .ok()
-            .and_then(|m| m.values().find(|c| c.name == cname).cloned());
+        let cal_opt = dir.and_then(|d| load_stbcal_from_dir(cname, d));
         if let Some(cal) = cal_opt {
             if let Some(td) = cal.dofb(val) {
                 return format_with_stata_fmt(td, "%td");

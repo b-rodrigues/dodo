@@ -4052,7 +4052,7 @@ impl Interpreter {
                             || vfmt.starts_with("%-tb"))
                             && num.is_finite()
                         {
-                            let s = crate::expression::format_with_stata_fmt(*num, vfmt);
+                            let s = crate::expression::format_with_stata_fmt_in_dir(*num, vfmt, Some(&self.cwd));
                             if !s.is_empty() {
                                 return s;
                             }
@@ -4565,7 +4565,7 @@ impl Interpreter {
             let mut vals = Vec::with_capacity(dataset.row_count());
             for row in &dataset.rows {
                 let s = match &row[col] {
-                    Cell::Number(v) => crate::expression::format_with_stata_fmt(*v, eff_fmt),
+                    Cell::Number(v) => crate::expression::format_with_stata_fmt_in_dir(*v, eff_fmt, Some(&self.cwd)),
                     other => format_cell_for_display(other),
                 };
                 max_len = max_len.max(s.len());

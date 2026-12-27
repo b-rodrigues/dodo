@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -482,10 +482,22 @@ impl Interpreter {
             sort_preserve_tags: Vec::new(),
         });
         let cur_n = ds.rows.len();
-        if cur_n + add > self.options.max_obs {
-            return Err(format!(
-                "insobs {add} exceeds observation limit ({})",
-                self.options.max_obs
+        let new_n = cur_n.checked_add(add).ok_or_else(|| {
+            rc_err(
+                901,
+                format!(
+                    "insobs {add} exceeds observation limit ({})",
+                    self.options.max_obs
+                ),
+            )
+        })?;
+        if new_n > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!(
+                    "insobs {add} exceeds observation limit ({})",
+                    self.options.max_obs
+                ),
             ));
         }
         let blank_row: Vec<Cell> = ds
@@ -572,28 +584,54 @@ impl Interpreter {
             }
         }
 
-        // Read all input files before creating/truncating the destination archive.
-        let mut payloads: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
-        for (rel, full) in &files {
-            let data = fs::read(full)
-                .map_err(|e| rc_err(601, format!("could not read {}: {e}", full.display())))?;
-            payloads.push((rel.clone(), data));
-        }
-
-        let zfile = fs::File::create(&zip_path)
+        // Stream input files into a temporary archive before replacing the destination,
+        // so failures never truncate an existing archive and large files are not buffered in RAM.
+        let tmp_zip = {
+            let parent = zip_path.parent().unwrap_or(&self.cwd);
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let mut candidate = None;
+            for attempt in 0..1000u32 {
+                let p = parent.join(format!(".dodo_zip_{}_{}_{attempt}.tmp", std::process::id(), stamp));
+                if !p.exists() {
+                    candidate = Some(p);
+                    break;
+                }
+            }
+            candidate.ok_or_else(|| rc_err(603, "could not create temporary zip archive"))?
+        };
+        let zfile = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_zip)
             .map_err(|e| rc_err(603, format!("could not create {zname}: {e}")))?;
         let mut zw = ZipWriter::new(zfile);
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let mut archived = 0usize;
-        for (rel, data) in &payloads {
-            zw.start_file(rel, opts)
-                .map_err(|e| rc_err(603, format!("zip error on {rel}: {e}")))?;
-            zw.write_all(data)
-                .map_err(|e| rc_err(603, format!("zip write error on {rel}: {e}")))?;
-            archived += 1;
+        let write_res: Result<(), String> = (|| {
+            for (rel, full) in &files {
+                let mut src = fs::File::open(full)
+                    .map_err(|e| rc_err(601, format!("could not read {}: {e}", full.display())))?;
+                zw.start_file(rel, opts)
+                    .map_err(|e| rc_err(603, format!("zip error on {rel}: {e}")))?;
+                std::io::copy(&mut src, &mut zw)
+                    .map_err(|e| rc_err(603, format!("zip write error on {rel}: {e}")))?;
+                archived += 1;
+            }
+            zw.finish()
+                .map_err(|e| rc_err(603, format!("could not finalize {zname}: {e}")))?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp_zip);
+            return Err(e);
         }
-        zw.finish()
-            .map_err(|e| rc_err(603, format!("could not finalize {zname}: {e}")))?;
+        if let Err(e) = fs::rename(&tmp_zip, &zip_path) {
+            let _ = fs::remove_file(&tmp_zip);
+            return Err(rc_err(603, format!("could not finalize {zname}: {e}")));
+        }
         let total = files.len();
         self.r_results.clear();
         self.r_results
@@ -633,8 +671,11 @@ impl Interpreter {
             .map_err(|_| rc_err(601, format!("file {zname} not found")))?;
         let mut archive = ZipArchive::new(zfile)
             .map_err(|e| rc_err(610, format!("invalid zip archive {zname}: {e}")))?;
+        const MAX_ZIP_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+        const MAX_ZIP_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
         let total = archive.len();
         let mut extracted = 0usize;
+        let mut total_written: u64 = 0;
         for i in 0..total {
             let mut entry = archive
                 .by_index(i)
@@ -654,16 +695,44 @@ impl Interpreter {
                     format!("file {} already exists", enclosed.display()),
                 ));
             }
+            let remaining = MAX_ZIP_TOTAL_BYTES.saturating_sub(total_written);
+            let entry_limit = remaining.min(MAX_ZIP_ENTRY_BYTES);
+            if entry.size() > entry_limit {
+                return Err(rc_err(
+                    610,
+                    format!(
+                        "zip entry {} exceeds extraction size limit",
+                        enclosed.display()
+                    ),
+                ));
+            }
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| rc_err(603, format!("mkdir {}: {e}", parent.display())))?;
             }
-            let mut buf = Vec::new();
-            entry
-                .read_to_end(&mut buf)
-                .map_err(|e| rc_err(610, format!("zip read error: {e}")))?;
-            fs::write(&out_path, &buf)
+            let mut out_file = fs::File::create(&out_path)
                 .map_err(|e| rc_err(603, format!("write {}: {e}", out_path.display())))?;
+            let mut limited = std::io::Read::take(&mut entry, entry_limit.saturating_add(1));
+            let copied = match std::io::copy(&mut limited, &mut out_file) {
+                Ok(n) => n,
+                Err(e) => {
+                    drop(out_file);
+                    let _ = fs::remove_file(&out_path);
+                    return Err(rc_err(610, format!("zip read error: {e}")));
+                }
+            };
+            if copied > entry_limit {
+                drop(out_file);
+                let _ = fs::remove_file(&out_path);
+                return Err(rc_err(
+                    610,
+                    format!(
+                        "zip entry {} exceeds extraction size limit",
+                        enclosed.display()
+                    ),
+                ));
+            }
+            total_written = total_written.saturating_add(copied);
             extracted += 1;
         }
         self.r_results.clear();
@@ -786,7 +855,14 @@ impl Interpreter {
         }
 
         let target_name = gen_var.ok_or_else(|| rc_err(198, "option generate() required"))?;
+        const MAX_SPLITSAMPLE_GROUPS: usize = 10_000;
         let probs: Vec<f64> = if !split_weights.is_empty() {
+            if split_weights.len() > MAX_SPLITSAMPLE_GROUPS {
+                return Err(rc_err(
+                    198,
+                    format!("split() exceeds maximum of {MAX_SPLITSAMPLE_GROUPS} groups"),
+                ));
+            }
             let total: f64 = split_weights.iter().sum();
             if !total.is_finite() || total <= 0.0 {
                 return Err(rc_err(198, "split() total weight must be finite and positive"));
@@ -796,6 +872,12 @@ impl Interpreter {
             let k = nsplit.unwrap_or(2);
             if k < 2 {
                 return Err(rc_err(198, "nsplit() must be at least 2"));
+            }
+            if k > MAX_SPLITSAMPLE_GROUPS {
+                return Err(rc_err(
+                    198,
+                    format!("nsplit() exceeds maximum of {MAX_SPLITSAMPLE_GROUPS} groups"),
+                ));
             }
             vec![1.0 / (k as f64); k]
         };
@@ -1034,7 +1116,14 @@ impl Interpreter {
                 ds.rows[r][col] = val;
             }
         } else {
-            ds.add_variable(target_name, VariableType::Byte, assignments)?;
+            let stype = if k <= 100 {
+                VariableType::Byte
+            } else if k <= 32_740 {
+                VariableType::Int
+            } else {
+                VariableType::Long
+            };
+            ds.add_variable(target_name, stype, assignments)?;
         }
         self.data_changed = true;
         if show && !quiet {
@@ -1334,6 +1423,16 @@ impl Interpreter {
                 return Err(rc_err(198, format!("corr2data option is not implemented: {opt}")));
             }
         }
+        for &mv in &means {
+            if !mv.is_finite() {
+                return Err(rc_err(198, "corr2data means() values must be finite"));
+            }
+        }
+        for &sv in &sds {
+            if !sv.is_finite() || sv < 0.0 {
+                return Err(rc_err(198, "corr2data sds() values must be finite and nonnegative"));
+            }
+        }
         // Build target covariance matrix V (p x p)
         let mut target_v = vec![0.0_f64; p * p];
         if let Some(ref mname) = cov_mat {
@@ -1375,7 +1474,11 @@ impl Interpreter {
                     if (v - vt).abs() > 1e-8 * (1.0 + v.abs().max(vt.abs())) {
                         return Err(rc_err(505, format!("corr({mname}) is not symmetric")));
                     }
-                    target_v[i * p + j] = v * sds[i] * sds[j];
+                    let scaled = v * sds[i] * sds[j];
+                    if !scaled.is_finite() {
+                        return Err(rc_err(506, format!("corr({mname}) scaled covariance contains non-finite values")));
+                    }
+                    target_v[i * p + j] = scaled;
                 }
             }
         } else {
@@ -1393,7 +1496,7 @@ impl Interpreter {
                         sum -= l[i * dim + k] * l[j * dim + k];
                     }
                     if i == j {
-                        if sum <= 0.0 {
+                        if !sum.is_finite() || sum <= 0.0 {
                             return Err(rc_err(506, format!("matrix {label} is not positive definite")));
                         }
                         l[i * dim + j] = sum.sqrt();
@@ -1616,177 +1719,10 @@ impl Interpreter {
         use dta::stata::dta::characteristic::CharacteristicTarget;
         let (sub, after) = split_word(rest.trim());
         match sub.to_ascii_lowercase().as_str() {
-            "add" => {
-                return Err(rc_err(
-                    198,
-                    "fralias add is not implemented: live frame aliasing is not yet supported",
-                ));
-                #[allow(unreachable_code)]
-                let (main, options) = split_comma(after);
-                let mut from_var: Option<String> = None;
-                let mut prefix = String::new();
-                let mut suffix = String::new();
-                for opt in split_option_tokens(options) {
-                    if let Some(inner) = parse_paren_option(&opt, &["from"]) {
-                        from_var = Some(inner.trim().to_string());
-                    } else if let Some(inner) = parse_paren_option(&opt, &["prefix", "pre"]) {
-                        prefix = strip_quotes(inner.trim()).to_string();
-                    } else if let Some(inner) = parse_paren_option(&opt, &["suffix", "suf"]) {
-                        suffix = strip_quotes(inner.trim()).to_string();
-                    } else {
-                        return Err(rc_err(198, format!("fralias add option is not implemented: {opt}")));
-                    }
-                }
-                let link_var = from_var
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| rc_err(198, "fralias add requires from(linkvar)"))?;
-                let (link_col, canonical_link, target_frame, link_keys) = {
-                    let ds = self
-                        .dataset
-                        .as_ref()
-                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
-                    let col = ds.column_index(&link_var)?;
-                    let clink = ds.variables[col].name.clone();
-                    let frame_name = ds
-                        .characteristics
-                        .iter()
-                        .find(|c| {
-                            matches!(c.target(), CharacteristicTarget::Variable(v) if v == &clink)
-                                && c.name() == "_frlink_frame"
-                        })
-                        .map(|c| c.value().trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| clink.clone());
-                    let keys: std::collections::HashSet<String> = ds
-                        .characteristics
-                        .iter()
-                        .find(|c| {
-                            matches!(c.target(), CharacteristicTarget::Variable(v) if v == &clink)
-                                && c.name() == "_frlink_keys"
-                        })
-                        .map(|c| c.value().split_whitespace().map(str::to_string).collect())
-                        .unwrap_or_default();
-                    (col, clink, frame_name, keys)
-                };
-                let target_ds = if target_frame == self.current_frame {
-                    self.dataset
-                        .as_ref()
-                        .ok_or_else(|| rc_err(111, format!("frame {target_frame} is empty")))?
-                        .clone()
-                } else {
-                    self.frames
-                        .get(&target_frame)
-                        .ok_or_else(|| rc_err(111, format!("frame {target_frame} not found")))?
-                        .as_ref()
-                        .ok_or_else(|| rc_err(111, format!("frame {target_frame} is empty")))?
-                        .clone()
-                };
-                let raw_tokens: Vec<&str> = main.split_whitespace().collect();
-                let mut combined: Vec<String> = Vec::new();
-                let mut idx = 0usize;
-                while idx < raw_tokens.len() {
-                    if raw_tokens[idx] == "=" && !combined.is_empty() && idx + 1 < raw_tokens.len() {
-                        let prev = combined.pop().unwrap();
-                        combined.push(format!("{prev}={}", raw_tokens[idx + 1]));
-                        idx += 2;
-                    } else if raw_tokens[idx].ends_with('=') && idx + 1 < raw_tokens.len() {
-                        combined.push(format!("{}{}", raw_tokens[idx], raw_tokens[idx + 1]));
-                        idx += 2;
-                    } else {
-                        combined.push(raw_tokens[idx].to_string());
-                        idx += 1;
-                    }
-                }
-                if combined.is_empty() {
-                    return Err(rc_err(100, "fralias add requires a varlist or newvar=oldvar"));
-                }
-                let mut plan: Vec<(String, usize)> = Vec::new();
-                let mut skipped: Vec<String> = Vec::new();
-                for item in &combined {
-                    if let Some((lhs, rhs)) = item.split_once('=') {
-                        let new_name = lhs.trim().to_string();
-                        let tcol = target_ds.column_index(rhs.trim())?;
-                        plan.push((new_name, tcol));
-                    } else {
-                        for c in expand_varlist_columns(&target_ds, item)? {
-                            let orig = &target_ds.variables[c].name;
-                            if orig.starts_with('_') || link_keys.contains(orig) {
-                                skipped.push(orig.clone());
-                                continue;
-                            }
-                            plan.push((format!("{prefix}{orig}{suffix}"), c));
-                        }
-                    }
-                }
-                let ds = self.dataset.as_mut().unwrap();
-                let nrows = ds.row_count();
-                let mut added: Vec<String> = Vec::new();
-                for (new_name, tcol) in plan {
-                    if ds.variable_index(&new_name).is_some() {
-                        return Err(rc_err(110, format!("variable {new_name} already defined")));
-                    }
-                    let tmeta = &target_ds.variables[tcol];
-                    let is_str = is_string_type(tmeta.storage_type);
-                    let mut vals = Vec::with_capacity(nrows);
-                    for r in 0..nrows {
-                        let cell = match ds.rows[r][link_col].as_number() {
-                            Some(pos) if pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
-                                target_ds.rows[(pos as usize) - 1][tcol].clone()
-                            }
-                            _ => {
-                                if is_str {
-                                    Cell::String(String::new())
-                                } else {
-                                    Cell::Missing
-                                }
-                            }
-                        };
-                        vals.push(cell);
-                    }
-                    ds.add_variable(new_name.clone(), tmeta.storage_type, vals)?;
-                    let vi = ds.variables.len() - 1;
-                    ds.variables[vi].format = tmeta.format.clone();
-                    ds.variables[vi].label = tmeta.label.clone();
-                    ds.variables[vi].value_label = tmeta.value_label.clone();
-                    let _ = ds.set_characteristic(
-                        CharacteristicTarget::Variable(new_name.clone()),
-                        "_fralias_frame",
-                        &target_frame,
-                    );
-                    let _ = ds.set_characteristic(
-                        CharacteristicTarget::Variable(new_name.clone()),
-                        "_fralias_var",
-                        &tmeta.name,
-                    );
-                    let _ = ds.set_characteristic(
-                        CharacteristicTarget::Variable(new_name.clone()),
-                        "_fralias_link",
-                        &canonical_link,
-                    );
-                    added.push(new_name);
-                }
-                if !quiet && !self.options.quiet {
-                    if !skipped.is_empty() {
-                        let label = if skipped.len() == 1 {
-                            "variable"
-                        } else {
-                            "variables"
-                        };
-                        println!(
-                            "  ({label} not aliased from linked frame: {})",
-                            skipped.join(" ")
-                        );
-                    }
-                    let noun = if added.len() == 1 {
-                        "variable"
-                    } else {
-                        "variables"
-                    };
-                    println!("  ({} {noun} aliased from linked frame)", added.len());
-                }
-                self.data_changed = true;
-                Ok(())
-            }
+            "add" => Err(rc_err(
+                198,
+                "fralias add is not implemented: live frame aliasing is not yet supported",
+            )),
             "describe" | "desc" | "des" | "d" => {
                 let ds = self
                     .dataset
@@ -3881,11 +3817,19 @@ impl Interpreter {
                     }
                 }
                 let fvar = from_var.ok_or_else(|| rc_err(198, "option from() required"))?;
-                let (rs, re, included_days) = {
+                let (rs, re, included_days, prebuilt_gen_cells) = {
                     let ds = self
                         .dataset
                         .as_ref()
                         .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    if let Some(ref gv) = gen_var {
+                        if gv.is_empty() {
+                            return Err(rc_err(198, "generate() requires a variable name"));
+                        }
+                        if ds.variable_index(gv).is_some() {
+                            return Err(rc_err(110, format!("variable {gv} already defined")));
+                        }
+                    }
                     let col = ds.column_index(&fvar)?;
                     let mut set = std::collections::BTreeSet::<i64>::new();
                     for row in &ds.rows {
@@ -3900,12 +3844,45 @@ impl Interpreter {
                     }
                     let rs = *set.iter().next().unwrap();
                     let re = *set.iter().next_back().unwrap();
+                    if re < rs || re.saturating_sub(rs) > crate::expression::MAX_BCAL_DAYS {
+                        return Err(rc_err(
+                            198,
+                            format!(
+                                "business calendar date range exceeds maximum of {} days",
+                                crate::expression::MAX_BCAL_DAYS
+                            ),
+                        ));
+                    }
                     let inc: Vec<f64> = set.into_iter().map(|d| d as f64).collect();
-                    (rs as f64, re as f64, inc)
+                    let gen_cells = if gen_var.is_some() {
+                        let tmp_cal = crate::expression::BusinessCalendar {
+                            name: cname.clone(),
+                            purpose: purpose.clone(),
+                            range_start: rs as f64,
+                            range_end: re as f64,
+                            center_date: inc[0],
+                            included_days: inc.clone(),
+                            omitted_count: ((re - rs) as usize + 1).saturating_sub(inc.len()),
+                            file_path: String::new(),
+                        };
+                        let cells: Vec<Cell> = ds
+                            .rows
+                            .iter()
+                            .map(|row| match row[col].as_number() {
+                                Some(d) => tmp_cal.bofd(d).map(Cell::Number).unwrap_or(Cell::Missing),
+                                None => Cell::Missing,
+                            })
+                            .collect();
+                        Some(cells)
+                    } else {
+                        None
+                    };
+                    (rs as f64, re as f64, inc, gen_cells)
                 };
                 let omitted_count = ((re - rs) as usize + 1).saturating_sub(included_days.len());
-                let file_path = self.cwd.join(format!("{cname}.stbcal"));
-                if file_path.exists() && !replace {
+                let rel_file = Path::new(&cname).with_extension("stbcal");
+                let file_path = validate_safe_zip_target(&self.cwd, &rel_file)?;
+                if fs::symlink_metadata(&file_path).is_ok() && !replace {
                     return Err(rc_err(602, format!("file {cname}.stbcal already exists")));
                 }
                 let inc_set: std::collections::BTreeSet<i64> =
@@ -3927,9 +3904,53 @@ impl Interpreter {
                         stbcal_text.push_str(&format!("omit date {ds_fmt}\n"));
                     }
                 }
-                fs::write(&file_path, &stbcal_text).map_err(|e| {
-                    rc_err(603, format!("could not write {}: {e}", file_path.display()))
+                // Write atomically via a unique temp file + rename so destination symlinks
+                // are never followed and partial files are never left behind.
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let mut tmp_path = None;
+                for attempt in 0..1000u32 {
+                    let p = self.cwd.join(format!(".dodo_bcal_{}_{}_{attempt}.tmp", std::process::id(), stamp));
+                    if fs::symlink_metadata(&p).is_err() {
+                        tmp_path = Some(p);
+                        break;
+                    }
+                }
+                let tmp_path = tmp_path.ok_or_else(|| {
+                    rc_err(603, format!("could not create temporary file for {cname}.stbcal"))
                 })?;
+                let write_res: Result<(), String> = (|| {
+                    let mut f = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&tmp_path)
+                        .map_err(|e| rc_err(603, format!("could not write {}: {e}", file_path.display())))?;
+                    f.write_all(stbcal_text.as_bytes())
+                        .map_err(|e| rc_err(603, format!("could not write {}: {e}", file_path.display())))?;
+                    f.sync_all()
+                        .map_err(|e| rc_err(603, format!("could not sync {}: {e}", file_path.display())))?;
+                    Ok(())
+                })();
+                if let Err(e) = write_res {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(e);
+                }
+                // Re-check destination is not a symlink before renaming over it.
+                if let Ok(meta) = fs::symlink_metadata(&file_path) {
+                    if meta.file_type().is_symlink() {
+                        let _ = fs::remove_file(&tmp_path);
+                        return Err(rc_err(
+                            603,
+                            format!("refusing to write through symlink: {cname}.stbcal"),
+                        ));
+                    }
+                }
+                if let Err(e) = fs::rename(&tmp_path, &file_path) {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(rc_err(603, format!("could not write {}: {e}", file_path.display())));
+                }
                 let cal = crate::expression::BusinessCalendar {
                     name: cname.clone(),
                     purpose: purpose.clone(),
@@ -3947,17 +3968,8 @@ impl Interpreter {
                         .to_string();
                     m.insert(key, cal.clone());
                 }
-                if let Some(ref gv) = gen_var {
+                if let (Some(ref gv), Some(cells)) = (&gen_var, prebuilt_gen_cells) {
                     let ds = self.dataset.as_mut().unwrap();
-                    let fcol = ds.column_index(&fvar)?;
-                    let cells: Vec<Cell> = ds
-                        .rows
-                        .iter()
-                        .map(|row| match row[fcol].as_number() {
-                            Some(d) => cal.bofd(d).map(Cell::Number).unwrap_or(Cell::Missing),
-                            None => Cell::Missing,
-                        })
-                        .collect();
                     ds.add_variable(gv.clone(), VariableType::Int, cells)?;
                     if let Some(v) = ds.variables.last_mut() {
                         v.format = format!("%tb{cname}");

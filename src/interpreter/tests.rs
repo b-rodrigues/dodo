@@ -4832,6 +4832,215 @@ assert v_direct == 200 in 1
         .unwrap_err();
     assert!(e_c2d_asym.contains("not symmetric"));
 
+    // 28. Re-review P1: `bcal create ... replace` must not overwrite an external symlink target.
+    #[cfg(unix)]
+    {
+        let bcal_sym_dir = dir.join("bcal_sym");
+        fs::create_dir_all(&bcal_sym_dir).unwrap();
+        let ext_cal = dir.join("ext_target.stbcal");
+        fs::write(&ext_cal, "original sentinel\n").unwrap();
+        let sym_cal = bcal_sym_dir.join("evil.stbcal");
+        let _ = fs::remove_file(&sym_cal);
+        std::os::unix::fs::symlink(&ext_cal, &sym_cal).unwrap();
+        let mut ia_sym = Interpreter::new(RunOptions {
+            workdir: bcal_sym_dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: true,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ia_sym
+            .exec_snippet("clear\ninput td\n20000\n20001\nend\n")
+            .unwrap();
+        let e_sym = ia_sym
+            .exec_snippet("bcal create evil, from(td) replace\n")
+            .unwrap_err();
+        assert!(
+            e_sym.contains("symlink") || e_sym.contains("outside"),
+            "unexpected bcal symlink error: {e_sym}"
+        );
+        assert_eq!(fs::read_to_string(&ext_cal).unwrap(), "original sentinel\n");
+    }
+
+    // 29. Re-review P1: `%tb` formatting uses the active working directory, never another dir's cache.
+    {
+        let dir_x = dir.join("tb_x");
+        let dir_y = dir.join("tb_y");
+        fs::create_dir_all(&dir_x).unwrap();
+        fs::create_dir_all(&dir_y).unwrap();
+        fs::write(
+            dir_x.join("sharedcal.stbcal"),
+            "version 19.5\ndateformat dmy\nrange 01jan2020 10jan2020\ncenterdate 01jan2020\n",
+        )
+        .unwrap();
+        fs::write(
+            dir_y.join("sharedcal.stbcal"),
+            "version 19.5\ndateformat dmy\nrange 01feb2020 10feb2020\ncenterdate 01feb2020\n",
+        )
+        .unwrap();
+        let mut ix = Interpreter::new(RunOptions {
+            workdir: dir_x.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        let mut iy = Interpreter::new(RunOptions {
+            workdir: dir_y.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ix.exec_snippet("bcal load sharedcal\n").unwrap();
+        iy.exec_snippet("bcal load sharedcal\n").unwrap();
+        assert_eq!(
+            crate::expression::format_with_stata_fmt_in_dir(0.0, "%tbsharedcal", Some(&dir_x)),
+            "01jan2020"
+        );
+        assert_eq!(
+            crate::expression::format_with_stata_fmt_in_dir(0.0, "%tbsharedcal", Some(&dir_y)),
+            "01feb2020"
+        );
+        // Without a dir context, %tb must not arbitrarily pick a cached calendar.
+        assert_eq!(
+            crate::expression::format_with_stata_fmt(0.0, "%tbsharedcal"),
+            "0"
+        );
+    }
+
+    // 30. Re-review P2: Business calendar range cap in both `bcal create` and `parse_stbcal`.
+    {
+        assert!(crate::expression::parse_stbcal(
+            "huge",
+            "version 19.5\ndateformat dmy\nrange 01jan1000 01jan3000\ncenterdate 01jan2000\n",
+            "huge.stbcal"
+        )
+        .is_none());
+        let mut ib = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ib.exec_snippet("clear\ninput td\n0\n300000\nend\n").unwrap();
+        let e_rng = ib
+            .exec_snippet("bcal create hugecal, from(td) replace\n")
+            .unwrap_err();
+        assert!(
+            e_rng.contains("maximum") && e_rng.contains("days"),
+            "unexpected huge bcal error: {e_rng}"
+        );
+        assert!(!dir.join("hugecal.stbcal").exists());
+    }
+
+    // 31. Re-review P2: `bcal create` with conflicting gen() must not leave a `.stbcal` file behind.
+    {
+        let mut ib = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ib.exec_snippet("clear\ninput td\n20000\n20001\nend\n").unwrap();
+        let e_gen = ib
+            .exec_snippet("bcal create atomiccal, from(td) gen(td) replace\n")
+            .unwrap_err();
+        assert!(e_gen.contains("already defined"), "unexpected error: {e_gen}");
+        assert!(!dir.join("atomiccal.stbcal").exists());
+    }
+
+    // 32. Re-review P2: `splitsample` uses Int for >100 groups and caps excessive nsplit().
+    {
+        interp
+            .exec_snippet("clear\nset obs 200\nsplitsample, nsplit(120) gen(sg) rseed(1)\n")
+            .unwrap();
+        let ds = interp.dataset.as_ref().unwrap();
+        let sg_col = ds.variable_index("sg").unwrap();
+        assert_eq!(ds.variables[sg_col].storage_type, VariableType::Int);
+        let max_g = ds
+            .rows
+            .iter()
+            .filter_map(|r| r[sg_col].as_number())
+            .fold(0.0_f64, f64::max);
+        assert_eq!(max_g, 120.0);
+        let e_big = interp
+            .exec_snippet("splitsample, nsplit(20000) gen(sg2)\n")
+            .unwrap_err();
+        assert!(e_big.contains("maximum"), "unexpected nsplit error: {e_big}");
+    }
+
+    // 33. Re-review P2: `insobs` checks overflow with `checked_add`.
+    {
+        interp.exec_snippet("clear\nset obs 5\n").unwrap();
+        let e_ovf = interp
+            .exec_snippet(&format!("insobs {}\n", usize::MAX))
+            .unwrap_err();
+        assert!(
+            e_ovf.contains("observation limit"),
+            "unexpected insobs overflow error: {e_ovf}"
+        );
+        assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 5);
+    }
+
+    // 34. Re-review P2: `corr2data` validates finite means and finite nonnegative sds.
+    {
+        let e_m = interp
+            .exec_snippet("corr2data x y, n(10) means(NaN 0) clear\n")
+            .unwrap_err();
+        assert!(e_m.contains("finite"), "unexpected means error: {e_m}");
+        let e_sd = interp
+            .exec_snippet("corr2data x y, n(10) sds(-1 1) clear\n")
+            .unwrap_err();
+        assert!(e_sd.contains("nonnegative"), "unexpected sds error: {e_sd}");
+        let e_sd_inf = interp
+            .exec_snippet("corr2data x y, n(10) sds(inf 1) clear\n")
+            .unwrap_err();
+        assert!(e_sd_inf.contains("finite"), "unexpected sds inf error: {e_sd_inf}");
+    }
+
+    // 35. Re-review P3: `%tc` and `%tC` truncate fractional milliseconds (`.sss`).
+    {
+        let fmt_ms = crate::expression::format_with_stata_fmt(tc_val + 987.0, "%tCDDmonCCYY_HH:MM:SS.sss");
+        assert_eq!(fmt_ms, "31dec2016 23:59:60.987");
+        let fmt_ms_small = crate::expression::format_with_stata_fmt(1234.0, "%tcDDmonCCYY_HH:MM:SS.sss");
+        assert_eq!(fmt_ms_small, "01jan1960 00:00:01.234");
+        let fmt_ms_trunc = crate::expression::format_with_stata_fmt(1239.0, "%tcDDmonCCYY_HH:MM:SS.ss");
+        assert_eq!(fmt_ms_trunc, "01jan1960 00:00:01.23");
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 
