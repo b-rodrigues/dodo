@@ -700,6 +700,123 @@ impl Interpreter {
             return Ok(());
         }
 
+        if function == "concat" {
+            if self.active_groups.is_some() {
+                return Err(rc_err(190, "egen concat() may not be combined with by"));
+            }
+            let mut punct = String::new();
+            let mut fmt_opt: Option<String> = None;
+            let mut decode = false;
+            let mut maxlength: Option<usize> = None;
+            for tok in split_option_tokens(options_text) {
+                let low = tok.to_ascii_lowercase();
+                if let Some(inner) =
+                    parse_paren_option(&tok, &["punct", "punc", "pun", "pu", "p"])
+                {
+                    punct = strip_quotes(&inner).to_string();
+                } else if let Some(inner) = parse_paren_option(&tok, &["format", "f"]) {
+                    fmt_opt = Some(strip_quotes(&inner).trim().to_string());
+                } else if low == "decode" || low == "d" {
+                    decode = true;
+                } else if let Some(inner) = parse_paren_option(&tok, &["maxlength", "maxl"]) {
+                    maxlength = Some(
+                        inner
+                            .trim()
+                            .parse::<usize>()
+                            .map_err(|_| rc_err(198, format!("invalid maxlength({inner})")))?,
+                    );
+                } else {
+                    return Err(rc_err(
+                        198,
+                        format!("egen option is not implemented: {tok}"),
+                    ));
+                }
+            }
+            let (trailing_rem, qualifiers) = if trailing.is_empty() {
+                (String::new(), Qualifiers::default())
+            } else {
+                split_qualifiers(trailing)?
+            };
+            if !trailing_rem.trim().is_empty() {
+                return Err(format!(
+                    "unexpected text after egen function: {expression_text}"
+                ));
+            }
+            let (values, max_len) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let cols = expand_varlist_columns(ds, args)?;
+                if cols.is_empty() {
+                    return Err(rc_err(100, "egen concat() requires a varlist"));
+                }
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut out = Vec::with_capacity(ds.row_count());
+                let mut mlen = 1usize;
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        out.push(Cell::String(String::new()));
+                        continue;
+                    }
+                    let mut parts = Vec::with_capacity(cols.len());
+                    for &c in &cols {
+                        let part = match &ds.rows[r][c] {
+                            Cell::String(s) => s.clone(),
+                            Cell::Number(v) => {
+                                if decode && !ds.variables[c].value_label.is_empty() {
+                                    let lbl_name = &ds.variables[c].value_label;
+                                    let decoded = ds
+                                        .value_labels
+                                        .iter()
+                                        .find(|s| s.name() == lbl_name)
+                                        .and_then(|vl| {
+                                            vl.entries()
+                                                .iter()
+                                                .find(|e| e.value() as f64 == *v)
+                                                .map(|e| e.label().to_string())
+                                        });
+                                    match decoded {
+                                        Some(lbl) => match maxlength {
+                                            Some(ml) => lbl.chars().take(ml).collect(),
+                                            None => lbl,
+                                        },
+                                        None => format_cell_for_display(&ds.rows[r][c]),
+                                    }
+                                } else if let Some(ref f) = fmt_opt {
+                                    crate::expression::format_with_stata_fmt_in_dir(
+                                        *v,
+                                        f,
+                                        Some(&self.cwd),
+                                    )
+                                } else {
+                                    format_cell_for_display(&ds.rows[r][c])
+                                }
+                            }
+                            Cell::Missing => ".".to_string(),
+                            Cell::ExtendedMissing(m) => m.to_string(),
+                        };
+                        parts.push(part);
+                    }
+                    let joined = parts.join(&punct);
+                    mlen = mlen.max(joined.len());
+                    out.push(Cell::String(joined));
+                }
+                (out, mlen.clamp(1, 2045))
+            };
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| "no data in memory".to_string())?;
+            ds.add_variable(
+                name.to_string(),
+                VariableType::FixedString(max_len as u16),
+                values,
+            )?;
+            self.data_changed = true;
+            return Ok(());
+        }
+
         let opts = parse_egen_options(options_text)?;
         let (trailing_rem, qualifiers) = if trailing.is_empty() {
             (String::new(), Qualifiers::default())

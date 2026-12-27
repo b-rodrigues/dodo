@@ -179,6 +179,23 @@ fn validate_safe_zip_target(root: &Path, enclosed: &Path) -> Result<PathBuf, Str
     Ok(cur)
 }
 
+fn quantile_altdef(sorted_x: &[f64], q: f64) -> f64 {
+    let n = sorted_x.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    let h = ((n + 1) as f64) * q;
+    if h <= 1.0 {
+        sorted_x[0]
+    } else if h >= n as f64 {
+        sorted_x[n - 1]
+    } else {
+        let lo = h.floor() as usize; // 1-indexed
+        let frac = h - (lo as f64);
+        sorted_x[lo - 1] + frac * (sorted_x[lo] - sorted_x[lo - 1])
+    }
+}
+
 impl Interpreter {
     /// `[D] assertnested varlist [if] [in] [, within(withinvars) missing]`
     pub(super) fn exec_assertnested(&mut self, rest: &str) -> Result<(), String> {
@@ -3540,6 +3557,7 @@ impl Interpreter {
         }
         let mut nq = 2usize;
         let mut genp: Option<String> = None;
+        let mut altdef = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["nquantiles", "nquantile", "nq", "n"]) {
                 nq = inner
@@ -3552,12 +3570,15 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["genp", "genpercentiles"]) {
                 genp = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("altdef") {
-                return Err(rc_err(198, "pctile option altdef is not implemented"));
+                altdef = true;
             } else {
                 return Err(rc_err(198, format!("pctile option is not implemented: {opt}")));
             }
         }
         let (rhs_no_w, weight_opt) = split_weight_clause(rhs_raw)?;
+        if altdef && weight_opt.is_some() {
+            return Err(rc_err(101, "weights not allowed with altdef"));
+        }
         let (expr_str, qualifiers) = split_qualifiers(&rhs_no_w)?;
         let (pcts, vals, n_obs, weight_assumed) = {
             let ds = self
@@ -3601,24 +3622,33 @@ impl Interpreter {
             let k = nq.saturating_sub(1);
             let mut pcts = Vec::with_capacity(k);
             let mut vals = Vec::with_capacity(k);
-            for j in 1..=k {
-                let p = 100.0 * (j as f64) / (nq as f64);
-                pcts.push(p);
-                let mut cum = 0.0_f64;
-                let mut val = f64::NAN;
-                for (idx, &(x, w)) in pairs.iter().enumerate() {
-                    cum += w;
-                    let f = 100.0 * cum / total_w;
-                    if f >= p - 1e-12 {
-                        if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
-                            val = (x + pairs[idx + 1].0) / 2.0;
-                        } else {
-                            val = x;
-                        }
-                        break;
-                    }
+            if altdef {
+                let sorted_x: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                for j in 1..=k {
+                    let q = (j as f64) / (nq as f64);
+                    pcts.push(100.0 * q);
+                    vals.push(quantile_altdef(&sorted_x, q));
                 }
-                vals.push(val);
+            } else {
+                for j in 1..=k {
+                    let p = 100.0 * (j as f64) / (nq as f64);
+                    pcts.push(p);
+                    let mut cum = 0.0_f64;
+                    let mut val = f64::NAN;
+                    for (idx, &(x, w)) in pairs.iter().enumerate() {
+                        cum += w;
+                        let f = 100.0 * cum / total_w;
+                        if f >= p - 1e-12 {
+                            if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
+                                val = (x + pairs[idx + 1].0) / 2.0;
+                            } else {
+                                val = x;
+                            }
+                            break;
+                        }
+                    }
+                    vals.push(val);
+                }
             }
             (pcts, vals, ds.row_count(), w_assumed)
         };
@@ -3647,7 +3677,7 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `[D] xtile newvar = exp [if] [in] [weight] [, nquantiles(#) cutpoints(var)]`
+    /// `[D] xtile newvar = exp [if] [in] [weight] [, nquantiles(#) cutpoints(var) altdef]`
     pub(super) fn exec_xtile_dm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let (newvar_raw, rhs_raw) = main
@@ -3659,6 +3689,7 @@ impl Interpreter {
         }
         let mut nq = 2usize;
         let mut cutpoints_var: Option<String> = None;
+        let mut altdef = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["nquantiles", "nquantile", "nq", "n"]) {
                 nq = inner
@@ -3671,12 +3702,15 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["cutpoints", "cutpoint", "cut"]) {
                 cutpoints_var = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("altdef") {
-                return Err(rc_err(198, "xtile option altdef is not implemented"));
+                altdef = true;
             } else {
                 return Err(rc_err(198, format!("xtile option is not implemented: {opt}")));
             }
         }
         let (rhs_no_w, weight_opt) = split_weight_clause(rhs_raw)?;
+        if altdef && weight_opt.is_some() {
+            return Err(rc_err(101, "weights not allowed with altdef"));
+        }
         let (expr_str, qualifiers) = split_qualifiers(&rhs_no_w)?;
         let (out_cells, weight_assumed) = {
             let ds = self
@@ -3728,20 +3762,27 @@ impl Interpreter {
                 pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let total_w: f64 = pairs.iter().map(|p| p.1).sum();
                 let mut cvals = Vec::new();
-                for j in 1..nq {
-                    let p = 100.0 * (j as f64) / (nq as f64);
-                    let mut cum = 0.0_f64;
-                    for (idx, &(x, w)) in pairs.iter().enumerate() {
-                        cum += w;
-                        let f = 100.0 * cum / total_w;
-                        if f >= p - 1e-12 {
-                            let val = if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
-                                (x + pairs[idx + 1].0) / 2.0
-                            } else {
-                                x
-                            };
-                            cvals.push(val);
-                            break;
+                if altdef {
+                    let sorted_x: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                    for j in 1..nq {
+                        cvals.push(quantile_altdef(&sorted_x, (j as f64) / (nq as f64)));
+                    }
+                } else {
+                    for j in 1..nq {
+                        let p = 100.0 * (j as f64) / (nq as f64);
+                        let mut cum = 0.0_f64;
+                        for (idx, &(x, w)) in pairs.iter().enumerate() {
+                            cum += w;
+                            let f = 100.0 * cum / total_w;
+                            if f >= p - 1e-12 {
+                                let val = if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
+                                    (x + pairs[idx + 1].0) / 2.0
+                                } else {
+                                    x
+                                };
+                                cvals.push(val);
+                                break;
+                            }
                         }
                     }
                 }

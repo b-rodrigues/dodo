@@ -4550,19 +4550,21 @@ assert lastw == "words" in 2
         VariableType::FixedString(_) | VariableType::LongString
     ));
 
-    // 7. `xtile` and `pctile` reject unknown options and `altdef`.
+    // 7. `xtile` and `pctile` reject unknown options; `altdef` is implemented and rejects weights.
     let e1 = interp
         .exec_snippet("clear\nset obs 5\ngen x = _n\nxtile q = x, bogusopt\n")
         .unwrap_err();
     assert!(e1.contains("not implemented"), "unexpected error: {e1}");
+    interp.exec_snippet("xtile q = x, altdef\n").unwrap();
+    interp.exec_snippet("pctile p = x, altdef\n").unwrap();
     let e2 = interp
-        .exec_snippet("xtile q = x, altdef\n")
+        .exec_snippet("xtile qw = x [fw=x], altdef\n")
         .unwrap_err();
-    assert!(e2.contains("altdef"), "unexpected error: {e2}");
+    assert!(e2.contains("weights not allowed"), "unexpected error: {e2}");
     let e3 = interp
-        .exec_snippet("pctile p = x, altdef\n")
+        .exec_snippet("pctile pw = x [fw=x], altdef\n")
         .unwrap_err();
-    assert!(e3.contains("altdef"), "unexpected error: {e3}");
+    assert!(e3.contains("weights not allowed"), "unexpected error: {e3}");
 
     // 8. `changeeol` refuses to overwrite an existing different destination without `force`.
     let src_eol = dir.join("src.txt");
