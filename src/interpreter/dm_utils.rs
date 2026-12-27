@@ -1423,9 +1423,10 @@ impl Interpreter {
 
     /// `[D] dyngen { update var = exp [, missval(#)] ... }`
     /// Evaluates coupled updates observation by observation in row order.
-    pub(super) fn exec_dyngen(&mut self, body: &[Stmt]) -> Result<(), String> {
-        // Parse each `update var = exp [, missval(val)]` line
-        let mut updates: Vec<(usize, String, Option<String>)> = Vec::new();
+    pub(super) fn exec_dyngen(&mut self, body: &[Stmt], block_qual_str: &str) -> Result<(), String> {
+        let (_, block_quals) = split_qualifiers(block_qual_str.trim())?;
+        // Parse each `update var = exp [if] [in] [, missval(val)]` line
+        let mut updates: Vec<(usize, String, Qualifiers, Option<String>)> = Vec::new();
         {
             let ds = self
                 .dataset
@@ -1456,7 +1457,8 @@ impl Interpreter {
                     .find('=')
                     .ok_or_else(|| rc_err(198, "dyngen update requires '='"))?;
                 let vname = main[..eq_pos].trim();
-                let expr_str = main[eq_pos + 1..].trim().to_string();
+                let (expr_str_raw, line_quals) = split_qualifiers(main[eq_pos + 1..].trim())?;
+                let expr_str = expr_str_raw.trim().to_string();
                 let col = ds.column_index(vname)?;
                 let mut missval_expr: Option<String> = None;
                 for opt in split_option_tokens(opts) {
@@ -1469,12 +1471,28 @@ impl Interpreter {
                         ));
                     }
                 }
-                updates.push((col, expr_str, missval_expr));
+                updates.push((col, expr_str, line_quals, missval_expr));
             }
         }
         let n = self.dataset.as_ref().unwrap().row_count();
         for r in 0..n {
-            for (col, expr_str, missval_expr) in &updates {
+            let block_selected = {
+                let ds = self.dataset.as_ref().unwrap();
+                let mask = self.selected_mask(ds, &block_quals)?;
+                mask.get(r).copied().unwrap_or(false)
+            };
+            if !block_selected {
+                continue;
+            }
+            for (col, expr_str, line_quals, missval_expr) in &updates {
+                let line_selected = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    let mask = self.selected_mask(ds, line_quals)?;
+                    mask.get(r).copied().unwrap_or(false)
+                };
+                if !line_selected {
+                    continue;
+                }
                 let evaluated = {
                     let ds = self.dataset.as_ref().unwrap();
                     let env = self.row_env(ds, r);
@@ -1501,6 +1519,11 @@ impl Interpreter {
         let (sub, after) = split_word(rest.trim());
         match sub.to_ascii_lowercase().as_str() {
             "add" => {
+                return Err(rc_err(
+                    198,
+                    "fralias add is not implemented: live frame aliasing is not yet supported",
+                ));
+                #[allow(unreachable_code)]
                 let (main, options) = split_comma(after);
                 let mut from_var: Option<String> = None;
                 let mut prefix = String::new();

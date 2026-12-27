@@ -4651,6 +4651,32 @@ assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001), "28feb") == 1
         .unwrap();
     assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
 
+    // 16. Round-5: `dyngen` supports line-level `if`/`in` and block-level `} if ...` qualifiers.
+    interp
+        .exec_snippet(
+            r#"clear
+set obs 5
+gen time = _n
+gen double x = 10
+gen byte flag = (_n != 4)
+dyngen {
+    update x = x[_n-1] + 1 if flag == 1
+} if time >= 3
+assert x == 10 in 1
+assert x == 10 in 2
+assert x == 11 in 3
+assert x == 10 in 4
+assert x == 11 in 5
+"#,
+        )
+        .unwrap();
+
+    // 17. Round-5: `fralias add` returns not implemented instead of making a silent one-time copy.
+    let e_fa = interp
+        .exec_snippet("fralias add x, from(other)\n")
+        .unwrap_err();
+    assert!(e_fa.contains("not implemented"), "unexpected error: {e_fa}");
+
     let _ = fs::remove_dir_all(&dir);
 }
 

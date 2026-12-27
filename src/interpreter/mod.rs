@@ -202,6 +202,7 @@ enum Stmt {
     },
     DyngenBlock {
         body: Vec<Stmt>,
+        qualifiers: String,
     },
 }
 
@@ -1001,8 +1002,8 @@ impl Interpreter {
                         return Ok(flow);
                     }
                 }
-                Stmt::DyngenBlock { body } => {
-                    self.exec_dyngen(body)?;
+                Stmt::DyngenBlock { body, qualifiers } => {
+                    self.exec_dyngen(body, qualifiers)?;
                 }
             }
         }

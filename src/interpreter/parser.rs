@@ -417,8 +417,25 @@ pub(super) fn parse_statements(
             || (line.ends_with('{') && strip_prefix_word(&line, "dyngen").is_some())
         {
             *index += 1;
-            let body = parse_statements(lines, index, true, depth + 1)?;
-            statements.push(Stmt::DyngenBlock { body });
+            let mut body = Vec::new();
+            let mut qualifiers = String::new();
+            let mut found_close = false;
+            while *index < lines.len() {
+                let current = lines[*index].trim();
+                *index += 1;
+                if let Some(after_brace) = current.strip_prefix('}') {
+                    qualifiers = after_brace.trim().to_string();
+                    found_close = true;
+                    break;
+                }
+                if !current.is_empty() {
+                    body.push(Stmt::Command(current.to_string()));
+                }
+            }
+            if !found_close {
+                return Err("dyngen block is missing closing '}'".to_string());
+            }
+            statements.push(Stmt::DyngenBlock { body, qualifiers });
             continue;
         }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`

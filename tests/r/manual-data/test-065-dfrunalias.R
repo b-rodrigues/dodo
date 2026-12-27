@@ -19,6 +19,7 @@ alias_setup <- c(
 )
 
 test_that("dfrunalias: manual example reports alias variables from xpose", {
+  skip("fralias add rejected as not implemented until live frame aliasing is supported")
   res <- run_manual_example(c(alias_setup, "xpose, clear"),
                             data = c("persons", "txcounty"))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
@@ -31,6 +32,7 @@ test_that("dfrunalias: manual example reports alias variables from xpose", {
 })
 
 test_that("dfrunalias: manual example recasts a named alias and then xpose succeeds", {
+  skip("fralias add rejected as not implemented until live frame aliasing is supported")
   res <- run_manual_example(c(
     alias_setup,
     "frunalias median_income",
@@ -43,6 +45,7 @@ test_that("dfrunalias: manual example recasts a named alias and then xpose succe
 })
 
 test_that("dfrunalias: manual example recasts all aliases when varlist is omitted", {
+  skip("fralias add rejected as not implemented until live frame aliasing is supported")
   res <- run_manual_example(c(
     alias_setup,
     "fralias add medinc = median_income, from(txcounty)",
