@@ -53,6 +53,7 @@
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
             did
+            dplyr
             haven
             jsonlite
             mice
