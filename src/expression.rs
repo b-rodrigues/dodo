@@ -1559,6 +1559,24 @@ fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> 
 fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
     let lower = name.to_ascii_lowercase();
 
+    if lower == "clip" {
+        if args.len() != 3 {
+            return Err("clip() expects 3 arguments".to_string());
+        }
+        let x = eval_expr(&args[0], env)?;
+        let a = eval_expr(&args[1], env)?;
+        let b = eval_expr(&args[2], env)?;
+        let (Some(xv), Some(av), Some(bv)) = (x.as_number(), a.as_number(), b.as_number()) else {
+            return Ok(x);
+        };
+        if !xv.is_finite() {
+            return Ok(x);
+        }
+        let lo = if av.is_finite() { av } else { xv };
+        let hi = if bv.is_finite() { bv } else { xv };
+        return Ok(Cell::Number(xv.max(lo).min(hi)));
+    }
+
     if lower == "age" || lower == "age_frac" {
         if args.len() != 2 && args.len() != 3 {
             return Err(format!("{lower}() expects 2 or 3 arguments"));

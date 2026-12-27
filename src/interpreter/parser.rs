@@ -2938,6 +2938,12 @@ pub(super) fn parse_single_recode_rule(rule: &str) -> Result<RecodeRule, String>
     let (rhs_tok, _) = split_word(rhs_raw);
     let target = if rhs_tok == "." {
         Cell::Missing
+    } else if rhs_tok.len() == 2
+        && rhs_tok.starts_with('.')
+        && rhs_tok.as_bytes()[1].is_ascii_lowercase()
+    {
+        evaluate(rhs_tok, &EvalEnv::scalar("", Path::new(".")))
+            .map_err(|_| format!("invalid recode target '{rhs_tok}'"))?
     } else {
         let num = rhs_tok
             .parse::<f64>()

@@ -4423,9 +4423,37 @@ impl Interpreter {
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
         for (pos, (&col, vals)) in indices.iter().zip(recoded_cols).enumerate() {
+            let diffs = dataset
+                .rows
+                .iter()
+                .zip(&vals)
+                .filter(|(row, nv)| match (&row[col], *nv) {
+                    (Cell::Number(a), Cell::Number(b)) => a != b,
+                    (Cell::Missing, Cell::Missing) => false,
+                    (Cell::ExtendedMissing(a), Cell::ExtendedMissing(b)) => a != b,
+                    (Cell::String(a), Cell::String(b)) => a != b,
+                    _ => true,
+                })
+                .count();
+            let src_name = dataset.variables[col].name.clone();
             if let Some(ref gvars) = gen_vars {
-                dataset.add_variable(gvars[pos].clone(), VariableType::Double, vals)?;
+                let gname = gvars[pos].clone();
+                if !self.options.quiet {
+                    let noun = if diffs == 1 { "difference" } else { "differences" };
+                    println!(
+                        "({} {noun} between {src_name} and {gname})",
+                        coef_table::fmt_int_commas(diffs)
+                    );
+                }
+                dataset.add_variable(gname, VariableType::Double, vals)?;
             } else {
+                if !self.options.quiet {
+                    let noun = if diffs == 1 { "change" } else { "changes" };
+                    println!(
+                        "({src_name}: {} {noun} made)",
+                        coef_table::fmt_int_commas(diffs)
+                    );
+                }
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }

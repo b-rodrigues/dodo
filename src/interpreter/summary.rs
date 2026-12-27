@@ -535,9 +535,9 @@ fn render_twoway_table(
             print!("{:>rwidth$}  ", "Total");
             tot_label_printed = true;
             for &ct in &col_totals {
-                print!(" {:>cwidth$}", ct);
+                print!(" {:>cwidth$}", coef_table::fmt_int_commas(ct));
             }
-            println!("   {:>cwidth$}", grand_total);
+            println!("   {:>cwidth$}", coef_table::fmt_int_commas(grand_total));
         }
         if opts.show_row {
             if tot_label_printed {
