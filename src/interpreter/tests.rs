@@ -4586,6 +4586,54 @@ assert lastw == "words" in 2
         assert_ne!(name, "all.zip", "zipfile must not archive itself");
     }
 
+    // 10. Round-3 review: `corr2data ..., clear` without `n()` must preserve data in memory.
+    interp
+        .exec_snippet("clear\ninput a b\n1 2\n3 4\nend\n")
+        .unwrap();
+    let e_c2d = interp
+        .exec_snippet("matrix M = (0, 0)\nmatrix V = (1, 0 \\ 0, 1)\ncorr2data u v, cov(V) means(M) clear\n")
+        .unwrap_err();
+    assert!(e_c2d.contains("n(#)"), "unexpected error: {e_c2d}");
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+    // 11. Round-3 review: `vl set` puts negative integers in vlcontinuous and honors varlist.
+    interp
+        .exec_snippet("clear\ninput neg pos extra\n-1 0 5\n1 1 6\nend\nvl set neg pos\n")
+        .unwrap();
+    let vl_cont = interp.globals.get("vlcontinuous").cloned().unwrap_or_default();
+    let vl_cat = interp.globals.get("vlcategorical").cloned().unwrap_or_default();
+    assert!(vl_cont.split_whitespace().any(|v| v == "neg"), "vlcontinuous={vl_cont}");
+    assert!(vl_cat.split_whitespace().any(|v| v == "pos"), "vlcategorical={vl_cat}");
+    assert!(!vl_cat.split_whitespace().any(|v| v == "extra"), "extra should not be classified");
+    assert!(!vl_cont.split_whitespace().any(|v| v == "extra"), "extra should not be classified");
+
+    // 12. Round-3 review: `vl move` rejects misspelled system list target.
+    let e_vlm = interp.exec_snippet("vl move neg vlcontinous\n").unwrap_err();
+    assert!(e_vlm.contains("invalid system variable list"), "unexpected error: {e_vlm}");
+
+    // 13. Round-3 review: `infix` rejects unrecognized tokens.
+    let inf_path = dir.join("inf.raw");
+    fs::write(&inf_path, "12345\n").unwrap();
+    let e_inf = interp
+        .exec_snippet("infix bogus_tok a 1-2 using inf.raw, clear\n")
+        .unwrap_err();
+    assert!(e_inf.contains("unrecognized"), "unexpected error: {e_inf}");
+
+    // 14. Round-3 review: `monthly()` month names & century prefixes, `age()` / `age_frac()` leap-day consistency.
+    interp
+        .exec_snippet(
+            r#"clear
+set obs 1
+assert monthly("Jan 2010", "MY") == tm(2010m1)
+assert monthly("9/94", "M19Y") == tm(1994m9)
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001)) == 1
+assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001)) == 1
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001), 1) == 0
+assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001), 1) < 1
+"#,
+        )
+        .unwrap();
+
     let _ = fs::remove_dir_all(&dir);
 }
 

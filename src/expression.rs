@@ -1716,11 +1716,66 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             .filter_map(|t| t.parse::<i64>().ok())
             .collect();
         let ml = mask.to_ascii_lowercase();
+        let century: Option<i64> = {
+            let mut c = None;
+            let bytes = ml.as_bytes();
+            let mut k = 0;
+            while k + 2 < bytes.len() {
+                if bytes[k].is_ascii_digit()
+                    && bytes[k + 1].is_ascii_digit()
+                    && bytes[k + 2] == b'y'
+                {
+                    if let Ok(cc) = ml[k..k + 2].parse::<i64>() {
+                        c = Some(cc * 100);
+                    }
+                    break;
+                }
+                k += 1;
+            }
+            c
+        };
+        let apply_century = |y: i64| -> i64 {
+            if y < 100 {
+                if let Some(cc) = century {
+                    cc + y
+                } else {
+                    y
+                }
+            } else {
+                y
+            }
+        };
+        let parse_month_name = |tok: &str| -> Option<i64> {
+            match tok.to_ascii_lowercase().as_str() {
+                "jan" | "january" => Some(1),
+                "feb" | "february" => Some(2),
+                "mar" | "march" => Some(3),
+                "apr" | "april" => Some(4),
+                "may" => Some(5),
+                "jun" | "june" => Some(6),
+                "jul" | "july" => Some(7),
+                "aug" | "august" => Some(8),
+                "sep" | "sept" | "september" => Some(9),
+                "oct" | "october" => Some(10),
+                "nov" | "november" => Some(11),
+                "dec" | "december" => Some(12),
+                _ => None,
+            }
+        };
         if lower == "monthly" {
             let (y, m) = if ml.starts_with('m') && nums.len() >= 2 {
-                (nums[1], nums[0])
+                (apply_century(nums[1]), nums[0])
             } else if nums.len() >= 2 {
-                (nums[0], nums[1])
+                (apply_century(nums[0]), nums[1])
+            } else if nums.len() == 1 {
+                let mname = s
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .filter(|t| !t.is_empty())
+                    .find_map(parse_month_name);
+                match mname {
+                    Some(mn) => (apply_century(nums[0]), mn),
+                    None => return Ok(Cell::Missing),
+                }
             } else {
                 return Ok(Cell::Missing);
             };
@@ -1829,9 +1884,23 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             (year, m as u32, d as u32)
         };
         let is_leap = |y: i64| (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+        // Optional 3rd arg: 0/missing = celebrate Feb 29 on Feb 28 (Stata default), non-zero = Mar 1.
+        let use_mar1 = if args.len() == 3 {
+            match eval_expr(&args[2], env)? {
+                Cell::Number(v) if v.is_finite() => v != 0.0,
+                Cell::String(s) => s.trim().eq_ignore_ascii_case("mar1") || s.trim().starts_with('m'),
+                _ => false,
+            }
+        } else {
+            false
+        };
         let bday_in_year = |y: i64, bm: u32, bd: u32| -> i64 {
             if bm == 2 && bd == 29 && !is_leap(y) {
-                days_from_civil(y, 2, 28)
+                if use_mar1 {
+                    days_from_civil(y, 3, 1)
+                } else {
+                    days_from_civil(y, 2, 28)
+                }
             } else {
                 days_from_civil(y, bm, bd)
             }
@@ -1839,9 +1908,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         let dob_i = dob.floor() as i64;
         let end_i = end.floor() as i64;
         let (by, bm, bd) = civil_from_stata(dob_i);
-        let (ey, em, ed) = civil_from_stata(end_i);
+        let (ey, _, _) = civil_from_stata(end_i);
         let mut years = ey - by;
-        if (em, ed) < (bm, bd) {
+        if end_i < bday_in_year(ey, bm, bd) {
             years -= 1;
         }
         if lower == "age" {

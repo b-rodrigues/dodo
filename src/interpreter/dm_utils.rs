@@ -1334,6 +1334,9 @@ impl Interpreter {
         };
 
         let l_v = chol(&target_v, p, cov_mat.as_deref().or(corr_mat.as_deref()).unwrap_or("cov"))?;
+        if clear && n_obs.is_none() {
+            return Err(rc_err(198, "corr2data: option n(#) required when specifying clear"));
+        }
         if let Some(s) = seed_val {
             self.rng_state.borrow_mut().reseed(s);
         }
@@ -2343,7 +2346,7 @@ impl Interpreter {
 
         match sub_low.as_str() {
             "set" => {
-                let (_, options) = split_comma(after);
+                let (main, options) = split_comma(after);
                 let mut nonotes = false;
                 let mut cat_thresh = 10usize;
                 let mut unc_thresh = 100usize;
@@ -2370,17 +2373,23 @@ impl Interpreter {
                         .dataset
                         .as_ref()
                         .ok_or_else(|| rc_err(3, "no data in memory"))?;
-                    for (c, vm) in ds.variables.iter().enumerate() {
+                    let target_cols: Vec<usize> = if main.trim().is_empty() {
+                        (0..ds.variables.len()).collect()
+                    } else {
+                        expand_varlist_columns(ds, main.trim())?
+                    };
+                    for c in target_cols {
+                        let vm = &ds.variables[c];
                         if matches!(
                             vm.storage_type,
                             VariableType::FixedString(_) | VariableType::LongString
                         ) {
                             continue;
                         }
-                        let (kind, n_uniq, _, _, n_obs) = var_vl_info(ds, c);
+                        let (kind, n_uniq, min_v, _, n_obs) = var_vl_info(ds, c);
                         if n_obs == 0 || n_uniq <= 1 {
                             v_oth.push(vm.name.clone());
-                        } else if kind == "noninteger" {
+                        } else if kind == "noninteger" || min_v < 0.0 {
                             v_cont.push(vm.name.clone());
                         } else if n_uniq <= cat_thresh {
                             v_cat.push(vm.name.clone());
@@ -2674,6 +2683,12 @@ impl Interpreter {
                 if src_spec.is_empty() || tgt_name.is_empty() {
                     return Err(rc_err(198, "vl move requires <src> <target>"));
                 }
+                if !is_sys(tgt_name) {
+                    return Err(rc_err(
+                        198,
+                        format!("invalid system variable list '{tgt_name}'"),
+                    ));
+                }
                 let move_vars = {
                     let ds = self
                         .dataset
@@ -2767,7 +2782,7 @@ impl Interpreter {
                 Ok(())
             }
             "clear" => {
-                let (_, options) = split_comma(after);
+                let (main, options) = split_comma(after);
                 let sys_only = split_option_tokens(options)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("system") || o.eq_ignore_ascii_case("sys"));
@@ -2898,7 +2913,7 @@ impl Interpreter {
             }
         };
 
-        let parse_fields = |text: &str| -> (Vec<InfixField>, usize, usize) {
+        let parse_fields = |text: &str| -> Result<(Vec<InfixField>, usize, usize), String> {
             let mut fields: Vec<InfixField> = Vec::new();
             let mut first_line = 1usize;
             let mut lines_per_obs = 1usize;
@@ -3101,9 +3116,12 @@ impl Interpreter {
                         continue;
                     }
                 }
-                i += 1;
+                return Err(rc_err(
+                    198,
+                    format!("infix: invalid or unrecognized specification token '{tok}'"),
+                ));
             }
-            (fields, first_line, lines_per_obs)
+            Ok((fields, first_line, lines_per_obs))
         };
 
         let (fields, first_line, lines_per_obs, data_lines): (Vec<InfixField>, usize, usize, Vec<String>) =
@@ -3129,7 +3147,7 @@ impl Interpreter {
                         println!("{line}");
                     }
                 }
-                let (flds, fl, lpo) = parse_fields(body_txt);
+                let (flds, fl, lpo) = parse_fields(body_txt)?;
                 let data_src = if let Some(pos) = header_txt.to_ascii_lowercase().find("using ") {
                     let ext_raw = strip_quotes(header_txt[pos + 6..].trim());
                     let mut ext_path = self.resolve_path(ext_raw)?;
@@ -3142,11 +3160,7 @@ impl Interpreter {
                 } else {
                     trailing_txt.to_string()
                 };
-                let dlines: Vec<String> = data_src
-                    .lines()
-                    .map(|l| l.to_string())
-                    .filter(|l| !l.trim().is_empty())
-                    .collect();
+                let dlines: Vec<String> = data_src.lines().map(|l| l.to_string()).collect();
                 (flds, fl, lpo, dlines)
             } else {
                 let mut data_path = self.resolve_path(raw_path)?;
@@ -3155,12 +3169,8 @@ impl Interpreter {
                 }
                 let content = std::fs::read_to_string(&data_path)
                     .map_err(|_| rc_err(601, format!("file {} not found", data_path.display())))?;
-                let (flds, fl, lpo) = parse_fields(specs_t);
-                let dlines: Vec<String> = content
-                    .lines()
-                    .map(|l| l.to_string())
-                    .filter(|l| !l.trim().is_empty())
-                    .collect();
+                let (flds, fl, lpo) = parse_fields(specs_t)?;
+                let dlines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
                 (flds, fl, lpo, dlines)
             };
 
@@ -3172,6 +3182,10 @@ impl Interpreter {
         let mut rows: Vec<Vec<Cell>> = Vec::new();
         let mut r_idx = start_idx;
         while r_idx + lines_per_obs <= data_lines.len() {
+            if lines_per_obs == 1 && data_lines[r_idx].trim().is_empty() {
+                r_idx += 1;
+                continue;
+            }
             let obs_lines = &data_lines[r_idx..r_idx + lines_per_obs];
             let mut row = Vec::with_capacity(fields.len());
             for f in &fields {
