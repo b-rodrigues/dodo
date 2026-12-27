@@ -39,7 +39,7 @@ test_that("dfrunalias: manual example recasts a named alias and then xpose succe
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "xpose")
+  expect_manual_output_match(res, "1 alias variable recast to regular")
 })
 
 test_that("dfrunalias: manual example recasts all aliases when varlist is omitted", {

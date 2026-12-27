@@ -4201,6 +4201,10 @@ impl Interpreter {
                 self.exec_frunalias(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "lookfor" | "lookfo" | "lookf" | "look" => {
+                self.exec_lookfor(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "log" => {
                 self.exec_log(rest)?;
                 Ok(Flow::Normal)

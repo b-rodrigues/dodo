@@ -44,9 +44,9 @@ test_that("dgsort: manual example 2 sorts bp3 by id and time in both directions"
   res <- run_manual_example(c(
     "use \"bp3.dta\"",
     "gsort id time",
-    "list id time bp",
+    "list id time bp, nolabel",
     "gsort id -time",
-    "list id time bp"
+    "list id time bp, nolabel"
   ), data = c("bp3"))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 

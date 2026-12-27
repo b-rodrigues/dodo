@@ -1721,4 +1721,57 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// `[D] lookfor string [string ...]`: case-insensitive search over variable names and labels.
+    pub(super) fn exec_lookfor(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let terms = split_quoted_tokens(rest.trim());
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        if terms.is_empty() {
+            self.r_results.clear();
+            self.r_results
+                .insert("varlist".to_string(), Cell::String(String::new()));
+            return Ok(());
+        }
+        let needles: Vec<String> = terms.iter().map(|t| t.to_ascii_lowercase()).collect();
+        let mut matched: Vec<usize> = Vec::new();
+        for (i, v) in ds.variables.iter().enumerate() {
+            let name_low = v.name.to_ascii_lowercase();
+            let lbl_low = v.label.to_ascii_lowercase();
+            if needles
+                .iter()
+                .any(|n| name_low.contains(n.as_str()) || lbl_low.contains(n.as_str()))
+            {
+                matched.push(i);
+            }
+        }
+        let varlist: String = matched
+            .iter()
+            .map(|&i| ds.variables[i].name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.r_results.clear();
+        self.r_results
+            .insert("varlist".to_string(), Cell::String(varlist));
+        if !quiet && !self.options.quiet && !matched.is_empty() {
+            println!(
+                "{:<16} {:<8} {:<10} {:<12} Variable label",
+                "Variable name", "Storage", "Display", "Value label"
+            );
+            for i in matched {
+                let v = &ds.variables[i];
+                println!(
+                    "{:<16} {:<8} {:<10} {:<12} {}",
+                    v.name,
+                    storage_type_label(v.storage_type),
+                    v.format,
+                    v.value_label,
+                    v.label
+                );
+            }
+        }
+        Ok(())
+    }
 }
