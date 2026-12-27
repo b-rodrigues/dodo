@@ -1774,4 +1774,108 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// `[D] sample [#] [if] [in] [, count by(groupvars)]`
+    pub(super) fn exec_sample(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut by_vars: Vec<String> = Vec::new();
+        let mut use_count = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "count" || low == "cou" || low == "coun" {
+                use_count = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["by"]) {
+                by_vars = split_names(&inner);
+            } else {
+                return Err(rc_err(198, format!("sample option is not implemented: {opt}")));
+            }
+        }
+        let (num_part, qualifiers) = split_qualifiers(main.trim())?;
+        let amount: f64 = num_part
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| rc_err(198, format!("sample requires a numeric percentage or count: {num_part}")))?;
+        if !amount.is_finite() || amount < 0.0 || (!use_count && amount > 100.0) {
+            return Err(rc_err(198, format!("invalid sample size: {amount}")));
+        }
+
+        let (mask, groups) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut by_cols = Vec::with_capacity(by_vars.len());
+            for v in &by_vars {
+                by_cols.push(ds.column_index(v)?);
+            }
+            let mut order: Vec<Vec<KeyVal>> = Vec::new();
+            let mut map: HashMap<Vec<KeyVal>, Vec<usize>> = HashMap::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let key: Vec<KeyVal> = by_cols
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&ds.rows[r][c]))
+                    .collect();
+                if !map.contains_key(&key) {
+                    order.push(key.clone());
+                }
+                map.entry(key).or_default().push(r);
+            }
+            let groups: Vec<Vec<usize>> = order
+                .into_iter()
+                .map(|k| map.remove(&k).unwrap_or_default())
+                .collect();
+            (mask, groups)
+        };
+
+        let n_rows = self.dataset.as_ref().unwrap().row_count();
+        let mut keep = vec![false; n_rows];
+        for (r, &sel) in mask.iter().enumerate() {
+            if !sel {
+                keep[r] = true;
+            }
+        }
+        {
+            let mut rng = self.rng_state.borrow_mut();
+            for mut idxs in groups {
+                let gsize = idxs.len();
+                let target_k = if use_count {
+                    (amount.round() as usize).min(gsize)
+                } else {
+                    ((gsize as f64) * amount / 100.0).round() as usize
+                };
+                // Fisher-Yates partial shuffle for uniform sampling without replacement
+                for i in 0..target_k.min(gsize) {
+                    let j = i + ((rng.next_u64() as usize) % (gsize - i));
+                    idxs.swap(i, j);
+                    keep[idxs[i]] = true;
+                }
+            }
+        }
+        let ds = self.dataset.as_mut().unwrap();
+        let before = ds.rows.len();
+        let mut r = 0usize;
+        ds.rows.retain(|_| {
+            let k = keep[r];
+            r += 1;
+            k
+        });
+        let deleted = before - ds.rows.len();
+        self.data_changed = true;
+        if !quiet && !self.options.quiet {
+            let noun = if deleted == 1 {
+                "observation"
+            } else {
+                "observations"
+            };
+            println!(
+                "({} {noun} deleted)",
+                coef_table::fmt_int_commas(deleted)
+            );
+        }
+        Ok(())
+    }
 }

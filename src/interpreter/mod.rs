@@ -4205,6 +4205,10 @@ impl Interpreter {
                 self.exec_lookfor(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "sample" => {
+                self.exec_sample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "log" => {
                 self.exec_log(rest)?;
                 Ok(Flow::Normal)

@@ -6450,10 +6450,7 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let mut cols = Vec::with_capacity(names.len());
-            for name in &names {
-                cols.push(dataset.column_index(name)?);
-            }
+            let cols = expand_varlist_columns(dataset, varlist_str.trim())?;
             let mask = self.selected_mask(dataset, &qualifiers)?;
             (cols, mask)
         };
@@ -6462,29 +6459,48 @@ impl Interpreter {
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        if !override_existing {
-            for &col in &cols {
-                for (r, &sel) in mask.iter().enumerate() {
-                    if !sel {
-                        continue;
-                    }
-                    if let Some(num) = dataset.rows[r][col].as_number() {
-                        if rules.iter().any(|(_, target)| (num - *target).abs() == 0.0) {
-                            return Err(format!(
-                                "{}: already contains target value {num} (specify , override)",
-                                dataset.variables[col].name
-                            ));
+        let mut conflicts = false;
+        for &col in &cols {
+            let vname = &dataset.variables[col].name;
+            if is_string_type(dataset.variables[col].storage_type) {
+                if !self.options.quiet {
+                    println!("{vname:>12}: string variable ignored");
+                }
+                continue;
+            }
+            if !override_existing {
+                for (_, target) in &rules {
+                    let count = mask
+                        .iter()
+                        .enumerate()
+                        .filter(|&(r, &sel)| {
+                            sel && dataset.rows[r][col]
+                                .as_number()
+                                .is_some_and(|n| (n - *target).abs() == 0.0)
+                        })
+                        .count();
+                    if count > 0 {
+                        conflicts = true;
+                        if !self.options.quiet {
+                            let t_s = format_stata_number(*target);
+                            let obs_s = coef_table::fmt_int_commas(count);
+                            let noun = if count == 1 { "observation" } else { "observations" };
+                            println!("{vname:>12}: already {t_s} in {obs_s:>6} {noun}");
                         }
                     }
                 }
             }
         }
-        for (r, &sel) in mask.iter().enumerate() {
-            if !sel {
+        if conflicts && !override_existing {
+            return Err(rc_err(9, "no action taken"));
+        }
+        for &col in &cols {
+            if is_string_type(dataset.variables[col].storage_type) {
                 continue;
             }
-            for &col in &cols {
-                if !dataset.rows[r][col].is_missing() {
+            let mut encoded = 0usize;
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel || !dataset.rows[r][col].is_missing() {
                     continue;
                 }
                 for (matcher, target) in &rules {
@@ -6494,11 +6510,22 @@ impl Interpreter {
                     };
                     if matches {
                         dataset.rows[r][col] = Cell::Number(*target);
+                        encoded += 1;
                         break;
                     }
                 }
             }
+            if encoded > 0 && !self.options.quiet {
+                let vname = &dataset.variables[col].name;
+                let noun = if encoded == 1 {
+                    "missing value"
+                } else {
+                    "missing values"
+                };
+                println!("{vname:>12}: {encoded} {noun}");
+            }
         }
+        self.data_changed = true;
         Ok(())
     }
 

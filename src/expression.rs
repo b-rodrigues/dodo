@@ -1559,6 +1559,84 @@ fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> 
 fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
     let lower = name.to_ascii_lowercase();
 
+    if lower == "monthly" || lower == "quarterly" || lower == "halfyearly" || lower == "weekly" || lower == "yearly" {
+        if args.len() != 2 {
+            return Err(format!("{lower}() expects 2 arguments"));
+        }
+        let s = match eval_expr(&args[0], env)? {
+            Cell::String(v) => v,
+            _ => return Ok(Cell::Missing),
+        };
+        let mask = match eval_expr(&args[1], env)? {
+            Cell::String(v) => v,
+            _ => return Ok(Cell::Missing),
+        };
+        let nums: Vec<i64> = s
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|t| !t.is_empty())
+            .filter_map(|t| t.parse::<i64>().ok())
+            .collect();
+        let ml = mask.to_ascii_lowercase();
+        if lower == "monthly" {
+            let (y, m) = if ml.starts_with('m') && nums.len() >= 2 {
+                (nums[1], nums[0])
+            } else if nums.len() >= 2 {
+                (nums[0], nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=12).contains(&m) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 12 + (m - 1)) as f64));
+        }
+        if lower == "quarterly" {
+            let (y, q) = if ml.starts_with('q') && nums.len() >= 2 {
+                (nums[1], nums[0])
+            } else if nums.len() >= 2 {
+                (nums[0], nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=4).contains(&q) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 4 + (q - 1)) as f64));
+        }
+        if lower == "halfyearly" {
+            let (y, h) = if ml.starts_with('h') && nums.len() >= 2 {
+                (nums[1], nums[0])
+            } else if nums.len() >= 2 {
+                (nums[0], nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=2).contains(&h) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 2 + (h - 1)) as f64));
+        }
+        if lower == "weekly" {
+            let (y, w) = if ml.starts_with('w') && nums.len() >= 2 {
+                (nums[1], nums[0])
+            } else if nums.len() >= 2 {
+                (nums[0], nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=52).contains(&w) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 52 + (w - 1)) as f64));
+        }
+        if lower == "yearly" {
+            return Ok(match nums.first() {
+                Some(&y) => Cell::Number(y as f64),
+                None => Cell::Missing,
+            });
+        }
+    }
+
     if lower == "clip" {
         if args.len() != 3 {
             return Err("clip() expects 3 arguments".to_string());

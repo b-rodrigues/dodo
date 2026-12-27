@@ -1883,7 +1883,10 @@ impl Interpreter {
                             if nofreq {
                                 println!("{disp_val:>12}   {pct:>10.2} {cum_pct:>10.2}");
                             } else {
-                                println!("{disp_val:>12}   {count:>10} {pct:>10.2} {cum_pct:>10.2}");
+                                println!(
+                                    "{disp_val:>12}   {:>10} {pct:>10.2} {cum_pct:>10.2}",
+                                    coef_table::fmt_int_commas(count)
+                                );
                             }
                         }
                         println!("{}", "-".repeat(if nofreq { 36 } else { 49 }));
@@ -1895,8 +1898,9 @@ impl Interpreter {
                             );
                         } else {
                             println!(
-                                "{:>12}   {total_obs:>10} {:>10.2}",
+                                "{:>12}   {:>10} {:>10.2}",
                                 "Total",
+                                coef_table::fmt_int_commas(total_obs),
                                 if total_obs > 0 { 100.0 } else { 0.0 }
                             );
                         }
