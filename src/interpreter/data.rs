@@ -1,5 +1,18 @@
 use super::*;
 
+pub(super) fn abbrev_name(name: &str, max_w: usize) -> String {
+    let char_count = name.chars().count();
+    if char_count <= max_w {
+        name.to_string()
+    } else if max_w >= 5 {
+        let prefix: String = name.chars().take(max_w - 2).collect();
+        let suffix = name.chars().last().unwrap_or_default();
+        format!("{prefix}~{suffix}")
+    } else {
+        name.chars().take(max_w).collect()
+    }
+}
+
 impl Interpreter {
 
     pub(super) fn exec_generate(&mut self, rest: &str) -> Result<(), String> {
@@ -3354,33 +3367,53 @@ impl Interpreter {
                         format!("variable {} already defined", dup.name),
                     ));
                 }
-                if !ds.rows.is_empty() {
-                    for (c, vmeta) in vars.into_iter().enumerate() {
-                        let is_str = matches!(
-                            vmeta.storage_type,
-                            VariableType::FixedString(_) | VariableType::LongString
-                        );
-                        ds.variables.push(vmeta);
-                        for r in 0..ds.rows.len() {
-                            let val = rows
-                                .get(r)
-                                .and_then(|row| row.get(c))
-                                .cloned()
-                                .unwrap_or_else(|| {
-                                    if is_str {
-                                        Cell::String(String::new())
-                                    } else {
-                                        Cell::Missing
-                                    }
-                                });
-                            ds.rows[r].push(val);
-                        }
+                let prev_nvars = ds.variables.len();
+                let target_rows = ds.rows.len().max(rows.len());
+                if ds.rows.len() < target_rows {
+                    ds.sort_order.clear();
+                    ds.sort_preserve_tags.clear();
+                    for _ in ds.rows.len()..target_rows {
+                        let pad: Vec<Cell> = ds.variables[..prev_nvars]
+                            .iter()
+                            .map(|ev| {
+                                if matches!(
+                                    ev.storage_type,
+                                    VariableType::FixedString(_) | VariableType::LongString
+                                ) {
+                                    Cell::String(String::new())
+                                } else {
+                                    Cell::Missing
+                                }
+                            })
+                            .collect();
+                        ds.rows.push(pad);
                     }
-                    for (lname, entries) in auto_labels {
-                        ds.define_value_label(&lname, &entries, true);
-                    }
-                    return Ok(());
                 }
+                for (c, vmeta) in vars.into_iter().enumerate() {
+                    let is_str = matches!(
+                        vmeta.storage_type,
+                        VariableType::FixedString(_) | VariableType::LongString
+                    );
+                    ds.variables.push(vmeta);
+                    for r in 0..ds.rows.len() {
+                        let val = rows
+                            .get(r)
+                            .and_then(|row| row.get(c))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                if is_str {
+                                    Cell::String(String::new())
+                                } else {
+                                    Cell::Missing
+                                }
+                            });
+                        ds.rows[r].push(val);
+                    }
+                }
+                for (lname, entries) in auto_labels {
+                    ds.define_value_label(&lname, &entries, true);
+                }
+                return Ok(());
             }
         }
         let mut ds = Dataset {
@@ -3858,11 +3891,7 @@ impl Interpreter {
                             storage_type_label(v.storage_type).to_string()
                         };
                         if numbers_mode {
-                            let disp_name = if v.name.len() > 8 {
-                                format!("{}~{}", &v.name[..6], &v.name[v.name.len() - 1..])
-                            } else {
-                                v.name.clone()
-                            };
+                            let disp_name = abbrev_name(&v.name, 8);
                             println!(
                                 "{:>4}. {:<10} {:<8} {:<10} {:<12} {}",
                                 i + 1,
@@ -3939,18 +3968,6 @@ impl Interpreter {
                 return Err(format!("list option is not implemented: {opt}"));
             }
         }
-        let abbrev_name = |name: &str, max_w: usize| -> String {
-            let char_count = name.chars().count();
-            if char_count <= max_w {
-                name.to_string()
-            } else if max_w >= 5 {
-                let prefix: String = name.chars().take(max_w - 2).collect();
-                let suffix = name.chars().last().unwrap_or_default();
-                format!("{prefix}~{suffix}")
-            } else {
-                name.chars().take(max_w).collect()
-            }
-        };
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let dataset = self
             .dataset

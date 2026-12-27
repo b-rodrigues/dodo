@@ -870,15 +870,7 @@ impl Interpreter {
                     r_map.insert("sd".to_string(), Cell::Number(sd));
                     if !suppress_output && !detail {
                         let obs_s = coef_table::fmt_int_commas(count_f.round() as usize);
-                        let disp_name = if item_name.len() > 12 {
-                            format!(
-                                "{}~{}",
-                                &item_name[..10],
-                                &item_name[item_name.len() - 1..]
-                            )
-                        } else {
-                            item_name.clone()
-                        };
+                        let disp_name = data::abbrev_name(&item_name, 12);
                         if show_weight_col {
                             println!(
                                 "{:>12}   {:>10} {:>12} {:>11} {:>11} {:>10} {:>10}",
@@ -8144,11 +8136,7 @@ impl Interpreter {
             self.r_results.insert("ub".to_string(), Cell::Number(ub));
         }
         if !quiet {
-            let abbrev_g = if names[1].len() > 12 {
-                format!("{}~{}", &names[1][..10], &names[1][names[1].len() - 1..])
-            } else {
-                names[1].clone()
-            };
+            let abbrev_g = data::abbrev_name(&names[1], 12);
             let title_suffix = if y_label.is_empty() {
                 String::new()
             } else {

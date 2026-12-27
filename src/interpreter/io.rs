@@ -713,8 +713,8 @@ impl Interpreter {
                     // Stata [D] import delimited auto-detection:
                     // - all-numeric first row is data
                     // - single-column space-delimited row with numeric tokens is data
-                    // - multi-column row mixing spaced text values and numbers (e.g. "AMC Concord", 4099) is data
-                    // - header rows like `id,2019,2020` remain headers!
+                    // - explicit space-delimited (`delimiters(" ", collapse)`) row mixing spaced text & numbers is data
+                    // - CSV/TSV header rows like `id,2019,2020` or `Country name,2019,2020` remain headers!
                     let first = &parsed_rows[0];
                     let has_nonempty = first.iter().any(|s| !s.trim().is_empty());
                     let all_numeric = has_nonempty
@@ -722,7 +722,8 @@ impl Interpreter {
                             let t = s.trim();
                             t.is_empty() || t == "." || t.parse::<f64>().is_ok_and(f64::is_finite)
                         });
-                    let has_spaced_and_num = first.iter().any(|s| s.trim().contains(' '))
+                    let has_spaced_and_num = sep == ' '
+                        && first.iter().any(|s| s.trim().contains(' '))
                         && first.iter().any(|s| {
                             let t = s.trim();
                             !t.is_empty() && t.parse::<f64>().is_ok_and(f64::is_finite)

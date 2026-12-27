@@ -4487,10 +4487,32 @@ fn pr11_review_regression_fixes() {
     assert!(interp.dataset.as_ref().unwrap().sort_order.is_empty());
     assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
 
-    // 2. `list` abbreviating non-ASCII variable names must not panic on UTF-8 boundary.
+    // 2. `list`, `summarize`, and `describe, numbers` abbreviating non-ASCII names ending in an accent must not panic.
     interp
-        .exec_snippet("gen café_résumé_long = 1\nlist café_résumé_long in 1\n")
+        .exec_snippet("gen taux_d_activité = 1\nlist taux_d_activité in 1\nsummarize taux_d_activité\ndescribe taux_d_activité, numbers\n")
         .unwrap();
+
+    // 4. Zero-row `input` with existing variables must preserve existing variables and add the new one.
+    interp
+        .exec_snippet("clear\ngen double existing_var = .\ninput z\n10\n20\nend\nassert existing_var == . in 1\nassert z == 10 in 1\nassert z == 20 in 2\n")
+        .unwrap();
+    let ds_zero = interp.dataset.as_ref().unwrap();
+    assert_eq!(ds_zero.variables.len(), 2);
+    assert_eq!(ds_zero.row_count(), 2);
+
+    // 6b. `import delimited` treats `Country name,2019,2020` as a header row, not data.
+    let ctry_csv = dir.join("country_years.csv");
+    fs::write(&ctry_csv, "Country name,2019,2020\nFrance,10,20\nBelgium,30,40\n").unwrap();
+    interp
+        .exec_snippet("import delimited using country_years.csv, clear\n")
+        .unwrap();
+    let ds_c = interp.dataset.as_ref().unwrap();
+    assert_eq!(ds_c.row_count(), 2);
+    assert_eq!(ds_c.variables.len(), 3);
+    assert!(!matches!(
+        ds_c.variables[1].storage_type,
+        VariableType::FixedString(_) | VariableType::LongString
+    ));
 
     // 4. `egen ends(), last` returns the whole word for single-word strings.
     interp
