@@ -5134,9 +5134,80 @@ assert v_direct == 200 in 1
 
     // 38. Re-review: `codebook` handles many continuous values without quadratic slowdown.
     {
-        interp
-            .exec_snippet("clear\nset obs 1000\ngen cont = _n * 1.25\ncodebook cont\n")
+        let mut icb = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 20_000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        icb.exec_snippet("clear\nset obs 15000\ngen cont = _n * 1.25\ncodebook cont\n")
             .unwrap();
+    }
+
+    // 39. Re-review: `merge, update` and `joinby, update` update master `.a` to using `.` (_merge == 4).
+    {
+        let mut im = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        im.exec_snippet(
+            "clear\ninput id x\n1 .\nend\nsave extmiss_using.dta, replace\nclear\ninput id x\n1 .a\nend\nmerge 1:1 id using extmiss_using.dta, update\n",
+        )
+        .unwrap();
+        let ds = im.dataset.as_ref().unwrap();
+        let x_col = ds.variable_index("x").unwrap();
+        let m_col = ds.variable_index("_merge").unwrap();
+        assert!(matches!(ds.rows[0][x_col], Cell::Missing), "expected '.', got {:?}", ds.rows[0][x_col]);
+        assert_eq!(ds.rows[0][m_col].as_number(), Some(4.0));
+
+        im.exec_snippet(
+            "clear\ninput id x\n1 .a\nend\njoinby id using extmiss_using.dta, update unmatched(both)\n",
+        )
+        .unwrap();
+        let ds2 = im.dataset.as_ref().unwrap();
+        let x2_col = ds2.variable_index("x").unwrap();
+        let m2_col = ds2.variable_index("_merge").unwrap();
+        assert!(matches!(ds2.rows[0][x2_col], Cell::Missing), "joinby expected '.', got {:?}", ds2.rows[0][x2_col]);
+        assert_eq!(ds2.rows[0][m2_col].as_number(), Some(4.0));
+    }
+
+    // 40. Re-review: `vl set ..., update` preserves already-classified variables and classifies new ones.
+    {
+        let mut ivl = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ivl.exec_snippet(
+            "clear\ninput a\n1\n2\n3\nend\nvl set, categorical(10)\nreplace a = 1.5 in 1\ngen b = _n\nvl set, update\n",
+        )
+        .unwrap();
+        assert_eq!(ivl.globals.get("vlcategorical").map(String::as_str), Some("a b"));
+        assert_eq!(ivl.globals.get("vlcontinuous").map(String::as_str), Some(""));
     }
 
     let _ = fs::remove_dir_all(&dir);

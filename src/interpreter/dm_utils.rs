@@ -2451,6 +2451,7 @@ impl Interpreter {
                 let (main, options) = split_comma(after);
                 let mut nonotes = false;
                 let mut clear_lists = false;
+                let mut update_only = false;
                 let mut cat_thresh = 10usize;
                 let mut unc_thresh = 100usize;
                 for opt in split_option_tokens(options) {
@@ -2459,8 +2460,10 @@ impl Interpreter {
                         nonotes = true;
                     } else if low == "clear" {
                         clear_lists = true;
-                    } else if low == "update" || low == "redo" {
-                        // handled below
+                    } else if low == "update" {
+                        update_only = true;
+                    } else if low == "redo" {
+                        // reclassifies specified (or all) variables
                     } else if let Some(inner) = parse_paren_option(&opt, &["categorical", "cat"]) {
                         if let Ok(n) = inner.trim().parse::<usize>() {
                             cat_thresh = n;
@@ -2472,20 +2475,21 @@ impl Interpreter {
                     }
                 }
                 let has_varlist = !main.trim().is_empty();
-                let (mut v_cat, mut v_cont, mut v_unc, mut v_oth) = if has_varlist && !clear_lists {
-                    let ds = self
-                        .dataset
-                        .as_ref()
-                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
-                    (
-                        get_vl_list(ds, "vlcategorical"),
-                        get_vl_list(ds, "vlcontinuous"),
-                        get_vl_list(ds, "vluncertain"),
-                        get_vl_list(ds, "vlother"),
-                    )
-                } else {
-                    (Vec::new(), Vec::new(), Vec::new(), Vec::new())
-                };
+                let (mut v_cat, mut v_cont, mut v_unc, mut v_oth) =
+                    if (has_varlist || update_only) && !clear_lists {
+                        let ds = self
+                            .dataset
+                            .as_ref()
+                            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                        (
+                            get_vl_list(ds, "vlcategorical"),
+                            get_vl_list(ds, "vlcontinuous"),
+                            get_vl_list(ds, "vluncertain"),
+                            get_vl_list(ds, "vlother"),
+                        )
+                    } else {
+                        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                    };
                 {
                     let ds = self
                         .dataset
@@ -2502,6 +2506,15 @@ impl Interpreter {
                             vm.storage_type,
                             VariableType::FixedString(_) | VariableType::LongString
                         ) {
+                            continue;
+                        }
+                        if update_only
+                            && !clear_lists
+                            && (v_cat.contains(&vm.name)
+                                || v_cont.contains(&vm.name)
+                                || v_unc.contains(&vm.name)
+                                || v_oth.contains(&vm.name))
+                        {
                             continue;
                         }
                         if has_varlist && !clear_lists {
@@ -3787,7 +3800,7 @@ impl Interpreter {
                 Ok(())
             }
             "dir" => {
-                let mut found: Vec<crate::expression::BusinessCalendar> = Vec::new();
+                let mut found: Vec<std::sync::Arc<crate::expression::BusinessCalendar>> = Vec::new();
                 if let Ok(entries) = std::fs::read_dir(&self.cwd) {
                     for e in entries.flatten() {
                         let p = e.path();
@@ -3999,7 +4012,8 @@ impl Interpreter {
                     file_path: file_path.display().to_string(),
                 };
                 let canon_path = fs::canonicalize(&file_path).unwrap_or_else(|_| file_path.clone());
-                crate::expression::cache_business_calendar(&canon_path, &cal);
+                let cal = std::sync::Arc::new(cal);
+                crate::expression::cache_business_calendar(&canon_path, std::sync::Arc::clone(&cal));
                 if let (Some(ref gv), Some(cells)) = (&gen_var, prebuilt_gen_cells) {
                     let ds = self.dataset.as_mut().unwrap();
                     ds.add_variable(gv.clone(), VariableType::Int, cells)?;

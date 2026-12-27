@@ -2359,7 +2359,6 @@ impl Interpreter {
                                     out_row[mcol] = uval.clone();
                                     had_update = true;
                                 }
-                                (Cell::ExtendedMissing(_), Cell::Missing) => continue,
                                 (Cell::ExtendedMissing(ma), Cell::ExtendedMissing(ua))
                                     if ma == ua =>
                                 {
@@ -2673,7 +2672,6 @@ impl Interpreter {
                                     out_row[mcol] = uval.clone();
                                     had_update = true;
                                 }
-                                (Cell::ExtendedMissing(_), Cell::Missing) => continue,
                                 (Cell::ExtendedMissing(ma), Cell::ExtendedMissing(ua))
                                     if ma == ua =>
                                 {

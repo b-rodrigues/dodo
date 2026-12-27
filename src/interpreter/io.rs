@@ -1571,11 +1571,20 @@ impl Interpreter {
                         }
                         if (vfmt.starts_with("%td")
                             || vfmt.starts_with("%tc")
+                            || vfmt.starts_with("%tC")
+                            || vfmt.starts_with("%tb")
                             || vfmt.starts_with("%tm")
-                            || vfmt.starts_with("%tq"))
+                            || vfmt.starts_with("%tq")
+                            || vfmt.starts_with("%tw")
+                            || vfmt.starts_with("%th")
+                            || vfmt.starts_with("%ty"))
                             && v.is_finite()
                         {
-                            let s = crate::expression::format_with_stata_fmt(*v, vfmt);
+                            let s = crate::expression::format_with_stata_fmt_in_dir(
+                                *v,
+                                vfmt,
+                                Some(&self.cwd),
+                            );
                             if !s.is_empty() {
                                 quote_str(&s, &mut out);
                                 continue;

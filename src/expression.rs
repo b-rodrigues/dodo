@@ -359,14 +359,20 @@ pub struct BusinessCalendar {
 }
 
 impl BusinessCalendar {
+    fn find_day_idx(&self, day: f64) -> Option<usize> {
+        let d = day.floor();
+        let d = if d == 0.0 { 0.0 } else { d };
+        self.included_days
+            .binary_search_by(|x| x.total_cmp(&d))
+            .ok()
+    }
     pub fn bofd(&self, td: f64) -> Option<f64> {
-        let d = td.floor();
-        let center_idx = self.included_days.iter().position(|&x| (x - self.center_date).abs() < 0.5)?;
-        let idx = self.included_days.iter().position(|&x| (x - d).abs() < 0.5)?;
+        let center_idx = self.find_day_idx(self.center_date)?;
+        let idx = self.find_day_idx(td)?;
         Some((idx as i64 - center_idx as i64) as f64)
     }
     pub fn dofb(&self, bday: f64) -> Option<f64> {
-        let center_idx = self.included_days.iter().position(|&x| (x - self.center_date).abs() < 0.5)? as i64;
+        let center_idx = self.find_day_idx(self.center_date)? as i64;
         let idx = center_idx + bday.floor() as i64;
         if idx >= 0 && (idx as usize) < self.included_days.len() {
             Some(self.included_days[idx as usize])
@@ -376,14 +382,16 @@ impl BusinessCalendar {
     }
 }
 
-static BIZ_CALS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, BusinessCalendar>>> =
-    std::sync::OnceLock::new();
+static BIZ_CALS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>>,
+> = std::sync::OnceLock::new();
 
 static BIZ_CAL_META: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>>,
 > = std::sync::OnceLock::new();
 
-pub fn biz_cal_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, BusinessCalendar>> {
+pub fn biz_cal_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>> {
     BIZ_CALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -392,13 +400,13 @@ fn biz_cal_meta_map(
     BIZ_CAL_META.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-pub fn cache_business_calendar(path_canon: &Path, cal: &BusinessCalendar) {
+pub fn cache_business_calendar(path_canon: &Path, cal: std::sync::Arc<BusinessCalendar>) {
     let key = path_canon.display().to_string();
     let stamp = std::fs::metadata(path_canon)
         .ok()
         .map(|meta| (meta.len(), meta.modified().ok()));
     if let Ok(mut m) = biz_cal_map().lock() {
-        m.insert(key.clone(), cal.clone());
+        m.insert(key.clone(), cal);
     }
     if let Some(s) = stamp {
         if let Ok(mut mm) = biz_cal_meta_map().lock() {
@@ -416,7 +424,7 @@ pub fn is_safe_bcal_name(name: &str) -> bool {
         && !Path::new(name).is_absolute()
 }
 
-pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> {
+pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<std::sync::Arc<BusinessCalendar>> {
     if !is_safe_bcal_name(name) {
         return None;
     }
@@ -432,14 +440,14 @@ pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> 
     if let (Ok(mm), Ok(m)) = (biz_cal_meta_map().lock(), biz_cal_map().lock()) {
         if mm.get(&key) == Some(&stamp) {
             if let Some(cal) = m.get(&key) {
-                return Some(cal.clone());
+                return Some(std::sync::Arc::clone(cal));
             }
         }
     }
     let text = std::fs::read_to_string(&path_canon).ok()?;
-    let cal = parse_stbcal(name, &text, &path.display().to_string())?;
+    let cal = std::sync::Arc::new(parse_stbcal(name, &text, &path.display().to_string())?);
     if let Ok(mut m) = biz_cal_map().lock() {
-        m.insert(key.clone(), cal.clone());
+        m.insert(key.clone(), std::sync::Arc::clone(&cal));
     }
     if let Ok(mut mm) = biz_cal_meta_map().lock() {
         mm.insert(key, stamp);

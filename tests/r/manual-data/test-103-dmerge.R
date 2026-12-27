@@ -154,12 +154,14 @@ test_that("dmerge: manual example 6 updates missing values with merge codes 3/4/
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "not updated\\s+7\\s+\\(_merge==3\\)")
-  expect_manual_output_match(res, "missing updated\\s+2\\s+\\(_merge==4\\)")
+  expect_manual_output_match(res, "not updated\\s+5\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "missing updated\\s+4\\s+\\(_merge==4\\)")
   expect_manual_output_match(res, "nonmissing conflict\\s+5\\s+\\(_merge==5\\)")
   expect_manual_output_match(res, "1\\s+2\\s+1\\s+1\\s+11\\s+Missing updated \\(4\\)")
   expect_manual_output_match(res, "1\\s+3\\s+1\\s+2\\s+11\\s+Nonmissing conflict \\(5\\)")
+  expect_manual_output_match(res, "2\\s+5\\s+\\.\\s+1\\s+12\\s+Missing updated \\(4\\)")
   expect_manual_output_match(res, "3\\s+3\\s+\\.\\s+\\.a\\s+14\\s+Missing updated \\(4\\)")
+  expect_manual_output_match(res, "3\\s+4\\s+\\.\\s+\\.a\\s+14\\s+Missing updated \\(4\\)")
 })
 
 test_that("dmerge: manual example 7 update replace replaces conflicting values too", {
@@ -174,10 +176,50 @@ test_that("dmerge: manual example 7 update replace replaces conflicting values t
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "not updated\\s+5\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "missing updated\\s+4\\s+\\(_merge==4\\)")
+  expect_manual_output_match(res, "nonmissing conflict\\s+5\\s+\\(_merge==5\\)")
   expect_manual_output_match(res, "1\\s+2\\s+1\\s+1\\s+11\\s+Missing updated \\(4\\)")
   expect_manual_output_match(res, "1\\s+3\\s+1\\s+1\\s+11\\s+Nonmissing conflict \\(5\\)")
   expect_manual_output_match(res, "2\\s+2\\s+\\.\\s+1\\s+12\\s+Nonmissing conflict \\(5\\)")
-  expect_manual_output_match(res, "3\\s+4\\s+\\.a\\s+\\.a\\s+14\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "3\\s+4\\s+\\.\\s+\\.a\\s+14\\s+Missing updated \\(4\\)")
+})
+
+test_that("dmerge: manual example 8 keep(3 4 5) keeps only matched rows with update", {
+  res <- run_manual_example(
+    c(
+      "use \"overlap1.dta\", clear",
+      "merge m:1 id using \"overlap2.dta\", update keep(3 4 5)",
+      "count"
+    ),
+    data = c("overlap1", "overlap2")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Not matched\\s+0")
+  expect_manual_output_match(res, "Matched\\s+14")
+  expect_manual_output_match(res, "not updated\\s+5\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "missing updated\\s+4\\s+\\(_merge==4\\)")
+  expect_manual_output_match(res, "nonmissing conflict\\s+5\\s+\\(_merge==5\\)")
+  expect_manual_output_match(res, "^\\s*14\\s*$")
+})
+
+test_that("dmerge: manual example 9 performs a 1:m merge", {
+  res <- run_manual_example(
+    c(
+      "use \"dollars.dta\", clear",
+      "merge 1:m region using \"sforce.dta\"",
+      "count"
+    ),
+    data = c("dollars", "sforce")
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Not matched\\s+0")
+  expect_manual_output_match(res, "Matched\\s+12\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "^\\s*12\\s*$")
 })
 
 test_that("dmerge: R oracle confirms the autosize/autoexpense merge", {

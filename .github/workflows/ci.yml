@@ -59,7 +59,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: tests/r/manual-data/data
-          key: stata-press-r19-manual-data-v1
+          key: stata-press-r19-manual-data-${{ hashFiles('tests/r/manual-data/test-*.R') }}
           restore-keys: |
             stata-press-r19-manual-data-
       - name: Build release binary for Data Management Reference Manual example tests
