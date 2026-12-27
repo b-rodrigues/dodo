@@ -2279,6 +2279,17 @@ impl Interpreter {
                 if dst.exists() && !replace {
                     return Err(rc_err(602, format!("file {} already exists", dst.display())));
                 }
+                let same_file = src == dst
+                    || matches!(
+                        (fs::canonicalize(&src), fs::canonicalize(&dst)),
+                        (Ok(sc), Ok(dc)) if sc == dc
+                    );
+                if same_file {
+                    return Err(rc_err(
+                        602,
+                        format!("cannot copy file {} onto itself", src.display()),
+                    ));
+                }
                 fs::copy(&src, &dst)
                     .map_err(|err| rc_err(601, format!("copy {} {}: {err}", src.display(), dst.display())))?;
                 Ok(Flow::Normal)

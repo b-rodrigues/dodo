@@ -4677,6 +4677,82 @@ assert x == 11 in 5
         .unwrap_err();
     assert!(e_fa.contains("not implemented"), "unexpected error: {e_fa}");
 
+    // 18. Round-6: `copy` refuses copying a file onto itself (including via `.`).
+    let copy_src = dir.join("selfcopy.txt");
+    fs::write(&copy_src, "important data\n").unwrap();
+    let e_cp = interp
+        .exec_snippet("copy selfcopy.txt ., replace\n")
+        .unwrap_err();
+    assert!(e_cp.contains("onto itself"), "unexpected error: {e_cp}");
+    assert_eq!(fs::read_to_string(&copy_src).unwrap(), "important data\n");
+
+    // 19. Round-6: `frames use` rejects missing frame names without dropping existing frames.
+    interp
+        .exec_snippet("clear\ninput a\n1\n2\nend\nframes save fs_test, replace\n")
+        .unwrap();
+    let e_fu = interp
+        .exec_snippet("frames use fs_test, frames(nonexistent) clear\n")
+        .unwrap_err();
+    assert!(e_fu.contains("not found"), "unexpected error: {e_fu}");
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+    // 20. Round-6: `notes` preserves braced text `{a, b}`.
+    interp
+        .exec_snippet("notes: set {a, b}\n")
+        .unwrap();
+    let stored_note = interp
+        .dataset
+        .as_ref()
+        .unwrap()
+        .characteristics
+        .iter()
+        .find(|c| c.name() == "note1")
+        .map(|c| c.value().to_string())
+        .unwrap_or_default();
+    assert_eq!(stored_note, "set {a, b}");
+
+    // 21. Round-6: `frval(linkvar, var, unm)` uses 3rd arg as unmatched fallback, and `frval(frame, var, i)` works.
+    interp
+        .exec_snippet(
+            r#"clear
+frames reset
+frame create lk
+frame lk {
+    input id val
+    1 100
+    2 200
+    end
+}
+input id
+1
+99
+end
+frlink m:1 id, frame(lk)
+frame create frm2
+frame frm2 {
+    input id val
+    1 100
+    2 200
+    end
+}
+gen v_unm = frval(lk, val, -1)
+gen v_direct = frval(frm2, val, 2)
+assert v_unm == 100 in 1
+assert v_unm == -1 in 2
+assert v_direct == 200 in 1
+"#,
+        )
+        .unwrap();
+
+    // 22. Round-6: `bcal` rejects unrecognised rules instead of silently dropping them.
+    let bad_cal = dir.join("badcal.stbcal");
+    fs::write(
+        &bad_cal,
+        "range 01jan2020 31dec2020\nomit dowinmonth +1 th 11\n",
+    )
+    .unwrap();
+    assert!(crate::expression::load_stbcal_from_dir("badcal", &dir).is_none());
+
     let _ = fs::remove_dir_all(&dir);
 }
 

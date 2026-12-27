@@ -5963,7 +5963,18 @@ impl Interpreter {
                         return Err(rc_err(198, format!("option {opt} not allowed")));
                     }
                 }
-                let loaded: Vec<(String, Option<Dataset>)> = read_dtas(&path)?
+                let all_entries: Vec<(String, Option<Dataset>)> = read_dtas(&path)?;
+                if let Some(ref list) = req_frames {
+                    for rf in list {
+                        if !all_entries.iter().any(|(n, _)| n == rf) {
+                            return Err(rc_err(
+                                111,
+                                format!("frame {rf} not found in {}", path.display()),
+                            ));
+                        }
+                    }
+                }
+                let loaded: Vec<(String, Option<Dataset>)> = all_entries
                     .into_iter()
                     .filter(|(n, _)| match &req_frames {
                         Some(list) => list.iter().any(|f| f == n),
@@ -6825,7 +6836,7 @@ impl Interpreter {
         quiet: bool,
     ) -> Result<(), String> {
         use dta::stata::dta::characteristic::CharacteristicTarget;
-        let strip_smcl = |s: &str| -> String {
+        let strip_smcl_display = |s: &str| -> String {
             let mut out = String::with_capacity(s.len());
             let mut chars = s.chars().peekable();
             while let Some(ch) = chars.next() {
@@ -6842,6 +6853,10 @@ impl Interpreter {
                     if found_close {
                         if let Some(colon) = buf.find(':') {
                             out.push_str(buf[colon + 1..].trim());
+                        } else {
+                            out.push('{');
+                            out.push_str(&buf);
+                            out.push('}');
                         }
                     } else {
                         out.push('{');
@@ -6935,7 +6950,7 @@ impl Interpreter {
                 .find(':')
                 .ok_or_else(|| rc_err(198, "notes replace requires ':'"))?;
             let lhs = after_sub[..colon_pos].trim();
-            let rhs = expand_ts(&strip_smcl(after_sub[colon_pos + 1..].trim()));
+            let rhs = expand_ts(after_sub[colon_pos + 1..].trim());
             let parts: Vec<&str> = lhs.split_whitespace().collect();
             if parts.len() != 3 || !parts[1].eq_ignore_ascii_case("in") {
                 return Err(rc_err(198, "notes replace syntax: notes replace <var|_dta> in <#> : <text>"));
@@ -7005,7 +7020,7 @@ impl Interpreter {
                         if !matches.is_empty() {
                             println!("{tname}:");
                             for (n, txt) in matches {
-                                println!("{:>4}.  {txt}", n);
+                                println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                             }
                         }
                     }
@@ -7034,7 +7049,7 @@ impl Interpreter {
         };
 
         if let (Some(target_name), Some(raw_text)) = (target_opt, text_opt) {
-            let note_text = expand_ts(&strip_smcl(&raw_text));
+            let note_text = expand_ts(&raw_text);
             let ds = self
                 .dataset
                 .as_mut()
@@ -7078,7 +7093,7 @@ impl Interpreter {
                         if !shown.is_empty() {
                             println!("{tname}:");
                             for (n, txt) in shown {
-                                println!("{:>4}.  {txt}", n);
+                                println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                             }
                         }
                     }
@@ -7098,7 +7113,7 @@ impl Interpreter {
                             if !shown.is_empty() {
                                 println!("{tname}:");
                                 for (n, txt) in shown {
-                                    println!("{:>4}.  {txt}", n);
+                                    println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                                 }
                             }
                         }
@@ -7446,35 +7461,54 @@ fn expand_fv_ts_varlist(
 
 fn write_dtas(path: &Path, entries: &[(String, Option<Dataset>)]) -> Result<(), String> {
     use std::io::Write;
-    let file = std::fs::File::create(path)
-        .map_err(|e| rc_err(603, format!("could not create {}: {e}", path.display())))?;
-    let mut zw = zip::ZipWriter::new(file);
-    let opts = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let manifest: String = entries
-        .iter()
-        .map(|(n, _)| n.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    zw.start_file("frames.manifest", opts)
-        .map_err(|e| format!("zip error: {e}"))?;
-    zw.write_all(manifest.as_bytes())
-        .map_err(|e| format!("zip error: {e}"))?;
-    let tmp_dir = std::env::temp_dir();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let pid = std::process::id();
-    for (idx, (name, ds_opt)) in entries.iter().enumerate() {
-        if let Some(ds) = ds_opt {
-            let tmp_path = tmp_dir.join(format!("dodo_dtas_w_{pid}_{idx}.dta"));
-            ds.to_dta(&tmp_path)?;
-            let bytes = std::fs::read(&tmp_path).map_err(|e| format!("tmp read error: {e}"))?;
-            let _ = std::fs::remove_file(&tmp_path);
-            zw.start_file(format!("{name}.dta"), opts)
-                .map_err(|e| format!("zip error: {e}"))?;
-            zw.write_all(&bytes)
-                .map_err(|e| format!("zip error: {e}"))?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let tmp_archive = parent.join(format!(".dodo_dtas_{pid}_{nonce}.tmp"));
+    let write_res = (|| -> Result<(), String> {
+        let file = std::fs::File::create(&tmp_archive)
+            .map_err(|e| rc_err(603, format!("could not create {}: {e}", path.display())))?;
+        let mut zw = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let manifest: String = entries
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        zw.start_file("frames.manifest", opts)
+            .map_err(|e| format!("zip error: {e}"))?;
+        zw.write_all(manifest.as_bytes())
+            .map_err(|e| format!("zip error: {e}"))?;
+        for (idx, (name, ds_opt)) in entries.iter().enumerate() {
+            if let Some(ds) = ds_opt {
+                let tmp_path = parent.join(format!(".dodo_dtas_w_{pid}_{nonce}_{idx}.dta.tmp"));
+                let ds_res = ds.to_dta(&tmp_path);
+                let bytes_res = ds_res.and_then(|_| {
+                    std::fs::read(&tmp_path).map_err(|e| format!("tmp read error: {e}"))
+                });
+                let _ = std::fs::remove_file(&tmp_path);
+                let bytes = bytes_res?;
+                zw.start_file(format!("{name}.dta"), opts)
+                    .map_err(|e| format!("zip error: {e}"))?;
+                zw.write_all(&bytes)
+                    .map_err(|e| format!("zip error: {e}"))?;
+            }
         }
+        zw.finish().map_err(|e| format!("zip error: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_archive);
+        return Err(err);
     }
-    zw.finish().map_err(|e| format!("zip error: {e}"))?;
+    std::fs::rename(&tmp_archive, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_archive);
+        rc_err(603, format!("could not replace {}: {e}", path.display()))
+    })?;
     Ok(())
 }
 
@@ -7491,6 +7525,10 @@ fn read_dtas(path: &Path) -> Result<Vec<(String, Option<Dataset>)>, String> {
         .map_err(|e| format!("zip read error: {e}"))?;
     let tmp_dir = std::env::temp_dir();
     let pid = std::process::id();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let mut out = Vec::new();
     for (idx, line) in manifest.lines().enumerate() {
         let name = line.trim();
@@ -7503,7 +7541,7 @@ fn read_dtas(path: &Path) -> Result<Vec<(String, Option<Dataset>)>, String> {
             entry
                 .read_to_end(&mut bytes)
                 .map_err(|e| format!("zip read error: {e}"))?;
-            let tmp_path = tmp_dir.join(format!("dodo_dtas_r_{pid}_{idx}.dta"));
+            let tmp_path = tmp_dir.join(format!("dodo_dtas_r_{pid}_{nonce}_{idx}.dta"));
             std::fs::write(&tmp_path, &bytes).map_err(|e| format!("tmp write error: {e}"))?;
             let ds = Dataset::from_dta(&tmp_path);
             let _ = std::fs::remove_file(&tmp_path);

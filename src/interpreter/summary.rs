@@ -9006,8 +9006,7 @@ impl Interpreter {
                 std::collections::BTreeMap::new();
             let mut unique: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut nums: Vec<f64> = Vec::new();
-            let mut val_counts: std::collections::BTreeMap<i64, usize> =
-                std::collections::BTreeMap::new();
+            let mut val_counts: Vec<(f64, usize)> = Vec::new();
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel {
                     continue;
@@ -9020,9 +9019,12 @@ impl Interpreter {
                     }
                     Cell::Number(v) => {
                         nums.push(*v);
-                        unique.insert(format!("{v}"));
-                        if v.fract() == 0.0 && v.abs() < 1e15 {
-                            *val_counts.entry(*v as i64).or_insert(0) += 1;
+                        let norm = if *v == 0.0 { 0.0 } else { *v };
+                        unique.insert(format!("{norm}"));
+                        if let Some((_, c)) = val_counts.iter_mut().find(|(x, _)| *x == norm) {
+                            *c += 1;
+                        } else {
+                            val_counts.push((norm, 1));
                         }
                     }
                     Cell::String(s) => {
@@ -9095,18 +9097,23 @@ impl Interpreter {
             } else {
                 None
             };
+            val_counts.sort_by(|a, b| a.0.total_cmp(&b.0));
             if (!meta.value_label.is_empty() || unique.len() <= 9) && !val_counts.is_empty() && val_counts.len() <= 20 {
                 println!("            Tabulation: Freq.   Numeric  Label");
                 for (val, cnt) in &val_counts {
                     let lbl = vl_opt
                         .and_then(|vl| {
-                            vl.entries()
-                                .iter()
-                                .find(|e| e.value() as i64 == *val)
-                                .map(|e| e.label().to_string())
+                            if val.fract() == 0.0 && val.abs() < i32::MAX as f64 {
+                                vl.entries()
+                                    .iter()
+                                    .find(|e| e.value() as f64 == *val)
+                                    .map(|e| e.label().to_string())
+                            } else {
+                                None
+                            }
                         })
                         .unwrap_or_default();
-                    println!("                        {:>5}  {:>8}  {}", cnt, val, lbl);
+                    println!("                        {:>5}  {:>8}  {}", cnt, format_stata_number(*val), lbl);
                 }
                 if std_missing > 0 {
                     println!("                        {:>5}  {:>8}", std_missing, ".");

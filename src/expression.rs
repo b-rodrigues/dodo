@@ -384,20 +384,21 @@ pub fn biz_cal_map() -> &'static std::sync::Mutex<std::collections::HashMap<Stri
 }
 
 pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> {
-    {
-        if let Ok(m) = biz_cal_map().lock() {
-            if let Some(c) = m.get(name) {
-                return Some(c.clone());
-            }
+    let path = dir.join(format!("{name}.stbcal"));
+    if path.exists() {
+        let text = std::fs::read_to_string(&path).ok()?;
+        let cal = parse_stbcal(name, &text, &path.display().to_string())?;
+        if let Ok(mut m) = biz_cal_map().lock() {
+            m.insert(name.to_string(), cal.clone());
+        }
+        return Some(cal);
+    }
+    if let Ok(m) = biz_cal_map().lock() {
+        if let Some(c) = m.get(name) {
+            return Some(c.clone());
         }
     }
-    let path = dir.join(format!("{name}.stbcal"));
-    let text = std::fs::read_to_string(&path).ok()?;
-    let cal = parse_stbcal(name, &text, &path.display().to_string())?;
-    if let Ok(mut m) = biz_cal_map().lock() {
-        m.insert(name.to_string(), cal.clone());
-    }
-    Some(cal)
+    None
 }
 
 pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessCalendar> {
@@ -444,9 +445,20 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
                 }
             }
         } else if let Some(rest) = low.strip_prefix("omit date ") {
-            if let Some(d) = parse_stata_td(rest.trim()) {
-                omit_dates.insert(d.floor() as i64);
+            let rest_t = rest.trim();
+            if rest_t.contains(" and ") {
+                return None;
             }
+            let d = parse_stata_td(rest_t)?;
+            omit_dates.insert(d.floor() as i64);
+        } else if low.starts_with("version ") {
+            // accepted metadata line
+        } else if let Some(rest) = low.strip_prefix("dateformat ") {
+            if !rest.trim().eq_ignore_ascii_case("dmy") {
+                return None;
+            }
+        } else {
+            return None;
         }
     }
     let rs = range_start?.floor() as i64;
@@ -1935,9 +1947,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         if args.len() != 2 && args.len() != 3 {
             return Err("frval() expects 2 or 3 arguments".to_string());
         }
-        let linkvar = match &args[0] {
+        let first_name = match &args[0] {
             Expr::Variable(n) => n.as_str(),
-            _ => return Err("frval(): first argument must be a link variable name".to_string()),
+            _ => return Err("frval(): first argument must be a link variable or frame name".to_string()),
         };
         let target_var = match &args[1] {
             Expr::Variable(n) => n.as_str(),
@@ -1949,49 +1961,63 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         let row = env
             .row
             .ok_or_else(|| "frval(): requires an observation context".to_string())?;
-        let link_col = ds.column_index(linkvar)?;
-        let canonical_link = &ds.variables[link_col].name;
-        let frame_name = ds
-            .characteristics
-            .iter()
-            .find(|c| {
-                matches!(
-                    c.target(),
-                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
-                        if v == canonical_link
-                ) && c.name() == "_frlink_frame"
-            })
-            .map(|c| c.value().trim())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(canonical_link.as_str());
-        let target_ds = env
-            .frames
-            .and_then(|fm| fm.get(frame_name))
-            .and_then(|opt| opt.as_ref())
-            .ok_or_else(|| format!("frame {frame_name} not found"))?;
-        let target_col = target_ds.column_index(target_var)?;
-        let is_str = matches!(
-            target_ds.variables[target_col].storage_type,
-            dta::stata::dta::variable_type::VariableType::FixedString(_)
-                | dta::stata::dta::variable_type::VariableType::LongString
-        );
-        let obs_num = if args.len() == 3 {
-            eval_expr(&args[2], env)?.as_number()
-        } else {
-            ds.rows[row][link_col].as_number()
-        };
-        return Ok(match obs_num {
-            Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
-                target_ds.rows[(pos as usize) - 1][target_col].clone()
-            }
-            _ => {
-                if is_str {
-                    Cell::String(String::new())
-                } else {
-                    Cell::Missing
+        // Form 1: `frval(linkvar, var [, unmatched_val])`
+        // Form 2: `frval(framename, var, obs_index)` when `first_name` is not a link var in `ds`
+        if let Ok(link_col) = ds.column_index(first_name) {
+            let canonical_link = &ds.variables[link_col].name;
+            let frame_name = ds
+                .characteristics
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                            if v == canonical_link
+                    ) && c.name() == "_frlink_frame"
+                })
+                .map(|c| c.value().trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(canonical_link.as_str());
+            let target_ds = env
+                .frames
+                .and_then(|fm| fm.get(frame_name))
+                .and_then(|opt| opt.as_ref())
+                .ok_or_else(|| format!("frame {frame_name} not found"))?;
+            let target_col = target_ds.column_index(target_var)?;
+            let is_str = matches!(
+                target_ds.variables[target_col].storage_type,
+                dta::stata::dta::variable_type::VariableType::FixedString(_)
+                    | dta::stata::dta::variable_type::VariableType::LongString
+            );
+            let obs_num = ds.rows[row][link_col].as_number();
+            return Ok(match obs_num {
+                Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                    target_ds.rows[(pos as usize) - 1][target_col].clone()
                 }
+                _ if args.len() == 3 => eval_expr(&args[2], env)?,
+                _ if is_str => Cell::String(String::new()),
+                _ => Cell::Missing,
+            });
+        }
+        if args.len() == 3 {
+            if let Some(target_ds) = env.frames.and_then(|fm| fm.get(first_name)).and_then(|o| o.as_ref()) {
+                let target_col = target_ds.column_index(target_var)?;
+                let is_str = matches!(
+                    target_ds.variables[target_col].storage_type,
+                    dta::stata::dta::variable_type::VariableType::FixedString(_)
+                        | dta::stata::dta::variable_type::VariableType::LongString
+                );
+                let obs_num = eval_expr(&args[2], env)?.as_number();
+                return Ok(match obs_num {
+                    Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                        target_ds.rows[(pos as usize) - 1][target_col].clone()
+                    }
+                    _ if is_str => Cell::String(String::new()),
+                    _ => Cell::Missing,
+                });
             }
-        });
+        }
+        return Err(format!("link variable or frame '{first_name}' not found"));
     }
 
     if lower == "scalar" {

@@ -2492,7 +2492,7 @@ impl Interpreter {
 
         let target_sheet = sheet_name.unwrap_or_else(|| "Sheet1".to_string());
         let mut sheets: ExcelSheetList = if modify_existing {
-            load_xlsx_sheets(&path).unwrap_or_default()
+            load_xlsx_sheets(&path)?
         } else {
             Vec::new()
         };
