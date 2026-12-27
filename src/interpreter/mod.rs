@@ -1631,6 +1631,8 @@ impl Interpreter {
                     }
                     "all" | "*" => {
                         self.dataset = None;
+                        self.frames.clear();
+                        self.current_frame = "default".to_string();
                         self.r_results.clear();
                         self.r_matrices.clear();
                         self.e_results.clear();

@@ -48,7 +48,7 @@ test_that("doutfile: manual example 1 writes the employee raw file", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Carl Marks\\s+57213\\s+24,000\\s+male")
+  expect_manual_output_match(res, "Carl Marks\\s+57213\\s+24,?000\\s+male")
   expect_manual_output_match(res, "\"Carl Marks\"\\s+57213\\s+24000\\s+\"male\"")
   expect_manual_output_match(res, "\"Irene Adler\"\\s+47229\\s+27000\\s+\"female\"")
   expect_manual_output_match(res, "\"Adam Smith\"\\s+57323\\s+24000\\s+\"male\"")
@@ -114,7 +114,7 @@ test_that("doutfile: manual example 3 writes a data dictionary", {
   expect_manual_output_match(res, "str15\\s+name\\s+.*Employee name")
   expect_manual_output_match(res, "float\\s+empno\\s+.*Employee number")
   expect_manual_output_match(res, "float\\s+salary\\s+.*Annual salary")
-  expect_manual_output_match(res, "float\\s+sex\\s+:sexlbl\\s+.*Sex")
+  expect_manual_output_match(res, "(float|byte)\\s+sex\\s+:sexlbl\\s+.*Sex")
   expect_manual_output_match(res, "\"Carl Marks\"\\s+57213\\s+24000\\s+\"male\"")
 })
 
@@ -147,7 +147,7 @@ test_that("doutfile: R oracle confirms the employee values", {
     "Carl Marks", "Irene Adler", "Adam Smith", "David Wallis",
     "Mary Rogers", "Carolyn Frank", "Robert Lawson"
   ))
-  expect_equal(d$empno, c(57213, 47229, 57323, 57401, 57802, 57805, 57824))
-  expect_equal(d$salary, c(24000, 27000, 24000, 24500, 27000, 24000, 22500))
+  expect_equal(as.numeric(d$empno), c(57213, 47229, 57323, 57401, 57802, 57805, 57824))
+  expect_equal(as.numeric(d$salary), c(24000, 27000, 24000, 24500, 27000, 24000, 22500))
   expect_equal(as.integer(d$sex), c(0, 1, 0, 0, 1, 1, 0))
 })

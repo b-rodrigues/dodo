@@ -5366,7 +5366,13 @@ impl Interpreter {
                 return Ok(());
             }
         }
-        let (sub, after) = split_word(trimmed);
+        let (raw_sub, raw_after) = split_word(trimmed);
+        let (sub, after_owned) = if let Some(stripped) = raw_sub.strip_suffix(',') {
+            (stripped, format!(",{raw_after}"))
+        } else {
+            (raw_sub, raw_after.to_string())
+        };
+        let after = after_owned.as_str();
         match sub.to_ascii_lowercase().as_str() {
             "create" => {
                 let (fname, varlist_spec) = split_word(after.trim());
@@ -5753,6 +5759,371 @@ impl Interpreter {
                 self.frames.insert(target_name, Some(new_ds));
                 Ok(())
             }
+            "describe" | "des" | "d" => {
+                let (main, options) = split_comma(after);
+                let mut only_frames: Option<Vec<String>> = None;
+                let mut short = false;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "short" || low == "sh" || low == "sho" || low == "shor" {
+                        short = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["frames", "frame", "fr"]) {
+                        only_frames = Some(split_names(&inner));
+                    } else if low == "varlist" || low == "simple" || low == "numbers" {
+                        // accepted
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
+                let (varlist_part, using_file) = if let Ok((before, after_u)) = split_using_clause(main.trim()) {
+                    (before.trim().to_string(), Some(strip_quotes(after_u.trim()).to_string()))
+                } else {
+                    (main.trim().to_string(), None)
+                };
+                let entries: Vec<(String, Option<Dataset>)> = if let Some(raw_fn) = using_file {
+                    let mut p = self.resolve_path(&raw_fn)?;
+                    if p.extension().is_none() {
+                        p.set_extension("dtas");
+                    }
+                    read_dtas(&p)?
+                } else {
+                    let mut names: Vec<String> = self.frames.keys().cloned().collect();
+                    names.push(self.current_frame.clone());
+                    names.sort();
+                    names
+                        .into_iter()
+                        .map(|n| {
+                            let ds = if n == self.current_frame {
+                                self.dataset.clone()
+                            } else {
+                                self.frames.get(&n).cloned().flatten()
+                            };
+                            (n, ds)
+                        })
+                        .collect()
+                };
+                let filtered: Vec<(String, Option<Dataset>)> = entries
+                    .into_iter()
+                    .filter(|(n, _)| match &only_frames {
+                        Some(list) => list.iter().any(|f| f == n),
+                        None => true,
+                    })
+                    .collect();
+                if !quiet {
+                    for (fname, ds_opt) in &filtered {
+                        describe_frame_dataset(fname, ds_opt.as_ref(), &varlist_part, short)?;
+                    }
+                }
+                Ok(())
+            }
+            "save" => {
+                let (main, options) = split_comma(after);
+                let raw_fn = strip_quotes(main.trim());
+                if raw_fn.is_empty() {
+                    return Err(rc_err(198, "frames save requires a filename"));
+                }
+                let mut path = self.resolve_path(raw_fn)?;
+                if path.extension().is_none() {
+                    path.set_extension("dtas");
+                }
+                let display_fn = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| raw_fn.to_string());
+                let mut replace = false;
+                let mut linked = false;
+                let mut relaxed = false;
+                let mut req_frames: Option<Vec<String>> = None;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "replace" {
+                        replace = true;
+                    } else if low == "linked" || low == "link" {
+                        linked = true;
+                    } else if low == "relaxed" || low == "relax" {
+                        relaxed = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["frames", "frame", "fr"]) {
+                        req_frames = Some(split_names(&inner));
+                    } else if parse_paren_option(&opt, &["complevel", "comp"]).is_some()
+                        || low == "emptyok"
+                        || low == "high"
+                        || low == "low"
+                    {
+                        // accepted
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
+                let existed = path.exists();
+                if existed && !replace {
+                    return Err(rc_err(602, format!("file {display_fn} already exists")));
+                }
+                let mut frame_names: Vec<String> = if let Some(list) = req_frames {
+                    list
+                } else {
+                    let mut all: Vec<String> = self.frames.keys().cloned().collect();
+                    all.push(self.current_frame.clone());
+                    all.sort();
+                    all
+                };
+                if linked {
+                    let mut idx = 0usize;
+                    while idx < frame_names.len() {
+                        let cur = frame_names[idx].clone();
+                        idx += 1;
+                        let ds_opt = if cur == self.current_frame {
+                            self.dataset.as_ref()
+                        } else {
+                            self.frames.get(&cur).and_then(|o| o.as_ref())
+                        };
+                        if let Some(ds) = ds_opt {
+                            for ch in &ds.characteristics {
+                                if ch.name() == "_frlink_frame" {
+                                    let target = ch.value().trim().to_string();
+                                    if !target.is_empty() && !frame_names.contains(&target) {
+                                        let exists = target == self.current_frame
+                                            || self.frames.contains_key(&target);
+                                        if !exists {
+                                            if !relaxed {
+                                                if !quiet {
+                                                    println!("linked frame does not exist");
+                                                    println!("    Frame {target} is linked from frame {cur}, but frame {target} does not exist.");
+                                                    println!("    Use option relaxed if you wish to ignore this error and proceed anyway.");
+                                                }
+                                                return Err(rc_err(111, format!("frame {target} not found")));
+                                            }
+                                        } else {
+                                            frame_names.push(target);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut entries: Vec<(String, Option<Dataset>)> = Vec::new();
+                for fname in &frame_names {
+                    if fname == &self.current_frame {
+                        entries.push((fname.clone(), self.dataset.clone()));
+                    } else if let Some(slot) = self.frames.get(fname) {
+                        entries.push((fname.clone(), slot.clone()));
+                    } else {
+                        return Err(rc_err(111, format!("frame {fname} not found")));
+                    }
+                }
+                if !existed && !quiet {
+                    println!("(file {display_fn} not found)");
+                }
+                write_dtas(&path, &entries)?;
+                self.r_results.clear();
+                self.r_results
+                    .insert("frames".to_string(), Cell::String(frame_names.join(" ")));
+                if let Some(first) = frame_names.first() {
+                    self.r_results
+                        .insert("first".to_string(), Cell::String(first.clone()));
+                }
+                self.r_results
+                    .insert("complevel".to_string(), Cell::Number(1.0));
+                self.r_results
+                    .insert("fn".to_string(), Cell::String(display_fn.clone()));
+                if !quiet {
+                    println!("file {display_fn} saved");
+                }
+                Ok(())
+            }
+            "use" => {
+                let (main, options) = split_comma(after);
+                let raw_fn = strip_quotes(main.trim());
+                if raw_fn.is_empty() {
+                    return Err(rc_err(198, "frames use requires a filename"));
+                }
+                let mut path = self.resolve_path(raw_fn)?;
+                if path.extension().is_none() {
+                    path.set_extension("dtas");
+                }
+                let display_fn = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| raw_fn.to_string());
+                if !path.exists() {
+                    return Err(rc_err(601, format!("file {display_fn} not found")));
+                }
+                let mut clear = false;
+                let mut replace = false;
+                let mut req_frames: Option<Vec<String>> = None;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "clear" {
+                        clear = true;
+                    } else if low == "replace" {
+                        replace = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["frames", "frame", "fr"]) {
+                        req_frames = Some(split_names(&inner));
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
+                let loaded: Vec<(String, Option<Dataset>)> = read_dtas(&path)?
+                    .into_iter()
+                    .filter(|(n, _)| match &req_frames {
+                        Some(list) => list.iter().any(|f| f == n),
+                        None => true,
+                    })
+                    .collect();
+                if !clear && !replace {
+                    for (fname, _) in &loaded {
+                        if fname == &self.current_frame || self.frames.contains_key(fname) {
+                            if !quiet {
+                                println!("frames in memory are in conflict with frames on disk");
+                                println!("    Frame {fname} is already in memory. Specify option clear to clear all");
+                                println!("    frames or option replace to replace only the frames in conflict.");
+                            }
+                            return Err(rc_err(4, format!("frame {fname} already in memory")));
+                        }
+                    }
+                }
+                let mut loaded_names = Vec::new();
+                if clear {
+                    self.frames.clear();
+                    if let Some((first_name, first_ds)) = loaded.first() {
+                        self.current_frame = first_name.clone();
+                        self.dataset = first_ds.clone();
+                        loaded_names.push(first_name.clone());
+                        for (fname, ds_opt) in loaded.iter().skip(1) {
+                            self.frames.insert(fname.clone(), ds_opt.clone());
+                            loaded_names.push(fname.clone());
+                        }
+                    }
+                } else {
+                    for (fname, ds_opt) in &loaded {
+                        if fname == &self.current_frame {
+                            self.dataset = ds_opt.clone();
+                        } else {
+                            self.frames.insert(fname.clone(), ds_opt.clone());
+                        }
+                        loaded_names.push(fname.clone());
+                    }
+                }
+                if !quiet {
+                    for (fname, ds_opt) in &loaded {
+                        let (r, c, lbl) = ds_opt
+                            .as_ref()
+                            .map(|d| (d.row_count(), d.variables.len(), d.dataset_label.as_str()))
+                            .unwrap_or((0, 0, ""));
+                        if lbl.is_empty() {
+                            println!("  {:<12} {} x {}", fname, r, c);
+                        } else {
+                            println!("  {:<12} {} x {}; {}", fname, r, c, lbl);
+                        }
+                    }
+                }
+                self.r_results.clear();
+                self.r_results
+                    .insert("frames".to_string(), Cell::String(loaded_names.join(" ")));
+                self.r_results
+                    .insert("fn".to_string(), Cell::String(display_fn));
+                Ok(())
+            }
+            "modify" => {
+                let (main, options) = split_comma(after);
+                let raw_fn = if let Ok((_, after_u)) = split_using_clause(main.trim()) {
+                    strip_quotes(after_u.trim()).to_string()
+                } else {
+                    strip_quotes(main.trim()).to_string()
+                };
+                if raw_fn.is_empty() {
+                    return Err(rc_err(198, "frames modify requires 'using filename'"));
+                }
+                let mut path = self.resolve_path(&raw_fn)?;
+                if path.extension().is_none() {
+                    path.set_extension("dtas");
+                }
+                let display_fn = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| raw_fn.to_string());
+                let mut add_frames: Vec<String> = Vec::new();
+                let mut add_replace = false;
+                let mut drop_frames: Vec<String> = Vec::new();
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["add"]) {
+                        let (a_main, a_opts) = split_comma(&inner);
+                        add_frames.extend(split_names(a_main.trim()));
+                        if split_option_tokens(a_opts)
+                            .iter()
+                            .any(|o| o.eq_ignore_ascii_case("replace"))
+                        {
+                            add_replace = true;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["drop"]) {
+                        drop_frames.extend(split_names(inner.trim()));
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
+                let mut entries = read_dtas(&path)?;
+                let mut added: Vec<String> = Vec::new();
+                let mut replaced: Vec<String> = Vec::new();
+                let mut dropped: Vec<String> = Vec::new();
+                for fname in &add_frames {
+                    let ds_opt = if fname == &self.current_frame {
+                        self.dataset.clone()
+                    } else {
+                        self.frames
+                            .get(fname)
+                            .ok_or_else(|| rc_err(111, format!("frame {fname} not found")))?
+                            .clone()
+                    };
+                    if let Some(pos) = entries.iter().position(|(n, _)| n == fname) {
+                        if !add_replace {
+                            return Err(rc_err(
+                                110,
+                                format!("frame {fname} already exists in {display_fn}"),
+                            ));
+                        }
+                        entries[pos].1 = ds_opt;
+                        replaced.push(fname.clone());
+                        if !quiet {
+                            println!("  frame {fname} replaced");
+                        }
+                    } else {
+                        entries.push((fname.clone(), ds_opt));
+                        added.push(fname.clone());
+                        if !quiet {
+                            println!("  frame {fname} added");
+                        }
+                    }
+                }
+                for fname in &drop_frames {
+                    if let Some(pos) = entries.iter().position(|(n, _)| n == fname) {
+                        entries.remove(pos);
+                        dropped.push(fname.clone());
+                        if !quiet {
+                            println!("  frame {fname} dropped");
+                        }
+                    }
+                }
+                write_dtas(&path, &entries)?;
+                self.r_results.clear();
+                if !added.is_empty() {
+                    self.r_results
+                        .insert("added".to_string(), Cell::String(added.join(" ")));
+                }
+                if !replaced.is_empty() {
+                    self.r_results
+                        .insert("replaced".to_string(), Cell::String(replaced.join(" ")));
+                }
+                if !dropped.is_empty() {
+                    self.r_results
+                        .insert("dropped".to_string(), Cell::String(dropped.join(" ")));
+                }
+                self.r_results
+                    .insert("fn".to_string(), Cell::String(display_fn.clone()));
+                if !quiet {
+                    println!("file {display_fn} saved");
+                }
+                Ok(())
+            }
             "reset" => {
                 self.frames.clear();
                 self.current_frame = "default".to_string();
@@ -5898,7 +6269,17 @@ impl Interpreter {
         }
 
         let ds = self.dataset.as_mut().unwrap();
-        ds.add_variable(link_var.clone(), VariableType::Long, link_vals)?;
+        let link_ty = if target_ds.row_count() <= 100 {
+            VariableType::Byte
+        } else if target_ds.row_count() <= 32_740 {
+            VariableType::Int
+        } else {
+            VariableType::Long
+        };
+        ds.add_variable(link_var.clone(), link_ty, link_vals)?;
+        if let Some(v) = ds.variables.last_mut() {
+            v.format = "%10.0g".to_string();
+        }
         let tgt_key_names: String = tgt_cols
             .iter()
             .map(|&c| target_ds.variables[c].name.as_str())
@@ -7061,4 +7442,143 @@ fn expand_fv_ts_varlist(
         result.extend(acc);
     }
     Ok(result)
+}
+
+fn write_dtas(path: &Path, entries: &[(String, Option<Dataset>)]) -> Result<(), String> {
+    use std::io::Write;
+    let file = std::fs::File::create(path)
+        .map_err(|e| rc_err(603, format!("could not create {}: {e}", path.display())))?;
+    let mut zw = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let manifest: String = entries
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    zw.start_file("frames.manifest", opts)
+        .map_err(|e| format!("zip error: {e}"))?;
+    zw.write_all(manifest.as_bytes())
+        .map_err(|e| format!("zip error: {e}"))?;
+    let tmp_dir = std::env::temp_dir();
+    let pid = std::process::id();
+    for (idx, (name, ds_opt)) in entries.iter().enumerate() {
+        if let Some(ds) = ds_opt {
+            let tmp_path = tmp_dir.join(format!("dodo_dtas_w_{pid}_{idx}.dta"));
+            ds.to_dta(&tmp_path)?;
+            let bytes = std::fs::read(&tmp_path).map_err(|e| format!("tmp read error: {e}"))?;
+            let _ = std::fs::remove_file(&tmp_path);
+            zw.start_file(format!("{name}.dta"), opts)
+                .map_err(|e| format!("zip error: {e}"))?;
+            zw.write_all(&bytes)
+                .map_err(|e| format!("zip error: {e}"))?;
+        }
+    }
+    zw.finish().map_err(|e| format!("zip error: {e}"))?;
+    Ok(())
+}
+
+fn read_dtas(path: &Path) -> Result<Vec<(String, Option<Dataset>)>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|_| rc_err(601, format!("file {} not found", path.display())))?;
+    let mut za = zip::ZipArchive::new(file)
+        .map_err(|e| rc_err(610, format!("file {} not a valid .dtas archive: {e}", path.display())))?;
+    let mut manifest = String::new();
+    za.by_name("frames.manifest")
+        .map_err(|_| rc_err(610, format!("file {} missing frames.manifest", path.display())))?
+        .read_to_string(&mut manifest)
+        .map_err(|e| format!("zip read error: {e}"))?;
+    let tmp_dir = std::env::temp_dir();
+    let pid = std::process::id();
+    let mut out = Vec::new();
+    for (idx, line) in manifest.lines().enumerate() {
+        let name = line.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let dta_entry = format!("{name}.dta");
+        let ds_opt = if let Ok(mut entry) = za.by_name(&dta_entry) {
+            let mut bytes = Vec::new();
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("zip read error: {e}"))?;
+            let tmp_path = tmp_dir.join(format!("dodo_dtas_r_{pid}_{idx}.dta"));
+            std::fs::write(&tmp_path, &bytes).map_err(|e| format!("tmp write error: {e}"))?;
+            let ds = Dataset::from_dta(&tmp_path);
+            let _ = std::fs::remove_file(&tmp_path);
+            Some(ds?)
+        } else {
+            None
+        };
+        out.push((name.to_string(), ds_opt));
+    }
+    Ok(out)
+}
+
+fn describe_frame_dataset(
+    fname: &str,
+    ds_opt: Option<&Dataset>,
+    varlist_part: &str,
+    short: bool,
+) -> Result<(), String> {
+    println!("Frame: {fname}");
+    let Some(ds) = ds_opt else {
+        println!(" Observations:          0");
+        println!("    Variables:          0");
+        println!();
+        return Ok(());
+    };
+    if ds.dataset_label.is_empty() {
+        println!(" Observations: {:>10}", ds.row_count());
+    } else {
+        println!(
+            " Observations: {:>10}                  {}",
+            ds.row_count(),
+            ds.dataset_label
+        );
+    }
+    println!("    Variables: {:>10}", ds.variables.len());
+    if !short {
+        let cols: Vec<usize> = if varlist_part.trim().is_empty() {
+            (0..ds.variables.len()).collect()
+        } else {
+            expand_varlist_columns(ds, varlist_part.trim()).unwrap_or_default()
+        };
+        if !cols.is_empty() {
+            println!("-------------------------------------------------------------------------------");
+            println!("Variable      Storage   Display    Value");
+            println!("    name         type    format    label      Variable label");
+            println!("-------------------------------------------------------------------------------");
+            for c in cols {
+                let v = &ds.variables[c];
+                let tname = match v.storage_type {
+                    VariableType::Byte => "byte".to_string(),
+                    VariableType::Int => "int".to_string(),
+                    VariableType::Long => "long".to_string(),
+                    VariableType::Float => "float".to_string(),
+                    VariableType::Double => "double".to_string(),
+                    VariableType::FixedString(n) => format!("str{n}"),
+                    VariableType::LongString => "strL".to_string(),
+                };
+                println!(
+                    "{:<13} {:<9} {:<10} {:<10} {}",
+                    v.name, tname, v.format, v.value_label, v.label
+                );
+            }
+            println!("-------------------------------------------------------------------------------");
+        }
+    }
+    if !ds.sort_order.is_empty() {
+        let sort_names: Vec<&str> = ds
+            .sort_order
+            .iter()
+            .filter_map(|&idx| ds.variables.get(idx as usize).map(|v| v.name.as_str()))
+            .collect();
+        if !sort_names.is_empty() {
+            println!("Sorted by: {}", sort_names.join(" "));
+        }
+    }
+    println!();
+    Ok(())
 }

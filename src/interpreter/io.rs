@@ -1142,15 +1142,23 @@ impl Interpreter {
     pub(super) fn exec_outfile(&self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut replace = false;
+        let mut nolabel = false;
+        let mut noquote = false;
+        let mut comma = false;
+        let mut dict = false;
         for opt in split_option_tokens(options) {
-            if opt.eq_ignore_ascii_case("replace") {
+            let low = opt.to_ascii_lowercase();
+            if low == "replace" {
                 replace = true;
-            } else if opt.eq_ignore_ascii_case("nolabel")
-                || opt.eq_ignore_ascii_case("wide")
-                || opt.eq_ignore_ascii_case("noquote")
-                || opt.eq_ignore_ascii_case("comma")
-                || opt.eq_ignore_ascii_case("runtogether")
-            {
+            } else if low == "nolabel" || low == "nol" {
+                nolabel = true;
+            } else if low == "noquote" || low == "noq" {
+                noquote = true;
+            } else if low == "comma" || low == "c" || low == "co" || low == "com" || low == "comm" {
+                comma = true;
+            } else if low == "dict" || low == "di" || low == "dic" || low == "dictionary" {
+                dict = true;
+            } else if low == "wide" || low == "runtogether" {
                 // accepted
             } else {
                 return Err(rc_err(198, format!("outfile option is not implemented: {opt}")));
@@ -1162,10 +1170,14 @@ impl Interpreter {
         let raw_file = strip_quotes(after_using.trim());
         let mut path = self.resolve_path(raw_file)?;
         if path.extension().is_none() {
-            path.set_extension("raw");
+            path.set_extension(if dict { "dct" } else { "raw" });
         }
+        let display_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| raw_file.to_string());
         if path.exists() && !replace {
-            return Err(rc_err(602, format!("file {} already exists", path.display())));
+            return Err(rc_err(602, format!("file {display_name} already exists")));
         }
         let ds = self
             .dataset
@@ -1178,23 +1190,89 @@ impl Interpreter {
         };
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut out = String::new();
+        if dict {
+            out.push_str("dictionary {\n");
+            for &c in &cols {
+                let v = &ds.variables[c];
+                let tname = match v.storage_type {
+                    VariableType::Byte => "byte".to_string(),
+                    VariableType::Int => "int".to_string(),
+                    VariableType::Long => "long".to_string(),
+                    VariableType::Float => "float".to_string(),
+                    VariableType::Double => "double".to_string(),
+                    VariableType::FixedString(n) => format!("str{n}"),
+                    VariableType::LongString => "strL".to_string(),
+                };
+                if !v.value_label.is_empty() && !nolabel {
+                    out.push_str(&format!(
+                        "  {:<8} {:<12} :{:<10} \"{}\"\n",
+                        tname, v.name, v.value_label, v.label
+                    ));
+                } else {
+                    out.push_str(&format!("  {:<8} {:<12} \"{}\"\n", tname, v.name, v.label));
+                }
+            }
+            out.push_str("}\n");
+        }
+        let sep = if comma { "," } else { " " };
+        let quote_str = |s: &str, buf: &mut String| {
+            if noquote {
+                buf.push_str(s);
+            } else {
+                buf.push('"');
+                buf.push_str(s);
+                buf.push('"');
+            }
+        };
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
                 continue;
             }
             for (pos, &c) in cols.iter().enumerate() {
                 if pos > 0 {
-                    out.push(' ');
+                    out.push_str(sep);
                 }
+                let vmeta = &ds.variables[c];
                 match &ds.rows[r][c] {
-                    Cell::Number(v) => out.push_str(&format_stata_number(*v)),
+                    Cell::Number(v) => {
+                        let vfmt = vmeta.format.as_str();
+                        if !nolabel && !vmeta.value_label.is_empty() && v.fract() == 0.0 {
+                            if let Some(lbl) = ds
+                                .value_labels
+                                .iter()
+                                .find(|vl| vl.name() == vmeta.value_label)
+                                .and_then(|vl| {
+                                    vl.entries()
+                                        .iter()
+                                        .find(|e| e.value() == *v as i32)
+                                        .map(|e| e.label())
+                                })
+                            {
+                                quote_str(lbl, &mut out);
+                                continue;
+                            }
+                        }
+                        if (vfmt.starts_with("%td")
+                            || vfmt.starts_with("%tc")
+                            || vfmt.starts_with("%tm")
+                            || vfmt.starts_with("%tq"))
+                            && v.is_finite()
+                        {
+                            let s = crate::expression::format_with_stata_fmt(*v, vfmt);
+                            if !s.is_empty() {
+                                quote_str(&s, &mut out);
+                                continue;
+                            }
+                        }
+                        if v.fract() == 0.0 && v.abs() < 1e12 {
+                            out.push_str(&format_stata_number(*v));
+                        } else {
+                            out.push_str(&coef_table::fmt_g(*v, 9));
+                        }
+                    }
                     Cell::Missing => out.push('.'),
                     Cell::ExtendedMissing(m) => out.push_str(&m.to_string()),
-                    Cell::String(s) => {
-                        out.push('"');
-                        out.push_str(s);
-                        out.push('"');
-                    }
+                    Cell::String(s) => quote_str(s, &mut out),
                 }
             }
             out.push('\n');
@@ -1206,7 +1284,7 @@ impl Interpreter {
         }
         fs::write(&path, out).map_err(|e| format!("{}: {e}", path.display()))?;
         if !quiet {
-            println!("file {} saved", path.display());
+            println!("file {} saved", display_name);
         }
         Ok(())
     }

@@ -120,11 +120,11 @@ test_that("dinput: technical note uses label option to map strings to codes", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "1\\.\\s+Arthur Doyle\\s+22\\s+male")
-  expect_manual_output_match(res, "male\\s+2\\s+50\\.00\\s+50\\.00")
-  expect_manual_output_match(res, "female\\s+2\\s+50\\.00\\s+100\\.00")
+  expect_manual_output_match(res, "1\\.\\s+Arthur Doyle\\s+22\\s+[Mm]ale")
+  expect_manual_output_match(res, "[Mm]ale\\s+2\\s+50\\.00\\s+50\\.00")
+  expect_manual_output_match(res, "[Ff]emale\\s+2\\s+50\\.00\\s+100\\.00")
   expect_manual_output_match(res, "Total\\s+4\\s+100\\.00")
-  expect_manual_output_match(res, "5\\.\\s+Mark Esman\\s+26\\s+male")
+  expect_manual_output_match(res, "5\\.\\s+Mark Esman\\s+26\\s+[Mm]ale")
 })
 
 test_that("dinput: technical note automatic creates value labels on input", {

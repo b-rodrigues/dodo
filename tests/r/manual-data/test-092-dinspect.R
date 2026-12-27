@@ -11,9 +11,9 @@ test_that("dinspect: manual example 1 inspects auto mpg", {
     "use \"auto.dta\"",
     "inspect mpg",
     "display \"N=\" r(N)",
-    "display \"POS=\" r(N pos)",
-    "display \"POSINT=\" r(N posint)",
-    "display \"UNIQUE=\" r(N unique)"
+    "display \"POS=\" r(N_pos)",
+    "display \"POSINT=\" r(N_posint)",
+    "display \"UNIQUE=\" r(N_unique)"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 

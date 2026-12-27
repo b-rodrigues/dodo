@@ -253,12 +253,22 @@ pub(super) fn parse_statements(
             }
         }
         let lower_line = line.to_ascii_lowercase();
-        if lower_line == "input" || lower_line.starts_with("input ") {
+        if lower_line == "input"
+            || lower_line.starts_with("input ")
+            || lower_line.starts_with("input,")
+        {
             let header = line[5..].trim().to_string();
             *index += 1;
             let mut data_lines = Vec::new();
             while *index < lines.len() {
                 let current = lines[*index].trim();
+                let cur_low = current.to_ascii_lowercase();
+                if cur_low == "input"
+                    || cur_low.starts_with("input ")
+                    || cur_low.starts_with("input,")
+                {
+                    break;
+                }
                 *index += 1;
                 let mut words = current.split_whitespace();
                 let is_end_mata = words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))

@@ -2994,14 +2994,19 @@ impl Interpreter {
     }
 
     pub(super) fn exec_input(&mut self, header: &str, data_lines: &[String]) -> Result<(), String> {
-        let (vars_spec, _) = split_comma(header);
-        let vars = parse_postfile_varlist(vars_spec.trim())?;
-        if vars.is_empty() {
-            return Err("input requires at least one variable name".to_string());
+        let (vars_spec, options) = split_comma(header);
+        let mut use_label = false;
+        let mut automatic = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "label" || low == "lab" || low == "la" {
+                use_label = true;
+            } else if low == "automatic" || low == "auto" || low == "au" {
+                automatic = true;
+                use_label = true;
+            }
         }
-        let n_cols = vars.len();
-        let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(data_lines.len());
-        for line in data_lines {
+        let tokenize_input_line = |line: &str| -> Vec<String> {
             let mut toks: Vec<String> = Vec::new();
             let chars: Vec<char> = line.chars().collect();
             let mut i = 0usize;
@@ -3054,6 +3059,144 @@ impl Interpreter {
                     toks.push(chars[start..i].iter().collect());
                 }
             }
+            toks
+        };
+
+        let is_append = vars_spec.trim().is_empty();
+        if is_append {
+            if self.dataset.is_none() {
+                return Err(rc_err(104, "nothing to input"));
+            }
+            let n_cols = self.dataset.as_ref().unwrap().variables.len();
+            if n_cols == 0 {
+                return Err(rc_err(104, "nothing to input"));
+            }
+            let mut new_rows: Vec<Vec<Cell>> = Vec::new();
+            for line in data_lines {
+                let toks = tokenize_input_line(line);
+                if toks.is_empty() {
+                    continue;
+                }
+                let mut row = Vec::with_capacity(n_cols);
+                for c in 0..n_cols {
+                    let vmeta = self.dataset.as_ref().unwrap().variables[c].clone();
+                    let raw = toks.get(c).map(String::as_str).unwrap_or(".");
+                    let cell = match vmeta.storage_type {
+                        VariableType::FixedString(_) | VariableType::LongString => {
+                            Cell::String(if raw == "." { String::new() } else { raw.to_string() })
+                        }
+                        _ => {
+                            if use_label && !vmeta.value_label.is_empty() {
+                                let ds_ref = self.dataset.as_ref().unwrap();
+                                if let Some(vl) = ds_ref
+                                    .value_labels
+                                    .iter()
+                                    .find(|v| v.name() == vmeta.value_label)
+                                {
+                                    if let Some(entry) = vl
+                                        .entries()
+                                        .iter()
+                                        .find(|e| e.label().eq_ignore_ascii_case(raw))
+                                    {
+                                        row.push(crate::dataset::coerce_cell(
+                                            Cell::Number(entry.value() as f64),
+                                            vmeta.storage_type,
+                                        ));
+                                        continue;
+                                    }
+                                }
+                            }
+                            if let Some(hex_val) = parse_stata_hex_float(raw) {
+                                Cell::Number(hex_val)
+                            } else {
+                                let env = self.scalar_env();
+                                evaluate(raw, &env).unwrap_or(Cell::Missing)
+                            }
+                        }
+                    };
+                    row.push(crate::dataset::coerce_cell(cell, vmeta.storage_type));
+                }
+                new_rows.push(row);
+            }
+            if let Some(ds) = self.dataset.as_mut() {
+                ds.rows.extend(new_rows);
+            }
+            return Ok(());
+        }
+
+        // Expand `type(v1 v2:lbl)` and extract optional `:lblname` annotations
+        let mut lbl_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut cleaned_spec = String::new();
+        {
+            let expanded = vars_spec
+                .replace('(', " ( ")
+                .replace(')', " ) ");
+            let mut cur_type: Option<String> = None;
+            let mut in_paren = false;
+            for tok in expanded.split_whitespace() {
+                if tok == "(" {
+                    in_paren = true;
+                    continue;
+                }
+                if tok == ")" {
+                    in_paren = false;
+                    cur_type = None;
+                    continue;
+                }
+                if !in_paren
+                    && matches!(
+                        tok.to_ascii_lowercase().as_str(),
+                        "byte" | "int" | "long" | "float" | "double"
+                    )
+                {
+                    cur_type = Some(tok.to_string());
+                    continue;
+                }
+                if let Some((vname, lname)) = tok.split_once(':') {
+                    lbl_map.insert(vname.to_string(), lname.to_string());
+                    if let Some(ref ty) = cur_type {
+                        cleaned_spec.push_str(ty);
+                        cleaned_spec.push(' ');
+                    }
+                    cleaned_spec.push_str(vname);
+                    cleaned_spec.push(' ');
+                    if !in_paren {
+                        cur_type = None;
+                    }
+                } else {
+                    if let Some(ref ty) = cur_type {
+                        cleaned_spec.push_str(ty);
+                        cleaned_spec.push(' ');
+                    }
+                    cleaned_spec.push_str(tok);
+                    cleaned_spec.push(' ');
+                    if !in_paren && !tok.to_ascii_lowercase().starts_with("str") {
+                        cur_type = None;
+                    }
+                }
+            }
+        }
+        let mut vars = parse_postfile_varlist(cleaned_spec.trim())?;
+        if vars.is_empty() {
+            return Err(rc_err(104, "nothing to input"));
+        }
+        for v in &mut vars {
+            if let Some(lname) = lbl_map.get(&v.name) {
+                v.value_label = lname.clone();
+            }
+        }
+        let n_cols = vars.len();
+        let existing_labels = self
+            .dataset
+            .as_ref()
+            .map(|d| d.value_labels.clone())
+            .unwrap_or_default();
+        let mut auto_labels: std::collections::HashMap<String, Vec<(i32, String)>> =
+            std::collections::HashMap::new();
+        let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(data_lines.len());
+        for line in data_lines {
+            let toks = tokenize_input_line(line);
             if toks.is_empty() {
                 continue;
             }
@@ -3065,6 +3208,52 @@ impl Interpreter {
                         Cell::String(if raw == "." { String::new() } else { raw.to_string() })
                     }
                     _ => {
+                        if use_label && !vmeta.value_label.is_empty() {
+                            if let Some(vl) = existing_labels
+                                .iter()
+                                .find(|v| v.name() == vmeta.value_label)
+                            {
+                                if let Some(entry) = vl
+                                    .entries()
+                                    .iter()
+                                    .find(|e| e.label().eq_ignore_ascii_case(raw))
+                                {
+                                    row.push(crate::dataset::coerce_cell(
+                                        Cell::Number(entry.value() as f64),
+                                        vmeta.storage_type,
+                                    ));
+                                    continue;
+                                }
+                            }
+                            if automatic && raw != "." && raw.parse::<f64>().is_err() {
+                                let entries = auto_labels
+                                    .entry(vmeta.value_label.clone())
+                                    .or_default();
+                                if let Some((code, _)) =
+                                    entries.iter().find(|(_, l)| l.eq_ignore_ascii_case(raw))
+                                {
+                                    row.push(crate::dataset::coerce_cell(
+                                        Cell::Number(*code as f64),
+                                        vmeta.storage_type,
+                                    ));
+                                    continue;
+                                }
+                                let next_code = (entries.len() + 1) as i32;
+                                let mut chars = raw.chars();
+                                let cap_label = match chars.next() {
+                                    None => String::new(),
+                                    Some(f) => {
+                                        f.to_uppercase().collect::<String>() + chars.as_str()
+                                    }
+                                };
+                                entries.push((next_code, cap_label));
+                                row.push(crate::dataset::coerce_cell(
+                                    Cell::Number(next_code as f64),
+                                    vmeta.storage_type,
+                                ));
+                                continue;
+                            }
+                        }
                         if let Some(hex_val) = parse_stata_hex_float(raw) {
                             Cell::Number(hex_val)
                         } else {
@@ -3077,18 +3266,57 @@ impl Interpreter {
             }
             rows.push(row);
         }
-        self.dataset = Some(Dataset {
+        // If dataset already has rows and none of the new vars already exist, add columns!
+        if let Some(ds) = self.dataset.as_mut() {
+            let can_add_cols = !ds.rows.is_empty()
+                && !ds.variables.is_empty()
+                && vars
+                    .iter()
+                    .all(|nv| !ds.variables.iter().any(|ev| ev.name == nv.name));
+            if can_add_cols {
+                for (c, vmeta) in vars.into_iter().enumerate() {
+                    let is_str = matches!(
+                        vmeta.storage_type,
+                        VariableType::FixedString(_) | VariableType::LongString
+                    );
+                    ds.variables.push(vmeta);
+                    for r in 0..ds.rows.len() {
+                        let val = rows
+                            .get(r)
+                            .and_then(|row| row.get(c))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                if is_str {
+                                    Cell::String(String::new())
+                                } else {
+                                    Cell::Missing
+                                }
+                            });
+                        ds.rows[r].push(val);
+                    }
+                }
+                for (lname, entries) in auto_labels {
+                    ds.define_value_label(&lname, &entries, true);
+                }
+                return Ok(());
+            }
+        }
+        let mut ds = Dataset {
             release: Release::V118,
             byte_order: ByteOrder::LittleEndian,
             dataset_label: String::new(),
             timestamp: None,
             variables: vars,
             rows,
-            value_labels: Vec::new(),
+            value_labels: existing_labels,
             characteristics: Vec::new(),
             sort_order: Vec::new(),
             sort_preserve_tags: Vec::new(),
-        });
+        };
+        for (lname, entries) in auto_labels {
+            ds.define_value_label(&lname, &entries, true);
+        }
+        self.dataset = Some(ds);
         Ok(())
     }
 
@@ -3587,6 +3815,7 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let mut noobs = false;
         let mut nolabel = false;
+        let mut abbrev: usize = 8;
         for opt in split_option_tokens(options) {
             if matches!(
                 opt.to_ascii_lowercase().as_str(),
@@ -3595,6 +3824,16 @@ impl Interpreter {
                 noobs = true;
             } else if matches!(opt.to_ascii_lowercase().as_str(), "nolabel" | "nol") {
                 nolabel = true;
+            } else if let Some(inner) = parse_paren_option(
+                &opt,
+                &[
+                    "abbreviate", "abbreviat", "abbrevia", "abbrevi", "abbrev", "abbre", "abbr",
+                    "abb", "ab",
+                ],
+            ) {
+                if let Ok(n) = inner.trim().parse::<usize>() {
+                    abbrev = n.max(5);
+                }
             } else if matches!(
                 opt.to_ascii_lowercase().as_str(),
                 "clean"
@@ -3609,10 +3848,7 @@ impl Interpreter {
                     | "nodivider"
             ) || parse_paren_option(
                 &opt,
-                &[
-                    "abbreviate", "abbreviat", "abbrevia", "abbrevi", "abbrev", "abbre", "abbr",
-                    "abb", "ab", "sep", "separator", "sepby",
-                ],
+                &["sep", "separator", "sepby", "sepbyexp"],
             )
             .is_some()
             {
@@ -3621,6 +3857,17 @@ impl Interpreter {
                 return Err(format!("list option is not implemented: {opt}"));
             }
         }
+        let abbrev_name = |name: &str, max_w: usize| -> String {
+            if name.len() <= max_w {
+                name.to_string()
+            } else if max_w >= 5 {
+                let prefix = max_w - 2;
+                let suffix = &name[name.len() - 1..];
+                format!("{}~{}", &name[..prefix], suffix)
+            } else {
+                name[..max_w].to_string()
+            }
+        };
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let dataset = self
             .dataset
@@ -3639,7 +3886,7 @@ impl Interpreter {
             print!("{:>6} ", "");
         }
         for &i in &indices {
-            print!("{:>12} ", dataset.variables[i].name);
+            print!("{:>12} ", abbrev_name(&dataset.variables[i].name, abbrev));
         }
         println!();
         for (row_idx, &selected) in mask.iter().enumerate() {
@@ -6947,14 +7194,20 @@ impl Interpreter {
                 dataset.set_value_label_name(variable, label_name)
             }
             "drop" => {
-                let dataset = self
-                    .dataset
-                    .as_mut()
-                    .ok_or_else(|| "no data in memory".to_string())?;
                 let (name, _) = split_word(rest.trim());
                 if name.is_empty() {
                     return Err("label drop requires a label name".to_string());
                 }
+                if name == "_all" {
+                    if let Some(dataset) = self.dataset.as_mut() {
+                        dataset.value_labels.clear();
+                    }
+                    return Ok(());
+                }
+                let dataset = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
                 dataset.drop_value_label(name);
                 Ok(())
             }

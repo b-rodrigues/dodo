@@ -8965,7 +8965,10 @@ impl Interpreter {
     }
 
     pub(super) fn exec_codebook(&self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
+        let (main, options) = split_comma(rest);
+        let show_all = split_option_tokens(options)
+            .iter()
+            .any(|o| matches!(o.to_ascii_lowercase().as_str(), "all" | "a" | "al"));
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
         let dataset = self
             .dataset
@@ -8981,46 +8984,170 @@ impl Interpreter {
             return Ok(());
         }
         let n_sel = mask.iter().filter(|&&b| b).count();
+        let dta_type_name = |vt: VariableType| -> String {
+            match vt {
+                VariableType::Byte => "Numeric (byte)".to_string(),
+                VariableType::Int => "Numeric (int)".to_string(),
+                VariableType::Long => "Numeric (long)".to_string(),
+                VariableType::Float => "Numeric (float)".to_string(),
+                VariableType::Double => "Numeric (double)".to_string(),
+                VariableType::FixedString(n) => format!("String (str{n})"),
+                VariableType::LongString => "String (strL)".to_string(),
+            }
+        };
+        if show_all {
+            println!("Dataset: {}", dataset.dataset_label);
+            println!("  Number of variables:    {}", dataset.variables.len());
+            println!("  Number of observations: {}", dataset.row_count());
+            for ch in &dataset.characteristics {
+                if matches!(
+                    ch.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && ch.name().starts_with("note")
+                    && !ch.name().eq_ignore_ascii_case("note0")
+                {
+                    println!("  Note: {}", ch.value());
+                }
+            }
+        }
         for col in cols {
             let meta = &dataset.variables[col];
-            let mut missing = 0usize;
+            let mut std_missing = 0usize;
+            let mut ext_missing = 0usize;
+            let mut ext_codes: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
             let mut unique: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut nums: Vec<f64> = Vec::new();
+            let mut val_counts: std::collections::BTreeMap<i64, usize> =
+                std::collections::BTreeMap::new();
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel {
                     continue;
                 }
                 match &dataset.rows[r][col] {
-                    Cell::Missing | Cell::ExtendedMissing(_) => missing += 1,
+                    Cell::Missing => std_missing += 1,
+                    Cell::ExtendedMissing(m) => {
+                        ext_missing += 1;
+                        *ext_codes.entry(m.to_string()).or_insert(0) += 1;
+                    }
                     Cell::Number(v) => {
                         nums.push(*v);
                         unique.insert(format!("{v}"));
+                        if v.fract() == 0.0 && v.abs() < 1e15 {
+                            *val_counts.entry(*v as i64).or_insert(0) += 1;
+                        }
                     }
                     Cell::String(s) => {
                         if s.is_empty() {
-                            missing += 1;
+                            std_missing += 1;
                         } else {
                             unique.insert(s.clone());
                         }
                     }
                 }
             }
-            println!("-------------------------------------------------------------------------------");
-            println!("{}  ({:?})  {}", meta.name, meta.storage_type, meta.label);
-            println!("  unique values: {}   missing: {}/{}", unique.len(), missing, n_sel);
+            println!(
+                "-------------------------------------------------------------------------------"
+            );
+            println!("{}  {}", meta.name, meta.label);
+            println!(
+                "-------------------------------------------------------------------------------"
+            );
+            println!("                  Type: {}", dta_type_name(meta.storage_type));
+            if !meta.value_label.is_empty() {
+                println!("                 Label: {}", meta.value_label);
+            }
             if !nums.is_empty() {
                 let min = nums.iter().copied().fold(f64::INFINITY, f64::min);
                 let max = nums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let mean = nums.iter().sum::<f64>() / nums.len() as f64;
-                println!("  range: [{min}, {max}]   mean: {mean:.4}");
+                println!(
+                    "                 Range: [{},{}]",
+                    format_stata_number(min),
+                    format_stata_number(max)
+                );
             }
-            if !meta.value_label.is_empty() {
-                if let Some(vl) = dataset.value_labels.iter().find(|s| s.name() == meta.value_label) {
-                    let all_doc = nums.iter().all(|v| {
-                        v.fract() == 0.0 && vl.entries().iter().any(|e| e.value() == *v as i32)
-                    });
-                    if all_doc {
-                        println!("  {} is labeled and all values are documented in the label.", meta.name);
+            println!(
+                "         Unique values: {:<10}  Missing .: {}/{}",
+                unique.len(),
+                std_missing,
+                n_sel
+            );
+            if ext_missing > 0 || !ext_codes.is_empty() {
+                let n_mv_codes = ext_codes.len() + if std_missing > 0 { 1 } else { 0 };
+                println!(
+                    "       Unique mv codes: {:<10}  Missing .*: {}/{}",
+                    n_mv_codes,
+                    ext_missing,
+                    n_sel
+                );
+            }
+            if nums.len() >= 1 {
+                let n = nums.len() as f64;
+                let mean = nums.iter().sum::<f64>() / n;
+                let sd = if nums.len() > 1 {
+                    (nums.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
+                } else {
+                    0.0
+                };
+                let fmt_stat = |v: f64| -> String {
+                    if v.abs() >= 10_000.0 && v.abs() < 1e12 {
+                        format!("{v:.0}")
+                    } else {
+                        coef_table::fmt_g(v, 7)
+                    }
+                };
+                println!("                  Mean: {}", fmt_stat(mean));
+                println!("             Std. dev.: {}", fmt_stat(sd));
+            }
+            let vl_opt = if !meta.value_label.is_empty() {
+                dataset
+                    .value_labels
+                    .iter()
+                    .find(|s| s.name() == meta.value_label)
+            } else {
+                None
+            };
+            if (!meta.value_label.is_empty() || unique.len() <= 9) && !val_counts.is_empty() && val_counts.len() <= 20 {
+                println!("            Tabulation: Freq.   Numeric  Label");
+                for (val, cnt) in &val_counts {
+                    let lbl = vl_opt
+                        .and_then(|vl| {
+                            vl.entries()
+                                .iter()
+                                .find(|e| e.value() as i64 == *val)
+                                .map(|e| e.label().to_string())
+                        })
+                        .unwrap_or_default();
+                    println!("                        {:>5}  {:>8}  {}", cnt, val, lbl);
+                }
+                if std_missing > 0 {
+                    println!("                        {:>5}  {:>8}", std_missing, ".");
+                }
+                for (code, cnt) in &ext_codes {
+                    println!("                        {:>5}  {:>8}", cnt, code);
+                }
+            }
+            if let Some(vl) = vl_opt {
+                let all_doc = nums.iter().all(|v| {
+                    v.fract() == 0.0 && vl.entries().iter().any(|e| e.value() == *v as i32)
+                });
+                if all_doc {
+                    println!(
+                        "  {} is labeled and all values are documented in the label.",
+                        meta.name
+                    );
+                }
+            }
+            // Variable notes
+            for ch in &dataset.characteristics {
+                if let dta::stata::dta::characteristic::CharacteristicTarget::Variable(vn) =
+                    ch.target()
+                {
+                    if vn == &meta.name
+                        && ch.name().starts_with("note")
+                        && !ch.name().eq_ignore_ascii_case("note0")
+                    {
+                        println!("  Notes: {}", ch.value());
                     }
                 }
             }
@@ -12694,6 +12821,13 @@ impl Interpreter {
         } else {
             expand_varlist_columns(ds, vars_raw.trim())?
         };
+        let dash_or = |n: usize| -> String {
+            if n == 0 {
+                "-".to_string()
+            } else {
+                n.to_string()
+            }
+        };
         let mut last_r: Option<[usize; 8]> = None;
         for &c in &cols {
             let mut n_obs = 0usize;
@@ -12703,7 +12837,18 @@ impl Interpreter {
             let mut n_negint = 0usize;
             let mut n_posint = 0usize;
             let mut n_miss = 0usize;
+            let mut min_v = f64::INFINITY;
+            let mut max_v = f64::NEG_INFINITY;
             let mut uniq: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
+            let mut undoc_uniq: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
+            let vmeta = &ds.variables[c];
+            let vl_opt = if !vmeta.value_label.is_empty() {
+                ds.value_labels
+                    .iter()
+                    .find(|s| s.name() == vmeta.value_label)
+            } else {
+                None
+            };
             for (r, row) in ds.rows.iter().enumerate() {
                 if !mask[r] {
                     continue;
@@ -12711,8 +12856,25 @@ impl Interpreter {
                 match &row[c] {
                     Cell::Number(v) => {
                         n_obs += 1;
-                        let key = if *v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() };
+                        if *v < min_v {
+                            min_v = *v;
+                        }
+                        if *v > max_v {
+                            max_v = *v;
+                        }
+                        let key = if *v == 0.0 {
+                            0.0_f64.to_bits()
+                        } else {
+                            v.to_bits()
+                        };
                         uniq.insert(key);
+                        if let Some(vl) = vl_opt {
+                            let documented = v.fract() == 0.0
+                                && vl.entries().iter().any(|e| e.value() == *v as i32);
+                            if !documented {
+                                undoc_uniq.insert(key);
+                            }
+                        }
                         if *v < 0.0 {
                             n_neg += 1;
                             if v.fract() == 0.0 {
@@ -12735,35 +12897,89 @@ impl Interpreter {
                     }
                 }
             }
+            let n_int = n_negint + n_zero + n_posint;
+            let n_nonint = n_obs.saturating_sub(n_int);
+            let n_pos_nonint = n_pos.saturating_sub(n_posint);
+            let n_neg_nonint = n_neg.saturating_sub(n_negint);
+            let n_total = n_obs + n_miss;
+            let n_undoc = undoc_uniq.len();
             if !quiet {
                 println!(
-                    "{}:  N={}  neg={}  zero={}  pos={}  miss={}  unique={}",
-                    ds.variables[c].name,
-                    n_obs,
-                    n_neg,
-                    n_zero,
-                    n_pos,
-                    n_miss,
-                    uniq.len()
+                    "{}:  {:<32}  Number of observations",
+                    vmeta.name, vmeta.label
                 );
-                let vmeta = &ds.variables[c];
-                if !vmeta.value_label.is_empty() {
-                    if let Some(vl) = ds.value_labels.iter().find(|s| s.name() == vmeta.value_label) {
-                        let all_doc = (0..ds.row_count()).filter(|&r| mask[r]).all(|r| {
-                            match ds.rows[r][c].as_number() {
-                                Some(v) => v.fract() == 0.0 && vl.entries().iter().any(|e| e.value() == v as i32),
-                                None => true,
-                            }
-                        });
-                        if all_doc {
-                            println!("  {} is labeled and all values are documented in the label.", vmeta.name);
-                        }
+                println!("                                          -------------------------------------");
+                println!("                                          Total      Integers   Nonintegers");
+                if n_neg > 0 {
+                    println!(
+                        "  Negative                                {:>5}       {:>5}         {:>5}",
+                        dash_or(n_neg),
+                        dash_or(n_negint),
+                        dash_or(n_neg_nonint)
+                    );
+                }
+                if n_zero > 0 {
+                    println!(
+                        "  Zero                                    {:>5}       {:>5}             -",
+                        dash_or(n_zero),
+                        dash_or(n_zero)
+                    );
+                }
+                println!(
+                    "  Positive                                {:>5}       {:>5}         {:>5}",
+                    dash_or(n_pos),
+                    dash_or(n_posint),
+                    dash_or(n_pos_nonint)
+                );
+                println!("                                          -----       -----         -----");
+                println!(
+                    "  Total                                   {:>5}       {:>5}         {:>5}",
+                    dash_or(n_obs),
+                    dash_or(n_int),
+                    dash_or(n_nonint)
+                );
+                println!(
+                    "  Missing                                 {:>5}",
+                    dash_or(n_miss)
+                );
+                println!("                                          -----");
+                if n_obs > 0 {
+                    println!(
+                        "  {}         {}        {}",
+                        coef_table::fmt_g(min_v, 7),
+                        coef_table::fmt_g(max_v, 7),
+                        n_total
+                    );
+                } else {
+                    println!("  {:>5}", n_total);
+                }
+                if uniq.len() <= 99 {
+                    println!("  ({} unique values)", uniq.len());
+                } else {
+                    println!("  (More than 99 unique values)");
+                }
+                if vl_opt.is_some() {
+                    if n_undoc == 0 {
+                        println!(
+                            "  {} is labeled and all values are documented in the label.",
+                            vmeta.name
+                        );
+                    } else if n_undoc == 1 {
+                        println!(
+                            "  {} is labeled but 1 value is NOT documented in the label.",
+                            vmeta.name
+                        );
+                    } else {
+                        println!(
+                            "  {} is labeled but {} values are NOT documented in the label.",
+                            vmeta.name, n_undoc
+                        );
                     }
                 }
             }
-            last_r = Some([n_obs, n_neg, n_zero, n_pos, n_negint, n_posint, uniq.len(), n_miss]);
+            last_r = Some([n_obs, n_neg, n_zero, n_pos, n_negint, n_posint, uniq.len(), n_undoc]);
         }
-        if let Some([n_obs, n_neg, n_zero, n_pos, n_negint, n_posint, n_uniq, n_miss]) = last_r {
+        if let Some([n_obs, n_neg, n_zero, n_pos, n_negint, n_posint, n_uniq, n_undoc]) = last_r {
             self.r_results.clear();
             self.r_results.insert("N".to_string(), Cell::Number(n_obs as f64));
             self.r_results.insert("N_neg".to_string(), Cell::Number(n_neg as f64));
@@ -12772,7 +12988,7 @@ impl Interpreter {
             self.r_results.insert("N_negint".to_string(), Cell::Number(n_negint as f64));
             self.r_results.insert("N_posint".to_string(), Cell::Number(n_posint as f64));
             self.r_results.insert("N_unique".to_string(), Cell::Number(n_uniq as f64));
-            self.r_results.insert("N_undoc".to_string(), Cell::Number(n_miss as f64));
+            self.r_results.insert("N_undoc".to_string(), Cell::Number(n_undoc as f64));
         }
         Ok(())
     }
