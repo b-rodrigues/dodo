@@ -1474,6 +1474,10 @@ impl Interpreter {
                 self.exec_assertnested(rest)?;
                 Ok(Flow::Normal)
             }
+            "vl" => {
+                self.exec_vl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "hexdump" => {
                 self.exec_hexdump(rest, quiet)?;
                 Ok(Flow::Normal)

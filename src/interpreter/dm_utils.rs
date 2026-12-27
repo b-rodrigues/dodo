@@ -2024,4 +2024,787 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// `[D] vl` suite: `set`, `dir`, `list`, `create`, `modify`, `label`, `move`, `drop`, `clear`, `substitute`, `rebuild`.
+    pub(super) fn exec_vl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        const SYS_VLS: &[(&str, &str)] = &[
+            ("vlcategorical", "categorical variables"),
+            ("vlcontinuous", "continuous variables"),
+            ("vluncertain", "perhaps continuous, perhaps categorical variables"),
+            ("vlother", "all missing or constant variables"),
+        ];
+        let is_sys = |name: &str| SYS_VLS.iter().any(|(n, _)| *n == name);
+        let _sys_desc = |name: &str| -> &'static str {
+            SYS_VLS
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, d)| *d)
+                .unwrap_or("")
+        };
+        let target_ds = dta::stata::dta::characteristic::CharacteristicTarget::Dataset;
+
+        let get_char = |ds: &Dataset, key: &str| -> Option<String> {
+            ds.characteristics
+                .iter()
+                .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == key)
+                .map(|c| c.value().to_string())
+        };
+        let get_vl_list = |ds: &Dataset, name: &str| -> Vec<String> {
+            get_char(ds, &format!("vl_{name}"))
+                .map(|s| split_names(&s))
+                .unwrap_or_default()
+        };
+        let get_user_names = |ds: &Dataset| -> Vec<String> {
+            get_char(ds, "vl_user")
+                .map(|s| split_names(&s))
+                .unwrap_or_default()
+        };
+        let has_vl = |ds: &Dataset, name: &str| -> bool {
+            get_char(ds, &format!("vl_{name}")).is_some()
+        };
+        let set_char = |ds: &mut Dataset, key: &str, val: &str| {
+            let _ = ds.set_characteristic(target_ds.clone(), key, val);
+        };
+        let remove_char = |ds: &mut Dataset, key: &str| {
+            ds.characteristics.retain(|c| {
+                !(matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset)
+                    && c.name() == key)
+            });
+        };
+
+        let eval_vl_expr = |ds: &Dataset, expr: &str| -> Result<Vec<String>, String> {
+            let mut result: Vec<String> = Vec::new();
+            let mut current_op = '+';
+            let chars: Vec<char> = expr.chars().collect();
+            let mut i = 0usize;
+            while i < chars.len() {
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    break;
+                }
+                if chars[i] == '+' || chars[i] == '-' {
+                    current_op = chars[i];
+                    i += 1;
+                    continue;
+                }
+                let term_vars: Vec<String> = if chars[i] == '(' {
+                    i += 1;
+                    let start = i;
+                    while i < chars.len() && chars[i] != ')' {
+                        i += 1;
+                    }
+                    let inner: String = chars[start..i].iter().collect();
+                    if i < chars.len() {
+                        i += 1;
+                    }
+                    let cols = expand_varlist_columns(ds, inner.trim())?;
+                    cols.into_iter()
+                        .map(|c| ds.variables[c].name.clone())
+                        .collect()
+                } else {
+                    let start = i;
+                    while i < chars.len()
+                        && !chars[i].is_whitespace()
+                        && chars[i] != '+'
+                        && chars[i] != '-'
+                    {
+                        i += 1;
+                    }
+                    let tok: String = chars[start..i].iter().collect();
+                    if has_vl(ds, &tok) {
+                        get_vl_list(ds, &tok)
+                    } else {
+                        let cols = expand_varlist_columns(ds, &tok)?;
+                        cols.into_iter()
+                            .map(|c| ds.variables[c].name.clone())
+                            .collect()
+                    }
+                };
+                if current_op == '+' {
+                    for v in term_vars {
+                        if !result.contains(&v) {
+                            result.push(v);
+                        }
+                    }
+                } else {
+                    result.retain(|v| !term_vars.contains(v));
+                }
+            }
+            Ok(result)
+        };
+
+        let expand_vl_sub_rhs = |ds: &Dataset, rhs: &str| -> Vec<String> {
+            let expand_atom = |atom: &str, add_prefix: Option<&str>| -> Vec<String> {
+                let (pfx, body) = if let Some(b) = atom.strip_prefix("i.") {
+                    (Some("i."), b)
+                } else if let Some(b) = atom.strip_prefix("c.") {
+                    (Some("c."), b)
+                } else {
+                    (add_prefix, atom)
+                };
+                let items: Vec<String> = if body.starts_with('(') && body.ends_with(')') {
+                    let inner = &body[1..body.len() - 1];
+                    let mut out = Vec::new();
+                    for tok in split_names(inner) {
+                        if has_vl(ds, &tok) {
+                            out.extend(get_vl_list(ds, &tok));
+                        } else {
+                            out.push(tok);
+                        }
+                    }
+                    out
+                } else if has_vl(ds, body) {
+                    get_vl_list(ds, body)
+                } else {
+                    vec![body.to_string()]
+                };
+                items
+                    .into_iter()
+                    .map(|v| match pfx {
+                        Some("i.") => format!("i.{v}"),
+                        Some("c.") => format!("c.{v}"),
+                        _ => v,
+                    })
+                    .collect()
+            };
+            let mut out: Vec<String> = Vec::new();
+            let mut pos = 0usize;
+            let bytes = rhs.as_bytes();
+            let mut tokens: Vec<String> = Vec::new();
+            while pos < bytes.len() {
+                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                    pos += 1;
+                }
+                if pos >= bytes.len() {
+                    break;
+                }
+                let start = pos;
+                let mut depth = 0usize;
+                while pos < bytes.len() {
+                    let b = bytes[pos];
+                    if b == b'(' {
+                        depth += 1;
+                    } else if b == b')' && depth > 0 {
+                        depth -= 1;
+                    } else if b.is_ascii_whitespace() && depth == 0 {
+                        break;
+                    }
+                    pos += 1;
+                }
+                tokens.push(rhs[start..pos].to_string());
+            }
+            for tok in tokens {
+                if let Some((lhs_raw, rhs_raw)) = tok.split_once("##") {
+                    let lhs_i = expand_atom(lhs_raw, None);
+                    let rhs_i = expand_atom(rhs_raw, None);
+                    let rhs_plain = expand_atom(
+                        rhs_raw.strip_prefix("c.").unwrap_or(rhs_raw),
+                        None,
+                    );
+                    for a in &lhs_i {
+                        out.push(a.clone());
+                    }
+                    for b in &rhs_plain {
+                        out.push(b.clone());
+                    }
+                    for a in &lhs_i {
+                        for b in &rhs_i {
+                            out.push(format!("{a}#{b}"));
+                        }
+                    }
+                } else if let Some((lhs_raw, rhs_raw)) = tok.split_once('#') {
+                    let lhs_i = expand_atom(lhs_raw, None);
+                    let rhs_i = expand_atom(rhs_raw, None);
+                    for a in &lhs_i {
+                        for b in &rhs_i {
+                            out.push(format!("{a}#{b}"));
+                        }
+                    }
+                } else {
+                    out.extend(expand_atom(&tok, None));
+                }
+            }
+            out
+        };
+
+        let print_vl_dir = |ds: &Dataset| {
+            println!("-------------------------------------------------------------------------------");
+            println!("                  Macro  Values  Description");
+            println!("-------------------------------------------------------------------------------");
+            let sys_set = get_char(ds, "vl_sys_set").is_some();
+            for (sname, sdesc) in SYS_VLS {
+                if sys_set || has_vl(ds, sname) {
+                    let cnt = get_vl_list(ds, sname).len();
+                    println!("{:>23}  {:>6}  {}", format!("${sname}"), cnt, sdesc);
+                }
+            }
+            for uname in get_user_names(ds) {
+                let cnt = get_vl_list(ds, &uname).len();
+                let desc = get_char(ds, &format!("vl_label_{uname}")).unwrap_or_default();
+                println!("{:>23}  {:>6}  {}", format!("${uname}"), cnt, desc);
+            }
+            println!("-------------------------------------------------------------------------------");
+        };
+
+        let var_vl_info = |ds: &Dataset, col: usize| -> (String, usize, f64, f64, usize) {
+            let mut n_obs = 0usize;
+            let mut all_int = true;
+            let mut all_nonneg = true;
+            let mut only_01 = true;
+            let mut min_v = f64::INFINITY;
+            let mut max_v = f64::NEG_INFINITY;
+            let mut uniq = std::collections::BTreeSet::<u64>::new();
+            for row in &ds.rows {
+                if let Cell::Number(v) = row[col] {
+                    n_obs += 1;
+                    if v < min_v {
+                        min_v = v;
+                    }
+                    if v > max_v {
+                        max_v = v;
+                    }
+                    if v.fract() != 0.0 {
+                        all_int = false;
+                    }
+                    if v < 0.0 {
+                        all_nonneg = false;
+                    }
+                    if v != 0.0 && v != 1.0 {
+                        only_01 = false;
+                    }
+                    let key = if v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() };
+                    uniq.insert(key);
+                }
+            }
+            let kind = if n_obs == 0 {
+                "all missing"
+            } else if uniq.len() <= 1 {
+                "constant"
+            } else if only_01 {
+                "0 and 1"
+            } else if all_int && all_nonneg {
+                "integers >=0"
+            } else if all_int {
+                "integers"
+            } else {
+                "noninteger"
+            };
+            (kind.to_string(), uniq.len(), min_v, max_v, n_obs)
+        };
+
+        let trimmed = rest.trim();
+        let (raw_sub, raw_after) = split_word(trimmed);
+        let (sub, after_owned) = if let Some(stripped) = raw_sub.strip_suffix(',') {
+            (stripped, format!(",{raw_after}"))
+        } else {
+            (raw_sub, raw_after.to_string())
+        };
+        let after = after_owned.as_str();
+        let sub_low = sub.to_ascii_lowercase();
+
+        match sub_low.as_str() {
+            "set" => {
+                let (_, options) = split_comma(after);
+                let mut nonotes = false;
+                let mut cat_thresh = 10usize;
+                let mut unc_thresh = 100usize;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "nonotes" || low == "nonote" {
+                        nonotes = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["categorical", "cat"]) {
+                        if let Ok(n) = inner.trim().parse::<usize>() {
+                            cat_thresh = n;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["uncertain", "unc"]) {
+                        if let Ok(n) = inner.trim().parse::<usize>() {
+                            unc_thresh = n;
+                        }
+                    }
+                }
+                let mut v_cat = Vec::new();
+                let mut v_cont = Vec::new();
+                let mut v_unc = Vec::new();
+                let mut v_oth = Vec::new();
+                {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    for (c, vm) in ds.variables.iter().enumerate() {
+                        if matches!(
+                            vm.storage_type,
+                            VariableType::FixedString(_) | VariableType::LongString
+                        ) {
+                            continue;
+                        }
+                        let (kind, n_uniq, _, _, n_obs) = var_vl_info(ds, c);
+                        if n_obs == 0 || n_uniq <= 1 {
+                            v_oth.push(vm.name.clone());
+                        } else if kind == "noninteger" {
+                            v_cont.push(vm.name.clone());
+                        } else if n_uniq <= cat_thresh {
+                            v_cat.push(vm.name.clone());
+                        } else if n_uniq <= unc_thresh {
+                            v_unc.push(vm.name.clone());
+                        } else {
+                            v_cont.push(vm.name.clone());
+                        }
+                    }
+                }
+                let ds = self.dataset.as_mut().unwrap();
+                set_char(ds, "vl_sys_set", "1");
+                for (name, vals) in [
+                    ("vlcategorical", &v_cat),
+                    ("vlcontinuous", &v_cont),
+                    ("vluncertain", &v_unc),
+                    ("vlother", &v_oth),
+                ] {
+                    let joined = vals.join(" ");
+                    set_char(ds, &format!("vl_{name}"), &joined);
+                    self.globals.insert(name.to_string(), joined);
+                }
+                if !quiet && !self.options.quiet && !nonotes {
+                    print_vl_dir(ds);
+                }
+                Ok(())
+            }
+            "dir" => {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                if !quiet && !self.options.quiet {
+                    print_vl_dir(ds);
+                }
+                Ok(())
+            }
+            "list" => {
+                let (main, options) = split_comma(after);
+                let mut show_min = false;
+                let mut show_max = false;
+                let mut show_obs = false;
+                let mut show_user = false;
+                for opt in split_option_tokens(options) {
+                    let low = opt.to_ascii_lowercase();
+                    if low == "minimum" || low == "min" {
+                        show_min = true;
+                    } else if low == "maximum" || low == "max" {
+                        show_max = true;
+                    } else if low == "observations" || low == "obs" {
+                        show_obs = true;
+                    } else if low == "user" {
+                        show_user = true;
+                    }
+                }
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                // Verify all variables in system lists still exist
+                for (sname, _) in SYS_VLS {
+                    for vn in get_vl_list(ds, sname) {
+                        if ds.variable_index(&vn).is_none() {
+                            if !quiet {
+                                println!("variable {vn} not found");
+                                println!("Run vl rebuild to rebuild vl macros.");
+                            }
+                            return Err(rc_err(111, format!("variable {vn} not found")));
+                        }
+                    }
+                }
+                if quiet || self.options.quiet {
+                    return Ok(());
+                }
+                let main_t = main.trim();
+                let show_all = main_t == "(*)";
+                let req_vars: Option<Vec<String>> = if main_t.is_empty() || show_all {
+                    None
+                } else if main_t.starts_with('(') && main_t.ends_with(')') {
+                    let inner = &main_t[1..main_t.len() - 1];
+                    let cols = expand_varlist_columns(ds, inner.trim())?;
+                    Some(cols.into_iter().map(|c| ds.variables[c].name.clone()).collect())
+                } else {
+                    Some(get_vl_list(ds, main_t))
+                };
+                if show_all || req_vars.is_some() {
+                    let vars_to_show: Vec<String> = match req_vars {
+                        Some(v) => v,
+                        None => {
+                            let mut out = Vec::new();
+                            for (sname, _) in SYS_VLS {
+                                for v in get_vl_list(ds, sname) {
+                                    if !out.contains(&v) {
+                                        out.push(v);
+                                    }
+                                }
+                            }
+                            out
+                        }
+                    };
+                    let mut hdr = format!(
+                        "{:<14} {:<16} {:<14} {:>6}",
+                        "Variable", "Macro", "Values", "Levels"
+                    );
+                    if show_min {
+                        hdr.push_str(&format!(" {:>8}", "Min"));
+                    }
+                    if show_max {
+                        hdr.push_str(&format!(" {:>8}", "Max"));
+                    }
+                    if show_obs {
+                        hdr.push_str(&format!(" {:>8}", "Obs"));
+                    }
+                    println!("{hdr}");
+                    for vn in &vars_to_show {
+                        let Some(col) = ds.variable_index(vn) else {
+                            continue;
+                        };
+                        let (kind, n_uniq, min_v, max_v, n_obs) = var_vl_info(ds, col);
+                        let mut matched_macros: Vec<String> = Vec::new();
+                        for (sname, _) in SYS_VLS {
+                            if get_vl_list(ds, sname).contains(vn) {
+                                matched_macros.push(format!("${sname}"));
+                            }
+                        }
+                        if show_user || show_all {
+                            let mut in_user = false;
+                            for uname in get_user_names(ds) {
+                                if get_vl_list(ds, &uname).contains(vn) {
+                                    matched_macros.push(format!("${uname}"));
+                                    in_user = true;
+                                }
+                            }
+                            if show_user && !in_user {
+                                matched_macros.push("not in vluser".to_string());
+                            }
+                        }
+                        for mac in matched_macros {
+                            let lvl_str = if kind == "noninteger" {
+                                String::new()
+                            } else {
+                                n_uniq.to_string()
+                            };
+                            let mut line =
+                                format!("{:<14} {:<16} {:<14} {:>6}", vn, mac, kind, lvl_str);
+                            if show_min {
+                                line.push_str(&format!(" {:>8}", coef_table::fmt_g(min_v, 7)));
+                            }
+                            if show_max {
+                                line.push_str(&format!(" {:>8}", coef_table::fmt_g(max_v, 7)));
+                            }
+                            if show_obs {
+                                line.push_str(&format!(" {:>8}", n_obs));
+                            }
+                            println!("{line}");
+                        }
+                    }
+                } else {
+                    let mut hdr = format!(
+                        "{:<14} {:<16} {:<14} {:>6}",
+                        "Variable", "Macro", "Values", "Levels"
+                    );
+                    if show_min {
+                        hdr.push_str(&format!(" {:>8}", "Min"));
+                    }
+                    if show_max {
+                        hdr.push_str(&format!(" {:>8}", "Max"));
+                    }
+                    if show_obs {
+                        hdr.push_str(&format!(" {:>8}", "Obs"));
+                    }
+                    println!("{hdr}");
+                    for (sname, _) in SYS_VLS {
+                        for vn in get_vl_list(ds, sname) {
+                            let Some(col) = ds.variable_index(&vn) else {
+                                continue;
+                            };
+                            let (kind, n_uniq, min_v, max_v, n_obs) = var_vl_info(ds, col);
+                            let lvl_str = if kind == "noninteger" {
+                                String::new()
+                            } else {
+                                n_uniq.to_string()
+                            };
+                            let mut line = format!(
+                                "{:<14} {:<16} {:<14} {:>6}",
+                                vn,
+                                format!("${sname}"),
+                                kind,
+                                lvl_str
+                            );
+                            if show_min {
+                                line.push_str(&format!(" {:>8}", coef_table::fmt_g(min_v, 7)));
+                            }
+                            if show_max {
+                                line.push_str(&format!(" {:>8}", coef_table::fmt_g(max_v, 7)));
+                            }
+                            if show_obs {
+                                line.push_str(&format!(" {:>8}", n_obs));
+                            }
+                            println!("{line}");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "create" | "modify" => {
+                let (name_raw, expr_raw) = after
+                    .split_once('=')
+                    .ok_or_else(|| rc_err(198, format!("vl {sub_low} requires '='")))?;
+                let name = name_raw.trim().to_string();
+                if name.is_empty() {
+                    return Err(rc_err(198, format!("vl {sub_low} requires a list name")));
+                }
+                let (old_vars, new_vars) = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    let old_v = get_vl_list(ds, &name);
+                    let new_v = eval_vl_expr(ds, expr_raw.trim())?;
+                    (old_v, new_v)
+                };
+                let ds = self.dataset.as_mut().unwrap();
+                let joined = new_vars.join(" ");
+                set_char(ds, &format!("vl_{name}"), &joined);
+                self.globals.insert(name.clone(), joined);
+                if !is_sys(&name) {
+                    let mut users = get_user_names(ds);
+                    if !users.contains(&name) {
+                        users.push(name.clone());
+                        set_char(ds, "vl_user", &users.join(" "));
+                    }
+                }
+                if !quiet && !self.options.quiet {
+                    if sub_low == "create" {
+                        let noun = if new_vars.len() == 1 { "variable" } else { "variables" };
+                        println!("note: ${name} initialized with {} {noun}.", new_vars.len());
+                    } else {
+                        let added = new_vars.iter().filter(|v| !old_vars.contains(v)).count();
+                        let removed = old_vars.iter().filter(|v| !new_vars.contains(v)).count();
+                        if added > 0 {
+                            let noun = if added == 1 { "variable" } else { "variables" };
+                            println!("note: {added} {noun} added to ${name}.");
+                        } else if removed > 0 {
+                            let noun = if removed == 1 { "variable" } else { "variables" };
+                            println!("note: {removed} {noun} removed from ${name}.");
+                        } else {
+                            println!("note: no changes made to ${name}.");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "label" => {
+                let (name, lbl_raw) = split_word(after.trim());
+                if name.is_empty() {
+                    return Err(rc_err(198, "vl label requires a list name"));
+                }
+                let lbl = strip_quotes(lbl_raw.trim()).to_string();
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                set_char(ds, &format!("vl_label_{name}"), &lbl);
+                Ok(())
+            }
+            "move" => {
+                let parts_t = after.trim();
+                let (src_spec, tgt_name) = if parts_t.starts_with('(') {
+                    let end = parts_t
+                        .find(')')
+                        .ok_or_else(|| rc_err(198, "unmatched '(' in vl move"))?;
+                    (parts_t[..=end].trim(), parts_t[end + 1..].trim())
+                } else {
+                    let (a, b) = split_word(parts_t);
+                    (a.trim(), b.trim())
+                };
+                if src_spec.is_empty() || tgt_name.is_empty() {
+                    return Err(rc_err(198, "vl move requires <src> <target>"));
+                }
+                let move_vars = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    eval_vl_expr(ds, src_spec)?
+                };
+                let ds = self.dataset.as_mut().unwrap();
+                let mut moved = 0usize;
+                let mut deltas: Vec<(String, isize)> = Vec::new();
+                for (sname, _) in SYS_VLS {
+                    if *sname == tgt_name {
+                        continue;
+                    }
+                    let mut list = get_vl_list(ds, sname);
+                    let before = list.len();
+                    list.retain(|v| !move_vars.contains(v));
+                    let removed = before - list.len();
+                    if removed > 0 {
+                        let joined = list.join(" ");
+                        set_char(ds, &format!("vl_{sname}"), &joined);
+                        self.globals.insert((*sname).to_string(), joined);
+                        deltas.push(((*sname).to_string(), -(removed as isize)));
+                    }
+                }
+                let mut tgt_list = get_vl_list(ds, tgt_name);
+                for v in &move_vars {
+                    if !tgt_list.contains(v) {
+                        tgt_list.push(v.clone());
+                        moved += 1;
+                    }
+                }
+                let joined_tgt = tgt_list.join(" ");
+                set_char(ds, &format!("vl_{tgt_name}"), &joined_tgt);
+                self.globals.insert(tgt_name.to_string(), joined_tgt);
+                if !quiet && !self.options.quiet {
+                    let noun_s = if move_vars.len() == 1 { "variable" } else { "variables" };
+                    let noun_m = if moved == 1 { "variable" } else { "variables" };
+                    println!(
+                        "note: {} {noun_s} specified and {moved} {noun_m} moved.",
+                        move_vars.len()
+                    );
+                    println!("  ${tgt_name:<15}  {moved}");
+                    for (sn, d) in deltas {
+                        println!("  ${sn:<15}  {d}");
+                    }
+                }
+                Ok(())
+            }
+            "drop" => {
+                let (main, options) = split_comma(after);
+                let sys_flag = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("system") || o.eq_ignore_ascii_case("sys"));
+                let main_t = main.trim();
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                if main_t.starts_with('(') && main_t.ends_with(')') {
+                    let inner = &main_t[1..main_t.len() - 1];
+                    let to_rm = split_names(inner);
+                    let targets: Vec<String> = if sys_flag {
+                        SYS_VLS.iter().map(|(s, _)| (*s).to_string()).collect()
+                    } else {
+                        get_user_names(ds)
+                    };
+                    for tname in targets {
+                        let mut list = get_vl_list(ds, &tname);
+                        list.retain(|v| !to_rm.contains(v));
+                        let joined = list.join(" ");
+                        set_char(ds, &format!("vl_{tname}"), &joined);
+                        self.globals.insert(tname, joined);
+                    }
+                } else {
+                    for name in split_names(main_t) {
+                        if is_sys(&name) {
+                            set_char(ds, &format!("vl_{name}"), "");
+                            self.globals.insert(name, String::new());
+                        } else {
+                            remove_char(ds, &format!("vl_{name}"));
+                            remove_char(ds, &format!("vl_label_{name}"));
+                            remove_char(ds, &format!("vl_def_{name}"));
+                            let mut users = get_user_names(ds);
+                            users.retain(|u| u != &name);
+                            set_char(ds, "vl_user", &users.join(" "));
+                            self.globals.remove(&name);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "clear" => {
+                let (_, options) = split_comma(after);
+                let sys_only = split_option_tokens(options)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("system") || o.eq_ignore_ascii_case("sys"));
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                remove_char(ds, "vl_sys_set");
+                for (sname, _) in SYS_VLS {
+                    remove_char(ds, &format!("vl_{sname}"));
+                    self.globals.remove(*sname);
+                }
+                if !sys_only {
+                    for uname in get_user_names(ds) {
+                        remove_char(ds, &format!("vl_{uname}"));
+                        remove_char(ds, &format!("vl_label_{uname}"));
+                        remove_char(ds, &format!("vl_def_{uname}"));
+                        self.globals.remove(&uname);
+                    }
+                    remove_char(ds, "vl_user");
+                }
+                Ok(())
+            }
+            "substitute" | "sub" => {
+                let (name_raw, rhs_raw) = after
+                    .split_once('=')
+                    .ok_or_else(|| rc_err(198, "vl substitute requires '='"))?;
+                let name = name_raw.trim().to_string();
+                let rhs = rhs_raw.trim().to_string();
+                let expanded = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    expand_vl_sub_rhs(ds, &rhs).join(" ")
+                };
+                let ds = self.dataset.as_mut().unwrap();
+                set_char(ds, &format!("vl_{name}"), &expanded);
+                set_char(ds, &format!("vl_def_{name}"), &rhs);
+                self.globals.insert(name.clone(), expanded);
+                let mut users = get_user_names(ds);
+                if !users.contains(&name) {
+                    users.push(name);
+                    set_char(ds, "vl_user", &users.join(" "));
+                }
+                Ok(())
+            }
+            "rebuild" => {
+                if !quiet && !self.options.quiet {
+                    println!("Rebuilding vl macros ...");
+                }
+                let ds = self.dataset.as_mut().ok_or_else(|| rc_err(3, "no data in memory"))?;
+                let existing: std::collections::HashSet<String> =
+                    ds.variables.iter().map(|v| v.name.clone()).collect();
+                for (sname, _) in SYS_VLS {
+                    if has_vl(ds, sname) {
+                        let kept: Vec<String> = get_vl_list(ds, sname)
+                            .into_iter()
+                            .filter(|v| existing.contains(v))
+                            .collect();
+                        let joined = kept.join(" ");
+                        set_char(ds, &format!("vl_{sname}"), &joined);
+                        self.globals.insert((*sname).to_string(), joined);
+                    }
+                }
+                let users = get_user_names(ds);
+                for uname in &users {
+                    if get_char(ds, &format!("vl_def_{uname}")).is_none() {
+                        let kept: Vec<String> = get_vl_list(ds, uname)
+                            .into_iter()
+                            .filter(|v| existing.contains(v))
+                            .collect();
+                        let joined = kept.join(" ");
+                        set_char(ds, &format!("vl_{uname}"), &joined);
+                        self.globals.insert(uname.clone(), joined);
+                    }
+                }
+                for uname in &users {
+                    if let Some(def) = get_char(ds, &format!("vl_def_{uname}")) {
+                        let expanded = expand_vl_sub_rhs(ds, &def).join(" ");
+                        set_char(ds, &format!("vl_{uname}"), &expanded);
+                        self.globals.insert(uname.clone(), expanded);
+                    }
+                }
+                Ok(())
+            }
+            other => Err(subcommand_err("vl", other)),
+        }
+    }
 }
