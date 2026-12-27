@@ -1183,6 +1183,12 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                     .to_string(),
                 )),
                 "more" => Ok(Cell::String("off".to_string())),
+                "collect_double" | "collect_warn" | "collect_label" | "collect_style"
+                | "dtable_style" | "etable_style" | "table_style" | "tabulate_style"
+                | "tabulate_comps" | "svy_tab_comps" => Ok(Cell::String(
+                    crate::interpreter::table_collect::get_collect_setting(&lower)
+                        .unwrap_or_default(),
+                )),
                 "type" => Ok(Cell::String("float".to_string())),
                 "alpha" => Ok(Cell::String(
                     "a b c d e f g h i j k l m n o p q r s t u v w x y z".to_string(),

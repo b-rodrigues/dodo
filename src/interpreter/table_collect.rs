@@ -32,6 +32,99 @@ use super::*;
 
 thread_local! {
     static COLLECTIONS: RefCell<CollectionStore> = RefCell::new(CollectionStore::default());
+    static COLLECT_SETTINGS: RefCell<CollectSettings> = RefCell::new(CollectSettings::default());
+}
+
+#[derive(Debug, Clone)]
+struct CollectSettings {
+    collect_double: String,
+    collect_warn: String,
+    collect_label: String,
+    collect_style: String,
+    dtable_style: String,
+    etable_style: String,
+    table_style: String,
+    tabulate_style: String,
+    tabulate_comps: String,
+    svy_tab_comps: String,
+}
+
+impl Default for CollectSettings {
+    fn default() -> Self {
+        Self {
+            collect_double: "on".to_string(),
+            collect_warn: "on".to_string(),
+            collect_label: "default".to_string(),
+            collect_style: "default".to_string(),
+            dtable_style: "dtable".to_string(),
+            etable_style: "etable".to_string(),
+            table_style: "table".to_string(),
+            tabulate_style: "tabulate".to_string(),
+            tabulate_comps: "tabulate composites".to_string(),
+            svy_tab_comps: "svy tabulate composites".to_string(),
+        }
+    }
+}
+
+pub fn get_collect_setting(key: &str) -> Option<String> {
+    COLLECT_SETTINGS.with(|s| {
+        let st = s.borrow();
+        match key {
+            "collect_double" => Some(st.collect_double.clone()),
+            "collect_warn" => Some(st.collect_warn.clone()),
+            "collect_label" => Some(st.collect_label.clone()),
+            "collect_style" => Some(st.collect_style.clone()),
+            "dtable_style" => Some(st.dtable_style.clone()),
+            "etable_style" => Some(st.etable_style.clone()),
+            "table_style" => Some(st.table_style.clone()),
+            "tabulate_style" => Some(st.tabulate_style.clone()),
+            "tabulate_comps" => Some(st.tabulate_comps.clone()),
+            "svy_tab_comps" => Some(st.svy_tab_comps.clone()),
+            _ => None,
+        }
+    })
+}
+
+pub(super) fn set_collect_setting(key: &str, val: &str) -> Result<(), String> {
+    let trimmed = val.trim();
+    COLLECT_SETTINGS.with(|s| {
+        let mut st = s.borrow_mut();
+        match key {
+            "collect_double" => {
+                let low = trimmed.to_ascii_lowercase();
+                if low != "on" && low != "off" {
+                    return Err(rc_err(198, format!("invalid collect_double value '{trimmed}'")));
+                }
+                st.collect_double = low;
+            }
+            "collect_warn" => {
+                let low = trimmed.to_ascii_lowercase();
+                if low != "on" && low != "off" {
+                    return Err(rc_err(198, format!("invalid collect_warn value '{trimmed}'")));
+                }
+                st.collect_warn = low;
+            }
+            "collect_label" => st.collect_label = trimmed.to_string(),
+            "collect_style" => st.collect_style = trimmed.to_string(),
+            "dtable_style" => st.dtable_style = trimmed.to_string(),
+            "etable_style" => st.etable_style = trimmed.to_string(),
+            "table_style" => st.table_style = trimmed.to_string(),
+            "tabulate_style" => st.tabulate_style = trimmed.to_string(),
+            "tabulate_comps" => st.tabulate_comps = trimmed.to_string(),
+            "svy_tab_comps" => st.svy_tab_comps = trimmed.to_string(),
+            _ => return Err(rc_err(198, format!("unknown collect setting '{key}'"))),
+        }
+        Ok(())
+    })
+}
+
+fn split_subcmd(text: &str) -> (&str, &str) {
+    let t = text.trim_start();
+    if let Some(pos) = t.find(|c: char| c.is_whitespace() || c == ',') {
+        (&t[..pos], &t[pos..])
+    } else {
+        (t, "")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +147,9 @@ pub(super) fn reset_collections() {
         let mut st = store.borrow_mut();
         st.collections.clear();
         st.current.clear();
+    });
+    COLLECT_SETTINGS.with(|s| {
+        *s.borrow_mut() = CollectSettings::default();
     });
 }
 
@@ -206,12 +302,52 @@ struct Collection {
     dim_level_minimum: HashMap<(String, String), f64>,
     /// Horizontal alignment overrides (`(dim, level)`).
     dim_level_halign: HashMap<(String, String), String>,
+    /// Empty interaction cells (`collect style showempty`).
+    empty_colnames: std::collections::HashSet<String>,
+    /// Omitted collinear covariates (`collect style showomit`).
+    omit_colnames: std::collections::HashSet<String>,
+    showempty: bool,
+    showomit: bool,
+    cons_first: bool,
+    col_dups: String,
+    col_delimiter: Option<String>,
+    col_binder: Option<String>,
+    col_extraspace: usize,
+    html_useth: bool,
+    html_bcollapse: bool,
+    tex_centering: bool,
+    tex_begintable: bool,
+    smcl_wrapnotes: bool,
+    txt_wrapnotes: bool,
+    putdocx_width: String,
+    putdocx_halign: String,
+    putdocx_layout: String,
+    putpdf_width: String,
+    putpdf_halign: String,
+    notes_bold: bool,
+    notes_latex: Option<String>,
+    title_bold: bool,
+    title_latex: Option<String>,
+    /// Default header style when `collect style header, ...` omits a dimension.
+    dim_level_header_hide: std::collections::HashSet<(String, String)>,
 }
 
 impl Collection {
     fn new(name: String) -> Self {
         Self {
             name,
+            showempty: true,
+            showomit: true,
+            col_dups: "default".to_string(),
+            html_bcollapse: true,
+            tex_begintable: true,
+            smcl_wrapnotes: true,
+            txt_wrapnotes: true,
+            putdocx_width: "100%".to_string(),
+            putdocx_halign: "left".to_string(),
+            putdocx_layout: "autofitcontents".to_string(),
+            putpdf_width: "100%".to_string(),
+            putpdf_halign: "left".to_string(),
             ..Default::default()
         }
     }
@@ -247,6 +383,11 @@ impl Collection {
     fn get_dim_label(&self, dim: &str) -> String {
         if let Some(lbl) = self.dim_labels.get(dim) {
             return lbl.clone();
+        }
+        match dim {
+            "colname" => return "Covariate names and column names".to_string(),
+            "cmdset" => return "Command results index".to_string(),
+            _ => {}
         }
         if is_meta_dim(dim) {
             String::new()
@@ -1649,8 +1790,24 @@ fn levels_for_factor(coll: &Collection, factor: &DimFactor, for_layout: bool) ->
                 (ShowBaseMode::Off, Some(_)) => continue,
                 _ => {}
             }
+            if !coll.showempty && coll.empty_colnames.contains(lv) {
+                continue;
+            }
+            if !coll.showomit && coll.omit_colnames.contains(lv) {
+                continue;
+            }
         }
         out.push(lv.clone());
+    }
+    if factor.dim == "colname" {
+        if let Some(pos) = out.iter().position(|x| x == "_cons") {
+            let cons = out.remove(pos);
+            if coll.cons_first {
+                out.insert(0, cons);
+            } else {
+                out.push(cons);
+            }
+        }
     }
     let _ = for_layout;
     out
@@ -1690,13 +1847,67 @@ fn expand_col_factors(
             .is_none_or(|hs| hs.level_mode == LevelDisplayMode::Default);
     for lv in levels {
         let mut h = cur_headers.clone();
+        let lvl_hidden = coll
+            .dim_level_header_hide
+            .contains(&(first.dim.clone(), lv.clone()));
         if !hide_single_result {
-            if show_title && lv != ".m" {
-                h.push(title.clone());
-            } else if show_title && lv == ".m" {
-                h.push(String::new());
+            if first.dim == "colname" && coll.col_dups == "center" {
+                let raw_lbl = if lvl_hidden {
+                    String::new()
+                } else {
+                    coll.get_level_label(&first.dim, &lv)
+                };
+                if !lv.contains('#') && is_factor_level_token(&lv) {
+                    let var_name = lv.split_once('.').map(|(_, v)| v).unwrap_or("");
+                    let var_title = coll
+                        .dim_labels
+                        .get(var_name)
+                        .cloned()
+                        .unwrap_or_else(|| var_name.to_string());
+                    let val_part = raw_lbl
+                        .split_once('=')
+                        .map(|(_, v)| v.to_string())
+                        .unwrap_or(raw_lbl);
+                    h.push(var_title);
+                    h.push(val_part);
+                } else {
+                    h.push(raw_lbl);
+                    h.push(String::new());
+                }
+            } else {
+                if show_title && lv != ".m" {
+                    h.push(title.clone());
+                } else if show_title && lv == ".m" {
+                    h.push(String::new());
+                }
+                let mut lbl = if lvl_hidden {
+                    String::new()
+                } else {
+                    coll.get_level_label(&first.dim, &lv)
+                };
+                if first.dim == "colname" {
+                    if let Some(ref delim) = coll.col_delimiter {
+                        if lv.contains('#') {
+                            lbl = lbl.replace(" # ", delim);
+                        }
+                    } else if let Some(ref binder) = coll.col_binder {
+                        if !lv.contains('#') && is_factor_level_token(&lv) {
+                            let var_name = lv.split_once('.').map(|(_, v)| v).unwrap_or("");
+                            let var_title = coll
+                                .dim_labels
+                                .get(var_name)
+                                .cloned()
+                                .unwrap_or_else(|| var_name.to_string());
+                            let val_part = lbl
+                                .split_once('=')
+                                .map(|(_, v)| v.to_string())
+                                .unwrap_or(lbl);
+                            lbl = format!("{var_title}{binder}{val_part}");
+                        }
+                    }
+                }
+                h.push(lbl);
             }
-            h.push(coll.get_level_label(&first.dim, &lv));
         }
         let mut t = cur_tags.clone();
         t.insert(first.dim.clone(), lv);
@@ -2454,11 +2665,21 @@ fn render_collection_html(coll: &Collection, tableonly: bool) -> String {
         let (cols, rows, body_cells, row_labels, _, _) =
             build_panel_grid(coll, false, tab_tags, has_subset);
         let max_hdr_depth = cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
+        let hdr_tag = if coll.html_useth { "th" } else { "td" };
+        if let Some(ref t) = coll.title {
+            if !t.is_empty() {
+                if coll.title_bold {
+                    html.push_str(&format!("<p style=\"font-weight:bold\">{}</p>\n", escape_html(t)));
+                } else {
+                    html.push_str(&format!("<p>{}</p>\n", escape_html(t)));
+                }
+            }
+        }
         html.push_str("<table>\n<thead>\n");
         for level in 0..max_hdr_depth {
-            html.push_str("<tr><th></th>");
+            html.push_str(&format!("<tr><{hdr_tag}></{hdr_tag}>"));
             for col in &cols {
-                html.push_str(&format!("<th>{}</th>", escape_html(&col.headers[level])));
+                html.push_str(&format!("<{hdr_tag}>{}</{hdr_tag}>", escape_html(&col.headers[level])));
             }
             html.push_str("</tr>\n");
         }
@@ -2468,7 +2689,7 @@ fn render_collection_html(coll: &Collection, tableonly: bool) -> String {
                 continue;
             }
             html.push_str("<tr>");
-            html.push_str(&format!("<th>{}</th>", escape_html(&row_labels[i])));
+            html.push_str(&format!("<{hdr_tag}>{}</{hdr_tag}>", escape_html(&row_labels[i])));
             if row.is_header {
                 for _ in &cols {
                     html.push_str("<td></td>");
@@ -2481,6 +2702,13 @@ fn render_collection_html(coll: &Collection, tableonly: bool) -> String {
             html.push_str("</tr>\n");
         }
         html.push_str("</tbody>\n</table>\n");
+        for n in &coll.notes {
+            if coll.notes_bold {
+                html.push_str(&format!("<p style=\"font-weight:bold\">{}</p>\n", escape_html(&n.text)));
+            } else {
+                html.push_str(&format!("<p>{}</p>\n", escape_html(&n.text)));
+            }
+        }
     }
     if !coll.extra_table_rows.is_empty() {
         html.push_str("<table>\n<tbody>\n");
@@ -2493,6 +2721,148 @@ fn render_collection_html(coll: &Collection, tableonly: bool) -> String {
         html.push_str("</body>\n</html>\n");
     }
     html
+}
+
+fn latex_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '&' => out.push_str("\\&"),
+            '%' => out.push_str("\\%"),
+            '$' => out.push_str("\\$"),
+            '#' => out.push_str("\\#"),
+            '_' => out.push_str("\\_"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn render_collection_tex(coll: &Collection, tableonly: bool) -> String {
+    let has_subset =
+        term_has_subset_filter(&coll.layout_rows) || term_has_subset_filter(&coll.layout_cols);
+    let mut out = String::new();
+    if !tableonly {
+        out.push_str("\\documentclass{article}\n\\begin{document}\n");
+    }
+    if coll.tex_begintable {
+        out.push_str("\\begin{table}[!h]\n");
+    }
+    if coll.tex_centering {
+        out.push_str("\\centering\n");
+    }
+    if let Some(ref t) = coll.title {
+        if !t.is_empty() {
+            let esc = latex_escape(t);
+            if let Some(ref mac) = coll.title_latex {
+                out.push_str(&format!("\\{mac}{{{esc}}}\\\\\n"));
+            } else if coll.title_bold {
+                out.push_str(&format!("\\textbf{{{esc}}}\\\\\n"));
+            } else {
+                out.push_str(&format!("{esc}\\\\\n"));
+            }
+        }
+    }
+    let tab_tags = BTreeMap::new();
+    let (cols, rows, body_cells, row_labels, _, _) =
+        build_panel_grid(coll, false, &tab_tags, has_subset);
+    let col_spec = format!("l{}", "r".repeat(cols.len()));
+    out.push_str(&format!("\\begin{{tabular}}{{{col_spec}}}\n\\hline\n"));
+    let max_hdr_depth = cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
+    for level in 0..max_hdr_depth {
+        let mut line = String::new();
+        for col in &cols {
+            line.push_str(" & ");
+            line.push_str(&latex_escape(&col.headers[level]));
+        }
+        line.push_str(" \\\\\n");
+        out.push_str(&line);
+    }
+    out.push_str("\\hline\n");
+    for (i, row) in rows.iter().enumerate() {
+        if row.is_header && row.label.is_empty() && row.tags.is_empty() {
+            continue;
+        }
+        let mut line = latex_escape(&row_labels[i]);
+        if row.is_header {
+            for _ in &cols {
+                line.push_str(" & ");
+            }
+        } else {
+            for cell in &body_cells[i] {
+                line.push_str(" & ");
+                line.push_str(&latex_escape(cell));
+            }
+        }
+        line.push_str(" \\\\\n");
+        out.push_str(&line);
+    }
+    out.push_str("\\hline\n\\end{tabular}\n");
+    for n in &coll.notes {
+        let esc = latex_escape(&n.text);
+        if let Some(ref mac) = coll.notes_latex {
+            out.push_str(&format!("\\{mac}{{{esc}}}\\\\\n"));
+        } else if coll.notes_bold {
+            out.push_str(&format!("\\textbf{{{esc}}}\\\\\n"));
+        } else {
+            out.push_str(&format!("{esc}\\\\\n"));
+        }
+    }
+    if coll.tex_begintable {
+        out.push_str("\\end{table}\n");
+    }
+    if !tableonly {
+        out.push_str("\\end{document}\n");
+    }
+    out
+}
+
+fn render_collection_pdf(text: &str) -> Vec<u8> {
+    let mut stream = String::from("BT\n/F1 10 Tf\n36 756 Td\n12 TL\n");
+    for line in text.lines() {
+        let esc = line
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
+        stream.push_str(&format!("({esc}) Tj T*\n"));
+    }
+    stream.push_str("ET\n");
+    let sb = stream.as_bytes();
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    let objs: Vec<Vec<u8>> = vec![
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_vec(),
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n".to_vec(),
+        {
+            let mut v = format!("4 0 obj\n<< /Length {} >>\nstream\n", sb.len()).into_bytes();
+            v.extend_from_slice(sb);
+            v.extend_from_slice(b"\nendstream\nendobj\n");
+            v
+        },
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n".to_vec(),
+    ];
+    for o in &objs {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(o);
+    }
+    let xref_pos = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for off in offsets {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    pdf
 }
 
 /// Populate a collection from a two-way `tabulate ..., collect` execution.
@@ -4166,7 +4536,29 @@ impl Interpreter {
                 for combo in combos {
                     let iname = combo.join("#");
                     if seen_interactions.insert(iname.clone()) {
-                        interaction_bases.push((iname, first_j));
+                        let is_empty = if let Some(ref ds) = self.dataset {
+                            let pairs: Vec<(usize, f64)> = combo
+                                .iter()
+                                .filter_map(|p| {
+                                    let (lv, v) = p.split_once('.')?;
+                                    let col = ds.column_index(v).ok()?;
+                                    let val = lv.parse::<f64>().ok()?;
+                                    Some((col, val))
+                                })
+                                .collect();
+                            if pairs.len() == combo.len() {
+                                !ds.rows.iter().any(|row| {
+                                    pairs.iter().all(|&(c, v)| {
+                                        row[c].as_number().is_some_and(|rv| (rv - v).abs() < 1e-9)
+                                    })
+                                })
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        interaction_bases.push((iname, if is_empty { usize::MAX } else { first_j }));
                     }
                 }
             }
@@ -4212,6 +4604,14 @@ impl Interpreter {
                 coll.ensure_dim_level("result_type", "scalar");
                 coll.ensure_dim_level("result_type", "function");
                 for (var, levels) in &factor_var_levels {
+                    if let Some(ref ds) = self.dataset {
+                        if let Ok(col) = ds.column_index(var) {
+                            let vl = &ds.variables[col].label;
+                            if !vl.is_empty() {
+                                coll.dim_labels.entry(var.clone()).or_insert_with(|| normalize_dashes(vl));
+                            }
+                        }
+                    }
                     for lv in levels {
                         coll.ensure_dim_level(var, lv);
                     }
@@ -4248,11 +4648,15 @@ impl Interpreter {
                         let pname = rtab.col_names.get(j).cloned().unwrap_or_default();
                         if !inserted_inter_bases && pname.contains('#') {
                             inserted_inter_bases = true;
-                            for (iname, _) in &interaction_bases {
+                            for (iname, flag) in &interaction_bases {
                                 let ilbl = factor_term_label(self.dataset.as_ref(), iname);
                                 coll.ensure_colname_level(iname, ilbl);
-                                coll.base_colnames
-                                    .insert(iname.clone(), BaseKind::Interaction);
+                                if *flag == usize::MAX {
+                                    coll.empty_colnames.insert(iname.clone());
+                                } else {
+                                    coll.base_colnames
+                                        .insert(iname.clone(), BaseKind::Interaction);
+                                }
                                 let mut itags = base_tags.clone();
                                 itags.insert("colname".to_string(), iname.clone());
                                 itags.insert("result".to_string(), stat_name.to_string());
@@ -4288,14 +4692,29 @@ impl Interpreter {
                                 }
                             }
                         }
-                        let plbl = factor_term_label(self.dataset.as_ref(), &pname);
-                        coll.ensure_colname_level(&pname, plbl);
+                        let val_j = rtab.get(ri, j);
+                        let is_omit = pname.starts_with("o.")
+                            || (!pname.contains('#')
+                                && !is_factor_level_token(&pname)
+                                && pname != "_cons"
+                                && rtab.get(0, j) == 0.0
+                                && rtab.rows > 1
+                                && (rtab.get(1, j) == 0.0 || !rtab.get(1, j).is_finite()));
+                        let clean_pname = pname
+                            .strip_prefix("o.")
+                            .unwrap_or(&pname)
+                            .to_string();
+                        if is_omit {
+                            coll.omit_colnames.insert(clean_pname.clone());
+                        }
+                        let plbl = factor_term_label(self.dataset.as_ref(), &clean_pname);
+                        coll.ensure_colname_level(&clean_pname, plbl);
                         let mut tags = base_tags.clone();
-                        tags.insert("colname".to_string(), pname);
+                        tags.insert("colname".to_string(), clean_pname);
                         tags.insert("result".to_string(), stat_name.to_string());
                         coll.upsert_item(CollectionItem::num(
                             tags,
-                            rtab.get(ri, j),
+                            val_j,
                             false,
                             stat_name.to_string(),
                         ));
@@ -4381,7 +4800,7 @@ impl Interpreter {
         if let Some(after_colon) = trimmed.strip_prefix(':') {
             return self.exec_collect_prefix("", after_colon, quiet);
         }
-        let (subcmd_raw, after_sub) = split_word(trimmed);
+        let (subcmd_raw, after_sub) = split_subcmd(trimmed);
         let subcmd = subcmd_raw.to_ascii_lowercase();
         let is_known_subcmd = matches!(
             subcmd.as_str(),
@@ -4607,19 +5026,80 @@ impl Interpreter {
                 Ok(())
             }
             "label" => {
-                let (kind_raw, after_kind) = split_word(after_sub.trim());
+                let (kind_raw, after_kind) = split_subcmd(after_sub.trim());
                 let kind = kind_raw.to_ascii_lowercase();
                 let (main, opts) = split_comma(after_kind);
                 let opt_tokens = split_option_tokens(opts);
                 let mut name_override = None;
                 let mut show_all = false;
+                let mut replace = false;
                 for opt in &opt_tokens {
                     if let Some(n) = parse_paren_option(opt, &["name"]) {
                         name_override = Some(strip_quotes(n.trim()).to_string());
                     } else if opt.eq_ignore_ascii_case("all") {
                         show_all = true;
+                    } else if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
                     }
                 }
+                if kind == "save" {
+                    let mut fname = strip_quotes(main.trim()).trim().to_string();
+                    if fname.is_empty() {
+                        return Err(rc_err(198, "collect label save requires a filename"));
+                    }
+                    if !fname.to_ascii_lowercase().ends_with(".stjson") {
+                        fname.push_str(".stjson");
+                    }
+                    let (cname, json_text) = COLLECTIONS.with(|store| {
+                        let st = store.borrow();
+                        let target = name_override.as_deref().unwrap_or(&st.current);
+                        let Some(coll) = st.collections.get(target) else {
+                            return Err(rc_err(111, format!("collection {target} not found")));
+                        };
+                        Ok((coll.name.clone(), serialize_collection_json(coll)))
+                    })?;
+                    let path = self.resolve_path(&fname)?;
+                    if path.exists() && !replace {
+                        return Err(rc_err(602, format!("file {fname} already exists")));
+                    }
+                    std::fs::write(&path, json_text.as_bytes())
+                        .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
+                    if !quiet {
+                        println!("(labels from {cname} saved to file {fname})");
+                    }
+                    self.set_s_results_pairs(&[("collection", cname), ("filename", fname)]);
+                    return Ok(());
+                }
+                if kind == "use" {
+                    let mut fname = strip_quotes(main.trim()).trim().to_string();
+                    if fname.is_empty() {
+                        return Err(rc_err(198, "collect label use requires a filename"));
+                    }
+                    if !fname.to_ascii_lowercase().ends_with(".stjson") {
+                        fname.push_str(".stjson");
+                    }
+                    let path = self.resolve_path(&fname)?;
+                    let content = std::fs::read_to_string(&path)
+                        .map_err(|e| rc_err(601, format!("file {fname} not found: {e}")))?;
+                    let loaded = deserialize_collection_json(&content)?;
+                    let cname = COLLECTIONS.with(|store| {
+                        let mut st = store.borrow_mut();
+                        let target = name_override.unwrap_or_else(|| st.current.clone());
+                        let Some(coll) = st.collections.get_mut(&target) else {
+                            return Err(rc_err(111, format!("collection {target} not found")));
+                        };
+                        for (k, v) in loaded.dim_labels {
+                            coll.dim_labels.insert(k, v);
+                        }
+                        for (k, v) in loaded.level_labels {
+                            coll.level_labels.insert(k, v);
+                        }
+                        Ok(coll.name.clone())
+                    })?;
+                    self.set_s_results_pairs(&[("collection", cname), ("filename", fname)]);
+                    return Ok(());
+                }
+                let mut extra_s: Vec<(&str, String)> = Vec::new();
                 let (coll_name, label_out) = COLLECTIONS.with(|store| {
                     let mut st = store.borrow_mut();
                     let target = name_override.unwrap_or_else(|| st.current.clone());
@@ -4659,6 +5139,14 @@ impl Interpreter {
                             }
                             None
                         }
+                        "drop" => {
+                            let dim = strip_quotes(split_word(main.trim()).0).to_string();
+                            if !dim.is_empty() {
+                                coll.dim_labels.remove(&dim);
+                                coll.level_labels.retain(|(d, _), _| d != &dim);
+                            }
+                            None
+                        }
                         "list" => {
                             let dim = strip_quotes(split_word(main.trim()).0).to_string();
                             let mut out = String::new();
@@ -4668,6 +5156,8 @@ impl Interpreter {
                             if !dlbl.is_empty() {
                                 out.push_str(&format!("       Label: {dlbl}\n"));
                             }
+                            extra_s.push(("dimname", dim.clone()));
+                            extra_s.push(("label", dlbl));
                             if let Some(levels) = coll.dim_order.get(&dim) {
                                 out.push_str("Level labels:\n");
                                 for lv in levels {
@@ -4696,19 +5186,130 @@ impl Interpreter {
                         println!("{text}");
                     }
                 }
-                self.set_s_results_pairs(&[("collection", coll_name)]);
+                extra_s.insert(0, ("collection", coll_name));
+                self.set_s_results_pairs(&extra_s);
                 Ok(())
             }
             "style" => {
-                let (kind_raw, after_kind) = split_word(after_sub.trim());
+                let (kind_raw, after_kind) = split_subcmd(after_sub.trim());
                 let kind = kind_raw.to_ascii_lowercase();
                 let (main, opts) = split_comma(after_kind);
                 let opt_tokens = split_option_tokens(opts);
                 let mut name_override = None;
+                let mut replace = false;
+                let mut layout_opt = false;
                 for opt in &opt_tokens {
                     if let Some(n) = parse_paren_option(opt, &["name"]) {
                         name_override = Some(strip_quotes(n.trim()).to_string());
+                    } else if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if opt.eq_ignore_ascii_case("layout") {
+                        layout_opt = true;
                     }
+                }
+                if kind == "save" {
+                    let mut fname = strip_quotes(main.trim()).trim().to_string();
+                    if fname.is_empty() {
+                        return Err(rc_err(198, "collect style save requires a filename"));
+                    }
+                    if !fname.to_ascii_lowercase().ends_with(".stjson") {
+                        fname.push_str(".stjson");
+                    }
+                    let (cname, json_text) = COLLECTIONS.with(|store| {
+                        let st = store.borrow();
+                        let target = name_override.as_deref().unwrap_or(&st.current);
+                        let Some(coll) = st.collections.get(target) else {
+                            return Err(rc_err(111, format!("collection {target} not found")));
+                        };
+                        Ok((coll.name.clone(), serialize_collection_json(coll)))
+                    })?;
+                    let path = self.resolve_path(&fname)?;
+                    if path.exists() && !replace {
+                        return Err(rc_err(602, format!("file {fname} already exists")));
+                    }
+                    let tmp = path.with_extension("stjson.tmp");
+                    std::fs::write(&tmp, json_text.as_bytes())
+                        .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
+                    std::fs::rename(&tmp, &path)
+                        .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
+                    if !quiet {
+                        println!("(style from {cname} saved to file {fname})");
+                    }
+                    self.set_s_results_pairs(&[("collection", cname), ("filename", fname)]);
+                    return Ok(());
+                }
+                if kind == "use" {
+                    let raw_style = strip_quotes(main.trim()).trim().to_string();
+                    if raw_style.is_empty() {
+                        return Err(rc_err(198, "collect style use requires a style name"));
+                    }
+                    let target_name = self.ensure_target_collection(name_override.as_deref(), false);
+                    let low_style = raw_style.to_ascii_lowercase();
+                    if low_style == "anova" {
+                        COLLECTIONS.with(|store| {
+                            let mut st = store.borrow_mut();
+                            if let Some(coll) = st.collections.get_mut(&target_name) {
+                                coll.style_name = Some("anova".to_string());
+                                coll.raw_rowspec = "term".to_string();
+                                coll.raw_colspec = "result[SS df MS F p]".to_string();
+                                coll.raw_tabspec = "cmdset".to_string();
+                                coll.layout_rows = parse_collect_layout_spec("term");
+                                coll.layout_cols = parse_collect_layout_spec("result[SS df MS F p]");
+                                coll.layout_tabs = parse_collect_layout_spec("cmdset");
+                            }
+                        });
+                        self.set_s_results_pairs(&[
+                            ("collection", target_name),
+                            ("filename", "anova.stjson".to_string()),
+                        ]);
+                        return Ok(());
+                    }
+                    let mut fname = raw_style.clone();
+                    if !fname.to_ascii_lowercase().ends_with(".stjson") {
+                        fname.push_str(".stjson");
+                    }
+                    let maybe_path = self.resolve_path(&fname).ok().filter(|p| p.is_file());
+                    if let Some(path) = maybe_path {
+                        let content = std::fs::read_to_string(&path)
+                            .map_err(|e| rc_err(601, format!("file {fname} not found: {e}")))?;
+                        let loaded = deserialize_collection_json(&content)?;
+                        COLLECTIONS.with(|store| {
+                            let mut st = store.borrow_mut();
+                            if let Some(coll) = st.collections.get_mut(&target_name) {
+                                coll.global_nformat = loaded.global_nformat;
+                                coll.global_sformat = loaded.global_sformat;
+                                if coll.global_nformat.is_some() {
+                                    coll.has_collect_cell_style = true;
+                                }
+                                coll.row_stack = loaded.row_stack;
+                                coll.showbase = loaded.showbase;
+                                coll.cons_first = loaded.cons_first;
+                                if layout_opt || replace {
+                                    if !loaded.raw_rowspec.is_empty() {
+                                        coll.raw_rowspec = loaded.raw_rowspec.clone();
+                                        coll.layout_rows = parse_collect_layout_spec(&loaded.raw_rowspec);
+                                    }
+                                    if !loaded.raw_colspec.is_empty() {
+                                        coll.raw_colspec = loaded.raw_colspec.clone();
+                                        coll.layout_cols = parse_collect_layout_spec(&loaded.raw_colspec);
+                                    }
+                                    if !loaded.raw_tabspec.is_empty() {
+                                        coll.raw_tabspec = loaded.raw_tabspec.clone();
+                                        coll.layout_tabs = parse_collect_layout_spec(&loaded.raw_tabspec);
+                                    }
+                                }
+                            }
+                        });
+                    } else {
+                        COLLECTIONS.with(|store| {
+                            let mut st = store.borrow_mut();
+                            if let Some(coll) = st.collections.get_mut(&target_name) {
+                                coll.style_name = Some(raw_style.clone());
+                            }
+                        });
+                    }
+                    self.set_s_results_pairs(&[("collection", target_name), ("filename", fname)]);
+                    return Ok(());
                 }
                 let mut style_s_pairs: Vec<(&str, String)> = Vec::new();
                 let cname = COLLECTIONS.with(|store| {
@@ -4720,7 +5321,7 @@ impl Interpreter {
                     let cname = coll.name.clone();
                     match kind.as_str() {
                         "header" => {
-                            let dims = split_spec_tokens(main);
+                            let dims_raw = split_spec_tokens(main);
                             let mut level_mode = None;
                             let mut show_title = None;
                             for opt in &opt_tokens {
@@ -4735,13 +5336,37 @@ impl Interpreter {
                                     show_title = Some(!inner.trim().eq_ignore_ascii_case("hide"));
                                 }
                             }
-                            for d in dims {
-                                let hs = coll.header_styles.entry(d).or_default();
-                                if let Some(lm) = level_mode {
-                                    hs.level_mode = lm;
+                            if dims_raw.is_empty() {
+                                let all_dims: Vec<String> = coll.dim_order.keys().cloned().collect();
+                                for d in all_dims {
+                                    let hs = coll.header_styles.entry(d).or_default();
+                                    if let Some(lm) = level_mode {
+                                        hs.level_mode = lm;
+                                    }
+                                    if let Some(st_flag) = show_title {
+                                        hs.show_title = Some(st_flag);
+                                    }
                                 }
-                                if let Some(st_flag) = show_title {
-                                    hs.show_title = Some(st_flag);
+                            } else {
+                                for d in dims_raw {
+                                    if let Some(b) = d.find('[') {
+                                        let dname = d[..b].trim().to_string();
+                                        let lvs = d[b + 1..].trim_end_matches(']');
+                                        if level_mode == Some(LevelDisplayMode::Hide) {
+                                            for lv in lvs.split_whitespace() {
+                                                coll.dim_level_header_hide
+                                                    .insert((dname.clone(), lv.to_string()));
+                                            }
+                                        }
+                                    } else {
+                                        let hs = coll.header_styles.entry(d).or_default();
+                                        if let Some(lm) = level_mode {
+                                            hs.level_mode = lm;
+                                        }
+                                        if let Some(st_flag) = show_title {
+                                            hs.show_title = Some(st_flag);
+                                        }
+                                    }
                                 }
                             }
                             Ok(cname)
@@ -4893,6 +5518,229 @@ impl Interpreter {
                             }
                             Ok(cname)
                         }
+                        "_cons" | "cons" => {
+                            let mode = main.trim().to_ascii_lowercase();
+                            coll.cons_first = mode == "first";
+                            Ok(cname)
+                        }
+                        "showempty" => {
+                            let mode = main.trim().to_ascii_lowercase();
+                            coll.showempty = mode != "off";
+                            style_s_pairs.push((
+                                "showempty",
+                                if coll.showempty { "on" } else { "off" }.to_string(),
+                            ));
+                            Ok(cname)
+                        }
+                        "showomit" => {
+                            let mode = main.trim().to_ascii_lowercase();
+                            coll.showomit = mode != "off";
+                            style_s_pairs.push((
+                                "showomit",
+                                if coll.showomit { "on" } else { "off" }.to_string(),
+                            ));
+                            Ok(cname)
+                        }
+                        "clear" => {
+                            coll.header_styles.clear();
+                            coll.dim_level_header_hide.clear();
+                            coll.global_nformat = None;
+                            coll.dim_level_nformat.clear();
+                            coll.global_sformat = None;
+                            coll.dim_level_sformat.clear();
+                            coll.global_cidelimiter = None;
+                            coll.dim_level_cidelimiter.clear();
+                            coll.global_minimum = None;
+                            coll.dim_level_minimum.clear();
+                            coll.dim_level_halign.clear();
+                            coll.style_name = None;
+                            coll.has_collect_cell_style = false;
+                            coll.row_stack = false;
+                            coll.row_delimiter = None;
+                            coll.showbase = ShowBaseMode::All;
+                            coll.showempty = true;
+                            coll.showomit = true;
+                            coll.cons_first = false;
+                            coll.col_dups = "default".to_string();
+                            coll.col_delimiter = None;
+                            coll.col_binder = None;
+                            coll.col_extraspace = 0;
+                            coll.html_useth = false;
+                            coll.html_bcollapse = true;
+                            coll.tex_centering = false;
+                            coll.tex_begintable = true;
+                            coll.smcl_wrapnotes = true;
+                            coll.txt_wrapnotes = true;
+                            coll.putdocx_width = "100%".to_string();
+                            coll.putdocx_halign = "left".to_string();
+                            coll.putpdf_width = "100%".to_string();
+                            coll.putpdf_halign = "left".to_string();
+                            coll.notes_bold = false;
+                            coll.notes_latex = None;
+                            coll.title_bold = false;
+                            coll.title_latex = None;
+                            Ok(cname)
+                        }
+                        "column" => {
+                            for opt in &opt_tokens {
+                                if let Some(v) = parse_paren_option(opt, &["dups"]) {
+                                    coll.col_dups = strip_quotes(v.trim()).to_ascii_lowercase();
+                                } else if let Some(v) = parse_paren_option(opt, &["delimiter"]) {
+                                    coll.col_delimiter = Some(strip_quotes(&v).to_string());
+                                } else if let Some(v) = parse_paren_option(opt, &["binder"]) {
+                                    coll.col_binder = Some(strip_quotes(&v).to_string());
+                                } else if let Some(v) = parse_paren_option(opt, &["extraspace"]) {
+                                    if let Ok(n) = v.trim().parse::<usize>() {
+                                        coll.col_extraspace = n;
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "html" => {
+                            if opt_tokens.is_empty() {
+                                coll.html_useth = false;
+                                coll.html_bcollapse = true;
+                            } else {
+                                for opt in &opt_tokens {
+                                    match opt.to_ascii_lowercase().as_str() {
+                                        "useth" => coll.html_useth = true,
+                                        "nouseth" => coll.html_useth = false,
+                                        "bcollapse" => coll.html_bcollapse = true,
+                                        "nobcollapse" => coll.html_bcollapse = false,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "tex" => {
+                            if opt_tokens.is_empty() {
+                                coll.tex_centering = false;
+                                coll.tex_begintable = true;
+                            } else {
+                                for opt in &opt_tokens {
+                                    match opt.to_ascii_lowercase().as_str() {
+                                        "centering" => coll.tex_centering = true,
+                                        "nocentering" => coll.tex_centering = false,
+                                        "begintable" => coll.tex_begintable = true,
+                                        "nobegintable" => coll.tex_begintable = false,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "smcl" => {
+                            if opt_tokens.is_empty() {
+                                coll.smcl_wrapnotes = true;
+                            } else {
+                                for opt in &opt_tokens {
+                                    match opt.to_ascii_lowercase().as_str() {
+                                        "wrapnotes" => coll.smcl_wrapnotes = true,
+                                        "nowrapnotes" => coll.smcl_wrapnotes = false,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "txt" => {
+                            if opt_tokens.is_empty() {
+                                coll.txt_wrapnotes = true;
+                            } else {
+                                for opt in &opt_tokens {
+                                    match opt.to_ascii_lowercase().as_str() {
+                                        "wrapnotes" => coll.txt_wrapnotes = true,
+                                        "nowrapnotes" => coll.txt_wrapnotes = false,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "putdocx" => {
+                            let non_name: Vec<&String> = opt_tokens
+                                .iter()
+                                .filter(|o| parse_paren_option(o, &["name"]).is_none())
+                                .collect();
+                            if non_name.is_empty() {
+                                coll.putdocx_width = "100%".to_string();
+                                coll.putdocx_halign = "left".to_string();
+                            } else {
+                                for opt in non_name {
+                                    if let Some(v) = parse_paren_option(opt, &["width"]) {
+                                        coll.putdocx_width = strip_quotes(v.trim()).to_string();
+                                    } else if let Some(v) = parse_paren_option(opt, &["halign"]) {
+                                        coll.putdocx_halign =
+                                            strip_quotes(v.trim()).to_ascii_lowercase();
+                                    } else if let Some(v) = parse_paren_option(opt, &["layout"]) {
+                                        coll.putdocx_layout =
+                                            strip_quotes(v.trim()).to_ascii_lowercase();
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "putpdf" => {
+                            let non_name: Vec<&String> = opt_tokens
+                                .iter()
+                                .filter(|o| parse_paren_option(o, &["name"]).is_none())
+                                .collect();
+                            if non_name.is_empty() {
+                                coll.putpdf_width = "100%".to_string();
+                                coll.putpdf_halign = "left".to_string();
+                            } else {
+                                for opt in non_name {
+                                    if let Some(v) = parse_paren_option(opt, &["width"]) {
+                                        coll.putpdf_width = strip_quotes(v.trim()).to_string();
+                                    } else if let Some(v) = parse_paren_option(opt, &["halign"]) {
+                                        coll.putpdf_halign =
+                                            strip_quotes(v.trim()).to_ascii_lowercase();
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "notes" => {
+                            let clear = opt_tokens.iter().any(|o| o.eq_ignore_ascii_case("clear"));
+                            if clear {
+                                coll.notes_bold = false;
+                                coll.notes_latex = None;
+                            } else {
+                                for opt in &opt_tokens {
+                                    if let Some(v) = parse_paren_option(opt, &["font"]) {
+                                        if v.to_ascii_lowercase().contains("bold") {
+                                            coll.notes_bold = true;
+                                        }
+                                    } else if let Some(v) = parse_paren_option(opt, &["latex"]) {
+                                        coll.notes_latex =
+                                            Some(strip_quotes(v.trim()).to_string());
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "title" => {
+                            let clear = opt_tokens.iter().any(|o| o.eq_ignore_ascii_case("clear"));
+                            if clear {
+                                coll.title_bold = false;
+                                coll.title_latex = None;
+                            } else {
+                                for opt in &opt_tokens {
+                                    if let Some(v) = parse_paren_option(opt, &["font"]) {
+                                        if v.to_ascii_lowercase().contains("bold") {
+                                            coll.title_bold = true;
+                                        }
+                                    } else if let Some(v) = parse_paren_option(opt, &["latex"]) {
+                                        coll.title_latex =
+                                            Some(strip_quotes(v.trim()).to_string());
+                                    }
+                                }
+                            }
+                            Ok(cname)
+                        }
+                        "table" => Ok(cname),
                         _ => Ok(cname),
                     }
                 })?;
@@ -5189,7 +6037,7 @@ impl Interpreter {
             }
             "query" => {
                 let (main, opts) = split_comma(after_sub);
-                let (qsub_raw, qrest) = split_word(main.trim());
+                let (qsub_raw, qrest) = split_subcmd(main.trim());
                 let qsub = qsub_raw.to_ascii_lowercase();
                 let mut name_override = None;
                 for opt in split_option_tokens(opts) {
@@ -5200,25 +6048,16 @@ impl Interpreter {
                 let info = COLLECTIONS.with(|store| {
                     let st = store.borrow();
                     let target = name_override.as_deref().unwrap_or(&st.current);
-                    st.collections.get(target).map(|c| {
-                        (
-                            c.name.clone(),
-                            c.raw_rowspec.clone(),
-                            c.raw_colspec.clone(),
-                            c.raw_tabspec.clone(),
-                            c.autolevels.clone(),
-                            c.notes.clone(),
-                            c.title.clone(),
-                        )
-                    })
+                    st.collections.get(target).cloned()
                 });
-                let Some((cname, rows_s, cols_s, tabs_s, autolevels, notes, title)) = info else {
+                let Some(coll) = info else {
                     if qsub.is_empty() || qsub == "collection" {
                         self.set_s_results_pairs(&[("collection", String::new())]);
                         return Ok(());
                     }
                     return Err(rc_err(111, "collection not found"));
                 };
+                let cname = coll.name.clone();
                 match qsub.as_str() {
                     "" | "collection" => {
                         if !quiet {
@@ -5229,22 +6068,28 @@ impl Interpreter {
                     "layout" => {
                         if !quiet {
                             println!("Collection: {cname}");
-                            println!("      Rows: {rows_s}");
-                            println!("   Columns: {cols_s}");
-                            if !tabs_s.is_empty() {
-                                println!("    Tables: {tabs_s}");
+                            println!("      Rows: {}", coll.raw_rowspec);
+                            println!("   Columns: {}", coll.raw_colspec);
+                            if !coll.raw_tabspec.is_empty() {
+                                println!("    Tables: {}", coll.raw_tabspec);
                             }
                         }
                         self.set_s_results_pairs(&[
                             ("collection", cname),
-                            ("rows", rows_s),
-                            ("columns", cols_s),
-                            ("tables", tabs_s),
+                            ("rows", coll.raw_rowspec),
+                            ("columns", coll.raw_colspec),
+                            ("tables", coll.raw_tabspec),
                         ]);
                     }
                     "autolevels" => {
                         let dim = strip_quotes(split_word(qrest.trim()).0).trim().to_string();
-                        let lvs = autolevels.get(&dim).cloned().unwrap_or_default().join(" ");
+                        let lvs = coll
+                            .autolevels
+                            .get(&dim)
+                            .cloned()
+                            .or_else(|| coll.dim_order.get(&dim).cloned())
+                            .unwrap_or_default()
+                            .join(" ");
                         if !quiet {
                             println!("Collection: {cname}");
                             println!(" Dimension: {dim}");
@@ -5258,21 +6103,97 @@ impl Interpreter {
                     }
                     "notes" => {
                         if !quiet {
-                            for (i, n) in notes.iter().enumerate() {
+                            for (i, n) in coll.notes.iter().enumerate() {
                                 println!("Note {}: {}", i + 1, n.text);
                             }
                         }
                         self.set_s_results_pairs(&[
                             ("collection", cname),
-                            ("k_notes", notes.len().to_string()),
+                            ("k_notes", coll.notes.len().to_string()),
                         ]);
                     }
                     "title" => {
-                        let t = title.unwrap_or_default();
+                        let t = coll.title.unwrap_or_default();
                         if !quiet && !t.is_empty() {
                             println!("{t}");
                         }
                         self.set_s_results_pairs(&[("collection", cname), ("title", t)]);
+                    }
+                    "stars" => {
+                        if let Some(ref spec) = coll.stars_spec {
+                            if !quiet {
+                                for (v, l) in &spec.thresholds {
+                                    println!("{v}  {l}");
+                                }
+                            }
+                        }
+                        self.set_s_results_pairs(&[("collection", cname)]);
+                    }
+                    "showbase" => {
+                        let sb = match coll.showbase {
+                            ShowBaseMode::All => "all",
+                            ShowBaseMode::Factor => "factor",
+                            ShowBaseMode::Off => "off",
+                        };
+                        if !quiet {
+                            println!("showbase: {sb}");
+                        }
+                        self.set_s_results_pairs(&[("collection", cname), ("showbase", sb.to_string())]);
+                    }
+                    "showempty" => {
+                        let se = if coll.showempty { "on" } else { "off" };
+                        if !quiet {
+                            println!("showempty: {se}");
+                        }
+                        self.set_s_results_pairs(&[("collection", cname), ("showempty", se.to_string())]);
+                    }
+                    "showomit" => {
+                        let so = if coll.showomit { "on" } else { "off" };
+                        if !quiet {
+                            println!("showomit: {so}");
+                        }
+                        self.set_s_results_pairs(&[("collection", cname), ("showomit", so.to_string())]);
+                    }
+                    "html" => {
+                        let useth = if coll.html_useth { "true" } else { "false" };
+                        let bcollapse = if coll.html_bcollapse { "true" } else { "false" };
+                        self.set_s_results_pairs(&[
+                            ("collection", cname),
+                            ("useth", useth.to_string()),
+                            ("bcollapse", bcollapse.to_string()),
+                        ]);
+                    }
+                    "tex" => {
+                        let centering = if coll.tex_centering { "true" } else { "false" };
+                        let begintable = if coll.tex_begintable { "true" } else { "false" };
+                        self.set_s_results_pairs(&[
+                            ("collection", cname),
+                            ("centering", centering.to_string()),
+                            ("begintable", begintable.to_string()),
+                        ]);
+                    }
+                    "smcl" => {
+                        let w = if coll.smcl_wrapnotes { "true" } else { "false" };
+                        self.set_s_results_pairs(&[("collection", cname), ("wrapnotes", w.to_string())]);
+                    }
+                    "txt" => {
+                        let w = if coll.txt_wrapnotes { "true" } else { "false" };
+                        self.set_s_results_pairs(&[("collection", cname), ("wrapnotes", w.to_string())]);
+                    }
+                    "putdocx" => {
+                        self.set_s_results_pairs(&[
+                            ("collection", cname),
+                            ("width", coll.putdocx_width),
+                            ("halign", coll.putdocx_halign),
+                            ("layout", coll.putdocx_layout),
+                        ]);
+                    }
+                    "putpdf" => {
+                        self.set_s_results_pairs(&[
+                            ("collection", cname),
+                            ("width", coll.putpdf_width),
+                            ("halign", coll.putpdf_halign),
+                        ]);
                     }
                     _ => {
                         self.set_s_results_pairs(&[("collection", cname)]);
@@ -5282,23 +6203,42 @@ impl Interpreter {
             }
             "export" => {
                 let (main, opts) = split_comma(after_sub);
-                let filename = strip_quotes(main.trim()).trim().to_string();
+                let mut filename = strip_quotes(main.trim()).trim().to_string();
                 if filename.is_empty() {
                     return Err(rc_err(198, "collect export requires a filename"));
                 }
                 let mut name_override: Option<String> = None;
                 let mut append = false;
                 let mut tableonly = false;
+                let mut noisily = false;
                 let mut as_fmt: Option<String> = None;
+                let mut sheet_name: Option<String> = None;
+                let mut dofile: Option<String> = None;
                 for opt in split_option_tokens(opts) {
                     if let Some(n) = parse_paren_option(&opt, &["name"]) {
                         name_override = Some(strip_quotes(n.trim()).to_string());
                     } else if let Some(a) = parse_paren_option(&opt, &["as"]) {
                         as_fmt = Some(strip_quotes(a.trim()).to_ascii_lowercase());
+                    } else if let Some(s) = parse_paren_option(&opt, &["sheet"]) {
+                        sheet_name = Some(strip_quotes(s.trim()).to_string());
+                    } else if let Some(d) = parse_paren_option(&opt, &["dofile"]) {
+                        let mut df = strip_quotes(d.trim()).to_string();
+                        if !df.to_ascii_lowercase().ends_with(".do") {
+                            df.push_str(".do");
+                        }
+                        dofile = Some(df);
                     } else if opt.eq_ignore_ascii_case("append") {
                         append = true;
                     } else if opt.eq_ignore_ascii_case("tableonly") {
                         tableonly = true;
+                    } else if opt.eq_ignore_ascii_case("noisily") {
+                        noisily = true;
+                    }
+                }
+                if let Some(ref fmt) = as_fmt {
+                    if std::path::Path::new(&filename).extension().is_none() {
+                        filename.push('.');
+                        filename.push_str(fmt);
                     }
                 }
                 let ext = as_fmt.unwrap_or_else(|| {
@@ -5308,40 +6248,138 @@ impl Interpreter {
                         .unwrap_or("txt")
                         .to_ascii_lowercase()
                 });
-                let (coll_name, content) = COLLECTIONS.with(|store| {
+                let coll = COLLECTIONS.with(|store| {
                     let st = store.borrow();
                     let target = name_override.as_deref().unwrap_or(&st.current);
-                    let Some(coll) = st.collections.get(target) else {
-                        return Err(rc_err(111, format!("collection {target} not found")));
-                    };
-                    let body = if matches!(ext.as_str(), "html" | "htm") {
-                        render_collection_html(coll, tableonly)
-                    } else {
-                        format!("{}\n", render_collection(coll, false, false))
-                    };
-                    Ok((coll.name.clone(), body))
+                    st.collections
+                        .get(target)
+                        .cloned()
+                        .ok_or_else(|| rc_err(111, format!("collection {target} not found")))
                 })?;
+                let coll_name = coll.name.clone();
                 let path = self.resolve_path(&filename)?;
-                if append {
-                    use std::io::Write;
-                    let mut f = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .map_err(|e| rc_err(603, format!("could not open {filename}: {e}")))?;
-                    f.write_all(content.as_bytes())
-                        .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
-                } else {
-                    std::fs::write(&path, content.as_bytes())
-                        .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                match ext.as_str() {
+                    "xlsx" => {
+                        let has_subset = term_has_subset_filter(&coll.layout_rows)
+                            || term_has_subset_filter(&coll.layout_cols);
+                        let (cols, rows, body_cells, row_labels, _, _) =
+                            build_panel_grid(&coll, false, &BTreeMap::new(), has_subset);
+                        let mut wb = rust_xlsxwriter::Workbook::new();
+                        let ws = wb.add_worksheet();
+                        if let Some(ref sn) = sheet_name {
+                            let _ = ws.set_name(sn);
+                        }
+                        let mut r_idx = 0u32;
+                        if let Some(ref t) = coll.title {
+                            if !t.is_empty() {
+                                ws.write_string(r_idx, 0, t)
+                                    .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                r_idx += 1;
+                            }
+                        }
+                        let max_hdr_depth = cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
+                        for level in 0..max_hdr_depth {
+                            for (j, col) in cols.iter().enumerate() {
+                                ws.write_string(r_idx, (j + 1) as u16, &col.headers[level])
+                                    .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                            }
+                            r_idx += 1;
+                        }
+                        for (i, row) in rows.iter().enumerate() {
+                            if row.is_header && row.label.is_empty() && row.tags.is_empty() {
+                                continue;
+                            }
+                            ws.write_string(r_idx, 0, &row_labels[i])
+                                .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                            if !row.is_header {
+                                for (j, cell) in body_cells[i].iter().enumerate() {
+                                    if let Ok(v) = cell.trim().parse::<f64>() {
+                                        ws.write_number(r_idx, (j + 1) as u16, v)
+                                            .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                    } else {
+                                        ws.write_string(r_idx, (j + 1) as u16, cell)
+                                            .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                    }
+                                }
+                            }
+                            r_idx += 1;
+                        }
+                        wb.save(&path)
+                            .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                    }
+                    "docx" => {
+                        let has_subset = term_has_subset_filter(&coll.layout_rows)
+                            || term_has_subset_filter(&coll.layout_cols);
+                        let (cols, rows, body_cells, row_labels, _, _) =
+                            build_panel_grid(&coll, false, &BTreeMap::new(), has_subset);
+                        let mut headers = vec![String::new()];
+                        for col in &cols {
+                            headers.push(col.headers.last().cloned().unwrap_or_default());
+                        }
+                        let mut body_rows = Vec::new();
+                        for (i, row) in rows.iter().enumerate() {
+                            if row.is_header && row.label.is_empty() && row.tags.is_empty() {
+                                continue;
+                            }
+                            let mut r = vec![row_labels[i].clone()];
+                            if row.is_header {
+                                r.extend(vec![String::new(); cols.len()]);
+                            } else {
+                                r.extend(body_cells[i].clone());
+                            }
+                            body_rows.push(r);
+                        }
+                        let note = coll.notes.first().map(|n| n.text.as_str());
+                        write_table_docx(&path, coll.title.as_deref(), &headers, &body_rows, note)?;
+                    }
+                    "pdf" => {
+                        let text = render_collection(&coll, false, false);
+                        let pdf_bytes = render_collection_pdf(&text);
+                        std::fs::write(&path, &pdf_bytes)
+                            .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                    }
+                    _ => {
+                        let content = if matches!(ext.as_str(), "html" | "htm") {
+                            render_collection_html(&coll, tableonly)
+                        } else if ext == "tex" {
+                            render_collection_tex(&coll, tableonly)
+                        } else {
+                            format!("{}\n", render_collection(&coll, false, false))
+                        };
+                        if append {
+                            use std::io::Write;
+                            let mut f = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&path)
+                                .map_err(|e| rc_err(603, format!("could not open {filename}: {e}")))?;
+                            f.write_all(content.as_bytes())
+                                .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                        } else {
+                            std::fs::write(&path, content.as_bytes())
+                                .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                        }
+                    }
+                }
+                if let Some(ref df) = dofile {
+                    let df_path = self.resolve_path(df)?;
+                    let body = format!("// Generated by dodo collect export\n// collection: {coll_name}\n");
+                    std::fs::write(&df_path, body.as_bytes())
+                        .map_err(|e| rc_err(603, format!("could not write {df}: {e}")))?;
                 }
                 if !quiet {
                     println!("(collection {coll_name} exported to file {filename})");
                 }
-                self.set_s_results_pairs(&[
+                let mut pairs = vec![
                     ("collection", coll_name),
-                    ("file", filename),
-                ]);
+                    ("file", filename.clone()),
+                    ("filename", filename),
+                    ("noisily", if noisily { "1" } else { "0" }.to_string()),
+                ];
+                if let Some(df) = dofile {
+                    pairs.push(("dofile", df));
+                }
+                self.set_s_results_pairs(&pairs);
                 Ok(())
             }
             "fromframe" => {
@@ -5804,7 +6842,7 @@ impl Interpreter {
                 Ok(())
             }
             "composite" => {
-                let (csub_raw, crest) = split_word(after_sub.trim());
+                let (csub_raw, crest) = split_subcmd(after_sub.trim());
                 let csub = csub_raw.to_ascii_lowercase();
                 let (main, opts) = split_comma(crest);
                 let opt_tokens = split_option_tokens(opts);

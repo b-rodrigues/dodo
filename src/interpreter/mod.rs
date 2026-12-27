@@ -53,7 +53,7 @@ mod prefix_cmds;
 mod diag_cmds;
 mod extra_est;
 mod iv_cmds;
-mod table_collect;
+pub(crate) mod table_collect;
 mod forecast;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
@@ -5641,6 +5641,38 @@ impl Interpreter {
                     coef_table::set_cformat(Some(v.to_string()));
                 }
                 Ok(())
+            }
+            "collect_double" | "collect_warn" | "collect_label" | "collect_style"
+            | "dtable_style" | "etable_style" | "table_style" | "tabulate_style" => {
+                let (val, _) = split_comma(value);
+                table_collect::set_collect_setting(&setting, strip_quotes(val.trim()))
+            }
+            "tabulate" => {
+                let (val, _) = split_comma(value);
+                let (sub, rest_v) = split_word(val.trim());
+                if sub.eq_ignore_ascii_case("comps") {
+                    table_collect::set_collect_setting("tabulate_comps", strip_quotes(rest_v.trim()))
+                } else {
+                    Err(rc_err(198, format!("invalid set tabulate subcommand '{sub}'")))
+                }
+            }
+            "svy" => {
+                let (val, _) = split_comma(value);
+                let trimmed = val.trim();
+                let low = trimmed.to_ascii_lowercase();
+                if low.starts_with("tab comps ") {
+                    table_collect::set_collect_setting(
+                        "svy_tab_comps",
+                        strip_quotes(trimmed["tab comps ".len()..].trim()),
+                    )
+                } else if low.starts_with("tabulate comps ") {
+                    table_collect::set_collect_setting(
+                        "svy_tab_comps",
+                        strip_quotes(trimmed["tabulate comps ".len()..].trim()),
+                    )
+                } else {
+                    Err(rc_err(198, format!("invalid set svy subcommand '{trimmed}'")))
+                }
             }
             "emptycells" => {
                 let (val, opts) = split_comma(value);
