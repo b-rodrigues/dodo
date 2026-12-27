@@ -71,13 +71,12 @@ impl Interpreter {
                     self.r_results.insert("dof".to_string(), Cell::Number(dof));
                 }
                 if !quiet {
-                    println!(
-                        "Survey design: psu = {}, strata = {}, {} = {}",
-                        su1,
-                        d.strata.as_deref().unwrap_or("<one>"),
-                        d.wtype.as_deref().unwrap_or("weight"),
-                        d.pweight.as_deref().unwrap_or("<none>")
-                    );
+                    println!("Sampling weights: {}", d.pweight.as_deref().unwrap_or("<none>"));
+                    println!("             VCE: linearized");
+                    println!("     Single unit: missing");
+                    println!("        Strata 1: {}", d.strata.as_deref().unwrap_or("<one>"));
+                    println!(" Sampling unit 1: {su1}");
+                    println!("           FPC 1: {}", d.fpc.as_deref().unwrap_or("<zero>"));
                 }
             } else {
                 self.r_results

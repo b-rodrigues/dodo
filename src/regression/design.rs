@@ -533,7 +533,21 @@ pub fn expand_rhs_design(
                     !main_cont_vars.contains(&bl) && !main_factor_vars.contains(&bl)
                 })
             };
-            expand_hash_token(dataset, &parts, est_rows, all_levels)?
+            let mut expanded = expand_hash_token(dataset, &parts, est_rows, all_levels)?;
+            if cont_parts.is_empty()
+                && all_levels
+                && !token.to_ascii_lowercase().contains("bn.")
+                && expanded.len() > 1
+            {
+                if let Some(first_nonempty) = expanded.iter().position(|(_, term)| {
+                    est_rows
+                        .iter()
+                        .any(|&r| term.eval(&dataset.rows[r]).unwrap_or(0.0) != 0.0)
+                }) {
+                    expanded.remove(first_nonempty);
+                }
+            }
+            expanded
         } else {
             expand_rhs_token(dataset, token, est_rows)?
         };

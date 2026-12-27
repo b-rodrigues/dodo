@@ -199,6 +199,36 @@ struct CompositeDef {
 }
 
 #[derive(Debug, Clone)]
+struct CellStyleRule {
+    factors: Vec<(String, Vec<String>)>,
+    nformat: Option<String>,
+    sformat: Option<String>,
+    cidelimiter: Option<String>,
+    minimum: Option<f64>,
+    maximum: Option<(f64, String)>,
+}
+
+fn rule_matches_item(rule: &CellStyleRule, tags: &BTreeMap<String, String>) -> bool {
+    rule.factors.iter().all(|(dim, allowed)| {
+        let Some(actual) = tags.get(dim) else {
+            return false;
+        };
+        if allowed.is_empty() {
+            return true;
+        }
+        allowed.iter().any(|a| {
+            if a == actual {
+                return true;
+            }
+            if let Some(vname) = a.strip_prefix("i.") {
+                return actual == vname || actual.ends_with(&format!(".{vname}"));
+            }
+            false
+        })
+    })
+}
+
+#[derive(Debug, Clone)]
 struct StarsSpec {
     p_results: Vec<String>,
     thresholds: Vec<(f64, String)>,
@@ -330,6 +360,13 @@ struct Collection {
     title_latex: Option<String>,
     /// Default header style when `collect style header, ...` omits a dimension.
     dim_level_header_hide: std::collections::HashSet<(String, String)>,
+    row_binder: Option<String>,
+    row_nobinder: bool,
+    row_split: bool,
+    fvlevels_hide: bool,
+    header_title_mode: HashMap<String, String>,
+    cell_rules: Vec<CellStyleRule>,
+    is_from_collect: bool,
 }
 
 impl Collection {
@@ -433,36 +470,69 @@ impl Collection {
         };
         let base_lbl = base_lbl.replace("__LEVEL__", "95");
         if dim == "colname" {
+            if self.fvlevels_hide && level != "_cons" {
+                if level.contains('#') {
+                    let parts: Vec<String> = level
+                        .split('#')
+                        .map(|p| {
+                            if let Some((_, v)) = p.split_once('.') {
+                                v.to_string()
+                            } else {
+                                p.to_string()
+                            }
+                        })
+                        .collect();
+                    let delim = self.row_delimiter.as_deref().unwrap_or(" # ");
+                    return parts.join(delim);
+                } else if is_factor_level_token(level) {
+                    if let Some((_, v)) = level.split_once('.') {
+                        return v.to_string();
+                    }
+                }
+            }
             let is_fv1 = is_fv1_style(self.style_name.as_deref());
-            if is_fv1 || self.row_delimiter.is_some() {
-                let delim = self.row_delimiter.as_deref().unwrap_or(" # ");
-                if level.contains('#') && base_lbl.contains(" # ") {
-                    let raw_parts: Vec<&str> = level.split('#').collect();
-                    let lbl_parts: Vec<&str> = base_lbl.split(" # ").collect();
-                    if raw_parts.len() == lbl_parts.len() {
-                        let mapped: Vec<String> = raw_parts
-                            .iter()
-                            .zip(lbl_parts.iter())
-                            .map(|(rp, lp)| {
-                                if is_fv1 && is_factor_level_token(rp) {
-                                    lp.split_once('=')
-                                        .map(|(_, val)| val.to_string())
-                                        .unwrap_or_else(|| (*lp).to_string())
+            let strip_var_eq = is_fv1
+                || (self.is_from_collect && self.row_binder.is_none())
+                || self.row_nobinder;
+            let delim = self.row_delimiter.as_deref().unwrap_or(" # ");
+            if level.contains('#') && base_lbl.contains(" # ") {
+                let raw_parts: Vec<&str> = level.split('#').collect();
+                let lbl_parts: Vec<&str> = base_lbl.split(" # ").collect();
+                if raw_parts.len() == lbl_parts.len() {
+                    let mapped: Vec<String> = raw_parts
+                        .iter()
+                        .zip(lbl_parts.iter())
+                        .map(|(rp, lp)| {
+                            if is_factor_level_token(rp) {
+                                if let Some((vl, val)) = lp.split_once('=') {
+                                    if let Some(ref b) = self.row_binder {
+                                        format!("{vl}{b}{val}")
+                                    } else if strip_var_eq {
+                                        val.to_string()
+                                    } else {
+                                        (*lp).to_string()
+                                    }
                                 } else {
                                     (*lp).to_string()
                                 }
-                            })
-                            .collect();
-                        return mapped.join(delim);
-                    }
-                } else if is_fv1 && is_factor_level_token(level) {
-                    if let Some((_, val)) = base_lbl.split_once('=') {
+                            } else {
+                                (*lp).to_string()
+                            }
+                        })
+                        .collect();
+                    return mapped.join(delim);
+                }
+            } else if is_factor_level_token(level) {
+                if let Some((vl, val)) = base_lbl.split_once('=') {
+                    if let Some(ref b) = self.row_binder {
+                        return format!("{vl}{b}{val}");
+                    } else if strip_var_eq {
                         return val.to_string();
                     }
-                } else if let Some(ref d) = self.row_delimiter {
-                    if level.contains('#') && base_lbl.contains(" # ") {
-                        return base_lbl.replace(" # ", d);
-                    }
+                }
+            } else if let Some(ref d) = self.row_delimiter {
+                if level.contains('#') && base_lbl.contains(" # ") {
+                    return base_lbl.replace(" # ", d);
                 }
             }
         }
@@ -728,6 +798,9 @@ fn default_result_label(stat: &str) -> String {
         "r2" => "R-squared".to_string(),
         "r2_a" => "Adj R-squared".to_string(),
         "F" => "F".to_string(),
+        "N_strata" => "Number of strata".to_string(),
+        "N_psu" => "Number of sampled PSU".to_string(),
+        "p" => "p-value".to_string(),
         "df_m" => "Model df".to_string(),
         "df_r" => "Residual df".to_string(),
         other => {
@@ -927,11 +1000,35 @@ fn format_collection_cell(
         return String::new();
     }
 
+    // Check compound `#` cell style rules (last matching rule wins).
+    let mut rule_nfmt: Option<&str> = None;
+    let mut rule_sfmt: Option<&str> = None;
+    let mut rule_min: Option<f64> = None;
+    let mut rule_max: Option<&(f64, String)> = None;
+    for rule in &coll.cell_rules {
+        if rule_matches_item(rule, &item.tags) {
+            if let Some(ref f) = rule.nformat {
+                rule_nfmt = Some(f.as_str());
+            }
+            if let Some(ref f) = rule.sformat {
+                rule_sfmt = Some(f.as_str());
+            }
+            if let Some(m) = rule.minimum {
+                rule_min = Some(m);
+            }
+            if let Some(ref mx) = rule.maximum {
+                rule_max = Some(mx);
+            }
+        }
+    }
+
     // Look up explicit string format early so string items can also use sformat.
-    let mut sfmt: Option<&str> = None;
-    for (dim, lvl) in &item.tags {
-        if let Some(f) = coll.dim_level_sformat.get(&(dim.clone(), lvl.clone())) {
-            sfmt = Some(f.as_str());
+    let mut sfmt: Option<&str> = rule_sfmt;
+    if sfmt.is_none() {
+        for (dim, lvl) in &item.tags {
+            if let Some(f) = coll.dim_level_sformat.get(&(dim.clone(), lvl.clone())) {
+                sfmt = Some(f.as_str());
+            }
         }
     }
     if sfmt.is_none() {
@@ -955,11 +1052,19 @@ fn format_collection_cell(
         return ".".to_string();
     }
 
-    // Look up explicit numeric format: dim/level overrides win over global nformat.
-    let mut explicit_fmt: Option<&str> = None;
-    for (dim, lvl) in &item.tags {
-        if let Some(f) = coll.dim_level_nformat.get(&(dim.clone(), lvl.clone())) {
-            explicit_fmt = Some(f.as_str());
+    if let Some(&(max_val, ref max_lbl)) = rule_max {
+        if item.value > max_val {
+            return max_lbl.clone();
+        }
+    }
+
+    // Look up explicit numeric format: compound rule > dim/level > global nformat.
+    let mut explicit_fmt: Option<&str> = rule_nfmt;
+    if explicit_fmt.is_none() {
+        for (dim, lvl) in &item.tags {
+            if let Some(f) = coll.dim_level_nformat.get(&(dim.clone(), lvl.clone())) {
+                explicit_fmt = Some(f.as_str());
+            }
         }
     }
     if explicit_fmt.is_none() {
@@ -972,10 +1077,12 @@ fn format_collection_cell(
     }
 
     // Look up minimum threshold (e.g. `minimum(0.001)` -> `<0.001`).
-    let mut min_thr: Option<f64> = None;
-    for (dim, lvl) in &item.tags {
-        if let Some(&m) = coll.dim_level_minimum.get(&(dim.clone(), lvl.clone())) {
-            min_thr = Some(m);
+    let mut min_thr: Option<f64> = rule_min;
+    if min_thr.is_none() {
+        for (dim, lvl) in &item.tags {
+            if let Some(&m) = coll.dim_level_minimum.get(&(dim.clone(), lvl.clone())) {
+                min_thr = Some(m);
+            }
         }
     }
     if min_thr.is_none() {
@@ -1002,6 +1109,8 @@ fn format_collection_cell(
         }
     } else if let Some(fmt) = explicit_fmt {
         apply_nformat(fmt, item.value)
+    } else if item.result_kind == "_r_p" {
+        format!("{:.3}", item.value)
     } else if is_collect_layout && has_subset_filter && !coll.has_collect_cell_style && !coll.is_from_append {
         // Stata 19 `collect layout` on a subsetted factor interaction without explicit
         // `nformat`/`collect style cell` falls back to `%9.0g`.
@@ -1942,10 +2051,41 @@ fn expand_row_factors(
     }
     let level_indent = if show_title { indent + 2 } else { indent };
 
+    let mut prev_factor_var: Option<String> = None;
     for lv in levels {
         let mut t = cur_tags.clone();
         t.insert(first.dim.clone(), lv.clone());
-        let lbl = coll.get_level_label(&first.dim, &lv);
+        let mut lbl = coll.get_level_label(&first.dim, &lv);
+        let mut row_indent = level_indent;
+        if first.dim == "colname" && !lv.contains('#') && is_factor_level_token(&lv) && !coll.fvlevels_hide {
+            let vname = lv.split_once('.').map(|(_, v)| v.to_string()).unwrap_or_default();
+            if prev_factor_var.as_deref() != Some(vname.as_str()) {
+                let var_title = if coll.header_title_mode.get(&vname).map(String::as_str) == Some("name") {
+                    vname.clone()
+                } else {
+                    coll.dim_labels
+                        .get(&vname)
+                        .cloned()
+                        .unwrap_or_else(|| vname.clone())
+                };
+                if coll.row_nobinder {
+                    out.push(RenderedRow {
+                        indent: level_indent,
+                        label: var_title,
+                        is_header: true,
+                        tags: cur_tags.clone(),
+                    });
+                    row_indent = level_indent + 2;
+                } else if coll.row_split {
+                    lbl = format!("{var_title}  {lbl}");
+                }
+                prev_factor_var = Some(vname);
+            } else if coll.row_nobinder {
+                row_indent = level_indent + 2;
+            }
+        } else {
+            prev_factor_var = None;
+        }
 
         if is_last {
             // Check whether this row has any matching item (avoid spurious statcmd/result rows).
@@ -1962,7 +2102,7 @@ fn expand_row_factors(
             };
             if has_any {
                 out.push(RenderedRow {
-                    indent: level_indent,
+                    indent: row_indent,
                     label: lbl,
                     is_header: false,
                     tags: t,
@@ -4290,7 +4430,10 @@ impl Interpreter {
         // Pre-evaluate explicit `explist` items outside the COLLECTIONS borrow.
         let exp_tokens = parse_collect_explist(explist_str);
         let mut evaluated_items: Vec<(String, f64, Option<String>)> = Vec::new();
+        let mut evaluated_matrices: Vec<(String, crate::matrix::StataMatrix)> = Vec::new();
         let mut explicit_result_order: Vec<String> = Vec::new();
+        let mut has_est_or_class_token = false;
+        let mut has_e_or_r_paren = false;
         for tok in &exp_tokens {
             match tok {
                 CollectExp::Named { alias, expr } => {
@@ -4307,6 +4450,8 @@ impl Interpreter {
                                 }
                             }
                         }
+                    } else if let Ok(mat) = self.eval_matrix_expr(expr_trim) {
+                        evaluated_matrices.push((alias.clone(), mat));
                     } else if (expr_trim.starts_with('"') && expr_trim.ends_with('"'))
                         || (expr_trim.starts_with("`\"") && expr_trim.ends_with("\"'"))
                     {
@@ -4321,12 +4466,19 @@ impl Interpreter {
                     }
                 }
                 CollectExp::EstStat(stat) => {
+                    has_est_or_class_token = true;
                     let canon = if stat == "_r_t" { "_r_z" } else { stat.as_str() };
                     if !explicit_result_order.iter().any(|r| r == canon) {
                         explicit_result_order.push(canon.to_string());
                     }
                 }
                 CollectExp::Bare(name) => {
+                    let nlow = name.trim().to_ascii_lowercase();
+                    if nlow == "e()" || nlow == "r()" {
+                        has_est_or_class_token = true;
+                        has_e_or_r_paren = true;
+                        continue;
+                    }
                     let env = self.scalar_env();
                     if let Ok(cell) = evaluate(name, &env) {
                         let clean = if let Some(inner) = name
@@ -4360,8 +4512,9 @@ impl Interpreter {
             }
         }
 
-        // For `collect get <explist>` (with explicit expressions), only ingest requested items.
-        let selective_get = is_collect_get && !exp_tokens.is_empty();
+        // For `collect get <explist>` (with explicit expressions and no `_r_*`/`e()`/`r()`),
+        // only ingest the requested expressions.
+        let selective_get = is_collect_get && !exp_tokens.is_empty() && !has_est_or_class_token;
 
         // Populate variable & value labels from active dataset for `extra_tags` (e.g. `tags(var[bpsystol] sex[1])`).
         let mut tag_dim_labels: Vec<(String, String)> = Vec::new();
@@ -4407,7 +4560,49 @@ impl Interpreter {
         let rtab_opt = if selective_get {
             None
         } else {
-            self.r_matrices.get("table").cloned()
+            self.r_matrices.get("table").cloned().or_else(|| {
+                let b_mat = self.e_matrices.get("b")?;
+                let v_mat = self.e_matrices.get("V");
+                let k = b_mat.cols;
+                if k == 0 {
+                    return None;
+                }
+                let mut data = vec![f64::NAN; 6 * k];
+                for j in 0..k {
+                    let b = b_mat.get(0, j);
+                    let se = v_mat
+                        .and_then(|vm| {
+                            if j < vm.rows && j < vm.cols {
+                                let var = vm.get(j, j);
+                                if var.is_finite() && var >= 0.0 {
+                                    Some(var.sqrt())
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(f64::NAN);
+                    let z = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
+                    let p = if z.is_finite() {
+                        2.0 * (1.0 - crate::regression::normal_cdf(z.abs()))
+                    } else {
+                        f64::NAN
+                    };
+                    let lb = if se.is_finite() { b - 1.959_963_984_540_054 * se } else { f64::NAN };
+                    let ub = if se.is_finite() { b + 1.959_963_984_540_054 * se } else { f64::NAN };
+                    data[j] = b;
+                    data[k + j] = se;
+                    data[2 * k + j] = z;
+                    data[3 * k + j] = p;
+                    data[4 * k + j] = lb;
+                    data[5 * k + j] = ub;
+                }
+                let mut m = crate::matrix::StataMatrix::new(6, k, data);
+                m.col_names = b_mat.col_names.clone();
+                Some(m)
+            })
         };
         let e_scalars: Vec<(String, f64)> = if selective_get {
             Vec::new()
@@ -4415,6 +4610,17 @@ impl Interpreter {
             self.e_results
                 .iter()
                 .filter_map(|(k, v)| v.as_number().map(|n| (k.clone(), n)))
+                .collect()
+        };
+        let e_strings: Vec<(String, String)> = if selective_get {
+            Vec::new()
+        } else {
+            self.e_results
+                .iter()
+                .filter_map(|(k, v)| match v {
+                    Cell::String(s) if !s.is_empty() => Some((k.clone(), s.clone())),
+                    _ => None,
+                })
                 .collect()
         };
         let r_scalars: Vec<(String, f64)> = if selective_get {
@@ -4571,6 +4777,7 @@ impl Interpreter {
                 .entry(target_name.to_string())
                 .or_insert_with(|| Collection::new(target_name.to_string()));
             coll.cmdset_counter += 1;
+            coll.is_from_collect = true;
             let cmdset_id = coll.cmdset_counter.to_string();
 
             let mut base_tags = BTreeMap::new();
@@ -4712,12 +4919,21 @@ impl Interpreter {
                         let mut tags = base_tags.clone();
                         tags.insert("colname".to_string(), clean_pname);
                         tags.insert("result".to_string(), stat_name.to_string());
-                        coll.upsert_item(CollectionItem::num(
-                            tags,
-                            val_j,
-                            false,
-                            stat_name.to_string(),
-                        ));
+                    coll.upsert_item(CollectionItem::num(
+                        tags,
+                        val_j,
+                        false,
+                        stat_name.to_string(),
+                    ));
+                    }
+                }
+                if rtab.rows >= 6 {
+                    coll.ensure_dim_level("result", "_r_ci");
+                    if !coll
+                        .level_labels
+                        .contains_key(&("result".to_string(), "_r_ci".to_string()))
+                    {
+                        coll.set_level_label("result", "_r_ci", default_result_label("_r_ci"));
                     }
                 }
             }
@@ -4756,6 +4972,148 @@ impl Interpreter {
                 coll.upsert_item(CollectionItem::num(tags, val, false, k));
             }
 
+            // 3b. Extract string e() results (e.g. `e(cmdline)`).
+            for (k, s) in e_strings {
+                coll.ensure_dim_level("result", &k);
+                if !coll
+                    .level_labels
+                    .contains_key(&("result".to_string(), k.clone()))
+                {
+                    coll.set_level_label("result", &k, default_result_label(&k));
+                }
+                let mut tags = base_tags.clone();
+                tags.insert("result".to_string(), k.clone());
+                tags.insert("program_class".to_string(), "eclass".to_string());
+                coll.upsert_item(CollectionItem {
+                    tags,
+                    value: f64::NAN,
+                    str_value: Some(s),
+                    is_zero_count: false,
+                    result_kind: k,
+                });
+            }
+
+            // 3c. Extract ANOVA `term` table rows (`Model`, terms, `Residual`, `Total`).
+            if cmd_word == "anova" {
+                let mss = self.e_results.get("mss").and_then(Cell::as_number);
+                let df_m = self.e_results.get("df_m").and_then(Cell::as_number);
+                let rss = self.e_results.get("rss").and_then(Cell::as_number);
+                let df_r = self.e_results.get("df_r").and_then(Cell::as_number);
+                let f_m = self.e_results.get("F").and_then(Cell::as_number);
+                let mut emit_anova = |term: &str, ss: f64, df: f64, ms: f64, fv: Option<f64>, pv: Option<f64>| {
+                    coll.ensure_dim_level("term", term);
+                    for (rk, rv) in [("SS", ss), ("df", df), ("MS", ms)] {
+                        coll.ensure_dim_level("result", rk);
+                        let mut tags = base_tags.clone();
+                        tags.insert("term".to_string(), term.to_string());
+                        tags.insert("result".to_string(), rk.to_string());
+                        coll.upsert_item(CollectionItem::num(tags, rv, false, rk.to_string()));
+                    }
+                    if let Some(fval) = fv {
+                        coll.ensure_dim_level("result", "F");
+                        let mut tags = base_tags.clone();
+                        tags.insert("term".to_string(), term.to_string());
+                        tags.insert("result".to_string(), "F".to_string());
+                        coll.upsert_item(CollectionItem::num(tags, fval, false, "F".to_string()));
+                    }
+                    if let Some(pval) = pv {
+                        coll.ensure_dim_level("result", "p");
+                        let mut tags = base_tags.clone();
+                        tags.insert("term".to_string(), term.to_string());
+                        tags.insert("result".to_string(), "p".to_string());
+                        coll.upsert_item(CollectionItem::num(tags, pval, false, "p".to_string()));
+                    }
+                };
+                if let (Some(mss_v), Some(dfm_v), Some(rss_v), Some(dfr_v)) = (mss, df_m, rss, df_r) {
+                    let ms_m = if dfm_v > 0.0 { mss_v / dfm_v } else { f64::NAN };
+                    let p_m = f_m.map(|fv| crate::regression::f_sf(fv, dfm_v, dfr_v));
+                    emit_anova("Model", mss_v, dfm_v, ms_m, f_m, p_m);
+                    for k in 1..=32 {
+                        let vkey = format!("var_{k}");
+                        let Some(Cell::String(vname)) = self.e_results.get(&vkey) else {
+                            break;
+                        };
+                        let ss_k = self.e_results.get(&format!("ss_{k}")).and_then(Cell::as_number).unwrap_or(f64::NAN);
+                        let df_k = self.e_results.get(&format!("df_{k}")).and_then(Cell::as_number).unwrap_or(f64::NAN);
+                        let f_k = self.e_results.get(&format!("F_{k}")).and_then(Cell::as_number);
+                        let ms_k = if df_k > 0.0 { ss_k / df_k } else { f64::NAN };
+                        let p_k = f_k.map(|fv| crate::regression::f_sf(fv, df_k, dfr_v));
+                        emit_anova(vname, ss_k, df_k, ms_k, f_k, p_k);
+                    }
+                    let ms_r = if dfr_v > 0.0 { rss_v / dfr_v } else { f64::NAN };
+                    emit_anova("Residual", rss_v, dfr_v, ms_r, None, None);
+                    let tss = mss_v + rss_v;
+                    let dft = dfm_v + dfr_v;
+                    let mst = if dft > 0.0 { tss / dft } else { f64::NAN };
+                    emit_anova("Total", tss, dft, mst, None, None);
+                }
+            }
+
+            // 3d. Insert matrix expressions from `collect get alias=mat_expr`.
+            for (alias, mat) in evaluated_matrices {
+                coll.ensure_dim_level("result", &alias);
+                if !coll
+                    .level_labels
+                    .contains_key(&("result".to_string(), alias.clone()))
+                {
+                    coll.set_level_label("result", &alias, default_result_label(&alias));
+                }
+                for i in 0..mat.rows {
+                    let r_full = mat
+                        .row_names
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| format!("r{}", i + 1));
+                    let (req, rnm) = if let Some((eq, nm)) = r_full.split_once(':') {
+                        (eq.to_string(), nm.to_string())
+                    } else {
+                        ("_".to_string(), r_full)
+                    };
+                    coll.ensure_dim_level("roweq", &req);
+                    coll.ensure_dim_level("rowname", &rnm);
+                    if let Some(ref ds) = self.dataset {
+                        if let Ok(c) = ds.column_index(&rnm) {
+                            let lbl = &ds.variables[c].label;
+                            if !lbl.is_empty() {
+                                coll.set_level_label("rowname", &rnm, normalize_dashes(lbl));
+                            }
+                        }
+                        if let Ok(c) = ds.column_index(&req) {
+                            let lbl = &ds.variables[c].label;
+                            if !lbl.is_empty() {
+                                coll.set_level_label("roweq", &req, normalize_dashes(lbl));
+                            }
+                        }
+                    }
+                    for j in 0..mat.cols {
+                        let c_full = mat
+                            .col_names
+                            .get(j)
+                            .cloned()
+                            .unwrap_or_else(|| format!("c{}", j + 1));
+                        let (ceq, cnm) = if let Some((eq, nm)) = c_full.split_once(':') {
+                            (eq.to_string(), nm.to_string())
+                        } else {
+                            ("_".to_string(), c_full)
+                        };
+                        coll.ensure_dim_level("coleq", &ceq);
+                        coll.ensure_dim_level("colname", &cnm);
+                        let mut tags = base_tags.clone();
+                        tags.insert("roweq".to_string(), req.clone());
+                        tags.insert("rowname".to_string(), rnm.clone());
+                        tags.insert("coleq".to_string(), ceq);
+                        tags.insert("colname".to_string(), cnm);
+                        tags.insert("result".to_string(), alias.clone());
+                        coll.upsert_item(CollectionItem::num(
+                            tags,
+                            mat.get(i, j),
+                            false,
+                            alias.clone(),
+                        ));
+                    }
+                }
+            }
+
             // 4. Insert explicitly named alias=expr (numeric or string) results.
             for (alias, val, str_val) in evaluated_items {
                 coll.ensure_dim_level("result", &alias);
@@ -4776,15 +5134,17 @@ impl Interpreter {
                 });
             }
 
-            // 5. Update autolevels for result when an explicit explist was provided (on `collect:` prefix).
-            if record_autolevels && !is_collect_get && !explicit_result_order.is_empty() {
-                let entry = coll
-                    .autolevels
-                    .entry("result".to_string())
-                    .or_default();
-                for r in explicit_result_order {
-                    if !entry.iter().any(|x| x == &r) {
-                        entry.push(r);
+            // 5. Update autolevels for result when an explicit explist was provided.
+            if record_autolevels && !has_e_or_r_paren && !explicit_result_order.is_empty() {
+                if !(is_collect_get && !has_est_or_class_token) {
+                    let entry = coll
+                        .autolevels
+                        .entry("result".to_string())
+                        .or_default();
+                    for r in explicit_result_order {
+                        if !entry.iter().any(|x| x == &r) {
+                            entry.push(r);
+                        }
                     }
                 }
             }
@@ -4795,7 +5155,7 @@ impl Interpreter {
     pub(super) fn exec_collect(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         if trimmed.is_empty() {
-            return Err(rc_err(198, "collect requires a subcommand"));
+            return self.exec_collect("dir", quiet);
         }
         if let Some(after_colon) = trimmed.strip_prefix(':') {
             return self.exec_collect_prefix("", after_colon, quiet);
@@ -5108,7 +5468,7 @@ impl Interpreter {
                     };
                     let cname = coll.name.clone();
                     let out = match kind.as_str() {
-                        "levels" => {
+                        "levels" | "values" => {
                             let toks = split_quoted_tokens(main);
                             if toks.len() >= 3 {
                                 let dim = strip_quotes(&toks[0]).to_string();
@@ -5256,6 +5616,14 @@ impl Interpreter {
                                 coll.layout_rows = parse_collect_layout_spec("term");
                                 coll.layout_cols = parse_collect_layout_spec("result[SS df MS F p]");
                                 coll.layout_tabs = parse_collect_layout_spec("cmdset");
+                                coll.set_level_label("result", "F", "F statistic".to_string());
+                                coll.set_level_label("result", "p", "Prob>F".to_string());
+                                for k in ["SS", "MS", "F"] {
+                                    coll.dim_level_nformat.insert(("result".to_string(), k.to_string()), "%9.2f".to_string());
+                                }
+                                coll.dim_level_nformat.insert(("result".to_string(), "df".to_string()), "%9.0fc".to_string());
+                                coll.dim_level_nformat.insert(("result".to_string(), "p".to_string()), "%6.4f".to_string());
+                                coll.dim_level_minimum.insert(("result".to_string(), "p".to_string()), 0.0001);
                             }
                         });
                         self.set_s_results_pairs(&[
@@ -5324,6 +5692,8 @@ impl Interpreter {
                             let dims_raw = split_spec_tokens(main);
                             let mut level_mode = None;
                             let mut show_title = None;
+                            let mut title_mode_str = None;
+                            let mut fvlevels_hide = false;
                             for opt in &opt_tokens {
                                 if let Some(inner) = parse_paren_option(opt, &["level"]) {
                                     level_mode = Some(match inner.trim().to_ascii_lowercase().as_str() {
@@ -5333,18 +5703,30 @@ impl Interpreter {
                                         _ => LevelDisplayMode::Default,
                                     });
                                 } else if let Some(inner) = parse_paren_option(opt, &["title"]) {
-                                    show_title = Some(!inner.trim().eq_ignore_ascii_case("hide"));
+                                    let tlow = inner.trim().to_ascii_lowercase();
+                                    show_title = Some(tlow != "hide");
+                                    title_mode_str = Some(tlow);
+                                } else if let Some(inner) = parse_paren_option(opt, &["fvlevels"]) {
+                                    if inner.trim().eq_ignore_ascii_case("hide") {
+                                        fvlevels_hide = true;
+                                    }
                                 }
+                            }
+                            if fvlevels_hide {
+                                coll.fvlevels_hide = true;
                             }
                             if dims_raw.is_empty() {
                                 let all_dims: Vec<String> = coll.dim_order.keys().cloned().collect();
                                 for d in all_dims {
-                                    let hs = coll.header_styles.entry(d).or_default();
+                                    let hs = coll.header_styles.entry(d.clone()).or_default();
                                     if let Some(lm) = level_mode {
                                         hs.level_mode = lm;
                                     }
                                     if let Some(st_flag) = show_title {
                                         hs.show_title = Some(st_flag);
+                                    }
+                                    if let Some(ref tm) = title_mode_str {
+                                        coll.header_title_mode.insert(d, tm.clone());
                                     }
                                 }
                             } else {
@@ -5359,12 +5741,15 @@ impl Interpreter {
                                             }
                                         }
                                     } else {
-                                        let hs = coll.header_styles.entry(d).or_default();
+                                        let hs = coll.header_styles.entry(d.clone()).or_default();
                                         if let Some(lm) = level_mode {
                                             hs.level_mode = lm;
                                         }
                                         if let Some(st_flag) = show_title {
                                             hs.show_title = Some(st_flag);
+                                        }
+                                        if let Some(ref tm) = title_mode_str {
+                                            coll.header_title_mode.insert(d, tm.clone());
                                         }
                                     }
                                 }
@@ -5376,6 +5761,7 @@ impl Interpreter {
                             let mut sfmt = None;
                             let mut cidelim = None;
                             let mut minimum = None;
+                            let mut maximum: Option<(f64, String)> = None;
                             let mut halign = None;
                             for opt in &opt_tokens {
                                 if let Some(inner) = parse_paren_option(opt, &["nformat"]) {
@@ -5393,6 +5779,17 @@ impl Interpreter {
                                 } else if let Some(inner) = parse_paren_option(opt, &["minimum"]) {
                                     if let Ok(m) = inner.trim().parse::<f64>() {
                                         minimum = Some(m);
+                                    }
+                                } else if let Some(inner) = parse_paren_option_balanced(opt, &["maximum"]) {
+                                    let (m_str, m_opts) = split_comma(inner);
+                                    if let Ok(mv) = m_str.trim().parse::<f64>() {
+                                        let mut mlbl = format!(">{mv}");
+                                        for mo in split_option_tokens(m_opts) {
+                                            if let Some(lv) = parse_paren_option(&mo, &["label"]) {
+                                                mlbl = strip_quotes(&lv).to_string();
+                                            }
+                                        }
+                                        maximum = Some((mv, mlbl));
                                     }
                                 } else if let Some(inner) = parse_paren_option(opt, &["halign"]) {
                                     let h = strip_quotes(inner.trim()).to_ascii_lowercase();
@@ -5418,6 +5815,25 @@ impl Interpreter {
                                 }
                             } else {
                                 for term in tags {
+                                    if term.factors.len() > 1 {
+                                        let rfactors: Vec<(String, Vec<String>)> = term
+                                            .factors
+                                            .into_iter()
+                                            .map(|f| (f.dim, f.levels.unwrap_or_default()))
+                                            .collect();
+                                        if nfmt.is_some() {
+                                            coll.has_collect_cell_style = true;
+                                        }
+                                        coll.cell_rules.push(CellStyleRule {
+                                            factors: rfactors,
+                                            nformat: nfmt.clone(),
+                                            sformat: sfmt.clone(),
+                                            cidelimiter: cidelim.clone(),
+                                            minimum,
+                                            maximum: maximum.clone(),
+                                        });
+                                        continue;
+                                    }
                                     for factor in term.factors {
                                         if let Some(levels) = factor.levels {
                                             for lv in levels {
@@ -5437,6 +5853,16 @@ impl Interpreter {
                                                 if let Some(m) = minimum {
                                                     coll.dim_level_minimum
                                                         .insert((factor.dim.clone(), lv.clone()), m);
+                                                }
+                                                if let Some(ref mx) = maximum {
+                                                    coll.cell_rules.push(CellStyleRule {
+                                                        factors: vec![(factor.dim.clone(), vec![lv.clone()])],
+                                                        nformat: nfmt.clone(),
+                                                        sformat: sfmt.clone(),
+                                                        cidelimiter: cidelim.clone(),
+                                                        minimum,
+                                                        maximum: Some(mx.clone()),
+                                                    });
                                                 }
                                                 if let Some(ref h) = halign {
                                                     coll.dim_level_halign
@@ -5467,13 +5893,27 @@ impl Interpreter {
                             let mode = main.trim().to_ascii_lowercase();
                             if mode == "stack" {
                                 coll.row_stack = true;
+                                coll.row_split = false;
+                                if coll.row_binder.is_none() && !coll.row_nobinder {
+                                    coll.row_binder = Some("=".to_string());
+                                }
                             } else if mode == "split" {
                                 coll.row_stack = false;
+                                coll.row_split = true;
+                                coll.row_nobinder = false;
+                                coll.row_binder = None;
                             }
                             for opt in &opt_tokens {
+                                let olow = opt.to_ascii_lowercase();
                                 if let Some(inner) = parse_paren_option(opt, &["delimiter"]) {
                                     coll.row_delimiter =
                                         Some(strip_quotes(inner.trim()).to_string());
+                                } else if let Some(inner) = parse_paren_option(opt, &["binder"]) {
+                                    coll.row_binder = Some(strip_quotes(&inner).to_string());
+                                    coll.row_nobinder = false;
+                                } else if olow == "nobinder" {
+                                    coll.row_binder = None;
+                                    coll.row_nobinder = true;
                                 }
                             }
                             Ok(cname)
@@ -5504,17 +5944,34 @@ impl Interpreter {
                                 .any(|o| o.eq_ignore_ascii_case("clear"));
                             if let Some(dim_raw) = toks.first() {
                                 let dim = strip_quotes(dim_raw).trim().to_string();
+                                let new_lvs: Vec<String> = toks
+                                    .iter()
+                                    .skip(1)
+                                    .map(|s| strip_quotes(s).trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
                                 if clear {
-                                    coll.autolevels.remove(&dim);
+                                    if new_lvs.is_empty() {
+                                        coll.autolevels.remove(&dim);
+                                    } else {
+                                        coll.autolevels.insert(dim.clone(), new_lvs);
+                                    }
                                 } else {
-                                    let entry = coll.autolevels.entry(dim).or_default();
-                                    for lv_raw in toks.iter().skip(1) {
-                                        let lv = strip_quotes(lv_raw).trim().to_string();
-                                        if !lv.is_empty() && !entry.iter().any(|x| x == &lv) {
+                                    let entry = coll.autolevels.entry(dim.clone()).or_default();
+                                    for lv in new_lvs {
+                                        if !entry.iter().any(|x| x == &lv) {
                                             entry.push(lv);
                                         }
                                     }
                                 }
+                                let cur_auto = coll
+                                    .autolevels
+                                    .get(&dim)
+                                    .cloned()
+                                    .unwrap_or_default()
+                                    .join(" ");
+                                style_s_pairs.push(("dimname", dim));
+                                style_s_pairs.push(("levels", cur_auto));
                             }
                             Ok(cname)
                         }
@@ -6671,9 +7128,18 @@ impl Interpreter {
                 };
                 let lhs_str = main[..eq_pos].trim();
                 let rhs_str = main[eq_pos + 1..].trim();
-                let lhs_specs = parse_fortags_spec(lhs_str);
-                let Some((old_dim, old_levels)) = lhs_specs.into_iter().next() else {
-                    return Err(rc_err(198, "collect remap requires a source dimension specification"));
+                let (old_dim, old_levels_opt) = if lhs_str.contains('[') {
+                    let lhs_specs = parse_fortags_spec(lhs_str);
+                    let Some((od, ols)) = lhs_specs.into_iter().next() else {
+                        return Err(rc_err(198, "collect remap requires a source dimension specification"));
+                    };
+                    (od, Some(ols))
+                } else {
+                    let od = strip_quotes(lhs_str).trim().to_string();
+                    if od.is_empty() {
+                        return Err(rc_err(198, "collect remap requires a source dimension specification"));
+                    }
+                    (od, None)
                 };
                 let (new_dim, new_levels_opt) = if rhs_str.contains('[') {
                     let rhs_specs = parse_fortags_spec(rhs_str);
@@ -6702,6 +7168,7 @@ impl Interpreter {
                     };
                     let mut remapped = 0usize;
                     let mut added: Vec<String> = Vec::new();
+                    let mut copied_labels: Vec<(String, String)> = Vec::new();
                     for it in &mut coll.items {
                         let tag_ok = match fortags {
                             Some(ref ft) => item_matches_fortags(&it.tags, ft),
@@ -6711,12 +7178,19 @@ impl Interpreter {
                             continue;
                         }
                         if let Some(cur_lv) = it.tags.get(&old_dim).cloned() {
-                            if let Some(pos) = old_levels.iter().position(|x| x == &cur_lv) {
+                            let matched_pos = match &old_levels_opt {
+                                Some(ols) => ols.iter().position(|x| x == &cur_lv),
+                                None => Some(0),
+                            };
+                            if let Some(pos) = matched_pos {
                                 let mapped = match &new_levels_opt {
                                     Some(nls) if nls.len() == 1 => nls[0].clone(),
                                     Some(nls) if pos < nls.len() => nls[pos].clone(),
-                                    _ => cur_lv,
+                                    _ => cur_lv.clone(),
                                 };
+                                if let Some(lbl) = coll.level_labels.get(&(old_dim.clone(), cur_lv)) {
+                                    copied_labels.push((mapped.clone(), lbl.clone()));
+                                }
                                 if old_dim != new_dim {
                                     it.tags.remove(&old_dim);
                                 }
@@ -6731,6 +7205,11 @@ impl Interpreter {
                     }
                     for nl in added {
                         coll.ensure_dim_level(&new_dim, &nl);
+                    }
+                    for (lv, lbl) in copied_labels {
+                        coll.level_labels
+                            .entry((new_dim.clone(), lv))
+                            .or_insert(lbl);
                     }
                     let active: std::collections::HashSet<String> = coll
                         .items

@@ -2421,6 +2421,35 @@ impl Interpreter {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.vecdiag();
                     }
+                    "vech" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "vech() requires a square matrix"));
+                        }
+                        let n = m.rows;
+                        let mut data = Vec::with_capacity(n * (n + 1) / 2);
+                        let mut row_names = Vec::with_capacity(n * (n + 1) / 2);
+                        for j in 0..n {
+                            let cname = m
+                                .col_names
+                                .get(j)
+                                .cloned()
+                                .unwrap_or_else(|| format!("c{}", j + 1));
+                            for i in j..n {
+                                let rname = m
+                                    .row_names
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("r{}", i + 1));
+                                data.push(m.get(i, j));
+                                row_names.push(format!("{cname}:{rname}"));
+                            }
+                        }
+                        let mut out = StataMatrix::new(data.len(), 1, data);
+                        out.row_names = row_names;
+                        out.col_names = vec!["c1".to_string()];
+                        return Ok(out);
+                    }
                     "syminv" | "invsym" | "inv" => {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.syminv();
