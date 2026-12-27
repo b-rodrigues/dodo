@@ -2335,6 +2335,8 @@ impl Interpreter {
         let mut using_matched = vec![false; using_ds.row_count()];
         let mut new_rows: Vec<Vec<Cell>> = Vec::new();
         let mut row_codes: Vec<u8> = Vec::new();
+        let mut extra_rows: Vec<Vec<Cell>> = Vec::new();
+        let mut extra_codes: Vec<u8> = Vec::new();
         let mut counts = [0usize; 6];
 
         for mrow in &master.rows {
@@ -2343,7 +2345,7 @@ impl Interpreter {
                 .map(|&c| KeyVal::from_cell(&mrow[c]))
                 .collect();
             if let Some(uro_indices) = using_index.get(&key) {
-                for &uidx in uro_indices {
+                for (match_i, &uidx) in uro_indices.iter().enumerate() {
                     using_matched[uidx] = true;
                     let mut out_row = mrow.clone();
                     let mut code: u8 = 3;
@@ -2390,8 +2392,13 @@ impl Interpreter {
                     if has_merge_col {
                         out_row.push(Cell::Number(code as f64));
                     }
-                    new_rows.push(out_row);
-                    row_codes.push(code);
+                    if match_i == 0 {
+                        new_rows.push(out_row);
+                        row_codes.push(code);
+                    } else {
+                        extra_rows.push(out_row);
+                        extra_codes.push(code);
+                    }
                     counts[code as usize] += 1;
                 }
             } else {
@@ -2407,6 +2414,9 @@ impl Interpreter {
                 counts[1] += 1;
             }
         }
+
+        new_rows.extend(extra_rows);
+        row_codes.extend(extra_codes);
 
         for (uidx, matched) in using_matched.iter().enumerate() {
             if *matched {

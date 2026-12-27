@@ -205,21 +205,34 @@ test_that("dmerge: manual example 8 keep(3 4 5) keeps only matched rows with upd
   expect_manual_output_match(res, "^\\s*14\\s*$")
 })
 
-test_that("dmerge: manual example 9 performs a 1:m merge", {
+test_that("dmerge: manual example 9 performs the overlap2/overlap1 1:m merge in Stata row order", {
   res <- run_manual_example(
     c(
-      "use \"dollars.dta\", clear",
-      "merge 1:m region using \"sforce.dta\"",
-      "count"
+      "use \"overlap2.dta\", clear",
+      "merge 1:m id using \"overlap1.dta\"",
+      "list, sepby(id)"
     ),
-    data = c("dollars", "sforce")
+    data = c("overlap2", "overlap1")
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Not matched\\s+0")
-  expect_manual_output_match(res, "Matched\\s+12\\s+\\(_merge==3\\)")
-  expect_manual_output_match(res, "^\\s*12\\s*$")
+  expect_manual_output_match(res, "Not matched\\s+2")
+  expect_manual_output_match(res, "from master\\s+1\\s+\\(_merge==1\\)")
+  expect_manual_output_match(res, "from using\\s+1\\s+\\(_merge==2\\)")
+  expect_manual_output_match(res, "Matched\\s+14\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "1\\.\\s+1\\s+11\\s+1\\s+1\\s+1\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "2\\.\\s+2\\s+12\\s+\\.\\s+1\\s+1\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "3\\.\\s+3\\s+14\\s+\\.\\s+\\.a\\s+1\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "4\\.\\s+20\\s+18\\s+1\\s+1\\s+\\.\\s+Master only \\(1\\)")
+  expect_manual_output_match(res, "5\\.\\s+1\\s+11\\s+1\\s+1\\s+2\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "6\\.\\s+1\\s+11\\s+1\\s+1\\s+3\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "7\\.\\s+1\\s+11\\s+1\\s+1\\s+4\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "8\\.\\s+2\\s+12\\s+\\.\\s+1\\s+2\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "12\\.\\s+2\\s+12\\s+\\.\\s+1\\s+6\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "13\\.\\s+3\\s+14\\s+\\.\\s+\\.a\\s+2\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "15\\.\\s+3\\s+14\\s+\\.\\s+\\.a\\s+4\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "16\\.\\s+10\\s+\\.\\s+5\\s+8\\s+1\\s+Using only \\(2\\)")
 })
 
 test_that("dmerge: R oracle confirms the autosize/autoexpense merge", {

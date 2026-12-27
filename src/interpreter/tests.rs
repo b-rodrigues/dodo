@@ -5210,6 +5210,34 @@ assert v_direct == 200 in 1
         assert_eq!(ivl.globals.get("vlcontinuous").map(String::as_str), Some(""));
     }
 
+    // 41. Re-review: `merge 1:m` keeps master rows in the upper-left corner, followed by extra matches and using-only rows.
+    {
+        let mut im = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        im.exec_snippet(
+            "clear\ninput id seq\n1 1\n1 2\n2 1\n2 2\n10 1\nend\nsave m1m_using.dta, replace\nclear\ninput id bar\n1 11\n2 12\n20 18\nend\nmerge 1:m id using m1m_using.dta\n",
+        )
+        .unwrap();
+        let ds = im.dataset.as_ref().unwrap();
+        let id_col = ds.variable_index("id").unwrap();
+        let seq_col = ds.variable_index("seq").unwrap();
+        let ids: Vec<Option<f64>> = ds.rows.iter().map(|r| r[id_col].as_number()).collect();
+        let seqs: Vec<Option<f64>> = ds.rows.iter().map(|r| r[seq_col].as_number()).collect();
+        assert_eq!(ids, vec![Some(1.0), Some(2.0), Some(20.0), Some(1.0), Some(2.0), Some(10.0)]);
+        assert_eq!(seqs, vec![Some(1.0), Some(1.0), None, Some(2.0), Some(2.0), Some(1.0)]);
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 
