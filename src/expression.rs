@@ -62,6 +62,8 @@ pub struct EvalEnv<'a> {
     pub rng_kind: &'a str,
     pub rngstream: u32,
     pub rngseed_mt64s: &'a str,
+    /// Inactive frames map for `frval()` lookups.
+    pub frames: Option<&'a HashMap<String, Option<Dataset>>>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -88,6 +90,7 @@ impl<'a> EvalEnv<'a> {
             rng_kind: "mt64",
             rngstream: 1,
             rngseed_mt64s: "",
+            frames: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -132,6 +135,7 @@ impl<'a> EvalEnv<'a> {
             rng_kind: "mt64",
             rngstream: 1,
             rngseed_mt64s: "",
+            frames: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -184,6 +188,7 @@ impl<'a> EvalEnv<'a> {
             rng_kind: "mt64",
             rngstream: 1,
             rngseed_mt64s: "",
+            frames: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -335,6 +340,212 @@ enum Expr {
     },
 }
 
+const UTC_LEAP_SECOND_DAYS: &[f64] = &[
+    4564.0, 4748.0, 5113.0, 5478.0, 5843.0, 6209.0, 6574.0, 6939.0, 7304.0, 7851.0,
+    8216.0, 8581.0, 9312.0, 10226.0, 10957.0, 11322.0, 11869.0, 12234.0, 12599.0,
+    13148.0, 13695.0, 14244.0, 16801.0, 17897.0, 19174.0, 20269.0, 20819.0,
+];
+
+#[derive(Clone, Debug)]
+pub struct BusinessCalendar {
+    pub name: String,
+    pub purpose: String,
+    pub range_start: f64,
+    pub range_end: f64,
+    pub center_date: f64,
+    pub included_days: Vec<f64>, // sorted Stata daily dates
+    pub omitted_count: usize,
+    pub file_path: String,
+}
+
+impl BusinessCalendar {
+    fn find_day_idx(&self, day: f64) -> Option<usize> {
+        let d = day.floor();
+        let d = if d == 0.0 { 0.0 } else { d };
+        self.included_days
+            .binary_search_by(|x| x.total_cmp(&d))
+            .ok()
+    }
+    pub fn bofd(&self, td: f64) -> Option<f64> {
+        let center_idx = self.find_day_idx(self.center_date)?;
+        let idx = self.find_day_idx(td)?;
+        Some((idx as i64 - center_idx as i64) as f64)
+    }
+    pub fn dofb(&self, bday: f64) -> Option<f64> {
+        let center_idx = self.find_day_idx(self.center_date)? as i64;
+        let idx = center_idx + bday.floor() as i64;
+        if idx >= 0 && (idx as usize) < self.included_days.len() {
+            Some(self.included_days[idx as usize])
+        } else {
+            None
+        }
+    }
+}
+
+static BIZ_CALS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>>,
+> = std::sync::OnceLock::new();
+
+static BIZ_CAL_META: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>>,
+> = std::sync::OnceLock::new();
+
+pub fn biz_cal_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>> {
+    BIZ_CALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn biz_cal_meta_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>> {
+    BIZ_CAL_META.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn cache_business_calendar(path_canon: &Path, cal: std::sync::Arc<BusinessCalendar>) {
+    let key = path_canon.display().to_string();
+    let stamp = std::fs::metadata(path_canon)
+        .ok()
+        .map(|meta| (meta.len(), meta.modified().ok()));
+    if let Ok(mut m) = biz_cal_map().lock() {
+        m.insert(key.clone(), cal);
+    }
+    if let Some(s) = stamp {
+        if let Ok(mut mm) = biz_cal_meta_map().lock() {
+            mm.insert(key, s);
+        }
+    }
+}
+
+pub fn is_safe_bcal_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.starts_with('.')
+        && !Path::new(name).is_absolute()
+}
+
+pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<std::sync::Arc<BusinessCalendar>> {
+    if !is_safe_bcal_name(name) {
+        return None;
+    }
+    let path = dir.join(format!("{name}.stbcal"));
+    let dir_canon = std::fs::canonicalize(dir).ok()?;
+    let path_canon = std::fs::canonicalize(&path).ok()?;
+    if !path_canon.starts_with(&dir_canon) {
+        return None;
+    }
+    let meta = std::fs::metadata(&path_canon).ok()?;
+    let stamp = (meta.len(), meta.modified().ok());
+    let key = path_canon.display().to_string();
+    if let (Ok(mm), Ok(m)) = (biz_cal_meta_map().lock(), biz_cal_map().lock()) {
+        if mm.get(&key) == Some(&stamp) {
+            if let Some(cal) = m.get(&key) {
+                return Some(std::sync::Arc::clone(cal));
+            }
+        }
+    }
+    let text = std::fs::read_to_string(&path_canon).ok()?;
+    let cal = std::sync::Arc::new(parse_stbcal(name, &text, &path.display().to_string())?);
+    if let Ok(mut m) = biz_cal_map().lock() {
+        m.insert(key.clone(), std::sync::Arc::clone(&cal));
+    }
+    if let Ok(mut mm) = biz_cal_meta_map().lock() {
+        mm.insert(key, stamp);
+    }
+    Some(cal)
+}
+
+/// Maximum span (in days) allowed when creating or loading a business calendar.
+pub const MAX_BCAL_DAYS: i64 = 200_000;
+
+pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessCalendar> {
+    let mut purpose = String::new();
+    let mut range_start: Option<f64> = None;
+    let mut range_end: Option<f64> = None;
+    let mut center_date: Option<f64> = None;
+    let mut omit_dows: Vec<i64> = Vec::new();
+    let mut omit_dates: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('*') {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        if let Some(rest) = low.strip_prefix("purpose ") {
+            let off = line.len() - rest.len();
+            let raw_p = line[off..].trim();
+            purpose = raw_p.trim_matches('"').to_string();
+        } else if let Some(rest) = low.strip_prefix("range ") {
+            let toks: Vec<&str> = rest.split_whitespace().collect();
+            if toks.len() >= 2 {
+                range_start = parse_stata_td(toks[0]);
+                range_end = parse_stata_td(toks[1]);
+            }
+        } else if let Some(rest) = low.strip_prefix("centerdate ") {
+            center_date = parse_stata_td(rest.trim());
+        } else if let Some(rest) = low.strip_prefix("omit dayofweek") {
+            let inner = rest.trim().trim_start_matches('(').trim_end_matches(')');
+            for tok in inner.split_whitespace() {
+                let d = match tok.to_ascii_lowercase().as_str() {
+                    "su" | "sun" | "sunday" => Some(0),
+                    "mo" | "mon" | "monday" => Some(1),
+                    "tu" | "tue" | "tuesday" => Some(2),
+                    "we" | "wed" | "wednesday" => Some(3),
+                    "th" | "thu" | "thursday" => Some(4),
+                    "fr" | "fri" | "friday" => Some(5),
+                    "sa" | "sat" | "saturday" => Some(6),
+                    _ => None,
+                };
+                if let Some(dw) = d {
+                    omit_dows.push(dw);
+                }
+            }
+        } else if let Some(rest) = low.strip_prefix("omit date ") {
+            let rest_t = rest.trim();
+            if rest_t.contains(" and ") {
+                return None;
+            }
+            let d = parse_stata_td(rest_t)?;
+            omit_dates.insert(d.floor() as i64);
+        } else if low.starts_with("version ") {
+            // accepted metadata line
+        } else if let Some(rest) = low.strip_prefix("dateformat ") {
+            if !rest.trim().eq_ignore_ascii_case("dmy") {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    let rs = range_start?.floor() as i64;
+    let re = range_end?.floor() as i64;
+    if re < rs || re.saturating_sub(rs) > MAX_BCAL_DAYS {
+        return None;
+    }
+    let mut included_days = Vec::new();
+    let mut omitted_count = 0usize;
+    for d in rs..=re {
+        let dow = (d + 5).rem_euclid(7);
+        if omit_dows.contains(&dow) || omit_dates.contains(&d) {
+            omitted_count += 1;
+        } else {
+            included_days.push(d as f64);
+        }
+    }
+    let cd = center_date.unwrap_or_else(|| included_days.first().copied().unwrap_or(rs as f64));
+    Some(BusinessCalendar {
+        name: name.to_string(),
+        purpose,
+        range_start: rs as f64,
+        range_end: re as f64,
+        center_date: cd,
+        included_days,
+        omitted_count,
+        file_path: file_path.to_string(),
+    })
+}
+
 pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
     let normalized = quote_stata_date_pseudofns(text);
     let tokens = tokenize(&normalized)?;
@@ -349,7 +560,12 @@ pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
 /// Convert unquoted Stata date pseudofunctions `td(1jan1960)`, `tm(1960m1)`, `tq(1978q4)`
 /// into quoted string calls so the expression tokenizer parses them cleanly.
 fn quote_stata_date_pseudofns(text: &str) -> String {
-    if !text.contains("td(") && !text.contains("tm(") && !text.contains("tq(") {
+    if !text.contains("td(")
+        && !text.contains("tm(")
+        && !text.contains("tq(")
+        && !text.contains("tc(")
+        && !text.contains("tC(")
+    {
         return text.to_string();
     }
     let chars: Vec<char> = text.chars().collect();
@@ -367,7 +583,7 @@ fn quote_stata_date_pseudofns(text: &str) -> String {
         if !in_str
             && ch == 't'
             && i + 2 < chars.len()
-            && matches!(chars[i + 1], 'd' | 'm' | 'q')
+            && matches!(chars[i + 1], 'd' | 'm' | 'q' | 'c' | 'C')
             && chars[i + 2] == '('
             && (i == 0 || (!chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_'))
         {
@@ -1554,6 +1770,316 @@ fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> 
 fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
     let lower = name.to_ascii_lowercase();
 
+    if lower == "monthly" || lower == "quarterly" || lower == "halfyearly" || lower == "weekly" || lower == "yearly" {
+        if args.len() != 2 {
+            return Err(format!("{lower}() expects 2 arguments"));
+        }
+        let s = match eval_expr(&args[0], env)? {
+            Cell::String(v) => v,
+            _ => return Ok(Cell::Missing),
+        };
+        let mask = match eval_expr(&args[1], env)? {
+            Cell::String(v) => v,
+            _ => return Ok(Cell::Missing),
+        };
+        let nums: Vec<i64> = s
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|t| !t.is_empty())
+            .filter_map(|t| t.parse::<i64>().ok())
+            .collect();
+        let ml = mask.to_ascii_lowercase();
+        let century: Option<i64> = {
+            let mut c = None;
+            let bytes = ml.as_bytes();
+            let mut k = 0;
+            while k + 2 < bytes.len() {
+                if bytes[k].is_ascii_digit()
+                    && bytes[k + 1].is_ascii_digit()
+                    && bytes[k + 2] == b'y'
+                {
+                    if let Ok(cc) = ml[k..k + 2].parse::<i64>() {
+                        c = Some(cc * 100);
+                    }
+                    break;
+                }
+                k += 1;
+            }
+            c
+        };
+        let apply_century = |y: i64| -> i64 {
+            if y < 100 {
+                if let Some(cc) = century {
+                    cc + y
+                } else {
+                    y
+                }
+            } else {
+                y
+            }
+        };
+        let parse_month_name = |tok: &str| -> Option<i64> {
+            match tok.to_ascii_lowercase().as_str() {
+                "jan" | "january" => Some(1),
+                "feb" | "february" => Some(2),
+                "mar" | "march" => Some(3),
+                "apr" | "april" => Some(4),
+                "may" => Some(5),
+                "jun" | "june" => Some(6),
+                "jul" | "july" => Some(7),
+                "aug" | "august" => Some(8),
+                "sep" | "sept" | "september" => Some(9),
+                "oct" | "october" => Some(10),
+                "nov" | "november" => Some(11),
+                "dec" | "december" => Some(12),
+                _ => None,
+            }
+        };
+        if lower == "monthly" {
+            let (y, m) = if ml.starts_with('m') && nums.len() >= 2 {
+                (apply_century(nums[1]), nums[0])
+            } else if nums.len() >= 2 {
+                (apply_century(nums[0]), nums[1])
+            } else if nums.len() == 1 {
+                let mname = s
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .filter(|t| !t.is_empty())
+                    .find_map(parse_month_name);
+                match mname {
+                    Some(mn) => (apply_century(nums[0]), mn),
+                    None => return Ok(Cell::Missing),
+                }
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=12).contains(&m) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 12 + (m - 1)) as f64));
+        }
+        if lower == "quarterly" {
+            let (y, q) = if ml.starts_with('q') && nums.len() >= 2 {
+                (apply_century(nums[1]), nums[0])
+            } else if nums.len() >= 2 {
+                (apply_century(nums[0]), nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=4).contains(&q) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 4 + (q - 1)) as f64));
+        }
+        if lower == "halfyearly" {
+            let (y, h) = if ml.starts_with('h') && nums.len() >= 2 {
+                (apply_century(nums[1]), nums[0])
+            } else if nums.len() >= 2 {
+                (apply_century(nums[0]), nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=2).contains(&h) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 2 + (h - 1)) as f64));
+        }
+        if lower == "weekly" {
+            let (y, w) = if ml.starts_with('w') && nums.len() >= 2 {
+                (apply_century(nums[1]), nums[0])
+            } else if nums.len() >= 2 {
+                (apply_century(nums[0]), nums[1])
+            } else {
+                return Ok(Cell::Missing);
+            };
+            if !(1..=52).contains(&w) {
+                return Ok(Cell::Missing);
+            }
+            return Ok(Cell::Number(((y - 1960) * 52 + (w - 1)) as f64));
+        }
+        if lower == "yearly" {
+            return Ok(match nums.first() {
+                Some(&y) => Cell::Number(y as f64),
+                None => Cell::Missing,
+            });
+        }
+    }
+
+    if lower == "clip" {
+        if args.len() != 3 {
+            return Err("clip() expects 3 arguments".to_string());
+        }
+        let x = eval_expr(&args[0], env)?;
+        let a = eval_expr(&args[1], env)?;
+        let b = eval_expr(&args[2], env)?;
+        let (Some(xv), Some(av), Some(bv)) = (x.as_number(), a.as_number(), b.as_number()) else {
+            return Ok(x);
+        };
+        if !xv.is_finite() {
+            return Ok(x);
+        }
+        let lo = if av.is_finite() { av } else { xv };
+        let hi = if bv.is_finite() { bv } else { xv };
+        return Ok(Cell::Number(xv.max(lo).min(hi)));
+    }
+
+    if lower == "age" || lower == "age_frac" {
+        if args.len() != 2 && args.len() != 3 {
+            return Err(format!("{lower}() expects 2 or 3 arguments"));
+        }
+        let dob_opt = eval_expr(&args[0], env)?.as_number();
+        let end_opt = eval_expr(&args[1], env)?.as_number();
+        let (Some(dob), Some(end)) = (dob_opt, end_opt) else {
+            return Ok(Cell::Missing);
+        };
+        if !dob.is_finite() || !end.is_finite() {
+            return Ok(Cell::Missing);
+        }
+        let days_from_civil = |y: i64, m: u32, d: u32| -> i64 {
+            let y = y - if m <= 2 { 1 } else { 0 };
+            let era = if y >= 0 { y } else { y - 399 } / 400;
+            let yoe = (y - era * 400) as u64;
+            let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+            let doy = (153 * mp + 2) / 5 + (d as u64) - 1;
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            era * 146_097 + (doe as i64) - 719_468 + 3653
+        };
+        let civil_from_stata = |td: i64| -> (i64, u32, u32) {
+            let z = td - 3653 + 719_468;
+            let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+            let doe = (z - era * 146_097) as u64;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+            let y = (yoe as i64) + era * 400;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let year = y + if m <= 2 { 1 } else { 0 };
+            (year, m as u32, d as u32)
+        };
+        let is_leap = |y: i64| (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+        // Optional 3rd arg: leap-day convention for Feb 29 in non-leap years.
+        // Stata default is "01mar" (1 March), matching birthday().
+        // Passing "28feb"/"feb28" (case-insensitive) uses 28 February.
+        let use_mar1 = if args.len() == 3 {
+            match eval_expr(&args[2], env)? {
+                Cell::String(s) => {
+                    let t = s.trim().to_ascii_lowercase();
+                    !(t == "28feb" || t == "feb28" || t == "feb 28" || t == "28 feb")
+                }
+                Cell::Number(v) if v.is_finite() => v != 0.0,
+                _ => true,
+            }
+        } else {
+            true
+        };
+        let bday_in_year = |y: i64, bm: u32, bd: u32| -> i64 {
+            if bm == 2 && bd == 29 && !is_leap(y) {
+                if use_mar1 {
+                    days_from_civil(y, 3, 1)
+                } else {
+                    days_from_civil(y, 2, 28)
+                }
+            } else {
+                days_from_civil(y, bm, bd)
+            }
+        };
+        let dob_i = dob.floor() as i64;
+        let end_i = end.floor() as i64;
+        let (by, bm, bd) = civil_from_stata(dob_i);
+        let (ey, _, _) = civil_from_stata(end_i);
+        let mut years = ey - by;
+        if end_i < bday_in_year(ey, bm, bd) {
+            years -= 1;
+        }
+        if lower == "age" {
+            return Ok(Cell::Number(years as f64));
+        }
+        let prev_bd = bday_in_year(by + years, bm, bd);
+        let next_bd = bday_in_year(by + years + 1, bm, bd);
+        let frac = if end_i == prev_bd || next_bd <= prev_bd {
+            0.0
+        } else {
+            ((end_i - prev_bd) as f64) / ((next_bd - prev_bd) as f64)
+        };
+        return Ok(Cell::Number((years as f64) + frac));
+    }
+
+    if lower == "frval" {
+        if args.len() != 2 && args.len() != 3 {
+            return Err("frval() expects 2 or 3 arguments".to_string());
+        }
+        let first_name = match &args[0] {
+            Expr::Variable(n) => n.as_str(),
+            _ => return Err("frval(): first argument must be a link variable or frame name".to_string()),
+        };
+        let target_var = match &args[1] {
+            Expr::Variable(n) => n.as_str(),
+            _ => return Err("frval(): second argument must be a variable name".to_string()),
+        };
+        let ds = env
+            .dataset
+            .ok_or_else(|| "frval(): no dataset in memory".to_string())?;
+        let row = env
+            .row
+            .ok_or_else(|| "frval(): requires an observation context".to_string())?;
+        // Form 1: `frval(linkvar, var [, unmatched_val])`
+        // Form 2: `frval(framename, var, obs_index)` when `first_name` is not a link var in `ds`
+        if let Ok(link_col) = ds.column_index(first_name) {
+            let canonical_link = &ds.variables[link_col].name;
+            let frame_name = ds
+                .characteristics
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                            if v == canonical_link
+                    ) && c.name() == "_frlink_frame"
+                })
+                .map(|c| c.value().trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(canonical_link.as_str());
+            let target_ds = env
+                .frames
+                .and_then(|fm| fm.get(frame_name))
+                .and_then(|opt| opt.as_ref())
+                .ok_or_else(|| format!("frame {frame_name} not found"))?;
+            let target_col = target_ds.column_index(target_var)?;
+            let is_str = matches!(
+                target_ds.variables[target_col].storage_type,
+                dta::stata::dta::variable_type::VariableType::FixedString(_)
+                    | dta::stata::dta::variable_type::VariableType::LongString
+            );
+            let obs_num = ds.rows[row][link_col].as_number();
+            return Ok(match obs_num {
+                Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                    target_ds.rows[(pos as usize) - 1][target_col].clone()
+                }
+                _ if args.len() == 3 => eval_expr(&args[2], env)?,
+                _ if is_str => Cell::String(String::new()),
+                _ => Cell::Missing,
+            });
+        }
+        if args.len() == 3 {
+            if let Some(target_ds) = env.frames.and_then(|fm| fm.get(first_name)).and_then(|o| o.as_ref()) {
+                let target_col = target_ds.column_index(target_var)?;
+                let is_str = matches!(
+                    target_ds.variables[target_col].storage_type,
+                    dta::stata::dta::variable_type::VariableType::FixedString(_)
+                        | dta::stata::dta::variable_type::VariableType::LongString
+                );
+                let obs_num = eval_expr(&args[2], env)?.as_number();
+                return Ok(match obs_num {
+                    Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                        target_ds.rows[(pos as usize) - 1][target_col].clone()
+                    }
+                    _ if is_str => Cell::String(String::new()),
+                    _ => Cell::Missing,
+                });
+            }
+        }
+        return Err(format!("link variable or frame '{first_name}' not found"));
+    }
+
     if lower == "scalar" {
         if args.len() != 1 {
             return Err("scalar() expects 1 argument".to_string());
@@ -2353,6 +2879,57 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }
+        "tc" | "tC" => {
+            let is_leap_tc = name == "tC";
+            let s = string_arg(&values, 0)?.trim().to_string();
+            let val = parse_stata_clock_mask(&s, "DMYhms", None)
+                .or_else(|| parse_stata_clock_mask(&s, "DMYhm", None))
+                .or_else(|| parse_stata_clock_mask(&s, "DMYh", None))
+                .or_else(|| parse_stata_td(&s.to_ascii_lowercase()).map(|d| d * 86_400_000.0));
+            let out = val.map(|ms| {
+                if is_leap_tc {
+                    // Add cumulative UTC leap seconds (1972-06-30 .. 2016-12-31)
+                    let mut adj = ms;
+                    let mut n_prior = 0.0_f64;
+                    for &ls_day in UTC_LEAP_SECOND_DAYS {
+                        let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+                        if ms >= ls_ms {
+                            n_prior += 1000.0;
+                        }
+                    }
+                    // If the input explicitly had :60.xxx, place it right inside the leap second
+                    if s.contains(":60") {
+                        adj += n_prior - 1000.0;
+                    } else {
+                        adj += n_prior;
+                    }
+                    adj
+                } else {
+                    ms
+                }
+            });
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "mdyhms" => {
+            if values.len() < 6 {
+                return Err("mdyhms() requires 6 arguments".to_string());
+            }
+            let (Some(m), Some(d), Some(y), Some(h), Some(min), Some(sec)) = (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+                numeric_arg(&values, 4)?,
+                numeric_arg(&values, 5)?,
+            ) else {
+                return Ok(Cell::Missing);
+            };
+            Ok(stata_mdy(m as i32, d as i32, y as i32)
+                .map(|days| {
+                    Cell::Number(days * 86_400_000.0 + (h * 3600.0 + min * 60.0 + sec) * 1000.0)
+                })
+                .unwrap_or(Cell::Missing))
+        }
         "date" | "daily" => {
             if values.len() < 2 {
                 return Err(format!("{name}() requires at least 2 arguments"));
@@ -2409,6 +2986,232 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
             None => Ok(Cell::Missing),
         },
+        "cofc" | "cofC" | "Cofc" => match numeric_arg(&values, 0)? {
+            Some(tc) => {
+                // Subtract cumulative UTC leap seconds to convert tC -> tc
+                let mut offset = 0.0_f64;
+                for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                    let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                    let end = start + 1000.0;
+                    if tc >= end {
+                        offset += 1000.0;
+                    } else if tc >= start {
+                        return Ok(Cell::Number((ls_day + 1.0) * 86_400_000.0));
+                    }
+                }
+                Ok(Cell::Number(tc - offset))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "isleapyear" => match numeric_arg(&values, 0)? {
+            Some(y) => {
+                let yi = y.floor() as i64;
+                let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+                Ok(Cell::Number(if ly { 1.0 } else { 0.0 }))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "previousleapyear" => match numeric_arg(&values, 0)? {
+            Some(y) => {
+                let mut yi = y.floor() as i64 - 1;
+                while !((yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0)) {
+                    yi -= 1;
+                }
+                Ok(Cell::Number(yi as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "nextleapyear" => match numeric_arg(&values, 0)? {
+            Some(y) => {
+                let mut yi = y.floor() as i64 + 1;
+                while !((yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0)) {
+                    yi += 1;
+                }
+                Ok(Cell::Number(yi as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "daysinmonth" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                let ly = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+                let dim = match m {
+                    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                    4 | 6 | 9 | 11 => 30,
+                    2 => if ly { 29 } else { 28 },
+                    _ => return Ok(Cell::Missing),
+                };
+                Ok(Cell::Number(dim as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "firstdayofmonth" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                Ok(stata_mdy(m, 1, y)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "lastdayofmonth" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                let ly = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+                let dim = match m {
+                    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                    4 | 6 | 9 | 11 => 30,
+                    2 => if ly { 29 } else { 28 },
+                    _ => return Ok(Cell::Missing),
+                };
+                Ok(stata_mdy(m, dim, y)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "birthday" => {
+            if values.len() < 2 {
+                return Err("birthday() requires at least 2 arguments".to_string());
+            }
+            let (Some(dob), Some(yr)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let use_28feb = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .map(|s| s.to_ascii_lowercase().contains("28"))
+                .unwrap_or(false);
+            let (_, m, d) = stata_days_to_ymd(dob.floor() as i64);
+            let yi = yr.floor() as i32;
+            let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+            let (bm, bd) = if m == 2 && d == 29 && !ly {
+                if use_28feb { (2, 28) } else { (3, 1) }
+            } else {
+                (m, d)
+            };
+            Ok(stata_mdy(bm, bd, yi)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "nextbirthday" => {
+            if values.len() < 2 {
+                return Err("nextbirthday() requires at least 2 arguments".to_string());
+            }
+            let (Some(dob), Some(ref_d)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let use_28feb = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .map(|s| s.to_ascii_lowercase().contains("28"))
+                .unwrap_or(false);
+            let (_, m, d) = stata_days_to_ymd(dob.floor() as i64);
+            let (ref_y, _, _) = stata_days_to_ymd(ref_d.floor() as i64);
+            let bday_in = |yi: i32| -> Option<f64> {
+                let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+                let (bm, bd) = if m == 2 && d == 29 && !ly {
+                    if use_28feb { (2, 28) } else { (3, 1) }
+                } else {
+                    (m, d)
+                };
+                stata_mdy(bm, bd, yi)
+            };
+            let ref_floor = ref_d.floor();
+            let cand1 = bday_in(ref_y);
+            let ans = if let Some(c) = cand1 {
+                if c > ref_floor {
+                    Some(c)
+                } else {
+                    bday_in(ref_y + 1)
+                }
+            } else {
+                bday_in(ref_y + 1)
+            };
+            Ok(ans.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "firstweekdayofmonth" => {
+            if values.len() < 3 {
+                return Err("firstweekdayofmonth() requires 3 arguments".to_string());
+            }
+            let (Some(m), Some(y)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let dow_str = string_arg(&values, 2)?.trim().to_ascii_lowercase();
+            let target_dow = if dow_str.starts_with("sun") {
+                0
+            } else if dow_str.starts_with("mon") {
+                1
+            } else if dow_str.starts_with("tue") {
+                2
+            } else if dow_str.starts_with("wed") {
+                3
+            } else if dow_str.starts_with("thu") {
+                4
+            } else if dow_str.starts_with("fri") {
+                5
+            } else if dow_str.starts_with("sat") {
+                6
+            } else {
+                return Ok(Cell::Missing);
+            };
+            let Some(first) = stata_mdy(m.floor() as i32, 1, y.floor() as i32) else {
+                return Ok(Cell::Missing);
+            };
+            // 01jan1960 (day 0) was Friday (dow 5)
+            let first_dow = (first.floor() as i64 + 5).rem_euclid(7);
+            let diff = (target_dow - first_dow).rem_euclid(7);
+            Ok(Cell::Number(first + diff as f64))
+        }
+        "isleapsecond" => match numeric_arg(&values, 0)? {
+            Some(tc) => {
+                let mut is_ls = false;
+                for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                    let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                    let end = start + 1000.0;
+                    if tc >= start && tc < end {
+                        is_ls = true;
+                        break;
+                    }
+                }
+                Ok(Cell::Number(if is_ls { 1.0 } else { 0.0 }))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "bofd" => {
+            if values.len() < 2 {
+                return Err("bofd() requires 2 arguments".to_string());
+            }
+            let cname = string_arg(&values, 0)?.trim().to_string();
+            let Some(td) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::Missing);
+            };
+            let cal = load_stbcal_from_dir(&cname, env.cwd);
+            Ok(cal
+                .and_then(|c| c.bofd(td))
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "dofb" => {
+            if values.len() < 2 {
+                return Err("dofb() requires 2 arguments".to_string());
+            }
+            let Some(bd) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let cname = string_arg(&values, 1)?.trim().to_string();
+            let cal = load_stbcal_from_dir(&cname, env.cwd);
+            Ok(cal
+                .and_then(|c| c.dofb(bd))
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
         "hours" => match numeric_arg(&values, 0)? {
             Some(ms) => Ok(Cell::Number(ms / 3_600_000.0)),
             None => Ok(Cell::Missing),
@@ -2897,7 +3700,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(Cell::ExtendedMissing(m)) => Ok(Cell::String(m.to_string())),
             Some(Cell::Number(n)) => {
                 if let Some(Cell::String(fmt)) = values.get(1) {
-                    Ok(Cell::String(format_with_stata_fmt(*n, fmt)))
+                    Ok(Cell::String(format_with_stata_fmt_in_dir(*n, fmt, Some(env.cwd))))
                 } else if n.fract() == 0.0 {
                     Ok(Cell::String(format!("{n:.0}")))
                 } else {
@@ -3522,6 +4325,12 @@ pub(crate) fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -
             }
             _ => return None,
         };
+    } else if parts.len() == 1
+        && parts[0].len() == 6
+        && parts[0].chars().all(|c| c.is_ascii_digit())
+    {
+        let raw = &parts[0];
+        parts = vec![raw[0..2].into(), raw[2..4].into(), raw[4..6].into()];
     }
     if parts.len() != 3 {
         return None;
@@ -3868,6 +4677,32 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
         raw_tokens = expanded;
     }
 
+    // Expand a fully glued all-digit datetime token (e.g. `20060125110215` for `YMDhms`).
+    if raw_tokens.len() == 1
+        && raw_tokens[0].bytes().all(|b| b.is_ascii_digit())
+        && slots.len() >= 2
+    {
+        let raw = &raw_tokens[0];
+        let widths: Vec<usize> = slots
+            .iter()
+            .map(|sl| match sl {
+                ClockSlot::Year(Some(_)) => 2,
+                ClockSlot::Year(None) => 4,
+                _ => 2,
+            })
+            .collect();
+        let total_w: usize = widths.iter().sum();
+        if raw.len() == total_w {
+            let mut pos = 0usize;
+            let mut expanded = Vec::with_capacity(slots.len());
+            for w in widths {
+                expanded.push(raw[pos..pos + w].to_string());
+                pos += w;
+            }
+            raw_tokens = expanded;
+        }
+    }
+
     if raw_tokens.len() != slots.len() {
         return None;
     }
@@ -3957,7 +4792,7 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
     }
 
     let days = if has_date {
-        stata_mdy(month_v?, day_v?, year_v?)?
+        stata_mdy(month_v.unwrap_or(1), day_v.unwrap_or(1), year_v.unwrap_or(1960))?
     } else {
         0.0
     };
@@ -3969,7 +4804,13 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
             hours = 0.0;
         }
     }
-    if !(0.0..24.0).contains(&hours) || !(0.0..60.0).contains(&mins) || !(0.0..60.0).contains(&secs)
+    let valid_leap_sec = (secs - 60.0 >= 0.0 && secs < 61.0)
+        && (hours - 23.0).abs() < 1e-9
+        && (mins - 59.0).abs() < 1e-9
+        && UTC_LEAP_SECOND_DAYS.iter().any(|&ld| (ld - days).abs() < 1e-9);
+    if !(0.0..24.0).contains(&hours)
+        || !(0.0..60.0).contains(&mins)
+        || (!(0.0..60.0).contains(&secs) && !valid_leap_sec)
     {
         return None;
     }
@@ -4096,18 +4937,57 @@ fn canonicalize_est_term(term: &str) -> Vec<String> {
 }
 
 pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
+    format_with_stata_fmt_in_dir(val, fmt, None)
+}
+
+pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> String {
     let f = fmt.trim();
     let Some(body) = f.strip_prefix('%') else {
         return String::new();
     };
     let body = body.strip_prefix('-').unwrap_or(body);
     let body_low = body.to_ascii_lowercase();
-    if body_low.starts_with("td") || body_low == "d" {
+    if body_low.starts_with("td") || body_low.starts_with("tc") || body_low == "d" {
         if !val.is_finite() {
             return ".".to_string();
         }
+        let is_big_tc = body.starts_with("tC");
+        let is_tc = is_big_tc || body_low.starts_with("tc");
+        let (day_num, sec_of_day, ms_of_sec) = if is_big_tc {
+            let mut offset = 0.0_f64;
+            let mut leap_day: Option<(i64, i64)> = None;
+            for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                let end = start + 1000.0;
+                if val >= end {
+                    offset += 1000.0;
+                } else if val >= start {
+                    let ms = (val - start).floor().clamp(0.0, 999.0) as i64;
+                    leap_day = Some((ls_day.floor() as i64, ms));
+                    break;
+                } else {
+                    break;
+                }
+            }
+            if let Some((ld, ms)) = leap_day {
+                (ld, 86_400i64, ms)
+            } else {
+                let total_ms = (val - offset).floor() as i64;
+                let total_secs = total_ms.div_euclid(1000);
+                let ms = total_ms.rem_euclid(1000);
+                (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400), ms)
+            }
+        } else if is_tc {
+            let total_ms = val.floor() as i64;
+            let total_secs = total_ms.div_euclid(1000);
+            let ms = total_ms.rem_euclid(1000);
+            (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400), ms)
+        } else {
+            (val.floor() as i64, 0i64, 0i64)
+        };
         // Stata daily date: 0 = 01jan1960; civil_from_days(z) uses 1970-01-01 = 0, so shift by -3653.
-        let z = (val.floor() as i64) - 3653 + 719468;
+        let unix_days = day_num - 3653;
+        let z = unix_days + 719468;
         let era = if z >= 0 { z } else { z - 146096 } / 146097;
         let doe = (z - era * 146097) as u64;
         let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
@@ -4117,19 +4997,131 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         let d = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let year = y + if m <= 2 { 1 } else { 0 };
-        const MONTHS: [&str; 12] = [
+        // Day of week: 1970-01-01 was Thursday (4)
+        let dow = (unix_days + 4).rem_euclid(7) as usize;
+        const MON_LOWER: [&str; 12] = [
             "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
         ];
-        let mon = MONTHS[(m as usize).saturating_sub(1).min(11)];
-        let custom = if body_low.starts_with("td") && body.len() > 2 {
-            &body[2..]
+        const MON_CAP: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        const MONTH_FULL: [&str; 12] = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December",
+        ];
+        const DAY_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const DAY_FULL: [&str; 7] = [
+            "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+        ];
+        let mi = (m as usize).saturating_sub(1).min(11);
+        let (hour24, minute, second) = if sec_of_day == 86_400 {
+            (23, 59, 60)
+        } else {
+            (sec_of_day / 3600, (sec_of_day % 3600) / 60, sec_of_day % 60)
+        };
+        let hour12 = match hour24 % 12 {
+            0 => 12,
+            h => h,
+        };
+        let is_pm = hour24 >= 12;
+        let custom = if (body_low.starts_with("td") || body_low.starts_with("tc")) && body.len() > 2 {
+            body[2..].trim()
         } else {
             ""
         };
-        if custom.eq_ignore_ascii_case("ccyy-nn-dd") {
-            return format!("{year:04}-{m:02}-{d:02}");
+        if custom.is_empty() {
+            return if is_tc {
+                format!("{d:02}{}{year:04} {hour24:02}:{minute:02}:{second:02}", MON_LOWER[mi])
+            } else {
+                format!("{d:02}{}{year:04}", MON_LOWER[mi])
+            };
         }
-        return format!("{d:02}{mon}{year:04}");
+        // Render Stata %td / %tc format template tokens
+        let mut out = String::new();
+        let mut i = 0;
+        let len = custom.len();
+        while i < len {
+            let rem = &custom[i..];
+            if rem.starts_with("Month") {
+                out.push_str(MONTH_FULL[mi]);
+                i += 5;
+            } else if rem.starts_with("CCYY") {
+                out.push_str(&format!("{year:04}"));
+                i += 4;
+            } else if rem.starts_with("Mon") {
+                out.push_str(MON_CAP[mi]);
+                i += 3;
+            } else if rem.starts_with("mon") {
+                out.push_str(MON_LOWER[mi]);
+                i += 3;
+            } else if rem.starts_with("Day") {
+                out.push_str(DAY_SHORT[dow]);
+                i += 3;
+            } else if rem.starts_with("day") {
+                out.push_str(DAY_FULL[dow]);
+                i += 3;
+            } else if rem.starts_with("DD") {
+                out.push_str(&format!("{d:02}"));
+                i += 2;
+            } else if rem.starts_with("dd") {
+                out.push_str(&format!("{d}"));
+                i += 2;
+            } else if rem.starts_with("NN") {
+                out.push_str(&format!("{m:02}"));
+                i += 2;
+            } else if rem.starts_with("nn") {
+                out.push_str(&format!("{m}"));
+                i += 2;
+            } else if rem.starts_with("YY") {
+                out.push_str(&format!("{:02}", year.rem_euclid(100)));
+                i += 2;
+            } else if rem.starts_with("HH") {
+                out.push_str(&format!("{hour24:02}"));
+                i += 2;
+            } else if rem.starts_with("hh") {
+                out.push_str(&format!("{hour12}"));
+                i += 2;
+            } else if rem.starts_with("MM") {
+                out.push_str(&format!("{minute:02}"));
+                i += 2;
+            } else if rem.starts_with("SS") {
+                out.push_str(&format!("{second:02}"));
+                i += 2;
+            } else if rem.starts_with("sss") {
+                out.push_str(&format!("{ms_of_sec:03}"));
+                i += 3;
+            } else if rem.starts_with("ss") {
+                out.push_str(&format!("{:02}", ms_of_sec / 10));
+                i += 2;
+            } else if rem.starts_with('s') && out.ends_with('.') {
+                out.push_str(&format!("{}", ms_of_sec / 100));
+                i += 1;
+            } else if rem.starts_with("am") {
+                out.push_str(if is_pm { "pm" } else { "am" });
+                i += 2;
+            } else if rem.starts_with("AM") {
+                out.push_str(if is_pm { "PM" } else { "AM" });
+                i += 2;
+            } else {
+                let ch = rem.chars().next().unwrap();
+                out.push(if ch == '_' { ' ' } else { ch });
+                i += ch.len_utf8();
+            }
+        }
+        return out;
+    }
+    if body_low.starts_with("tb") {
+        if !val.is_finite() {
+            return ".".to_string();
+        }
+        let cname = body[2..].split(':').next().unwrap_or("").trim();
+        let cal_opt = dir.and_then(|d| load_stbcal_from_dir(cname, d));
+        if let Some(cal) = cal_opt {
+            if let Some(td) = cal.dofb(val) {
+                return format_with_stata_fmt(td, "%td");
+            }
+        }
+        return format!("{val}");
     }
     if body_low.starts_with("tm") {
         if !val.is_finite() {

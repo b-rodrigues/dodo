@@ -13,7 +13,7 @@ fn lpoly_rot_bandwidth(
     rng: f64,
 ) -> f64 {
     let n = xs.len();
-    let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
+    let p_eff = if degree.is_multiple_of(2) { degree + 1 } else { degree };
     let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
     let cols = q + 1;
     let mut xtx = vec![vec![0.0_f64; cols]; cols];
@@ -273,19 +273,19 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["xlabel", "xlab", "xla"]) {
                 let (vals_part, _) = split_comma(&inner);
-                let parsed = Self::parse_graph_numlist(&vals_part);
+                let parsed = Self::parse_graph_numlist(vals_part);
                 if !parsed.is_empty() {
                     gopts.xticks = Some(parsed);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["xmtick", "xmti"]) {
                 let (vals_part, _) = split_comma(&inner);
-                let parsed = Self::parse_graph_numlist(&vals_part);
+                let parsed = Self::parse_graph_numlist(vals_part);
                 if !parsed.is_empty() {
                     gopts.xmticks = Some(parsed);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["ylabel", "ylab", "yla"]) {
                 let (vals_part, _) = split_comma(&inner);
-                let parsed = Self::parse_graph_numlist(&vals_part);
+                let parsed = Self::parse_graph_numlist(vals_part);
                 if !parsed.is_empty() {
                     gopts.yticks = Some(parsed);
                 }
@@ -1731,7 +1731,7 @@ impl Interpreter {
             body.strip_suffix("</svg>\n").or_else(|| body.strip_suffix("</svg>")).unwrap_or(body).to_string()
         };
         let cols = 2usize;
-        let n_rows = (indices.len() + cols - 1) / cols;
+        let n_rows = indices.len().div_ceil(cols);
         let total_w = (cols as f64) * 720.0;
         let total_h = (n_rows as f64) * 550.0;
         let mut combined = format!(
@@ -2786,15 +2786,14 @@ impl Interpreter {
                             x = out;
                         }
                     }
-                    'h' => {
-                        if x.len() >= 3 {
+                    'h'
+                        if x.len() >= 3 => {
                             let mut out = x.clone();
                             for i in 1..x.len() - 1 {
                                 out[i] = 0.25 * x[i - 1] + 0.5 * x[i] + 0.25 * x[i + 1];
                             }
                             x = out;
                         }
-                    }
                     _ => {}
                 }
             }
@@ -2972,7 +2971,7 @@ impl Interpreter {
             let mut s = vals.to_vec();
             s.sort_by(f64::total_cmp);
             let m = s.len() / 2;
-            if s.len() % 2 == 0 { 0.5 * (s[m - 1] + s[m]) } else { s[m] }
+            if s.len().is_multiple_of(2) { 0.5 * (s[m - 1] + s[m]) } else { s[m] }
         };
         let xcenter = median_of(&xs);
         let ycenter = median_of(&ys);
@@ -3293,13 +3292,13 @@ impl Interpreter {
                 };
             } else if let Some(inner) = parse_paren_option(&opt, &["xdimension", "xdim"]) {
                 let (vars_part, _) = split_comma(&inner);
-                xdim_req.extend(split_names(&vars_part));
+                xdim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim"]) {
                 let (vars_part, _) = split_comma(&inner);
-                plotdim_req.extend(split_names(&vars_part));
+                plotdim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["bydimension", "bydim", "by"]) {
                 let (vars_part, _) = split_comma(&inner);
-                bydim_req.extend(split_names(&vars_part));
+                bydim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["yscale", "ysc"]) {
                 if inner.to_ascii_lowercase().contains("reverse") || inner.to_ascii_lowercase().contains("rev") {
                     yscale_reverse = true;
@@ -3569,7 +3568,7 @@ impl Interpreter {
                 r_margins_raw.as_str()
             };
             for tok in split_names(src) {
-                for part in tok.split(|c| c == '#' || c == '@') {
+                for part in tok.split(['#', '@']) {
                     let v = mp_strip_fv_prefix(part).to_string();
                     if !v.is_empty() && !parsed_main_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
                         parsed_main_vars.push(v);
@@ -4514,7 +4513,7 @@ impl Interpreter {
         } else {
             3
         };
-        let rows = (n_panels + cols - 1) / cols;
+        let rows = n_panels.div_ceil(cols);
 
         let ml = if horizontal { 120.0 } else { 72.0 };
         let mr = 28.0;

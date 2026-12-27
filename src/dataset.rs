@@ -123,6 +123,8 @@ impl Dataset {
             .map_err(|err| err.to_string())?;
 
         let mut rows = Vec::with_capacity(header.observation_count() as usize);
+        let mut strl_refs: Vec<(usize, usize, dta::stata::dta::long_string_ref::LongStringRef)> =
+            Vec::new();
         while let Some(record) = record_reader
             .read_record()
             .map_err(|err| err.to_string())?
@@ -151,11 +153,9 @@ impl Dataset {
                         StataDouble::Missing(value) => Cell::from_missing_value(value),
                     },
                     Value::String(value) => Cell::String(value.to_string()),
-                    Value::LongStringRef(_) => {
-                        return Err(format!(
-                            "{}: strL long strings are not supported yet",
-                            path.display()
-                        ));
+                    Value::LongStringRef(lref) => {
+                        strl_refs.push((rows.len(), row.len(), *lref));
+                        Cell::String(String::new())
                     }
                 };
                 row.push(cell);
@@ -166,9 +166,26 @@ impl Dataset {
         let mut long_string_reader = record_reader
             .into_long_string_reader()
             .map_err(|err| err.to_string())?;
-        long_string_reader
-            .skip_to_end()
-            .map_err(|err| err.to_string())?;
+        if !strl_refs.is_empty() {
+            let encoding = long_string_reader.encoding();
+            let mut strl_table = dta::stata::dta::long_string_table::LongStringTable::for_reading();
+            long_string_reader
+                .read_remaining_into(&mut strl_table)
+                .map_err(|err| err.to_string())?;
+            for (row_idx, col_idx, lref) in strl_refs {
+                if let Some(ls) = strl_table.get(&lref) {
+                    let text = ls
+                        .data_str(encoding)
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|| String::from_utf8_lossy(ls.data()).into_owned());
+                    rows[row_idx][col_idx] = Cell::String(text);
+                }
+            }
+        } else {
+            long_string_reader
+                .skip_to_end()
+                .map_err(|err| err.to_string())?;
+        }
         let mut value_label_reader = long_string_reader
             .into_value_label_reader()
             .map_err(|err| err.to_string())?;
@@ -371,7 +388,7 @@ impl Dataset {
         values: Vec<Cell>,
     ) -> Result<(), String> {
         if self.variable_index(&name).is_some() {
-            return Err(format!("variable '{name}' already defined"));
+            return Err(crate::errors::rc_err(110, format!("variable {name} already defined")));
         }
         if values.len() != self.rows.len() {
             return Err(format!(
@@ -605,6 +622,7 @@ impl Dataset {
         }
     }
 
+    #[allow(dead_code)]
     pub fn compress(&mut self) {
         let all: Vec<usize> = (0..self.variables.len()).collect();
         self.compress_columns(&all);

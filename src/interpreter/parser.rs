@@ -253,12 +253,22 @@ pub(super) fn parse_statements(
             }
         }
         let lower_line = line.to_ascii_lowercase();
-        if lower_line == "input" || lower_line.starts_with("input ") {
+        if lower_line == "input"
+            || lower_line.starts_with("input ")
+            || lower_line.starts_with("input,")
+        {
             let header = line[5..].trim().to_string();
             *index += 1;
             let mut data_lines = Vec::new();
             while *index < lines.len() {
                 let current = lines[*index].trim();
+                let cur_low = current.to_ascii_lowercase();
+                if cur_low == "input"
+                    || cur_low.starts_with("input ")
+                    || cur_low.starts_with("input,")
+                {
+                    break;
+                }
                 *index += 1;
                 let mut words = current.split_whitespace();
                 let is_end_mata = words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
@@ -402,6 +412,31 @@ pub(super) fn parse_statements(
                     continue;
                 }
             }
+        }
+        if line.eq_ignore_ascii_case("dyngen {")
+            || (line.ends_with('{') && strip_prefix_word(&line, "dyngen").is_some())
+        {
+            *index += 1;
+            let mut body = Vec::new();
+            let mut qualifiers = String::new();
+            let mut found_close = false;
+            while *index < lines.len() {
+                let current = lines[*index].trim();
+                *index += 1;
+                if let Some(after_brace) = current.strip_prefix('}') {
+                    qualifiers = after_brace.trim().to_string();
+                    found_close = true;
+                    break;
+                }
+                if !current.is_empty() {
+                    body.push(Stmt::Command(current.to_string()));
+                }
+            }
+            if !found_close {
+                return Err("dyngen block is missing closing '}'".to_string());
+            }
+            statements.push(Stmt::DyngenBlock { body, qualifiers });
+            continue;
         }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`
         if line.ends_with('{') {
@@ -1711,7 +1746,37 @@ pub(super) fn collect_rename_pairs(
     new_pattern: &str,
     pairs: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
-    if old_pattern.contains('*') || old_pattern.contains('?') {
+    if old_pattern.contains('#') {
+        // Stata rule 12: `#` matches one or more ASCII digits.
+        let hash_pos = old_pattern.find('#').unwrap();
+        let prefix = &old_pattern[..hash_pos];
+        let suffix = &old_pattern[hash_pos + 1..];
+        let mut matched = false;
+        for variable in &dataset.variables {
+            let vn = &variable.name;
+            if vn.len() > prefix.len() + suffix.len()
+                && vn.starts_with(prefix)
+                && vn.ends_with(suffix)
+            {
+                let digits = &vn[prefix.len()..vn.len() - suffix.len()];
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    let new_name = if new_pattern.contains('#') {
+                        new_pattern.replacen('#', digits, 1)
+                    } else if new_pattern.contains('=') {
+                        new_pattern.replacen('=', vn, 1)
+                    } else {
+                        new_pattern.to_string()
+                    };
+                    pairs.push((vn.clone(), new_name));
+                    matched = true;
+                }
+            }
+        }
+        if !matched {
+            return Err(format!("no variables match rename pattern '{old_pattern}'"));
+        }
+        Ok(())
+    } else if old_pattern.contains('*') || old_pattern.contains('?') {
         let mut matched = false;
         for variable in &dataset.variables {
             if wildcard_match(old_pattern, &variable.name) {
@@ -2930,6 +2995,12 @@ pub(super) fn parse_single_recode_rule(rule: &str) -> Result<RecodeRule, String>
     let (rhs_tok, _) = split_word(rhs_raw);
     let target = if rhs_tok == "." {
         Cell::Missing
+    } else if rhs_tok.len() == 2
+        && rhs_tok.starts_with('.')
+        && rhs_tok.as_bytes()[1].is_ascii_lowercase()
+    {
+        evaluate(rhs_tok, &EvalEnv::scalar("", Path::new(".")))
+            .map_err(|_| format!("invalid recode target '{rhs_tok}'"))?
     } else {
         let num = rhs_tok
             .parse::<f64>()
@@ -4042,6 +4113,14 @@ pub(super) fn stata_percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<String>> {
+    parse_delimited_records_opts(content, sep, false)
+}
+
+pub(super) fn parse_delimited_records_opts(
+    content: &str,
+    sep: char,
+    collapse: bool,
+) -> Vec<Vec<String>> {
     // RFC-4180 stream parser: supports quoted fields containing embedded newlines and `""` escapes.
     let chars: Vec<char> = content.chars().collect();
     let n = chars.len();
@@ -4077,8 +4156,17 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
             in_quotes = true;
             i += 1;
         } else if ch == sep {
-            fields.push(std::mem::take(&mut current));
-            i += 1;
+            if collapse {
+                if !current.is_empty() {
+                    fields.push(std::mem::take(&mut current));
+                }
+                while chars.get(i) == Some(&sep) {
+                    i += 1;
+                }
+            } else {
+                fields.push(std::mem::take(&mut current));
+                i += 1;
+            }
         } else if ch == '\r' || ch == '\n' {
             if ch == '\r' && chars.get(i + 1) == Some(&'\n') {
                 i += 2;
@@ -4086,7 +4174,9 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
                 i += 1;
             }
             if !fields.is_empty() || !current.is_empty() {
-                fields.push(std::mem::take(&mut current));
+                if !collapse || !current.is_empty() {
+                    fields.push(std::mem::take(&mut current));
+                }
                 rows.push(std::mem::take(&mut fields));
             }
         } else {
@@ -4095,7 +4185,9 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
         }
     }
     if !fields.is_empty() || !current.is_empty() {
-        fields.push(current);
+        if !collapse || !current.is_empty() {
+            fields.push(current);
+        }
         rows.push(fields);
     }
     rows
@@ -4981,9 +5073,22 @@ pub(super) fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
                 return ".".to_string();
             }
             let trimmed_fmt = fmt.trim();
-            if trimmed_fmt.ends_with('c') || trimmed_fmt.ends_with('C') {
-                // %9.2fc / %12.0gc: thousands separators
-                return crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
+            if trimmed_fmt.ends_with('c')
+                || trimmed_fmt.ends_with('C')
+                || trimmed_fmt.starts_with("%td")
+                || trimmed_fmt.starts_with("%tc")
+                || trimmed_fmt.starts_with("%tm")
+                || trimmed_fmt.starts_with("%tq")
+                || trimmed_fmt.starts_with("%th")
+                || trimmed_fmt.starts_with("%tw")
+                || trimmed_fmt.starts_with("%ty")
+                || trimmed_fmt.starts_with("%-td")
+                || trimmed_fmt.starts_with("%-tc")
+            {
+                let s = crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
+                if !s.is_empty() {
+                    return s;
+                }
             }
             let spec = fmt.trim_start_matches('%').trim_start_matches('-');
             let lower = spec.to_ascii_lowercase();

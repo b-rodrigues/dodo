@@ -150,8 +150,8 @@ pub fn fit_ols_with_hascons(
         return Err("regress requires at least one regressor or constant".to_string());
     }
 
-    if eff_n < p {
-        return Err(format!("insufficient observations ({eff_n}) for {p} parameters"));
+    if eff_n == 0 {
+        return Err("insufficient observations".to_string());
     }
 
     // Build unweighted design matrix A and response y, and sqrt(w)-scaled versions for QR.
@@ -306,7 +306,7 @@ pub fn fit_ols_with_hascons(
                     }
                 }
             }
-            let vcov = sandwich_matrix(&bread, &meat, 1.0);
+            let vcov = sandwich_matrix(bread, &meat, 1.0);
             let ses = diag_sqrt(&vcov);
             (vcov, ses, None)
         }
@@ -369,7 +369,7 @@ pub fn fit_ols_with_hascons(
                     }
                 }
             }
-            let vcov = sandwich_matrix(&bread, &total_meat, 1.0);
+            let vcov = sandwich_matrix(bread, &total_meat, 1.0);
             let ses = diag_sqrt(&vcov);
             (vcov, ses, Some(min_g))
         }

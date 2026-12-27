@@ -292,7 +292,7 @@ pub(super) fn predict_slogit_prob(
     let n_beta = fitted.extra_e.get("k_beta").and_then(Cell::as_number)? as usize;
     let n_phi = fitted.extra_e.get("k_phi").and_then(Cell::as_number)? as usize;
     let base = fitted.base_outcome?;
-    if dim == 0 || n_beta % dim != 0 {
+    if dim == 0 || !n_beta.is_multiple_of(dim) {
         return None;
     }
     let k_x = n_beta / dim;
@@ -3304,7 +3304,7 @@ impl Interpreter {
                 release: ds.release,
                 byte_order: ds.byte_order,
                 dataset_label: ds.dataset_label.clone(),
-                timestamp: ds.timestamp.clone(),
+                timestamp: ds.timestamp,
                 variables: ds.variables.clone(),
                 rows: b_rows,
                 value_labels: ds.value_labels.clone(),
@@ -5769,7 +5769,7 @@ impl Interpreter {
                     let lbl = if is_simple_factor {
                         if let Some((lvl_part, vname)) = tn.split_once('.') {
                             let code_part = lvl_part
-                                .trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                                .trim_end_matches(['b', 'n', 'o']);
                             if vname != last_factor_var {
                                 println!();
                                 println!("{vname:>12}");
@@ -12272,7 +12272,7 @@ impl Interpreter {
                 .map(|e| (0..ds.row_count()).map(|r| ds.rows[r][dcols[e]].clone()).collect())
                 .collect();
             let saved_types: Vec<VariableType> = (0..m_eq)
-                .map(|e| ds.variables[dcols[e]].storage_type.clone())
+                .map(|e| ds.variables[dcols[e]].storage_type)
                 .collect();
             (dcols, dnames, acols, smask, ridx, y_mat, saved_y, saved_types)
         };
@@ -12540,7 +12540,7 @@ impl Interpreter {
         // Unconditionally restore dependent variable columns, storage types, and temp matrix
         if let Some(ds_mut) = self.dataset.as_mut() {
             for (e, &dc) in dep_cols.iter().enumerate() {
-                ds_mut.variables[dc].storage_type = saved_types[e].clone();
+                ds_mut.variables[dc].storage_type = saved_types[e];
                 for (r, cell) in saved_y[e].iter().enumerate() {
                     if let Some(row) = ds_mut.rows.get_mut(r) {
                         if let Some(slot) = row.get_mut(dc) {

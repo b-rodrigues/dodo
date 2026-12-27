@@ -1093,12 +1093,12 @@ impl Interpreter {
             .collect();
 
         let (lines, width) = if let Some(l) = lines_opt {
-            if l == 0 || span % l != 0 {
+            if l == 0 || !span.is_multiple_of(l) {
                 return Err(rc_err(198, format!("lines({l}) must divide {span}")));
             }
             (l, span / l)
         } else if let Some(w) = width_opt {
-            if w == 0 || span % w != 0 {
+            if w == 0 || !span.is_multiple_of(w) {
                 return Err(rc_err(198, format!("width({w}) must divide {span}")));
             }
             (span / w, w)
@@ -6420,13 +6420,23 @@ impl Interpreter {
         let mask = self.selected_mask(ds, &qualifiers)?;
         let (mut lt, mut eq, mut gt, mut m1, mut m2, mut mb) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
         let mut diffs = Vec::new();
+        let mut diffs_lt = Vec::new();
+        let mut diffs_gt = Vec::new();
         for (r, &sel) in mask.iter().enumerate() {
             if !sel { continue; }
             match (ds.rows[r][c1].as_number(), ds.rows[r][c2].as_number()) {
                 (Some(a), Some(b)) => {
                     let d = a - b;
                     diffs.push(d);
-                    if d < 0.0 { lt += 1; } else if d > 0.0 { gt += 1; } else { eq += 1; }
+                    if d < 0.0 {
+                        lt += 1;
+                        diffs_lt.push(d);
+                    } else if d > 0.0 {
+                        gt += 1;
+                        diffs_gt.push(d);
+                    } else {
+                        eq += 1;
+                    }
                 }
                 (None, Some(_)) => m1 += 1,
                 (Some(_), None) => m2 += 1,
@@ -6435,21 +6445,42 @@ impl Interpreter {
         }
         let joint = lt + eq + gt;
         let total = joint + m1 + m2 + mb;
-        let (d_min, d_mean, d_max) = if !diffs.is_empty() {
-            let mn = diffs.iter().copied().fold(f64::INFINITY, f64::min);
-            let mx = diffs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let mu = diffs.iter().sum::<f64>() / (diffs.len() as f64);
-            (mn, mu, mx)
-        } else {
-            (f64::NAN, f64::NAN, f64::NAN)
+        let stats = |v: &[f64]| {
+            if v.is_empty() {
+                (f64::NAN, f64::NAN, f64::NAN)
+            } else {
+                let mn = v.iter().copied().fold(f64::INFINITY, f64::min);
+                let mx = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let mu = v.iter().sum::<f64>() / (v.len() as f64);
+                (mn, mu, mx)
+            }
         };
+        let (d_min, d_mean, d_max) = stats(&diffs);
+        let (lt_min, lt_mean, lt_max) = stats(&diffs_lt);
+        let (gt_min, gt_mean, gt_max) = stats(&diffs_gt);
         if !quiet {
             println!("                                        ---------- Difference ----------");
             println!("                            Count       Minimum      Average     Maximum");
             println!("------------------------------------------------------------------------");
-            if lt > 0 { println!("{:<24}{lt:>9}", format!("{}<{}", names[0], names[1])); }
-            if eq > 0 { println!("{:<24}{eq:>9}", format!("{}=={}", names[0], names[1])); }
-            if gt > 0 { println!("{:<24}{gt:>9}", format!("{}>{}", names[0], names[1])); }
+            if lt > 0 {
+                println!(
+                    "{:<24}{lt:>9}   {:>11}  {:>11}  {:>11}",
+                    format!("{}<{}", names[0], names[1]),
+                    coef_table::fmt_g(lt_min, 9),
+                    coef_table::fmt_g(lt_mean, 9),
+                    coef_table::fmt_g(lt_max, 9)
+                );
+            }
+            if eq > 0 { println!("{:<24}{eq:>9}", format!("{}={}", names[0], names[1])); }
+            if gt > 0 {
+                println!(
+                    "{:<24}{gt:>9}   {:>11}  {:>11}  {:>11}",
+                    format!("{}>{}", names[0], names[1]),
+                    coef_table::fmt_g(gt_min, 9),
+                    coef_table::fmt_g(gt_mean, 9),
+                    coef_table::fmt_g(gt_max, 9)
+                );
+            }
             println!("                       ----------");
             println!(
                 "Jointly defined         {joint:>9}   {:>11}  {:>11}  {:>11}",
