@@ -200,6 +200,9 @@ enum Stmt {
         frame_name: String,
         body: Vec<Stmt>,
     },
+    DyngenBlock {
+        body: Vec<Stmt>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -997,6 +1000,9 @@ impl Interpreter {
                     if !matches!(flow, Flow::Normal) {
                         return Ok(flow);
                     }
+                }
+                Stmt::DyngenBlock { body } => {
+                    self.exec_dyngen(body)?;
                 }
             }
         }
@@ -1993,7 +1999,14 @@ impl Interpreter {
                     path.set_extension("dta");
                 }
                 if path.exists() && !replace {
-                    return Err(format!("file already exists: {} (specify , replace)", path.display()));
+                    let shown = if path.extension().is_some() && !raw_path.contains('.') {
+                        format!("{raw_path}.dta")
+                    } else {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| raw_path.to_string())
+                    };
+                    return Err(rc_err(602, format!("file {shown} already exists")));
                 }
                 if let Some(parent) = path.parent() {
                     if !parent.exists() {
@@ -2032,8 +2045,15 @@ impl Interpreter {
                     let _ = fs::remove_file(&temp_path);
                     return Err(format!("{}: {error}", path.display()));
                 }
+                self.globals
+                    .insert("S_FN".to_string(), path.display().to_string());
+                self.data_changed = false;
                 if !quiet {
-                    let shown = if path.extension().is_some() && !raw_path.contains('.') {
+                    let shown = if main.trim().is_empty() {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| raw_path.to_string())
+                    } else if path.extension().is_some() && !raw_path.contains('.') {
                         format!("{raw_path}.dta")
                     } else {
                         raw_path.to_string()

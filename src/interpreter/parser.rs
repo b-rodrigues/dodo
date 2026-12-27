@@ -403,6 +403,14 @@ pub(super) fn parse_statements(
                 }
             }
         }
+        if line.eq_ignore_ascii_case("dyngen {")
+            || (line.ends_with('{') && strip_prefix_word(&line, "dyngen").is_some())
+        {
+            *index += 1;
+            let body = parse_statements(lines, index, true, depth + 1)?;
+            statements.push(Stmt::DyngenBlock { body });
+            continue;
+        }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`
         if line.ends_with('{') {
             if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {

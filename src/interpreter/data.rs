@@ -3485,6 +3485,17 @@ impl Interpreter {
                 if self.current_frame != "default" && temp_using_ds.is_none() {
                     println!("Frame: {}", self.current_frame);
                 }
+                if temp_using_ds.is_none() {
+                    if let Some(sfn) = self.globals.get("S_FN") {
+                        if !sfn.is_empty() {
+                            let disp = std::path::Path::new(sfn)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| sfn.clone());
+                            println!("Contains data from {disp}");
+                        }
+                    }
+                }
                 if dataset.dataset_label.is_empty() {
                     println!("Observations: {:>10}", coef_table::fmt_int_commas(n));
                 } else {
@@ -3530,6 +3541,9 @@ impl Interpreter {
                     }
                 }
                 println!("Sorted by: {sortlist}");
+                if temp_using_ds.is_none() && self.data_changed && k > 0 {
+                    println!("     Note: Dataset has changed since last saved.");
+                }
             }
         }
         Ok(())

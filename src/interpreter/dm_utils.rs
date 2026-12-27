@@ -1384,4 +1384,78 @@ impl Interpreter {
         self.data_changed = true;
         Ok(())
     }
+
+    /// `[D] dyngen { update var = exp [, missval(#)] ... }`
+    /// Evaluates coupled updates observation by observation in row order.
+    pub(super) fn exec_dyngen(&mut self, body: &[Stmt]) -> Result<(), String> {
+        // Parse each `update var = exp [, missval(val)]` line
+        let mut updates: Vec<(usize, String, Option<String>)> = Vec::new();
+        {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            for stmt in body {
+                let raw_line = match stmt {
+                    Stmt::Command(line) => line.trim(),
+                    _ => {
+                        return Err(rc_err(
+                            198,
+                            "dyngen block currently supports update statements",
+                        ));
+                    }
+                };
+                if raw_line.is_empty() {
+                    continue;
+                }
+                let (kw, after_kw) = split_word(raw_line);
+                if !kw.eq_ignore_ascii_case("update") {
+                    return Err(rc_err(
+                        198,
+                        format!("dyngen expected 'update', found '{kw}'"),
+                    ));
+                }
+                let (main, opts) = split_comma(after_kw);
+                let eq_pos = main
+                    .find('=')
+                    .ok_or_else(|| rc_err(198, "dyngen update requires '='"))?;
+                let vname = main[..eq_pos].trim();
+                let expr_str = main[eq_pos + 1..].trim().to_string();
+                let col = ds.column_index(vname)?;
+                let mut missval_expr: Option<String> = None;
+                for opt in split_option_tokens(opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["missval", "miss", "mv"]) {
+                        missval_expr = Some(inner.trim().to_string());
+                    } else {
+                        return Err(rc_err(
+                            198,
+                            format!("dyngen update option is not implemented: {opt}"),
+                        ));
+                    }
+                }
+                updates.push((col, expr_str, missval_expr));
+            }
+        }
+        let n = self.dataset.as_ref().unwrap().row_count();
+        for r in 0..n {
+            for (col, expr_str, missval_expr) in &updates {
+                let evaluated = {
+                    let ds = self.dataset.as_ref().unwrap();
+                    let env = self.row_env(ds, r);
+                    let mut val = evaluate(expr_str, &env)?;
+                    if matches!(val, Cell::Missing | Cell::ExtendedMissing(_)) {
+                        if let Some(mv_e) = missval_expr {
+                            val = evaluate(mv_e, &env)?;
+                        }
+                    }
+                    val
+                };
+                let ds = self.dataset.as_mut().unwrap();
+                let stype = ds.variables[*col].storage_type;
+                ds.rows[r][*col] = crate::dataset::coerce_cell(evaluated, stype);
+            }
+        }
+        self.data_changed = true;
+        Ok(())
+    }
 }
