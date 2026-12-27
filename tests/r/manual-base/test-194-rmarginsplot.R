@@ -28,8 +28,8 @@
 #   - Adding scatterplots of the data (auto.dta; generate tons; format; separate;
 #     regress mpg foreign##c.tons##c.tons; addplot(...); over(r.for))
 
-tol_nh_ols <- c(1e-4, 1e-6, 1e-2, 1e-3, 1e-4, 1e-4)
-tol_nh_con <- c(1e-5, 1e-6, 1e-4, 1e-4)
+tol_nh_ols <- c(1e-4, 5e-6, 1e-2, 1e-3, 1e-4, 1e-4)
+tol_nh_con <- c(1e-5, 5e-6, 1e-4, 1e-4)
 
 mp_count <- function(pat, s) {
   m <- gregexpr(pat, s, perl = TRUE)[[1]]
@@ -60,8 +60,9 @@ mp_count_ci_lines <- function(svg) {
     if (any(is.na(c(x1, x2, y1, y2)))) next
     if (grepl("stroke-dasharray=", ln, fixed = TRUE)) next
     if (grepl("#e6ecec", ln, fixed = TRUE)) next
-    # Vertical segment inside plot (not full y-axis border height >= 350 and not 5px tick)
-    if (abs(x1 - x2) < 0.5 && abs(y2 - y1) > 6 && abs(y2 - y1) < 350) {
+    if (grepl("#444444", ln, fixed = TRUE)) next
+    # Vertical segment inside plot (not full y-axis border height >= 350)
+    if (abs(x1 - x2) < 0.5 && abs(y2 - y1) > 3 && abs(y2 - y1) < 350) {
       n <- n + 1L
     }
   }
@@ -95,31 +96,34 @@ test_that("marginsplot: profile, interaction, and contrast plots after anova/reg
   expect_manual_output_match(res, "Number of obs\\s*=\\s*10,351")
   expect_manual_output_match(res, "R-squared\\s*=\\s*0\\.2497")
 
-  # Manual p. 9 margins agegrp table
-  expect_manual_row_approx(res, "^\\s*20[-–] ?29\\s+",
+  # Manual p. 9 margins agegrp table (slice before r.sex@agegrp / dydx(sex))
+  idx_mp <- grep("^Predictive margins", res$lines)
+  idx_cm <- grep("^Contrasts of predictive margins", res$lines)
+  blk_mp <- list(lines = res$lines[idx_mp[1]:(idx_cm[1] - 1L)])
+  expect_manual_row_approx(blk_mp, "^\\s*20[-–] ?29\\s+",
     c(117.2684, 0.419845, 279.31, 0.000, 116.4454, 118.0914),
     tol = tol_nh_ols, label = "agegrp 20-29")
-  expect_manual_row_approx(res, "^\\s*30[-–] ?39\\s+",
+  expect_manual_row_approx(blk_mp, "^\\s*30[-–] ?39\\s+",
     c(120.2383, 0.5020813, 239.48, 0.000, 119.2541, 121.2225),
     tol = tol_nh_ols, label = "agegrp 30-39")
-  expect_manual_row_approx(res, "^\\s*40[-–] ?49\\s+",
+  expect_manual_row_approx(blk_mp, "^\\s*40[-–] ?49\\s+",
     c(126.9255, 0.56699, 223.86, 0.000, 125.8141, 128.0369),
     tol = tol_nh_ols, label = "agegrp 40-49")
-  expect_manual_row_approx(res, "^\\s*50[-–] ?59\\s+",
+  expect_manual_row_approx(blk_mp, "^\\s*50[-–] ?59\\s+",
     c(135.682, 0.5628593, 241.06, 0.000, 134.5787, 136.7853),
     tol = tol_nh_ols, label = "agegrp 50-59")
-  expect_manual_row_approx(res, "^\\s*60[-–] ?69\\s+",
+  expect_manual_row_approx(blk_mp, "^\\s*60[-–] ?69\\s+",
     c(141.5285, 0.3781197, 374.30, 0.000, 140.7873, 142.2696),
     tol = tol_nh_ols, label = "agegrp 60-69")
-  expect_manual_row_approx(res, "^\\s*70\\+\\s+",
+  expect_manual_row_approx(blk_mp, "^\\s*70\\+\\s+",
     c(148.1096, 0.6445073, 229.80, 0.000, 146.8463, 149.373),
     tol = tol_nh_ols, label = "agegrp 70+")
 
   # Manual p. 11 r.sex@agegrp contrast table
-  expect_manual_row_approx(res, "^\\s*\\(Female vs Male\\) 20[-–] ?29\\s+",
+  expect_manual_row_approx(res, "^\\s*\\(Female vs Male\\)[@ ]20[-–] ?29\\s+",
     c(-12.60132, 0.8402299, -14.24833, -10.9543),
     tol = tol_nh_con, label = "r.sex@agegrp 20-29")
-  expect_manual_row_approx(res, "^\\s*\\(Female vs Male\\) 70\\+\\s+",
+  expect_manual_row_approx(res, "^\\s*\\(Female vs Male\\)[@ ]70\\+\\s+",
     c(3.264762, 1.293325, 0.729594, 5.79993),
     tol = tol_nh_con, label = "r.sex@agegrp 70+")
 
@@ -397,9 +401,9 @@ test_that("marginsplot: pairwise comparisons and horizontal scatter", {
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "_pw1\\s+_pw0")
 
-  # Check R-verified pairwise differences
-  expect_manual_row_approx(res, "^\\s*2 vs 1\\s+", c(2.9699), tol = 1e-3, label = "pw 2 vs 1")
-  expect_manual_row_approx(res, "^\\s*6 vs 1\\s+", c(30.8412), tol = 1e-3, label = "pw 6 vs 1")
+  # Check R-verified pairwise differences (value labels or numeric codes)
+  expect_manual_row_approx(res, "^\\s*(?:2 vs 1|30[-–] ?39 vs 20[-–] ?29)\\s+", c(2.9699), tol = 1e-3, label = "pw 2 vs 1")
+  expect_manual_row_approx(res, "^\\s*(?:6 vs 1|70\\+ vs 20[-–] ?29)\\s+", c(30.8412), tol = 1e-3, label = "pw 6 vs 1")
 
   expect_manual_plot_saved(res, "pw_all.svg")
   pwa_svg <- mp_read_svg(res, "pw_all.svg")

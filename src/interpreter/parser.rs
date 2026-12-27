@@ -3575,10 +3575,9 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(name)
         .trim();
-    // Normalize Stata `[eq]var` and `/eq` syntax into `eq:var` / `eq:_cons`.
-    let normalized = if let Some(eq) = cleaned.strip_prefix('/') {
-        Some(format!("{eq}:_cons"))
-    } else if let Some(rest) = cleaned.strip_prefix('[') {
+    // Normalize Stata `[eq]var` syntax into `eq:var`, and allow `/name` and `name:_cons`
+    // to match each other since estimators may store ancillary/cutpoint parameters either way.
+    let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
             let var = rest[close + 1..].trim();
@@ -3594,6 +3593,16 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let target = normalized.as_deref().unwrap_or(cleaned);
+    let alt_target = if let Some(eq) = target.strip_prefix('/') {
+        let eq = eq.trim();
+        (!eq.is_empty()).then(|| format!("{eq}:_cons"))
+    } else if let Some((eq, var)) = target.split_once(':') {
+        let eq = eq.trim();
+        let var = var.trim();
+        (!eq.is_empty() && var.eq_ignore_ascii_case("_cons")).then(|| format!("/{eq}"))
+    } else {
+        None
+    };
     let canon_factor = |s: &str| -> String {
         s.split('#')
             .map(|part| {
@@ -3616,6 +3625,15 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .position(|p| p.eq_ignore_ascii_case(target) || canon_factor(p) == target_canon)
     {
         return Ok(pos);
+    }
+    if let Some(alt) = alt_target.as_deref() {
+        let alt_canon = canon_factor(alt);
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(alt) || canon_factor(p) == alt_canon)
+        {
+            return Ok(pos);
+        }
     }
     // Also match `#` interactions regardless of part order and optional `c.` prefix
     // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`).

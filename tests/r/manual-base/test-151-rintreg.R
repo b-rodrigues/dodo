@@ -5,6 +5,9 @@
 # regression of wages on demographic characteristics:
 #   intreg wage1 wage2 age c.age#c.age i.nev_mar i.rural school tenure
 #
+# Technical note compares with ordered probit on wagecat:
+#   oprobit wagecat age c.age#c.age i.nev_mar i.rural school tenure
+#
 # The example then models log wages for the same interval-censored outcome:
 #   generate logwage1 = log(wage1)
 #   generate logwage2 = log(wage2)
@@ -76,4 +79,49 @@ test_that("intreg: R oracle validates censoring counts", {
   expect_equal(sum(!is.na(d$wage1) & is.na(d$wage2)), 6)
   expect_equal(sum(!is.na(d$wage1) & !is.na(d$wage2) & d$wage1 != d$wage2), 468)
   expect_equal(sum(!is.na(d$wage1) & !is.na(d$wage2) & d$wage1 == d$wage2), 0)
+})
+
+test_that("intreg: technical note oprobit comparison on wagecat", {
+  res <- run_manual_example(
+    c(
+      'use "womenwage2.dta", clear',
+      "oprobit wagecat age c.age#c.age i.nev_mar i.rural school tenure",
+      'display "E_N=" e(N)',
+      'display "E_LL=" e(ll)',
+      'display "E_CHI2=" e(chi2)',
+      'display "E_R2P=" e(r2_p)'
+    ),
+    data = "womenwage2"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  # Exact Stata 19 manual output ([R] intreg p. 6).
+  expect_manual_output_match(res, "Ordered probit regression\\s+Number of obs\\s*=\\s*488")
+  expect_manual_output_match(res, "LR chi2\\(6\\)\\s*=\\s*235\\.68")
+  expect_manual_output_match(res, "Prob > chi2\\s*=\\s*0\\.0000")
+  expect_manual_output_match(res, "Log likelihood = -763\\.31049\\s+Pseudo R2\\s*=\\s*0\\.1337")
+  expect_manual_output_match(res, "wagecat\\s+Coefficient\\s+Std\\. err\\.\\s+z\\s+P>\\|z\\|\\s+\\[95% conf\\. interval\\]")
+
+  expect_manual_output_match(res, "age\\s+\\.1674519\\s+\\.0620333\\s+2\\.70\\s+0\\.007\\s+\\.0458689\\s+\\.289035")
+  expect_manual_output_match(res, "c\\.age#c\\.age\\s+-\\.0027983\\s+\\.0010214\\s+-2\\.74\\s+0\\.006\\s+-\\.0048001\\s+-\\.0007964")
+  expect_manual_output_match(res, "(?:1\\.nev_mar|1)\\s+-\\.0046417\\s+\\.1126737\\s+-0\\.04\\s+0\\.967\\s+-\\.225478\\s+\\.2161946")
+  expect_manual_output_match(res, "(?:1\\.rural|1)\\s+-\\.5270036\\s+\\.1100449\\s+-4\\.79\\s+0\\.000\\s+-\\.7426875\\s+-\\.3113196")
+  expect_manual_output_match(res, "school\\s+\\.2010587\\s+\\.0201189\\s+9\\.99\\s+0\\.000\\s+\\.1616263\\s+\\.2404911")
+  expect_manual_output_match(res, "tenure\\s+\\.0989916\\s+\\.0147887\\s+6\\.69\\s+0\\.000\\s+\\.0700063\\s+\\.127977")
+
+  expect_manual_output_match(res, "/cut1\\s+2\\.650637\\s+\\.8957245\\s+\\.8950495\\s+4\\.406225")
+  expect_manual_output_match(res, "/cut2\\s+3\\.941018\\s+\\.8979167\\s+2\\.181134\\s+5\\.700903")
+  expect_manual_output_match(res, "/cut3\\s+5\\.085205\\s+\\.9056582\\s+3\\.310148\\s+6\\.860263")
+  expect_manual_output_match(res, "/cut4\\s+5\\.875534\\s+\\.9120933\\s+4\\.087864\\s+7\\.663204")
+  expect_manual_output_match(res, "/cut5\\s+6\\.468723\\s+\\.918117\\s+4\\.669247\\s+8\\.268199")
+  expect_manual_output_match(res, "/cut6\\s+6\\.922726\\s+\\.9215455\\s+5\\.11653\\s+8\\.728922")
+  expect_manual_output_match(res, "/cut7\\s+7\\.34471\\s+\\.9237628\\s+5\\.534168\\s+9\\.155252")
+  expect_manual_output_match(res, "/cut8\\s+7\\.963441\\s+\\.9338881\\s+6\\.133054\\s+9\\.793828")
+
+  expect_equal(manual_num(res, "E_N"), 488)
+  expect_equal(manual_num(res, "E_LL"), -763.31049, tolerance = 5e-5)
+  expect_equal(manual_num(res, "E_CHI2"), 235.68, tolerance = 5e-3)
+  expect_equal(manual_num(res, "E_R2P"), 0.1337, tolerance = 5e-5)
 })

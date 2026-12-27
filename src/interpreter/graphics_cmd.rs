@@ -1,5 +1,101 @@
 use super::*;
 
+// Fan & Gijbels (1996) rule-of-thumb bandwidth per [R] lpoly eq. (3):
+// fit global polynomial of degree p_eff + 3 (using p_eff = p+1 when p is even)
+// with trimming indicator w0 on [min + 0.05*range, max - 0.05*range].
+fn lpoly_rot_bandwidth(
+    xs: &[f64],
+    ys: &[f64],
+    degree: usize,
+    kernel: &str,
+    xmin: f64,
+    xmax: f64,
+    rng: f64,
+) -> f64 {
+    let n = xs.len();
+    let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
+    let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
+    let cols = q + 1;
+    let mut xtx = vec![vec![0.0_f64; cols]; cols];
+    let mut xty = vec![0.0_f64; cols];
+    let xmean = xs.iter().sum::<f64>() / (n as f64);
+    let xvar = xs.iter().map(|x| (x - xmean) * (x - xmean)).sum::<f64>()
+        / (n.saturating_sub(1).max(1) as f64);
+    let xsd = xvar.sqrt().max(1e-12);
+    for i in 0..n {
+        let z = (xs[i] - xmean) / xsd;
+        let mut pw = vec![1.0_f64; cols];
+        for j in 1..cols {
+            pw[j] = pw[j - 1] * z;
+        }
+        for a in 0..cols {
+            xty[a] += pw[a] * ys[i];
+            for b in 0..cols {
+                xtx[a][b] += pw[a] * pw[b];
+            }
+        }
+    }
+    let beta = crate::regression::invert_matrix(&xtx).map(|inv| {
+        let mut b = vec![0.0_f64; cols];
+        for a in 0..cols {
+            for c in 0..cols {
+                b[a] += inv[a][c] * xty[c];
+            }
+        }
+        b
+    }).unwrap_or_else(|_| vec![0.0; cols]);
+    let w0_lo = xmin + 0.05 * rng;
+    let w0_hi = xmax - 0.05 * rng;
+    let mut rss = 0.0;
+    let deriv_order = (p_eff + 1).min(q);
+    let sd_pow = xsd.powi(deriv_order as i32);
+    for i in 0..n {
+        let z = (xs[i] - xmean) / xsd;
+        let mut pred = 0.0;
+        let mut zp = 1.0;
+        for j in 0..cols {
+            pred += beta[j] * zp;
+            zp *= z;
+        }
+        rss += (ys[i] - pred).powi(2);
+    }
+    // Integrate {m^(p+1)(x)}^2 uniformly over the trimmed interval [w0_lo, w0_hi]
+    // using the midpoint rule so the ROT selector matches Stata 19's lpoly eq. (3).
+    let n_quad = 200usize;
+    let dx = (w0_hi - w0_lo) / (n_quad as f64);
+    let mut sum_d2 = 0.0;
+    for m in 0..n_quad {
+        let xq = w0_lo + (m as f64 + 0.5) * dx;
+        let z = (xq - xmean) / xsd;
+        let mut d = 0.0;
+        for j in deriv_order..cols {
+            let mut fac = 1.0;
+            for k in 0..deriv_order {
+                fac *= (j - k) as f64;
+            }
+            d += beta[j] * fac * z.powi((j - deriv_order) as i32);
+        }
+        let d_orig = d / sd_pow;
+        sum_d2 += d_orig * d_orig;
+    }
+    let mean_d2 = sum_d2 / (n_quad as f64);
+    let sigma2 = (rss / (n.max(1) as f64)).max(1e-12);
+    let c_kp = match (kernel, p_eff) {
+        ("epanechnikov" | "epan", 1) => 0.76866,
+        ("epanechnikov" | "epan", 3) => 1.45037,
+        ("epan2", 1) => 1.71877,
+        ("epan2", 3) => 3.24313,
+        ("gaussian" | "normal", 1) => 0.77639,
+        ("gaussian" | "normal", 3) => 1.16018,
+        _ => 1.0,
+    };
+    if mean_d2 > 1e-18 {
+        c_kp * (sigma2 / ((n as f64) * mean_d2)).powf(1.0 / ((2 * p_eff + 3) as f64))
+    } else {
+        0.2 * rng
+    }
+}
+
 fn normalize_kdensity_kernel(raw: &str) -> String {
     let kl = raw.trim().to_ascii_lowercase();
     match kl.as_str() {
@@ -504,6 +600,7 @@ impl Interpreter {
                 let mut deg: usize = 0;
                 let mut bw_opt: Option<f64> = None;
                 let mut kern = "epanechnikov".to_string();
+                let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
                     if let Some(inner) = parse_paren_option(&opt, &["degree", "deg"]) {
                         deg = inner.trim().parse::<usize>().unwrap_or(0);
@@ -511,6 +608,14 @@ impl Interpreter {
                         bw_opt = inner.trim().parse::<f64>().ok();
                     } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "k"]) {
                         kern = inner.trim().to_ascii_lowercase();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color"]) {
+                        style.color = crate::graphics::parse_stata_color(&inner);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
+                        if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
+                            style.dasharray = da;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
                     }
                 }
                 let (xs, ys, xn) = {
@@ -536,7 +641,9 @@ impl Interpreter {
                     let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
                     let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                     let rng = (xmax - xmin).max(1e-12);
-                    let bw = bw_opt.unwrap_or(0.2 * rng);
+                    let bw = bw_opt.unwrap_or_else(|| {
+                        lpoly_rot_bandwidth(&xs, &ys, deg, &kern, xmin, xmax, rng)
+                    });
                     let ng = xs.len().min(50).max(2);
                     let step = rng / ((ng - 1) as f64);
                     let gxs: Vec<f64> = (0..ng).map(|i| xmin + i as f64 * step).collect();
@@ -563,12 +670,16 @@ impl Interpreter {
                             .map(|inv| (0..p1).map(|c| inv[0][c] * xty[c]).sum::<f64>())
                             .unwrap_or(0.0)
                     }).collect();
+                    while gopts.series_styles.len() < all_series.len() {
+                        gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                    }
                     all_series.push(crate::graphics::Series {
                         label: "lpoly smooth".to_string(),
                         kind: crate::graphics::PlotKind::Line,
                         xs: gxs,
                         ys: gys,
                     });
+                    gopts.series_styles.push(style);
                 }
                 continue;
             }
@@ -1158,84 +1269,8 @@ impl Interpreter {
         let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
         let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let rng = (xmax - xmin).max(1e-12);
-        // Fan & Gijbels (1996) rule-of-thumb bandwidth per [R] lpoly eq. (3):
-        // fit global polynomial of degree p_eff + 3 (using p_eff = p+1 when p is even)
-        // with trimming indicator w0 on [min + 0.05*range, max - 0.05*range].
         let bw = bw_opt.unwrap_or_else(|| {
-            let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
-            let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
-            let cols = q + 1;
-            let mut xtx = vec![vec![0.0_f64; cols]; cols];
-            let mut xty = vec![0.0_f64; cols];
-            let xmean = xs.iter().sum::<f64>() / (n as f64);
-            let xvar = xs.iter().map(|x| (x - xmean) * (x - xmean)).sum::<f64>()
-                / (n.saturating_sub(1).max(1) as f64);
-            let xsd = xvar.sqrt().max(1e-12);
-            for i in 0..n {
-                let z = (xs[i] - xmean) / xsd;
-                let mut pw = vec![1.0_f64; cols];
-                for j in 1..cols {
-                    pw[j] = pw[j - 1] * z;
-                }
-                for a in 0..cols {
-                    xty[a] += pw[a] * ys[i];
-                    for b in 0..cols {
-                        xtx[a][b] += pw[a] * pw[b];
-                    }
-                }
-            }
-            let beta = crate::regression::invert_matrix(&xtx).map(|inv| {
-                let mut b = vec![0.0_f64; cols];
-                for a in 0..cols {
-                    for c in 0..cols {
-                        b[a] += inv[a][c] * xty[c];
-                    }
-                }
-                b
-            }).unwrap_or_else(|_| vec![0.0; cols]);
-            let w0_lo = xmin + 0.05 * rng;
-            let w0_hi = xmax - 0.05 * rng;
-            let mut rss = 0.0;
-            let mut sum_d2 = 0.0;
-            let deriv_order = (p_eff + 1).min(q);
-            let sd_pow = xsd.powi(deriv_order as i32);
-            for i in 0..n {
-                let z = (xs[i] - xmean) / xsd;
-                let mut pred = 0.0;
-                let mut zp = 1.0;
-                for j in 0..cols {
-                    pred += beta[j] * zp;
-                    zp *= z;
-                }
-                rss += (ys[i] - pred).powi(2);
-                if xs[i] >= w0_lo && xs[i] <= w0_hi {
-                    let mut d = 0.0;
-                    for j in deriv_order..cols {
-                        let mut fac = 1.0;
-                        for k in 0..deriv_order {
-                            fac *= (j - k) as f64;
-                        }
-                        d += beta[j] * fac * z.powi((j - deriv_order) as i32);
-                    }
-                    let d_orig = d / sd_pow;
-                    sum_d2 += d_orig * d_orig;
-                }
-            }
-            let sigma2 = (rss / ((n - cols).max(1) as f64)).max(1e-12);
-            let c_kp = match (kernel.as_str(), p_eff) {
-                ("epanechnikov" | "epan", 1) => 0.76866,
-                ("epanechnikov" | "epan", 3) => 1.45037,
-                ("epan2", 1) => 1.71877,
-                ("epan2", 3) => 3.24313,
-                ("gaussian" | "normal", 1) => 0.77639,
-                ("gaussian" | "normal", 3) => 1.16018,
-                _ => 1.0,
-            };
-            if sum_d2 > 1e-18 {
-                c_kp * (sigma2 * (w0_hi - w0_lo) / sum_d2).powf(1.0 / ((2 * p_eff + 3) as f64))
-            } else {
-                0.2 * rng
-            }
+            lpoly_rot_bandwidth(&xs, &ys, degree, &kernel, xmin, xmax, rng)
         });
         let gxs: Vec<f64> = if let Some(av) = at_vals {
             av
@@ -3427,6 +3462,15 @@ impl Interpreter {
                 _ => None,
             })
             .unwrap_or_default();
+        let r_over = self
+            .r_results
+            .get("over")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.trim().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let over_vars: Vec<String> = split_names(&r_over);
         let est_cmd = self
             .r_results
             .get("est_cmd")
@@ -3464,7 +3508,12 @@ impl Interpreter {
             || r_title
                 .as_deref()
                 .is_some_and(|t| t.to_ascii_lowercase().contains("marginal effect"));
-        let is_contrast = matches!(self.r_results.get("cmd"), Some(Cell::String(s)) if s == "contrast")
+        let is_pwcompare = matches!(
+            self.r_results.get("cmd"),
+            Some(Cell::String(s)) if s.eq_ignore_ascii_case("pwcompare")
+        );
+        let is_contrast = is_pwcompare
+            || matches!(self.r_results.get("cmd"), Some(Cell::String(s)) if s == "contrast")
             || r_title
                 .as_deref()
                 .is_some_and(|t| t.to_ascii_lowercase().starts_with("contrast"))
@@ -3531,27 +3580,32 @@ impl Interpreter {
 
         // Compose unique identifying variable list for results-window message
         let mut id_vars: Vec<String> = Vec::new();
-        for av in &varying_at_names {
-            if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(av)) {
-                id_vars.push(av.clone());
+        if is_pwcompare && estimates.len() >= 2 && self.r_matrices.contains_key("V") {
+            id_vars.push("_pw1".to_string());
+            id_vars.push("_pw0".to_string());
+        } else {
+            for av in &varying_at_names {
+                if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(av)) {
+                    id_vars.push(av.clone());
+                }
             }
-        }
-        for mv in split_names(&r_margin_vars) {
-            if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&mv)) {
-                id_vars.push(mv);
+            for mv in split_names(&r_margin_vars) {
+                if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&mv)) {
+                    id_vars.push(mv);
+                }
             }
-        }
-        if id_vars.is_empty() && self.r_matrices.contains_key("at") {
-            id_vars.push("_at".to_string());
-        }
-        if id_vars.is_empty() && is_after_proportion {
-            if let Some(Cell::String(vl)) = self.e_results.get("varlist") {
-                id_vars.extend(split_names(vl));
+            if id_vars.is_empty() && self.r_matrices.contains_key("at") {
+                id_vars.push("_at".to_string());
             }
-            if let Some(Cell::String(ov)) = self.e_results.get("over") {
-                for v in split_names(ov) {
-                    if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
-                        id_vars.push(v);
+            if id_vars.is_empty() && is_after_proportion {
+                if let Some(Cell::String(vl)) = self.e_results.get("varlist") {
+                    id_vars.extend(split_names(vl));
+                }
+                if let Some(Cell::String(ov)) = self.e_results.get("over") {
+                    for v in split_names(ov) {
+                        if !id_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
+                            id_vars.push(v);
+                        }
                     }
                 }
             }
@@ -3575,7 +3629,110 @@ impl Interpreter {
         let mut dim_names: Vec<String> = Vec::new();
         let mut points: Vec<MpPoint> = Vec::with_capacity(m_len);
 
-        if all_have_at {
+        if is_pwcompare && m_len >= 2 && self.r_matrices.contains_key("V") {
+            let vm = self.r_matrices.get("V").unwrap();
+            if vm.rows == m_len && vm.cols == m_len {
+                let mut codes: Vec<String> = (1..=m_len).map(|i| i.to_string()).collect();
+                if let Some(b_vs) = self.r_matrices.get("b_vs") {
+                    let mut p = 0usize;
+                    for i in 0..m_len {
+                        for j in (i + 1)..m_len {
+                            if let Some(cn) = b_vs.col_names.get(p) {
+                                let core = cn.split('.').next().unwrap_or(cn.as_str());
+                                if let Some((jc, ic)) = core.split_once("vs") {
+                                    if !ic.is_empty() && !jc.is_empty() {
+                                        codes[i] = ic.to_string();
+                                        codes[j] = jc.to_string();
+                                    }
+                                }
+                            }
+                            p += 1;
+                        }
+                    }
+                }
+                let level = level_override
+                    .or_else(|| self.r_results.get("level").and_then(Cell::as_number))
+                    .unwrap_or(self.level);
+                let is_bonf = matches!(
+                    self.r_results.get("mcmethod_vs"),
+                    Some(Cell::String(s)) if s.eq_ignore_ascii_case("bonferroni")
+                );
+                let n_pairs = m_len * (m_len - 1) / 2;
+                let adj_alpha = if is_bonf && n_pairs > 0 {
+                    (1.0 - level / 100.0) / n_pairs as f64
+                } else {
+                    1.0 - level / 100.0
+                };
+                let df_r = self.r_matrices.get("table").and_then(|tbl| {
+                    if tbl.rows >= 7 && tbl.cols >= 1 {
+                        let d = tbl.data[6 * tbl.cols];
+                        if d.is_finite() && d > 0.0 {
+                            Some(d)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                });
+                let crit = if let Some(d) = df_r {
+                    crate::regression::t_inv_two_sided(adj_alpha, d)
+                } else {
+                    crate::regression::normal_inv_cdf(1.0 - adj_alpha / 2.0)
+                };
+                if unique_pw {
+                    dim_names.push("_pw".to_string());
+                    for i in 0..m_len {
+                        for j in (i + 1)..m_len {
+                            let diff = estimates[j] - estimates[i];
+                            let v = (vm.data[i * m_len + i] + vm.data[j * m_len + j]
+                                - 2.0 * vm.data[i * m_len + j])
+                            .max(0.0);
+                            let se = v.sqrt();
+                            let ll = diff - crit * se;
+                            let ul = diff + crit * se;
+                            let has_ci = !noci && se.is_finite() && se > 0.0;
+                            points.push(MpPoint {
+                                dims: vec![format!("{} vs {}", codes[j], codes[i])],
+                                y: diff,
+                                ll,
+                                ul,
+                                has_ci,
+                            });
+                        }
+                    }
+                } else {
+                    dim_names.push("_pw0".to_string());
+                    dim_names.push("_pw1".to_string());
+                    for j in 0..m_len {
+                        for i in 0..m_len {
+                            if j == i {
+                                continue;
+                            }
+                            let diff = estimates[j] - estimates[i];
+                            let v = (vm.data[i * m_len + i] + vm.data[j * m_len + j]
+                                - 2.0 * vm.data[i * m_len + j])
+                            .max(0.0);
+                            let se = v.sqrt();
+                            let ll = diff - crit * se;
+                            let ul = diff + crit * se;
+                            let has_ci = !noci && se.is_finite() && se > 0.0;
+                            points.push(MpPoint {
+                                dims: vec![codes[i].clone(), codes[j].clone()],
+                                y: diff,
+                                ll,
+                                ul,
+                                has_ci,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if !points.is_empty() {
+            // already populated from pwcompare
+        } else if all_have_at {
             // e.g. "(Female vs Male)@20–29" or "(Diabetic vs Not diabetic)@20–29#Male"
             let first_rhs_len = raw_labels[0]
                 .split_once('@')
@@ -3603,6 +3760,34 @@ impl Interpreter {
                 while dims.len() < dim_names.len() {
                     dims.push(String::new());
                 }
+                let has_ci = !noci
+                    && lls[i].is_finite()
+                    && uls[i].is_finite()
+                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                points.push(MpPoint {
+                    dims,
+                    y: estimates[i],
+                    ll: lls[i],
+                    ul: uls[i],
+                    has_ci,
+                });
+            }
+        } else if !raw_labels.is_empty()
+            && raw_labels.iter().all(|l| l.starts_with('(') && l.contains(") "))
+            && !any_has_hash
+        {
+            // e.g. "(2 vs 1) Male", "(2 vs 1) Female", ... from `contrast(atcontrast(...) marginswithin)`
+            dim_names.push("_at".to_string());
+            dim_names.push(
+                parsed_main_vars
+                    .first()
+                    .cloned()
+                    .or_else(|| over_vars.first().cloned())
+                    .unwrap_or_else(|| "_d2".to_string()),
+            );
+            for i in 0..m_len {
+                let (lhs, rhs) = raw_labels[i].split_once(") ").unwrap();
+                let dims = vec![format!("{lhs})"), rhs.trim().to_string()];
                 let has_ci = !noci
                     && lls[i].is_finite()
                     && uls[i].is_finite()
@@ -3659,66 +3844,208 @@ impl Interpreter {
                     }
                 }
             }
-            for d in 0..n_dims {
-                if let Some(ref kv) = kv_cols[d] {
-                    dim_names.push(kv.clone());
+            // Check if column 0 is a flattened linear index `1..=(n_main * n_at)`
+            // combining a single main factor variable with a single varying `at()` column
+            // alongside `over()` variables (e.g. `margins agegrp, over(sex) at(bmi=(...))`).
+            let unpacked_at_main: Option<(String, Vec<String>, String, Vec<f64>)> =
+                if n_dims >= 2
+                    && parsed_main_vars.len() == 1
+                    && varying_at_cols.len() == 1
+                    && kv_cols[0].is_none()
+                {
+                    let (ref av_name, ref av_vals) = varying_at_cols[0];
+                    let n_at = av_vals.len();
+                    let col0_idx: Option<Vec<usize>> = split_rows
+                        .iter()
+                        .map(|r| r.first().and_then(|s| s.parse::<usize>().ok()))
+                        .collect();
+                    if n_at > 1 {
+                        if let Some(idxs) = col0_idx {
+                            let max_idx = idxs.iter().copied().max().unwrap_or(0);
+                            if max_idx >= 2 * n_at && max_idx % n_at == 0 {
+                                let n_main = max_idx / n_at;
+                                let mv_name = &parsed_main_vars[0];
+                                let ds_levels: Vec<String> = if let Some(ds) = self.dataset.as_ref() {
+                                    if let Ok(col) = ds.column_index(mv_name) {
+                                        let mut nums: Vec<f64> = Vec::new();
+                                        for r in 0..ds.row_count() {
+                                            if let Some(v) = ds.rows[r][col].as_number() {
+                                                if v.is_finite()
+                                                    && !nums.iter().any(|&u| (u - v).abs() < 1e-12)
+                                                {
+                                                    nums.push(v);
+                                                }
+                                            }
+                                        }
+                                        nums.sort_by(|a, b| a.total_cmp(b));
+                                        nums.into_iter()
+                                            .map(|v| {
+                                                let code = mp_fmt_tick(v);
+                                                coef_table::lookup_value_label(
+                                                    Some(ds),
+                                                    mv_name,
+                                                    &code,
+                                                )
+                                                .unwrap_or(code)
+                                            })
+                                            .collect()
+                                    } else {
+                                        Vec::new()
+                                    }
+                                } else {
+                                    Vec::new()
+                                };
+                                if ds_levels.len() == n_main {
+                                    Some((
+                                        mv_name.clone(),
+                                        ds_levels,
+                                        av_name.clone(),
+                                        av_vals.clone(),
+                                    ))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 } else {
-                    // Check if looks like `_at` index (1, 2, ... when there is a main var and k_at > 1)
-                    let all_small_int = split_rows.iter().all(|r| {
-                        r.get(d)
-                            .and_then(|s| s.parse::<usize>().ok())
-                            .is_some()
-                    });
-                    let has_non_at_mv = parsed_main_vars
-                        .iter()
-                        .any(|mv| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(mv)));
-                    if d == 0
-                        && all_small_int
-                        && n_dims > 1
-                        && has_non_at_mv
-                        && self.r_results.get("k_at").and_then(Cell::as_number).unwrap_or(0.0) > 1.0
-                    {
-                        dim_names.push("_at".to_string());
-                    } else if let Some(next_mv) = parsed_main_vars
-                        .iter()
-                        .find(|mv| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(mv)))
-                        .cloned()
-                    {
-                        used_mv.push(next_mv.clone());
-                        dim_names.push(next_mv);
+                    None
+                };
+            if let Some((mv_name, mv_levels, av_name, av_vals)) = unpacked_at_main {
+                let n_at = av_vals.len();
+                dim_names.push(mv_name);
+                dim_names.push(av_name);
+                for d in 1..n_dims {
+                    if let Some(ref kv) = kv_cols[d] {
+                        dim_names.push(kv.clone());
+                    } else if let Some(ov) = over_vars.get(d - 1).cloned() {
+                        dim_names.push(ov);
                     } else {
                         dim_names.push(format!("_d{}", d + 1));
                     }
                 }
-            }
-            for i in 0..m_len {
-                let mut dims = Vec::with_capacity(n_dims);
-                for d in 0..n_dims {
-                    let raw_tok = split_rows[i].get(d).cloned().unwrap_or_default();
-                    let val = if kv_cols[d].is_some() {
-                        raw_tok
-                            .split_once('=')
-                            .map(|(_, v)| v.trim().to_string())
-                            .unwrap_or(raw_tok)
-                    } else {
-                        // Look up value label if numeric code exists in dataset
-                        let vname = &dim_names[d];
-                        coef_table::lookup_value_label(self.dataset.as_ref(), vname, &raw_tok)
-                            .unwrap_or(raw_tok)
-                    };
-                    dims.push(val);
+                for i in 0..m_len {
+                    let mut dims = Vec::with_capacity(n_dims + 1);
+                    let lin = split_rows[i]
+                        .first()
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .saturating_sub(1);
+                    let mi = (lin / n_at).min(mv_levels.len() - 1);
+                    let ai = lin % n_at;
+                    dims.push(mv_levels[mi].clone());
+                    dims.push(mp_fmt_tick(av_vals[ai]));
+                    for d in 1..n_dims {
+                        let raw_tok = split_rows[i].get(d).cloned().unwrap_or_default();
+                        let val = if kv_cols[d].is_some() {
+                            raw_tok
+                                .split_once('=')
+                                .map(|(_, v)| v.trim().to_string())
+                                .unwrap_or(raw_tok)
+                        } else {
+                            let vname = &dim_names[d + 1];
+                            coef_table::lookup_value_label(self.dataset.as_ref(), vname, &raw_tok)
+                                .unwrap_or(raw_tok)
+                        };
+                        dims.push(val);
+                    }
+                    let has_ci = !noci
+                        && lls[i].is_finite()
+                        && uls[i].is_finite()
+                        && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                    points.push(MpPoint {
+                        dims,
+                        y: estimates[i],
+                        ll: lls[i],
+                        ul: uls[i],
+                        has_ci,
+                    });
                 }
-                let has_ci = !noci
-                    && lls[i].is_finite()
-                    && uls[i].is_finite()
-                    && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
-                points.push(MpPoint {
-                    dims,
-                    y: estimates[i],
-                    ll: lls[i],
-                    ul: uls[i],
-                    has_ci,
-                });
+            } else {
+                for d in 0..n_dims {
+                    if let Some(ref kv) = kv_cols[d] {
+                        dim_names.push(kv.clone());
+                    } else {
+                        // Check if looks like `_at` index (1, 2, ... when there is a main var and k_at > 1)
+                        let all_small_int = split_rows.iter().all(|r| {
+                            r.get(d)
+                                .and_then(|s| s.parse::<usize>().ok())
+                                .is_some()
+                        });
+                        let has_non_at_mv = parsed_main_vars
+                            .iter()
+                            .any(|mv| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(mv)));
+                        if d == 0
+                            && all_small_int
+                            && n_dims > 1
+                            && has_non_at_mv
+                            && self.r_results.get("k_at").and_then(Cell::as_number).unwrap_or(0.0) > 1.0
+                        {
+                            dim_names.push("_at".to_string());
+                        } else if let Some(next_mv) = parsed_main_vars
+                            .iter()
+                            .find(|mv| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(mv)))
+                            .cloned()
+                        {
+                            used_mv.push(next_mv.clone());
+                            dim_names.push(next_mv);
+                        } else if let Some(next_ov) = over_vars
+                            .iter()
+                            .find(|ov| !used_mv.iter().any(|u| u.eq_ignore_ascii_case(ov)))
+                            .cloned()
+                        {
+                            used_mv.push(next_ov.clone());
+                            dim_names.push(next_ov);
+                        } else {
+                            dim_names.push(format!("_d{}", d + 1));
+                        }
+                    }
+                }
+                for i in 0..m_len {
+                    let mut dims = Vec::with_capacity(n_dims);
+                    for d in 0..n_dims {
+                        let raw_tok = split_rows[i].get(d).cloned().unwrap_or_default();
+                        let val = if kv_cols[d].is_some() {
+                            raw_tok
+                                .split_once('=')
+                                .map(|(_, v)| v.trim().to_string())
+                                .unwrap_or(raw_tok)
+                        } else {
+                            // Look up atlegend# for _at dimension or value label for numeric factor codes
+                            let vname = &dim_names[d];
+                            if vname == "_at" {
+                                self.r_results
+                                    .get(&format!("atlegend{raw_tok}"))
+                                    .and_then(|c| match c {
+                                        Cell::String(s) if !s.is_empty() => Some(s.clone()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or(raw_tok)
+                            } else {
+                                coef_table::lookup_value_label(self.dataset.as_ref(), vname, &raw_tok)
+                                    .unwrap_or(raw_tok)
+                            }
+                        };
+                        dims.push(val);
+                    }
+                    let has_ci = !noci
+                        && lls[i].is_finite()
+                        && uls[i].is_finite()
+                        && (ses[i].is_finite() && ses[i] > 0.0 || (uls[i] - lls[i]).abs() > 1e-15);
+                    points.push(MpPoint {
+                        dims,
+                        y: estimates[i],
+                        ll: lls[i],
+                        ul: uls[i],
+                        has_ci,
+                    });
+                }
             }
         } else if all_dot_at && varying_at_cols.len() == 1 && varying_at_cols[0].1.len() == m_len {
             let (ref av_name, ref av_vals) = varying_at_cols[0];
@@ -3751,6 +4078,8 @@ impl Interpreter {
                 let val = if parsed_main_vars.len() == 1 {
                     coef_table::lookup_value_label(self.dataset.as_ref(), &dname, &raw_labels[i])
                         .unwrap_or_else(|| raw_labels[i].clone())
+                } else if !is_contrast && !is_pwcompare && !raw_labels[i].contains("asobserved") {
+                    format!("{}, asobserved", raw_labels[i])
                 } else {
                     raw_labels[i].clone()
                 };
@@ -3995,15 +4324,17 @@ impl Interpreter {
             "proportion" => "Proportion".to_string(),
             _ => "Linear prediction".to_string(),
         };
-        let default_title = r_title.clone().unwrap_or_else(|| {
-            if is_dydx {
-                "Average marginal effects".to_string()
-            } else if is_contrast {
-                "Contrasts of predictive margins".to_string()
-            } else {
-                "Predictive margins".to_string()
-            }
-        });
+        let default_title = if is_dydx {
+            "Average marginal effects".to_string()
+        } else {
+            r_title.clone().unwrap_or_else(|| {
+                if is_contrast {
+                    "Contrasts of predictive margins".to_string()
+                } else {
+                    "Predictive margins".to_string()
+                }
+            })
+        };
         let title_str = gopts.title.clone().unwrap_or(default_title);
 
         let default_val_title = if is_dydx {

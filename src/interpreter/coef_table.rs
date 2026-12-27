@@ -10,6 +10,9 @@ thread_local! {
     static SHOW_OMITTED: RefCell<bool> = const { RefCell::new(true) };
     static SHOW_BASELEVELS: RefCell<u8> = const { RefCell::new(0) }; // 0=default/off, 1=baselevels, 2=all
     static EMPTYCELLS_DROP: RefCell<bool> = const { RefCell::new(false) };
+    static FVLABEL: RefCell<bool> = const { RefCell::new(true) };
+    static FVWRAP: RefCell<usize> = const { RefCell::new(1) };
+    static FVWRAPON: RefCell<&'static str> = const { RefCell::new("word") };
 }
 
 pub(super) fn reset_display_settings() {
@@ -18,6 +21,9 @@ pub(super) fn reset_display_settings() {
     SHOW_OMITTED.with(|c| *c.borrow_mut() = true);
     SHOW_BASELEVELS.with(|c| *c.borrow_mut() = 0);
     EMPTYCELLS_DROP.with(|c| *c.borrow_mut() = false);
+    FVLABEL.with(|c| *c.borrow_mut() = true);
+    FVWRAP.with(|c| *c.borrow_mut() = 1);
+    FVWRAPON.with(|c| *c.borrow_mut() = "word");
 }
 
 pub(super) fn set_cformat(fmt: Option<String>) {
@@ -58,6 +64,92 @@ pub(super) fn set_emptycells_drop(drop: bool) {
 
 pub(super) fn get_emptycells_drop() -> bool {
     EMPTYCELLS_DROP.with(|c| *c.borrow())
+}
+
+pub(super) fn set_fvlabel(on: bool) {
+    FVLABEL.with(|c| *c.borrow_mut() = on);
+}
+
+pub(super) fn get_fvlabel() -> bool {
+    FVLABEL.with(|c| *c.borrow())
+}
+
+pub(super) fn set_fvwrap(n: usize) {
+    FVWRAP.with(|c| *c.borrow_mut() = n.max(1));
+}
+
+pub(super) fn get_fvwrap() -> usize {
+    FVWRAP.with(|c| *c.borrow())
+}
+
+pub(super) fn set_fvwrapon(mode: &str) {
+    let val = if mode.eq_ignore_ascii_case("width") {
+        "width"
+    } else {
+        "word"
+    };
+    FVWRAPON.with(|c| *c.borrow_mut() = val);
+}
+
+pub(super) fn get_fvwrapon() -> &'static str {
+    FVWRAPON.with(|c| *c.borrow())
+}
+
+/// Wrap or truncate a factor-variable value label to fit within `max_width` columns
+/// across at most `max_lines` lines, breaking on whitespace when `!by_width` or
+/// strictly at `max_width` characters when `by_width`.
+fn wrap_fv_label(label: &str, max_width: usize, max_lines: usize, by_width: bool) -> Vec<String> {
+    let max_lines = max_lines.max(1);
+    let chars: Vec<char> = label.chars().collect();
+    if chars.len() <= max_width {
+        return vec![label.to_string()];
+    }
+    if max_lines == 1 {
+        let keep = max_width.saturating_sub(2);
+        let prefix: String = chars[..keep].iter().collect();
+        return vec![format!("{prefix}..")];
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut rest = label;
+    while !rest.is_empty() {
+        let rest_chars: Vec<char> = rest.chars().collect();
+        if rest_chars.len() <= max_width {
+            lines.push(rest.to_string());
+            break;
+        }
+        if lines.len() + 1 == max_lines {
+            let keep = max_width.saturating_sub(2);
+            let prefix: String = rest_chars[..keep].iter().collect();
+            lines.push(format!("{prefix}.."));
+            break;
+        }
+        if by_width {
+            let line: String = rest_chars[..max_width].iter().collect();
+            lines.push(line);
+            let byte_idx: usize = rest_chars[..max_width].iter().map(|c| c.len_utf8()).sum();
+            rest = rest[byte_idx..].trim_start();
+        } else {
+            let limit = max_width.min(rest_chars.len() - 1);
+            let break_pos = (0..=limit)
+                .rev()
+                .find(|&idx| rest_chars[idx].is_whitespace());
+            if let Some(pos) = break_pos {
+                let line: String = rest_chars[..pos].iter().collect();
+                lines.push(line.trim_end().to_string());
+                let byte_idx: usize = rest_chars[..pos].iter().map(|c| c.len_utf8()).sum();
+                rest = rest[byte_idx..].trim_start();
+            } else {
+                let line: String = rest_chars[..max_width].iter().collect();
+                lines.push(line);
+                let byte_idx: usize = rest_chars[..max_width].iter().map(|c| c.len_utf8()).sum();
+                rest = rest[byte_idx..].trim_start();
+            }
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 pub(super) fn fmt_with_cformat(x: f64, width: usize, fmt_override: Option<&str>) -> String {
@@ -182,6 +274,7 @@ pub(super) fn print_stata_coef_table_opts(
 
         // Handle simple factor terms like `2.race` -> header `race` + label `Black`
         let is_simple_factor = term_name.contains('.') && !term_name.contains('#') && !term_name.contains('(');
+        let mut is_fv_label = false;
         let display_name = if is_simple_factor {
             if let Some((lvl_part, vname)) = term_name.split_once('.') {
                 let is_ts = crate::dataset::parse_ts_op(term_name).is_some();
@@ -204,9 +297,15 @@ pub(super) fn print_stata_coef_table_opts(
                 }
                 if is_ts {
                     code_part
+                } else if get_fvlabel() {
+                    if let Some(lbl) = lookup_value_label(dataset, vname, &code_part) {
+                        is_fv_label = true;
+                        lbl
+                    } else {
+                        code_part
+                    }
                 } else {
-                    lookup_value_label(dataset, vname, &code_part)
-                        .unwrap_or(code_part)
+                    code_part
                 }
             } else {
                 last_factor_var.clear();
@@ -217,6 +316,7 @@ pub(super) fn print_stata_coef_table_opts(
             let has_cont = term_name
                 .split('#')
                 .any(|pt| pt.starts_with("c.") || pt.starts_with("C."));
+            let use_fvlabel = get_fvlabel();
             term_name
                 .split('#')
                 .map(|part| {
@@ -225,7 +325,12 @@ pub(super) fn print_stata_coef_table_opts(
                             part.to_string()
                         } else {
                             let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
-                            lookup_value_label(dataset, vn, code).unwrap_or_else(|| {
+                            let lbl_opt = if use_fvlabel {
+                                lookup_value_label(dataset, vn, code)
+                            } else {
+                                None
+                            };
+                            lbl_opt.unwrap_or_else(|| {
                                 if has_cont {
                                     part.to_string()
                                 } else {
@@ -244,13 +349,29 @@ pub(super) fn print_stata_coef_table_opts(
             term_name.to_string()
         };
 
+        let (prefix_lines, display_stub) = if is_fv_label {
+            let wrapped = wrap_fv_label(
+                &display_name,
+                12,
+                get_fvwrap(),
+                get_fvwrapon() == "width",
+            );
+            let (last, init) = wrapped.split_last().expect("wrap_fv_label returns non-empty");
+            (init.to_vec(), last.clone())
+        } else {
+            (Vec::new(), display_name)
+        };
+        for pline in &prefix_lines {
+            println!("{pline:>12}");
+        }
+
         let is_omitted = omitted_names.iter().any(|o| o == term_name || o == raw_name)
             || (fitted.coefs[i] == 0.0
                 && fitted.ses[i] == 0.0
                 && !term_name.starts_with("0b.")
                 && !term_name.contains("b."));
         if is_omitted {
-            println!("{display_name:>12}            0  (omitted)");
+            println!("{display_stub:>12}            0  (omitted)");
             continue;
         }
 
@@ -298,7 +419,7 @@ pub(super) fn print_stata_coef_table_opts(
             && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit")
         {
             println!(
-                "{display_name:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                "{display_stub:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
                 fmt_with_cformat(c, 9, None),
                 fmt_with_cformat(e, 9, None),
                 "",
@@ -308,7 +429,7 @@ pub(super) fn print_stata_coef_table_opts(
             );
         } else {
             println!(
-                "{display_name:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
+                "{display_stub:>12}   {:>11} {:>10} {s_str:>7} {p_str:>8} {:>11} {:>11}",
                 fmt_with_cformat(c, 9, None),
                 fmt_with_cformat(e, 9, None),
                 fmt_with_cformat(l, 9, None),

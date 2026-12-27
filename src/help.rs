@@ -527,6 +527,214 @@ pub fn manual_url_for(topic: &str) -> String {
     }
 }
 
+pub fn all_topic_names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = HELP_ENTRIES.iter().map(|e| e.name).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Canonical subcommand lists shared by REPL tab completion and `errors::subcommand_err`.
+pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
+    match cmd.trim().to_ascii_lowercase().as_str() {
+        "estat" => Some(&[
+            "bgodfrey", "classification", "dualci", "durbina", "dwatson", "elasticities",
+            "endogenous", "endogeffects", "firststage", "gof", "hettest", "ic", "icc", "lroc",
+            "lsens", "nproc", "overid", "predict", "se", "summarize", "vce", "vif",
+        ]),
+        "frame" | "frames" => Some(&[
+            "change", "copy", "create", "dir", "drop", "list", "post", "put", "rename", "reset",
+        ]),
+        "frlink" => Some(&["1:1", "m:1"]),
+        "label" | "lab" | "la" => Some(&[
+            "copy", "data", "define", "dir", "drop", "language", "list", "save", "values",
+            "variable",
+        ]),
+        "mi" => Some(&[
+            "add", "append", "convert", "describe", "estimate", "export", "extract", "import",
+            "impute", "merge", "passive", "query", "register", "reshape", "set", "stset", "test",
+            "unregister", "update", "xeq",
+        ]),
+        "ml" => Some(&[
+            "check", "clear", "count", "display", "graph", "init", "maximize", "model", "plot",
+            "query", "report", "search", "trace",
+        ]),
+        "estimates" | "esti" | "est" => Some(&[
+            "change", "clear", "describe", "dir", "drop", "hold", "notes", "query", "replay",
+            "restore", "save", "stats", "store", "table", "title", "unhold", "use",
+        ]),
+        "duplicates" => Some(&["drop", "examples", "list", "report", "tag"]),
+        "reshape" => Some(&["long", "wide"]),
+        "cluster" => Some(&["kmeans", "kmedians"]),
+        "fvset" => Some(&["base", "clear", "design", "report"]),
+        "npregress" => Some(&["kernel", "series"]),
+        "collect" => Some(&[
+            "clear", "composite", "copy", "create", "dims", "dir", "drop", "export", "get",
+            "label", "layout", "levelsof", "notes", "preview", "query", "recode", "remap",
+            "rename", "save", "set", "stars", "style", "title", "use",
+        ]),
+        "import" => Some(&["dbase", "delimited", "excel", "sasxport5"]),
+        "export" => Some(&["delimited", "excel"]),
+        "graph" | "gr" => Some(&[
+            "combine", "describe", "dir", "display", "drop", "export", "query", "rename", "save",
+            "use",
+        ]),
+        "set" => Some(&[
+            "cformat", "checksum", "collect", "dp", "emptycells", "fvlabel", "fvwrap", "fvwrapon",
+            "graphics", "level", "linesize", "matafavor", "matadebug", "matalnum", "mataoptimize",
+            "matastrict", "matsize", "maxiter", "mem", "more", "niceness", "obs", "pagesize",
+            "pformat", "processors", "rmsg", "rng", "rngstate", "rngstream", "scheme", "seed",
+            "sformat", "showbaselevels", "showemptycells", "showomitted", "sortseed", "trace",
+            "type", "varabbrev",
+        ]),
+        "clear" => Some(&[
+            "all", "frames", "label", "mata", "matrix", "programs", "results", "rngstream",
+        ]),
+        "confirm" | "confir" | "confi" | "conf" | "con" => Some(&[
+            "existence", "file", "frame", "int", "integer", "matrix", "name", "new", "number",
+            "numeric", "scalar", "str", "string", "variable",
+        ]),
+        "macro" | "mac" => Some(&["dir", "drop", "list", "shift"]),
+        "matrix" | "mat" => Some(&[
+            "accumulate", "coleq", "colnames", "define", "dir", "drop", "eigenvalues", "input",
+            "list", "rename", "roweq", "rownames", "score", "svd", "symeigen", "vecaccum",
+        ]),
+        "program" | "prog" => Some(&["define", "dir", "drop", "list"]),
+        "return" | "ret" | "ereturn" | "eret" | "sreturn" | "sret" => {
+            Some(&["add", "clear", "display", "list", "local", "matrix", "post", "scalar"])
+        }
+        "_return" => Some(&["drop", "hold", "restore"]),
+        "datasignature" | "datasig" => Some(&["clear", "confirm", "report", "set"]),
+        "misstable" => Some(&["nested", "patterns", "summarize", "tree"]),
+        "file" => Some(&["close", "open", "read", "seek", "write"]),
+        "putexcel" => Some(&["clear", "close", "describe", "save", "set"]),
+        "transmap" => Some(&["define", "query"]),
+        "translator" => Some(&["query", "reset", "set"]),
+        "printer" => Some(&["define", "query"]),
+        "timer" => Some(&["clear", "list", "off", "on"]),
+        "notes" | "note" => Some(&["drop", "list", "renumber", "replace", "search"]),
+        "power" => Some(&["onemean", "oneproportion", "twomeans", "twoproportions"]),
+        "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),
+        "sts" => Some(&["generate", "graph", "list", "test"]),
+        "log" => Some(&["close", "off", "on", "query", "using"]),
+        "adopath" => Some(&["+", "++", "-", "describe"]),
+        _ => None,
+    }
+}
+
+pub fn format_list() -> String {
+    let mut out = String::from("Built-in Dodo help topics (run `dodo help <topic>` for syntax & manual URL):\n\n");
+    for entry in HELP_ENTRIES {
+        let alias_note = if entry.aliases.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", entry.aliases.join(", "))
+        };
+        out.push_str(&format!(
+            "  {:<12} {:<26} {}{}\n",
+            entry.name, entry.section, entry.summary, alias_note
+        ));
+    }
+    out.push_str(&format!(
+        "\nTotal: {} documented topics. Full command list: docs/implemented.md",
+        HELP_ENTRIES.len()
+    ));
+    out
+}
+
+pub fn format_search(query: &str) -> String {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return format_list();
+    }
+    let matches: Vec<&HelpEntry> = HELP_ENTRIES
+        .iter()
+        .filter(|e| {
+            e.name.to_ascii_lowercase().contains(&q)
+                || e.section.to_ascii_lowercase().contains(&q)
+                || e.summary.to_ascii_lowercase().contains(&q)
+                || e.syntax.to_ascii_lowercase().contains(&q)
+                || e.aliases
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains(&q))
+        })
+        .collect();
+    if matches.is_empty() {
+        let mut msg = format!("No built-in help entries matched '{query}'.");
+        let suggestions = suggest_topics(&q, 5);
+        if !suggestions.is_empty() {
+            msg.push_str(&format!("\nDid you mean: {}?", suggestions.join(", ")));
+        }
+        return msg;
+    }
+    let mut out = format!("Help entries matching '{query}':\n\n");
+    for e in matches {
+        out.push_str(&format!(
+            "  {:<12} {:<26} {}\n    {}\n",
+            e.name, e.section, e.summary, e.syntax
+        ));
+    }
+    out.trim_end().to_string()
+}
+
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let m = a_chars.len();
+    let n = b_chars.len();
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut prev: Vec<usize> = (0..=n).collect();
+    let mut curr = vec![0usize; n + 1];
+    for i in 1..=m {
+        curr[0] = i;
+        for j in 1..=n {
+            let cost = usize::from(a_chars[i - 1] != b_chars[j - 1]);
+            curr[j] = (prev[j] + 1)
+                .min(curr[j - 1] + 1)
+                .min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[n]
+}
+
+pub fn suggest_topics(query: &str, max_suggestions: usize) -> Vec<&'static str> {
+    let q = query.trim().trim_end_matches(':').to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let max_dist = match q.len() {
+        0..=2 => 1,
+        3..=5 => 2,
+        _ => 3,
+    };
+    let mut scored: Vec<(usize, &'static str)> = HELP_ENTRIES
+        .iter()
+        .filter_map(|e| {
+            let mut best = edit_distance(&q, e.name);
+            for alias in e.aliases {
+                best = best.min(edit_distance(&q, alias));
+            }
+            if e.name.starts_with(&q) || e.name.contains(&q) {
+                best = best.min(1);
+            }
+            (best <= max_dist).then_some((best, e.name))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    scored.dedup_by(|a, b| a.1 == b.1);
+    scored
+        .into_iter()
+        .take(max_suggestions)
+        .map(|(_, name)| name)
+        .collect()
+}
+
 pub fn format_help(topic: &str) -> String {
     let clean = topic.trim();
     let help_cgi = format!("https://www.stata.com/help.cgi?{clean}");
@@ -537,8 +745,14 @@ pub fn format_help(topic: &str) -> String {
             entry.name, entry.section, entry.summary, entry.syntax
         )
     } else {
+        let suggestions = suggest_topics(clean, 5);
+        let did_you_mean = if suggestions.is_empty() {
+            String::new()
+        } else {
+            format!("\n  Did you mean: {}?\n", suggestions.join(", "))
+        };
         format!(
-            "No built-in Dodo help entry for '{clean}'.\n\n  Stata web help: {help_cgi}\n  Full command list: docs/implemented.md\n  Tip: pass `--open` to open the Stata web help page in your browser."
+            "No built-in Dodo help entry for '{clean}'.{did_you_mean}\n  Stata web help: {help_cgi}\n  Full command list: docs/implemented.md\n  Tip: pass `--open` to open the Stata web help page in your browser."
         )
     }
 }

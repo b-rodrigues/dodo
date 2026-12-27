@@ -212,20 +212,21 @@ test_that("demandsys: manual example 4 translog vs gtranslog and lrtest", {
   expect_identical(res$status, 0L, info = res$output)
 
   # Basic translog header, R2, and expenditure elasticities
+  # (z = b/se amplified ~0.01-0.03 from ~1e-6 FD SE rounding at z ~ 50-107)
   expect_manual_output_match(res, "Basic translog model\\s+Number of obs\\s*=\\s*4,160")
-  expect_manual_row_approx(res, "^\\s*dairy\\s+", c(0.90727, 0.0157948, 57.44, 0.000, 0.8763129, 0.9382272), tol = 1e-3, label = "translog_dairy")
-  expect_manual_row_approx(res, "^\\s*proteins\\s+", c(1.0912, 0.0102476, 106.48, 0.000, 1.071115, 1.111285), tol = 1e-3, label = "translog_proteins")
-  expect_manual_row_approx(res, "^\\s*fruitveg\\s+", c(0.9629558, 0.0128444, 74.97, 0.000, 0.9377813, 0.9881303), tol = 1e-3, label = "translog_fruitveg")
-  expect_manual_row_approx(res, "^\\s*flours\\s+", c(0.8728076, 0.0152504, 57.23, 0.000, 0.8429174, 0.9026979), tol = 1e-3, label = "translog_flours")
-  expect_manual_row_approx(res, "^\\s*misc\\s+", c(1.000333, 0.0177894, 56.23, 0.000, 0.9654664, 1.0352), tol = 1e-3, label = "translog_misc")
+  expect_manual_row_approx(res, "^\\s*dairy\\s+", c(0.90727, 0.0157948, 57.44, 0.000, 0.8763129, 0.9382272), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "translog_dairy")
+  expect_manual_row_approx(res, "^\\s*proteins\\s+", c(1.0912, 0.0102476, 106.48, 0.000, 1.071115, 1.111285), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "translog_proteins")
+  expect_manual_row_approx(res, "^\\s*fruitveg\\s+", c(0.9629558, 0.0128444, 74.97, 0.000, 0.9377813, 0.9881303), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "translog_fruitveg")
+  expect_manual_row_approx(res, "^\\s*flours\\s+", c(0.8728076, 0.0152504, 57.23, 0.000, 0.8429174, 0.9026979), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "translog_flours")
+  expect_manual_row_approx(res, "^\\s*misc\\s+", c(1.000333, 0.0177894, 56.23, 0.000, 0.9654664, 1.0352), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "translog_misc")
 
   # Generalized translog header and expenditure elasticities
   expect_manual_output_match(res, "Generalized translog model\\s+Number of obs\\s*=\\s*4,160")
-  expect_manual_row_approx(res, "^\\s*dairy\\s+", c(0.906851, 0.0174393, 52.00, 0.000, 0.8726706, 0.9410313), tol = 1e-3, label = "gtranslog_dairy")
-  expect_manual_row_approx(res, "^\\s*proteins\\s+", c(1.074059, 0.01144, 93.89, 0.000, 1.051637, 1.096481), tol = 1e-3, label = "gtranslog_proteins")
-  expect_manual_row_approx(res, "^\\s*fruitveg\\s+", c(0.9716098, 0.0144251, 67.36, 0.000, 0.943337, 0.9998826), tol = 1e-3, label = "gtranslog_fruitveg")
-  expect_manual_row_approx(res, "^\\s*flours\\s+", c(0.892461, 0.0170431, 52.36, 0.000, 0.8590571, 0.9258649), tol = 1e-3, label = "gtranslog_flours")
-  expect_manual_row_approx(res, "^\\s*misc\\s+", c(1.023297, 0.0194942, 52.49, 0.000, 0.9850886, 1.061504), tol = 1e-3, label = "gtranslog_misc")
+  expect_manual_row_approx(res, "^\\s*dairy\\s+", c(0.906851, 0.0174393, 52.00, 0.000, 0.8726706, 0.9410313), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "gtranslog_dairy")
+  expect_manual_row_approx(res, "^\\s*proteins\\s+", c(1.074059, 0.01144, 93.89, 0.000, 1.051637, 1.096481), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "gtranslog_proteins")
+  expect_manual_row_approx(res, "^\\s*fruitveg\\s+", c(0.9716098, 0.0144251, 67.36, 0.000, 0.943337, 0.9998826), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "gtranslog_fruitveg")
+  expect_manual_row_approx(res, "^\\s*flours\\s+", c(0.892461, 0.0170431, 52.36, 0.000, 0.8590571, 0.9258649), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "gtranslog_flours")
+  expect_manual_row_approx(res, "^\\s*misc\\s+", c(1.023297, 0.0194942, 52.49, 0.000, 0.9850886, 1.061504), tol = c(1e-4, 1e-4, 0.05, 1e-3, 1e-4, 1e-4), label = "gtranslog_misc")
 
   # lrtest gtranslog translog
   expect_manual_output_match(res, "Likelihood-ratio test")
@@ -300,7 +301,7 @@ test_that("demandsys: manual example 5 QUAIDS vs AIDS with demographic scaling a
 
   # expenditure elasticities
   expect_manual_row_approx(res, "^\\s*dairy\\s+", c(0.8918188, 0.0176252, 50.60, 0.000, 0.857274, 0.9263636), tol = 1e-3)
-  expect_manual_row_approx(res, "^\\s*proteins\\s+", c(1.077283, 0.0117431, 91.74, 0.000, 1.054267, 1.100299), tol = 1e-3)
+  expect_manual_row_approx(res, "^\\s*proteins\\s+", c(1.077283, 0.0117431, 91.74, 0.000, 1.054267, 1.100299), tol = c(1e-4, 1e-4, 0.02, 1e-3, 1e-4, 1e-4))
   expect_manual_row_approx(res, "^\\s*fruitveg\\s+", c(1.043209, 0.014428, 72.30, 0.000, 1.01493, 1.071487), tol = 1e-3)
   expect_manual_row_approx(res, "^\\s*flours\\s+", c(0.8409016, 0.0162384, 51.78, 0.000, 0.8090749, 0.8727284), tol = 1e-3)
   expect_manual_row_approx(res, "^\\s*misc\\s+", c(0.9460643, 0.0189172, 50.01, 0.000, 0.9089872, 0.9831413), tol = 1e-3)

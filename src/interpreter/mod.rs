@@ -10,7 +10,7 @@ use dta::stata::dta::release::Release;
 use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{compare_cells, default_format, Cell, Dataset, VariableMeta};
-use crate::errors::{error_to_rc, rc_err};
+use crate::errors::{error_to_rc, rc_err, subcommand_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
@@ -102,6 +102,55 @@ pub struct RunOptions {
     pub max_loop_iters: usize,
     pub timeout_secs: Option<u64>,
     pub adopath: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplVarInfo {
+    pub name: String,
+    pub storage_type: String,
+    pub format: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplFrameInfo {
+    pub name: String,
+    pub active: bool,
+    pub n_obs: usize,
+    pub n_vars: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplSnapshot {
+    pub cwd: PathBuf,
+    pub sandbox: bool,
+    pub workdir: PathBuf,
+    pub stata_version: f64,
+    pub current_frame: String,
+    pub has_dataset: bool,
+    pub n_obs: usize,
+    pub n_vars: usize,
+    pub data_changed: bool,
+    pub last_rc: i32,
+    pub vars: Vec<ReplVarInfo>,
+    pub frames: Vec<ReplFrameInfo>,
+    pub value_labels: Vec<String>,
+    pub locals: Vec<(String, String)>,
+    pub globals: Vec<(String, String)>,
+    pub scalars: Vec<(String, String)>,
+    pub matrices: Vec<(String, usize, usize)>,
+    pub programs: Vec<String>,
+    pub r_names: Vec<String>,
+    pub e_names: Vec<String>,
+    pub s_names: Vec<String>,
+    pub r_scalars: Vec<(String, String)>,
+    pub e_scalars: Vec<(String, String)>,
+    pub s_scalars: Vec<(String, String)>,
+    pub panel_var: Option<String>,
+    pub time_var: Option<String>,
+    pub adopath_count: usize,
+    pub max_obs: usize,
+    pub max_loop_iters: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -573,6 +622,141 @@ impl Interpreter {
         Ok(true)
     }
 
+    /// Read-only snapshot of live interpreter state for the interactive REPL
+    /// (prompt, tab completion, and dot-commands).
+    pub fn repl_snapshot(&self) -> ReplSnapshot {
+        let mut vars = Vec::new();
+        let mut value_labels = Vec::new();
+        let (has_dataset, n_obs, n_vars) = if let Some(ds) = self.dataset.as_ref() {
+            for v in &ds.variables {
+                vars.push(ReplVarInfo {
+                    name: v.name.clone(),
+                    storage_type: storage_type_label(v.storage_type),
+                    format: v.format.clone(),
+                    label: v.label.clone(),
+                });
+            }
+            for vl in &ds.value_labels {
+                value_labels.push(vl.name().to_string());
+            }
+            value_labels.sort();
+            (true, ds.row_count(), ds.variables.len())
+        } else {
+            (false, 0, 0)
+        };
+
+        let mut frames = Vec::with_capacity(self.frames.len() + 1);
+        frames.push(ReplFrameInfo {
+            name: self.current_frame.clone(),
+            active: true,
+            n_obs,
+            n_vars,
+        });
+        for (name, ds_opt) in &self.frames {
+            if name == &self.current_frame {
+                continue;
+            }
+            let (fo, fv) = ds_opt
+                .as_ref()
+                .map(|d| (d.row_count(), d.variables.len()))
+                .unwrap_or((0, 0));
+            frames.push(ReplFrameInfo {
+                name: name.clone(),
+                active: false,
+                n_obs: fo,
+                n_vars: fv,
+            });
+        }
+        frames.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let mut locals: Vec<(String, String)> = self
+            .locals
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        locals.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut globals: Vec<(String, String)> = self
+            .globals
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        globals.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut scalars: Vec<(String, String)> = self
+            .scalars
+            .iter()
+            .map(|(k, v)| (k.clone(), format_cell_for_display(v)))
+            .collect();
+        scalars.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut matrices: Vec<(String, usize, usize)> = self
+            .matrices
+            .iter()
+            .map(|(k, m)| (k.clone(), m.rows, m.cols))
+            .collect();
+        matrices.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut programs: Vec<String> = self.programs.keys().cloned().collect();
+        programs.sort();
+
+        let collect_results = |scalars_map: &HashMap<String, Cell>,
+                               mats_map: Option<&HashMap<String, StataMatrix>>| {
+            let mut names: Vec<String> = scalars_map.keys().cloned().collect();
+            let mut items: Vec<(String, String)> = scalars_map
+                .iter()
+                .map(|(k, v)| (k.clone(), format_cell_for_display(v)))
+                .collect();
+            if let Some(mm) = mats_map {
+                for (k, m) in mm {
+                    if !names.contains(k) {
+                        names.push(k.clone());
+                    }
+                    items.push((k.clone(), format!("[{}x{}]", m.rows, m.cols)));
+                }
+            }
+            names.sort();
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            (names, items)
+        };
+
+        let (r_names, r_scalars) = collect_results(&self.r_results, Some(&self.r_matrices));
+        let (e_names, e_scalars) = collect_results(&self.e_results, Some(&self.e_matrices));
+        let (s_names, s_scalars) = collect_results(&self.s_results, None);
+
+        ReplSnapshot {
+            cwd: self.cwd.clone(),
+            sandbox: self.options.sandbox,
+            workdir: self.options.workdir.clone(),
+            stata_version: self.active_version,
+            current_frame: self.current_frame.clone(),
+            has_dataset,
+            n_obs,
+            n_vars,
+            data_changed: self.data_changed,
+            last_rc: self.last_rc,
+            vars,
+            frames,
+            value_labels,
+            locals,
+            globals,
+            scalars,
+            matrices,
+            programs,
+            r_names,
+            e_names,
+            s_names,
+            r_scalars,
+            e_scalars,
+            s_scalars,
+            panel_var: self.panel_var.clone(),
+            time_var: self.time_var.clone(),
+            adopath_count: self.options.adopath.len(),
+            max_obs: self.options.max_obs,
+            max_loop_iters: self.options.max_loop_iters,
+        }
+    }
+
     fn exec_block(&mut self, statements: &[Stmt]) -> Result<Flow, String> {
         for statement in statements {
             if let Some(dl) = self.deadline {
@@ -1024,9 +1208,11 @@ impl Interpreter {
                 | "oprobit"
                 | "mlogit"
                 | "nbreg"
+                | "gnbreg"
                 | "tobit"
                 | "stcox"
                 | "xtlogit"
+                | "xtcloglog"
                 | "xtpoisson"
                 | "truncreg"
                 | "clogit"
@@ -1198,7 +1384,7 @@ impl Interpreter {
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
-                | "xtset" | "tsset" | "svyset" => {
+                | "separate" | "xtset" | "tsset" | "svyset" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -2148,6 +2334,10 @@ impl Interpreter {
                 self.exec_split(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "separate" => {
+                self.exec_separate(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "mark" => {
                 self.exec_mark(rest)?;
                 Ok(Flow::Normal)
@@ -2608,6 +2798,10 @@ impl Interpreter {
                 self.exec_xtlogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "xtcloglog" => {
+                self.exec_xtcloglog(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "xtpoisson" => {
                 self.exec_xtpoisson(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -2759,10 +2953,7 @@ impl Interpreter {
                         }
                     }
                     other => {
-                        return Err(rc_err(
-                            198,
-                            format!("timer subcommand '{other}' is not implemented"),
-                        ));
+                        return Err(subcommand_err("timer", other));
                     }
                 }
                 Ok(Flow::Normal)
@@ -3021,6 +3212,10 @@ impl Interpreter {
             }
             "nbreg" => {
                 self.exec_nbreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gnbreg" => {
+                self.exec_gnbreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "tobit" => {
@@ -4036,8 +4231,16 @@ impl Interpreter {
                 self.exec_qladder(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "lnskew0" | "bcskew0" => {
+            "pnorm" => {
+                self.exec_pnorm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lnskew0" => {
                 self.exec_lnskew0(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bcskew0" => {
+                self.exec_bcskew0(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "pcorr" => {
@@ -4655,20 +4858,26 @@ impl Interpreter {
         };
         for dir in &self.options.adopath {
             let direct = dir.join(&filename);
-            if direct.is_file() {
+            let found = if direct.is_file() {
+                Some(direct)
+            } else if let Some(first_ch) = stem.chars().next() {
+                let sub = dir.join(first_ch.to_string()).join(&filename);
+                sub.is_file().then_some(sub)
+            } else {
+                None
+            };
+            if let Some(path) = found {
                 if !quiet {
-                    println!("{}", direct.display());
+                    println!("{}", path.display());
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        for line in content.lines() {
+                            if line.starts_with("*!") {
+                                println!("{line}");
+                            }
+                        }
+                    }
                 }
                 return Ok(());
-            }
-            if let Some(first_ch) = stem.chars().next() {
-                let sub = dir.join(first_ch.to_string()).join(&filename);
-                if sub.is_file() {
-                    if !quiet {
-                        println!("{}", sub.display());
-                    }
-                    return Ok(());
-                }
             }
         }
         if !quiet {
@@ -4807,11 +5016,17 @@ impl Interpreter {
                 1 => "on",
                 _ => "off",
             };
+            let fvl_s = if coef_table::get_fvlabel() { "on" } else { "off" };
+            let fvw = coef_table::get_fvwrap();
+            let fvwo_s = coef_table::get_fvwrapon();
             println!("Other settings");
             println!("    set emptycells      {ec_s}");
             println!("    set showemptycells  {sec_s}");
             println!("    set showomitted     {so_s}");
             println!("    set showbaselevels  {sb_s}");
+            println!("    set fvlabel         {fvl_s}");
+            println!("    set fvwrap          {fvw}");
+            println!("    set fvwrapon        {fvwo_s}");
             println!("    set varabbrev       {}", if crate::dataset::varabbrev_enabled() { "on" } else { "off" });
             let proxy_s = if self.httpproxy { "on" } else { "off" };
             println!("    set httpproxy       {proxy_s}");
@@ -5010,7 +5225,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown transmap subcommand '{other}'"))),
+            other => Err(subcommand_err("transmap", other)),
         }
     }
 
@@ -5076,7 +5291,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown translator subcommand '{other}'"))),
+            other => Err(subcommand_err("translator", other)),
         }
     }
 
@@ -5121,7 +5336,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            other => Err(crate::errors::rc_err(198, format!("unknown printer subcommand '{other}'"))),
+            other => Err(subcommand_err("printer", other)),
         }
     }
 
@@ -5254,6 +5469,15 @@ impl Interpreter {
         if trimmed.is_empty() {
             self.exec_query("", self.options.quiet);
             return Ok(());
+        }
+        fn validate_permanently_opt(opts: &str) -> Result<(), String> {
+            for tok in split_option_tokens(opts) {
+                let low = tok.to_ascii_lowercase();
+                if !(low.len() >= 4 && "permanently".starts_with(&low)) {
+                    return Err(rc_err(198, format!("option {tok} not allowed")));
+                }
+            }
+            Ok(())
         }
         let (setting, value) = split_word(trimmed);
         let setting = setting.to_ascii_lowercase();
@@ -5392,7 +5616,9 @@ impl Interpreter {
                 Ok(())
             }
             "emptycells" => {
-                match value.trim().to_ascii_lowercase().as_str() {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
                     "keep" => coef_table::set_emptycells_drop(false),
                     "drop" => coef_table::set_emptycells_drop(true),
                     _ => return Err(rc_err(198, format!("invalid set emptycells value '{value}'"))),
@@ -5423,6 +5649,39 @@ impl Interpreter {
                     "on" => coef_table::set_show_baselevels(1),
                     "off" | "" => coef_table::set_show_baselevels(0),
                     _ => return Err(rc_err(198, format!("invalid set showbaselevels value '{value}'"))),
+                }
+                Ok(())
+            }
+            "fvlabel" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "on" => coef_table::set_fvlabel(true),
+                    "off" => coef_table::set_fvlabel(false),
+                    _ => return Err(rc_err(198, format!("invalid set fvlabel value '{value}'"))),
+                }
+                Ok(())
+            }
+            "fvwrap" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                let n: usize = val
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid set fvwrap value '{value}'")))?;
+                if n == 0 {
+                    return Err(rc_err(198, "fvwrap must be an integer >= 1"));
+                }
+                coef_table::set_fvwrap(n);
+                Ok(())
+            }
+            "fvwrapon" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "word" => coef_table::set_fvwrapon("word"),
+                    "width" => coef_table::set_fvwrapon("width"),
+                    _ => return Err(rc_err(198, format!("invalid set fvwrapon value '{value}'"))),
                 }
                 Ok(())
             }
@@ -5515,7 +5774,7 @@ impl Interpreter {
                 other => Err(format!("unsupported set type '{other}' (expected float or double)")),
             },
             "maxiter" | "checksum" | "niceness" => Ok(()),
-            other => Err(format!("set subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("set", other)),
         }
     }
 

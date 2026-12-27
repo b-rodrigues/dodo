@@ -1009,8 +1009,7 @@ impl Interpreter {
                 self.exec_ml_footnote(quiet)
             }
             "sc" | "sco" | "scor" | "score" => self.exec_ml_score(tail, quiet),
-            "" => Err(rc_err(198, "ml subcommand required")),
-            other => Err(rc_err(198, format!("ml subcommand '{other}' is not implemented"))),
+            other => Err(subcommand_err("ml", other)),
         }
     }
 

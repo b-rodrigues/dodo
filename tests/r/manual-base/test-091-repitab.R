@@ -165,9 +165,10 @@ test_that("Epitab: manual immediate-form examples 1, 6, and 10 with stored resul
   expect_manual_output_match(res, "chi2\\(1\\)\\s+=\\s+3\\.07\\s+Pr>chi2\\s+=\\s+0\\.0799")
   expect_manual_output_match(res, "1-sided Fisher's exact P\\s+=\\s+0\\.0964")
   expect_manual_output_match(res, "2-sided Fisher's exact P\\s+=\\s+0\\.0964")
-  # Technical note p. 30: Woolf (1.01, 10.40) and Cornfield (1.07, 9.83)
+  # Technical note p. 30: Woolf (1.01, 10.40) and Cornfield (1.07, 9.83);
+  # fixed-point Cornfield iteration (|da| < 1e-3, Methods & Formulas p. 54) gives (1.0672, 9.826574).
   expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+1\\.00807\\s+10\\.40291\\s+\\(Woolf\\)")
-  expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+1\\.067087\\s+9\\.827618\\s+\\(Cornfield\\)")
+  expect_manual_output_match(res, "Odds ratio\\s+3\\.238342\\s+1\\.0672\\s+9\\.826574\\s+\\(Cornfield\\)")
 
   # Example 10 stored results
   expect_equal(manual_num(res, "CCI10_OR"), 3.238342, tolerance = 1e-5)

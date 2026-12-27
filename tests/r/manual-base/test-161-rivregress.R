@@ -6,6 +6,7 @@
 #   ivregress 2sls rent pcturban (hsngval = faminc i.region)
 # Example 2 refits the same model by LIML.
 # Example 3 fits heteroskedastic GMM with wmatrix(robust).
+# Example 4 fits clustered GMM with wmatrix(cluster idcode) on nlswork.dta.
 
 test_that("ivregress: manual example 1 2SLS estimator", {
   res <- run_manual_example(
@@ -68,6 +69,33 @@ test_that("ivregress: manual example 3 GMM estimator with robust weight matrix",
   expect_manual_output_match(res, "hsngval\\s+\\.0014643\\s+\\.0004473\\s+3\\.27\\s+0\\.001\\s+\\.0005877\\s+\\.002341")
   expect_manual_output_match(res, "pcturban\\s+\\.7615482\\s+\\.2895105\\s+2\\.63\\s+0\\.009\\s+\\.1941181\\s+1\\.328978")
   expect_manual_output_match(res, "_cons\\s+112\\.1227\\s+10\\.80234\\s+10\\.38\\s+0\\.000\\s+90\\.95052\\s+133\\.2949")
+})
+
+test_that("ivregress: manual example 4 GMM estimator with clustering", {
+  res <- run_manual_example(
+    c(
+      'use "nlswork.dta", clear',
+      "ivregress gmm ln_wage age c.age#c.age birth_yr grade (tenure = union wks_work msp), wmatrix(cluster idcode)"
+    ),
+    data = "nlswork"
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Instrumental-variables GMM regression\\s+Number of obs\\s+=\\s+18,625")
+  expect_manual_output_match(res, "Wald chi2\\(5\\)\\s+=\\s+1807\\.17")
+  expect_manual_output_match(res, "Prob > chi2\\s+=\\s+0\\.0000")
+  expect_manual_output_match(res, "Root MSE\\s+=\\s+\\.46951")
+  expect_manual_output_match(res, "GMM weight matrix: Cluster \\(idcode\\)")
+  expect_manual_output_match(res, "\\(Std\\. err\\. adjusted for 4,110 clusters in idcode\\)")
+  expect_manual_output_match(res, "tenure\\s+\\.099221\\s+\\.0037764\\s+26\\.27\\s+0\\.000\\s+\\.0918194\\s+\\.1066227")
+  expect_manual_output_match(res, "age\\s+\\.0171146\\s+\\.0066895\\s+2\\.56\\s+0\\.011\\s+\\.0040034\\s+\\.0302259")
+  expect_manual_output_match(res, "c\\.age#c\\.age\\s+-\\s*\\.0005191\\s+\\.000111\\s+-4\\.68\\s+0\\.000\\s+-\\s*\\.0007366\\s+-\\s*\\.0003016")
+  expect_manual_output_match(res, "birth_yr\\s+-\\s*\\.0085994\\s+\\.0021932\\s+-3\\.92\\s+0\\.000\\s+-\\s*\\.012898\\s+-\\s*\\.0043008")
+  expect_manual_output_match(res, "grade\\s+\\.071574\\s+\\.0029938\\s+23\\.91\\s+0\\.000\\s+\\.0657062\\s+\\.0774417")
+  expect_manual_output_match(res, "_cons\\s+\\.8575071\\s+\\.1616274\\s+5\\.31\\s+0\\.000\\s+\\.5407231\\s+1\\.174291")
+  expect_manual_output_match(res, "Endogenous: tenure")
+  expect_manual_output_match(res, "Exogenous: age c\\.age#c\\.age birth_yr grade union wks_work msp")
 })
 
 test_that("ivregress: R oracle reproduces manual 2SLS fit and sample", {

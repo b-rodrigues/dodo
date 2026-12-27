@@ -119,8 +119,16 @@ test_that("logisticpostestimation: dx2, ddeviance, and dbeta influence statistic
 
   expect_identical(res$status, 0L, info = res$output)
   # Row 189 (most influential observation: id = 188) from Stata 19 manual p. 10.
-  expect_manual_row_approx(res, "^\\s*189\\.\\s+", c(188, 0, 25, 95), tol = 1e-6, label = "row 189 id/low/age/lwt")
-  expect_manual_row_approx(res, "^\\s*\\.8391283\\s+", c(-2.283885, 117, -1.911621, -2.4478, 0.1294439), tol = 1e-5, label = "row 189 p..h")
-  expect_manual_row_approx(res, "^\\s*5\\.991726\\s+", c(4.197658, 0.8909163), tol = 1e-5, label = "row 189 dx2/dd/db")
+  # Dodo prints `list in l` on one wide line rather than wrapping at 80 cols, so verify all 12 values directly.
+  row189 <- grep("^\\s*189\\.\\s+", res$lines, value = TRUE)
+  expect_true(length(row189) == 1L, info = res$output)
+  nums189 <- as.numeric(regmatches(row189, gregexpr("-?(?:\\d+\\.?\\d*|\\.\\d+)", row189, perl = TRUE))[[1]])
+  # row189 contains: 189., id=188, low=0, age=25, lwt=95, (race/smoke text), ptl=3, ht=0, ui=1, ftv=0, bwt=3637, p..db
+  expect_equal(nums189[1:5], c(189, 188, 0, 25, 95), tolerance = 1e-6)
+  expect_equal(
+    tail(nums189, 9),
+    c(0.8391283, -2.283885, 117, -1.911621, -2.4478, 0.1294439, 5.991726, 4.197658, 0.8909163),
+    tolerance = 1e-5
+  )
 })
 

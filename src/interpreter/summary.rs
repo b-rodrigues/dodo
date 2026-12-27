@@ -1321,6 +1321,8 @@ impl Interpreter {
         let mut sum_nofreq = false;
         let mut sum_noobs = false;
         let mut generate_stub: Option<String> = None;
+        let mut collect_name: Option<String> = None;
+        let mut collect_append = false;
         for option_owned in split_option_tokens(options) {
             let option = option_owned.as_str();
             let opt_low = option.to_ascii_lowercase();
@@ -1388,6 +1390,22 @@ impl Interpreter {
                 tw_opts.v = true;
                 tw_opts.gamma = true;
                 tw_opts.taub = true;
+            } else if is_twoway && opt_low == "collect" {
+                collect_name = Some("Tabulate".to_string());
+            } else if is_twoway && parse_paren_option(option, &["collect"]).is_some() {
+                let inner = parse_paren_option(option, &["collect"]).unwrap();
+                let (cname_part, copts_part) = split_comma(&inner);
+                let cname = strip_quotes(cname_part.trim()).trim();
+                collect_name = Some(if cname.is_empty() {
+                    "Tabulate".to_string()
+                } else {
+                    cname.to_string()
+                });
+                for copt in split_option_tokens(copts_part) {
+                    if copt.eq_ignore_ascii_case("append") {
+                        collect_append = true;
+                    }
+                }
             } else if opt_low == "plot" || opt_low == "pl" {
                 plot_opt = true;
             } else if let Some(inner) = parse_tab_summarize_option(option) {
@@ -1415,6 +1433,7 @@ impl Interpreter {
             }
         }
         if is_twoway && summarize_var.is_none() {
+            let collect_opt = collect_name.as_deref().map(|n| (n, collect_append));
             return self.exec_tabulate_twoway_opts(
                 &names[0],
                 &names[1],
@@ -1425,6 +1444,7 @@ impl Interpreter {
                 matcell_name.as_deref(),
                 matrow_name.as_deref(),
                 matcol_name.as_deref(),
+                collect_opt,
                 quiet,
             );
         }
@@ -1479,7 +1499,7 @@ impl Interpreter {
                 let col_name = &names[1];
                 let sum_lbl = &dataset.variables[sum_col].label;
                 let sum_title = if sum_lbl.is_empty() { sum_name.as_str() } else { sum_lbl.as_str() };
-                for rows_in_group in &partitions {
+                for (_group_idx, rows_in_group) in partitions.iter().enumerate() {
                     let mut row_keys: Vec<(Cell, String)> = Vec::new();
                     let mut col_keys: Vec<(Cell, String)> = Vec::new();
                     let mut cells_data: HashMap<(String, String), (Vec<f64>, Vec<f64>)> = HashMap::new();
@@ -1600,7 +1620,7 @@ impl Interpreter {
                     }
                 }
             } else {
-            for rows_in_group in &partitions {
+            for (_group_idx, rows_in_group) in partitions.iter().enumerate() {
                 let mut grouped: Vec<(Cell, String, Vec<f64>, Vec<f64>)> = Vec::new();
                 let mut all_values: Vec<f64> = Vec::new();
                 let mut all_weights: Vec<f64> = Vec::new();
@@ -1681,7 +1701,7 @@ impl Interpreter {
             }
             }
         } else {
-            for rows_in_group in &partitions {
+            for (_group_idx, rows_in_group) in partitions.iter().enumerate() {
                 let mut counts: Vec<(Cell, String, usize)> = Vec::new();
                 let mut total_obs = 0usize;
                 for &row_index in rows_in_group {
@@ -2133,7 +2153,7 @@ impl Interpreter {
                     .add_variable(target_var, VariableType::Long, vals)?;
                 Ok(())
             }
-            other => Err(format!("cluster subcommand '{other}' is not implemented")),
+            other => Err(subcommand_err("cluster", other)),
         }
     }
 
@@ -2175,6 +2195,7 @@ impl Interpreter {
             matcell_name,
             matrow_name,
             matcol_name,
+            None,
             quiet,
         )
     }
@@ -2191,6 +2212,7 @@ impl Interpreter {
         matcell_name: Option<&str>,
         matrow_name: Option<&str>,
         matcol_name: Option<&str>,
+        collect_opt: Option<(&str, bool)>,
         quiet: bool,
     ) -> Result<(), String> {
         let (r_col, c_col, w_col, mask, partitions, key_columns) = {
@@ -2225,7 +2247,7 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            for rows_in_group in &partitions {
+            for (group_idx, rows_in_group) in partitions.iter().enumerate() {
                 let mut row_vals: Vec<Cell> = Vec::new();
                 let mut col_vals: Vec<Cell> = Vec::new();
                 let mut counts: HashMap<(String, String), usize> = HashMap::new();
@@ -2296,9 +2318,28 @@ impl Interpreter {
                 if !quiet {
                     print_group_header(dataset, &key_columns, rows_in_group);
                 }
-                let r_map = render_twoway_table(
+                let mut r_map = render_twoway_table(
                     row_var, col_var, &rlabels, &clabels, &tbl, opts, quiet,
                 );
+                if let Some((cname, cappend)) = collect_opt {
+                    let eff_append = cappend || group_idx > 0;
+                    super::table_collect::populate_tabulate_twoway_collection(
+                        dataset,
+                        row_var,
+                        col_var,
+                        r_col,
+                        c_col,
+                        &rkeys,
+                        &ckeys,
+                        &rlabels,
+                        &clabels,
+                        &tbl,
+                        &r_map,
+                        cname,
+                        eff_append,
+                    );
+                    r_map.insert("collection".to_string(), Cell::String(cname.to_string()));
+                }
                 last_r = Some(r_map);
                 last_mats = Some((row_vals, col_vals, tbl));
             }
@@ -4170,8 +4211,10 @@ impl Interpreter {
         let mut last_pchi2 = 1.0;
 
         if !quiet {
+            let chi2_hdr = if noadjust { "    chi2(2)" } else { "Adj chi2(2)" };
             println!("Skewness and kurtosis tests for normality");
-            println!("    Variable |   Obs  Pr(skewness)  Pr(kurtosis)   chi2(2)  Prob>chi2");
+            println!("                                                          Joint test");
+            println!("    Variable       Obs  Pr(skewness)  Pr(kurtosis)  {chi2_hdr}  Prob>chi2");
         }
         for (name, vals) in &series {
             let n = vals.len();
@@ -4268,7 +4311,7 @@ impl Interpreter {
 
             if !quiet {
                 println!(
-                    "{name:>12}   {:>7}        {p_skew:>6.4}        {p_kurt:>6.4}    {chi2:>6.2}     {p_chi2:>6.4}",
+                    "{name:>12}   {:>7}        {p_skew:>6.4}        {p_kurt:>6.4}       {chi2:>6.2}     {p_chi2:>6.4}",
                     coef_table::fmt_int_commas(n)
                 );
             }
@@ -5023,10 +5066,10 @@ impl Interpreter {
         let is_tree = sub_lc.len() >= 2 && "tree".starts_with(&sub_lc);
         let is_nest = sub_lc.len() >= 3 && "nested".starts_with(&sub_lc);
         if sub_lc.is_empty() {
-            return Err(crate::errors::rc_err(198, "misstable subcommand required"));
+            return Err(subcommand_err("misstable", ""));
         }
         if !is_sum && !is_pat && !is_tree && !is_nest {
-            return Err(format!("misstable {sub} is not implemented"));
+            return Err(subcommand_err("misstable", &sub));
         }
 
         let (varlist_str, qualifiers) = split_qualifiers(after.trim())?;
@@ -8152,7 +8195,7 @@ impl Interpreter {
         let (subcmd, after) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
         if !matches!(sub_lower.as_str(), "twomeans" | "twomean" | "onemean" | "twoproportions") {
-            return Err(format!("power subcommand '{subcmd}' is not implemented"));
+            return Err(subcommand_err("power", &subcmd));
         }
         let (main, options) = split_comma(after.trim());
         let args: Vec<f64> = main
