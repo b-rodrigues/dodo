@@ -3695,11 +3695,26 @@ impl Interpreter {
     pub(super) fn exec_contract(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut freq_name = "_freq".to_string();
+        let mut cfreq_name: Option<String> = None;
+        let mut percent_name: Option<String> = None;
+        let mut cpercent_name: Option<String> = None;
+        let mut pct_float = false;
+        let mut pct_format = "%8.2f".to_string();
         let mut nomiss = false;
         let mut zero = false;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["freq", "f"]) {
                 freq_name = inner;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cfreq", "cf"]) {
+                cfreq_name = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["percent", "p"]) {
+                percent_name = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["cpercent", "cp"]) {
+                cpercent_name = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["format"]) {
+                pct_format = inner.trim().to_string();
+            } else if opt.eq_ignore_ascii_case("float") {
+                pct_float = true;
             } else if opt.eq_ignore_ascii_case("nomiss") {
                 nomiss = true;
             } else if opt.eq_ignore_ascii_case("zero") || opt.eq_ignore_ascii_case("z") {
@@ -3812,6 +3827,12 @@ impl Interpreter {
                 }
                 std::cmp::Ordering::Equal
             });
+            let total_freq: usize = groups.iter().map(|(_, c)| *c).sum();
+            let pct_type = if pct_float {
+                VariableType::Float
+            } else {
+                VariableType::Double
+            };
             let mut new_vars: Vec<VariableMeta> =
                 cols.iter().map(|&c| dataset.variables[c].clone()).collect();
             new_vars.push(VariableMeta {
@@ -3821,10 +3842,56 @@ impl Interpreter {
                 label: "Frequency".to_string(),
                 value_label: String::new(),
             });
+            if let Some(cf_name) = cfreq_name.clone() {
+                new_vars.push(VariableMeta {
+                    name: cf_name,
+                    storage_type: VariableType::Long,
+                    format: default_format(VariableType::Long).to_string(),
+                    label: "Cumulative frequency".to_string(),
+                    value_label: String::new(),
+                });
+            }
+            if let Some(p_name) = percent_name.clone() {
+                new_vars.push(VariableMeta {
+                    name: p_name,
+                    storage_type: pct_type,
+                    format: pct_format.clone(),
+                    label: "Percent".to_string(),
+                    value_label: String::new(),
+                });
+            }
+            if let Some(cp_name) = cpercent_name.clone() {
+                new_vars.push(VariableMeta {
+                    name: cp_name,
+                    storage_type: pct_type,
+                    format: pct_format,
+                    label: "Cumulative percent".to_string(),
+                    value_label: String::new(),
+                });
+            }
+            let mut cum = 0usize;
             let new_rows: Vec<Vec<Cell>> = groups
                 .into_iter()
                 .map(|(mut key, cnt)| {
+                    cum += cnt;
                     key.push(Cell::Number(cnt as f64));
+                    if cfreq_name.is_some() {
+                        key.push(Cell::Number(cum as f64));
+                    }
+                    if percent_name.is_some() {
+                        key.push(if total_freq > 0 {
+                            Cell::Number(100.0 * (cnt as f64) / (total_freq as f64))
+                        } else {
+                            Cell::Missing
+                        });
+                    }
+                    if cpercent_name.is_some() {
+                        key.push(if total_freq > 0 {
+                            Cell::Number(100.0 * (cum as f64) / (total_freq as f64))
+                        } else {
+                            Cell::Missing
+                        });
+                    }
                     key
                 })
                 .collect();
@@ -3834,6 +3901,7 @@ impl Interpreter {
         ds.variables = new_vars;
         ds.rows = new_rows;
         ds.sort_order.clear();
+        self.data_changed = true;
         Ok(())
     }
 
