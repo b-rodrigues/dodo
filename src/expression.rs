@@ -1559,6 +1559,69 @@ fn eval_comparison(op: &str, left: &Cell, right: &Cell) -> Result<Cell, String> 
 fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, String> {
     let lower = name.to_ascii_lowercase();
 
+    if lower == "age" || lower == "age_frac" {
+        if args.len() != 2 && args.len() != 3 {
+            return Err(format!("{lower}() expects 2 or 3 arguments"));
+        }
+        let dob_opt = eval_expr(&args[0], env)?.as_number();
+        let end_opt = eval_expr(&args[1], env)?.as_number();
+        let (Some(dob), Some(end)) = (dob_opt, end_opt) else {
+            return Ok(Cell::Missing);
+        };
+        if !dob.is_finite() || !end.is_finite() {
+            return Ok(Cell::Missing);
+        }
+        let days_from_civil = |y: i64, m: u32, d: u32| -> i64 {
+            let y = y - if m <= 2 { 1 } else { 0 };
+            let era = if y >= 0 { y } else { y - 399 } / 400;
+            let yoe = (y - era * 400) as u64;
+            let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+            let doy = (153 * mp + 2) / 5 + (d as u64) - 1;
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            era * 146_097 + (doe as i64) - 719_468 + 3653
+        };
+        let civil_from_stata = |td: i64| -> (i64, u32, u32) {
+            let z = td - 3653 + 719_468;
+            let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+            let doe = (z - era * 146_097) as u64;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+            let y = (yoe as i64) + era * 400;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let year = y + if m <= 2 { 1 } else { 0 };
+            (year, m as u32, d as u32)
+        };
+        let is_leap = |y: i64| (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+        let bday_in_year = |y: i64, bm: u32, bd: u32| -> i64 {
+            if bm == 2 && bd == 29 && !is_leap(y) {
+                days_from_civil(y, 2, 28)
+            } else {
+                days_from_civil(y, bm, bd)
+            }
+        };
+        let dob_i = dob.floor() as i64;
+        let end_i = end.floor() as i64;
+        let (by, bm, bd) = civil_from_stata(dob_i);
+        let (ey, em, ed) = civil_from_stata(end_i);
+        let mut years = ey - by;
+        if (em, ed) < (bm, bd) {
+            years -= 1;
+        }
+        if lower == "age" {
+            return Ok(Cell::Number(years as f64));
+        }
+        let prev_bd = bday_in_year(by + years, bm, bd);
+        let next_bd = bday_in_year(by + years + 1, bm, bd);
+        let frac = if end_i == prev_bd || next_bd <= prev_bd {
+            0.0
+        } else {
+            ((end_i - prev_bd) as f64) / ((next_bd - prev_bd) as f64)
+        };
+        return Ok(Cell::Number((years as f64) + frac));
+    }
+
     if lower == "frval" {
         if args.len() != 2 && args.len() != 3 {
             return Err("frval() expects 2 or 3 arguments".to_string());
@@ -4170,12 +4233,20 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
     };
     let body = body.strip_prefix('-').unwrap_or(body);
     let body_low = body.to_ascii_lowercase();
-    if body_low.starts_with("td") || body_low == "d" {
+    if body_low.starts_with("td") || body_low.starts_with("tc") || body_low == "d" {
         if !val.is_finite() {
             return ".".to_string();
         }
+        let is_tc = body_low.starts_with("tc");
+        let (day_num, sec_of_day) = if is_tc {
+            let total_secs = (val / 1000.0).floor() as i64;
+            (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400))
+        } else {
+            (val.floor() as i64, 0i64)
+        };
         // Stata daily date: 0 = 01jan1960; civil_from_days(z) uses 1970-01-01 = 0, so shift by -3653.
-        let z = (val.floor() as i64) - 3653 + 719468;
+        let unix_days = day_num - 3653;
+        let z = unix_days + 719468;
         let era = if z >= 0 { z } else { z - 146096 } / 146097;
         let doe = (z - era * 146097) as u64;
         let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
@@ -4185,19 +4256,107 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         let d = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let year = y + if m <= 2 { 1 } else { 0 };
-        const MONTHS: [&str; 12] = [
+        // Day of week: 1970-01-01 was Thursday (4)
+        let dow = (unix_days + 4).rem_euclid(7) as usize;
+        const MON_LOWER: [&str; 12] = [
             "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
         ];
-        let mon = MONTHS[(m as usize).saturating_sub(1).min(11)];
-        let custom = if body_low.starts_with("td") && body.len() > 2 {
-            &body[2..]
+        const MON_CAP: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        const MONTH_FULL: [&str; 12] = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December",
+        ];
+        const DAY_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const DAY_FULL: [&str; 7] = [
+            "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+        ];
+        let mi = (m as usize).saturating_sub(1).min(11);
+        let hour24 = sec_of_day / 3600;
+        let minute = (sec_of_day % 3600) / 60;
+        let second = sec_of_day % 60;
+        let hour12 = match hour24 % 12 {
+            0 => 12,
+            h => h,
+        };
+        let is_pm = hour24 >= 12;
+        let custom = if (body_low.starts_with("td") || body_low.starts_with("tc")) && body.len() > 2 {
+            body[2..].trim()
         } else {
             ""
         };
-        if custom.eq_ignore_ascii_case("ccyy-nn-dd") {
-            return format!("{year:04}-{m:02}-{d:02}");
+        if custom.is_empty() {
+            return if is_tc {
+                format!("{d:02}{}{year:04} {hour24:02}:{minute:02}:{second:02}", MON_LOWER[mi])
+            } else {
+                format!("{d:02}{}{year:04}", MON_LOWER[mi])
+            };
         }
-        return format!("{d:02}{mon}{year:04}");
+        // Render Stata %td / %tc format template tokens
+        let mut out = String::new();
+        let mut i = 0;
+        let len = custom.len();
+        while i < len {
+            let rem = &custom[i..];
+            if rem.starts_with("Month") {
+                out.push_str(MONTH_FULL[mi]);
+                i += 5;
+            } else if rem.starts_with("CCYY") {
+                out.push_str(&format!("{year:04}"));
+                i += 4;
+            } else if rem.starts_with("Mon") {
+                out.push_str(MON_CAP[mi]);
+                i += 3;
+            } else if rem.starts_with("mon") {
+                out.push_str(MON_LOWER[mi]);
+                i += 3;
+            } else if rem.starts_with("Day") {
+                out.push_str(DAY_SHORT[dow]);
+                i += 3;
+            } else if rem.starts_with("day") {
+                out.push_str(DAY_FULL[dow]);
+                i += 3;
+            } else if rem.starts_with("DD") {
+                out.push_str(&format!("{d:02}"));
+                i += 2;
+            } else if rem.starts_with("dd") {
+                out.push_str(&format!("{d}"));
+                i += 2;
+            } else if rem.starts_with("NN") {
+                out.push_str(&format!("{m:02}"));
+                i += 2;
+            } else if rem.starts_with("nn") {
+                out.push_str(&format!("{m}"));
+                i += 2;
+            } else if rem.starts_with("YY") {
+                out.push_str(&format!("{:02}", year.rem_euclid(100)));
+                i += 2;
+            } else if rem.starts_with("HH") {
+                out.push_str(&format!("{hour24:02}"));
+                i += 2;
+            } else if rem.starts_with("hh") {
+                out.push_str(&format!("{hour12}"));
+                i += 2;
+            } else if rem.starts_with("MM") {
+                out.push_str(&format!("{minute:02}"));
+                i += 2;
+            } else if rem.starts_with("SS") {
+                out.push_str(&format!("{second:02}"));
+                i += 2;
+            } else if rem.starts_with("am") {
+                out.push_str(if is_pm { "pm" } else { "am" });
+                i += 2;
+            } else if rem.starts_with("AM") {
+                out.push_str(if is_pm { "PM" } else { "AM" });
+                i += 2;
+            } else {
+                let ch = rem.chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        return out;
     }
     if body_low.starts_with("tm") {
         if !val.is_finite() {

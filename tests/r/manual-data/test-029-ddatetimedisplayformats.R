@@ -12,6 +12,7 @@
 test_that("ddatetimedisplayformats: manual examples display dates and datetimes", {
   res <- run_manual_example(
     c(
+      "set obs 1",
       "generate mytdvar = mdy(1, 20, 2010)",
       "generate double mytcvar = clock(\"2010-01-20 15:15:30\", \"YMDhms\")",
       "format mytdvar %tdCCYY.NN.DD",

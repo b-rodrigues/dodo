@@ -3626,6 +3626,25 @@ impl Interpreter {
                         if vfmt == "%9.0g" && num.is_finite() {
                             return coef_table::fmt_g(*num, 9);
                         }
+                        if vfmt == "%12.0g" && num.is_finite() {
+                            return coef_table::fmt_g(*num, 10);
+                        }
+                        if (vfmt.starts_with("%td")
+                            || vfmt.starts_with("%tc")
+                            || vfmt.starts_with("%tm")
+                            || vfmt.starts_with("%tq")
+                            || vfmt.starts_with("%th")
+                            || vfmt.starts_with("%tw")
+                            || vfmt.starts_with("%ty")
+                            || vfmt.starts_with("%-td")
+                            || vfmt.starts_with("%-tc"))
+                            && num.is_finite()
+                        {
+                            let s = crate::expression::format_with_stata_fmt(*num, vfmt);
+                            if !s.is_empty() {
+                                return s;
+                            }
+                        }
                         if vfmt.starts_with('%') && (vfmt.ends_with('f') || vfmt.ends_with('e')) && num.is_finite() {
                             return format_cell_with_stata_fmt(c, vfmt);
                         }
@@ -6235,28 +6254,31 @@ impl Interpreter {
     }
 
     pub(super) fn exec_format(&mut self, rest: &str) -> Result<(), String> {
-        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        let trimmed = rest.trim();
         let dataset = self
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        if tokens.is_empty() {
+        if trimmed.is_empty() {
             return Ok(());
         }
-        let has_fmt = tokens[0].starts_with('%') || tokens.last().is_some_and(|t| t.starts_with('%'));
-        if !has_fmt {
+        let Some(pct_pos) = trimmed.find('%') else {
             // Stata `[D] format [varlist]` without a `%fmt` displays current formats.
-            let _cols = expand_varlist_columns(dataset, rest.trim())?;
+            let _cols = expand_varlist_columns(dataset, trimmed)?;
             return Ok(());
-        }
-        if tokens.len() < 2 {
+        };
+        let (fmt, vars_str) = if pct_pos == 0 {
+            let (first_tok, after_first) = split_word(trimmed);
+            if after_first.trim().is_empty() {
+                return Err("format requires a format and variable list".to_string());
+            }
+            (first_tok, after_first.trim().to_string())
+        } else {
+            (trimmed[pct_pos..].trim(), trimmed[..pct_pos].trim().to_string())
+        };
+        if vars_str.is_empty() {
             return Err("format requires a format and variable list".to_string());
         }
-        let (fmt, vars_str) = if tokens[0].starts_with('%') {
-            (tokens[0], tokens[1..].join(" "))
-        } else {
-            (*tokens.last().unwrap(), tokens[..tokens.len() - 1].join(" "))
-        };
         let cols = expand_varlist_columns(dataset, &vars_str)?;
         for col in cols {
             dataset.variables[col].format = fmt.to_string();
