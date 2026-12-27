@@ -6811,21 +6811,36 @@ impl Interpreter {
                 Ok(())
             }
             "define" | "def" | "de" => {
-                let dataset = self
-                    .dataset
-                    .as_mut()
-                    .ok_or_else(|| "no data in memory".to_string())?;
+                if self.dataset.is_none() {
+                    self.dataset = Some(Dataset {
+                        release: Release::V118,
+                        byte_order: ByteOrder::LittleEndian,
+                        dataset_label: String::new(),
+                        timestamp: None,
+                        variables: Vec::new(),
+                        rows: Vec::new(),
+                        value_labels: Vec::new(),
+                        characteristics: Vec::new(),
+                        sort_order: Vec::new(),
+                        sort_preserve_tags: Vec::new(),
+                    });
+                }
+                let dataset = self.dataset.as_mut().unwrap();
                 let (main, options) = split_comma(rest);
                 let (name, remainder) = split_word(main.trim());
                 if name.is_empty() {
                     return Err("label define requires a label name".to_string());
                 }
                 let mut add = false;
+                let mut modify = false;
+                let mut replace = false;
                 for option in split_option_tokens(options) {
-                    if option.eq_ignore_ascii_case("add") || option.eq_ignore_ascii_case("modify") {
+                    if option.eq_ignore_ascii_case("add") {
                         add = true;
+                    } else if option.eq_ignore_ascii_case("modify") {
+                        modify = true;
                     } else if option.eq_ignore_ascii_case("replace") {
-                        add = false;
+                        replace = true;
                     } else if option.eq_ignore_ascii_case("nofix") {
                         // Labels are written exactly as provided; nothing extra to disable.
                     } else {
@@ -6833,10 +6848,22 @@ impl Interpreter {
                     }
                 }
                 let pairs = parse_label_pairs(remainder)?;
-                if pairs.is_empty() && !add {
+                if pairs.is_empty() && !add && !modify {
                     return Err(format!("label define '{name}' requires value-label pairs"));
                 }
-                dataset.define_value_label(name, &pairs, add);
+                if let Some(existing) = dataset.value_labels.iter().find(|s| s.name() == name) {
+                    if !add && !modify && !replace {
+                        return Err(rc_err(110, format!("label {name} already defined")));
+                    }
+                    if add && !modify {
+                        for (val, _) in &pairs {
+                            if existing.entries().iter().any(|e| e.value() == *val) {
+                                return Err(rc_err(180, "invalid attempt to modify label"));
+                            }
+                        }
+                    }
+                }
+                dataset.define_value_label(name, &pairs, add || modify);
                 Ok(())
             }
             "val" | "valu" | "value" | "values" => {
@@ -6910,18 +6937,62 @@ impl Interpreter {
                 }
                 fs::write(&path, lines.join("\n") + "\n")
                     .map_err(|e| rc_err(603, format!("label save failed: {e}")))?;
+                if !self.options.quiet {
+                    let shown = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| raw_path.to_string());
+                    println!("file {shown} saved");
+                }
+                Ok(())
+            }
+            "rename" | "ren" => {
+                let names = split_names(rest.trim());
+                if names.len() != 2 {
+                    return Err(rc_err(198, "label rename requires old and new label names"));
+                }
+                let (old_name, new_name) = (&names[0], &names[1]);
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                if ds.value_labels.iter().any(|s| s.name() == new_name) {
+                    return Err(rc_err(110, format!("label {new_name} already defined")));
+                }
+                let pairs: Vec<(i32, String)> = ds
+                    .value_labels
+                    .iter()
+                    .find(|s| s.name() == old_name)
+                    .ok_or_else(|| rc_err(111, format!("value label {old_name} not found")))?
+                    .entries()
+                    .iter()
+                    .map(|e| (e.value(), e.label().to_string()))
+                    .collect();
+                ds.define_value_label(new_name, &pairs, false);
+                ds.drop_value_label(old_name);
+                for v in &mut ds.variables {
+                    if v.value_label == *old_name {
+                        v.value_label = new_name.clone();
+                    }
+                }
                 Ok(())
             }
             "dir" => {
-                let dataset = self
+                let names: Vec<String> = self
                     .dataset
                     .as_ref()
-                    .ok_or_else(|| "no data in memory".to_string())?;
-                let names: Vec<String> = dataset
-                    .value_labels
-                    .iter()
-                    .map(|s| s.name().to_string())
-                    .collect();
+                    .map(|ds| {
+                        ds.value_labels
+                            .iter()
+                            .map(|s| s.name().to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !self.options.quiet {
+                    for n in &names {
+                        println!("{n}");
+                    }
+                }
                 self.r_results.clear();
                 self.r_results
                     .insert("names".to_string(), Cell::String(names.join(" ")));
