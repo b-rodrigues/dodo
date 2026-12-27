@@ -4193,6 +4193,14 @@ impl Interpreter {
                 self.exec_frget(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "fralias" => {
+                self.exec_fralias(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "frunalias" => {
+                self.exec_frunalias(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "log" => {
                 self.exec_log(rest)?;
                 Ok(Flow::Normal)

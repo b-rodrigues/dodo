@@ -1458,4 +1458,267 @@ impl Interpreter {
         self.data_changed = true;
         Ok(())
     }
+
+    /// `[D] fralias add|describe`: create or inspect alias variables linked to another frame.
+    pub(super) fn exec_fralias(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        use dta::stata::dta::characteristic::CharacteristicTarget;
+        let (sub, after) = split_word(rest.trim());
+        match sub.to_ascii_lowercase().as_str() {
+            "add" => {
+                let (main, options) = split_comma(after);
+                let mut from_var: Option<String> = None;
+                let mut prefix = String::new();
+                let mut suffix = String::new();
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["from"]) {
+                        from_var = Some(inner.trim().to_string());
+                    } else if let Some(inner) = parse_paren_option(&opt, &["prefix", "pre"]) {
+                        prefix = strip_quotes(inner.trim()).to_string();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["suffix", "suf"]) {
+                        suffix = strip_quotes(inner.trim()).to_string();
+                    } else {
+                        return Err(rc_err(198, format!("fralias add option is not implemented: {opt}")));
+                    }
+                }
+                let link_var = from_var
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| rc_err(198, "fralias add requires from(linkvar)"))?;
+                let (link_col, canonical_link, target_frame, link_keys) = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    let col = ds.column_index(&link_var)?;
+                    let clink = ds.variables[col].name.clone();
+                    let frame_name = ds
+                        .characteristics
+                        .iter()
+                        .find(|c| {
+                            matches!(c.target(), CharacteristicTarget::Variable(v) if v == &clink)
+                                && c.name() == "_frlink_frame"
+                        })
+                        .map(|c| c.value().trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| clink.clone());
+                    let keys: std::collections::HashSet<String> = ds
+                        .characteristics
+                        .iter()
+                        .find(|c| {
+                            matches!(c.target(), CharacteristicTarget::Variable(v) if v == &clink)
+                                && c.name() == "_frlink_keys"
+                        })
+                        .map(|c| c.value().split_whitespace().map(str::to_string).collect())
+                        .unwrap_or_default();
+                    (col, clink, frame_name, keys)
+                };
+                let target_ds = if target_frame == self.current_frame {
+                    self.dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(111, format!("frame {target_frame} is empty")))?
+                        .clone()
+                } else {
+                    self.frames
+                        .get(&target_frame)
+                        .ok_or_else(|| rc_err(111, format!("frame {target_frame} not found")))?
+                        .as_ref()
+                        .ok_or_else(|| rc_err(111, format!("frame {target_frame} is empty")))?
+                        .clone()
+                };
+                let raw_tokens: Vec<&str> = main.split_whitespace().collect();
+                let mut combined: Vec<String> = Vec::new();
+                let mut idx = 0usize;
+                while idx < raw_tokens.len() {
+                    if raw_tokens[idx] == "=" && !combined.is_empty() && idx + 1 < raw_tokens.len() {
+                        let prev = combined.pop().unwrap();
+                        combined.push(format!("{prev}={}", raw_tokens[idx + 1]));
+                        idx += 2;
+                    } else if raw_tokens[idx].ends_with('=') && idx + 1 < raw_tokens.len() {
+                        combined.push(format!("{}{}", raw_tokens[idx], raw_tokens[idx + 1]));
+                        idx += 2;
+                    } else {
+                        combined.push(raw_tokens[idx].to_string());
+                        idx += 1;
+                    }
+                }
+                if combined.is_empty() {
+                    return Err(rc_err(100, "fralias add requires a varlist or newvar=oldvar"));
+                }
+                let mut plan: Vec<(String, usize)> = Vec::new();
+                let mut skipped: Vec<String> = Vec::new();
+                for item in &combined {
+                    if let Some((lhs, rhs)) = item.split_once('=') {
+                        let new_name = lhs.trim().to_string();
+                        let tcol = target_ds.column_index(rhs.trim())?;
+                        plan.push((new_name, tcol));
+                    } else {
+                        for c in expand_varlist_columns(&target_ds, item)? {
+                            let orig = &target_ds.variables[c].name;
+                            if orig.starts_with('_') || link_keys.contains(orig) {
+                                skipped.push(orig.clone());
+                                continue;
+                            }
+                            plan.push((format!("{prefix}{orig}{suffix}"), c));
+                        }
+                    }
+                }
+                let ds = self.dataset.as_mut().unwrap();
+                let nrows = ds.row_count();
+                let mut added: Vec<String> = Vec::new();
+                for (new_name, tcol) in plan {
+                    if ds.variable_index(&new_name).is_some() {
+                        return Err(rc_err(110, format!("variable {new_name} already defined")));
+                    }
+                    let tmeta = &target_ds.variables[tcol];
+                    let is_str = is_string_type(tmeta.storage_type);
+                    let mut vals = Vec::with_capacity(nrows);
+                    for r in 0..nrows {
+                        let cell = match ds.rows[r][link_col].as_number() {
+                            Some(pos) if pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                                target_ds.rows[(pos as usize) - 1][tcol].clone()
+                            }
+                            _ => {
+                                if is_str {
+                                    Cell::String(String::new())
+                                } else {
+                                    Cell::Missing
+                                }
+                            }
+                        };
+                        vals.push(cell);
+                    }
+                    ds.add_variable(new_name.clone(), tmeta.storage_type, vals)?;
+                    let vi = ds.variables.len() - 1;
+                    ds.variables[vi].format = tmeta.format.clone();
+                    ds.variables[vi].label = tmeta.label.clone();
+                    ds.variables[vi].value_label = tmeta.value_label.clone();
+                    let _ = ds.set_characteristic(
+                        CharacteristicTarget::Variable(new_name.clone()),
+                        "_fralias_frame",
+                        &target_frame,
+                    );
+                    let _ = ds.set_characteristic(
+                        CharacteristicTarget::Variable(new_name.clone()),
+                        "_fralias_var",
+                        &tmeta.name,
+                    );
+                    let _ = ds.set_characteristic(
+                        CharacteristicTarget::Variable(new_name.clone()),
+                        "_fralias_link",
+                        &canonical_link,
+                    );
+                    added.push(new_name);
+                }
+                if !quiet && !self.options.quiet {
+                    if !skipped.is_empty() {
+                        let label = if skipped.len() == 1 {
+                            "variable"
+                        } else {
+                            "variables"
+                        };
+                        println!(
+                            "  ({label} not aliased from linked frame: {})",
+                            skipped.join(" ")
+                        );
+                    }
+                    let noun = if added.len() == 1 {
+                        "variable"
+                    } else {
+                        "variables"
+                    };
+                    println!("  ({} {noun} aliased from linked frame)", added.len());
+                }
+                self.data_changed = true;
+                Ok(())
+            }
+            "describe" | "desc" | "des" | "d" => {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                let cols: Vec<usize> = if after.trim().is_empty() {
+                    (0..ds.variables.len()).collect()
+                } else {
+                    expand_varlist_columns(ds, after.trim())?
+                };
+                if !quiet && !self.options.quiet {
+                    println!(
+                        "{:<16} {:<10} {:<16} {:<12} {:<12}",
+                        "Variable", "Type", "Alias var", "Link var", "Frame"
+                    );
+                    for c in cols {
+                        let vname = &ds.variables[c].name;
+                        let mut af = None;
+                        let mut av = None;
+                        let mut al = None;
+                        for ch in &ds.characteristics {
+                            if matches!(ch.target(), CharacteristicTarget::Variable(vn) if vn == vname)
+                            {
+                                match ch.name() {
+                                    "_fralias_frame" => af = Some(ch.value().trim()),
+                                    "_fralias_var" => av = Some(ch.value().trim()),
+                                    "_fralias_link" => al = Some(ch.value().trim()),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if let (Some(f), Some(tv), Some(lv)) = (af, av, al) {
+                            let lds = if f == self.current_frame {
+                                Some(ds)
+                            } else {
+                                self.frames.get(f).and_then(|o| o.as_ref())
+                            };
+                            let ty = lds
+                                .and_then(|d| d.variable_index(tv).map(|vi| &d.variables[vi]))
+                                .map(|m| storage_type_label(m.storage_type).to_string())
+                                .unwrap_or_else(|| "(unknown)".to_string());
+                            println!("{vname:<16} {ty:<10} {tv:<16} {lv:<12} {f:<12}");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            other => Err(subcommand_err("fralias", other)),
+        }
+    }
+
+    /// `[D] frunalias [varlist]`: convert alias variables into regular variables.
+    pub(super) fn exec_frunalias(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        use dta::stata::dta::characteristic::CharacteristicTarget;
+        let ds = self
+            .dataset
+            .as_mut()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let target_names: Vec<String> = if rest.trim().is_empty() {
+            ds.variables
+                .iter()
+                .filter(|v| {
+                    ds.characteristics.iter().any(|c| {
+                        matches!(c.target(), CharacteristicTarget::Variable(vn) if vn == &v.name)
+                            && c.name() == "_fralias_frame"
+                    })
+                })
+                .map(|v| v.name.clone())
+                .collect()
+        } else {
+            expand_varlist_columns(ds, rest.trim())?
+                .into_iter()
+                .map(|c| ds.variables[c].name.clone())
+                .collect()
+        };
+        for name in &target_names {
+            ds.characteristics.retain(|c| {
+                !(matches!(c.target(), CharacteristicTarget::Variable(vn) if vn == name)
+                    && c.name().starts_with("_fralias_"))
+            });
+        }
+        if !quiet && !self.options.quiet && !target_names.is_empty() {
+            let noun = if target_names.len() == 1 {
+                "variable"
+            } else {
+                "variables"
+            };
+            println!("  ({} alias {noun} recast to regular)", target_names.len());
+        }
+        Ok(())
+    }
 }

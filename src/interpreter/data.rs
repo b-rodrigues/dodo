@@ -3513,6 +3513,40 @@ impl Interpreter {
                     );
                     for &i in &indices {
                         let v = &dataset.variables[i];
+                        let alias_info = {
+                            let mut a_frame = None;
+                            let mut a_var = None;
+                            for c in &dataset.characteristics {
+                                if matches!(
+                                    c.target(),
+                                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(vn)
+                                        if vn == &v.name
+                                ) {
+                                    if c.name() == "_fralias_frame" {
+                                        a_frame = Some(c.value().trim());
+                                    } else if c.name() == "_fralias_var" {
+                                        a_var = Some(c.value().trim());
+                                    }
+                                }
+                            }
+                            match (a_frame, a_var) {
+                                (Some(f), Some(tv)) => Some((f, tv)),
+                                _ => None,
+                            }
+                        };
+                        let st_label: String = if let Some((af, av)) = alias_info {
+                            let linked_ds = if af == self.current_frame {
+                                self.dataset.as_ref()
+                            } else {
+                                self.frames.get(af).and_then(|o| o.as_ref())
+                            };
+                            linked_ds
+                                .and_then(|lds| lds.variable_index(av).map(|vi| &lds.variables[vi]))
+                                .map(|lv| storage_type_label(lv.storage_type).to_string())
+                                .unwrap_or_else(|| "unknown".to_string())
+                        } else {
+                            storage_type_label(v.storage_type).to_string()
+                        };
                         if numbers_mode {
                             let disp_name = if v.name.len() > 8 {
                                 format!("{}~{}", &v.name[..6], &v.name[v.name.len() - 1..])
@@ -3523,7 +3557,7 @@ impl Interpreter {
                                 "{:>4}. {:<10} {:<8} {:<10} {:<12} {}",
                                 i + 1,
                                 disp_name,
-                                storage_type_label(v.storage_type),
+                                st_label,
                                 v.format,
                                 v.value_label,
                                 v.label
@@ -3532,7 +3566,7 @@ impl Interpreter {
                             println!(
                                 "{:<16} {:<8} {:<10} {:<12} {}",
                                 v.name,
-                                storage_type_label(v.storage_type),
+                                st_label,
                                 v.format,
                                 v.value_label,
                                 v.label
@@ -3627,7 +3661,7 @@ impl Interpreter {
                             return coef_table::fmt_g(*num, 9);
                         }
                         if vfmt == "%12.0g" && num.is_finite() {
-                            return coef_table::fmt_g(*num, 10);
+                            return coef_table::fmt_g(*num, 12);
                         }
                         if (vfmt.starts_with("%td")
                             || vfmt.starts_with("%tc")
@@ -4970,6 +5004,29 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
+        let aliases: Vec<String> = dataset
+            .variables
+            .iter()
+            .filter(|v| {
+                dataset.characteristics.iter().any(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(vn)
+                            if vn == &v.name
+                    ) && c.name() == "_fralias_frame"
+                })
+            })
+            .map(|v| v.name.clone())
+            .collect();
+        if !aliases.is_empty() {
+            let joined = aliases.join(" and ");
+            return Err(rc_err(
+                109,
+                format!(
+                    "alias variables not allowed\n    Alias variables detected: {joined}.\n    You could use command frunalias to recast these variables to avoid this error message."
+                ),
+            ));
+        }
         let n_obs = dataset.row_count();
         let n_vars = dataset.variables.len();
 
