@@ -3749,6 +3749,12 @@ pub(crate) fn parse_stata_date_mask(s: &str, mask: &str, topyear: Option<i32>) -
             }
             _ => return None,
         };
+    } else if parts.len() == 1
+        && parts[0].len() == 6
+        && parts[0].chars().all(|c| c.is_ascii_digit())
+    {
+        let raw = &parts[0];
+        parts = vec![raw[0..2].into(), raw[2..4].into(), raw[4..6].into()];
     }
     if parts.len() != 3 {
         return None;
@@ -4095,6 +4101,32 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
         raw_tokens = expanded;
     }
 
+    // Expand a fully glued all-digit datetime token (e.g. `20060125110215` for `YMDhms`).
+    if raw_tokens.len() == 1
+        && raw_tokens[0].bytes().all(|b| b.is_ascii_digit())
+        && slots.len() >= 2
+    {
+        let raw = &raw_tokens[0];
+        let widths: Vec<usize> = slots
+            .iter()
+            .map(|sl| match sl {
+                ClockSlot::Year(Some(_)) => 2,
+                ClockSlot::Year(None) => 4,
+                _ => 2,
+            })
+            .collect();
+        let total_w: usize = widths.iter().sum();
+        if raw.len() == total_w {
+            let mut pos = 0usize;
+            let mut expanded = Vec::with_capacity(slots.len());
+            for w in widths {
+                expanded.push(raw[pos..pos + w].to_string());
+                pos += w;
+            }
+            raw_tokens = expanded;
+        }
+    }
+
     if raw_tokens.len() != slots.len() {
         return None;
     }
@@ -4184,7 +4216,7 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
     }
 
     let days = if has_date {
-        stata_mdy(month_v?, day_v?, year_v?)?
+        stata_mdy(month_v.unwrap_or(1), day_v.unwrap_or(1), year_v.unwrap_or(1960))?
     } else {
         0.0
     };

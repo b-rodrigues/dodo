@@ -5538,6 +5538,97 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "putlabel" => {
+                let (main, options) = split_comma(after);
+                let mut into_frames: Vec<String> = Vec::new();
+                let mut replace = false;
+                for opt in split_option_tokens(options) {
+                    if let Some(inner) = parse_paren_option(&opt, &["into"]) {
+                        into_frames = split_names(&inner);
+                    } else if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
+                if into_frames.is_empty() {
+                    return Err(rc_err(198, "option into() required"));
+                }
+                let lbl_tokens = split_names(main.trim());
+                if lbl_tokens.is_empty() {
+                    return Err(rc_err(198, "frame putlabel requires label names or _all"));
+                }
+                let to_copy: Vec<(String, Vec<(i32, String)>)> = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    if lbl_tokens.len() == 1 && lbl_tokens[0] == "_all" {
+                        ds.value_labels
+                            .iter()
+                            .map(|vl| {
+                                (
+                                    vl.name().to_string(),
+                                    vl.entries()
+                                        .iter()
+                                        .map(|e| (e.value(), e.label().to_string()))
+                                        .collect(),
+                                )
+                            })
+                            .collect()
+                    } else {
+                        let mut out = Vec::new();
+                        for name in &lbl_tokens {
+                            let vl = ds
+                                .value_labels
+                                .iter()
+                                .find(|v| v.name() == name)
+                                .ok_or_else(|| {
+                                    rc_err(111, format!("value label {name} not found"))
+                                })?;
+                            out.push((
+                                vl.name().to_string(),
+                                vl.entries()
+                                    .iter()
+                                    .map(|e| (e.value(), e.label().to_string()))
+                                    .collect(),
+                            ));
+                        }
+                        out
+                    }
+                };
+                for fname in &into_frames {
+                    if fname == &self.current_frame {
+                        continue;
+                    }
+                    let slot = self
+                        .frames
+                        .get_mut(fname)
+                        .ok_or_else(|| rc_err(111, format!("frame {fname} not found")))?;
+                    let target_ds = slot.get_or_insert_with(|| Dataset {
+                        release: Release::V118,
+                        byte_order: ByteOrder::LittleEndian,
+                        dataset_label: String::new(),
+                        timestamp: None,
+                        variables: Vec::new(),
+                        rows: Vec::new(),
+                        value_labels: Vec::new(),
+                        characteristics: Vec::new(),
+                        sort_order: Vec::new(),
+                        sort_preserve_tags: Vec::new(),
+                    });
+                    for (name, entries) in &to_copy {
+                        if target_ds.value_labels.iter().any(|v| v.name() == name) && !replace {
+                            return Err(rc_err(
+                                110,
+                                format!("value label {name} already defined in frame {fname}"),
+                            ));
+                        }
+                        target_ds.define_value_label(name, entries, replace);
+                    }
+                }
+                Ok(())
+            }
             "dir" => {
                 let mut names: Vec<String> = self.frames.keys().cloned().collect();
                 names.push(self.current_frame.clone());

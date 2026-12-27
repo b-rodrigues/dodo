@@ -6385,8 +6385,7 @@ impl Interpreter {
         let rules = parse_mvdecode_rules(&mv_str)?;
 
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
-        let names = split_names(&varlist_str);
-        if names.is_empty() {
+        if varlist_str.trim().is_empty() {
             return Err("mvdecode requires a varlist".to_string());
         }
         let (cols, mask) = {
@@ -6394,9 +6393,9 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let mut cols = Vec::with_capacity(names.len());
-            for name in &names {
-                cols.push(dataset.column_index(name)?);
+            let cols = expand_varlist_columns(dataset, &varlist_str)?;
+            if cols.is_empty() {
+                return Err("mvdecode requires a varlist".to_string());
             }
             let mask = self.selected_mask(dataset, &qualifiers)?;
             (cols, mask)
@@ -7121,28 +7120,70 @@ impl Interpreter {
                 if names.len() != 2 {
                     return Err(rc_err(198, "label copy requires two label names"));
                 }
-                let replace = split_option_tokens(options)
-                    .iter()
-                    .any(|o| o.eq_ignore_ascii_case("replace"));
-                let ds = self
-                    .dataset
-                    .as_mut()
-                    .ok_or_else(|| "no data in memory".to_string())?;
-                let src = ds
-                    .value_labels
-                    .iter()
-                    .find(|vl| vl.name() == names[0])
-                    .cloned()
-                    .ok_or_else(|| rc_err(111, format!("value label {} not found", names[0])))?;
-                if ds.value_labels.iter().any(|vl| vl.name() == names[1]) && !replace {
-                    return Err(rc_err(110, format!("value label {} already defined", names[1])));
+                let mut replace = false;
+                let mut toframe: Option<String> = None;
+                for opt in split_option_tokens(options) {
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["toframe", "tofr", "to"]) {
+                        toframe = Some(inner.trim().to_string());
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
                 }
-                let entries: Vec<(i32, String)> = src
-                    .entries()
-                    .iter()
-                    .map(|e| (e.value(), e.label().to_string()))
-                    .collect();
-                ds.define_value_label(&names[1], &entries, replace);
+                let (src_entries, is_same_frame) = {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    let src = ds
+                        .value_labels
+                        .iter()
+                        .find(|vl| vl.name() == names[0])
+                        .ok_or_else(|| rc_err(111, format!("value label {} not found", names[0])))?;
+                    let entries: Vec<(i32, String)> = src
+                        .entries()
+                        .iter()
+                        .map(|e| (e.value(), e.label().to_string()))
+                        .collect();
+                    let same = toframe
+                        .as_deref()
+                        .map(|f| f == self.current_frame)
+                        .unwrap_or(true);
+                    (entries, same)
+                };
+                if is_same_frame {
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    if ds.value_labels.iter().any(|vl| vl.name() == names[1]) && !replace {
+                        return Err(rc_err(110, format!("value label {} already defined", names[1])));
+                    }
+                    ds.define_value_label(&names[1], &src_entries, replace);
+                } else {
+                    let fname = toframe.unwrap();
+                    let slot = self
+                        .frames
+                        .get_mut(&fname)
+                        .ok_or_else(|| rc_err(111, format!("frame {fname} not found")))?;
+                    let target_ds = slot.get_or_insert_with(|| Dataset {
+                        release: Release::V118,
+                        byte_order: ByteOrder::LittleEndian,
+                        dataset_label: String::new(),
+                        timestamp: None,
+                        variables: Vec::new(),
+                        rows: Vec::new(),
+                        value_labels: Vec::new(),
+                        characteristics: Vec::new(),
+                        sort_order: Vec::new(),
+                        sort_preserve_tags: Vec::new(),
+                    });
+                    if target_ds.value_labels.iter().any(|vl| vl.name() == names[1]) && !replace {
+                        return Err(rc_err(110, format!("value label {} already defined", names[1])));
+                    }
+                    target_ds.define_value_label(&names[1], &src_entries, replace);
+                }
                 Ok(())
             }
             other => Err(subcommand_err("label", other)),

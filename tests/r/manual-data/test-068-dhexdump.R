@@ -36,8 +36,8 @@ test_that("dhexdump: manual example dumps myfile.raw", {
   expect_manual_output_match(res, "hex representation\\s+character")
   expect_manual_output_match(res, "address\\s+0 1\\s+2 3 4 5 6 7 8 9 a b\\s+c d\\s+e f\\s+0123456789abcdef")
   expect_manual_output_match(res, "\\b0\\s+4461 7473 756e 2032 3130 2020 2020 2034\\s+Datsun 210\\s+4")
-  expect_manual_output_match(res, "\\b10\\s+3538 3920 2033 3520 2035 2020 310a 5657\\s+589 35 5 1\\.VW")
-  expect_manual_output_match(res, "\\b100\\s+3733 3520 2032 3520 2034 2020 310a\\s+735 25 4 1\\.")
+  expect_manual_output_match(res, "\\b10\\s+3538 3920 2033 3520 2035 2020 310a 5657\\s+589\\s+35\\s+5\\s+1\\.VW")
+  expect_manual_output_match(res, "\\b100\\s+3733 3520 2032 3520 2034 2020 310a\\s+735\\s+25\\s+4\\s+1\\.")
 })
 
 test_that("dhexdump: manual example analyze summarizes myfile.raw", {

@@ -1327,7 +1327,36 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let raw_name = strip_quotes(main.trim());
         if raw_name.is_empty() {
-            return Err("sysuse requires a dataset name".to_string());
+            return Err(rc_err(198, "sysuse requires a dataset name"));
+        }
+        if raw_name.eq_ignore_ascii_case("dir") {
+            let mut files: Vec<String> = Vec::new();
+            let mut seen = std::collections::BTreeSet::<String>::new();
+            let mut search_dirs: Vec<PathBuf> = vec![self.cwd.clone(), self.cwd.join("data")];
+            search_dirs.extend(self.options.adopath.iter().cloned());
+            for dir in search_dirs {
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.to_ascii_lowercase().ends_with(".dta")
+                            && entry.path().is_file()
+                            && seen.insert(name.clone())
+                        {
+                            files.push(name);
+                        }
+                    }
+                }
+            }
+            files.sort();
+            self.r_results.clear();
+            self.r_results
+                .insert("files".to_string(), Cell::String(files.join(" ")));
+            if !quiet && !self.options.quiet {
+                for f in &files {
+                    println!("{f}");
+                }
+            }
+            return Ok(());
         }
         let mut clear = false;
         for option in options.split(',').map(str::trim).filter(|value| !value.is_empty()) {

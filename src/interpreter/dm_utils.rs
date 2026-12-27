@@ -1878,4 +1878,150 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// `[D] hexdump filename [, analyze]`
+    pub(super) fn exec_hexdump(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let raw_path = strip_quotes(main.trim());
+        if raw_path.is_empty() {
+            return Err(rc_err(198, "hexdump requires a filename"));
+        }
+        let mut analyze = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "analyze" || low == "ana" || low == "a" || low == "an" || low == "anal" || low == "analy" || low == "analyz" {
+                analyze = true;
+            } else if low == "all" || low == "noeol" {
+                // accepted
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+        let path = self.resolve_path(raw_path)?;
+        let bytes = std::fs::read(&path)
+            .map_err(|_| rc_err(601, format!("file {raw_path} not found")))?;
+        if quiet || self.options.quiet {
+            return Ok(());
+        }
+        if analyze {
+            let mut n_lf = 0usize;
+            let mut n_crlf = 0usize;
+            let mut n_cr = 0usize;
+            let mut n_blank = 0usize;
+            let mut n_upper = 0usize;
+            let mut n_lower = 0usize;
+            let mut n_digit = 0usize;
+            let mut n_special = 0usize;
+            let mut n_ctrl = 0usize;
+            let mut n_ext = 0usize;
+            let mut i = 0usize;
+            let mut line_lengths: Vec<usize> = Vec::new();
+            let mut cur_len = 0usize;
+            let mut seen_chars = std::collections::BTreeSet::<u8>::new();
+            while i < bytes.len() {
+                let b = bytes[i];
+                seen_chars.insert(b);
+                if b == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                    n_crlf += 1;
+                    line_lengths.push(cur_len);
+                    cur_len = 0;
+                    i += 2;
+                    seen_chars.insert(b'\n');
+                    continue;
+                } else if b == b'\n' {
+                    n_lf += 1;
+                    line_lengths.push(cur_len);
+                    cur_len = 0;
+                    i += 1;
+                    continue;
+                } else if b == b'\r' {
+                    n_cr += 1;
+                    line_lengths.push(cur_len);
+                    cur_len = 0;
+                    i += 1;
+                    continue;
+                }
+                cur_len += 1;
+                match b {
+                    b' ' => n_blank += 1,
+                    b'A'..=b'Z' => n_upper += 1,
+                    b'a'..=b'z' => n_lower += 1,
+                    b'0'..=b'9' => n_digit += 1,
+                    0x21..=0x7e => n_special += 1,
+                    0x00..=0x1f | 0x7f => n_ctrl += 1,
+                    0x80..=0xff => n_ext += 1,
+                }
+                i += 1;
+            }
+            let eol_at_eof = bytes.last().is_some_and(|&b| b == b'\n' || b == b'\r');
+            if !eol_at_eof && !bytes.is_empty() {
+                line_lengths.push(cur_len);
+            }
+            let n_lines = line_lengths.len();
+            let min_len = line_lengths.iter().copied().min().unwrap_or(0);
+            let max_len = line_lengths.iter().copied().max().unwrap_or(0);
+            let file_format = if n_ctrl > 0 || n_ext > 0 { "BINARY" } else { "ASCII" };
+            let observed: String = seen_chars
+                .iter()
+                .filter(|&&b| (0x20..=0x7e).contains(&b))
+                .map(|&b| b as char)
+                .collect();
+
+            println!("  Line-end characters                        Line length (tab=1)");
+            println!(
+                "    \\r\\n         (Windows)      {:>10}       minimum        {:>10}",
+                n_crlf, min_len
+            );
+            println!(
+                "    \\r by itself (Mac)          {:>10}       maximum        {:>10}",
+                n_cr, max_len
+            );
+            println!("    \\n by itself (Unix)         {:>10}", n_lf);
+            println!("  Space/separator characters                 Number of lines {:>10}", n_lines);
+            println!(
+                "    [blank]                     {:>10}       EOL at EOF?           {}",
+                n_blank,
+                if eol_at_eof { "yes" } else { "no" }
+            );
+            println!("  Control characters");
+            println!("    \\0                          {:>10}", bytes.iter().filter(|&&b| b == 0).count());
+            println!("    binary 0                    {:>10}", bytes.iter().filter(|&&b| b == 0).count());
+            println!("  ASCII characters");
+            println!("    A-Z                         {:>10}", n_upper);
+            println!("    a-z                         {:>10}", n_lower);
+            println!("    0-9                         {:>10}", n_digit);
+            println!("    Special (!@#$ etc.)         {:>10}", n_special);
+            println!("  Extended (128-159,160-255)    {:>10}", n_ext);
+            println!("                                ----------");
+            println!("  Total                         {:>10}", bytes.len());
+            println!();
+            println!("  Observed were:");
+            println!("     {observed}");
+            println!();
+            println!("  File format                   {file_format}");
+        } else {
+            println!("                hex representation                     character");
+            println!("      address   0 1  2 3 4 5 6 7 8 9 a b  c d  e f   0123456789abcdef");
+            for (chunk_idx, chunk) in bytes.chunks(16).enumerate() {
+                let addr = chunk_idx * 16;
+                let mut hex_parts = String::with_capacity(40);
+                for j in 0..16 {
+                    if j < chunk.len() {
+                        hex_parts.push_str(&format!("{:02x}", chunk[j]));
+                    } else {
+                        hex_parts.push_str("  ");
+                    }
+                    if j % 2 == 1 {
+                        hex_parts.push(' ');
+                    }
+                }
+                let ascii: String = chunk
+                    .iter()
+                    .map(|&b| if (0x20..=0x7e).contains(&b) { b as char } else { '.' })
+                    .collect();
+                println!("   {:>10x}   {:<40} {}", addr, hex_parts, ascii);
+            }
+        }
+        Ok(())
+    }
 }

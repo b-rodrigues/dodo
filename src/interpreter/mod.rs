@@ -1474,6 +1474,10 @@ impl Interpreter {
                 self.exec_assertnested(rest)?;
                 Ok(Flow::Normal)
             }
+            "hexdump" => {
+                self.exec_hexdump(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "changeeol" => {
                 self.exec_changeeol(rest)?;
                 Ok(Flow::Normal)
