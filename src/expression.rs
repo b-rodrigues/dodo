@@ -340,6 +340,12 @@ enum Expr {
     },
 }
 
+const UTC_LEAP_SECOND_DAYS: &[f64] = &[
+    4564.0, 4748.0, 5113.0, 5478.0, 5843.0, 6209.0, 6574.0, 6939.0, 7304.0, 7851.0,
+    8216.0, 8581.0, 9312.0, 10226.0, 10957.0, 11322.0, 11869.0, 12234.0, 12599.0,
+    13148.0, 13695.0, 14244.0, 16801.0, 17897.0, 19174.0, 20269.0, 20819.0,
+];
+
 pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
     let normalized = quote_stata_date_pseudofns(text);
     let tokens = tokenize(&normalized)?;
@@ -2586,12 +2592,35 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }
         "tc" | "tC" => {
+            let is_leap_tc = name == "tC";
             let s = string_arg(&values, 0)?.trim().to_string();
             let val = parse_stata_clock_mask(&s, "DMYhms", None)
                 .or_else(|| parse_stata_clock_mask(&s, "DMYhm", None))
                 .or_else(|| parse_stata_clock_mask(&s, "DMYh", None))
                 .or_else(|| parse_stata_td(&s.to_ascii_lowercase()).map(|d| d * 86_400_000.0));
-            Ok(val.map(Cell::Number).unwrap_or(Cell::Missing))
+            let out = val.map(|ms| {
+                if is_leap_tc {
+                    // Add cumulative UTC leap seconds (1972-06-30 .. 2016-12-31)
+                    let mut adj = ms;
+                    let mut n_prior = 0.0_f64;
+                    for &ls_day in UTC_LEAP_SECOND_DAYS {
+                        let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+                        if ms >= ls_ms {
+                            n_prior += 1000.0;
+                        }
+                    }
+                    // If the input explicitly had :60.xxx, place it right inside the leap second
+                    if s.contains(":60") {
+                        adj += n_prior - 1000.0;
+                    } else {
+                        adj += n_prior;
+                    }
+                    adj
+                } else {
+                    ms
+                }
+            });
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
         }
         "mdyhms" => {
             if values.len() < 6 {
@@ -2670,7 +2699,201 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
         },
         "cofc" | "cofC" | "Cofc" => match numeric_arg(&values, 0)? {
-            Some(tc) => Ok(Cell::Number(tc)),
+            Some(tc) => {
+                // Subtract cumulative UTC leap seconds to convert tC -> tc
+                let mut offset = 0.0_f64;
+                for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                    let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                    let end = start + 1000.0;
+                    if tc >= end {
+                        offset += 1000.0;
+                    } else if tc >= start {
+                        return Ok(Cell::Number((ls_day + 1.0) * 86_400_000.0));
+                    }
+                }
+                Ok(Cell::Number(tc - offset))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "isleapyear" => match numeric_arg(&values, 0)? {
+            Some(y) => {
+                let yi = y.floor() as i64;
+                let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+                Ok(Cell::Number(if ly { 1.0 } else { 0.0 }))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "previousleapyear" => match numeric_arg(&values, 0)? {
+            Some(y) => {
+                let mut yi = y.floor() as i64 - 1;
+                while !((yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0)) {
+                    yi -= 1;
+                }
+                Ok(Cell::Number(yi as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "nextleapyear" => match numeric_arg(&values, 0)? {
+            Some(y) => {
+                let mut yi = y.floor() as i64 + 1;
+                while !((yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0)) {
+                    yi += 1;
+                }
+                Ok(Cell::Number(yi as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "daysinmonth" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                let ly = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+                let dim = match m {
+                    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                    4 | 6 | 9 | 11 => 30,
+                    2 => if ly { 29 } else { 28 },
+                    _ => return Ok(Cell::Missing),
+                };
+                Ok(Cell::Number(dim as f64))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "firstdayofmonth" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                Ok(stata_mdy(m as i32, 1, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "lastdayofmonth" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
+                let ly = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+                let dim = match m {
+                    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                    4 | 6 | 9 | 11 => 30,
+                    2 => if ly { 29 } else { 28 },
+                    _ => return Ok(Cell::Missing),
+                };
+                Ok(stata_mdy(m as i32, dim, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "birthday" => {
+            if values.len() < 2 {
+                return Err("birthday() requires at least 2 arguments".to_string());
+            }
+            let (Some(dob), Some(yr)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let use_28feb = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .map(|s| s.to_ascii_lowercase().contains("28"))
+                .unwrap_or(false);
+            let (_, m, d) = stata_days_to_ymd(dob.floor() as i64);
+            let yi = yr.floor() as i32;
+            let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+            let (bm, bd) = if m == 2 && d == 29 && !ly {
+                if use_28feb { (2, 28) } else { (3, 1) }
+            } else {
+                (m, d)
+            };
+            Ok(stata_mdy(bm, bd, yi)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "nextbirthday" => {
+            if values.len() < 2 {
+                return Err("nextbirthday() requires at least 2 arguments".to_string());
+            }
+            let (Some(dob), Some(ref_d)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let use_28feb = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .map(|s| s.to_ascii_lowercase().contains("28"))
+                .unwrap_or(false);
+            let (_, m, d) = stata_days_to_ymd(dob.floor() as i64);
+            let (ref_y, _, _) = stata_days_to_ymd(ref_d.floor() as i64);
+            let bday_in = |yi: i32| -> Option<f64> {
+                let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+                let (bm, bd) = if m == 2 && d == 29 && !ly {
+                    if use_28feb { (2, 28) } else { (3, 1) }
+                } else {
+                    (m, d)
+                };
+                stata_mdy(bm, bd, yi)
+            };
+            let ref_floor = ref_d.floor();
+            let cand1 = bday_in(ref_y);
+            let ans = if let Some(c) = cand1 {
+                if c > ref_floor {
+                    Some(c)
+                } else {
+                    bday_in(ref_y + 1)
+                }
+            } else {
+                bday_in(ref_y + 1)
+            };
+            Ok(ans.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "firstweekdayofmonth" => {
+            if values.len() < 3 {
+                return Err("firstweekdayofmonth() requires 3 arguments".to_string());
+            }
+            let (Some(m), Some(y)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let dow_str = string_arg(&values, 2)?.trim().to_ascii_lowercase();
+            let target_dow = if dow_str.starts_with("sun") {
+                0
+            } else if dow_str.starts_with("mon") {
+                1
+            } else if dow_str.starts_with("tue") {
+                2
+            } else if dow_str.starts_with("wed") {
+                3
+            } else if dow_str.starts_with("thu") {
+                4
+            } else if dow_str.starts_with("fri") {
+                5
+            } else if dow_str.starts_with("sat") {
+                6
+            } else {
+                return Ok(Cell::Missing);
+            };
+            let Some(first) = stata_mdy(m.floor() as i32, 1, y.floor() as i32) else {
+                return Ok(Cell::Missing);
+            };
+            // 01jan1960 (day 0) was Friday (dow 5)
+            let first_dow = (first.floor() as i64 + 5).rem_euclid(7);
+            let diff = (target_dow - first_dow).rem_euclid(7);
+            Ok(Cell::Number(first + diff as f64))
+        }
+        "isleapsecond" => match numeric_arg(&values, 0)? {
+            Some(tc) => {
+                let mut is_ls = false;
+                for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                    let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                    let end = start + 1000.0;
+                    if tc >= start && tc < end {
+                        is_ls = true;
+                        break;
+                    }
+                }
+                Ok(Cell::Number(if is_ls { 1.0 } else { 0.0 }))
+            }
             None => Ok(Cell::Missing),
         },
         "hours" => match numeric_arg(&values, 0)? {
@@ -4265,7 +4488,13 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
             hours = 0.0;
         }
     }
-    if !(0.0..24.0).contains(&hours) || !(0.0..60.0).contains(&mins) || !(0.0..60.0).contains(&secs)
+    let valid_leap_sec = (secs - 60.0 >= 0.0 && secs < 61.0)
+        && (hours - 23.0).abs() < 1e-9
+        && (mins - 59.0).abs() < 1e-9
+        && UTC_LEAP_SECOND_DAYS.iter().any(|&ld| (ld - days).abs() < 1e-9);
+    if !(0.0..24.0).contains(&hours)
+        || !(0.0..60.0).contains(&mins)
+        || (!(0.0..60.0).contains(&secs) && !valid_leap_sec)
     {
         return None;
     }
@@ -4517,7 +4746,7 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
                 i += 2;
             } else {
                 let ch = rem.chars().next().unwrap();
-                out.push(ch);
+                out.push(if ch == '_' { ' ' } else { ch });
                 i += ch.len_utf8();
             }
         }
