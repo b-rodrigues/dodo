@@ -7,10 +7,10 @@
 describe_var_order <- function(res) {
   lines <- res$lines
   hits <- grep(
-    "^\\s+[A-Za-z_][A-Za-z0-9_]*\\s+(byte|int|long|float|double|str[0-9]+|strL|alias)\\b",
+    "^\\s*[A-Za-z_][A-Za-z0-9_]*\\s+(byte|int|long|float|double|str[0-9]+|strL|alias)\\b",
     lines, value = TRUE
   )
-  trimws(sub("^\\s+(\\S+).*", "\\1", hits))
+  trimws(sub("^\\s*(\\S+).*", "\\1", hits))
 }
 
 test_that("drenamegroup: manual rules 2-5 rename groups and swap names", {

@@ -6969,12 +6969,12 @@ impl Interpreter {
                     .map(|e| (e.value(), e.label().to_string()))
                     .collect();
                 ds.define_value_label(new_name, &pairs, false);
-                ds.drop_value_label(old_name);
                 for v in &mut ds.variables {
                     if v.value_label == *old_name {
                         v.value_label = new_name.clone();
                     }
                 }
+                ds.drop_value_label(old_name);
                 Ok(())
             }
             "dir" => {

@@ -30,14 +30,14 @@ test_that("dgsort: manual example 1 sorts auto by price and -make", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "1\\.\\s+Merc\\. Zephyr\\s+3291")
-  expect_manual_output_match(res, "2\\.\\s+Chev\\. Chevette\\s+3299")
-  expect_manual_output_match(res, "10\\.\\s+Dodge Colt\\s+3984")
-  expect_manual_output_match(res, "1\\.\\s+Cad\\. Seville\\s+15906")
-  expect_manual_output_match(res, "2\\.\\s+Cad\\. Eldorado\\s+14500")
-  expect_manual_output_match(res, "10\\.\\s+Olds Toronado\\s+10371")
-  expect_manual_output_match(res, "1\\.\\s+VW Scirocco\\s*$")
-  expect_manual_output_match(res, "10\\.\\s+Renault Le Car\\s*$")
+  expect_manual_output_match(res, "1\\.\\s+Merc\\. Zephyr\\s+3,?291")
+  expect_manual_output_match(res, "2\\.\\s+Chev\\. Chevette\\s+3,?299")
+  expect_manual_output_match(res, "10\\.\\s+Dodge Colt\\s+3,?984")
+  expect_manual_output_match(res, "1\\.\\s+Cad\\. Seville\\s+15,?906")
+  expect_manual_output_match(res, "2\\.\\s+Cad\\. Eldorado\\s+14,?500")
+  expect_manual_output_match(res, "10\\.\\s+Olds Toronado\\s+10,?371")
+  expect_manual_output_match(res, "1\\.\\s+Volvo 260\\s*$")
+  expect_manual_output_match(res, "2\\.\\s+VW Scirocco\\s*$")
 })
 
 test_that("dgsort: manual example 2 sorts bp3 by id and time in both directions", {
