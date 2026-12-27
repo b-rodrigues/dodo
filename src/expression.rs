@@ -354,7 +354,12 @@ pub fn evaluate(text: &str, env: &EvalEnv<'_>) -> Result<Cell, String> {
 /// Convert unquoted Stata date pseudofunctions `td(1jan1960)`, `tm(1960m1)`, `tq(1978q4)`
 /// into quoted string calls so the expression tokenizer parses them cleanly.
 fn quote_stata_date_pseudofns(text: &str) -> String {
-    if !text.contains("td(") && !text.contains("tm(") && !text.contains("tq(") {
+    if !text.contains("td(")
+        && !text.contains("tm(")
+        && !text.contains("tq(")
+        && !text.contains("tc(")
+        && !text.contains("tC(")
+    {
         return text.to_string();
     }
     let chars: Vec<char> = text.chars().collect();
@@ -372,7 +377,7 @@ fn quote_stata_date_pseudofns(text: &str) -> String {
         if !in_str
             && ch == 't'
             && i + 2 < chars.len()
-            && matches!(chars[i + 1], 'd' | 'm' | 'q')
+            && matches!(chars[i + 1], 'd' | 'm' | 'q' | 'c' | 'C')
             && chars[i + 2] == '('
             && (i == 0 || (!chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_'))
         {
@@ -2580,6 +2585,34 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }
+        "tc" | "tC" => {
+            let s = string_arg(&values, 0)?.trim().to_string();
+            let val = parse_stata_clock_mask(&s, "DMYhms", None)
+                .or_else(|| parse_stata_clock_mask(&s, "DMYhm", None))
+                .or_else(|| parse_stata_clock_mask(&s, "DMYh", None))
+                .or_else(|| parse_stata_td(&s.to_ascii_lowercase()).map(|d| d * 86_400_000.0));
+            Ok(val.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "mdyhms" => {
+            if values.len() < 6 {
+                return Err("mdyhms() requires 6 arguments".to_string());
+            }
+            let (Some(m), Some(d), Some(y), Some(h), Some(min), Some(sec)) = (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+                numeric_arg(&values, 4)?,
+                numeric_arg(&values, 5)?,
+            ) else {
+                return Ok(Cell::Missing);
+            };
+            Ok(stata_mdy(m as i32, d as i32, y as i32)
+                .map(|days| {
+                    Cell::Number(days * 86_400_000.0 + (h * 3600.0 + min * 60.0 + sec) * 1000.0)
+                })
+                .unwrap_or(Cell::Missing))
+        }
         "date" | "daily" => {
             if values.len() < 2 {
                 return Err(format!("{name}() requires at least 2 arguments"));
@@ -2634,6 +2667,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         },
         "cofd" => match numeric_arg(&values, 0)? {
             Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
+            None => Ok(Cell::Missing),
+        },
+        "cofc" | "cofC" | "Cofc" => match numeric_arg(&values, 0)? {
+            Some(tc) => Ok(Cell::Number(tc)),
             None => Ok(Cell::Missing),
         },
         "hours" => match numeric_arg(&values, 0)? {

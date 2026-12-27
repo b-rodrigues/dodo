@@ -3941,7 +3941,15 @@ impl Interpreter {
                 let fmt_cell = |c: &Cell| -> String {
                     if let Cell::Number(num) = c {
                         let vfmt = dataset.variables[col].format.as_str();
-                        if vfmt.ends_with('c') && num.is_finite() && num.fract() == 0.0 && *num >= 0.0 {
+                        if vfmt.ends_with('c')
+                            && !vfmt.starts_with("%tc")
+                            && !vfmt.starts_with("%tC")
+                            && !vfmt.starts_with("%-tc")
+                            && !vfmt.starts_with("%-tC")
+                            && num.is_finite()
+                            && num.fract() == 0.0
+                            && *num >= 0.0
+                        {
                             return coef_table::fmt_int_commas(num.round() as usize);
                         }
                         if vfmt == "%9.0g" && num.is_finite() {
