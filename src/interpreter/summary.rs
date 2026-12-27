@@ -9006,7 +9006,6 @@ impl Interpreter {
                 std::collections::BTreeMap::new();
             let mut unique: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut nums: Vec<f64> = Vec::new();
-            let mut val_counts: Vec<(f64, usize)> = Vec::new();
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel {
                     continue;
@@ -9018,14 +9017,9 @@ impl Interpreter {
                         *ext_codes.entry(m.to_string()).or_insert(0) += 1;
                     }
                     Cell::Number(v) => {
-                        nums.push(*v);
                         let norm = if *v == 0.0 { 0.0 } else { *v };
+                        nums.push(norm);
                         unique.insert(format!("{norm}"));
-                        if let Some((_, c)) = val_counts.iter_mut().find(|(x, _)| *x == norm) {
-                            *c += 1;
-                        } else {
-                            val_counts.push((norm, 1));
-                        }
                     }
                     Cell::String(s) => {
                         if s.is_empty() {
@@ -9097,7 +9091,27 @@ impl Interpreter {
             } else {
                 None
             };
-            val_counts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut val_counts: Vec<(f64, usize)> = Vec::new();
+            if (!meta.value_label.is_empty() || unique.len() <= 9) && !nums.is_empty() {
+                nums.sort_by(|a, b| a.total_cmp(b));
+                let mut cur = nums[0];
+                let mut cnt = 1usize;
+                for &v in &nums[1..] {
+                    if v == cur {
+                        cnt += 1;
+                    } else {
+                        val_counts.push((cur, cnt));
+                        if val_counts.len() > 20 {
+                            break;
+                        }
+                        cur = v;
+                        cnt = 1;
+                    }
+                }
+                if val_counts.len() <= 20 {
+                    val_counts.push((cur, cnt));
+                }
+            }
             if (!meta.value_label.is_empty() || unique.len() <= 9) && !val_counts.is_empty() && val_counts.len() <= 20 {
                 println!("            Tabulation: Freq.   Numeric  Label");
                 for (val, cnt) in &val_counts {

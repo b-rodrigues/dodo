@@ -710,20 +710,44 @@ impl Interpreter {
                 fs::create_dir_all(parent)
                     .map_err(|e| rc_err(603, format!("mkdir {}: {e}", parent.display())))?;
             }
-            let mut out_file = fs::File::create(&out_path)
+            // Extract to a unique temp file in the destination directory and rename on success
+            // so a corrupt entry or size-limit error never truncates or deletes an existing file.
+            let parent_dir = out_path.parent().unwrap_or(&self.cwd);
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let mut tmp_path = None;
+            for attempt in 0..1000u32 {
+                let p = parent_dir.join(format!(
+                    ".dodo_unzip_{}_{}_{attempt}.tmp",
+                    std::process::id(),
+                    stamp
+                ));
+                if fs::symlink_metadata(&p).is_err() {
+                    tmp_path = Some(p);
+                    break;
+                }
+            }
+            let tmp_path = tmp_path
+                .ok_or_else(|| rc_err(603, "could not create temporary extraction file"))?;
+            let mut out_file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)
                 .map_err(|e| rc_err(603, format!("write {}: {e}", out_path.display())))?;
             let mut limited = std::io::Read::take(&mut entry, entry_limit.saturating_add(1));
             let copied = match std::io::copy(&mut limited, &mut out_file) {
                 Ok(n) => n,
                 Err(e) => {
                     drop(out_file);
-                    let _ = fs::remove_file(&out_path);
+                    let _ = fs::remove_file(&tmp_path);
                     return Err(rc_err(610, format!("zip read error: {e}")));
                 }
             };
+            drop(out_file);
             if copied > entry_limit {
-                drop(out_file);
-                let _ = fs::remove_file(&out_path);
+                let _ = fs::remove_file(&tmp_path);
                 return Err(rc_err(
                     610,
                     format!(
@@ -731,6 +755,19 @@ impl Interpreter {
                         enclosed.display()
                     ),
                 ));
+            }
+            if let Ok(meta) = fs::symlink_metadata(&out_path) {
+                if meta.file_type().is_symlink() {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(rc_err(
+                        603,
+                        format!("refusing to extract through symlink: {}", enclosed.display()),
+                    ));
+                }
+            }
+            if let Err(e) = fs::rename(&tmp_path, &out_path) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(rc_err(603, format!("write {}: {e}", out_path.display())));
             }
             total_written = total_written.saturating_add(copied);
             extracted += 1;
@@ -3961,13 +3998,8 @@ impl Interpreter {
                     omitted_count,
                     file_path: file_path.display().to_string(),
                 };
-                if let Ok(mut m) = crate::expression::biz_cal_map().lock() {
-                    let key = fs::canonicalize(&file_path)
-                        .unwrap_or_else(|_| file_path.clone())
-                        .display()
-                        .to_string();
-                    m.insert(key, cal.clone());
-                }
+                let canon_path = fs::canonicalize(&file_path).unwrap_or_else(|_| file_path.clone());
+                crate::expression::cache_business_calendar(&canon_path, &cal);
                 if let (Some(ref gv), Some(cells)) = (&gen_var, prebuilt_gen_cells) {
                     let ds = self.dataset.as_mut().unwrap();
                     ds.add_variable(gv.clone(), VariableType::Int, cells)?;

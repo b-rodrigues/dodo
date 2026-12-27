@@ -5041,6 +5041,104 @@ assert v_direct == 200 in 1
         assert_eq!(fmt_ms_trunc, "01jan1960 00:00:01.23");
     }
 
+    // 36. Re-review: `bofd()` over a large dataset uses cached calendar (and invalidates on edit).
+    {
+        let cal_dir = dir.join("bcal_cache_perf");
+        fs::create_dir_all(&cal_dir).unwrap();
+        let cal_path = cal_dir.join("perfcal.stbcal");
+        fs::write(
+            &cal_path,
+            "version 19.5\ndateformat dmy\nrange 01jan2020 31dec2025\ncenterdate 01jan2020\n",
+        )
+        .unwrap();
+        let mut ic = Interpreter::new(RunOptions {
+            workdir: cal_dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 10000,
+            max_loop_iters: 10000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ic.exec_snippet(
+            "clear\nset obs 5000\ngen td = td(01jan2020) + mod(_n - 1, 1000)\ngen bd = bofd(\"perfcal\", td)\n",
+        )
+        .unwrap();
+        let ds = ic.dataset.as_ref().unwrap();
+        let bd_col = ds.variable_index("bd").unwrap();
+        assert_eq!(ds.rows[0][bd_col].as_number(), Some(0.0));
+        assert_eq!(ds.rows[10][bd_col].as_number(), Some(10.0));
+        assert_eq!(ds.rows[4999][bd_col].as_number(), Some(999.0));
+        // Overwrite calendar with a shifted centerdate and verify cache invalidates.
+        fs::write(
+            &cal_path,
+            "version 19.5\ndateformat dmy\nrange 01jan2020 31dec2025\ncenterdate 02jan2020\nomit date 01jan2020\n",
+        )
+        .unwrap();
+        ic.exec_snippet("gen bd2 = bofd(\"perfcal\", td)\n").unwrap();
+        let ds2 = ic.dataset.as_ref().unwrap();
+        let bd2_col = ds2.variable_index("bd2").unwrap();
+        assert_eq!(ds2.rows[0][bd2_col].as_number(), None);
+        assert_eq!(ds2.rows[1][bd2_col].as_number(), Some(0.0));
+    }
+
+    // 37. Re-review: `unzipfile, replace` preserves existing file if zip entry is corrupt.
+    {
+        let udir = dir.join("unzip_atomic");
+        fs::create_dir_all(&udir).unwrap();
+        let target = udir.join("keep.txt");
+        fs::write(&target, "original content").unwrap();
+        let zip_path = udir.join("corrupt.zip");
+        // Build a valid zip archive, then corrupt a byte inside the compressed payload / CRC.
+        {
+            let zf = fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(zf);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("keep.txt", opts).unwrap();
+            std::io::Write::write_all(&mut zw, b"new content that should not overwrite on failure!!").unwrap();
+            zw.finish().unwrap();
+        }
+        let mut bytes = fs::read(&zip_path).unwrap();
+        // Flip a byte inside the compressed payload (right after the 30-byte local header + "keep.txt")
+        // so decompression / CRC verification fails while reading the entry.
+        bytes[30 + "keep.txt".len()] ^= 0xFF;
+        fs::write(&zip_path, &bytes).unwrap();
+        let mut iu = Interpreter::new(RunOptions {
+            workdir: udir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        let err = iu.exec_snippet("unzipfile corrupt.zip, replace\n").unwrap_err();
+        assert!(err.contains("zip") || err.contains("checksum") || err.contains("CRC"), "unexpected error: {err}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "original content");
+        let leftovers: Vec<_> = fs::read_dir(&udir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".dodo_unzip_"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files found: {leftovers:?}");
+    }
+
+    // 38. Re-review: `codebook` handles many continuous values without quadratic slowdown.
+    {
+        interp
+            .exec_snippet("clear\nset obs 1000\ngen cont = _n * 1.25\ncodebook cont\n")
+            .unwrap();
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 

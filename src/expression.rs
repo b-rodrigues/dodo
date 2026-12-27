@@ -379,8 +379,32 @@ impl BusinessCalendar {
 static BIZ_CALS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, BusinessCalendar>>> =
     std::sync::OnceLock::new();
 
+static BIZ_CAL_META: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>>,
+> = std::sync::OnceLock::new();
+
 pub fn biz_cal_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, BusinessCalendar>> {
     BIZ_CALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn biz_cal_meta_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>> {
+    BIZ_CAL_META.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn cache_business_calendar(path_canon: &Path, cal: &BusinessCalendar) {
+    let key = path_canon.display().to_string();
+    let stamp = std::fs::metadata(path_canon)
+        .ok()
+        .map(|meta| (meta.len(), meta.modified().ok()));
+    if let Ok(mut m) = biz_cal_map().lock() {
+        m.insert(key.clone(), cal.clone());
+    }
+    if let Some(s) = stamp {
+        if let Ok(mut mm) = biz_cal_meta_map().lock() {
+            mm.insert(key, s);
+        }
+    }
 }
 
 pub fn is_safe_bcal_name(name: &str) -> bool {
@@ -402,10 +426,23 @@ pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> 
     if !path_canon.starts_with(&dir_canon) {
         return None;
     }
+    let meta = std::fs::metadata(&path_canon).ok()?;
+    let stamp = (meta.len(), meta.modified().ok());
+    let key = path_canon.display().to_string();
+    if let (Ok(mm), Ok(m)) = (biz_cal_meta_map().lock(), biz_cal_map().lock()) {
+        if mm.get(&key) == Some(&stamp) {
+            if let Some(cal) = m.get(&key) {
+                return Some(cal.clone());
+            }
+        }
+    }
     let text = std::fs::read_to_string(&path_canon).ok()?;
     let cal = parse_stbcal(name, &text, &path.display().to_string())?;
     if let Ok(mut m) = biz_cal_map().lock() {
-        m.insert(path_canon.display().to_string(), cal.clone());
+        m.insert(key.clone(), cal.clone());
+    }
+    if let Ok(mut mm) = biz_cal_meta_map().lock() {
+        mm.insert(key, stamp);
     }
     Some(cal)
 }
