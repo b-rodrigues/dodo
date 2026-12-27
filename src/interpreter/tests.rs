@@ -5345,6 +5345,34 @@ assert v_direct == 200 in 1
         );
     }
 
+    // 43. P3 nits: `contract` duplicate name check, `xtile altdef` on all-missing, `egen ends()` dirty flag.
+    {
+        interp
+            .exec_snippet("clear\ninput g\n1\n2\nend\n")
+            .unwrap();
+        let ec1 = interp.exec_snippet("contract g, freq(g)\n").unwrap_err();
+        assert!(ec1.contains("already defined"), "unexpected error: {ec1}");
+        let ec2 = interp
+            .exec_snippet("contract g, percent(p) cpercent(p)\n")
+            .unwrap_err();
+        assert!(ec2.contains("already defined"), "unexpected error: {ec2}");
+        assert_eq!(interp.dataset.as_ref().unwrap().variables.len(), 1);
+
+        interp
+            .exec_snippet("clear\ninput x\n.\n.\nend\nxtile q = x, nq(4) altdef\n")
+            .unwrap();
+        let dsx = interp.dataset.as_ref().unwrap();
+        let qc = dsx.variable_index("q").unwrap();
+        assert!(dsx.rows.iter().all(|r| r[qc].as_number().is_none()));
+
+        interp
+            .exec_snippet("clear\ninput str10 s\n\"foo bar\"\nend\n")
+            .unwrap();
+        interp.data_changed = false;
+        interp.exec_snippet("egen e = ends(s)\n").unwrap();
+        assert!(interp.data_changed, "egen ends() must mark dataset dirty");
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -3762,26 +3762,28 @@ impl Interpreter {
                 pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let total_w: f64 = pairs.iter().map(|p| p.1).sum();
                 let mut cvals = Vec::new();
-                if altdef {
-                    let sorted_x: Vec<f64> = pairs.iter().map(|p| p.0).collect();
-                    for j in 1..nq {
-                        cvals.push(quantile_altdef(&sorted_x, (j as f64) / (nq as f64)));
-                    }
-                } else {
-                    for j in 1..nq {
-                        let p = 100.0 * (j as f64) / (nq as f64);
-                        let mut cum = 0.0_f64;
-                        for (idx, &(x, w)) in pairs.iter().enumerate() {
-                            cum += w;
-                            let f = 100.0 * cum / total_w;
-                            if f >= p - 1e-12 {
-                                let val = if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
-                                    (x + pairs[idx + 1].0) / 2.0
-                                } else {
-                                    x
-                                };
-                                cvals.push(val);
-                                break;
+                if !pairs.is_empty() {
+                    if altdef {
+                        let sorted_x: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                        for j in 1..nq {
+                            cvals.push(quantile_altdef(&sorted_x, (j as f64) / (nq as f64)));
+                        }
+                    } else {
+                        for j in 1..nq {
+                            let p = 100.0 * (j as f64) / (nq as f64);
+                            let mut cum = 0.0_f64;
+                            for (idx, &(x, w)) in pairs.iter().enumerate() {
+                                cum += w;
+                                let f = 100.0 * cum / total_w;
+                                if f >= p - 1e-12 {
+                                    let val = if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
+                                        (x + pairs[idx + 1].0) / 2.0
+                                    } else {
+                                        x
+                                    };
+                                    cvals.push(val);
+                                    break;
+                                }
                             }
                         }
                     }

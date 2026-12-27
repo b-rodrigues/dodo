@@ -697,6 +697,7 @@ impl Interpreter {
                 .as_mut()
                 .ok_or_else(|| "no data in memory".to_string())?;
             ds.add_variable(name.to_string(), VariableType::FixedString(max_len as u16), values)?;
+            self.data_changed = true;
             return Ok(());
         }
 
@@ -802,17 +803,18 @@ impl Interpreter {
                     mlen = mlen.max(joined.len());
                     out.push(Cell::String(joined));
                 }
-                (out, mlen.clamp(1, 2045))
+                (out, mlen)
             };
             let ds = self
                 .dataset
                 .as_mut()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            ds.add_variable(
-                name.to_string(),
-                VariableType::FixedString(max_len as u16),
-                values,
-            )?;
+            let stype = if max_len > 2045 {
+                VariableType::LongString
+            } else {
+                VariableType::FixedString(max_len.max(1) as u16)
+            };
+            ds.add_variable(name.to_string(), stype, values)?;
             self.data_changed = true;
             return Ok(());
         }
@@ -3952,6 +3954,17 @@ impl Interpreter {
             };
             let mut new_vars: Vec<VariableMeta> =
                 cols.iter().map(|&c| dataset.variables[c].clone()).collect();
+            let mut seen_names: std::collections::HashSet<String> = new_vars
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+            let check_unique = |seen: &mut std::collections::HashSet<String>, vname: &str| -> Result<(), String> {
+                if !seen.insert(vname.to_string()) {
+                    return Err(rc_err(110, format!("variable {vname} already defined")));
+                }
+                Ok(())
+            };
+            check_unique(&mut seen_names, &freq_name)?;
             new_vars.push(VariableMeta {
                 name: freq_name,
                 storage_type: VariableType::Long,
@@ -3960,6 +3973,7 @@ impl Interpreter {
                 value_label: String::new(),
             });
             if let Some(cf_name) = cfreq_name.clone() {
+                check_unique(&mut seen_names, &cf_name)?;
                 new_vars.push(VariableMeta {
                     name: cf_name,
                     storage_type: VariableType::Long,
@@ -3969,6 +3983,7 @@ impl Interpreter {
                 });
             }
             if let Some(p_name) = percent_name.clone() {
+                check_unique(&mut seen_names, &p_name)?;
                 new_vars.push(VariableMeta {
                     name: p_name,
                     storage_type: pct_type,
@@ -3978,6 +3993,7 @@ impl Interpreter {
                 });
             }
             if let Some(cp_name) = cpercent_name.clone() {
+                check_unique(&mut seen_names, &cp_name)?;
                 new_vars.push(VariableMeta {
                     name: cp_name,
                     storage_type: pct_type,
