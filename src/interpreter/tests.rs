@@ -4436,7 +4436,10 @@ fn snapshot_dta_preserves_dirty_flag_and_state() {
     let err = interp
         .exec_snippet(&format!("use \"{}\"", ref_dta.to_str().unwrap()))
         .unwrap_err();
-    assert!(err.contains("data already in memory"), "unexpected error: {err}");
+    assert!(
+        err.contains("dataset in memory has changed"),
+        "unexpected error: {err}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

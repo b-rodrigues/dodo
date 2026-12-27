@@ -4886,10 +4886,13 @@ impl Interpreter {
                 let expected_kv = KeyVal::from_cell(&dataset.rows[first_row][ccol]);
                 for &r in &group[1..] {
                     if KeyVal::from_cell(&dataset.rows[r][ccol]) != expected_kv {
-                        return Err(format!(
-                            "variable '{}' not constant within i({})",
-                            dataset.variables[ccol].name,
-                            i_vars.join(" ")
+                        return Err(rc_err(
+                            9,
+                            format!(
+                                "variable {} not constant within {}",
+                                dataset.variables[ccol].name,
+                                i_vars.join(" ")
+                            ),
                         ));
                     }
                 }
@@ -4912,9 +4915,12 @@ impl Interpreter {
                 let jkv = KeyVal::from_cell(&dataset.rows[r][j_col]);
                 let jpos = j_pos_map[&jkv];
                 if !seen_j_in_group.insert(jpos) {
-                    return Err(format!(
-                        "values of variable '{j_name}' not unique within i({})",
-                        i_vars.join(" ")
+                    return Err(rc_err(
+                        9,
+                        format!(
+                            "values of variable {j_name} not unique within {}",
+                            i_vars.join(" ")
+                        ),
                     ));
                 }
                 for (s_idx, &scol) in stub_cols.iter().enumerate() {
@@ -4929,6 +4935,12 @@ impl Interpreter {
             new_rows.push(out_row);
         }
 
+        let old_obs = dataset.row_count();
+        let old_vars = dataset.variables.len();
+        let new_obs = new_rows.len();
+        let new_vars = new_variables.len();
+        let n_j = j_vals.len();
+        let j_vals_str: Vec<String> = j_vals.iter().map(|(_, _, s)| s.clone()).collect();
         let sort_order: Vec<u32> = (0..i_cols.len()).map(|idx| idx as u32).collect();
         self.dataset = Some(Dataset {
             release: dataset.release,
@@ -4942,6 +4954,21 @@ impl Interpreter {
             sort_order,
             sort_preserve_tags: Vec::new(),
         });
+        if !self.options.quiet {
+            println!("(j = {})", j_vals_str.join(" "));
+            println!("Data                               Long   ->   Wide");
+            println!("{}", "-".repeat(60));
+            println!("Number of observations       {old_obs:>10}   ->   {new_obs:<10}");
+            println!("Number of variables          {old_vars:>10}   ->   {new_vars:<10}");
+            println!("j variable ({n_j} values)       {j_name:<12} ->   (dropped)");
+            println!("xij variables:");
+            for stub in stubs {
+                let wide_names: Vec<String> =
+                    j_vals_str.iter().map(|s| format!("{stub}{s}")).collect();
+                println!("                  {stub:<12} ->   {}", wide_names.join(" "));
+            }
+            println!("{}", "-".repeat(60));
+        }
         Ok(())
     }
 
@@ -4970,9 +4997,12 @@ impl Interpreter {
                 .map(|&c| KeyVal::from_cell(&row[c]))
                 .collect();
             if !seen_i.insert(ikey) {
-                return Err(format!(
-                    "variable(s) {} do not uniquely identify observations",
-                    i_vars.join(" ")
+                return Err(rc_err(
+                    9,
+                    format!(
+                        "variable {} does not uniquely identify the observations",
+                        i_vars.join(" ")
+                    ),
                 ));
             }
         }
@@ -5062,9 +5092,6 @@ impl Interpreter {
             label: String::new(),
             value_label: String::new(),
         });
-        for &c in &const_cols {
-            new_variables.push(dataset.variables[c].clone());
-        }
         for (s_idx, stub) in stubs.iter().enumerate() {
             let st = stub_types[s_idx];
             new_variables.push(VariableMeta {
@@ -5074,6 +5101,26 @@ impl Interpreter {
                 label: String::new(),
                 value_label: String::new(),
             });
+        }
+        for &c in &const_cols {
+            new_variables.push(dataset.variables[c].clone());
+        }
+
+        // Verify i_vars uniquely identify observations in wide data.
+        {
+            let mut seen_i = std::collections::HashSet::<Vec<KeyVal>>::new();
+            for row in &dataset.rows {
+                let key: Vec<KeyVal> = i_cols.iter().map(|&c| KeyVal::from_cell(&row[c])).collect();
+                if !seen_i.insert(key) {
+                    return Err(rc_err(
+                        9,
+                        format!(
+                            "variable {} does not uniquely identify the observations",
+                            i_vars.join(" ")
+                        ),
+                    ));
+                }
+            }
         }
 
         let mut row_indices: Vec<usize> = (0..dataset.row_count()).collect();
@@ -5095,15 +5142,15 @@ impl Interpreter {
                     out_row.push(dataset.rows[r][c].clone());
                 }
                 out_row.push(j_cell.clone());
-                for &c in &const_cols {
-                    out_row.push(dataset.rows[r][c].clone());
-                }
                 for (s_idx, &st) in stub_types.iter().enumerate() {
                     if let Some(&col) = stub_j_col.get(&(s_idx, suffix.clone())) {
                         out_row.push(dataset.rows[r][col].clone());
                     } else {
                         out_row.push(default_missing_cell(st));
                     }
+                }
+                for &c in &const_cols {
+                    out_row.push(dataset.rows[r][c].clone());
                 }
                 new_rows.push(out_row);
             }
@@ -5115,7 +5162,7 @@ impl Interpreter {
         let new_vars = new_variables.len();
         let n_j = j_suffixes.len();
         let j_vals_str: Vec<String> = j_suffixes.iter().map(|(s, _)| s.clone()).collect();
-        let xij_names: Vec<String> = stubs
+        let _xij_names: Vec<String> = stubs
             .iter()
             .enumerate()
             .flat_map(|(s_idx, stub)| {
@@ -5146,7 +5193,17 @@ impl Interpreter {
             println!("Number of variables          {old_vars:>10}   ->   {new_vars:<10}");
             println!("j variable ({n_j} values)                    ->   {j_name}");
             println!("xij variables:");
-            println!("                  {}   ->   {}", xij_names.join(" "), stubs.join(" "));
+            for (s_idx, stub) in stubs.iter().enumerate() {
+                let snames: Vec<String> = j_suffixes
+                    .iter()
+                    .filter_map(|(suf, _)| {
+                        stub_j_col
+                            .contains_key(&(s_idx, suf.clone()))
+                            .then(|| format!("{stub}{suf}"))
+                    })
+                    .collect();
+                println!("                  {}   ->   {stub}", snames.join(" "));
+            }
             println!("{}", "-".repeat(60));
         }
         Ok(())

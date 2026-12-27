@@ -1925,7 +1925,7 @@ impl Interpreter {
                     .as_ref()
                     .is_some_and(|d| !d.variables.is_empty() || !d.rows.is_empty());
                 if has_data && self.data_changed && !clear {
-                    return Err("data already in memory; specify , clear".to_string());
+                    return Err(rc_err(4, "no; dataset in memory has changed since last saved"));
                 }
                 let mut path = self.resolve_path(&raw_path)?;
                 if path.extension().is_none() {

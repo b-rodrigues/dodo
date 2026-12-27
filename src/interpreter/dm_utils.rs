@@ -2891,6 +2891,13 @@ impl Interpreter {
                     continue;
                 }
                 for w in words {
+                    if let Some(cp) = w.find(':') {
+                        if cp + 1 < w.len() {
+                            tokens.push(&w[..=cp]);
+                            tokens.push(&w[cp + 1..]);
+                            continue;
+                        }
+                    }
                     tokens.push(w);
                 }
             }
@@ -2937,6 +2944,70 @@ impl Interpreter {
                         cur_ty = Some(VariableType::FixedString(n.max(1)));
                         i += 1;
                         continue;
+                    }
+                }
+                if i + 2 < tokens.len() {
+                    if let Some(num_s) = tokens[i + 1].strip_suffix(':') {
+                        if let Ok(ln) = num_s.parse::<usize>() {
+                            if let Some((cs, ce)) = parse_col_spec(tokens[i + 2]) {
+                                let line_num = ln.max(1);
+                                if line_num > lines_per_obs {
+                                    lines_per_obs = line_num;
+                                }
+                                let base_ty = cur_ty.take();
+                                if let Some((start_name, end_name)) = tok.split_once('-') {
+                                    fn split_num(s: &str) -> Option<(&str, usize)> {
+                                        let pos = s.rfind(|c: char| !c.is_ascii_digit()).map(|p| p + 1).unwrap_or(0);
+                                        let num = s[pos..].parse::<usize>().ok()?;
+                                        Some((&s[..pos], num))
+                                    }
+                                    if let (Some((p1, n1)), Some((p2, n2))) =
+                                        (split_num(start_name), split_num(end_name))
+                                    {
+                                        if p1 == p2 && n2 >= n1 {
+                                            let count = n2 - n1 + 1;
+                                            let w = ((ce - cs + 1) / count).max(1);
+                                            for k in 0..count {
+                                                let fc = cs + k * w;
+                                                let fe = fc + w - 1;
+                                                let ty = match base_ty {
+                                                    Some(VariableType::FixedString(_)) => {
+                                                        VariableType::FixedString((fe - fc + 1) as u16)
+                                                    }
+                                                    Some(other) => other,
+                                                    None => VariableType::Float,
+                                                };
+                                                fields.push(InfixField {
+                                                    name: format!("{p1}{}", n1 + k),
+                                                    ty,
+                                                    line_num,
+                                                    col_start: fc,
+                                                    col_end: fe,
+                                                });
+                                            }
+                                            i += 3;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                let ty = match base_ty {
+                                    Some(VariableType::FixedString(_)) => {
+                                        VariableType::FixedString(((ce - cs + 1) as u16).max(1))
+                                    }
+                                    Some(other) => other,
+                                    None => VariableType::Float,
+                                };
+                                fields.push(InfixField {
+                                    name: tok.to_string(),
+                                    ty,
+                                    line_num,
+                                    col_start: cs,
+                                    col_end: ce,
+                                });
+                                i += 3;
+                                continue;
+                            }
+                        }
                     }
                 }
                 if i + 1 < tokens.len() {
