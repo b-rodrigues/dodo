@@ -1475,23 +1475,49 @@ impl Interpreter {
             }
         }
         let n = self.dataset.as_ref().unwrap().row_count();
+        let block_range = match &block_quals.in_range {
+            Some(range) => Some(parse_in_range(range, n)?),
+            None => None,
+        };
+        let line_ranges: Vec<Option<(usize, usize)>> = updates
+            .iter()
+            .map(|(_, _, lq, _)| match &lq.in_range {
+                Some(range) => parse_in_range(range, n).map(Some),
+                None => Ok(None),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         for r in 0..n {
-            let block_selected = {
-                let ds = self.dataset.as_ref().unwrap();
-                let mask = self.selected_mask(ds, &block_quals)?;
-                mask.get(r).copied().unwrap_or(false)
-            };
-            if !block_selected {
-                continue;
-            }
-            for (col, expr_str, line_quals, missval_expr) in &updates {
-                let line_selected = {
-                    let ds = self.dataset.as_ref().unwrap();
-                    let mask = self.selected_mask(ds, line_quals)?;
-                    mask.get(r).copied().unwrap_or(false)
-                };
-                if !line_selected {
+            if let Some(ref by_rows) = self.active_by_rows {
+                if !by_rows.get(r).copied().unwrap_or(false) {
                     continue;
+                }
+            }
+            if let Some((start, end)) = block_range {
+                if r < start || r > end {
+                    continue;
+                }
+            }
+            if let Some(ref cond) = block_quals.condition {
+                let ds = self.dataset.as_ref().unwrap();
+                let env = self.row_env(ds, r);
+                if !evaluate(cond, &env)?.truthy() {
+                    continue;
+                }
+            }
+            for ((col, expr_str, line_quals, missval_expr), l_range) in
+                updates.iter().zip(line_ranges.iter())
+            {
+                if let Some((start, end)) = *l_range {
+                    if r < start || r > end {
+                        continue;
+                    }
+                }
+                if let Some(ref cond) = line_quals.condition {
+                    let ds = self.dataset.as_ref().unwrap();
+                    let env = self.row_env(ds, r);
+                    if !evaluate(cond, &env)?.truthy() {
+                        continue;
+                    }
                 }
                 let evaluated = {
                     let ds = self.dataset.as_ref().unwrap();
