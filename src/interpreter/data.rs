@@ -667,7 +667,7 @@ impl Interpreter {
                         },
                         "last" => match s.rfind(&punct) {
                             Some(pos) => &s[pos + punct.len()..],
-                            None => "",
+                            None => s,
                         },
                         _ => s,
                     };
@@ -3190,6 +3190,10 @@ impl Interpreter {
                 new_rows.push(row);
             }
             if let Some(ds) = self.dataset.as_mut() {
+                if !new_rows.is_empty() {
+                    ds.sort_order.clear();
+                    ds.sort_preserve_tags.clear();
+                }
                 ds.rows.extend(new_rows);
             }
             return Ok(());
@@ -3337,39 +3341,46 @@ impl Interpreter {
             }
             rows.push(row);
         }
-        // If dataset already has rows and none of the new vars already exist, add columns!
+        // If dataset already has variables, never silently overwrite it:
+        // error with r(110) if any requested variable already exists.
         if let Some(ds) = self.dataset.as_mut() {
-            let can_add_cols = !ds.rows.is_empty()
-                && !ds.variables.is_empty()
-                && vars
+            if !ds.variables.is_empty() {
+                if let Some(dup) = vars
                     .iter()
-                    .all(|nv| !ds.variables.iter().any(|ev| ev.name == nv.name));
-            if can_add_cols {
-                for (c, vmeta) in vars.into_iter().enumerate() {
-                    let is_str = matches!(
-                        vmeta.storage_type,
-                        VariableType::FixedString(_) | VariableType::LongString
-                    );
-                    ds.variables.push(vmeta);
-                    for r in 0..ds.rows.len() {
-                        let val = rows
-                            .get(r)
-                            .and_then(|row| row.get(c))
-                            .cloned()
-                            .unwrap_or_else(|| {
-                                if is_str {
-                                    Cell::String(String::new())
-                                } else {
-                                    Cell::Missing
-                                }
-                            });
-                        ds.rows[r].push(val);
+                    .find(|nv| ds.variables.iter().any(|ev| ev.name == nv.name))
+                {
+                    return Err(rc_err(
+                        110,
+                        format!("variable {} already defined", dup.name),
+                    ));
+                }
+                if !ds.rows.is_empty() {
+                    for (c, vmeta) in vars.into_iter().enumerate() {
+                        let is_str = matches!(
+                            vmeta.storage_type,
+                            VariableType::FixedString(_) | VariableType::LongString
+                        );
+                        ds.variables.push(vmeta);
+                        for r in 0..ds.rows.len() {
+                            let val = rows
+                                .get(r)
+                                .and_then(|row| row.get(c))
+                                .cloned()
+                                .unwrap_or_else(|| {
+                                    if is_str {
+                                        Cell::String(String::new())
+                                    } else {
+                                        Cell::Missing
+                                    }
+                                });
+                            ds.rows[r].push(val);
+                        }
                     }
+                    for (lname, entries) in auto_labels {
+                        ds.define_value_label(&lname, &entries, true);
+                    }
+                    return Ok(());
                 }
-                for (lname, entries) in auto_labels {
-                    ds.define_value_label(&lname, &entries, true);
-                }
-                return Ok(());
             }
         }
         let mut ds = Dataset {
@@ -3929,14 +3940,15 @@ impl Interpreter {
             }
         }
         let abbrev_name = |name: &str, max_w: usize| -> String {
-            if name.len() <= max_w {
+            let char_count = name.chars().count();
+            if char_count <= max_w {
                 name.to_string()
             } else if max_w >= 5 {
-                let prefix = max_w - 2;
-                let suffix = &name[name.len() - 1..];
-                format!("{}~{}", &name[..prefix], suffix)
+                let prefix: String = name.chars().take(max_w - 2).collect();
+                let suffix = name.chars().last().unwrap_or_default();
+                format!("{prefix}~{suffix}")
             } else {
-                name[..max_w].to_string()
+                name.chars().take(max_w).collect()
             }
         };
         let (varlist_str, qualifiers) = split_qualifiers(main)?;

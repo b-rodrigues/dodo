@@ -4444,6 +4444,129 @@ fn snapshot_dta_preserves_dirty_flag_and_state() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn pr11_review_regression_fixes() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_pr11_review_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 1000,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    // 1. `input` with existing variable name must error with r(110) and preserve data.
+    interp
+        .exec_snippet("input x y\n1 10\n2 20\nend\n")
+        .unwrap();
+    let err = interp
+        .exec_snippet("input x z\n99 999\nend\n")
+        .unwrap_err();
+    assert!(err.contains("already defined"), "unexpected error: {err}");
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+    assert_eq!(interp.dataset.as_ref().unwrap().variables.len(), 2);
+
+    // 5. `input` appending rows clears sort_order.
+    interp.exec_snippet("sort x\n").unwrap();
+    assert!(!interp.dataset.as_ref().unwrap().sort_order.is_empty());
+    interp.exec_snippet("input\n0 5\nend\n").unwrap();
+    assert!(interp.dataset.as_ref().unwrap().sort_order.is_empty());
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
+
+    // 2. `list` abbreviating non-ASCII variable names must not panic on UTF-8 boundary.
+    interp
+        .exec_snippet("gen café_résumé_long = 1\nlist café_résumé_long in 1\n")
+        .unwrap();
+
+    // 4. `egen ends(), last` returns the whole word for single-word strings.
+    interp
+        .exec_snippet(
+            r#"clear
+input str12 word
+"solo"
+"two words"
+end
+egen lastw = ends(word), last
+assert lastw == "solo" in 1
+assert lastw == "words" in 2
+"#,
+        )
+        .unwrap();
+
+    // 3. Tab-delimited `infile` respects `_skip()`.
+    let tsv_path = dir.join("tab_skip.raw");
+    fs::write(&tsv_path, "1\t999\t42\n2\t888\t43\n").unwrap();
+    interp
+        .exec_snippet("clear\ninfile a _skip b using tab_skip.raw, clear\nassert a == 1 & b == 42 in 1\nassert a == 2 & b == 43 in 2\n")
+        .unwrap();
+
+    // 6. `import delimited` treats `id,2019,2020` as a header row, not data.
+    let yr_csv = dir.join("years.csv");
+    fs::write(&yr_csv, "id,2019,2020\n1,10,20\n2,30,40\n").unwrap();
+    interp
+        .exec_snippet("import delimited using years.csv, clear\n")
+        .unwrap();
+    let ds = interp.dataset.as_ref().unwrap();
+    assert_eq!(ds.row_count(), 2);
+    assert_eq!(ds.variables.len(), 3);
+    assert!(!matches!(
+        ds.variables[1].storage_type,
+        VariableType::FixedString(_) | VariableType::LongString
+    ));
+
+    // 7. `xtile` and `pctile` reject unknown options and `altdef`.
+    let e1 = interp
+        .exec_snippet("clear\nset obs 5\ngen x = _n\nxtile q = x, bogusopt\n")
+        .unwrap_err();
+    assert!(e1.contains("not implemented"), "unexpected error: {e1}");
+    let e2 = interp
+        .exec_snippet("xtile q = x, altdef\n")
+        .unwrap_err();
+    assert!(e2.contains("altdef"), "unexpected error: {e2}");
+    let e3 = interp
+        .exec_snippet("pctile p = x, altdef\n")
+        .unwrap_err();
+    assert!(e3.contains("altdef"), "unexpected error: {e3}");
+
+    // 8. `changeeol` refuses to overwrite an existing different destination without `force`.
+    let src_eol = dir.join("src.txt");
+    let dst_eol = dir.join("dst.txt");
+    fs::write(&src_eol, "a\nb\n").unwrap();
+    fs::write(&dst_eol, "keep\n").unwrap();
+    let e_eol = interp
+        .exec_snippet("changeeol src.txt dst.txt, eol(windows)\n")
+        .unwrap_err();
+    assert!(e_eol.contains("already exists"), "unexpected error: {e_eol}");
+    assert_eq!(fs::read_to_string(&dst_eol).unwrap(), "keep\n");
+
+    // 9. `zipfile *, saving(all.zip, replace)` must not include itself.
+    interp
+        .exec_snippet("zipfile *, saving(all.zip, replace)\n")
+        .unwrap();
+    let zf = fs::File::open(dir.join("all.zip")).unwrap();
+    let mut za = zip::ZipArchive::new(zf).unwrap();
+    for i in 0..za.len() {
+        let name = za.by_index(i).unwrap().name().to_string();
+        assert_ne!(name, "all.zip", "zipfile must not archive itself");
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 
 
 

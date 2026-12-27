@@ -710,18 +710,28 @@ impl Interpreter {
                 if custom_vars.is_some() || rowrange.is_some() {
                     false
                 } else {
-                    // Stata [D] import delimited auto-detection: if the first row is all numeric
-                    // or contains any numeric field (e.g. headerless data rows), treat as data.
+                    // Stata [D] import delimited auto-detection:
+                    // - all-numeric first row is data
+                    // - single-column space-delimited row with numeric tokens is data
+                    // - multi-column row mixing spaced text values and numbers (e.g. "AMC Concord", 4099) is data
+                    // - header rows like `id,2019,2020` remain headers!
                     let first = &parsed_rows[0];
                     let has_nonempty = first.iter().any(|s| !s.trim().is_empty());
-                    let any_numeric = has_nonempty
+                    let all_numeric = has_nonempty
+                        && first.iter().all(|s| {
+                            let t = s.trim();
+                            t.is_empty() || t == "." || t.parse::<f64>().is_ok_and(f64::is_finite)
+                        });
+                    let has_spaced_and_num = first.iter().any(|s| s.trim().contains(' '))
                         && first.iter().any(|s| {
                             let t = s.trim();
                             !t.is_empty() && t.parse::<f64>().is_ok_and(f64::is_finite)
                         });
                     let looks_like_space_data = first.len() == 1
-                        && first[0].split_whitespace().any(|tok| tok.parse::<f64>().is_ok_and(f64::is_finite));
-                    !(any_numeric || looks_like_space_data)
+                        && first[0]
+                            .split_whitespace()
+                            .any(|tok| tok.parse::<f64>().is_ok_and(f64::is_finite));
+                    !(all_numeric || has_spaced_and_num || looks_like_space_data)
                 }
             }
         };
@@ -1395,10 +1405,19 @@ impl Interpreter {
                     }
                     out
                 };
-                let mut row = Vec::with_capacity(nvars);
-                for (c, vmeta) in variables.iter().enumerate() {
-                    let raw = fields.get(c).map(String::as_str).unwrap_or("");
-                    row.push(parse_cell(vmeta, raw));
+                let mut row = vec![Cell::Missing; nvars];
+                if !slot_plan.is_empty() {
+                    for (s, target) in slot_plan.iter().enumerate() {
+                        if let Some(vidx) = target {
+                            let raw = fields.get(s).map(String::as_str).unwrap_or("");
+                            row[*vidx] = parse_cell(&variables[*vidx], raw);
+                        }
+                    }
+                } else {
+                    for (c, vmeta) in variables.iter().enumerate() {
+                        let raw = fields.get(c).map(String::as_str).unwrap_or("");
+                        row[c] = parse_cell(vmeta, raw);
+                    }
                 }
                 rows.push(row);
             }

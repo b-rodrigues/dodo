@@ -249,7 +249,7 @@ impl Interpreter {
         let target_eol = eol_bytes.ok_or_else(|| rc_err(198, "option eol() required"))?;
         let src = self.resolve_path(&args[0])?;
         let dst = self.resolve_path(&args[1])?;
-        if dst.exists() && !force && src == dst {
+        if dst.exists() && !force {
             return Err(rc_err(602, format!("file {} already exists", dst.display())));
         }
         let data = fs::read(&src)
@@ -507,14 +507,31 @@ impl Interpreter {
             return Err(rc_err(602, format!("file {zname} already exists")));
         }
 
+        let zip_canon = fs::canonicalize(&zip_path).ok();
         let mut files: Vec<(String, PathBuf)> = Vec::new();
         let mut seen = HashSet::new();
         for pat in &patterns {
             for (rel, full) in collect_glob_files(&self.cwd, pat) {
+                if full == zip_path {
+                    continue;
+                }
+                if let (Some(ref zc), Ok(fc)) = (&zip_canon, fs::canonicalize(&full)) {
+                    if &fc == zc {
+                        continue;
+                    }
+                }
                 if seen.insert(rel.clone()) {
                     files.push((rel, full));
                 }
             }
+        }
+
+        // Read all input files before creating/truncating the destination archive.
+        let mut payloads: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+        for (rel, full) in &files {
+            let data = fs::read(full)
+                .map_err(|e| rc_err(601, format!("could not read {}: {e}", full.display())))?;
+            payloads.push((rel.clone(), data));
         }
 
         let zfile = fs::File::create(&zip_path)
@@ -522,12 +539,10 @@ impl Interpreter {
         let mut zw = ZipWriter::new(zfile);
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let mut archived = 0usize;
-        for (rel, full) in &files {
-            let data = fs::read(full)
-                .map_err(|e| rc_err(601, format!("could not read {}: {e}", full.display())))?;
+        for (rel, data) in &payloads {
             zw.start_file(rel, opts)
                 .map_err(|e| rc_err(603, format!("zip error on {rel}: {e}")))?;
-            zw.write_all(&data)
+            zw.write_all(data)
                 .map_err(|e| rc_err(603, format!("zip write error on {rel}: {e}")))?;
             archived += 1;
         }
@@ -3369,10 +3384,15 @@ impl Interpreter {
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid nquantiles({inner})")))?;
+                if nq < 2 {
+                    return Err(rc_err(198, "pctile nquantiles() must be at least 2"));
+                }
             } else if let Some(inner) = parse_paren_option(&opt, &["genp", "genpercentiles"]) {
                 genp = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("altdef") {
-                // accepted
+                return Err(rc_err(198, "pctile option altdef is not implemented"));
+            } else {
+                return Err(rc_err(198, format!("pctile option is not implemented: {opt}")));
             }
         }
         let (rhs_no_w, weight_opt) = split_weight_clause(rhs_raw)?;
@@ -3483,10 +3503,15 @@ impl Interpreter {
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid nquantiles({inner})")))?;
+                if nq < 2 {
+                    return Err(rc_err(198, "xtile nquantiles() must be at least 2"));
+                }
             } else if let Some(inner) = parse_paren_option(&opt, &["cutpoints", "cutpoint", "cut"]) {
                 cutpoints_var = Some(inner.trim().to_string());
             } else if opt.eq_ignore_ascii_case("altdef") {
-                // accepted
+                return Err(rc_err(198, "xtile option altdef is not implemented"));
+            } else {
+                return Err(rc_err(198, format!("xtile option is not implemented: {opt}")));
             }
         }
         let (rhs_no_w, weight_opt) = split_weight_clause(rhs_raw)?;
