@@ -1786,9 +1786,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         if lower == "quarterly" {
             let (y, q) = if ml.starts_with('q') && nums.len() >= 2 {
-                (nums[1], nums[0])
+                (apply_century(nums[1]), nums[0])
             } else if nums.len() >= 2 {
-                (nums[0], nums[1])
+                (apply_century(nums[0]), nums[1])
             } else {
                 return Ok(Cell::Missing);
             };
@@ -1799,9 +1799,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         if lower == "halfyearly" {
             let (y, h) = if ml.starts_with('h') && nums.len() >= 2 {
-                (nums[1], nums[0])
+                (apply_century(nums[1]), nums[0])
             } else if nums.len() >= 2 {
-                (nums[0], nums[1])
+                (apply_century(nums[0]), nums[1])
             } else {
                 return Ok(Cell::Missing);
             };
@@ -1812,9 +1812,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         if lower == "weekly" {
             let (y, w) = if ml.starts_with('w') && nums.len() >= 2 {
-                (nums[1], nums[0])
+                (apply_century(nums[1]), nums[0])
             } else if nums.len() >= 2 {
-                (nums[0], nums[1])
+                (apply_century(nums[0]), nums[1])
             } else {
                 return Ok(Cell::Missing);
             };
@@ -1884,15 +1884,20 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             (year, m as u32, d as u32)
         };
         let is_leap = |y: i64| (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
-        // Optional 3rd arg: 0/missing = celebrate Feb 29 on Feb 28 (Stata default), non-zero = Mar 1.
+        // Optional 3rd arg: leap-day convention for Feb 29 in non-leap years.
+        // Stata default is "01mar" (1 March), matching birthday().
+        // Passing "28feb"/"feb28" (case-insensitive) uses 28 February.
         let use_mar1 = if args.len() == 3 {
             match eval_expr(&args[2], env)? {
+                Cell::String(s) => {
+                    let t = s.trim().to_ascii_lowercase();
+                    !(t == "28feb" || t == "feb28" || t == "feb 28" || t == "28 feb")
+                }
                 Cell::Number(v) if v.is_finite() => v != 0.0,
-                Cell::String(s) => s.trim().eq_ignore_ascii_case("mar1") || s.trim().starts_with('m'),
-                _ => false,
+                _ => true,
             }
         } else {
-            false
+            true
         };
         let bday_in_year = |y: i64, bm: u32, bd: u32| -> i64 {
             if bm == 2 && bd == 29 && !is_leap(y) {

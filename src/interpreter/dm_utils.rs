@@ -2348,12 +2348,17 @@ impl Interpreter {
             "set" => {
                 let (main, options) = split_comma(after);
                 let mut nonotes = false;
+                let mut clear_lists = false;
                 let mut cat_thresh = 10usize;
                 let mut unc_thresh = 100usize;
                 for opt in split_option_tokens(options) {
                     let low = opt.to_ascii_lowercase();
                     if low == "nonotes" || low == "nonote" {
                         nonotes = true;
+                    } else if low == "clear" {
+                        clear_lists = true;
+                    } else if low == "update" || low == "redo" {
+                        // handled below
                     } else if let Some(inner) = parse_paren_option(&opt, &["categorical", "cat"]) {
                         if let Ok(n) = inner.trim().parse::<usize>() {
                             cat_thresh = n;
@@ -2364,16 +2369,27 @@ impl Interpreter {
                         }
                     }
                 }
-                let mut v_cat = Vec::new();
-                let mut v_cont = Vec::new();
-                let mut v_unc = Vec::new();
-                let mut v_oth = Vec::new();
+                let has_varlist = !main.trim().is_empty();
+                let (mut v_cat, mut v_cont, mut v_unc, mut v_oth) = if has_varlist && !clear_lists {
+                    let ds = self
+                        .dataset
+                        .as_ref()
+                        .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                    (
+                        get_vl_list(ds, "vlcategorical"),
+                        get_vl_list(ds, "vlcontinuous"),
+                        get_vl_list(ds, "vluncertain"),
+                        get_vl_list(ds, "vlother"),
+                    )
+                } else {
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                };
                 {
                     let ds = self
                         .dataset
                         .as_ref()
                         .ok_or_else(|| rc_err(3, "no data in memory"))?;
-                    let target_cols: Vec<usize> = if main.trim().is_empty() {
+                    let target_cols: Vec<usize> = if !has_varlist {
                         (0..ds.variables.len()).collect()
                     } else {
                         expand_varlist_columns(ds, main.trim())?
@@ -2385,6 +2401,12 @@ impl Interpreter {
                             VariableType::FixedString(_) | VariableType::LongString
                         ) {
                             continue;
+                        }
+                        if has_varlist && !clear_lists {
+                            v_cat.retain(|n| n != &vm.name);
+                            v_cont.retain(|n| n != &vm.name);
+                            v_unc.retain(|n| n != &vm.name);
+                            v_oth.retain(|n| n != &vm.name);
                         }
                         let (kind, n_uniq, min_v, _, n_obs) = var_vl_info(ds, c);
                         if n_obs == 0 || n_uniq <= 1 {
@@ -2922,7 +2944,7 @@ impl Interpreter {
             let mut tokens: Vec<&str> = Vec::new();
             for line in text.lines() {
                 let lt = line.trim();
-                if lt.is_empty() {
+                if lt.is_empty() || lt.starts_with('*') || lt.starts_with("//") {
                     continue;
                 }
                 let words: Vec<&str> = lt.split_whitespace().collect();
@@ -3141,7 +3163,18 @@ impl Interpreter {
                     .ok_or_else(|| rc_err(198, "infix dictionary missing '}'"))?;
                 let header_txt = &content[..open];
                 let body_txt = &content[open + 1..close];
-                let trailing_txt = &content[close + 1..];
+                let trailing_txt = {
+                    let raw_after = &content[close + 1..];
+                    if let Some(nl) = raw_after.find('\n') {
+                        if raw_after[..nl].trim().is_empty() {
+                            &raw_after[nl + 1..]
+                        } else {
+                            raw_after
+                        }
+                    } else {
+                        raw_after
+                    }
+                };
                 if !quiet && !self.options.quiet {
                     for line in content[..=close].lines() {
                         println!("{line}");

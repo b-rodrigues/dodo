@@ -4619,20 +4619,37 @@ assert lastw == "words" in 2
         .unwrap_err();
     assert!(e_inf.contains("unrecognized"), "unexpected error: {e_inf}");
 
-    // 14. Round-3 review: `monthly()` month names & century prefixes, `age()` / `age_frac()` leap-day consistency.
+    // 14. Round-3/4 review: `monthly()`/`quarterly()`/`halfyearly()`/`weekly()` month names & century prefixes,
+    // `age()` / `age_frac()` default to Stata's "01mar" convention (matching `birthday()`), with "28feb" override.
     interp
         .exec_snippet(
             r#"clear
 set obs 1
 assert monthly("Jan 2010", "MY") == tm(2010m1)
 assert monthly("9/94", "M19Y") == tm(1994m9)
-assert age(mdy(2, 29, 2000), mdy(2, 28, 2001)) == 1
-assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001)) == 1
-assert age(mdy(2, 29, 2000), mdy(2, 28, 2001), 1) == 0
-assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001), 1) < 1
+assert quarterly("3/94", "Q19Y") == (1994 - 1960) * 4 + 2
+assert halfyearly("2/94", "H19Y") == (1994 - 1960) * 2 + 1
+assert weekly("10/94", "W19Y") == (1994 - 1960) * 52 + 9
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001)) == 0
+assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001)) < 1
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001), "01mar") == 0
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001), "28feb") == 1
+assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001), "28feb") == 1
 "#,
         )
         .unwrap();
+
+    // 15. Round-4 review: `infix` dictionary with inline data starts on the line AFTER `}` (not the empty remainder).
+    let dct_path = dir.join("inline_test.dct");
+    fs::write(
+        &dct_path,
+        "infix dictionary {\n  * comment line\n  2 lines\n  1: id 1-2\n  2: val 1-3\n}\n11\n101\n22\n202\n",
+    )
+    .unwrap();
+    interp
+        .exec_snippet("clear\ninfix using inline_test.dct, clear\nassert id == 11 & val == 101 in 1\nassert id == 22 & val == 202 in 2\n")
+        .unwrap();
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
 
     let _ = fs::remove_dir_all(&dir);
 }
