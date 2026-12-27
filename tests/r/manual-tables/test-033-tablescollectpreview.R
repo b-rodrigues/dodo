@@ -35,7 +35,7 @@ test_that("collectpreview: manual example prints styled previews", {
       'display "COLL=" s(collection)',
       'display "ROWS=" s(rows)',
       'display "COLS=" s(columns)',
-      'display "KTABLES=" s(k tables)'
+      'display "KTABLES=" s(k_tables)'
     ),
     data = "nhanes2"
   )

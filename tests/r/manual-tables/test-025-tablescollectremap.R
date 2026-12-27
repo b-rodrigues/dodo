@@ -25,7 +25,7 @@ test_that("collectremap: manual example remaps tags and prints the expected tabl
       "collect style header statcmd, level(value)",
       "collect preview",
       "collect remap statcmd[3]=statcmd[1], fortags(var[bpsystol])",
-      'display "K1=" s(k remapped)',
+      'display "K1=" s(k_remapped)',
       'display "COLL=" s(collection)',
       "collect remap statcmd[3]=statcmd[2], fortags(var[bpdiast])",
       "collect preview",
@@ -71,7 +71,7 @@ test_that("collectremap: remap to a new dimension keeps existing level names", {
       "collect style header statcmd, level(label)",
       "collect preview",
       "collect remap colname[bpsystol bpdiast] = mycol",
-      'display "K=" s(k remapped)'
+      'display "K=" s(k_remapped)'
     ),
     data = "nhanes2"
   )

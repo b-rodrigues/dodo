@@ -22,14 +22,14 @@ test_that("collectlayout: manual example lays out one and then multiple tables",
       "collect layout (colname) (result[_r_b _r_se])",
       'display "ROWS=" s(rows)',
       'display "COLS=" s(columns)',
-      'display "KTABLES=" s(k tables)',
+      'display "KTABLES=" s(k_tables)',
       "collect: quietly: regress bpsystol age weight c.age#c.weight",
       "collect layout (colname#result[_r_b _r_se]) (cmdset)",
       "collect layout (colname) (result[_r_b _r_se]) (cmdset)",
       'display "ROWS2=" s(rows)',
       'display "COLS2=" s(columns)',
       'display "TABLES=" s(tables)',
-      'display "KTABLES2=" s(k tables)'
+      'display "KTABLES2=" s(k_tables)'
     ),
     data = "nhanes2"
   )

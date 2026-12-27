@@ -30,7 +30,7 @@ test_that("collectrecode: manual example recodes levels and prints the expected 
       "collect style header statcmd, level(value)",
       "collect preview",
       "collect recode statcmd 3 = 1, fortags(var[bpsystol])",
-      'display "K1=" s(k recoded)',
+      'display "K1=" s(k_recoded)',
       'display "COLL=" s(collection)',
       'display "DIM=" s(dimname)',
       "collect recode statcmd 3 = 2, fortags(var[bpdiast])",

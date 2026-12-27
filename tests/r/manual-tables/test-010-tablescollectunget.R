@@ -20,7 +20,7 @@ test_that("collectunget: manual example removes base-level standard errors and r
       "quietly: collect: regress bpsystol weight i.diabetes i.sex",
       "collect layout (colname) (result[_r_b _r_se])",
       "collect unget _r_se , fortags(colname[0.diabetes 1.sex])",
-      'display "K_REMOVED=" s(k removed)',
+      'display "K_REMOVED=" s(k_removed)',
       'display "COLL=" s(collection)',
       'collect get _r_se="(base)", tag(colname[0.diabetes])',
       'collect get _r_se="(base)", tag(colname[1.sex])',
