@@ -383,22 +383,31 @@ pub fn biz_cal_map() -> &'static std::sync::Mutex<std::collections::HashMap<Stri
     BIZ_CALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+pub fn is_safe_bcal_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.starts_with('.')
+        && !Path::new(name).is_absolute()
+}
+
 pub fn load_stbcal_from_dir(name: &str, dir: &Path) -> Option<BusinessCalendar> {
+    if !is_safe_bcal_name(name) {
+        return None;
+    }
     let path = dir.join(format!("{name}.stbcal"));
-    if path.exists() {
-        let text = std::fs::read_to_string(&path).ok()?;
-        let cal = parse_stbcal(name, &text, &path.display().to_string())?;
-        if let Ok(mut m) = biz_cal_map().lock() {
-            m.insert(name.to_string(), cal.clone());
-        }
-        return Some(cal);
+    let dir_canon = std::fs::canonicalize(dir).ok()?;
+    let path_canon = std::fs::canonicalize(&path).ok()?;
+    if !path_canon.starts_with(&dir_canon) {
+        return None;
     }
-    if let Ok(m) = biz_cal_map().lock() {
-        if let Some(c) = m.get(name) {
-            return Some(c.clone());
-        }
+    let text = std::fs::read_to_string(&path_canon).ok()?;
+    let cal = parse_stbcal(name, &text, &path.display().to_string())?;
+    if let Ok(mut m) = biz_cal_map().lock() {
+        m.insert(path_canon.display().to_string(), cal.clone());
     }
-    None
+    Some(cal)
 }
 
 pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessCalendar> {
@@ -4887,8 +4896,30 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
         if !val.is_finite() {
             return ".".to_string();
         }
-        let is_tc = body_low.starts_with("tc");
-        let (day_num, sec_of_day) = if is_tc {
+        let is_big_tc = body.starts_with("tC");
+        let is_tc = is_big_tc || body_low.starts_with("tc");
+        let (day_num, sec_of_day) = if is_big_tc {
+            let mut offset = 0.0_f64;
+            let mut leap_day: Option<i64> = None;
+            for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                let end = start + 1000.0;
+                if val >= end {
+                    offset += 1000.0;
+                } else if val >= start {
+                    leap_day = Some(ls_day.floor() as i64);
+                    break;
+                } else {
+                    break;
+                }
+            }
+            if let Some(ld) = leap_day {
+                (ld, 86_400i64)
+            } else {
+                let total_secs = ((val - offset) / 1000.0).floor() as i64;
+                (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400))
+            }
+        } else if is_tc {
             let total_secs = (val / 1000.0).floor() as i64;
             (total_secs.div_euclid(86_400), total_secs.rem_euclid(86_400))
         } else {
@@ -4923,9 +4954,11 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
             "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
         ];
         let mi = (m as usize).saturating_sub(1).min(11);
-        let hour24 = sec_of_day / 3600;
-        let minute = (sec_of_day % 3600) / 60;
-        let second = sec_of_day % 60;
+        let (hour24, minute, second) = if sec_of_day == 86_400 {
+            (23, 59, 60)
+        } else {
+            (sec_of_day / 3600, (sec_of_day % 3600) / 60, sec_of_day % 60)
+        };
         let hour12 = match hour24 % 12 {
             0 => 12,
             h => h,
@@ -5013,7 +5046,10 @@ pub fn format_with_stata_fmt(val: f64, fmt: &str) -> String {
             return ".".to_string();
         }
         let cname = body[2..].split(':').next().unwrap_or("").trim();
-        let cal_opt = biz_cal_map().lock().ok().and_then(|m| m.get(cname).cloned());
+        let cal_opt = biz_cal_map()
+            .lock()
+            .ok()
+            .and_then(|m| m.values().find(|c| c.name == cname).cloned());
         if let Some(cal) = cal_opt {
             if let Some(td) = cal.dofb(val) {
                 return format_with_stata_fmt(td, "%td");

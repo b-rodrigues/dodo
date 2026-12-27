@@ -55,6 +55,13 @@ jobs:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Cache Stata Press manual data assets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-data/data
+          key: stata-press-r19-manual-data-v1
+          restore-keys: |
+            stata-press-r19-manual-data-
       - name: Build release binary for Data Management Reference Manual example tests
         run: nix develop --command cargo build --release -p dodo
       - name: Run Stata Data Management Reference Manual example tests

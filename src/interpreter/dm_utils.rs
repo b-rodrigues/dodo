@@ -92,10 +92,19 @@ fn collect_glob_files(root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {
     let norm = pattern.replace('\\', "/");
     let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
     let mut out = Vec::new();
-    if parts.is_empty() {
+    if parts.is_empty() || parts.iter().any(|p| *p == "..") {
         return out;
     }
-    fn walk(dir: &Path, rel_prefix: &str, parts: &[&str], out: &mut Vec<(String, PathBuf)>) {
+    let Ok(root_canon) = fs::canonicalize(root) else {
+        return out;
+    };
+    fn walk(
+        dir: &Path,
+        root_canon: &Path,
+        rel_prefix: &str,
+        parts: &[&str],
+        out: &mut Vec<(String, PathBuf)>,
+    ) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -106,13 +115,24 @@ fn collect_glob_files(root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
                 let path = e.path();
-                let is_dir = path.is_dir();
+                // Refuse to follow symbolic links during ZIP glob traversal.
+                let meta = fs::symlink_metadata(&path).ok()?;
+                if meta.file_type().is_symlink() {
+                    return None;
+                }
+                let is_dir = meta.is_dir();
                 Some((name, path, is_dir))
             })
             .collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, path, is_dir) in names {
             if !glob_match(pat, &name) {
+                continue;
+            }
+            let Ok(canon) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if !canon.starts_with(root_canon) {
                 continue;
             }
             let rel = if rel_prefix.is_empty() {
@@ -125,12 +145,38 @@ fn collect_glob_files(root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {
                     out.push((rel, path));
                 }
             } else if is_dir {
-                walk(&path, &rel, &parts[1..], out);
+                walk(&path, root_canon, &rel, &parts[1..], out);
             }
         }
     }
-    walk(root, "", &parts, &mut out);
+    walk(root, &root_canon, "", &parts, &mut out);
     out
+}
+
+fn validate_safe_zip_target(root: &Path, enclosed: &Path) -> Result<PathBuf, String> {
+    let root_canon = fs::canonicalize(root)
+        .map_err(|e| rc_err(603, format!("invalid working directory {}: {e}", root.display())))?;
+    let mut cur = root.to_path_buf();
+    for comp in enclosed.components() {
+        cur.push(comp);
+        if let Ok(meta) = fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() {
+                return Err(rc_err(
+                    603,
+                    format!("refusing to extract through symlink: {}", enclosed.display()),
+                ));
+            }
+            if let Ok(canon) = fs::canonicalize(&cur) {
+                if !canon.starts_with(&root_canon) {
+                    return Err(rc_err(
+                        603,
+                        format!("refusing to extract outside working directory: {}", enclosed.display()),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(cur)
 }
 
 impl Interpreter {
@@ -596,7 +642,7 @@ impl Interpreter {
             let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
                 continue;
             };
-            let out_path = self.cwd.join(&enclosed);
+            let out_path = validate_safe_zip_target(&self.cwd, &enclosed)?;
             if entry.is_dir() {
                 fs::create_dir_all(&out_path)
                     .map_err(|e| rc_err(603, format!("mkdir {}: {e}", out_path.display())))?;
@@ -712,8 +758,8 @@ impl Interpreter {
                     let v: f64 = tok
                         .parse()
                         .map_err(|_| rc_err(198, format!("invalid split() value '{tok}'")))?;
-                    if v <= 0.0 {
-                        return Err(rc_err(198, "split() values must be positive"));
+                    if !v.is_finite() || v <= 0.0 {
+                        return Err(rc_err(198, "split() values must be finite and positive"));
                     }
                     split_weights.push(v);
                 }
@@ -742,6 +788,9 @@ impl Interpreter {
         let target_name = gen_var.ok_or_else(|| rc_err(198, "option generate() required"))?;
         let probs: Vec<f64> = if !split_weights.is_empty() {
             let total: f64 = split_weights.iter().sum();
+            if !total.is_finite() || total <= 0.0 {
+                return Err(rc_err(198, "split() total weight must be finite and positive"));
+            }
             split_weights.iter().map(|w| w / total).collect()
         } else {
             let k = nsplit.unwrap_or(2);
@@ -1027,8 +1076,20 @@ impl Interpreter {
                 new_vars.push(uv.clone());
             }
         }
-        let mut new_rows: Vec<Vec<Cell>> =
-            Vec::with_capacity(master.row_count().saturating_mul(using_ds.row_count()));
+        let total_rows = master
+            .row_count()
+            .checked_mul(using_ds.row_count())
+            .ok_or_else(|| rc_err(901, "cross result exceeds maximum observation limit"))?;
+        if total_rows > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!(
+                    "cross result ({total_rows} obs) exceeds max_obs ({})",
+                    self.options.max_obs
+                ),
+            ));
+        }
+        let mut new_rows: Vec<Vec<Cell>> = Vec::with_capacity(total_rows);
         for urow in &using_ds.rows {
             for mrow in &master.rows {
                 let mut combined = mrow.clone();
@@ -1269,13 +1330,8 @@ impl Interpreter {
                     .parse::<u64>()
                     .map_err(|_| rc_err(198, format!("corr2data invalid seed(): {inner}")))?;
                 seed_val = Some(s);
-            } else if parse_paren_option(&opt, &["cstorage", "tol"]).is_some()
-                || low == "forcepsd"
-                || low == "saving"
-            {
-                // accepted
             } else {
-                return Err(format!("corr2data option is not implemented: {opt}"));
+                return Err(rc_err(198, format!("corr2data option is not implemented: {opt}")));
             }
         }
         // Build target covariance matrix V (p x p)
@@ -1290,7 +1346,15 @@ impl Interpreter {
             }
             for i in 0..p {
                 for j in 0..p {
-                    target_v[i * p + j] = m.get(i, j);
+                    let v = m.get(i, j);
+                    if !v.is_finite() {
+                        return Err(rc_err(506, format!("cov({mname}) contains non-finite values")));
+                    }
+                    let vt = m.get(j, i);
+                    if (v - vt).abs() > 1e-8 * (1.0 + v.abs().max(vt.abs())) {
+                        return Err(rc_err(505, format!("cov({mname}) is not symmetric")));
+                    }
+                    target_v[i * p + j] = v;
                 }
             }
         } else if let Some(ref mname) = corr_mat {
@@ -1303,7 +1367,15 @@ impl Interpreter {
             }
             for i in 0..p {
                 for j in 0..p {
-                    target_v[i * p + j] = m.get(i, j) * sds[i] * sds[j];
+                    let v = m.get(i, j);
+                    if !v.is_finite() {
+                        return Err(rc_err(506, format!("corr({mname}) contains non-finite values")));
+                    }
+                    let vt = m.get(j, i);
+                    if (v - vt).abs() > 1e-8 * (1.0 + v.abs().max(vt.abs())) {
+                        return Err(rc_err(505, format!("corr({mname}) is not symmetric")));
+                    }
+                    target_v[i * p + j] = v * sds[i] * sds[j];
                 }
             }
         } else {
@@ -1790,11 +1862,19 @@ impl Interpreter {
                 .map(|c| ds.variables[c].name.clone())
                 .collect()
         };
+        let mut removed_any = false;
         for name in &target_names {
+            let before_len = ds.characteristics.len();
             ds.characteristics.retain(|c| {
                 !(matches!(c.target(), CharacteristicTarget::Variable(vn) if vn == name)
                     && c.name().starts_with("_fralias_"))
             });
+            if ds.characteristics.len() != before_len {
+                removed_any = true;
+            }
+        }
+        if removed_any {
+            self.data_changed = true;
         }
         if !quiet && !self.options.quiet && !target_names.is_empty() {
             let noun = if target_names.len() == 1 {
@@ -3747,13 +3827,6 @@ impl Interpreter {
                         }
                     }
                 }
-                if let Ok(m) = crate::expression::biz_cal_map().lock() {
-                    for (k, v) in m.iter() {
-                        if !found.iter().any(|c| &c.name == k) {
-                            found.push(v.clone());
-                        }
-                    }
-                }
                 found.sort_by(|a, b| a.name.cmp(&b.name));
                 if !quiet && !self.options.quiet {
                     for cal in &found {
@@ -3789,9 +3862,13 @@ impl Interpreter {
                 if cname.is_empty() {
                     return Err(rc_err(198, "bcal create requires a calendar name"));
                 }
+                if !crate::expression::is_safe_bcal_name(&cname) {
+                    return Err(rc_err(198, format!("invalid business calendar name '{cname}'")));
+                }
                 let mut from_var: Option<String> = None;
                 let mut purpose = String::new();
                 let mut gen_var: Option<String> = None;
+                let mut replace = false;
                 for opt in split_option_tokens(options) {
                     if let Some(inner) = parse_paren_option(&opt, &["from"]) {
                         from_var = Some(inner.trim().to_string());
@@ -3799,6 +3876,8 @@ impl Interpreter {
                         purpose = strip_quotes(inner.trim()).to_string();
                     } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen", "g"]) {
                         gen_var = Some(inner.trim().to_string());
+                    } else if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
                     }
                 }
                 let fvar = from_var.ok_or_else(|| rc_err(198, "option from() required"))?;
@@ -3826,6 +3905,31 @@ impl Interpreter {
                 };
                 let omitted_count = ((re - rs) as usize + 1).saturating_sub(included_days.len());
                 let file_path = self.cwd.join(format!("{cname}.stbcal"));
+                if file_path.exists() && !replace {
+                    return Err(rc_err(602, format!("file {cname}.stbcal already exists")));
+                }
+                let inc_set: std::collections::BTreeSet<i64> =
+                    included_days.iter().map(|d| d.floor() as i64).collect();
+                let mut stbcal_text = String::new();
+                stbcal_text.push_str("version 19.5\n");
+                if !purpose.is_empty() {
+                    stbcal_text.push_str(&format!("purpose \"{purpose}\"\n"));
+                }
+                stbcal_text.push_str("dateformat dmy\n");
+                let rs_d = crate::expression::format_with_stata_fmt(rs, "%td");
+                let re_d = crate::expression::format_with_stata_fmt(re, "%td");
+                let cd_d = crate::expression::format_with_stata_fmt(included_days[0], "%td");
+                stbcal_text.push_str(&format!("range {rs_d} {re_d}\n"));
+                stbcal_text.push_str(&format!("centerdate {cd_d}\n"));
+                for d in (rs.floor() as i64)..=(re.floor() as i64) {
+                    if !inc_set.contains(&d) {
+                        let ds_fmt = crate::expression::format_with_stata_fmt(d as f64, "%td");
+                        stbcal_text.push_str(&format!("omit date {ds_fmt}\n"));
+                    }
+                }
+                fs::write(&file_path, &stbcal_text).map_err(|e| {
+                    rc_err(603, format!("could not write {}: {e}", file_path.display()))
+                })?;
                 let cal = crate::expression::BusinessCalendar {
                     name: cname.clone(),
                     purpose: purpose.clone(),
@@ -3837,7 +3941,11 @@ impl Interpreter {
                     file_path: file_path.display().to_string(),
                 };
                 if let Ok(mut m) = crate::expression::biz_cal_map().lock() {
-                    m.insert(cname.clone(), cal.clone());
+                    let key = fs::canonicalize(&file_path)
+                        .unwrap_or_else(|_| file_path.clone())
+                        .display()
+                        .to_string();
+                    m.insert(key, cal.clone());
                 }
                 if let Some(ref gv) = gen_var {
                     let ds = self.dataset.as_mut().unwrap();

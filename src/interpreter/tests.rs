@@ -4753,6 +4753,85 @@ assert v_direct == 200 in 1
     .unwrap();
     assert!(crate::expression::load_stbcal_from_dir("badcal", &dir).is_none());
 
+    // 23. Deep review P1: `bcal create` persists `.stbcal` and rejects path traversal names.
+    interp
+        .exec_snippet("clear\ninput double d\n20000\n20002\nend\nbcal create mycal, from(d) purpose(\"test\") replace\n")
+        .unwrap();
+    assert!(dir.join("mycal.stbcal").exists());
+    let loaded = crate::expression::load_stbcal_from_dir("mycal", &dir).unwrap();
+    assert_eq!(loaded.included_days.len(), 2);
+    assert!(crate::expression::load_stbcal_from_dir("../mycal", &dir).is_none());
+    let other_dir = dir.join("other_ws");
+    fs::create_dir_all(&other_dir).unwrap();
+    assert!(crate::expression::load_stbcal_from_dir("mycal", &other_dir).is_none());
+
+    // 24. Deep review P1: `zipfile`/`unzipfile` reject symlinks pointing outside workdir.
+    #[cfg(unix)]
+    {
+        let secret = std::env::temp_dir().join(format!("dodo_secret_{}.txt", std::process::id()));
+        fs::write(&secret, "secret").unwrap();
+        let sym = dir.join("leak.txt");
+        let _ = std::os::unix::fs::symlink(&secret, &sym);
+        interp
+            .exec_snippet("zipfile leak.txt, saving(safe.zip, replace)\n")
+            .unwrap();
+        let zf = fs::File::open(dir.join("safe.zip")).unwrap();
+        let za = zip::ZipArchive::new(zf).unwrap();
+        assert_eq!(za.len(), 0, "zipfile must not archive symlink target");
+        let _ = fs::remove_file(&secret);
+    }
+
+    // 25. Deep review P1: `cross` and `contract, zero` enforce `max_obs`.
+    let mut small_interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 10,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    small_interp
+        .exec_snippet("clear\ninput a b\n1 10\n2 20\n3 30\n4 40\nend\nsave u_cross.dta, replace\n")
+        .unwrap();
+    let e_cross = small_interp
+        .exec_snippet("cross using u_cross.dta\n")
+        .unwrap_err();
+    assert!(e_cross.contains("max_obs"), "unexpected error: {e_cross}");
+    assert_eq!(small_interp.dataset.as_ref().unwrap().row_count(), 4);
+    let e_con = small_interp
+        .exec_snippet("contract a b, zero\n")
+        .unwrap_err();
+    assert!(e_con.contains("max_obs"), "unexpected error: {e_con}");
+
+    // 26. Deep review P2: `%tC` accounts for leap seconds (2016-12-31 23:59:60 vs %tc).
+    let tc_val = crate::expression::evaluate("tC(31dec2016 23:59:60)", &interp.scalar_env())
+        .unwrap()
+        .as_number()
+        .unwrap();
+    let fmt_big = crate::expression::format_with_stata_fmt(tc_val, "%tC");
+    assert_eq!(fmt_big, "31dec2016 23:59:60");
+    let fmt_small = crate::expression::format_with_stata_fmt(tc_val, "%tc");
+    assert_ne!(fmt_small, fmt_big);
+
+    // 27. Deep review P2: `splitsample split()` rejects NaN / inf; `corr2data` rejects asymmetric & ignored options.
+    let e_ss_nan = interp
+        .exec_snippet("clear\nset obs 10\nsplitsample, gen(s) split(0.5 .)\n")
+        .unwrap_err();
+    assert!(e_ss_nan.contains("invalid") || e_ss_nan.contains("finite"));
+    let e_c2d_opt = interp
+        .exec_snippet("matrix V = (1, 0 \\ 0, 1)\ncorr2data x y, n(10) cov(V) forcepsd clear\n")
+        .unwrap_err();
+    assert!(e_c2d_opt.contains("not implemented"));
+    let e_c2d_asym = interp
+        .exec_snippet("matrix V = (1, 0.5 \\ 0, 1)\ncorr2data x y, n(10) cov(V) clear\n")
+        .unwrap_err();
+    assert!(e_c2d_asym.contains("not symmetric"));
+
     let _ = fs::remove_dir_all(&dir);
 }
 

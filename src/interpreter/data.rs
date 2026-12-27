@@ -3671,9 +3671,28 @@ impl Interpreter {
                     distinct_per_col.push(vals);
                 }
                 if distinct_per_col.iter().all(|v| !v.is_empty()) {
+                    let mut total_combos: usize = 1;
+                    for vals in &distinct_per_col {
+                        total_combos = total_combos
+                            .checked_mul(vals.len())
+                            .ok_or_else(|| rc_err(901, "contract, zero exceeds maximum observation limit"))?;
+                        if total_combos > self.options.max_obs {
+                            return Err(rc_err(
+                                901,
+                                format!(
+                                    "contract, zero ({total_combos} obs) exceeds max_obs ({})",
+                                    self.options.max_obs
+                                ),
+                            ));
+                        }
+                    }
                     let mut combos: Vec<Vec<Cell>> = vec![Vec::with_capacity(cols.len())];
                     for vals in &distinct_per_col {
-                        let mut next = Vec::with_capacity(combos.len() * vals.len());
+                        let next_cap = combos
+                            .len()
+                            .checked_mul(vals.len())
+                            .ok_or_else(|| rc_err(901, "contract, zero exceeds maximum observation limit"))?;
+                        let mut next = Vec::with_capacity(next_cap);
                         for combo in &combos {
                             for v in vals {
                                 let mut row = combo.clone();
