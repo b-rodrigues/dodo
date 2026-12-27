@@ -2962,7 +2962,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "firstdayofmonth" => match numeric_arg(&values, 0)? {
             Some(d) => {
                 let (y, m, _) = stata_days_to_ymd(d.floor() as i64);
-                Ok(stata_mdy(m as i32, 1, y as i32)
+                Ok(stata_mdy(m, 1, y)
                     .map(Cell::Number)
                     .unwrap_or(Cell::Missing))
             }
@@ -2978,7 +2978,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     2 => if ly { 29 } else { 28 },
                     _ => return Ok(Cell::Missing),
                 };
-                Ok(stata_mdy(m as i32, dim, y as i32)
+                Ok(stata_mdy(m, dim, y)
                     .map(Cell::Number)
                     .unwrap_or(Cell::Missing))
             }

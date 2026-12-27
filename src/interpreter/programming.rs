@@ -6151,7 +6151,7 @@ impl Interpreter {
         let (sub, varlist_str) = split_word(main.trim());
         let sub_low = sub.to_ascii_lowercase();
         if !matches!(sub_low.as_str(), "1:1" | "m:1") {
-            return Err(subcommand_err("frlink", &sub));
+            return Err(subcommand_err("frlink", sub));
         }
         let is_one_to_one = sub_low == "1:1";
 

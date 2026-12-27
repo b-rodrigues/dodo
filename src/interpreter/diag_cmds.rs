@@ -1093,12 +1093,12 @@ impl Interpreter {
             .collect();
 
         let (lines, width) = if let Some(l) = lines_opt {
-            if l == 0 || span % l != 0 {
+            if l == 0 || !span.is_multiple_of(l) {
                 return Err(rc_err(198, format!("lines({l}) must divide {span}")));
             }
             (l, span / l)
         } else if let Some(w) = width_opt {
-            if w == 0 || span % w != 0 {
+            if w == 0 || !span.is_multiple_of(w) {
                 return Err(rc_err(198, format!("width({w}) must divide {span}")));
             }
             (span / w, w)

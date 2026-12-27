@@ -197,11 +197,10 @@ impl Interpreter {
                                     for tname in &reg.term_names {
                                         let t_no_eq = tname.split_once(':').map(|(_, r)| r).unwrap_or(tname);
                                         for part in t_no_eq.split('#') {
-                                            if !part.contains('.') && part != "_cons" && dataset.variable_index(part).is_some() {
-                                                if !scen.stats.iter().any(|(_, v)| v.eq_ignore_ascii_case(part)) {
+                                            if !part.contains('.') && part != "_cons" && dataset.variable_index(part).is_some()
+                                                && !scen.stats.iter().any(|(_, v)| v.eq_ignore_ascii_case(part)) {
                                                     scen.stats.push((stag.clone(), part.to_string()));
                                                 }
-                                            }
                                         }
                                     }
                                     scen.legend_lines.push(format!("({stag})"));
@@ -2267,7 +2266,7 @@ impl Interpreter {
             // Optional margin factor variables in `main` for conditional marginal effects (e.g. `margins group, dydx(treatment) at(age=(20(10)60))`).
             let mut dydx_m_vars: Vec<String> = Vec::new();
             for tok in split_names(main.trim()) {
-                for part in tok.split(|c| c == '#' || c == '@') {
+                for part in tok.split(['#', '@']) {
                     let cleaned = part.trim();
                     if cleaned.is_empty() {
                         continue;
@@ -2758,7 +2757,7 @@ impl Interpreter {
             } else {
                 for tok in split_names(main.trim()) {
                     let mut spec_vars: Vec<String> = Vec::new();
-                    for part in tok.split(|c| c == '#' || c == '@') {
+                    for part in tok.split(['#', '@']) {
                         let cleaned = part.trim();
                         if cleaned.is_empty() {
                             continue;
@@ -3152,7 +3151,7 @@ impl Interpreter {
             && contrast_atjoint
             && multi_at_scenarios.len() >= 2
             && labels.len() >= multi_at_scenarios.len()
-            && labels.len() % multi_at_scenarios.len() == 0
+            && labels.len().is_multiple_of(multi_at_scenarios.len())
             && margin_grads.len() == labels.len()
         {
             let n_s = multi_at_scenarios.len();
@@ -3281,7 +3280,7 @@ impl Interpreter {
                     let mut phi = vec![0.0; k_coef];
                     for ei in 0..n_est {
                         let (sr, ref x) = scores[ei];
-                        for v in &mut phi { *v = 0.0; }
+                        phi.fill(0.0);
                         for ai in 0..k_act {
                             let mut s = 0.0;
                             for aj in 0..k_act {
@@ -3649,7 +3648,7 @@ impl Interpreter {
         if !main.trim().is_empty() && !main.trim().starts_with("at") {
             let mut m_id_vars: Vec<String> = Vec::new();
             for tok in split_names(main.trim()) {
-                for part in tok.split(|c| c == '#' || c == '@') {
+                for part in tok.split(['#', '@']) {
                     let v = part.split_once('.').map(|(_, r)| r).unwrap_or(part).trim();
                     if !v.is_empty() && !m_id_vars.iter().any(|x| x.eq_ignore_ascii_case(v)) {
                         m_id_vars.push(v.to_string());
@@ -4129,7 +4128,7 @@ impl Interpreter {
                 if pw_groups {
                     println!("------------------------------------------------------------");
                     println!("{:>12}   {:>11} {:>10}   {} groups", "", "", "Delta-method", pw_mc_lbl);
-                    println!("{:>12}   {:>11} {:>10}   {}", "", "Margin", "std. err.", "");
+                    println!("{:>12}   {:>11} {:>10}   ", "", "Margin", "std. err.");
                     println!("------------------------------------------------------------");
                     if pw_bonf {
                         println!("{:>12}   {pw_n_pairs}", main.trim());
@@ -8559,7 +8558,7 @@ impl Interpreter {
                     }
                 }
                 if is_eqns_mode {
-                    if let (Some(ref eqs), Some(efi)) = (multieq.as_ref(), eqns_fi_opt) {
+                    if let (Some(eqs), Some(efi)) = (multieq.as_ref(), eqns_fi_opt) {
                         let target_eqs: Vec<usize> = match overrides.iter().find(|&&(fi, _)| fi == efi) {
                             Some(&(_, li)) => vec![li],
                             None => (0..eqs.len()).collect(),
@@ -9760,7 +9759,7 @@ impl Interpreter {
                             }
                         }
                         if !spec_has_op && show_eff_here {
-                            for (grp_e, grp_p) in eff_by_contrast.into_iter().zip(post_by_contrast.into_iter()) {
+                            for (grp_e, grp_p) in eff_by_contrast.into_iter().zip(post_by_contrast) {
                                 eff_rows.extend(grp_e);
                                 for (nm, cv, ok) in grp_p {
                                     stored_contrast_names.push(nm);
@@ -10034,7 +10033,7 @@ impl Interpreter {
                                     all_overall_l.push(c_vec.clone());
                                     if has_op {
                                         m_cnt += 1;
-                                        let (df_i, st_i, pv_i) = eval_contrast(&[c_vec.clone()])?;
+                                        let (df_i, st_i, pv_i) = eval_contrast(std::slice::from_ref(&c_vec))?;
                                         wald_rows.push(WaldRow {
                                             label: lbl.clone(),
                                             df: df_i,
@@ -10192,7 +10191,7 @@ impl Interpreter {
                                     let row_lbl = format!("{la} {lb}");
                                     m_cnt += 1;
                                     if let Some(c_vec) = combine_weights(&[(fi_a, wa.clone()), (fi_b, wb.clone())]) {
-                                        let (df_i, st_i, pv_i) = eval_contrast(&[c_vec.clone()])?;
+                                        let (df_i, st_i, pv_i) = eval_contrast(std::slice::from_ref(&c_vec))?;
                                         wald_rows.push(WaldRow {
                                             label: row_lbl.clone(),
                                             df: df_i,
@@ -11539,7 +11538,7 @@ impl Interpreter {
             }
         }
         let df_active = kept.len();
-        let eff_df_r: Option<f64> = df_r_opt.or_else(|| {
+        let eff_df_r: Option<f64> = df_r_opt.or({
             if reg.df_r > 0 {
                 Some(reg.df_r as f64)
             } else {
@@ -13730,7 +13729,7 @@ impl Interpreter {
             (0..k).map(|j| {
                 let tn = &st.term_names[j];
                 if let Some((lvl_s, vn)) = tn.split_once('.') {
-                    let lv = lvl_s.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').parse::<i64>().unwrap_or(0);
+                    let lv = lvl_s.trim_end_matches(['b', 'n', 'o']).parse::<i64>().unwrap_or(0);
                     match at_map.get(&vn.to_ascii_lowercase()) {
                         Some(&target) => if target == lv { 1 } else { 0 },
                         None => st.exl_default_x0.get(j).copied().unwrap_or(0),
@@ -15238,11 +15237,9 @@ impl Interpreter {
             // Evaluate exact Duan smearing mean g(xb) = (1/m) sum_j inv_bc(xb + r_j, th)
             // on a uniform grid over [min_xb, max_xb] and interpolate with cubic Hermite / natural spline.
             let (mut xb_min, mut xb_max) = (f64::INFINITY, f64::NEG_INFINITY);
-            for xbo in &bc.xb {
-                if let Some(v) = xbo {
-                    if *v < xb_min { xb_min = *v; }
-                    if *v > xb_max { xb_max = *v; }
-                }
+            for v in bc.xb.iter().flatten() {
+                if *v < xb_min { xb_min = *v; }
+                if *v > xb_max { xb_max = *v; }
             }
             let smear_eval = |xb: f64| -> f64 {
                 bc.res.iter().map(|&rj| inv_bc(xb + rj, bc.th)).sum::<f64>() / (bc.res.len() as f64)
@@ -15691,7 +15688,7 @@ impl Interpreter {
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                for (nv, vals) in newvars.iter().zip(col_vals.into_iter()) {
+                for (nv, vals) in newvars.iter().zip(col_vals) {
                     let n_miss = vals.iter().filter(|c| c.is_missing()).count();
                     ds_mut.add_variable(nv.clone(), storage_type, vals)?;
                     if n_miss > 0 && !self.options.quiet {
@@ -15854,7 +15851,7 @@ impl Interpreter {
                 .dataset
                 .as_mut()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            for (nv, vals) in score_vars.iter().zip(col_vals.into_iter()) {
+            for (nv, vals) in score_vars.iter().zip(col_vals) {
                 let n_miss = vals.iter().filter(|c| c.is_missing()).count();
                 ds_mut.add_variable(nv.clone(), storage_type, vals)?;
                 if n_miss > 0 && !self.options.quiet {
@@ -15934,7 +15931,7 @@ impl Interpreter {
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                for (nv, vals) in score_vars.iter().zip(col_vals.into_iter()) {
+                for (nv, vals) in score_vars.iter().zip(col_vals) {
                     let n_miss = vals.iter().filter(|c| c.is_missing()).count();
                     ds_mut.add_variable(nv.clone(), storage_type, vals)?;
                     if n_miss > 0 && !self.options.quiet {
@@ -16027,7 +16024,7 @@ impl Interpreter {
                 .dataset
                 .as_mut()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            for (nv, vals) in score_vars.iter().zip(col_vals.into_iter()) {
+            for (nv, vals) in score_vars.iter().zip(col_vals) {
                 let n_miss = vals.iter().filter(|c| c.is_missing()).count();
                 ds_mut.add_variable(nv.clone(), storage_type, vals)?;
                 if n_miss > 0 && !self.options.quiet {
@@ -16289,9 +16286,9 @@ impl Interpreter {
                         if bare == "_cons" {
                             out.push((*idx, 1.0));
                         } else if let Ok(cidx) = ds.column_index(bare) {
-                            match ds.rows[r][cidx].as_number() {
-                                Some(v) => out.push((*idx, v)),
-                                None => return None,
+                            {
+                                let v = ds.rows[r][cidx].as_number()?;
+                                out.push((*idx, v))
                             }
                         } else {
                             return None;
@@ -16367,11 +16364,10 @@ impl Interpreter {
             let n_miss = vals.iter().filter(|c| c.is_missing()).count();
             let ds_mut = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
             ds_mut.add_variable(newvar.clone(), storage_type, vals)?;
-            if !self.options.quiet {
-                if n_miss > 0 {
+            if !self.options.quiet
+                && n_miss > 0 {
                     println!("({n_miss} missing values generated)");
                 }
-            }
             return Ok(());
         }
 
@@ -17520,7 +17516,7 @@ impl Interpreter {
                     + 1;
                 self.e_results.insert("notes_N".to_string(), Cell::Number(n as f64));
                 self.e_results.insert(format!("notes_{n}"), Cell::String(text));
-                return Ok(());
+                Ok(())
             }
             "notes" | "note" => {
                 let (action, tail) = split_word(after.trim());
@@ -17583,7 +17579,7 @@ impl Interpreter {
                             if dropped == 1 { "note" } else { "notes" }
                         );
                     }
-                    return Ok(());
+                    Ok(())
                 } else {
                     let notes = get_notes(&self.e_results);
                     let range_spec = if act_low == "list" {
@@ -17611,7 +17607,7 @@ impl Interpreter {
                             }
                         }
                     }
-                    return Ok(());
+                    Ok(())
                 }
             }
             "title:" => {
@@ -17621,7 +17617,7 @@ impl Interpreter {
                 } else {
                     self.e_results.insert("title".to_string(), Cell::String(text));
                 }
-                return Ok(());
+                Ok(())
             }
             "title" => {
                 if !quiet {
@@ -17631,7 +17627,7 @@ impl Interpreter {
                         }
                     }
                 }
-                return Ok(());
+                Ok(())
             }
             "describe" | "des" => {
                 let (first, rest_d) = split_word(after.trim());
@@ -17706,7 +17702,7 @@ impl Interpreter {
                 self.r_results.insert("title".to_string(), Cell::String(title));
                 self.r_results.insert("nestresults".to_string(), Cell::Number(1.0));
                 self.r_results.insert("datetime".to_string(), Cell::Number(dt));
-                return Ok(());
+                Ok(())
             }
             "stats" | "stat" => {
                 let (main, opts_str) = split_comma(after.trim());
@@ -17806,7 +17802,7 @@ impl Interpreter {
                         println!("Note: BIC uses N = number of observations.");
                     }
                 }
-                return Ok(());
+                Ok(())
             }
             "store" | "sto" => {
                 let (main, _options) = split_comma(after.trim());
@@ -18890,12 +18886,11 @@ impl Interpreter {
                     for (r, m) in mask.iter_mut().enumerate() {
                         if *m {
                             for &c in &cols {
-                                if ds.rows[r][c].as_number().is_none() {
-                                    if !matches!(&ds.rows[r][c], Cell::String(s) if !s.is_empty()) {
+                                if ds.rows[r][c].as_number().is_none()
+                                    && !matches!(&ds.rows[r][c], Cell::String(s) if !s.is_empty()) {
                                         *m = false;
                                         break;
                                     }
-                                }
                             }
                         }
                     }
@@ -18956,7 +18951,7 @@ impl Interpreter {
                     false
                 };
                 if sort_names {
-                    all_vars.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+                    all_vars.sort_by_key(|a| a.to_ascii_lowercase());
                 }
                 if has_cons {
                     all_vars.push("_cons".to_string());

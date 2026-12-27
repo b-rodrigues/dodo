@@ -5240,7 +5240,7 @@ impl Interpreter {
             .flat_map(|(s_idx, stub)| {
                 j_suffixes
                     .iter()
-                    .filter_map(|(suf, _)| stub_j_col.contains_key(&(s_idx, suf.clone())).then(|| format!("{stub}{suf}")))
+                    .filter(|&(suf, _)| stub_j_col.contains_key(&(s_idx, suf.clone()))).map(|(suf, _)| format!("{stub}{suf}"))
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -5268,11 +5268,8 @@ impl Interpreter {
             for (s_idx, stub) in stubs.iter().enumerate() {
                 let snames: Vec<String> = j_suffixes
                     .iter()
-                    .filter_map(|(suf, _)| {
-                        stub_j_col
-                            .contains_key(&(s_idx, suf.clone()))
-                            .then(|| format!("{stub}{suf}"))
-                    })
+                    .filter(|&(suf, _)| stub_j_col
+                            .contains_key(&(s_idx, suf.clone()))).map(|(suf, _)| format!("{stub}{suf}"))
                     .collect();
                 println!("                  {}   ->   {stub}", snames.join(" "));
             }
@@ -5366,7 +5363,7 @@ impl Interpreter {
             let src_meta = &ds.variables[src_cols[j]];
             new_vars.push(VariableMeta {
                 name: nm.clone(),
-                storage_type: src_meta.storage_type.clone(),
+                storage_type: src_meta.storage_type,
                 format: src_meta.format.clone(),
                 value_label: src_meta.value_label.clone(),
                 label: src_meta.label.clone(),
@@ -5408,7 +5405,7 @@ impl Interpreter {
             release: ds.release,
             byte_order: ds.byte_order,
             dataset_label: ds.dataset_label.clone(),
-            timestamp: ds.timestamp.clone(),
+            timestamp: ds.timestamp,
             variables: new_vars,
             rows: new_rows,
             value_labels: ds.value_labels.clone(),
@@ -6675,7 +6672,7 @@ impl Interpreter {
 
             let nrows = ds.row_count();
             let mut created = Vec::with_capacity(new_names.len());
-            for (group_cell, new_name) in distinct.iter().zip(new_names.into_iter()) {
+            for (group_cell, new_name) in distinct.iter().zip(new_names) {
                 let val_str = match group_cell {
                     Cell::String(s) => s.clone(),
                     Cell::Number(v) => {

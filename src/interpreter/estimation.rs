@@ -1637,7 +1637,7 @@ impl Interpreter {
                     if is_simple_factor {
                         if let Some((lvl_s, vn)) = raw_name.split_once('.') {
                             let cur_lv: f64 = lvl_s
-                                .trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o')
+                                .trim_end_matches(['b', 'n', 'o'])
                                 .parse()
                                 .unwrap_or(f64::NAN);
                             let mut all_lvls: Vec<f64> = Vec::new();
@@ -1782,7 +1782,7 @@ impl Interpreter {
                                     if ls.eq_ignore_ascii_case("c") {
                                         part.to_string()
                                     } else {
-                                        let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                                        let code = ls.trim_end_matches(['b', 'n', 'o']);
                                         coef_table::lookup_value_label(ds_opt, vn, code)
                                             .unwrap_or_else(|| {
                                                 if has_cont {
@@ -2380,7 +2380,7 @@ impl Interpreter {
                 release: ds.release,
                 byte_order: ds.byte_order,
                 dataset_label: ds.dataset_label.clone(),
-                timestamp: ds.timestamp.clone(),
+                timestamp: ds.timestamp,
                 variables: ds.variables.clone(),
                 rows: b_rows,
                 value_labels: ds.value_labels.clone(),
@@ -2518,7 +2518,7 @@ impl Interpreter {
                 release: ds.release,
                 byte_order: ds.byte_order,
                 dataset_label: ds.dataset_label.clone(),
-                timestamp: ds.timestamp.clone(),
+                timestamp: ds.timestamp,
                 variables: ds.variables.clone(),
                 rows: b_rows,
                 value_labels: ds.value_labels.clone(),
@@ -4610,7 +4610,7 @@ impl Interpreter {
                         let s = x.to_string();
                         let mut out = String::new();
                         for (idx, b) in s.bytes().enumerate() {
-                            if idx > 0 && (s.len() - idx) % 3 == 0 { out.push(','); }
+                            if idx > 0 && (s.len() - idx).is_multiple_of(3) { out.push(','); }
                             out.push(b as char);
                         }
                         out
@@ -5363,7 +5363,7 @@ impl Interpreter {
         let mut reliab_pairs: Vec<(String, f64)> = Vec::new();
         if let Some(rs) = reliab_raw {
             let rtoks: Vec<&str> = rs.split_whitespace().collect();
-            if rtoks.len() % 2 != 0 {
+            if !rtoks.len().is_multiple_of(2) {
                 return Err(rc_err(198, format!("invalid reliab({rs})")));
             }
             for chunk in rtoks.chunks(2) {
@@ -6257,7 +6257,7 @@ impl Interpreter {
                                     format!("{lvl_part}.")
                                 }
                             } else {
-                                lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').to_string()
+                                lvl_part.trim_end_matches(['b', 'n', 'o']).to_string()
                             };
                             if vname != last_factor_var {
                                 println!("{vname:>12}");
@@ -6283,7 +6283,7 @@ impl Interpreter {
                                     if ls.eq_ignore_ascii_case("c") {
                                         part.to_string()
                                     } else {
-                                        let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                                        let code = ls.trim_end_matches(['b', 'n', 'o']);
                                         coef_table::lookup_value_label(ds, vn, code).unwrap_or_else(|| {
                                             if has_cont { part.to_string() } else { code.to_string() }
                                         })
@@ -7825,7 +7825,7 @@ impl Interpreter {
                     && !term_name.contains('(');
                 let disp = if is_simple_fv {
                     if let Some((lvl_s, vname)) = term_name.split_once('.') {
-                        let code = lvl_s.trim_end_matches(|c: char| matches!(c, 'b' | 'n' | 'o'));
+                        let code = lvl_s.trim_end_matches(['b', 'n', 'o']);
                         if vname != last_fv {
                             println!("{vname:>12}");
                             last_fv = vname.to_string();
@@ -10054,7 +10054,7 @@ impl Interpreter {
                     if let Some(lbl) = super::coef_table::lookup_value_label(ds_opt, vn, lvl_s) {
                         println!("{vn:>12}");
                         lbl
-                    } else { lvl_s.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').to_string() }
+                    } else { lvl_s.trim_end_matches(['b', 'n', 'o']).to_string() }
                 } else { nm.clone() };
                 let st_s = if test_m.starts_with("pr") {
                     format!("{stat:.4}")
@@ -14240,7 +14240,7 @@ impl Interpreter {
                 println!();
                 println!("Fractional polynomial comparisons:");
                 println!("{}", "-".repeat(78));
-                println!("{:<12} {:>4} {:>12} {:>11} {:>11} {:>8}  {}", term, "df", "Deviance", "Res. SD", "Dev. diff.", "P(*)", "Powers");
+                println!("{:<12} {:>4} {:>12} {:>11} {:>11} {:>8}  Powers", term, "df", "Deviance", "Res. SD", "Dev. diff.", "P(*)");
                 println!("{}", "-".repeat(78));
                 let fmt_p = |dk: f64, d1: f64| -> String {
                     if d1 <= 0.0 || d2 <= 0.0 { return "--".to_string(); }
@@ -15358,8 +15358,8 @@ impl Interpreter {
                     }
                     depth += 1;
                 }
-                ')' if brace_depth == 0 => {
-                    if depth > 0 {
+                ')' if brace_depth == 0
+                    && depth > 0 => {
                         depth -= 1;
                         if depth == 0 {
                             if let Some(s) = start.take() {
@@ -15367,7 +15367,6 @@ impl Interpreter {
                             }
                         }
                     }
-                }
                 _ => {}
             }
         }
@@ -18331,7 +18330,7 @@ impl Interpreter {
         winit_identity: bool,
         winit_e: &str,
         winit_disp: &str,
-        wmat_mode: &GmmWType,
+        _wmat_mode: &GmmWType,
         wmat_e: &str,
         wmat_disp: &str,
         vce_mode: &GmmWType,
@@ -18681,7 +18680,7 @@ impl Interpreter {
             }
 
             let eq_n_obs: Vec<usize> = eq_rows.iter().map(Vec::len).collect();
-            if eq_n_obs.iter().any(|&c| c == 0) {
+            if eq_n_obs.contains(&0) {
                 return Err(rc_err(2000, "no observations"));
             }
 
@@ -22578,7 +22577,7 @@ impl Interpreter {
         }
         if raw_eqs.is_empty() {
             // Replay last sureg estimates
-            let Some(ref sigma_mat) = self.e_matrices.get("Sigma") else {
+            let Some(sigma_mat) = self.e_matrices.get("Sigma") else {
                 return Err(rc_err(301, "last estimates not found"));
             };
             let Some(ref fitted) = self.last_regression else {

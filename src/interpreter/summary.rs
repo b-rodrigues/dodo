@@ -870,7 +870,7 @@ impl Interpreter {
                     r_map.insert("sd".to_string(), Cell::Number(sd));
                     if !suppress_output && !detail {
                         let obs_s = coef_table::fmt_int_commas(count_f.round() as usize);
-                        let disp_name = data::abbrev_name(&item_name, 12);
+                        let disp_name = data::abbrev_name(item_name, 12);
                         if show_weight_col {
                             println!(
                                 "{:>12}   {:>10} {:>12} {:>11} {:>11} {:>10} {:>10}",
@@ -1500,7 +1500,7 @@ impl Interpreter {
                 let col_name = &names[1];
                 let sum_lbl = &dataset.variables[sum_col].label;
                 let sum_title = if sum_lbl.is_empty() { sum_name.as_str() } else { sum_lbl.as_str() };
-                for (_group_idx, rows_in_group) in partitions.iter().enumerate() {
+                for rows_in_group in partitions.iter() {
                     let mut row_keys: Vec<(Cell, String)> = Vec::new();
                     let mut col_keys: Vec<(Cell, String)> = Vec::new();
                     let mut cells_data: HashMap<(String, String), (Vec<f64>, Vec<f64>)> = HashMap::new();
@@ -1621,7 +1621,7 @@ impl Interpreter {
                     }
                 }
             } else {
-            for (_group_idx, rows_in_group) in partitions.iter().enumerate() {
+            for rows_in_group in partitions.iter() {
                 let mut grouped: Vec<(Cell, String, Vec<f64>, Vec<f64>)> = Vec::new();
                 let mut all_values: Vec<f64> = Vec::new();
                 let mut all_weights: Vec<f64> = Vec::new();
@@ -1702,7 +1702,7 @@ impl Interpreter {
             }
             }
         } else {
-            for (_group_idx, rows_in_group) in partitions.iter().enumerate() {
+            for rows_in_group in partitions.iter() {
                 let mut counts: Vec<(Cell, String, usize)> = Vec::new();
                 let mut total_obs = 0usize;
                 for &row_index in rows_in_group {
@@ -5074,7 +5074,7 @@ impl Interpreter {
             return Err(subcommand_err("misstable", ""));
         }
         if !is_sum && !is_pat && !is_tree && !is_nest {
-            return Err(subcommand_err("misstable", &sub));
+            return Err(subcommand_err("misstable", sub));
         }
 
         let (varlist_str, qualifiers) = split_qualifiers(after.trim())?;
@@ -5882,7 +5882,7 @@ impl Interpreter {
                 .enumerate()
                 .filter_map(|(r, &s)| if s { Some(r) } else { None })
                 .collect();
-            let n_words = (sel_rows.len() + 63) / 64;
+            let n_words = sel_rows.len().div_ceil(64);
 
             struct MissVarInfo {
                 name: String,
@@ -8196,7 +8196,7 @@ impl Interpreter {
         let (subcmd, after) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
         if !matches!(sub_lower.as_str(), "twomeans" | "twomean" | "onemean" | "twoproportions") {
-            return Err(subcommand_err("power", &subcmd));
+            return Err(subcommand_err("power", subcmd));
         }
         let (main, options) = split_comma(after.trim());
         let args: Vec<f64> = main
@@ -9069,7 +9069,7 @@ impl Interpreter {
                     n_sel
                 );
             }
-            if nums.len() >= 1 {
+            if !nums.is_empty() {
                 let n = nums.len() as f64;
                 let mean = nums.iter().sum::<f64>() / n;
                 let sd = if nums.len() > 1 {
@@ -9166,7 +9166,7 @@ impl Interpreter {
             let mut out = String::new();
             let bytes = s.as_bytes();
             for (idx, &b) in bytes.iter().enumerate() {
-                if idx > 0 && (bytes.len() - idx) % 3 == 0 {
+                if idx > 0 && (bytes.len() - idx).is_multiple_of(3) {
                     out.push(',');
                 }
                 out.push(b as char);
@@ -9747,7 +9747,7 @@ impl Interpreter {
                 for pname in &all_params {
                     let row_lbl = if let Some((lvl_s, vname)) = pname.split_once('.') {
                         if !pname.contains('#') {
-                            let code = lvl_s.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                            let code = lvl_s.trim_end_matches(['b', 'n', 'o']);
                             if vname != last_fvar {
                                 println!("{}", var_label_of(vname));
                                 last_fvar = vname.to_string();

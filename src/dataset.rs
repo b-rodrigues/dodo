@@ -154,7 +154,7 @@ impl Dataset {
                     },
                     Value::String(value) => Cell::String(value.to_string()),
                     Value::LongStringRef(lref) => {
-                        strl_refs.push((rows.len(), row.len(), lref.clone()));
+                        strl_refs.push((rows.len(), row.len(), *lref));
                         Cell::String(String::new())
                     }
                 };

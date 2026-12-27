@@ -368,7 +368,7 @@ impl Interpreter {
                 Some((name, meta.len(), meta.is_dir()))
             })
             .collect();
-        matched.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+        matched.sort_by_key(|a| a.0.to_ascii_lowercase());
         if !quiet {
             if wide {
                 let line: Vec<String> = matched
@@ -911,7 +911,7 @@ impl Interpreter {
                 lines.push(header);
                 for (key, mut rows) in bmap {
                     let counts = allocate_counts(rows.len(), &mut rng);
-                    if counts.iter().any(|&c| c == 0) {
+                    if counts.contains(&0) {
                         missing_balance_note = true;
                     }
                     let mut pairs = Vec::with_capacity(rows.len());
@@ -2853,7 +2853,7 @@ impl Interpreter {
                 Ok(())
             }
             "clear" => {
-                let (main, options) = split_comma(after);
+                let (_main, options) = split_comma(after);
                 let sys_only = split_option_tokens(options)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("system") || o.eq_ignore_ascii_case("sys"));
@@ -3373,7 +3373,7 @@ impl Interpreter {
                     .map(|e| (e.value(), e.label().to_string()))
                     .collect();
                 if alpha {
-                    entries.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+                    entries.sort_by_key(|a| a.1.to_ascii_lowercase());
                 } else {
                     entries.sort_by_key(|e| e.0);
                 }

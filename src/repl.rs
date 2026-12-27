@@ -1186,7 +1186,7 @@ fn handle_dot_command(
                 println!("(no variables matched '{arg}')");
                 return false;
             }
-            println!("{:<20} {:<8} {:<12} {}", "Variable", "Type", "Format", "Label");
+            println!("{:<20} {:<8} {:<12} Label", "Variable", "Type", "Format");
             println!("{}", "-".repeat(64));
             for v in &shown {
                 println!("{:<20} {:<8} {:<12} {}", v.name, v.storage_type, v.format, v.label);

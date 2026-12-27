@@ -757,8 +757,8 @@ fn iv_print_coef_rows(
     println!("{}", "-".repeat(78));
     if delta_method {
         println!(
-            "{:>12}   {:>11} {:>10} {:>7} {:>8}     {}",
-            "", "", "Delta-method", "", "", ""
+            "{:>12}   {:>11} {:>10} {:>7} {:>8}     ",
+            "", "", "Delta-method", "", ""
         );
     } else if let Some(banner) = vce_banner {
         println!(
@@ -3273,11 +3273,10 @@ impl Interpreter {
                 for r in req {
                     for (j, nm) in main_names.iter().enumerate() {
                         let base = nm.split_once('.').map_or(nm.as_str(), |(_, v)| v);
-                        if nm.eq_ignore_ascii_case(&r) || base.eq_ignore_ascii_case(&r) {
-                            if !idxs.contains(&j) {
+                        if (nm.eq_ignore_ascii_case(&r) || base.eq_ignore_ascii_case(&r))
+                            && !idxs.contains(&j) {
                                 idxs.push(j);
                             }
-                        }
                     }
                 }
                 idxs

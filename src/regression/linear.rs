@@ -306,7 +306,7 @@ pub fn fit_ols_with_hascons(
                     }
                 }
             }
-            let vcov = sandwich_matrix(&bread, &meat, 1.0);
+            let vcov = sandwich_matrix(bread, &meat, 1.0);
             let ses = diag_sqrt(&vcov);
             (vcov, ses, None)
         }
@@ -369,7 +369,7 @@ pub fn fit_ols_with_hascons(
                     }
                 }
             }
-            let vcov = sandwich_matrix(&bread, &total_meat, 1.0);
+            let vcov = sandwich_matrix(bread, &total_meat, 1.0);
             let ses = diag_sqrt(&vcov);
             (vcov, ses, Some(min_g))
         }
