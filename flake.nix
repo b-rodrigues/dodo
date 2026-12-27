@@ -58,6 +58,7 @@
             jsonlite
             mice
             testthat
+            tidyr
           ] ++ [ rheaR ];
         };
 
