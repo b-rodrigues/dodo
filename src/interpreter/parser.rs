@@ -4096,6 +4096,14 @@ pub(super) fn stata_percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<String>> {
+    parse_delimited_records_opts(content, sep, false)
+}
+
+pub(super) fn parse_delimited_records_opts(
+    content: &str,
+    sep: char,
+    collapse: bool,
+) -> Vec<Vec<String>> {
     // RFC-4180 stream parser: supports quoted fields containing embedded newlines and `""` escapes.
     let chars: Vec<char> = content.chars().collect();
     let n = chars.len();
@@ -4131,8 +4139,17 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
             in_quotes = true;
             i += 1;
         } else if ch == sep {
-            fields.push(std::mem::take(&mut current));
-            i += 1;
+            if collapse {
+                if !current.is_empty() {
+                    fields.push(std::mem::take(&mut current));
+                }
+                while chars.get(i) == Some(&sep) {
+                    i += 1;
+                }
+            } else {
+                fields.push(std::mem::take(&mut current));
+                i += 1;
+            }
         } else if ch == '\r' || ch == '\n' {
             if ch == '\r' && chars.get(i + 1) == Some(&'\n') {
                 i += 2;
@@ -4140,7 +4157,9 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
                 i += 1;
             }
             if !fields.is_empty() || !current.is_empty() {
-                fields.push(std::mem::take(&mut current));
+                if !collapse || !current.is_empty() {
+                    fields.push(std::mem::take(&mut current));
+                }
                 rows.push(std::mem::take(&mut fields));
             }
         } else {
@@ -4149,7 +4168,9 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
         }
     }
     if !fields.is_empty() || !current.is_empty() {
-        fields.push(current);
+        if !collapse || !current.is_empty() {
+            fields.push(current);
+        }
         rows.push(fields);
     }
     rows

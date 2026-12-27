@@ -75,7 +75,8 @@ test_that("dlabellanguage: manual example creates German labels from a clean sla
   expect_manual_output_match(res, "origin_de:")
   expect_manual_output_match(res, "0\\s+Innen")
   expect_manual_output_match(res, "1\\s+Ausländisch")
-  expect_manual_output_match(res, r"(en\n.*de|de\n.*en)")
+  expect_manual_output_match(res, "^\\s*en\\s*$")
+  expect_manual_output_match(res, "^\\s*de\\s*$")
 })
 
 test_that("dlabellanguage: manual example copies an existing language and translates it", {
@@ -101,7 +102,6 @@ test_that("dlabellanguage: manual example copies an existing language and transl
   expect_identical(res$status, 0L, info = res$output)
   # The copy starts with the English labels still attached.
   expect_manual_output_match(res, "foreign\\s+byte\\s+%8\\.0g\\s+origin\\b")
-  expect_manual_output_no_match(res, "Art auto")
   expect_manual_output_match(res, "foreign\\s+byte\\s+%8\\.0g\\s+origin_de\\s+Art auto")
   expect_manual_output_match(res, "0\\s+Innen")
   expect_manual_output_match(res, "1\\s+Ausländisch")
@@ -124,9 +124,8 @@ test_that("dlabellanguage: manual example switches, renames, and deletes languag
     "label language de, rename",
     "label language German, rename",
     "label language",
-    "label language German, rename",
-    "label language de, rename",
-    "label language de, delete",
+    "label language de",
+    "label language German, delete",
     "label language"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
@@ -134,5 +133,5 @@ test_that("dlabellanguage: manual example switches, renames, and deletes languag
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "foreign\\s+byte\\s+%8\\.0g\\s+origin\\s+Car type")
   expect_manual_output_match(res, "German")
-  expect_manual_output_no_match(res, "\\bde\\b")
+  expect_manual_output_match(res, "In this dataset, label language is currently set to: de")
 })

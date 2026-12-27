@@ -279,6 +279,9 @@ impl Interpreter {
                     dataset.rows[row][column] = coerced;
                 }
             }
+            if n_changes > 0 && dataset.sort_order.contains(&(column as u32)) {
+                dataset.sort_order.clear();
+            }
             if !self.options.quiet {
                 if n_changes == 1 {
                     println!("(1 real change made)");

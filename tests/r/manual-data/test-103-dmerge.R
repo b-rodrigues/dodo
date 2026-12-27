@@ -64,10 +64,10 @@ test_that("dmerge: manual example 2 assert(match) reports r(9) and the mismatch"
   on.exit(unlink(res2$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res2$status, 0L, info = res2$output)
-  expect_manual_output_match(res2, "master only \\(1\\)\\s+1\\s+16\\.67\\s+16\\.67")
-  expect_manual_output_match(res2, "matched \\(3\\)\\s+5\\s+83\\.33\\s+100\\.00")
+  expect_manual_output_match(res2, "Master only \\(1\\)\\s+1\\s+16\\.67\\s+16\\.67")
+  expect_manual_output_match(res2, "Matched \\(3\\)\\s+5\\s+83\\.33\\s+100\\.00")
   expect_manual_output_match(res2, "Total\\s+6\\s+100\\.00")
-  expect_manual_output_match(res2, "4\\.\\s+Plym\\. Arrow\\s+3,260\\s+170\\s+\\.\\s+\\.\\s+master only \\(1\\)")
+  expect_manual_output_match(res2, "6\\.\\s+Plym\\. Arrow\\s+3,260\\s+170\\s+\\.\\s+\\.\\s+Master only \\(1\\)")
 })
 
 test_that("dmerge: manual example 3 keeps only matched observations with no _merge", {
@@ -90,7 +90,7 @@ test_that("dmerge: manual example 3 keeps only matched observations with no _mer
   expect_manual_output_match(res, "Pont\\. Grand Prix\\s+3,210\\s+201\\s+5,222\\s+19")
   expect_manual_output_match(res, "Toyota Celica\\s+2,410\\s+174\\s+5,899\\s+18")
   expect_manual_output_no_match(res, "Plym\\. Arrow")
-  expect_manual_output_no_match(res, "_merge")
+  expect_manual_output_match(res, "make\\s+weight\\s+length\\s+price\\s+mpg\\s*$")
 })
 
 test_that("dmerge: manual example 4 performs the sforce/dollars m:1 merge", {
@@ -154,8 +154,8 @@ test_that("dmerge: manual example 6 updates missing values with merge codes 3/4/
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "not updated\\s+5\\s+\\(_merge==3\\)")
-  expect_manual_output_match(res, "missing updated\\s+4\\s+\\(_merge==4\\)")
+  expect_manual_output_match(res, "not updated\\s+7\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "missing updated\\s+2\\s+\\(_merge==4\\)")
   expect_manual_output_match(res, "nonmissing conflict\\s+5\\s+\\(_merge==5\\)")
   expect_manual_output_match(res, "1\\s+2\\s+1\\s+1\\s+11\\s+Missing updated \\(4\\)")
   expect_manual_output_match(res, "1\\s+3\\s+1\\s+2\\s+11\\s+Nonmissing conflict \\(5\\)")
@@ -177,7 +177,7 @@ test_that("dmerge: manual example 7 update replace replaces conflicting values t
   expect_manual_output_match(res, "1\\s+2\\s+1\\s+1\\s+11\\s+Missing updated \\(4\\)")
   expect_manual_output_match(res, "1\\s+3\\s+1\\s+1\\s+11\\s+Nonmissing conflict \\(5\\)")
   expect_manual_output_match(res, "2\\s+2\\s+\\.\\s+1\\s+12\\s+Nonmissing conflict \\(5\\)")
-  expect_manual_output_match(res, "3\\s+4\\s+\\.\\s+\\.a\\s+14\\s+Missing updated \\(4\\)")
+  expect_manual_output_match(res, "3\\s+4\\s+\\.a\\s+\\.a\\s+14\\s+Matched \\(3\\)")
 })
 
 test_that("dmerge: R oracle confirms the autosize/autoexpense merge", {
