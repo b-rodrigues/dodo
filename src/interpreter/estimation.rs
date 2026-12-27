@@ -302,7 +302,7 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let (main_no_weight, weight_clause) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
-        let raw_tokens = split_names(&varlist_str);
+        let raw_tokens = Self::expand_fv_paren_tokens(&varlist_str);
         let Some((depvar, raw_rhs)) = raw_tokens.split_first() else {
             return Err("anova requires a dependent variable".to_string());
         };
@@ -1134,7 +1134,7 @@ impl Interpreter {
         }
         let (main_no_weight, weight_clause) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_weight)?;
-        let raw_tokens = split_names(&varlist_str);
+        let raw_tokens = Self::expand_fv_paren_tokens(&varlist_str);
         if raw_tokens.is_empty() {
             if let Some(fitted) = self.last_regression.clone() {
                 if !quiet {

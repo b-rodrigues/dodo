@@ -1474,6 +1474,10 @@ impl Interpreter {
                 self.exec_assertnested(rest)?;
                 Ok(Flow::Normal)
             }
+            "infix" => {
+                self.exec_infix(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "vl" => {
                 self.exec_vl(rest, quiet)?;
                 Ok(Flow::Normal)

@@ -2309,17 +2309,30 @@ impl Interpreter {
                         for &(mcol, ucol) in &overlap_cols {
                             let mval = &out_row[mcol];
                             let uval = &using_ds.rows[uidx][ucol];
-                            if uval.is_missing() {
-                                continue;
-                            }
-                            if mval.is_missing() {
-                                out_row[mcol] = uval.clone();
-                                had_update = true;
-                            } else if compare_cells(mval, uval) != std::cmp::Ordering::Equal {
-                                had_conflict = true;
-                                if replace_opt {
+                            match (mval, uval) {
+                                (Cell::Missing, Cell::Missing) => continue,
+                                (Cell::Missing, _) => {
                                     out_row[mcol] = uval.clone();
+                                    had_update = true;
                                 }
+                                (Cell::ExtendedMissing(_), Cell::Missing) => continue,
+                                (Cell::ExtendedMissing(ma), Cell::ExtendedMissing(ua))
+                                    if ma == ua =>
+                                {
+                                    continue
+                                }
+                                (Cell::ExtendedMissing(_), _) => {
+                                    out_row[mcol] = uval.clone();
+                                    had_update = true;
+                                }
+                                (_, Cell::Missing) | (_, Cell::ExtendedMissing(_)) => continue,
+                                _ if compare_cells(mval, uval) != std::cmp::Ordering::Equal => {
+                                    had_conflict = true;
+                                    if replace_opt {
+                                        out_row[mcol] = uval.clone();
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                         if had_conflict {
@@ -2404,8 +2417,8 @@ impl Interpreter {
                     (1, "Master only (1)".to_string()),
                     (2, "Using only (2)".to_string()),
                     (3, "Matched (3)".to_string()),
-                    (4, "Matched (update) (4)".to_string()),
-                    (5, "Matched (conflict) (5)".to_string()),
+                    (4, "Missing updated (4)".to_string()),
+                    (5, "Nonmissing conflict (5)".to_string()),
                 ],
                 false,
             );
@@ -2417,9 +2430,15 @@ impl Interpreter {
         if let Some(ref allowed) = assert_codes {
             for code in 1u8..=5 {
                 if counts[code as usize] > 0 && !allowed.contains(&code) {
-                    return Err(format!(
-                        "merge: after merge, not all observations matched assert() (unexpected _merge=={code}, {} obs)",
-                        counts[code as usize]
+                    if !quiet && !self.options.quiet {
+                        println!("(merged result left in memory)");
+                    }
+                    return Err(rc_err(
+                        9,
+                        format!(
+                            "merge: after merge, not all observations matched assert() (unexpected _merge=={code}, {} obs)",
+                            counts[code as usize]
+                        ),
                     ));
                 }
             }
@@ -2438,18 +2457,26 @@ impl Interpreter {
         }
 
         if !quiet && !noreport {
-            let n_unmatched = counts[1] + counts[2];
-            let n_matched = counts[3] + counts[4] + counts[5];
+            let mut disp_counts = counts;
+            if let Some(ref keep) = keep_codes {
+                for code in 1u8..=5 {
+                    if !keep.contains(&code) {
+                        disp_counts[code as usize] = 0;
+                    }
+                }
+            }
+            let n_unmatched = disp_counts[1] + disp_counts[2];
+            let n_matched = disp_counts[3] + disp_counts[4] + disp_counts[5];
             println!("    Result                      Number of obs");
             println!("    -----------------------------------------");
             println!("    Not matched                 {:>13}", n_unmatched);
-            println!("        from master             {:>13}  (_merge==1)", counts[1]);
-            println!("        from using              {:>13}  (_merge==2)", counts[2]);
+            println!("        from master             {:>13}  (_merge==1)", disp_counts[1]);
+            println!("        from using              {:>13}  (_merge==2)", disp_counts[2]);
             if update {
                 println!("    Matched                     {:>13}", n_matched);
-                println!("        not updated             {:>13}  (_merge==3)", counts[3]);
-                println!("        missing updated         {:>13}  (_merge==4)", counts[4]);
-                println!("        nonmissing conflict     {:>13}  (_merge==5)", counts[5]);
+                println!("        not updated             {:>13}  (_merge==3)", disp_counts[3]);
+                println!("        missing updated         {:>13}  (_merge==4)", disp_counts[4]);
+                println!("        nonmissing conflict     {:>13}  (_merge==5)", disp_counts[5]);
             } else {
                 println!("    Matched                     {:>13}  (_merge==3)", n_matched);
             }
@@ -2596,17 +2623,30 @@ impl Interpreter {
                         for &(mcol, ucol) in &overlap_cols {
                             let mval = &out_row[mcol];
                             let uval = &using_ds.rows[uidx][ucol];
-                            if uval.is_missing() {
-                                continue;
-                            }
-                            if mval.is_missing() {
-                                out_row[mcol] = uval.clone();
-                                had_update = true;
-                            } else if compare_cells(mval, uval) != std::cmp::Ordering::Equal {
-                                had_conflict = true;
-                                if replace_opt {
+                            match (mval, uval) {
+                                (Cell::Missing, Cell::Missing) => continue,
+                                (Cell::Missing, _) => {
                                     out_row[mcol] = uval.clone();
+                                    had_update = true;
                                 }
+                                (Cell::ExtendedMissing(_), Cell::Missing) => continue,
+                                (Cell::ExtendedMissing(ma), Cell::ExtendedMissing(ua))
+                                    if ma == ua =>
+                                {
+                                    continue
+                                }
+                                (Cell::ExtendedMissing(_), _) => {
+                                    out_row[mcol] = uval.clone();
+                                    had_update = true;
+                                }
+                                (_, Cell::Missing) | (_, Cell::ExtendedMissing(_)) => continue,
+                                _ if compare_cells(mval, uval) != std::cmp::Ordering::Equal => {
+                                    had_conflict = true;
+                                    if replace_opt {
+                                        out_row[mcol] = uval.clone();
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                         if had_conflict {

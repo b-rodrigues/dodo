@@ -120,7 +120,7 @@ test_that("dvlset: manual example uses system lists with summarize and regress",
 
   expect_identical(res$status, 0L, info = res$output)
   expect_match(manual_tag(res, "CAT"), "^rep78 foreign$|^foreign rep78$")
-  expect_manual_output_match(res, "Variable\\s+Obs\\s+Mean\\s+Std\\. dev\\s+Min\\s+Max")
+  expect_manual_output_match(res, "Variable\\s+Obs\\s+Mean\\s+Std\\. dev\\.?\\s+Min\\s+Max")
   expect_manual_output_match(res, "headroom\\s+74\\s+")
   expect_manual_output_match(res, "gear_ratio\\s+74\\s+")
   expect_manual_output_match(res, "Number of obs\\s+=\\s+74|Number of obs\\s+")

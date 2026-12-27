@@ -2241,9 +2241,13 @@ impl Interpreter {
                 }
             }
             for uname in get_user_names(ds) {
-                let cnt = get_vl_list(ds, &uname).len();
                 let desc = get_char(ds, &format!("vl_label_{uname}")).unwrap_or_default();
-                println!("{:>23}  {:>6}  {}", format!("${uname}"), cnt, desc);
+                if get_char(ds, &format!("vl_def_{uname}")).is_some() {
+                    println!("{:>23}  {:>6}  {}", format!("${uname}"), "", desc);
+                } else {
+                    let cnt = get_vl_list(ds, &uname).len();
+                    println!("{:>23}  {:>6}  {}", format!("${uname}"), cnt, desc);
+                }
             }
             println!("-------------------------------------------------------------------------------");
         };
@@ -2463,32 +2467,33 @@ impl Interpreter {
                             continue;
                         };
                         let (kind, n_uniq, min_v, max_v, n_obs) = var_vl_info(ds, col);
-                        let mut matched_macros: Vec<String> = Vec::new();
+                        let mut matched_macros: Vec<(String, bool)> = Vec::new();
                         for (sname, _) in SYS_VLS {
                             if get_vl_list(ds, sname).contains(vn) {
-                                matched_macros.push(format!("${sname}"));
+                                matched_macros.push((format!("${sname}"), true));
                             }
                         }
                         if show_user || show_all {
                             let mut in_user = false;
                             for uname in get_user_names(ds) {
                                 if get_vl_list(ds, &uname).contains(vn) {
-                                    matched_macros.push(format!("${uname}"));
+                                    matched_macros.push((format!("${uname}"), true));
                                     in_user = true;
                                 }
                             }
                             if show_user && !in_user {
-                                matched_macros.push("not in vluser".to_string());
+                                matched_macros.push(("not in vluser".to_string(), false));
                             }
                         }
-                        for mac in matched_macros {
+                        for (mac, show_kind) in matched_macros {
                             let lvl_str = if kind == "noninteger" {
                                 String::new()
                             } else {
                                 n_uniq.to_string()
                             };
+                            let kind_str = if show_kind { kind.as_str() } else { "" };
                             let mut line =
-                                format!("{:<14} {:<16} {:<14} {:>6}", vn, mac, kind, lvl_str);
+                                format!("{:<14} {:<16} {:<14} {:>6}", vn, mac, kind_str, lvl_str);
                             if show_min {
                                 line.push_str(&format!(" {:>8}", coef_table::fmt_g(min_v, 7)));
                             }
@@ -2502,6 +2507,9 @@ impl Interpreter {
                         }
                     }
                 } else {
+                    if !show_min && !show_max && !show_obs && !show_user {
+                        print_vl_dir(ds);
+                    }
                     let mut hdr = format!(
                         "{:<14} {:<16} {:<14} {:>6}",
                         "Variable", "Macro", "Values", "Levels"
@@ -2516,8 +2524,17 @@ impl Interpreter {
                         hdr.push_str(&format!(" {:>8}", "Obs"));
                     }
                     println!("{hdr}");
+                    let mut all_lists: Vec<(String, Vec<String>)> = Vec::new();
                     for (sname, _) in SYS_VLS {
-                        for vn in get_vl_list(ds, sname) {
+                        all_lists.push(((*sname).to_string(), get_vl_list(ds, sname)));
+                    }
+                    if show_min || show_max || show_obs {
+                        for uname in get_user_names(ds) {
+                            all_lists.push((uname.clone(), get_vl_list(ds, &uname)));
+                        }
+                    }
+                    for (lname, vars) in all_lists {
+                        for vn in vars {
                             let Some(col) = ds.variable_index(&vn) else {
                                 continue;
                             };
@@ -2530,7 +2547,7 @@ impl Interpreter {
                             let mut line = format!(
                                 "{:<14} {:<16} {:<14} {:>6}",
                                 vn,
-                                format!("${sname}"),
+                                format!("${lname}"),
                                 kind,
                                 lvl_str
                             );
@@ -2757,6 +2774,9 @@ impl Interpreter {
                 let ds = self.dataset.as_mut().unwrap();
                 set_char(ds, &format!("vl_{name}"), &expanded);
                 set_char(ds, &format!("vl_def_{name}"), &rhs);
+                if get_char(ds, &format!("vl_label_{name}")).is_none() {
+                    set_char(ds, &format!("vl_label_{name}"), "factor-variable list");
+                }
                 self.globals.insert(name.clone(), expanded);
                 let mut users = get_user_names(ds);
                 if !users.contains(&name) {
@@ -2806,5 +2826,315 @@ impl Interpreter {
             }
             other => Err(subcommand_err("vl", other)),
         }
+    }
+
+    /// `[D] infix` fixed-column reader (command-line specs and `.dct` dictionaries).
+    pub(super) fn exec_infix(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut clear = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("clear") {
+                clear = true;
+            }
+        }
+        if self.dataset.is_some() && self.data_changed && !clear {
+            return Err(rc_err(4, "no; data in memory would be lost"));
+        }
+        let (specs_part, using_part) = split_using_clause(main.trim())
+            .map_err(|_| rc_err(198, "infix requires 'using filename'"))?;
+        let raw_path = strip_quotes(using_part.trim());
+        let specs_t = specs_part.trim();
+
+        #[derive(Clone)]
+        struct InfixField {
+            name: String,
+            ty: VariableType,
+            line_num: usize, // 1-based within observation
+            col_start: usize, // 1-based inclusive
+            col_end: usize,   // 1-based inclusive
+        }
+
+        let parse_col_spec = |tok: &str| -> Option<(usize, usize)> {
+            if let Some((a, b)) = tok.split_once('-') {
+                let s = a.trim().parse::<usize>().ok()?;
+                let e = b.trim().parse::<usize>().ok()?;
+                Some((s, e))
+            } else {
+                let s = tok.trim().parse::<usize>().ok()?;
+                Some((s, s))
+            }
+        };
+
+        let parse_fields = |text: &str| -> (Vec<InfixField>, usize, usize) {
+            let mut fields: Vec<InfixField> = Vec::new();
+            let mut first_line = 1usize;
+            let mut lines_per_obs = 1usize;
+            let mut cur_line = 1usize;
+            let mut cur_ty: Option<VariableType> = None;
+            let mut tokens: Vec<&str> = Vec::new();
+            for line in text.lines() {
+                let lt = line.trim();
+                if lt.is_empty() {
+                    continue;
+                }
+                let words: Vec<&str> = lt.split_whitespace().collect();
+                if words.len() == 2 && words[1].eq_ignore_ascii_case("first") {
+                    if let Ok(n) = words[0].parse::<usize>() {
+                        first_line = n.max(1);
+                    }
+                    continue;
+                }
+                if words.len() == 2 && words[1].eq_ignore_ascii_case("lines") {
+                    if let Ok(n) = words[0].parse::<usize>() {
+                        lines_per_obs = n.max(1);
+                    }
+                    continue;
+                }
+                for w in words {
+                    tokens.push(w);
+                }
+            }
+            let mut i = 0usize;
+            while i < tokens.len() {
+                let tok = tokens[i];
+                if let Some(num_s) = tok.strip_suffix(':') {
+                    if let Ok(ln) = num_s.parse::<usize>() {
+                        cur_line = ln.max(1);
+                        if cur_line > lines_per_obs {
+                            lines_per_obs = cur_line;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                }
+                let low = tok.to_ascii_lowercase();
+                if low == "byte" {
+                    cur_ty = Some(VariableType::Byte);
+                    i += 1;
+                    continue;
+                } else if low == "int" {
+                    cur_ty = Some(VariableType::Int);
+                    i += 1;
+                    continue;
+                } else if low == "long" {
+                    cur_ty = Some(VariableType::Long);
+                    i += 1;
+                    continue;
+                } else if low == "float" {
+                    cur_ty = Some(VariableType::Float);
+                    i += 1;
+                    continue;
+                } else if low == "double" {
+                    cur_ty = Some(VariableType::Double);
+                    i += 1;
+                    continue;
+                } else if low == "str" || low == "strl" {
+                    cur_ty = Some(VariableType::FixedString(1));
+                    i += 1;
+                    continue;
+                } else if let Some(rest_n) = low.strip_prefix("str") {
+                    if let Ok(n) = rest_n.parse::<u16>() {
+                        cur_ty = Some(VariableType::FixedString(n.max(1)));
+                        i += 1;
+                        continue;
+                    }
+                }
+                if i + 1 < tokens.len() {
+                    if let Some((cs, ce)) = parse_col_spec(tokens[i + 1]) {
+                        let base_ty = cur_ty.take();
+                        if let Some((start_name, end_name)) = tok.split_once('-') {
+                            // Expand numbered range like `q1-q5 7-16` into equal-width fields.
+                            fn split_num(s: &str) -> Option<(&str, usize)> {
+                                let pos = s.rfind(|c: char| !c.is_ascii_digit()).map(|p| p + 1).unwrap_or(0);
+                                let num = s[pos..].parse::<usize>().ok()?;
+                                Some((&s[..pos], num))
+                            }
+                            if let (Some((p1, n1)), Some((p2, n2))) =
+                                (split_num(start_name), split_num(end_name))
+                            {
+                                if p1 == p2 && n2 >= n1 {
+                                    let count = n2 - n1 + 1;
+                                    let total_w = ce - cs + 1;
+                                    let w = (total_w / count).max(1);
+                                    for k in 0..count {
+                                        let fc = cs + k * w;
+                                        let fe = fc + w - 1;
+                                        let ty = match base_ty {
+                                            Some(VariableType::FixedString(_)) => {
+                                                VariableType::FixedString((fe - fc + 1) as u16)
+                                            }
+                                            Some(other) => other,
+                                            None => VariableType::Float,
+                                        };
+                                        fields.push(InfixField {
+                                            name: format!("{p1}{}", n1 + k),
+                                            ty,
+                                            line_num: cur_line,
+                                            col_start: fc,
+                                            col_end: fe,
+                                        });
+                                    }
+                                    i += 2;
+                                    continue;
+                                }
+                            }
+                        }
+                        let ty = match base_ty {
+                            Some(VariableType::FixedString(_)) => {
+                                VariableType::FixedString(((ce - cs + 1) as u16).max(1))
+                            }
+                            Some(other) => other,
+                            None => VariableType::Float,
+                        };
+                        fields.push(InfixField {
+                            name: tok.to_string(),
+                            ty,
+                            line_num: cur_line,
+                            col_start: cs,
+                            col_end: ce,
+                        });
+                        i += 2;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            (fields, first_line, lines_per_obs)
+        };
+
+        let (fields, first_line, lines_per_obs, data_lines): (Vec<InfixField>, usize, usize, Vec<String>) =
+            if specs_t.is_empty() {
+                let mut dct_path = self.resolve_path(raw_path)?;
+                if dct_path.extension().is_none() {
+                    dct_path.set_extension("dct");
+                }
+                let content = std::fs::read_to_string(&dct_path)
+                    .map_err(|_| rc_err(601, format!("file {} not found", dct_path.display())))?;
+                let open = content
+                    .find('{')
+                    .ok_or_else(|| rc_err(198, "infix dictionary missing '{'"))?;
+                let close = content[open + 1..]
+                    .find('}')
+                    .map(|p| open + 1 + p)
+                    .ok_or_else(|| rc_err(198, "infix dictionary missing '}'"))?;
+                let header_txt = &content[..open];
+                let body_txt = &content[open + 1..close];
+                let trailing_txt = &content[close + 1..];
+                if !quiet && !self.options.quiet {
+                    for line in content[..=close].lines() {
+                        println!("{line}");
+                    }
+                }
+                let (flds, fl, lpo) = parse_fields(body_txt);
+                let data_src = if let Some(pos) = header_txt.to_ascii_lowercase().find("using ") {
+                    let ext_raw = strip_quotes(header_txt[pos + 6..].trim());
+                    let mut ext_path = self.resolve_path(ext_raw)?;
+                    if ext_path.extension().is_none() {
+                        ext_path.set_extension("raw");
+                    }
+                    std::fs::read_to_string(&ext_path).map_err(|_| {
+                        rc_err(601, format!("file {} not found", ext_path.display()))
+                    })?
+                } else {
+                    trailing_txt.to_string()
+                };
+                let dlines: Vec<String> = data_src
+                    .lines()
+                    .map(|l| l.to_string())
+                    .filter(|l| !l.trim().is_empty())
+                    .collect();
+                (flds, fl, lpo, dlines)
+            } else {
+                let mut data_path = self.resolve_path(raw_path)?;
+                if data_path.extension().is_none() {
+                    data_path.set_extension("raw");
+                }
+                let content = std::fs::read_to_string(&data_path)
+                    .map_err(|_| rc_err(601, format!("file {} not found", data_path.display())))?;
+                let (flds, fl, lpo) = parse_fields(specs_t);
+                let dlines: Vec<String> = content
+                    .lines()
+                    .map(|l| l.to_string())
+                    .filter(|l| !l.trim().is_empty())
+                    .collect();
+                (flds, fl, lpo, dlines)
+            };
+
+        if fields.is_empty() {
+            return Err(rc_err(198, "infix dictionary defines no variables"));
+        }
+
+        let start_idx = first_line.saturating_sub(1);
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut r_idx = start_idx;
+        while r_idx + lines_per_obs <= data_lines.len() {
+            let obs_lines = &data_lines[r_idx..r_idx + lines_per_obs];
+            let mut row = Vec::with_capacity(fields.len());
+            for f in &fields {
+                let line = obs_lines
+                    .get(f.line_num.saturating_sub(1))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let chars: Vec<char> = line.chars().collect();
+                let s0 = f.col_start.saturating_sub(1).min(chars.len());
+                let e0 = f.col_end.min(chars.len());
+                let slice: String = if s0 < e0 {
+                    chars[s0..e0].iter().collect::<String>().trim().to_string()
+                } else {
+                    String::new()
+                };
+                let cell = match f.ty {
+                    VariableType::FixedString(_) | VariableType::LongString => Cell::String(slice),
+                    _ => {
+                        if slice.is_empty() || slice == "." {
+                            Cell::Missing
+                        } else if let Ok(v) = slice.parse::<f64>() {
+                            Cell::Number(v)
+                        } else {
+                            Cell::Missing
+                        }
+                    }
+                };
+                row.push(cell);
+            }
+            rows.push(row);
+            r_idx += lines_per_obs;
+        }
+        let n_obs = rows.len();
+        let variables: Vec<VariableMeta> = fields
+            .into_iter()
+            .map(|f| VariableMeta {
+                name: f.name,
+                storage_type: f.ty,
+                format: match f.ty {
+                    VariableType::FixedString(n) => format!("%{}s", n),
+                    VariableType::LongString => "%9s".to_string(),
+                    VariableType::Byte => "%8.0g".to_string(),
+                    VariableType::Int => "%8.0g".to_string(),
+                    VariableType::Long => "%12.0g".to_string(),
+                    VariableType::Float => "%9.0g".to_string(),
+                    VariableType::Double => "%10.0g".to_string(),
+                },
+                label: String::new(),
+                value_label: String::new(),
+            })
+            .collect();
+        self.dataset = Some(Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables,
+            rows,
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        });
+        self.data_changed = true;
+        if !quiet && !self.options.quiet {
+            println!("({n_obs} observations read)");
+        }
+        Ok(())
     }
 }
