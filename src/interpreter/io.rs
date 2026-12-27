@@ -925,6 +925,7 @@ impl Interpreter {
     pub(super) fn exec_infile(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut clear = false;
+        let mut automatic = false;
         let mut override_data_file: Option<String> = None;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("clear") {
@@ -932,7 +933,7 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["using"]) {
                 override_data_file = Some(strip_quotes(inner.trim()).to_string());
             } else if opt.eq_ignore_ascii_case("automatic") {
-                // accepted
+                automatic = true;
             } else {
                 return Err(rc_err(
                     198,
@@ -940,9 +941,30 @@ impl Interpreter {
                 ));
             }
         }
-        if self.dataset.is_some() && self.data_changed && !clear {
+        let existing_empty = self
+            .dataset
+            .as_ref()
+            .is_some_and(|ds| ds.variables.is_empty() && ds.rows.is_empty());
+        if self.dataset.is_some() && self.data_changed && !clear && !existing_empty {
             return Err("data already in memory; specify , clear".to_string());
         }
+        let mut value_label_maps: std::collections::BTreeMap<String, Vec<(i32, String)>> = self
+            .dataset
+            .as_ref()
+            .map(|ds| {
+                ds.value_labels
+                    .iter()
+                    .map(|vl| {
+                        let ents = vl
+                            .entries()
+                            .iter()
+                            .map(|e| (e.value(), e.label().to_string()))
+                            .collect();
+                        (vl.name().to_string(), ents)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let parse_type = |tok: &str| -> Option<VariableType> {
             match tok.to_ascii_lowercase().as_str() {
                 "byte" => Some(VariableType::Byte),
@@ -962,6 +984,9 @@ impl Interpreter {
         };
 
         let main_trimmed = main.trim();
+        let mut free_format_mode = false;
+        let mut slot_plan: Vec<Option<usize>> = Vec::new();
+        let mut qualifiers = Qualifiers::default();
         let (variables, data_text, first_line) = if let Some(after_using) =
             strip_prefix_word(main_trimmed, "using")
         {
@@ -1100,35 +1125,123 @@ impl Interpreter {
             }
             (variables, data_text, first_line)
         } else {
-            let (before_using, after_using) = split_using_clause(main_trimmed)
+            free_format_mode = true;
+            let (before_using_raw, after_using) = split_using_clause(main_trimmed)
                 .map_err(|_| rc_err(198, "infile requires 'using <filename>'"))?;
+            let (before_using, parsed_q) = split_qualifiers(before_using_raw.trim())?;
+            qualifiers = parsed_q;
             let raw_file = strip_quotes(after_using.trim());
             let mut data_path = self.resolve_path(raw_file)?;
             if !data_path.exists() && data_path.extension().is_none() {
                 data_path.set_extension("raw");
             }
-            let toks: Vec<String> = before_using
-                .replace(['(', ')'], " ")
-                .split_whitespace()
-                .map(str::to_string)
-                .collect();
+            let expand_infile_name = |raw: &str| -> Vec<String> {
+                if let Some((a, b)) = raw.split_once('-') {
+                    let a_t = a.trim();
+                    let b_t = b.trim();
+                    let pa: String = a_t.chars().take_while(|c| !c.is_ascii_digit()).collect();
+                    let pb: String = b_t.chars().take_while(|c| !c.is_ascii_digit()).collect();
+                    let na = a_t[pa.len()..].parse::<usize>().ok();
+                    let nb = b_t[pb.len()..].parse::<usize>().ok();
+                    if !pa.is_empty() && pa == pb {
+                        if let (Some(sa), Some(sb)) = (na, nb) {
+                            if sa <= sb {
+                                return (sa..=sb).map(|i| format!("{pa}{i}")).collect();
+                            }
+                        }
+                    }
+                }
+                vec![raw.to_string()]
+            };
             let mut variables: Vec<VariableMeta> = Vec::new();
+            let push_var = |vars: &mut Vec<VariableMeta>,
+                            plan: &mut Vec<Option<usize>>,
+                            raw_spec: &str,
+                            vt: VariableType| {
+                let (vname, vlab) = match raw_spec.split_once(':') {
+                    Some((n, l)) => (n.trim(), l.trim()),
+                    None => (raw_spec.trim(), ""),
+                };
+                if vname.is_empty() {
+                    return;
+                }
+                let fmt = match vt {
+                    VariableType::FixedString(w) => format!("%{w}s"),
+                    other => default_format(other).to_string(),
+                };
+                let idx = vars.len();
+                vars.push(VariableMeta {
+                    name: vname.to_string(),
+                    storage_type: vt,
+                    format: fmt,
+                    label: String::new(),
+                    value_label: vlab.to_string(),
+                });
+                plan.push(Some(idx));
+            };
+            // Tokenize keeping `(...)` attached or separate so `double(v1-v3)` and `byte (a b c)` both work.
+            let chars: Vec<char> = before_using.chars().collect();
+            let mut pos = 0usize;
             let mut cur_type = VariableType::Float;
-            for tok in toks {
-                if let Some(vt) = parse_type(&tok) {
+            let mut type_sticky_once = false;
+            while pos < chars.len() {
+                while pos < chars.len() && chars[pos].is_whitespace() {
+                    pos += 1;
+                }
+                if pos >= chars.len() {
+                    break;
+                }
+                let start = pos;
+                while pos < chars.len()
+                    && !chars[pos].is_whitespace()
+                    && chars[pos] != '('
+                    && chars[pos] != ')'
+                {
+                    pos += 1;
+                }
+                let tok: String = chars[start..pos].iter().collect();
+                while pos < chars.len() && chars[pos].is_whitespace() {
+                    pos += 1;
+                }
+                if pos < chars.len() && chars[pos] == '(' {
+                    // Parenthesized group: `tok(inner)` or `tok (inner)`.
+                    pos += 1;
+                    let gstart = pos;
+                    while pos < chars.len() && chars[pos] != ')' {
+                        pos += 1;
+                    }
+                    let inner: String = chars[gstart..pos].iter().collect();
+                    if pos < chars.len() && chars[pos] == ')' {
+                        pos += 1;
+                    }
+                    if tok.eq_ignore_ascii_case("_skip") {
+                        let n = inner.trim().parse::<usize>().unwrap_or(1);
+                        for _ in 0..n {
+                            slot_plan.push(None);
+                        }
+                    } else if let Some(vt) = parse_type(&tok) {
+                        for item in inner.split_whitespace() {
+                            for expanded in expand_infile_name(item) {
+                                push_var(&mut variables, &mut slot_plan, &expanded, vt);
+                            }
+                        }
+                        cur_type = VariableType::Float;
+                        type_sticky_once = false;
+                    }
+                } else if tok.eq_ignore_ascii_case("_skip") {
+                    slot_plan.push(None);
+                } else if let Some(vt) = parse_type(&tok) {
                     cur_type = vt;
-                } else {
-                    let fmt = match cur_type {
-                        VariableType::FixedString(w) => format!("%{w}s"),
-                        other => default_format(other).to_string(),
-                    };
-                    variables.push(VariableMeta {
-                        name: tok,
-                        storage_type: cur_type,
-                        format: fmt,
-                        label: String::new(),
-                        value_label: String::new(),
-                    });
+                    type_sticky_once = true;
+                } else if !tok.is_empty() {
+                    let vt = cur_type;
+                    for expanded in expand_infile_name(&tok) {
+                        push_var(&mut variables, &mut slot_plan, &expanded, vt);
+                    }
+                    if type_sticky_once {
+                        cur_type = VariableType::Float;
+                        type_sticky_once = false;
+                    }
                 }
             }
             if variables.is_empty() {
@@ -1142,79 +1255,156 @@ impl Interpreter {
 
         let nvars = variables.len();
         let mut rows: Vec<Vec<Cell>> = Vec::new();
-        for raw_line in data_text.lines().skip(first_line.saturating_sub(1)) {
-            if raw_line.trim().is_empty() {
-                continue;
-            }
-            let fields: Vec<String> = if raw_line.contains('\t') {
-                parse_delimited_records(raw_line, '\t')
-                    .into_iter()
-                    .next()
-                    .unwrap_or_default()
-            } else {
-                let mut out = Vec::new();
-                let mut chars = raw_line.chars().peekable();
-                while let Some(&ch) = chars.peek() {
-                    if ch.is_whitespace() {
-                        chars.next();
-                        continue;
-                    }
-                    if ch == '"' || ch == '\'' {
-                        let quote = ch;
-                        chars.next();
-                        let mut s = String::new();
-                        for c in chars.by_ref() {
-                            if c == quote {
-                                break;
-                            }
-                            s.push(c);
-                        }
-                        out.push(s);
-                    } else {
-                        let mut s = String::new();
-                        while let Some(&c) = chars.peek() {
-                            if c.is_whitespace() {
-                                break;
-                            }
-                            s.push(c);
-                            chars.next();
-                        }
-                        out.push(s);
-                    }
+        let mut parse_cell = |vmeta: &VariableMeta, raw: &str| -> Cell {
+            match vmeta.storage_type {
+                VariableType::FixedString(_) | VariableType::LongString => {
+                    Cell::String(raw.to_string())
                 }
-                out
-            };
-            let mut row = Vec::with_capacity(nvars);
-            for (c, vmeta) in variables.iter().enumerate() {
-                let raw = fields.get(c).map(String::as_str).unwrap_or("");
-                let cell = match vmeta.storage_type {
-                    VariableType::FixedString(_) | VariableType::LongString => {
-                        Cell::String(raw.to_string())
-                    }
-                    _ => {
-                        let t = raw.trim();
-                        if t.is_empty() || t == "." {
-                            Cell::Missing
-                        } else if let Ok(v) = t.parse::<f64>() {
-                            if v.is_finite() {
-                                Cell::Number(v)
-                            } else {
-                                Cell::Missing
-                            }
+                _ => {
+                    let t = raw.trim();
+                    if t.is_empty() || t == "." {
+                        Cell::Missing
+                    } else if let Ok(v) = t.parse::<f64>() {
+                        if v.is_finite() {
+                            Cell::Number(v)
                         } else {
                             Cell::Missing
                         }
+                    } else if !vmeta.value_label.is_empty() {
+                        let lbl_name = &vmeta.value_label;
+                        if let Some(ents) = value_label_maps.get(lbl_name) {
+                            if let Some((code, _)) = ents.iter().find(|(_, s)| s == t) {
+                                return Cell::Number(*code as f64);
+                            }
+                        }
+                        if automatic {
+                            let ents = value_label_maps.entry(lbl_name.clone()).or_default();
+                            let next_code = ents.iter().map(|(c, _)| *c).max().unwrap_or(0) + 1;
+                            ents.push((next_code, t.to_string()));
+                            Cell::Number(next_code as f64)
+                        } else {
+                            Cell::Missing
+                        }
+                    } else {
+                        Cell::Missing
                     }
-                };
-                row.push(cell);
+                }
             }
-            rows.push(row);
+        };
+
+        if free_format_mode && !data_text.contains('\t') {
+            // Free-format stream tokenizer: whitespace and commas separate values;
+            // consecutive commas emit empty/missing fields; rows span across newlines.
+            let mut tokens: Vec<String> = Vec::new();
+            let chars: Vec<char> = data_text.chars().collect();
+            let mut i = 0usize;
+            while i < chars.len() {
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    break;
+                }
+                if chars[i] == ',' {
+                    tokens.push(String::new());
+                    i += 1;
+                    continue;
+                }
+                let val = if chars[i] == '"' || chars[i] == '\'' {
+                    let quote = chars[i];
+                    i += 1;
+                    let mut s = String::new();
+                    while i < chars.len() && chars[i] != quote {
+                        s.push(chars[i]);
+                        i += 1;
+                    }
+                    if i < chars.len() && chars[i] == quote {
+                        i += 1;
+                    }
+                    s
+                } else {
+                    let mut s = String::new();
+                    while i < chars.len() && !chars[i].is_whitespace() && chars[i] != ',' {
+                        s.push(chars[i]);
+                        i += 1;
+                    }
+                    s
+                };
+                tokens.push(val);
+                while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+                    i += 1;
+                }
+                if i < chars.len() && chars[i] == ',' {
+                    i += 1;
+                    // Trailing comma followed by another comma means an empty field next loop.
+                }
+            }
+            let nslots = slot_plan.len().max(1);
+            let mut ti = 0usize;
+            while ti < tokens.len() {
+                let mut row = vec![Cell::Missing; nvars];
+                for s in 0..nslots {
+                    let raw = tokens.get(ti + s).map(String::as_str).unwrap_or("");
+                    if let Some(Some(vidx)) = slot_plan.get(s) {
+                        row[*vidx] = parse_cell(&variables[*vidx], raw);
+                    }
+                }
+                rows.push(row);
+                ti += nslots;
+            }
+        } else {
+            for raw_line in data_text.lines().skip(first_line.saturating_sub(1)) {
+                if raw_line.trim().is_empty() {
+                    continue;
+                }
+                let fields: Vec<String> = if raw_line.contains('\t') {
+                    parse_delimited_records(raw_line, '\t')
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default()
+                } else {
+                    let mut out = Vec::new();
+                    let mut chars = raw_line.chars().peekable();
+                    while let Some(&ch) = chars.peek() {
+                        if ch.is_whitespace() {
+                            chars.next();
+                            continue;
+                        }
+                        if ch == '"' || ch == '\'' {
+                            let quote = ch;
+                            chars.next();
+                            let mut s = String::new();
+                            for c in chars.by_ref() {
+                                if c == quote {
+                                    break;
+                                }
+                                s.push(c);
+                            }
+                            out.push(s);
+                        } else {
+                            let mut s = String::new();
+                            while let Some(&c) = chars.peek() {
+                                if c.is_whitespace() {
+                                    break;
+                                }
+                                s.push(c);
+                                chars.next();
+                            }
+                            out.push(s);
+                        }
+                    }
+                    out
+                };
+                let mut row = Vec::with_capacity(nvars);
+                for (c, vmeta) in variables.iter().enumerate() {
+                    let raw = fields.get(c).map(String::as_str).unwrap_or("");
+                    row.push(parse_cell(vmeta, raw));
+                }
+                rows.push(row);
+            }
         }
 
-        if !quiet {
-            println!("({} observations read)", rows.len());
-        }
-        self.dataset = Some(Dataset {
+        let mut ds = Dataset {
             release: Release::V118,
             byte_order: ByteOrder::LittleEndian,
             dataset_label: String::new(),
@@ -1225,7 +1415,23 @@ impl Interpreter {
             characteristics: Vec::new(),
             sort_order: Vec::new(),
             sort_preserve_tags: Vec::new(),
-        });
+        };
+        for (name, entries) in value_label_maps {
+            ds.define_value_label(&name, &entries, false);
+        }
+        if qualifiers.condition.is_some() || qualifiers.in_range.is_some() {
+            let mask = self.selected_mask(&ds, &qualifiers)?;
+            ds.rows = ds
+                .rows
+                .into_iter()
+                .zip(mask)
+                .filter_map(|(r, keep)| if keep { Some(r) } else { None })
+                .collect();
+        }
+        if !quiet {
+            println!("({} observations read)", ds.rows.len());
+        }
+        self.dataset = Some(ds);
         Ok(())
     }
 
