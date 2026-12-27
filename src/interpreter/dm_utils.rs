@@ -3208,4 +3208,361 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// `[D] labelbook [lblname-list] [, alpha]`
+    pub(super) fn exec_labelbook(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut alpha = false;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("alpha") {
+                alpha = true;
+            }
+        }
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let req = split_names(main.trim());
+        let sets: Vec<_> = if req.is_empty() {
+            ds.value_labels.iter().collect()
+        } else {
+            let mut out = Vec::new();
+            for name in &req {
+                if let Some(vl) = ds.value_labels.iter().find(|v| v.name() == name) {
+                    out.push(vl);
+                } else {
+                    return Err(rc_err(111, format!("value label {name} not found")));
+                }
+            }
+            out
+        };
+        if !quiet && !self.options.quiet {
+            for vl in &sets {
+                let mut entries: Vec<(i32, String)> = vl
+                    .entries()
+                    .iter()
+                    .map(|e| (e.value(), e.label().to_string()))
+                    .collect();
+                if alpha {
+                    entries.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+                } else {
+                    entries.sort_by_key(|e| e.0);
+                }
+                let n = entries.len();
+                let non_miss: Vec<&(i32, String)> = entries.iter().filter(|e| e.0 <= 2_147_483_620).collect();
+                let n_emiss = n - non_miss.len();
+                let (min_v, max_v) = if let (Some(a), Some(b)) = (
+                    non_miss.iter().map(|e| e.0).min(),
+                    non_miss.iter().map(|e| e.0).max(),
+                ) {
+                    (a, b)
+                } else {
+                    (0, 0)
+                };
+                let gaps = if non_miss.len() > 1 {
+                    (max_v as i64 - min_v as i64 + 1) as usize > non_miss.len()
+                } else {
+                    false
+                };
+                let min_len = entries.iter().map(|e| e.1.len()).min().unwrap_or(0);
+                let max_len = entries.iter().map(|e| e.1.len()).max().unwrap_or(0);
+                let full_set: std::collections::HashSet<&str> =
+                    entries.iter().map(|e| e.1.as_str()).collect();
+                let uniq_full = full_set.len() == n;
+                let trunc12: std::collections::HashSet<String> = entries
+                    .iter()
+                    .map(|e| e.1.chars().take(12).collect::<String>())
+                    .collect();
+                let uniq_12 = trunc12.len() == n;
+                let null_str = entries.iter().any(|e| e.1.is_empty());
+                let lead_trail = entries.iter().any(|e| e.1 != e.1.trim());
+                let used_vars: Vec<&str> = ds
+                    .variables
+                    .iter()
+                    .filter(|v| v.value_label == vl.name())
+                    .map(|v| v.name.as_str())
+                    .collect();
+                println!("-------------------------------------------------------------------------------");
+                println!("Value label {}", vl.name());
+                println!("-------------------------------------------------------------------------------");
+                println!();
+                println!("      Values                                    Labels");
+                println!(
+                    "           Range: [{min_v},{max_v}]               String length: [{min_len},{max_len}]"
+                );
+                println!(
+                    "               N: {n:<24} Unique at full length: {}",
+                    if uniq_full { "yes" } else { "no" }
+                );
+                println!(
+                    "            Gaps: {:<22} Unique at length 12: {}",
+                    if gaps { "yes" } else { "no" },
+                    if uniq_12 { "yes" } else { "no" }
+                );
+                println!(
+                    "      Missing .*: {n_emiss:<24}           Null string: {}",
+                    if null_str { "yes" } else { "no" }
+                );
+                if lead_trail {
+                    println!("                                     Leading/trailing blanks: yes");
+                }
+                println!();
+                println!("      Examples:");
+                for (val, lbl) in &entries {
+                    if *val > 2_147_483_620 {
+                        let offset = (*val - 2_147_483_622) as u8;
+                        let code = if *val >= 2_147_483_622 && offset < 26 {
+                            format!(".{}", (b'a' + offset) as char)
+                        } else {
+                            ".".to_string()
+                        };
+                        println!("             {:>4}  {lbl}", code);
+                    } else {
+                        println!("             {:>4}  {lbl}", val);
+                    }
+                }
+                println!();
+                println!("      Variables: {}", used_vars.join(" "));
+                println!();
+            }
+        }
+        let names: Vec<String> = sets.iter().map(|v| v.name().to_string()).collect();
+        self.r_results.clear();
+        self.r_results
+            .insert("names".to_string(), Cell::String(names.join(" ")));
+        Ok(())
+    }
+
+    /// `[D] pctile newvar = exp [if] [in] [weight] [, nquantiles(#) genp(var) altdef]`
+    pub(super) fn exec_pctile_dm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (newvar_raw, rhs_raw) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "pctile requires newvar = exp"))?;
+        let newvar = newvar_raw.trim().to_string();
+        if newvar.is_empty() {
+            return Err(rc_err(198, "pctile requires a new variable name"));
+        }
+        let mut nq = 2usize;
+        let mut genp: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["nquantiles", "nquantile", "nq", "n"]) {
+                nq = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid nquantiles({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["genp", "genpercentiles"]) {
+                genp = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("altdef") {
+                // accepted
+            }
+        }
+        let (rhs_no_w, weight_opt) = split_weight_clause(rhs_raw)?;
+        let (expr_str, qualifiers) = split_qualifiers(&rhs_no_w)?;
+        let (pcts, vals, n_obs, weight_assumed) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut w_assumed = false;
+            let w_col = if let Some(ref wc) = weight_opt {
+                if rhs_raw.to_ascii_lowercase().contains("[w=") || rhs_raw.to_ascii_lowercase().contains("[w ") {
+                    w_assumed = true;
+                }
+                Some(ds.column_index(&wc.1)?)
+            } else {
+                None
+            };
+            let mut pairs: Vec<(f64, f64)> = Vec::new();
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let env = self.row_env(ds, r);
+                let Some(x) = evaluate(expr_str.trim(), &env)?.as_number() else {
+                    continue;
+                };
+                if !x.is_finite() {
+                    continue;
+                }
+                let w = if let Some(wc) = w_col {
+                    match ds.rows[r][wc].as_number() {
+                        Some(wv) if wv.is_finite() && wv > 0.0 => wv,
+                        _ => continue,
+                    }
+                } else {
+                    1.0
+                };
+                pairs.push((x, w));
+            }
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let total_w: f64 = pairs.iter().map(|p| p.1).sum();
+            let k = nq.saturating_sub(1);
+            let mut pcts = Vec::with_capacity(k);
+            let mut vals = Vec::with_capacity(k);
+            for j in 1..=k {
+                let p = 100.0 * (j as f64) / (nq as f64);
+                pcts.push(p);
+                let mut cum = 0.0_f64;
+                let mut val = f64::NAN;
+                for (idx, &(x, w)) in pairs.iter().enumerate() {
+                    cum += w;
+                    let f = 100.0 * cum / total_w;
+                    if f >= p - 1e-12 {
+                        if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
+                            val = (x + pairs[idx + 1].0) / 2.0;
+                        } else {
+                            val = x;
+                        }
+                        break;
+                    }
+                }
+                vals.push(val);
+            }
+            (pcts, vals, ds.row_count(), w_assumed)
+        };
+        if weight_assumed && !quiet && !self.options.quiet {
+            println!("(analytic weights assumed)");
+        }
+        let ds = self.dataset.as_mut().unwrap();
+        let mut p_cells = vec![Cell::Missing; n_obs];
+        let mut v_cells = vec![Cell::Missing; n_obs];
+        for (i, (&p, &v)) in pcts.iter().zip(&vals).enumerate() {
+            if i >= n_obs {
+                break;
+            }
+            p_cells[i] = Cell::Number(p);
+            v_cells[i] = if v.is_finite() {
+                Cell::Number(v)
+            } else {
+                Cell::Missing
+            };
+        }
+        ds.add_variable(newvar, VariableType::Float, v_cells)?;
+        if let Some(gp) = genp {
+            ds.add_variable(gp, VariableType::Float, p_cells)?;
+        }
+        self.data_changed = true;
+        Ok(())
+    }
+
+    /// `[D] xtile newvar = exp [if] [in] [weight] [, nquantiles(#) cutpoints(var)]`
+    pub(super) fn exec_xtile_dm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let (newvar_raw, rhs_raw) = main
+            .split_once('=')
+            .ok_or_else(|| rc_err(198, "xtile requires newvar = exp"))?;
+        let newvar = newvar_raw.trim().to_string();
+        if newvar.is_empty() {
+            return Err(rc_err(198, "xtile requires a new variable name"));
+        }
+        let mut nq = 2usize;
+        let mut cutpoints_var: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(inner) = parse_paren_option(&opt, &["nquantiles", "nquantile", "nq", "n"]) {
+                nq = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid nquantiles({inner})")))?;
+            } else if let Some(inner) = parse_paren_option(&opt, &["cutpoints", "cutpoint", "cut"]) {
+                cutpoints_var = Some(inner.trim().to_string());
+            } else if opt.eq_ignore_ascii_case("altdef") {
+                // accepted
+            }
+        }
+        let (rhs_no_w, weight_opt) = split_weight_clause(rhs_raw)?;
+        let (expr_str, qualifiers) = split_qualifiers(&rhs_no_w)?;
+        let (out_cells, weight_assumed) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let mut w_assumed = false;
+            let w_col = if let Some(ref wc) = weight_opt {
+                if rhs_raw.to_ascii_lowercase().contains("[w=") || rhs_raw.to_ascii_lowercase().contains("[w ") {
+                    w_assumed = true;
+                }
+                Some(ds.column_index(&wc.1)?)
+            } else {
+                None
+            };
+            let cuts: Vec<f64> = if let Some(ref cv) = cutpoints_var {
+                let c_col = ds.column_index(cv)?;
+                let mut cvals: Vec<f64> = ds
+                    .rows
+                    .iter()
+                    .filter_map(|row| row[c_col].as_number().filter(|v| v.is_finite()))
+                    .collect();
+                cvals.sort_by(|a, b| a.total_cmp(b));
+                cvals
+            } else {
+                let mut pairs: Vec<(f64, f64)> = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let env = self.row_env(ds, r);
+                    let Some(x) = evaluate(expr_str.trim(), &env)?.as_number() else {
+                        continue;
+                    };
+                    if !x.is_finite() {
+                        continue;
+                    }
+                    let w = if let Some(wc) = w_col {
+                        match ds.rows[r][wc].as_number() {
+                            Some(wv) if wv.is_finite() && wv > 0.0 => wv,
+                            _ => continue,
+                        }
+                    } else {
+                        1.0
+                    };
+                    pairs.push((x, w));
+                }
+                pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let total_w: f64 = pairs.iter().map(|p| p.1).sum();
+                let mut cvals = Vec::new();
+                for j in 1..nq {
+                    let p = 100.0 * (j as f64) / (nq as f64);
+                    let mut cum = 0.0_f64;
+                    for (idx, &(x, w)) in pairs.iter().enumerate() {
+                        cum += w;
+                        let f = 100.0 * cum / total_w;
+                        if f >= p - 1e-12 {
+                            let val = if (f - p).abs() < 1e-12 && idx + 1 < pairs.len() {
+                                (x + pairs[idx + 1].0) / 2.0
+                            } else {
+                                x
+                            };
+                            cvals.push(val);
+                            break;
+                        }
+                    }
+                }
+                cvals
+            };
+            let mut cells = vec![Cell::Missing; ds.row_count()];
+            for (r, &sel) in mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let env = self.row_env(ds, r);
+                if let Some(x) = evaluate(expr_str.trim(), &env)?.as_number() {
+                    if x.is_finite() {
+                        let q = 1 + cuts.iter().filter(|&&c| x > c).count();
+                        cells[r] = Cell::Number(q as f64);
+                    }
+                }
+            }
+            (cells, w_assumed)
+        };
+        if weight_assumed && !quiet && !self.options.quiet {
+            println!("(analytic weights assumed)");
+        }
+        let ds = self.dataset.as_mut().unwrap();
+        ds.add_variable(newvar, VariableType::Int, out_cells)?;
+        self.data_changed = true;
+        Ok(())
+    }
 }

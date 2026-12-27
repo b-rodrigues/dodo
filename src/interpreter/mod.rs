@@ -1423,7 +1423,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtile" => {
-                self.exec_xtile(rest)?;
+                self.exec_xtile_dm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "levelsof" | "levels" => {
@@ -1472,6 +1472,14 @@ impl Interpreter {
             }
             "assertnested" => {
                 self.exec_assertnested(rest)?;
+                Ok(Flow::Normal)
+            }
+            "labelbook" => {
+                self.exec_labelbook(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pctile" => {
+                self.exec_pctile_dm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "infix" => {

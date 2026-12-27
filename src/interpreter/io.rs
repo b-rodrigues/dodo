@@ -624,7 +624,13 @@ impl Interpreter {
         if raw_file.is_empty() {
             return Err("import delimited requires a filename".to_string());
         }
-        let path = self.resolve_path(raw_file)?;
+        let mut path = self.resolve_path(raw_file)?;
+        if !path.exists() && path.extension().is_none() {
+            let csv_cand = path.with_extension("csv");
+            if csv_cand.exists() {
+                path = csv_cand;
+            }
+        }
         let raw_bytes = fs::read(&path)
             .map_err(|err| format!("file not found: {}: {err}", path.display()))?;
         let content = decode_delimited_bytes(&raw_bytes, encoding_opt.as_deref());
@@ -1558,7 +1564,13 @@ impl Interpreter {
         if raw_file.is_empty() {
             return Err("import excel requires a filename".to_string());
         }
-        let path = self.resolve_path(raw_file)?;
+        let mut path = self.resolve_path(raw_file)?;
+        if !path.exists() && path.extension().is_none() {
+            let csv_cand = path.with_extension("csv");
+            if csv_cand.exists() {
+                path = csv_cand;
+            }
+        }
         let mut workbook = open_excel_workbook(&path)?;
         if describe_only {
             let names = workbook.sheet_names().to_vec();
@@ -1939,7 +1951,13 @@ impl Interpreter {
         if raw_file.is_empty() {
             return Err("export delimited requires a filename after 'using'".to_string());
         }
-        let path = self.resolve_path(raw_file)?;
+        let mut path = self.resolve_path(raw_file)?;
+        if !path.exists() && path.extension().is_none() {
+            let csv_cand = path.with_extension("csv");
+            if csv_cand.exists() {
+                path = csv_cand;
+            }
+        }
         if path.exists() && !replace {
             return Err(format!("file already exists: {} (specify , replace)", path.display()));
         }
