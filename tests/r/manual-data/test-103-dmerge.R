@@ -235,6 +235,136 @@ test_that("dmerge: manual example 9 performs the overlap2/overlap1 1:m merge in 
   expect_manual_output_match(res, "16\\.\\s+10\\s+\\.\\s+5\\s+8\\s+1\\s+Using only \\(2\\)")
 })
 
+test_that("dmerge: sequential merge 1:1 _n matches by observation number", {
+  res <- run_manual_example(
+    c(
+      "clear",
+      "input x2",
+      "7",
+      "2",
+      "1",
+      "9",
+      "3",
+      "end",
+      "save \"seq_using.dta\", replace",
+      "clear",
+      "input x1",
+      "10",
+      "30",
+      "20",
+      "5",
+      "end",
+      "merge 1:1 _n using \"seq_using.dta\"",
+      "list"
+    )
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Not matched\\s+1")
+  expect_manual_output_match(res, "from master\\s+0\\s+\\(_merge==1\\)")
+  expect_manual_output_match(res, "from using\\s+1\\s+\\(_merge==2\\)")
+  expect_manual_output_match(res, "Matched\\s+4\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "1\\.\\s+10\\s+7\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "2\\.\\s+30\\s+2\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "3\\.\\s+20\\s+1\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "4\\.\\s+5\\s+9\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "5\\.\\s+\\.\\s+3\\s+Using only \\(2\\)")
+
+  res2 <- run_manual_example(
+    c(
+      "clear",
+      "input x2",
+      "7",
+      "2",
+      "end",
+      "save \"seq_short.dta\", replace",
+      "clear",
+      "input x1",
+      "10",
+      "30",
+      "20",
+      "end",
+      "merge 1:1 _n using \"seq_short.dta\"",
+      "list"
+    )
+  )
+  on.exit(unlink(res2$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res2$status, 0L, info = res2$output)
+  expect_manual_output_match(res2, "from master\\s+1\\s+\\(_merge==1\\)")
+  expect_manual_output_match(res2, "from using\\s+0\\s+\\(_merge==2\\)")
+  expect_manual_output_match(res2, "Matched\\s+2\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res2, "3\\.\\s+20\\s+\\.\\s+Master only \\(1\\)")
+
+  res3 <- run_manual_example(
+    c(
+      "clear",
+      "input x2",
+      "7",
+      "2",
+      "end",
+      "save \"seq_eq.dta\", replace",
+      "clear",
+      "input x1",
+      "10",
+      "30",
+      "end",
+      "merge 1:1 _n using \"seq_eq.dta\", assert(match) nogenerate",
+      "list"
+    )
+  )
+  on.exit(unlink(res3$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res3$status, 0L, info = res3$output)
+  expect_manual_output_match(res3, "Matched\\s+2")
+  expect_manual_output_match(res3, "1\\.\\s+10\\s+7\\s*$")
+  expect_manual_output_match(res3, "2\\.\\s+30\\s+2\\s*$")
+})
+
+test_that("dmerge: m:m merge pairs within key groups and repeats shorter group's last row", {
+  res <- run_manual_example(
+    c(
+      "clear",
+      "input id uv",
+      "1 100",
+      "1 200",
+      "2 300",
+      "2 400",
+      "2 500",
+      "4 600",
+      "end",
+      "save \"mm_using.dta\", replace",
+      "clear",
+      "input id mv",
+      "1 10",
+      "1 20",
+      "1 30",
+      "2 40",
+      "2 50",
+      "3 60",
+      "end",
+      "merge m:m id using \"mm_using.dta\"",
+      "list"
+    )
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Not matched\\s+2")
+  expect_manual_output_match(res, "from master\\s+1\\s+\\(_merge==1\\)")
+  expect_manual_output_match(res, "from using\\s+1\\s+\\(_merge==2\\)")
+  expect_manual_output_match(res, "Matched\\s+6\\s+\\(_merge==3\\)")
+  expect_manual_output_match(res, "1\\.\\s+1\\s+10\\s+100\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "2\\.\\s+1\\s+20\\s+200\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "3\\.\\s+1\\s+30\\s+200\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "4\\.\\s+2\\s+40\\s+300\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "5\\.\\s+2\\s+50\\s+400\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "6\\.\\s+3\\s+60\\s+\\.\\s+Master only \\(1\\)")
+  expect_manual_output_match(res, "7\\.\\s+2\\s+50\\s+500\\s+Matched \\(3\\)")
+  expect_manual_output_match(res, "8\\.\\s+4\\s+\\.\\s+600\\s+Using only \\(2\\)")
+})
+
 test_that("dmerge: R oracle confirms the autosize/autoexpense merge", {
   a <- manual_read_df("autosize")
   b <- manual_read_df("autoexpense")

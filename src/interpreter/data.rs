@@ -2109,7 +2109,7 @@ impl Interpreter {
         let (merge_type_raw, after_type) = split_word(main.trim());
         let (mut merge_type, is_legacy_merge, keys_and_using) =
             match merge_type_raw.to_ascii_lowercase().as_str() {
-                "1:1" | "m:1" | "1:m" => {
+                "1:1" | "m:1" | "1:m" | "m:m" => {
                     (merge_type_raw.to_ascii_lowercase(), false, after_type.trim())
                 }
                 _ => ("1:1".to_string(), true, main.trim()),
@@ -2119,6 +2119,15 @@ impl Interpreter {
         let key_names = split_names(&keys_str);
         if key_names.is_empty() {
             return Err("merge requires key variable(s) before 'using'".to_string());
+        }
+        let is_seq_merge = key_names.len() == 1 && key_names[0] == "_n";
+        if key_names.iter().any(|k| k == "_n")
+            && (is_legacy_merge || merge_type != "1:1" || key_names.len() != 1)
+        {
+            return Err(crate::errors::rc_err(
+                198,
+                "_n only allowed with merge 1:1 _n",
+            ));
         }
         let raw_path = strip_quotes(using_file_raw.trim());
         if raw_path.is_empty() {
@@ -2211,11 +2220,15 @@ impl Interpreter {
             }
         }
 
-        let mut master_key_cols = Vec::with_capacity(key_names.len());
-        let mut using_key_cols = Vec::with_capacity(key_names.len());
-        for k in &key_names {
-            master_key_cols.push(master.column_index(k)?);
-            using_key_cols.push(using_ds.column_index(k)?);
+        let mut master_key_cols = Vec::new();
+        let mut using_key_cols = Vec::new();
+        if !is_seq_merge {
+            master_key_cols.reserve(key_names.len());
+            using_key_cols.reserve(key_names.len());
+            for k in &key_names {
+                master_key_cols.push(master.column_index(k)?);
+                using_key_cols.push(using_ds.column_index(k)?);
+            }
         }
 
         let keepusing_set: Option<std::collections::HashSet<usize>> = if let Some(ref ku) = keepusing {
@@ -2228,8 +2241,8 @@ impl Interpreter {
             None
         };
 
-        // Check master key uniqueness for 1:1 and 1:m.
-        if merge_type == "1:1" || merge_type == "1:m" {
+        // Check master key uniqueness for 1:1 and 1:m (skipped for 1:1 _n sequential merge).
+        if !is_seq_merge && (merge_type == "1:1" || merge_type == "1:m") {
             let mut seen_master: std::collections::HashSet<Vec<KeyVal>> =
                 std::collections::HashSet::new();
             for row in &master.rows {
@@ -2251,22 +2264,24 @@ impl Interpreter {
 
         // Index using rows by key and check using uniqueness for 1:1 and m:1.
         let mut using_index: HashMap<Vec<KeyVal>, Vec<usize>> = HashMap::new();
-        for (row_idx, row) in using_ds.rows.iter().enumerate() {
-            let key: Vec<KeyVal> = using_key_cols
-                .iter()
-                .map(|&c| KeyVal::from_cell(&row[c]))
-                .collect();
-            let entry = using_index.entry(key).or_default();
-            if (merge_type == "1:1" || merge_type == "m:1") && !entry.is_empty() {
-                return Err(crate::errors::rc_err(
-                    459,
-                    format!(
-                        "variables {} do not uniquely identify observations in the using data",
-                        key_names.join(" ")
-                    ),
-                ));
+        if !is_seq_merge {
+            for (row_idx, row) in using_ds.rows.iter().enumerate() {
+                let key: Vec<KeyVal> = using_key_cols
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&row[c]))
+                    .collect();
+                let entry = using_index.entry(key).or_default();
+                if (merge_type == "1:1" || merge_type == "m:1") && !entry.is_empty() {
+                    return Err(crate::errors::rc_err(
+                        459,
+                        format!(
+                            "variables {} do not uniquely identify observations in the using data",
+                            key_names.join(" ")
+                        ),
+                    ));
+                }
+                entry.push(row_idx);
             }
-            entry.push(row_idx);
         }
 
         // Build output schema: master vars + selected using-only vars + optional _merge.
@@ -2339,79 +2354,146 @@ impl Interpreter {
         let mut extra_codes: Vec<u8> = Vec::new();
         let mut counts = [0usize; 6];
 
-        for mrow in &master.rows {
-            let key: Vec<KeyVal> = master_key_cols
-                .iter()
-                .map(|&c| KeyVal::from_cell(&mrow[c]))
-                .collect();
-            if let Some(uro_indices) = using_index.get(&key) {
-                for (match_i, &uidx) in uro_indices.iter().enumerate() {
-                    using_matched[uidx] = true;
-                    let mut out_row = mrow.clone();
-                    let mut code: u8 = 3;
-                    if update {
-                        let mut had_update = false;
-                        let mut had_conflict = false;
-                        for &(mcol, ucol) in &overlap_cols {
-                            let mval = &out_row[mcol];
-                            let uval = &using_ds.rows[uidx][ucol];
-                            match (mval, uval) {
-                                (Cell::Missing, Cell::Missing) => continue,
-                                (Cell::Missing, _) => {
-                                    out_row[mcol] = uval.clone();
-                                    had_update = true;
-                                }
-                                (Cell::ExtendedMissing(ma), Cell::ExtendedMissing(ua))
-                                    if ma == ua =>
-                                {
-                                    continue
-                                }
-                                (Cell::ExtendedMissing(_), _) => {
-                                    out_row[mcol] = uval.clone();
-                                    had_update = true;
-                                }
-                                (_, Cell::Missing) | (_, Cell::ExtendedMissing(_)) => continue,
-                                _ if compare_cells(mval, uval) != std::cmp::Ordering::Equal => {
-                                    had_conflict = true;
-                                    if replace_opt {
-                                        out_row[mcol] = uval.clone();
-                                    }
-                                }
-                                _ => {}
+        let build_matched_row = |mrow: &[Cell], urow: &[Cell]| -> (Vec<Cell>, u8) {
+            let mut out_row = mrow.to_vec();
+            let mut code: u8 = 3;
+            if update {
+                let mut had_update = false;
+                let mut had_conflict = false;
+                for &(mcol, ucol) in &overlap_cols {
+                    let mval = &out_row[mcol];
+                    let uval = &urow[ucol];
+                    match (mval, uval) {
+                        (Cell::Missing, Cell::Missing) => continue,
+                        (Cell::Missing, _) => {
+                            out_row[mcol] = uval.clone();
+                            had_update = true;
+                        }
+                        (Cell::ExtendedMissing(ma), Cell::ExtendedMissing(ua))
+                            if ma == ua =>
+                        {
+                            continue
+                        }
+                        (Cell::ExtendedMissing(_), _) => {
+                            out_row[mcol] = uval.clone();
+                            had_update = true;
+                        }
+                        (_, Cell::Missing) | (_, Cell::ExtendedMissing(_)) => continue,
+                        _ if compare_cells(mval, uval) != std::cmp::Ordering::Equal => {
+                            had_conflict = true;
+                            if replace_opt {
+                                out_row[mcol] = uval.clone();
                             }
                         }
-                        if had_conflict {
-                            code = 5;
-                        } else if had_update {
-                            code = 4;
+                        _ => {}
+                    }
+                }
+                if had_conflict {
+                    code = 5;
+                } else if had_update {
+                    code = 4;
+                }
+            }
+            for &ucol in &using_only_cols {
+                out_row.push(urow[ucol].clone());
+            }
+            if has_merge_col {
+                out_row.push(Cell::Number(code as f64));
+            }
+            (out_row, code)
+        };
+        let build_master_only_row = |mrow: &[Cell]| -> Vec<Cell> {
+            let mut out_row = mrow.to_vec();
+            for &ucol in &using_only_cols {
+                out_row.push(default_missing_cell(using_ds.variables[ucol].storage_type));
+            }
+            if has_merge_col {
+                out_row.push(Cell::Number(1.0));
+            }
+            out_row
+        };
+
+        if is_seq_merge {
+            for (i, mrow) in master.rows.iter().enumerate() {
+                if i < using_ds.rows.len() {
+                    using_matched[i] = true;
+                    let (out_row, code) = build_matched_row(mrow, &using_ds.rows[i]);
+                    new_rows.push(out_row);
+                    row_codes.push(code);
+                    counts[code as usize] += 1;
+                } else {
+                    new_rows.push(build_master_only_row(mrow));
+                    row_codes.push(1);
+                    counts[1] += 1;
+                }
+            }
+        } else if merge_type == "m:m" {
+            let mut master_key_counts: HashMap<Vec<KeyVal>, usize> = HashMap::new();
+            for mrow in &master.rows {
+                let key: Vec<KeyVal> = master_key_cols
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&mrow[c]))
+                    .collect();
+                *master_key_counts.entry(key).or_insert(0) += 1;
+            }
+            let mut master_key_seen: HashMap<Vec<KeyVal>, usize> = HashMap::new();
+            for mrow in &master.rows {
+                let key: Vec<KeyVal> = master_key_cols
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&mrow[c]))
+                    .collect();
+                if let Some(uro_indices) = using_index.get(&key) {
+                    let b = uro_indices.len();
+                    let seen = master_key_seen.entry(key.clone()).or_insert(0);
+                    let t = *seen;
+                    *seen += 1;
+                    let total_m = master_key_counts[&key];
+                    let uidx = uro_indices[t.min(b - 1)];
+                    using_matched[uidx] = true;
+                    let (out_row, code) = build_matched_row(mrow, &using_ds.rows[uidx]);
+                    new_rows.push(out_row);
+                    row_codes.push(code);
+                    counts[code as usize] += 1;
+                    if t + 1 == total_m && b > total_m {
+                        for &extra_uidx in &uro_indices[total_m..b] {
+                            using_matched[extra_uidx] = true;
+                            let (extra_row, extra_code) =
+                                build_matched_row(mrow, &using_ds.rows[extra_uidx]);
+                            extra_rows.push(extra_row);
+                            extra_codes.push(extra_code);
+                            counts[extra_code as usize] += 1;
                         }
                     }
-                    for &ucol in &using_only_cols {
-                        out_row.push(using_ds.rows[uidx][ucol].clone());
-                    }
-                    if has_merge_col {
-                        out_row.push(Cell::Number(code as f64));
-                    }
-                    if match_i == 0 {
-                        new_rows.push(out_row);
-                        row_codes.push(code);
-                    } else {
-                        extra_rows.push(out_row);
-                        extra_codes.push(code);
-                    }
-                    counts[code as usize] += 1;
+                } else {
+                    new_rows.push(build_master_only_row(mrow));
+                    row_codes.push(1);
+                    counts[1] += 1;
                 }
-            } else {
-                let mut out_row = mrow.clone();
-                for &ucol in &using_only_cols {
-                    out_row.push(default_missing_cell(using_ds.variables[ucol].storage_type));
+            }
+        } else {
+            for mrow in &master.rows {
+                let key: Vec<KeyVal> = master_key_cols
+                    .iter()
+                    .map(|&c| KeyVal::from_cell(&mrow[c]))
+                    .collect();
+                if let Some(uro_indices) = using_index.get(&key) {
+                    for (match_i, &uidx) in uro_indices.iter().enumerate() {
+                        using_matched[uidx] = true;
+                        let (out_row, code) = build_matched_row(mrow, &using_ds.rows[uidx]);
+                        if match_i == 0 {
+                            new_rows.push(out_row);
+                            row_codes.push(code);
+                        } else {
+                            extra_rows.push(out_row);
+                            extra_codes.push(code);
+                        }
+                        counts[code as usize] += 1;
+                    }
+                } else {
+                    new_rows.push(build_master_only_row(mrow));
+                    row_codes.push(1);
+                    counts[1] += 1;
                 }
-                if has_merge_col {
-                    out_row.push(Cell::Number(1.0));
-                }
-                new_rows.push(out_row);
-                row_codes.push(1);
-                counts[1] += 1;
             }
         }
 

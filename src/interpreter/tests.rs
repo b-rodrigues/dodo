@@ -5238,6 +5238,111 @@ assert v_direct == 200 in 1
         assert_eq!(seqs, vec![Some(1.0), Some(1.0), None, Some(2.0), Some(2.0), Some(1.0)]);
     }
 
+    // 42. `merge 1:1 _n` and `merge m:m` semantics + `_n` validation.
+    {
+        let mut im = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        // 1:1 _n with using longer and overlapping column update (x1 overlaps and conflicts; ov updates)
+        im.exec_snippet(
+            "clear\ninput x1 ov\n7 100\n2 200\n1 300\nend\nsave seq_ov_u.dta, replace\nclear\ninput x1 ov\n10 .\n2 999\nend\nmerge 1:1 _n using seq_ov_u.dta, update\n",
+        )
+        .unwrap();
+        let ds = im.dataset.as_ref().unwrap();
+        let x1_col = ds.variable_index("x1").unwrap();
+        let ov_col = ds.variable_index("ov").unwrap();
+        let m_col = ds.variable_index("_merge").unwrap();
+        assert_eq!(ds.rows.len(), 3);
+        assert_eq!(ds.rows[0][x1_col].as_number(), Some(10.0));
+        assert_eq!(ds.rows[0][ov_col].as_number(), Some(100.0));
+        assert_eq!(ds.rows[0][m_col].as_number(), Some(5.0)); // x1 conflicts (10 vs 7) while ov updates
+        assert_eq!(ds.rows[1][ov_col].as_number(), Some(999.0));
+        assert_eq!(ds.rows[1][m_col].as_number(), Some(5.0));
+        assert_eq!(ds.rows[2][ov_col].as_number(), Some(300.0));
+        assert_eq!(ds.rows[2][m_col].as_number(), Some(2.0));
+
+        // 1:1 _n with pure missing update (_merge == 4)
+        im.exec_snippet(
+            "clear\ninput x2 ov\n7 100\n2 200\nend\nsave seq_ov_u2.dta, replace\nclear\ninput x1 ov\n10 .\n30 200\nend\nmerge 1:1 _n using seq_ov_u2.dta, update\n",
+        )
+        .unwrap();
+        let ds_u4 = im.dataset.as_ref().unwrap();
+        let ov_c4 = ds_u4.variable_index("ov").unwrap();
+        let m_c4 = ds_u4.variable_index("_merge").unwrap();
+        assert_eq!(ds_u4.rows[0][ov_c4].as_number(), Some(100.0));
+        assert_eq!(ds_u4.rows[0][m_c4].as_number(), Some(4.0));
+        assert_eq!(ds_u4.rows[1][ov_c4].as_number(), Some(200.0));
+        assert_eq!(ds_u4.rows[1][m_c4].as_number(), Some(3.0));
+
+        // 1:1 _n with master longer
+        im.exec_snippet(
+            "clear\ninput y\n5\nend\nsave seq_short_u.dta, replace\nclear\ninput x\n1\n2\nend\nmerge 1:1 _n using seq_short_u.dta\n",
+        )
+        .unwrap();
+        let ds_ml = im.dataset.as_ref().unwrap();
+        let y_col = ds_ml.variable_index("y").unwrap();
+        let m_col2 = ds_ml.variable_index("_merge").unwrap();
+        assert_eq!(ds_ml.rows.len(), 2);
+        assert_eq!(ds_ml.rows[0][y_col].as_number(), Some(5.0));
+        assert_eq!(ds_ml.rows[0][m_col2].as_number(), Some(3.0));
+        assert_eq!(ds_ml.rows[1][y_col].as_number(), None);
+        assert_eq!(ds_ml.rows[1][m_col2].as_number(), Some(1.0));
+
+        // _n rejected outside `merge 1:1 _n`
+        let e1 = im.exec_snippet("merge m:1 _n using seq_short_u.dta\n").unwrap_err();
+        assert!(e1.contains("_n only allowed with merge 1:1 _n"), "unexpected error: {e1}");
+        let e2 = im.exec_snippet("merge 1:1 _n x using seq_short_u.dta\n").unwrap_err();
+        assert!(e2.contains("_n only allowed with merge 1:1 _n"), "unexpected error: {e2}");
+
+        // merge m:m with both a > b and a < b groups + update
+        im.exec_snippet(
+            "clear\ninput id uv ov\n1 100 10\n1 200 20\n2 300 30\n2 400 40\n2 500 50\n4 600 60\nend\nsave mm_u.dta, replace\nclear\ninput id mv ov\n1 10 .\n1 20 20\n1 30 99\n2 40 .\n2 50 40\n3 60 60\nend\nmerge m:m id using mm_u.dta, update\n",
+        )
+        .unwrap();
+        let dsm = im.dataset.as_ref().unwrap();
+        let id_c = dsm.variable_index("id").unwrap();
+        let mv_c = dsm.variable_index("mv").unwrap();
+        let uv_c = dsm.variable_index("uv").unwrap();
+        let ov_c = dsm.variable_index("ov").unwrap();
+        let mc = dsm.variable_index("_merge").unwrap();
+        let rows: Vec<(Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = dsm
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r[id_c].as_number(),
+                    r[mv_c].as_number(),
+                    r[uv_c].as_number(),
+                    r[ov_c].as_number(),
+                    r[mc].as_number(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (Some(1.0), Some(10.0), Some(100.0), Some(10.0), Some(4.0)),
+                (Some(1.0), Some(20.0), Some(200.0), Some(20.0), Some(3.0)),
+                (Some(1.0), Some(30.0), Some(200.0), Some(99.0), Some(5.0)),
+                (Some(2.0), Some(40.0), Some(300.0), Some(30.0), Some(4.0)),
+                (Some(2.0), Some(50.0), Some(400.0), Some(40.0), Some(3.0)),
+                (Some(3.0), Some(60.0), None, Some(60.0), Some(1.0)),
+                (Some(2.0), Some(50.0), Some(500.0), Some(40.0), Some(5.0)),
+                (Some(4.0), None, Some(600.0), Some(60.0), Some(2.0)),
+            ]
+        );
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 
