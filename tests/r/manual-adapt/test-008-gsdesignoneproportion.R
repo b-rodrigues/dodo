@@ -5,42 +5,34 @@
 # O'Brien-Fleming efficacy plus Hwang-Shih-de Cani futility at uneven looks, and
 # futility-only stopping with the final efficacy bound at the fixed critical value.
 
-oneprop_row <- function(look, vals) {
-  paste0("^\\s*", look, "\\s+", paste(vapply(vals, function(v) {
-    v <- gsub("([.])", "\\\\.", v)
-    v <- gsub("-", "\\-", v)
-    v
-  }, character(1)), collapse = "\\s+"))
-}
-
 oneprop_tags <- function(command, prefix, extras = character()) {
   c(
     command,
     sprintf('display "%s_CMD=" r(cmd)', prefix),
     sprintf('display "%s_METHOD=" r(method)', prefix),
     sprintf('display "%s_TEST=" r(test)', prefix),
-    sprintf('display "%s_ALPHA=" r(alpha)', prefix),
-    sprintf('display "%s_BETA=" r(beta)', prefix),
-    sprintf('display "%s_POWER=" r(power)', prefix),
-    sprintf('display "%s_NLOOKS=" r(nlooks)', prefix),
-    sprintf('display "%s_STOP=" r(stop)', prefix),
-    sprintf('display "%s_ONESIDED=" r(onesided)', prefix),
-    sprintf('display "%s_BINDING=" r(binding)', prefix),
-    sprintf('display "%s_CONTINUITY=" r(continuity)', prefix),
+    sprintf('display "%s_ALPHA=" %%16.12g r(alpha)', prefix),
+    sprintf('display "%s_BETA=" %%16.12g r(beta)', prefix),
+    sprintf('display "%s_POWER=" %%16.12g r(power)', prefix),
+    sprintf('display "%s_NLOOKS=" %%16.12g r(nlooks)', prefix),
+    sprintf('display "%s_STOP=" %%16.12g r(stop)', prefix),
+    sprintf('display "%s_ONESIDED=" %%16.12g r(onesided)', prefix),
+    sprintf('display "%s_BINDING=" %%16.12g r(binding)', prefix),
+    sprintf('display "%s_CONTINUITY=" %%16.12g r(continuity)', prefix),
     sprintf('display "%s_DIRECTION=" r(direction)', prefix),
     sprintf('display "%s_EFFBND=" r(effbnd)', prefix),
     sprintf('display "%s_FUTBND=" r(futbnd)', prefix),
-    sprintf('display "%s_FUTPARAM=" r(futparam)', prefix),
-    sprintf('display "%s_DELTA=" r(delta)', prefix),
-    sprintf('display "%s_DIFF=" r(diff)', prefix),
-    sprintf('display "%s_P0=" r(p0)', prefix),
-    sprintf('display "%s_PA=" r(pa)', prefix),
-    sprintf('display "%s_INFO_RATIO=" r(info_ratio)', prefix),
-    sprintf('display "%s_Z_FIXED=" r(z_fixed)', prefix),
-    sprintf('display "%s_ESS0=" r(ESS0)', prefix),
-    sprintf('display "%s_ESS1=" r(ESS1)', prefix),
-    sprintf('display "%s_N_FIXED=" r(N_fixed)', prefix),
-    sprintf('display "%s_N_MAX=" r(N_max)', prefix),
+    sprintf('display "%s_FUTPARAM=" %%16.12g r(futparam)', prefix),
+    sprintf('display "%s_DELTA=" %%16.12g r(delta)', prefix),
+    sprintf('display "%s_DIFF=" %%16.12g r(diff)', prefix),
+    sprintf('display "%s_P0=" %%16.12g r(p0)', prefix),
+    sprintf('display "%s_PA=" %%16.12g r(pa)', prefix),
+    sprintf('display "%s_INFO_RATIO=" %%16.12g r(info_ratio)', prefix),
+    sprintf('display "%s_Z_FIXED=" %%16.12g r(z_fixed)', prefix),
+    sprintf('display "%s_ESS0=" %%16.12g r(ESS0)', prefix),
+    sprintf('display "%s_ESS1=" %%16.12g r(ESS1)', prefix),
+    sprintf('display "%s_N_FIXED=" %%16.12g r(N_fixed)', prefix),
+    sprintf('display "%s_N_MAX=" %%16.12g r(N_max)', prefix),
     extras
   )
 }
@@ -50,7 +42,6 @@ test_that("gsdesign oneproportion: example 1 score test with Pocock efficacy", {
     "gsdesign oneproportion 0.05 0.111, alpha(0.025) power(0.9) onesided efficacy(pocock)",
     "E1"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Group sequential design for a one-sample proportion test")
@@ -68,8 +59,8 @@ test_that("gsdesign oneproportion: example 1 score test with Pocock efficacy", {
   expect_manual_output_match(res, "N fixed\\s*=\\s*186")
   expect_manual_output_match(res, "N max\\s*=\\s*204")
   expect_manual_output_match(res, "Fixed-study crit\\. value\\s*=\\s*1\\.9600")
-  expect_manual_output_match(res, oneprop_row(1, c("0.50", "2.1783", "0.0147", "102")))
-  expect_manual_output_match(res, oneprop_row(2, c("1.00", "2.1783", "0.0147", "204")))
+  expect_manual_output_match(res, manual_gs_row_regex(1, c("0.50", "2.1783", "0.0147", "102")))
+  expect_manual_output_match(res, manual_gs_row_regex(2, c("1.00", "2.1783", "0.0147", "204")))
   expect_identical(manual_tag(res, "E1_METHOD"), "oneproportion")
   expect_identical(manual_tag(res, "E1_TEST"), "score")
   expect_equal(manual_num(res, "E1_ALPHA"), 0.025)
@@ -98,7 +89,6 @@ test_that("gsdesign oneproportion: example 2 error-spending efficacy and futilit
     "gsdesign oneproportion 0.05 0.111, alpha(0.025) power(0.9) onesided efficacy(errobfleming) futility(hsdecani(-3)) information(50 75 90 100) graphbounds",
     "E2"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Score z test")
@@ -121,7 +111,7 @@ test_that("gsdesign oneproportion: example 2 error-spending efficacy and futilit
     c("1.00", "2.0731", "0.0191", "2.0731", "0.0191", "201")
   )
   for (i in seq_along(rows)) {
-    expect_manual_output_match(res, oneprop_row(i, rows[[i]]))
+    expect_manual_output_match(res, manual_gs_row_regex(i, rows[[i]]))
   }
   expect_identical(manual_tag(res, "E2_EFFBND"), "errobfleming")
   expect_identical(manual_tag(res, "E2_FUTBND"), "hsdecani")
@@ -137,14 +127,18 @@ test_that("gsdesign oneproportion: example 2 error-spending efficacy and futilit
 })
 
 test_that("gsdesign oneproportion: example 3 futility-only stopping and aspent_nofstop matrix", {
-  res <- run_manual_example(c(
-    oneprop_tags(
-      "gsdesign oneproportion 0.05 0.111, alpha(0.025) power(0.9) onesided futility(hsdecani(-3)) information(50 75 90 100) graphbounds",
-      "E3",
-      'matlist r(aspent_nofstop), format(%50.3g)'
+  res <- run_manual_example(oneprop_tags(
+    "gsdesign oneproportion 0.05 0.111, alpha(0.025) power(0.9) onesided futility(hsdecani(-3)) information(50 75 90 100) graphbounds",
+    "E3",
+    c(
+      # Literal format(%50.3g) from Stata 19 adaptgsdesignoneproportion.pdf Example 3.
+      'matlist r(aspent_nofstop), format(%50.3g)',
+      'display "E3_ANF1=" %16.12g el(r(aspent_nofstop),1,1)',
+      'display "E3_ANF2=" %16.12g el(r(aspent_nofstop),2,1)',
+      'display "E3_ANF3=" %16.12g el(r(aspent_nofstop),3,1)',
+      'display "E3_ANF4=" %16.12g el(r(aspent_nofstop),4,1)'
     )
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Score z test")
@@ -157,11 +151,18 @@ test_that("gsdesign oneproportion: example 3 futility-only stopping and aspent_n
   expect_manual_output_match(res, "N fixed\\s*=\\s*186")
   expect_manual_output_match(res, "N max\\s*=\\s*198")
   # First three looks have no efficacy critical value, only futility bounds.
-  expect_manual_output_match(res, paste0("^\\s*1\\s+0\\.50\\s+0\\.2748\\s+0\\.3917\\s+99\\s*$"))
-  expect_manual_output_match(res, paste0("^\\s*2\\s+0\\.75\\s+1\\.1214\\s+0\\.1311\\s+148\\s*$"))
-  expect_manual_output_match(res, paste0("^\\s*3\\s+0\\.90\\s+1\\.6221\\s+0\\.0524\\s+178\\s*$"))
-  expect_manual_output_match(res, oneprop_row(4, c("1.00", "1.9600", "0.0250", "1.9600", "0.0250", "198")))
-  expect_manual_output_match(res, "Look\\s+4\\s+\\.025")
+  expect_manual_output_match(res, manual_gs_row_regex(1, c("0.50", "0.2748", "0.3917", "99")))
+  expect_manual_output_match(res, manual_gs_row_regex(2, c("0.75", "1.1214", "0.1311", "148")))
+  expect_manual_output_match(res, manual_gs_row_regex(3, c("0.90", "1.6221", "0.0524", "178")))
+  expect_manual_output_match(res, manual_gs_row_regex(4, c("1.00", "1.9600", "0.0250", "1.9600", "0.0250", "198")))
+  expect_manual_output_match(res, "Look\\s+1\\s+0\\s*$")
+  expect_manual_output_match(res, "Look\\s+2\\s+0\\s*$")
+  expect_manual_output_match(res, "Look\\s+3\\s+0\\s*$")
+  expect_manual_output_match(res, "Look\\s+4\\s+\\.025\\s*$")
+  expect_equal(manual_num(res, "E3_ANF1"), 0)
+  expect_equal(manual_num(res, "E3_ANF2"), 0)
+  expect_equal(manual_num(res, "E3_ANF3"), 0)
+  expect_equal(manual_num(res, "E3_ANF4"), 0.025, tolerance = 1e-8)
   expect_identical(manual_tag(res, "E3_FUTBND"), "hsdecani")
   expect_equal(manual_num(res, "E3_FUTPARAM"), -3)
   expect_equal(manual_num(res, "E3_NLOOKS"), 4)
@@ -193,16 +194,27 @@ test_that("gsdesign oneproportion oracle: example 1 score fixed sample size and 
   expect_equal(ceiling(n * o$info_ratio), 204)
 })
 
-test_that("gsdesign oneproportion oracle: example 2 error-spending efficacy bounds", {
+test_that("gsdesign oneproportion oracle: example 2 error-spending efficacy and futility solved independently", {
   t4 <- c(50, 75, 90, 100) / 100
-  es <- manual_es_efficacy(t4, "obfleming", 0.025, 0.9, two_sided = FALSE)
-  expect_equal(es$bounds, c(2.9626, 2.3590, 2.1649, 2.0731), tolerance = 5e-4)
-  expect_lt(es$info_ratio, 1.0852)
+  d <- manual_es_design(t4, eff_kind = "obfleming", fut_kind = "hsdecani",
+                        alpha = 0.025, power = 0.9, two_sided = FALSE,
+                        binding = FALSE, fut_gamma = -3)
+  expect_equal(d$eff, c(2.9626, 2.3590, 2.1649, 2.0731), tolerance = 5e-4)
+  expect_equal(d$fut, c(0.2963, 1.1477, 1.6551, 2.0731), tolerance = 5e-4)
+  expect_equal(d$info_ratio, 1.0852, tolerance = 5e-4)
 })
 
-test_that("gsdesign oneproportion oracle: example 3 futility-only final bound is the fixed critical value", {
-  expect_equal(qnorm(1 - 0.025), 1.959964, tolerance = 1e-6)
-  expect_equal(2 * pnorm(-1.959964), 0.05, tolerance = 1e-6)
-  # Futility-only design spends all alpha at the final look: upper tail at 1.959964 is 0.025.
-  expect_equal(1 - pnorm(qnorm(0.975)), 0.025, tolerance = 1e-6)
+test_that("gsdesign oneproportion oracle: example 3 futility-only design solved independently", {
+  p0 <- 0.05
+  pa <- 0.111
+  n <- (qnorm(0.975) * sqrt(p0 * (1 - p0)) +
+          qnorm(0.9) * sqrt(pa * (1 - pa)))^2 / (pa - p0)^2
+  t4 <- c(50, 75, 90, 100) / 100
+  d <- manual_es_design(t4, eff_kind = NULL, fut_kind = "hsdecani",
+                        alpha = 0.025, power = 0.9, two_sided = FALSE,
+                        binding = FALSE, fut_gamma = -3)
+  expect_equal(d$info_ratio, 1.0658, tolerance = 5e-4)
+  expect_equal(d$fut, c(0.2748, 1.1214, 1.6221, 1.9600), tolerance = 5e-4)
+  expect_equal(d$eff[4], qnorm(1 - 0.025), tolerance = 1e-6)
+  expect_equal(ceiling(n * d$info_ratio), 198)
 })

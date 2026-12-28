@@ -5,42 +5,34 @@
 # unknown SD (t test), and Pocock efficacy plus nonbinding Wang-Tsiatis
 # futility bounds.
 
-onemean_row <- function(look, vals) {
-  paste0("^\\s*", look, "\\s+", paste(vapply(vals, function(v) {
-    v <- gsub("([.])", "\\\\.", v)
-    v <- gsub("-", "\\-", v)
-    v
-  }, character(1)), collapse = "\\s+"))
-}
-
 onemean_tags <- function(command, prefix, extras = character()) {
   c(
     command,
     sprintf('display "%s_CMD=" r(cmd)', prefix),
     sprintf('display "%s_METHOD=" r(method)', prefix),
-    sprintf('display "%s_ALPHA=" r(alpha)', prefix),
-    sprintf('display "%s_BETA=" r(beta)', prefix),
-    sprintf('display "%s_POWER=" r(power)', prefix),
-    sprintf('display "%s_NLOOKS=" r(nlooks)', prefix),
-    sprintf('display "%s_STOP=" r(stop)', prefix),
-    sprintf('display "%s_ONESIDED=" r(onesided)', prefix),
-    sprintf('display "%s_BINDING=" r(binding)', prefix),
-    sprintf('display "%s_KNOWNSD=" r(knownsd)', prefix),
+    sprintf('display "%s_ALPHA=" %%16.12g r(alpha)', prefix),
+    sprintf('display "%s_BETA=" %%16.12g r(beta)', prefix),
+    sprintf('display "%s_POWER=" %%16.12g r(power)', prefix),
+    sprintf('display "%s_NLOOKS=" %%16.12g r(nlooks)', prefix),
+    sprintf('display "%s_STOP=" %%16.12g r(stop)', prefix),
+    sprintf('display "%s_ONESIDED=" %%16.12g r(onesided)', prefix),
+    sprintf('display "%s_BINDING=" %%16.12g r(binding)', prefix),
+    sprintf('display "%s_KNOWNSD=" %%16.12g r(knownsd)', prefix),
     sprintf('display "%s_DIRECTION=" r(direction)', prefix),
     sprintf('display "%s_EFFBND=" r(effbnd)', prefix),
     sprintf('display "%s_FUTBND=" r(futbnd)', prefix),
-    sprintf('display "%s_FUTPARAM=" r(futparam)', prefix),
-    sprintf('display "%s_DELTA=" r(delta)', prefix),
-    sprintf('display "%s_DIFF=" r(diff)', prefix),
-    sprintf('display "%s_M0=" r(m0)', prefix),
-    sprintf('display "%s_MA=" r(ma)', prefix),
-    sprintf('display "%s_SD=" r(sd)', prefix),
-    sprintf('display "%s_INFO_RATIO=" r(info_ratio)', prefix),
-    sprintf('display "%s_Z_FIXED=" r(z_fixed)', prefix),
-    sprintf('display "%s_ESS0=" r(ESS0)', prefix),
-    sprintf('display "%s_ESS1=" r(ESS1)', prefix),
-    sprintf('display "%s_N_FIXED=" r(N_fixed)', prefix),
-    sprintf('display "%s_N_MAX=" r(N_max)', prefix),
+    sprintf('display "%s_FUTPARAM=" %%16.12g r(futparam)', prefix),
+    sprintf('display "%s_DELTA=" %%16.12g r(delta)', prefix),
+    sprintf('display "%s_DIFF=" %%16.12g r(diff)', prefix),
+    sprintf('display "%s_M0=" %%16.12g r(m0)', prefix),
+    sprintf('display "%s_MA=" %%16.12g r(ma)', prefix),
+    sprintf('display "%s_SD=" %%16.12g r(sd)', prefix),
+    sprintf('display "%s_INFO_RATIO=" %%16.12g r(info_ratio)', prefix),
+    sprintf('display "%s_Z_FIXED=" %%16.12g r(z_fixed)', prefix),
+    sprintf('display "%s_ESS0=" %%16.12g r(ESS0)', prefix),
+    sprintf('display "%s_ESS1=" %%16.12g r(ESS1)', prefix),
+    sprintf('display "%s_N_FIXED=" %%16.12g r(N_fixed)', prefix),
+    sprintf('display "%s_N_MAX=" %%16.12g r(N_max)', prefix),
     extras
   )
 }
@@ -50,7 +42,6 @@ test_that("gsdesign onemean: example 1 known SD Pocock design with four looks", 
     "gsdesign onemean 0 0.49, sd(1.1) knownsd alpha(0.025) efficacy(pocock) nlooks(4) onesided graphbounds",
     "E1"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Group sequential design for a one-sample mean test")
@@ -72,7 +63,7 @@ test_that("gsdesign onemean: example 1 known SD Pocock design with four looks", 
   fracs <- c("0.25", "0.50", "0.75", "1.00")
   ns <- c("12", "24", "36", "48")
   for (i in 1:4) {
-    expect_manual_output_match(res, onemean_row(i, c(fracs[i], "2.3613", "0.0091", ns[i])))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(fracs[i], "2.3613", "0.0091", ns[i])))
   }
   expect_identical(manual_tag(res, "E1_METHOD"), "onemean")
   expect_equal(manual_num(res, "E1_KNOWNSD"), 1)
@@ -102,7 +93,6 @@ test_that("gsdesign onemean: example 2 unknown SD diff() specification", {
     "gsdesign onemean, diff(0.49) sd(1.1) alpha(0.025) efficacy(pocock) nlooks(4) onesided",
     "E2"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Group sequential design for a one-sample mean test")
@@ -122,10 +112,9 @@ test_that("gsdesign onemean: example 2 unknown SD diff() specification", {
   fracs <- c("0.25", "0.50", "0.75", "1.00")
   ns <- c("13", "25", "38", "50")
   for (i in 1:4) {
-    expect_manual_output_match(res, onemean_row(i, c(fracs[i], "2.3613", "0.0091", ns[i])))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(fracs[i], "2.3613", "0.0091", ns[i])))
   }
-  expect_manual_output_match(res, "Requested information fraction not")
-  expect_manual_output_match(res, "attained\\.")
+  expect_manual_text_match(res, "Requested information fraction not\\s+attained\\.")
   expect_equal(manual_num(res, "E2_KNOWNSD"), 0)
   expect_equal(manual_num(res, "E2_ONESIDED"), 1)
   expect_identical(manual_tag(res, "E2_DIRECTION"), "upper")
@@ -144,7 +133,6 @@ test_that("gsdesign onemean: example 3 Pocock efficacy and nonbinding Wang-Tsiat
     "gsdesign onemean, diff(0.49) sd(1.1) alpha(0.025) efficacy(pocock) futility(wt(0.3)) nlooks(4) onesided graphbounds",
     "E3"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Efficacy:\\s*Pocock")
@@ -163,7 +151,7 @@ test_that("gsdesign onemean: example 3 Pocock efficacy and nonbinding Wang-Tsiat
     c("1.00", "2.3613", "0.0091", "2.3613", "0.0091", "64")
   )
   for (i in seq_along(rows)) {
-    expect_manual_output_match(res, onemean_row(i, rows[[i]]))
+    expect_manual_output_match(res, manual_gs_row_regex(i, rows[[i]]))
   }
   expect_equal(manual_num(res, "E3_STOP"), 2)
   expect_equal(manual_num(res, "E3_BINDING"), 0)
@@ -202,12 +190,15 @@ test_that("gsdesign onemean oracle: fixed sample sizes and Pocock boundaries", {
   expect_equal(ceiling(nt * o$info_ratio), 50)
 })
 
-test_that("gsdesign onemean oracle: example 3 Wang-Tsiatis futility bounds and info ratio", {
+test_that("gsdesign onemean oracle: example 3 Wang-Tsiatis futility solved independently", {
   t4 <- (1:4) / 4
-  o <- manual_classical_efficacy(t4, 0.5, 0.025, 0.8, two_sided = FALSE)
-  # Information ratio 1.5281 gives M = F * info_ratio.
-  M <- o$F * 1.5281
-  fut <- manual_classical_futility(t4, o$C, M, 0.3)
-  expect_equal(fut, c(0.2776, 1.1831, 1.8321, 2.3613), tolerance = 5e-4)
-  expect_equal(ceiling(41.51664 * 1.5281), 64)
+  d <- manual_classical_design(t4, delta_e = 0.5, delta_f = 0.3,
+                               alpha = 0.025, power = 0.8,
+                               two_sided = FALSE, binding = FALSE)
+  expect_equal(d$info_ratio, 1.5281, tolerance = 5e-4)
+  expect_equal(d$eff, rep(2.3613, 4), tolerance = 5e-4)
+  expect_equal(d$fut, c(0.2776, 1.1831, 1.8321, 2.3613), tolerance = 5e-4)
+  nt <- power.t.test(delta = 0.49, sd = 1.1, sig.level = 0.025, power = 0.8,
+                     type = "one.sample", alternative = "one.sided")$n
+  expect_equal(ceiling(nt * d$info_ratio), 64)
 })

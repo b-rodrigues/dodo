@@ -6,44 +6,37 @@
 # log-rank design, and error-spending log-rank bounds with calendar-time
 # information fractions.
 
-gsd_row <- function(look, vals) {
-  paste0("^\\s*", look, "\\s+", paste(vapply(vals, function(v) {
-    v <- gsub("([.])", "\\\\.", v)
-    v <- gsub("-", "\\-", v)
-    v
-  }, character(1)), collapse = "\\s+"))
-}
-
 gsd_tags <- function(command, prefix, extras = character()) {
   c(
     command,
     sprintf('display "%s_CMD=" r(cmd)', prefix),
     sprintf('display "%s_METHOD=" r(method)', prefix),
-    sprintf('display "%s_ALPHA=" r(alpha)', prefix),
-    sprintf('display "%s_BETA=" r(beta)', prefix),
-    sprintf('display "%s_POWER=" r(power)', prefix),
-    sprintf('display "%s_POWER_A=" r(power_a)', prefix),
-    sprintf('display "%s_NLOOKS=" r(nlooks)', prefix),
-    sprintf('display "%s_STOP=" r(stop)', prefix),
-    sprintf('display "%s_ONESIDED=" r(onesided)', prefix),
-    sprintf('display "%s_BINDING=" r(binding)', prefix),
-    sprintf('display "%s_NFRACTIONAL=" r(nfractional)', prefix),
+    sprintf('display "%s_ALPHA=" %%16.12g r(alpha)', prefix),
+    sprintf('display "%s_BETA=" %%16.12g r(beta)', prefix),
+    sprintf('display "%s_POWER=" %%16.12g r(power)', prefix),
+    sprintf('display "%s_POWER_A=" %%16.12g r(power_a)', prefix),
+    sprintf('display "%s_NLOOKS=" %%16.12g r(nlooks)', prefix),
+    sprintf('display "%s_STOP=" %%16.12g r(stop)', prefix),
+    sprintf('display "%s_ONESIDED=" %%16.12g r(onesided)', prefix),
+    sprintf('display "%s_BINDING=" %%16.12g r(binding)', prefix),
+    sprintf('display "%s_NFRACTIONAL=" %%16.12g r(nfractional)', prefix),
     sprintf('display "%s_DIRECTION=" r(direction)', prefix),
     sprintf('display "%s_EFFBND=" r(effbnd)', prefix),
     sprintf('display "%s_FUTBND=" r(futbnd)', prefix),
-    sprintf('display "%s_INFO_RATIO=" r(info_ratio)', prefix),
-    sprintf('display "%s_Z_FIXED=" r(z_fixed)', prefix),
-    sprintf('display "%s_ESS0=" r(ESS0)', prefix),
-    sprintf('display "%s_ESS1=" r(ESS1)', prefix),
-    sprintf('display "%s_N_FIXED=" r(N_fixed)', prefix),
-    sprintf('display "%s_N_FIXEDFRAC=" r(N_fixedfrac)', prefix),
-    sprintf('display "%s_N_MAX=" r(N_max)', prefix),
-    sprintf('display "%s_N1_MAX=" r(N1_max)', prefix),
-    sprintf('display "%s_N2_MAX=" r(N2_max)', prefix),
-    sprintf('display "%s_E_FIXED=" r(E_fixed)', prefix),
-    sprintf('display "%s_E_MAX=" r(E_max)', prefix),
-    sprintf('display "%s_HRATIO=" r(hratio)', prefix),
-    sprintf('display "%s_PRE=" r(Pr_E)', prefix),
+    sprintf('display "%s_INFO_RATIO=" %%16.12g r(info_ratio)', prefix),
+    sprintf('display "%s_Z_FIXED=" %%16.12g r(z_fixed)', prefix),
+    sprintf('display "%s_ESS0=" %%16.12g r(ESS0)', prefix),
+    sprintf('display "%s_ESS1=" %%16.12g r(ESS1)', prefix),
+    sprintf('display "%s_N_FIXED=" %%16.12g r(N_fixed)', prefix),
+    sprintf('display "%s_N_FIXEDFRAC=" %%16.12g r(N_fixedfrac)', prefix),
+    sprintf('display "%s_N_MAX=" %%16.12g r(N_max)', prefix),
+    sprintf('display "%s_N1_MAX=" %%16.12g r(N1_max)', prefix),
+    sprintf('display "%s_N2_MAX=" %%16.12g r(N2_max)', prefix),
+    sprintf('display "%s_E_FIXED=" %%16.12g r(E_fixed)', prefix),
+    sprintf('display "%s_EFRAC_FIXED=" %%16.12g r(Efrac_fixed)', prefix),
+    sprintf('display "%s_E_MAX=" %%16.12g r(E_max)', prefix),
+    sprintf('display "%s_HRATIO=" %%16.12g r(hratio)', prefix),
+    sprintf('display "%s_PRE=" %%16.12g r(Pr_E)', prefix),
     sprintf('display "%s_TEST=" r(test)', prefix),
     sprintf('display "%s_EFFECT=" r(effect)', prefix),
     extras
@@ -51,11 +44,17 @@ gsd_tags <- function(command, prefix, extras = character()) {
 }
 
 test_that("gsdesign: example 1a two-sample means Pocock design with rounded looks", {
-  res <- run_manual_example(gsd_tags(
-    "gsdesign twomeans 0, diff(1) sd(2) knownsds power(0.9) efficacy(pocock) nlooks(5) graphbounds",
-    "E1A"
-  ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+  res <- run_manual_example(c(
+    gsd_tags(
+      "gsdesign twomeans 0, diff(1) sd(2) knownsds power(0.9) efficacy(pocock) nlooks(5) graphbounds",
+      "E1A",
+      c(
+        'display "E1A_DESIGN_ROWS=" %16.12g rowsof(r(design))',
+        'display "E1A_SS_ROWS=" %16.12g rowsof(r(sampsize))'
+      )
+    ),
+    'graph export "bounds.svg", replace'
+  ), allow_gui_noop = FALSE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Group sequential design for a two-sample means test")
@@ -81,7 +80,7 @@ test_that("gsdesign: example 1a two-sample means Pocock design with rounded look
   n1 <- c("21", "41", "61", "82", "102")
   ntot <- c("42", "82", "122", "164", "204")
   for (i in 1:5) {
-    expect_manual_output_match(res, gsd_row(i, c(fracs[i], "-2.4132", "2.4132", "0.0158", n1[i], n1[i], ntot[i])))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(fracs[i], "-2.4132", "2.4132", "0.0158", n1[i], n1[i], ntot[i])))
   }
   expect_identical(manual_tag(res, "E1A_METHOD"), "twomeans")
   expect_equal(manual_num(res, "E1A_ALPHA"), 0.05)
@@ -98,18 +97,24 @@ test_that("gsdesign: example 1a two-sample means Pocock design with rounded look
   expect_equal(manual_num(res, "E1A_ESS0"), 199.00, tolerance = 0.01)
   expect_equal(manual_num(res, "E1A_ESS1"), 115.43, tolerance = 0.01)
   expect_equal(manual_num(res, "E1A_N_FIXED"), 170)
+  expect_equal(manual_num(res, "E1A_N_FIXEDFRAC"), 168.12, tolerance = 0.01)
   expect_equal(manual_num(res, "E1A_N_MAX"), 204)
   expect_equal(manual_num(res, "E1A_N1_MAX"), 102)
   expect_equal(manual_num(res, "E1A_N2_MAX"), 102)
+  expect_equal(manual_num(res, "E1A_DESIGN_ROWS"), 5)
+  expect_equal(manual_num(res, "E1A_SS_ROWS"), 5)
+  expect_manual_plot_saved(res, "bounds.svg")
 })
 
 test_that("gsdesign: example 1b Pocock design with nlooks(equal)", {
   res <- run_manual_example(gsd_tags(
     "gsdesign twomeans 0, diff(1) sd(2) knownsds power(0.9) efficacy(pocock) nlooks(5, equal)",
     "E1B",
-    'display "E1B_POWER_PCT=" r(power_a) * 100'
+    c(
+      'display "E1B_POWER_PCT=" %16.12g (r(power_a) * 100)',
+      'display "E1B_DESIGN_ROWS=" %16.12g rowsof(r(design))'
+    )
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "H0\\s*=\\s*204\\.80")
@@ -122,20 +127,24 @@ test_that("gsdesign: example 1b Pocock design with nlooks(equal)", {
   n1 <- c("21", "42", "63", "84", "105")
   ntot <- c("42", "84", "126", "168", "210")
   for (i in 1:5) {
-    expect_manual_output_match(res, gsd_row(i, c(fracs[i], "-2.4132", "2.4132", "0.0158", n1[i], n1[i], ntot[i])))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(fracs[i], "-2.4132", "2.4132", "0.0158", n1[i], n1[i], ntot[i])))
   }
   expect_equal(manual_num(res, "E1B_POWER_PCT"), 91.020745, tolerance = 1e-4)
   expect_equal(manual_num(res, "E1B_POWER_A"), 0.91020745, tolerance = 1e-6)
+  expect_equal(manual_num(res, "E1B_N_FIXEDFRAC"), 168.12, tolerance = 0.01)
   expect_equal(manual_num(res, "E1B_N_MAX"), 210)
+  expect_equal(manual_num(res, "E1B_DESIGN_ROWS"), 5)
 })
 
 test_that("gsdesign: example 1c fractional sample sizes with nfractional", {
   res <- run_manual_example(gsd_tags(
     "gsdesign twomeans 0, diff(1) sd(2) knownsds nfractional power(0.9) efficacy(pocock) nlooks(5)",
     "E1C",
-    'display "E1C_POWER_PCT=" r(power_a) * 100'
+    c(
+      'display "E1C_POWER_PCT=" %16.12g (r(power_a) * 100)',
+      'display "E1C_DESIGN_ROWS=" %16.12g rowsof(r(design))'
+    )
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "H0\\s*=\\s*197\\.83")
@@ -144,15 +153,19 @@ test_that("gsdesign: example 1c fractional sample sizes with nfractional", {
   expect_manual_output_match(res, "N max\\s*=\\s*202\\.85")
   expect_manual_output_match(res, "N1 max\\s*=\\s*101\\.43")
   expect_manual_output_match(res, "N2 max\\s*=\\s*101\\.43")
-  expect_manual_output_match(res, gsd_row(1, c("0.20", "-2.4132", "2.4132", "0.0158", "20.285", "20.285", "40.571")))
-  expect_manual_output_match(res, gsd_row(2, c("0.40", "-2.4132", "2.4132", "0.0158", "40.571", "40.571", "81.141")))
-  expect_manual_output_match(res, gsd_row(3, c("0.60", "-2.4132", "2.4132", "0.0158", "60.856", "60.856", "121.71")))
-  expect_manual_output_match(res, gsd_row(4, c("0.80", "-2.4132", "2.4132", "0.0158", "81.141", "81.141", "162.28")))
-  expect_manual_output_match(res, gsd_row(5, c("1.00", "-2.4132", "2.4132", "0.0158", "101.43", "101.43", "202.85")))
+  # Stata formats fractional look sample sizes to 5 significant figures (e.g.
+  # 20.285 and 101.43), while header N fixed / N max use fixed 2-decimal format.
+  expect_manual_output_match(res, manual_gs_row_regex(1, c("0.20", "-2.4132", "2.4132", "0.0158", "20.285", "20.285", "40.571")))
+  expect_manual_output_match(res, manual_gs_row_regex(2, c("0.40", "-2.4132", "2.4132", "0.0158", "40.571", "40.571", "81.141")))
+  expect_manual_output_match(res, manual_gs_row_regex(3, c("0.60", "-2.4132", "2.4132", "0.0158", "60.856", "60.856", "121.71")))
+  expect_manual_output_match(res, manual_gs_row_regex(4, c("0.80", "-2.4132", "2.4132", "0.0158", "81.141", "81.141", "162.28")))
+  expect_manual_output_match(res, manual_gs_row_regex(5, c("1.00", "-2.4132", "2.4132", "0.0158", "101.43", "101.43", "202.85")))
   expect_equal(manual_num(res, "E1C_NFRACTIONAL"), 1)
   expect_equal(manual_num(res, "E1C_N_FIXED"), 168.12, tolerance = 0.01)
+  expect_equal(manual_num(res, "E1C_N_FIXEDFRAC"), 168.12, tolerance = 0.01)
   expect_equal(manual_num(res, "E1C_N_MAX"), 202.85, tolerance = 0.01)
   expect_equal(manual_num(res, "E1C_POWER_PCT"), 90.003222, tolerance = 1e-4)
+  expect_equal(manual_num(res, "E1C_DESIGN_ROWS"), 5)
 })
 
 test_that("gsdesign: example 2a Pocock efficacy with nonbinding futility", {
@@ -160,7 +173,6 @@ test_that("gsdesign: example 2a Pocock efficacy with nonbinding futility", {
     "gsdesign twomeans 0, diff(1) sd(2) knownsds power(0.9) efficacy(pocock) futility(pocock) nlooks(5) graphbounds",
     "E2A"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Efficacy:\\s*Pocock")
@@ -173,18 +185,17 @@ test_that("gsdesign: example 2a Pocock efficacy with nonbinding futility", {
   expect_manual_output_match(res, "N1 max\\s*=\\s*135")
   expect_manual_output_match(res, "N2 max\\s*=\\s*135")
   eff_frac <- c("0.20", "0.40", "0.60", "0.80", "1.00")
-  fut_lo <- c("0\\.1490", "0\\.9078", "1\\.4900", "1\\.9808", "2\\.4132")
-  fut_p <- c("0\\.8815", "0\\.3640", "0\\.1362", "0\\.0476", "0\\.0158")
+  fut_hi <- c("0.1490", "0.9078", "1.4900", "1.9808", "2.4132")
+  fut_p <- c("0.8815", "0.3640", "0.1362", "0.0476", "0.0158")
   for (i in 1:5) {
-    expect_manual_output_match(res, paste0(
-      "^\\s*", i, "\\s+", gsub("\\.", "\\\\.", eff_frac[i]),
-      "\\s+-2\\.4132\\s+2\\.4132\\s+0\\.0158\\s+-", fut_lo[i],
-      "\\s+", fut_lo[i], "\\s+", fut_p[i]
-    ))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(
+      eff_frac[i], "-2.4132", "2.4132", "0.0158",
+      paste0("-", fut_hi[i]), fut_hi[i], fut_p[i]
+    )))
   }
   n1 <- c("27", "54", "81", "108", "135")
   for (i in 1:5) {
-    expect_manual_output_match(res, gsd_row(i, c(n1[i], n1[i], as.character(27 * i))))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(n1[i], n1[i], as.character(27 * i))))
   }
   expect_equal(manual_num(res, "E2A_STOP"), 2)
   expect_equal(manual_num(res, "E2A_BINDING"), 0)
@@ -200,7 +211,6 @@ test_that("gsdesign: example 2b Pocock efficacy with binding futility", {
     "gsdesign twomeans 0, diff(1) sd(2) knownsds power(0.9) efficacy(pocock) futility(pocock, binding) nlooks(5)",
     "E2B"
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Futility:\\s*Pocock,\\s*binding")
@@ -212,18 +222,17 @@ test_that("gsdesign: example 2b Pocock efficacy with binding futility", {
   expect_manual_output_match(res, "N1 max\\s*=\\s*130")
   expect_manual_output_match(res, "N2 max\\s*=\\s*130")
   eff_frac <- c("0.20", "0.40", "0.60", "0.80", "1.00")
-  fut_lo <- c("0\\.1290", "0\\.8754", "1\\.4482", "1\\.9310", "2\\.3564")
-  fut_p <- c("0\\.8974", "0\\.3813", "0\\.1476", "0\\.0535", "0\\.0185")
+  fut_hi <- c("0.1290", "0.8754", "1.4482", "1.9310", "2.3564")
+  fut_p <- c("0.8974", "0.3813", "0.1476", "0.0535", "0.0185")
   for (i in 1:5) {
-    expect_manual_output_match(res, paste0(
-      "^\\s*", i, "\\s+", gsub("\\.", "\\\\.", eff_frac[i]),
-      "\\s+-2\\.3564\\s+2\\.3564\\s+0\\.0185\\s+-", fut_lo[i],
-      "\\s+", fut_lo[i], "\\s+", fut_p[i]
-    ))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(
+      eff_frac[i], "-2.3564", "2.3564", "0.0185",
+      paste0("-", fut_hi[i]), fut_hi[i], fut_p[i]
+    )))
   }
   n1 <- c("26", "52", "78", "104", "130")
   for (i in 1:5) {
-    expect_manual_output_match(res, gsd_row(i, c(n1[i], n1[i], as.character(26 * i))))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(n1[i], n1[i], as.character(26 * i))))
   }
   expect_equal(manual_num(res, "E2B_STOP"), 2)
   expect_equal(manual_num(res, "E2B_BINDING"), 1)
@@ -238,14 +247,14 @@ test_that("gsdesign: example 3 BHAT log-rank design with O'Brien-Fleming efficac
     "gsdesign logrank 0.8254 0.8625, power(0.9) efficacy(obfleming) nlooks(7) graphbounds",
     "E3",
     c(
-      'display "E3_S1=" r(s1)',
-      'display "E3_S2=" r(s2)',
-      'display "E3_DELTA=" r(delta)',
-      'display "E3_N1MAX=" r(N1_max)',
-      'display "E3_N2MAX=" r(N2_max)'
+      'display "E3_S1=" %16.12g r(s1)',
+      'display "E3_S2=" %16.12g r(s2)',
+      'display "E3_DELTA=" %16.12g r(delta)',
+      'display "E3_N1MAX=" %16.12g r(N1_max)',
+      'display "E3_N2MAX=" %16.12g r(N2_max)',
+      'display "E3_DESIGN_ROWS=" %16.12g rowsof(r(design))'
     )
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Group sequential design for two-sample comparison of survivor functions")
@@ -278,7 +287,7 @@ test_that("gsdesign: example 3 BHAT log-rank design with O'Brien-Fleming efficac
     c("1.00", "-2.0633", "2.0633", "0.0391", "648")
   )
   for (i in seq_along(rows)) {
-    expect_manual_output_match(res, gsd_row(i, rows[[i]]))
+    expect_manual_output_match(res, manual_gs_row_regex(i, rows[[i]]))
   }
   expect_identical(manual_tag(res, "E3_METHOD"), "logrank")
   expect_identical(manual_tag(res, "E3_TEST"), "Freedman")
@@ -296,11 +305,13 @@ test_that("gsdesign: example 3 BHAT log-rank design with O'Brien-Fleming efficac
   expect_equal(manual_num(res, "E3_ESS1"), 459.40, tolerance = 0.01)
   expect_equal(manual_num(res, "E3_INFO_RATIO"), 1.0323, tolerance = 5e-4)
   expect_equal(manual_num(res, "E3_E_FIXED"), 628)
+  expect_equal(manual_num(res, "E3_EFRAC_FIXED"), 627.6352, tolerance = 0.01)
   expect_equal(manual_num(res, "E3_E_MAX"), 648)
   expect_equal(manual_num(res, "E3_N_FIXED"), 4024)
   expect_equal(manual_num(res, "E3_N_MAX"), 4152)
   expect_equal(manual_num(res, "E3_N1_MAX"), 2076)
   expect_equal(manual_num(res, "E3_N2_MAX"), 2076)
+  expect_equal(manual_num(res, "E3_DESIGN_ROWS"), 7)
 })
 
 test_that("gsdesign: example 4 BHAT log-rank design with error-spending efficacy", {
@@ -308,14 +319,13 @@ test_that("gsdesign: example 4 BHAT log-rank design with error-spending efficacy
     'gsdesign logrank 0.8254 0.8625, power(0.9) efficacy(errobfleming) information(11 16 21 28 34 40 48) graphbounds(xdiminformation xtitle("Months"))',
     "E4",
     c(
-      'display "E4_S1=" r(s1)',
-      'display "E4_S2=" r(s2)',
-      'display "E4_DELTA=" r(delta)',
-      'display "E4_N1MAX=" r(N1_max)',
-      'display "E4_N2MAX=" r(N2_max)'
+      'display "E4_S1=" %16.12g r(s1)',
+      'display "E4_S2=" %16.12g r(s2)',
+      'display "E4_DELTA=" %16.12g r(delta)',
+      'display "E4_N1MAX=" %16.12g r(N1_max)',
+      'display "E4_N2MAX=" %16.12g r(N2_max)'
     )
   ))
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Log-rank test, Freedman method")
@@ -345,7 +355,7 @@ test_that("gsdesign: example 4 BHAT log-rank design with error-spending efficacy
     c("1.00", "-2.0473", "2.0473", "0.0406", "646")
   )
   for (i in seq_along(rows)) {
-    expect_manual_output_match(res, gsd_row(i, rows[[i]]))
+    expect_manual_output_match(res, manual_gs_row_regex(i, rows[[i]]))
   }
   expect_identical(manual_tag(res, "E4_METHOD"), "logrank")
   expect_identical(manual_tag(res, "E4_EFFBND"), "errobfleming")
@@ -356,6 +366,7 @@ test_that("gsdesign: example 4 BHAT log-rank design with error-spending efficacy
   expect_equal(manual_num(res, "E4_ESS1"), 461.13, tolerance = 0.01)
   expect_equal(manual_num(res, "E4_INFO_RATIO"), 1.0280, tolerance = 5e-4)
   expect_equal(manual_num(res, "E4_E_FIXED"), 628)
+  expect_equal(manual_num(res, "E4_EFRAC_FIXED"), 627.6352, tolerance = 0.01)
   expect_equal(manual_num(res, "E4_E_MAX"), 646)
   expect_equal(manual_num(res, "E4_N_MAX"), 4136)
   expect_equal(manual_num(res, "E4_N1_MAX"), 2068)
@@ -391,7 +402,28 @@ test_that("gsdesign oracle: example 1b equal increments multiply each look up to
   expect_equal(2 * 5 * ceiling(101.43 / 5), 210)
 })
 
-test_that("gsdesign oracle: example 3 BHAT fixed events, sample size, and O'Brien-Fleming bounds", {
+test_that("gsdesign oracle: examples 2a and 2b Pocock futility (nonbinding and binding)", {
+  t5 <- (1:5) / 5
+  F_n <- 4 * (qnorm(0.975) + qnorm(0.9))^2 * 2^2
+
+  d2a <- manual_classical_design(t5, delta_e = 0.5, delta_f = 0.5,
+                                 alpha = 0.05, power = 0.9,
+                                 two_sided = TRUE, binding = FALSE)
+  expect_equal(d2a$info_ratio, 1.5966, tolerance = 5e-4)
+  expect_equal(d2a$eff, rep(2.4132, 5), tolerance = 5e-4)
+  expect_equal(d2a$fut, c(0.1490, 0.9078, 1.4900, 1.9808, 2.4132), tolerance = 5e-4)
+  expect_equal(2 * ceiling(F_n * d2a$info_ratio / 2), 270)
+
+  d2b <- manual_classical_design(t5, delta_e = 0.5, delta_f = 0.5,
+                                 alpha = 0.05, power = 0.9,
+                                 two_sided = TRUE, binding = TRUE)
+  expect_equal(d2b$info_ratio, 1.5453, tolerance = 5e-4)
+  expect_equal(d2b$eff, rep(2.3564, 5), tolerance = 5e-4)
+  expect_equal(d2b$fut, c(0.1290, 0.8754, 1.4482, 1.9310, 2.3564), tolerance = 5e-4)
+  expect_equal(2 * ceiling(F_n * d2b$info_ratio / 2), 260)
+})
+
+test_that("gsdesign oracle: example 3 BHAT fixed events, sample size, and rounded-look ESS", {
   hr <- log(0.8625) / log(0.8254)
   expect_equal(hr, 0.7709, tolerance = 5e-5)
   Efix <- (qnorm(0.975) + qnorm(0.9))^2 * (1 + hr)^2 / (1 - hr)^2
@@ -406,12 +438,14 @@ test_that("gsdesign oracle: example 3 BHAT fixed events, sample size, and O'Brie
   expect_equal(o$bounds, c(5.4590, 3.8601, 3.1518, 2.7295, 2.4413, 2.2286, 2.0633), tolerance = 5e-4)
   expect_equal(o$info_ratio, 1.0323, tolerance = 5e-4)
 
-  # Expected events under H0/Ha (rounding of displayed maximum events accounts
-  # for ~0.2 event differences from the printed table).
-  p0 <- manual_gs_probs(t7, -o$bounds, o$bounds, ignore_futility = TRUE, mu = 0)
-  p1 <- manual_gs_probs(t7, -o$bounds, o$bounds, ignore_futility = TRUE, mu = sqrt(o$M))
-  expect_equal(manual_expected_info(t7, p0$eff, Efix * o$info_ratio), 642.71, tolerance = 0.5)
-  expect_equal(manual_expected_info(t7, p1$eff, Efix * o$info_ratio), 459.40, tolerance = 0.5)
+  # Stata computes ESS0 and ESS1 from the rounded look-by-look events and
+  # attained information fractions Ek / Emax.
+  Ek <- c(93, 186, 278, 371, 463, 556, 648)
+  tk <- Ek / Ek[7]
+  p0 <- manual_gs_probs(tk, -o$eff, o$eff, ignore_futility = TRUE, mu = 0)
+  p1 <- manual_gs_probs(tk, -o$eff, o$eff, ignore_futility = TRUE, mu = sqrt(o$F * Ek[7] / Efix))
+  expect_equal(manual_expected_sample_size(Ek, p0$eff), 642.71, tolerance = 0.01)
+  expect_equal(manual_expected_sample_size(Ek, p1$eff), 459.40, tolerance = 0.01)
 })
 
 test_that("gsdesign oracle: example 4 error-spending O'Brien-Fleming bounds and info ratio", {
