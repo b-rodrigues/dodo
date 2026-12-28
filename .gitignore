@@ -24,3 +24,7 @@
 /corpus/projects/*
 /tests/r/testthat/test-stata-enriched-batch[5-9].R
 /tests/r/testthat/test-stata-enriched-batch[12][0-9].R
+
+# Stata Press Bayesian manual example datasets (downloaded on demand)
+/tests/r/manual-bayes/data/*.dta
+/tests/r/manual-bayes/data/*.dta.zip
