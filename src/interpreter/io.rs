@@ -3191,8 +3191,13 @@ fn read_xlsx_col_formats(
             .unwrap_or(styles_xml.len());
         let xfs = &styles_xml[xf_start..xf_end];
         let mut p = 0usize;
-        while let Some(idx) = xfs[p..].find("<xf ") {
+        while let Some(idx) = xfs[p..].find("<xf") {
             let abs = p + idx;
+            let after_xf = xfs.as_bytes().get(abs + 3).copied();
+            if !matches!(after_xf, Some(b' ' | b'>' | b'/' | b'\t' | b'\r' | b'\n')) {
+                p = abs + 3;
+                continue;
+            }
             let end = xfs[abs..].find('>').map(|e| abs + e).unwrap_or(xfs.len());
             let tag = &xfs[abs..end];
             let id = extract_xml_attr(tag, "numFmtId")
@@ -3213,6 +3218,9 @@ fn read_xlsx_col_formats(
         if let Some(cell_ref) = extract_xml_attr(tag, "r") {
             let letters: String = cell_ref.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
             let row_num = cell_ref[letters.len()..].parse::<u32>().unwrap_or(0);
+            if row_num > target_r {
+                break;
+            }
             if row_num == target_r {
                 let mut col_idx = 0u32;
                 for ch in letters.bytes() {

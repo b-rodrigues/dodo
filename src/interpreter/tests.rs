@@ -6108,3 +6108,180 @@ fn review_round_deep_pass_fixes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn deep_review_pr12_final_regressions() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_deep_review_final_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+    let sub = dir.join("subdir");
+    let _ = fs::create_dir_all(&sub);
+    fs::write(sub.join("a.dta"), b"stub").unwrap();
+    fs::write(sub.join("b.txt"), b"stub").unwrap();
+
+    // 1. Lexer preserves shell globs with /*/*/ and does not treat `shellcmd` as shell.
+    let lines_bang = crate::lexer::prepare_lines("!rm -rf build/*/*/");
+    assert_eq!(lines_bang[0], "!rm -rf build/*/*/");
+    let lines_shell = crate::lexer::prepare_lines("shell ls a/*/*/");
+    assert_eq!(lines_shell[0], "shell ls a/*/*/");
+    let lines_shellcmd = crate::lexer::prepare_lines("shellcmd /* comment\n*/ x");
+    assert_eq!(lines_shellcmd.len(), 1);
+    assert_eq!(lines_shellcmd[0].trim(), "shellcmd x");
+
+    // 2. Two Interpreters on the same thread have independent collections & collect settings.
+    let mut i1 = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 100_000,
+        max_loop_iters: 100_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    i1.exec_snippet("collect create c1\nset collect_double off\n").unwrap();
+    let mut i2 = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 100_000,
+        max_loop_iters: 100_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    i2.exec_snippet("assert c(collect_double) == \"on\"\n").unwrap();
+    i1.exec_snippet("collect set c1\nassert c(collect_double) == \"off\"\n").unwrap();
+
+    // 3. Mata `pinv()` handles rank-deficient, zero, tall, wide, and empty matrices.
+    i1.exec_snippet(
+        "mata:\n\
+         A = (1, 2 \\ 2, 4)\n\
+         P = pinv(A)\n\
+         assert(mreldif(A * P * A, A) < 1e-10)\n\
+         Z = J(3, 3, 0)\n\
+         assert(all(pinv(Z) :== 0))\n\
+         T = (1, 0 \\ 0, 2 \\ 1, 2)\n\
+         PT = pinv(T)\n\
+         assert(mreldif(T * PT * T, T) < 1e-10)\n\
+         W = T'\n\
+         PW = pinv(W)\n\
+         assert(mreldif(W * PW * W, W) < 1e-10)\n\
+         E = J(0, 3, .)\n\
+         PE = pinv(E)\n\
+         assert(rows(PE) == 3 & cols(PE) == 0)\n\
+         end\n",
+    )
+    .unwrap();
+
+    // 4. `collect export` refuses to overwrite a dangling symlink.
+    #[cfg(unix)]
+    {
+        let dangling = dir.join("dangling.md");
+        let _ = std::os::unix::fs::symlink(dir.join("nonexistent_target.md"), &dangling);
+        i1.exec_snippet("clear\ninput x\n1\n2\nend\ncollect: summarize x\n").unwrap();
+        let err = i1.exec_snippet("collect export dangling.md, replace\n").unwrap_err();
+        assert!(err.contains("symlink") || err.contains("603"), "got: {err}");
+    }
+
+    // 5. `%td`/`%tc` format tokens (`Dayname`, `dayname`, `Day`, `day`, `am`/`AM`) and `clock()` vs `Clock()`.
+    let d_wed = crate::expression::format_with_stata_fmt(21915.0, "%tdDayname"); // 2020-01-01 (Wednesday)
+    assert_eq!(d_wed, "Wednesday");
+    assert_eq!(crate::expression::format_with_stata_fmt(21915.0, "%tddayname"), "wednesday");
+    assert_eq!(crate::expression::format_with_stata_fmt(21915.0, "%tdDay"), "Wed");
+    assert_eq!(crate::expression::format_with_stata_fmt(21915.0, "%tdday"), "wed");
+    let tc_pm = 21915.0 * 86_400_000.0 + 15.0 * 3_600_000.0; // 15:00
+    assert_eq!(crate::expression::format_with_stata_fmt(tc_pm, "%tcDayname_HH:MM_AM"), "Wednesday 15:00 PM");
+    i1.exec_snippet(
+        "assert missing(clock(\"31dec2016 23:59:60\", \"DMYhms\"))\n\
+         assert !missing(Clock(\"31dec2016 23:59:60\", \"DMYhms\"))\n",
+    )
+    .unwrap();
+
+    // 6. `dir subdir/*.dta` works and sandbox rejects `dir ../*`.
+    i1.exec_snippet("dir subdir/*.dta\n").unwrap();
+    let err_dir = i1.exec_snippet("dir ../*\n").unwrap_err();
+    assert!(err_dir.contains("sandbox violation"), "got: {err_dir}");
+
+    // 7. Sort-order invalidation for in-place `recode`, `mvdecode`, `mvencode`, `dyngen`, `splitsample, replace`.
+    for cmd in [
+        "recode x (1 = 99)",
+        "mvdecode x, mv(1 = .a)",
+        "mvencode x, mv(. = 99)",
+        "splitsample, gen(x, replace) nsplit(2) rseed(1)",
+    ] {
+        i1.exec_snippet(&format!(
+            "clear\ninput x\n1\n2\n3\n.\nend\nsort x\n{cmd}\n"
+        ))
+        .unwrap();
+        let ds = i1.dataset.as_ref().unwrap();
+        assert!(ds.sort_order.is_empty(), "expected sort_order cleared after `{cmd}`");
+    }
+    i1.exec_snippet(
+        "clear\ninput x\n1\n2\n3\nend\nsort x\n\
+         quietly dyngen {\n  update x = 10 - x\n}\n",
+    )
+    .unwrap();
+    assert!(i1.dataset.as_ref().unwrap().sort_order.is_empty());
+
+    // 8. `range` accepts spaced expressions and sets `c(changed) == 1`.
+    i1.exec_snippet(
+        "clear\nrange theta 0 (2 * _pi) 5\n\
+         assert _N == 5\n\
+         assert c(changed) == 1\n\
+         assert abs(theta[5] - 2 * _pi) < 1e-5\n",
+    )
+    .unwrap();
+
+    // 9. `bysort id: dyngen { ... }` sets `_n` within each `id` group.
+    i1.exec_snippet(
+        "clear\ninput id x\n1 10\n1 20\n2 100\n2 200\nend\n\
+         bysort id: dyngen {\n  update x = _n\n}\n\
+         assert x[1] == 1\nassert x[2] == 2\nassert x[3] == 1\nassert x[4] == 2\n",
+    )
+    .unwrap();
+
+    // 10. `set level 90` flows into collected CI label.
+    i1.exec_snippet(
+        "clear\ninput y x\n1 1\n2 2\n3 4\n4 5\n5 7\nend\n\
+         set level 90\n\
+         collect create ci90\n\
+         collect: regress y x\n\
+         collect label list result _r_ci, all\n\
+         set level 95\n",
+    )
+    .unwrap();
+    assert!(i1.collections.collections.get("ci90").is_some_and(|c| (c.ci_level - 90.0).abs() < 1e-9));
+
+    // 11. `notes` precedence with a variable named `dta`, `notes renumber`, and unknown subcmd error.
+    i1.exec_snippet(
+        "clear\ninput dta\n1\nend\n\
+         notes dta: var note 1\n\
+         notes dta: var note 2\n\
+         notes dta: var note 3\n\
+         notes drop dta in 2\n\
+         notes renumber dta\n",
+    )
+    .unwrap();
+    let ds = i1.dataset.as_ref().unwrap();
+    assert!(
+        ds.characteristics
+            .iter()
+            .any(|c| c.target().as_variable_name() == "dta" && c.name() == "note2" && c.value() == "var note 3")
+    );
+    let err_notes = i1.exec_snippet("notes boguscmd\n").unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_notes).1, Some(198));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

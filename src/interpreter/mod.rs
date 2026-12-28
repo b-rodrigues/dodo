@@ -231,6 +231,7 @@ enum Stmt {
     DyngenBlock {
         body: Vec<Stmt>,
         qualifiers: String,
+        by_prefix: Option<String>,
     },
 }
 
@@ -477,6 +478,8 @@ pub struct Interpreter {
     command_history: Vec<String>,
     results_buffer: Vec<String>,
     forecast_models: forecast::ForecastState,
+    collections: table_collect::CollectionStore,
+    collect_settings: table_collect::CollectSettings,
 }
 
 impl Drop for Interpreter {
@@ -491,7 +494,6 @@ impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
         coef_table::reset_display_settings();
-        table_collect::reset_collections();
         let cwd = options.workdir.clone();
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
@@ -596,6 +598,8 @@ impl Interpreter {
             command_history: Vec::new(),
             results_buffer: Vec::new(),
             forecast_models: forecast::ForecastState::default(),
+            collections: table_collect::CollectionStore::default(),
+            collect_settings: table_collect::CollectSettings::default(),
         }
     }
 
@@ -1050,8 +1054,12 @@ impl Interpreter {
                         return Ok(flow);
                     }
                 }
-                Stmt::DyngenBlock { body, qualifiers } => {
-                    self.exec_dyngen(body, qualifiers)?;
+                Stmt::DyngenBlock {
+                    body,
+                    qualifiers,
+                    by_prefix,
+                } => {
+                    self.exec_dyngen(body, qualifiers, by_prefix.as_deref())?;
                 }
             }
         }
@@ -1429,7 +1437,7 @@ impl Interpreter {
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
-                | "separate" | "xtset" | "tsset" | "svyset" => {
+                | "separate" | "xtset" | "tsset" | "svyset" | "range" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -4984,6 +4992,7 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.collect_settings = Some(&self.collect_settings);
         env
     }
 
@@ -5089,6 +5098,7 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.collect_settings = Some(&self.collect_settings);
         env
     }
 
@@ -5906,13 +5916,13 @@ impl Interpreter {
             "collect_double" | "collect_warn" | "collect_label" | "collect_style"
             | "dtable_style" | "etable_style" | "table_style" | "tabulate_style" => {
                 let (val, _) = split_comma(value);
-                table_collect::set_collect_setting(&setting, strip_quotes(val.trim()))
+                self.collect_settings.set(&setting, strip_quotes(val.trim()))
             }
             "tabulate" => {
                 let (val, _) = split_comma(value);
                 let (sub, rest_v) = split_word(val.trim());
                 if sub.eq_ignore_ascii_case("comps") {
-                    table_collect::set_collect_setting("tabulate_comps", strip_quotes(rest_v.trim()))
+                    self.collect_settings.set("tabulate_comps", strip_quotes(rest_v.trim()))
                 } else {
                     Err(rc_err(198, format!("invalid set tabulate subcommand '{sub}'")))
                 }
@@ -5922,12 +5932,12 @@ impl Interpreter {
                 let trimmed = val.trim();
                 let low = trimmed.to_ascii_lowercase();
                 if low.starts_with("tab comps ") {
-                    table_collect::set_collect_setting(
+                    self.collect_settings.set(
                         "svy_tab_comps",
                         strip_quotes(trimmed["tab comps ".len()..].trim()),
                     )
                 } else if low.starts_with("tabulate comps ") {
-                    table_collect::set_collect_setting(
+                    self.collect_settings.set(
                         "svy_tab_comps",
                         strip_quotes(trimmed["tabulate comps ".len()..].trim()),
                     )

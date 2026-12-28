@@ -413,15 +413,21 @@ impl Interpreter {
             }
         }
         let pat = strip_quotes(main.trim());
-        let ok_pat = if pat.is_empty() { "*" } else { pat };
-        let Ok(entries) = fs::read_dir(&self.cwd) else {
-            return Err(rc_err(601, format!("cannot read directory {}", self.cwd.display())));
+        let (dir_path, file_pat) = if let Some((dir_part, base_pat)) = pat.rsplit_once('/') {
+            let dir_str = if dir_part.is_empty() { "/" } else { dir_part };
+            (self.resolve_path(dir_str)?, base_pat)
+        } else {
+            (self.cwd.clone(), pat)
+        };
+        let ok_pat = if file_pat.is_empty() { "*" } else { file_pat };
+        let Ok(entries) = fs::read_dir(&dir_path) else {
+            return Err(rc_err(601, format!("cannot read directory {}", dir_path.display())));
         };
         let mut matched: Vec<(String, u64, bool)> = entries
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                if pat.is_empty() && name.starts_with('.') {
+                if file_pat.is_empty() && name.starts_with('.') {
                     return None;
                 }
                 if !glob_match(ok_pat, &name) {
@@ -1191,6 +1197,10 @@ impl Interpreter {
             for (r, val) in assignments.into_iter().enumerate() {
                 ds.rows[r][col] = val;
             }
+            if ds.sort_order.contains(&(col as u32)) {
+                ds.sort_order.clear();
+            }
+            ds.sort_preserve_tags.clear();
         } else {
             let stype = if k <= 100 {
                 VariableType::Byte
@@ -1670,7 +1680,79 @@ impl Interpreter {
 
     /// `[D] dyngen { update var = exp [, missval(#)] ... }`
     /// Evaluates coupled updates observation by observation in row order.
-    pub(super) fn exec_dyngen(&mut self, body: &[Stmt], block_qual_str: &str) -> Result<(), String> {
+    pub(super) fn exec_dyngen(
+        &mut self,
+        body: &[Stmt],
+        block_qual_str: &str,
+        by_prefix: Option<&str>,
+    ) -> Result<(), String> {
+        let prev_groups = if let Some(bp) = by_prefix {
+            let (first_word, after_by) = split_word(bp.trim());
+            let low_first = first_word.to_ascii_lowercase();
+            let mut do_sort = matches!(low_first.as_str(), "bys" | "byso" | "bysor" | "bysort");
+            let (prefix, by_opts) = split_comma(after_by.trim());
+            let prefix = prefix.trim();
+            for opt in split_option_tokens(by_opts) {
+                if matches!(opt.to_ascii_lowercase().as_str(), "s" | "so" | "sor" | "sort") {
+                    do_sort = true;
+                }
+            }
+            let (group_part, within_part) = if let Some(open) = find_top_level_char(prefix, '(') {
+                let close = prefix
+                    .rfind(')')
+                    .ok_or_else(|| rc_err(198, format!("unclosed '(' in by prefix: {prefix}")))?;
+                (&prefix[..open], &prefix[open + 1..close])
+            } else {
+                (prefix, "")
+            };
+            let group_names = split_names(group_part);
+            if group_names.is_empty() {
+                return Err(rc_err(198, "by/bysort requires at least one grouping variable"));
+            }
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mut group_columns = Vec::new();
+            let mut sort_columns = Vec::new();
+            for name in group_names {
+                let col = ds.column_index(&name)?;
+                group_columns.push(col);
+                sort_columns.push(col);
+            }
+            for name in split_names(within_part) {
+                let col = ds.column_index(&name)?;
+                sort_columns.push(col);
+            }
+            if do_sort {
+                let keys: Vec<(usize, bool)> = sort_columns.iter().map(|&c| (c, true)).collect();
+                ds.sort_rows(&keys);
+            } else {
+                for pair in ds.rows.windows(2) {
+                    for &column in &group_columns {
+                        match crate::dataset::compare_cells(&pair[0][column], &pair[1][column]) {
+                            std::cmp::Ordering::Greater => {
+                                return Err(rc_err(5, "not sorted"));
+                            }
+                            std::cmp::Ordering::Equal => {}
+                            std::cmp::Ordering::Less => break,
+                        }
+                    }
+                }
+            }
+            let grouping = compute_grouping(ds, &group_columns, false);
+            Some(self.active_groups.replace(grouping))
+        } else {
+            None
+        };
+        let res = self.exec_dyngen_inner(body, block_qual_str);
+        if let Some(prev) = prev_groups {
+            self.active_groups = prev;
+        }
+        res
+    }
+
+    fn exec_dyngen_inner(&mut self, body: &[Stmt], block_qual_str: &str) -> Result<(), String> {
         let (_, block_quals) = split_qualifiers(block_qual_str.trim())?;
         // Parse each `update var = exp [if] [in] [, missval(val)]` line
         let mut updates: Vec<(usize, String, Qualifiers, Option<String>)> = Vec::new();
@@ -1780,6 +1862,10 @@ impl Interpreter {
                 let ds = self.dataset.as_mut().unwrap();
                 let stype = ds.variables[*col].storage_type;
                 ds.rows[r][*col] = crate::dataset::coerce_cell(evaluated, stype);
+                if ds.sort_order.contains(&(*col as u32)) {
+                    ds.sort_order.clear();
+                }
+                ds.sort_preserve_tags.clear();
             }
         }
         self.data_changed = true;
@@ -2037,6 +2123,9 @@ impl Interpreter {
             k
         });
         let deleted = before - ds.rows.len();
+        if deleted > 0 {
+            ds.sort_preserve_tags.clear();
+        }
         self.data_changed = true;
         if !quiet && !self.options.quiet {
             let noun = if deleted == 1 {

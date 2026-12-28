@@ -543,7 +543,8 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
             "lsens", "nproc", "overid", "predict", "se", "summarize", "vce", "vif",
         ]),
         "frame" | "frames" => Some(&[
-            "change", "copy", "create", "dir", "drop", "list", "post", "put", "rename", "reset",
+            "change", "copy", "create", "cwf", "describe", "dir", "drop", "list", "mkf", "modify",
+            "post", "put", "putlabel", "pwf", "rename", "reset", "save", "use",
         ]),
         "frlink" => Some(&["1:1", "m:1"]),
         "label" | "lab" | "la" => Some(&[
@@ -569,9 +570,9 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "fvset" => Some(&["base", "clear", "design", "report"]),
         "npregress" => Some(&["kernel", "series"]),
         "collect" => Some(&[
-            "clear", "composite", "copy", "create", "dims", "dir", "drop", "export", "get",
-            "label", "layout", "levelsof", "notes", "preview", "query", "recode", "remap",
-            "rename", "save", "set", "stars", "style", "title", "use",
+            "clear", "combine", "composite", "copy", "create", "dims", "dir", "drop", "export",
+            "fromframe", "get", "keep", "label", "layout", "levelsof", "notes", "preview", "query",
+            "recode", "remap", "rename", "save", "set", "stars", "style", "title", "unget", "use",
         ]),
         "import" => Some(&["dbase", "delimited", "excel", "sasxport5"]),
         "export" => Some(&["delimited", "excel"]),
@@ -614,6 +615,11 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "timer" => Some(&["clear", "list", "off", "on"]),
         "notes" | "note" => Some(&["drop", "list", "renumber", "replace", "search"]),
         "snapshot" => Some(&["erase", "label", "list", "restore", "save"]),
+        "bcal" => Some(&["check", "create", "describe", "dir", "load"]),
+        "vl" => Some(&[
+            "clear", "create", "dir", "drop", "label", "list", "modify", "move", "rebuild", "set",
+            "substitute",
+        ]),
         "fralias" => Some(&["add", "describe"]),
         "power" => Some(&["onemean", "oneproportion", "twomeans", "twoproportions"]),
         "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),

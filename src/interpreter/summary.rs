@@ -2292,6 +2292,7 @@ impl Interpreter {
                 if let Some((cname, cappend)) = collect_opt {
                     let eff_append = cappend || group_idx > 0;
                     super::table_collect::populate_tabulate_twoway_collection(
+                        &mut self.collections,
                         dataset,
                         row_var,
                         col_var,

@@ -6321,21 +6321,56 @@ impl Interpreter {
     /// Stata `[D] range`: generate numerical range `varname` from `#first` to `#last`
     /// with optional `#obs` (defaulting to current `_N`).
     pub(super) fn exec_range(&mut self, rest: &str) -> Result<(), String> {
-        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        let mut tokens: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut paren_depth = 0usize;
+        let mut in_quote = false;
+        for ch in rest.chars() {
+            if in_quote {
+                cur.push(ch);
+                if ch == '"' {
+                    in_quote = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => {
+                    in_quote = true;
+                    cur.push(ch);
+                }
+                '(' => {
+                    paren_depth += 1;
+                    cur.push(ch);
+                }
+                ')' => {
+                    paren_depth = paren_depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                c if c.is_whitespace() && paren_depth == 0 => {
+                    if !cur.is_empty() {
+                        tokens.push(std::mem::take(&mut cur));
+                    }
+                }
+                _ => cur.push(ch),
+            }
+        }
+        if !cur.is_empty() {
+            tokens.push(cur);
+        }
         if tokens.len() < 3 || tokens.len() > 4 {
             return Err(rc_err(198, "range syntax: range varname #first #last [#obs]"));
         }
-        let vname = tokens[0].to_string();
+        let vname = tokens[0].clone();
         let env = self.scalar_env();
         let first: f64 = tokens[1]
             .parse()
             .ok()
-            .or_else(|| evaluate(tokens[1], &env).ok()?.as_number())
+            .or_else(|| evaluate(&tokens[1], &env).ok()?.as_number())
             .ok_or_else(|| rc_err(198, format!("invalid range start: {}", tokens[1])))?;
         let last: f64 = tokens[2]
             .parse()
             .ok()
-            .or_else(|| evaluate(tokens[2], &env).ok()?.as_number())
+            .or_else(|| evaluate(&tokens[2], &env).ok()?.as_number())
             .ok_or_else(|| rc_err(198, format!("invalid range end: {}", tokens[2])))?;
         let cur_n = self.dataset.as_ref().map(|d| d.row_count()).unwrap_or(0);
         let n_obs: usize = if let Some(n_tok) = tokens.get(3) {
@@ -6408,6 +6443,7 @@ impl Interpreter {
             };
             ds.rows[r].push(cell);
         }
+        self.data_changed = true;
         Ok(())
     }
 

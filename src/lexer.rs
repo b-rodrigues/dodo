@@ -143,11 +143,43 @@ fn parse_delimit_directive(trimmed: &str) -> Option<Delimiter> {
     }
 }
 
-fn line_starts_with_file_or_shell_cmd(cleaned_prefix: &str) -> bool {
+fn line_starts_with_shell_cmd(cleaned_prefix: &str) -> bool {
     let trimmed = cleaned_prefix.trim_start();
     if trimmed.starts_with('!') {
         return true;
     }
+    for w in trimmed.split_whitespace() {
+        let low = w.trim_end_matches(':').to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            "qui"
+                | "quie"
+                | "quiet"
+                | "quietl"
+                | "quietly"
+                | "cap"
+                | "capt"
+                | "captu"
+                | "captur"
+                | "capture"
+                | "noi"
+                | "nois"
+                | "noisi"
+                | "noisil"
+                | "noisily"
+        ) {
+            continue;
+        }
+        return low == "shell";
+    }
+    false
+}
+
+fn line_starts_with_file_or_shell_cmd(cleaned_prefix: &str) -> bool {
+    if line_starts_with_shell_cmd(cleaned_prefix) {
+        return true;
+    }
+    let trimmed = cleaned_prefix.trim_start();
     for w in trimmed.split_whitespace() {
         let low = w.trim_end_matches(':').to_ascii_lowercase();
         if matches!(
@@ -189,7 +221,6 @@ fn line_starts_with_file_or_shell_cmd(cleaned_prefix: &str) -> bool {
                 | "checksum"
                 | "changeeol"
                 | "filefilter"
-                | "shell"
         );
     }
     false
@@ -261,14 +292,49 @@ fn clean_physical_line(line: &str, block_comment_depth: &mut usize) -> (String, 
             index += 1;
             continue;
         }
+        if ch == '!' && compound_depth == 0 && !in_string && *block_comment_depth == 0 {
+            let only_prefixes = output.split_whitespace().all(|w| {
+                let low = w.trim_end_matches(':').to_ascii_lowercase();
+                matches!(
+                    low.as_str(),
+                    "qui"
+                        | "quie"
+                        | "quiet"
+                        | "quietl"
+                        | "quietly"
+                        | "cap"
+                        | "capt"
+                        | "captu"
+                        | "captur"
+                        | "capture"
+                        | "noi"
+                        | "nois"
+                        | "noisi"
+                        | "noisil"
+                        | "noisily"
+                )
+            });
+            if only_prefixes {
+                // In Stata, `!` passes the rest of the physical line verbatim to the OS shell.
+                output.extend(chars[index..].iter());
+                return (output.trim_end().to_string(), false);
+            }
+        }
+        if (ch.is_whitespace() || output.ends_with(char::is_whitespace))
+            && line_starts_with_shell_cmd(&output)
+            && chars[index..].iter().any(|c| !c.is_whitespace())
+        {
+            // `shell <cmd>` passes the remainder of the physical line verbatim to the OS shell.
+            output.extend(chars[index..].iter());
+            return (output.trim_end().to_string(), false);
+        }
         if ch == '/' && chars.get(index + 1) == Some(&'*') {
             let preceded_by_path = *block_comment_depth == 0
                 && index > 0
                 && !chars[index - 1].is_whitespace()
                 && (chars[index - 1].is_ascii_alphanumeric()
                     || matches!(chars[index - 1], '?' | '*' | '.' | '_' | '-'));
-            let has_close_on_line = chars[index + 2..].windows(2).any(|w| w == ['*', '/']);
-            if preceded_by_path && !has_close_on_line {
+            if preceded_by_path {
                 let tok_start = chars[..index]
                     .iter()
                     .rposition(|c| c.is_whitespace() || matches!(c, '(' | ',' | '=' | ';'))
@@ -277,7 +343,9 @@ fn clean_physical_line(line: &str, block_comment_depth: &mut usize) -> (String, 
                 let has_qmark = chars[tok_start..index].contains(&'?');
                 let has_ext_after = chars.get(index + 2) == Some(&'.')
                     && chars.get(index + 3).is_some_and(|c| c.is_ascii_alphabetic());
-                if has_qmark || has_ext_after || line_starts_with_file_or_shell_cmd(&output) {
+                let is_file_cmd = line_starts_with_file_or_shell_cmd(&output);
+                let has_close_on_line = chars[index + 2..].windows(2).any(|w| w == ['*', '/']);
+                if is_file_cmd || (!has_close_on_line && (has_qmark || has_ext_after)) {
                     output.push(ch);
                     index += 1;
                     continue;

@@ -64,6 +64,8 @@ pub struct EvalEnv<'a> {
     pub rngseed_mt64s: &'a str,
     /// Inactive frames map for `frval()` lookups.
     pub frames: Option<&'a HashMap<String, Option<Dataset>>>,
+    /// Interpreter-scoped `collect` settings for `c(collect_*)` / `c(*_style)`.
+    pub collect_settings: Option<&'a crate::interpreter::table_collect::CollectSettings>,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -91,6 +93,7 @@ impl<'a> EvalEnv<'a> {
             rngstream: 1,
             rngseed_mt64s: "",
             frames: None,
+            collect_settings: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -136,6 +139,7 @@ impl<'a> EvalEnv<'a> {
             rngstream: 1,
             rngseed_mt64s: "",
             frames: None,
+            collect_settings: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -189,6 +193,7 @@ impl<'a> EvalEnv<'a> {
             rngstream: 1,
             rngseed_mt64s: "",
             frames: None,
+            collect_settings: None,
             last_rc: 0,
             stata_version: 19.0,
             active_version: 19.0,
@@ -1398,8 +1403,15 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "collect_double" | "collect_warn" | "collect_label" | "collect_style"
                 | "dtable_style" | "etable_style" | "table_style" | "tabulate_style"
                 | "tabulate_comps" | "svy_tab_comps" => Ok(Cell::String(
-                    crate::interpreter::table_collect::get_collect_setting(&lower)
-                        .unwrap_or_default(),
+                    env.collect_settings
+                        .and_then(|s| s.get(&lower))
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            crate::interpreter::table_collect::CollectSettings::default()
+                                .get(&lower)
+                                .unwrap_or("")
+                                .to_string()
+                        }),
                 )),
                 "type" => Ok(Cell::String("float".to_string())),
                 "alpha" => Ok(Cell::String(
@@ -2970,8 +2982,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "clock" => {
             if values.len() < 2 {
-                return Err("clock() requires at least 2 arguments".to_string());
+                return Err(format!("{name}() requires at least 2 arguments"));
             }
+            let is_leap_tc = name == "Clock";
             let s = string_arg(&values, 0)?;
             let mask = string_arg(&values, 1)?;
             let topyear = if values.len() >= 3 {
@@ -2979,9 +2992,31 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             } else {
                 None
             };
-            Ok(parse_stata_clock_mask(s, mask, topyear)
-                .map(Cell::Number)
-                .unwrap_or(Cell::Missing))
+            if !is_leap_tc && s.contains(":60") {
+                return Ok(Cell::Missing);
+            }
+            let val = parse_stata_clock_mask(s, mask, topyear);
+            let out = val.map(|ms| {
+                if is_leap_tc {
+                    let mut adj = ms;
+                    let mut n_prior = 0.0_f64;
+                    for &ls_day in UTC_LEAP_SECOND_DAYS {
+                        let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+                        if ms >= ls_ms {
+                            n_prior += 1000.0;
+                        }
+                    }
+                    if s.contains(":60") {
+                        adj += n_prior - 1000.0;
+                    } else {
+                        adj += n_prior;
+                    }
+                    adj
+                } else {
+                    ms
+                }
+            });
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
         }
         "mofd" => match numeric_arg(&values, 0)? {
             Some(d) => {
@@ -5072,6 +5107,9 @@ pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> 
             if rem.starts_with("Month") {
                 out.push_str(MONTH_FULL[mi]);
                 i += 5;
+            } else if rem.starts_with("month") {
+                out.push_str(&MONTH_FULL[mi].to_ascii_lowercase());
+                i += 5;
             } else if rem.starts_with("CCYY") {
                 out.push_str(&format!("{year:04}"));
                 i += 4;
@@ -5081,11 +5119,17 @@ pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> 
             } else if rem.starts_with("mon") {
                 out.push_str(MON_LOWER[mi]);
                 i += 3;
+            } else if rem.starts_with("Dayname") {
+                out.push_str(DAY_FULL[dow]);
+                i += 7;
+            } else if rem.starts_with("dayname") {
+                out.push_str(&DAY_FULL[dow].to_ascii_lowercase());
+                i += 7;
             } else if rem.starts_with("Day") {
                 out.push_str(DAY_SHORT[dow]);
                 i += 3;
             } else if rem.starts_with("day") {
-                out.push_str(DAY_FULL[dow]);
+                out.push_str(&DAY_SHORT[dow].to_ascii_lowercase());
                 i += 3;
             } else if rem.starts_with("DD") {
                 out.push_str(&format!("{d:02}"));
@@ -5123,11 +5167,23 @@ pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> 
             } else if rem.starts_with('s') && out.ends_with('.') {
                 out.push_str(&format!("{}", ms_of_sec / 100));
                 i += 1;
-            } else if rem.starts_with("am") {
-                out.push_str(if is_pm { "pm" } else { "am" });
-                i += 2;
-            } else if rem.starts_with("AM") {
-                out.push_str(if is_pm { "PM" } else { "AM" });
+            } else if (rem.starts_with("am") || rem.starts_with("AM"))
+                && !custom[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+                && !rem[2..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+            {
+                let upper = rem.starts_with("AM");
+                out.push_str(match (upper, is_pm) {
+                    (false, false) => "am",
+                    (false, true) => "pm",
+                    (true, false) => "AM",
+                    (true, true) => "PM",
+                });
                 i += 2;
             } else {
                 let ch = rem.chars().next().unwrap();

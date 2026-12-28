@@ -477,6 +477,7 @@ impl Interpreter {
                 | "keep"
                 | "assert"
                 | "ipolate"
+                | "dyngen"
         );
         let direct_reporting = matches!(
             command_name.as_str(),
@@ -4982,6 +4983,11 @@ impl Interpreter {
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
+                if dataset.sort_order.contains(&(col as u32)) {
+                    dataset.sort_order.clear();
+                }
+                dataset.sort_preserve_tags.clear();
+                self.data_changed = true;
             }
         }
         Ok(())
@@ -5069,6 +5075,11 @@ impl Interpreter {
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
+                if dataset.sort_order.contains(&(col as u32)) {
+                    dataset.sort_order.clear();
+                }
+                dataset.sort_preserve_tags.clear();
+                self.data_changed = true;
             }
         }
         Ok(())
@@ -5316,6 +5327,13 @@ impl Interpreter {
                 }
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
+                }
+                if diffs > 0 {
+                    if dataset.sort_order.contains(&(col as u32)) {
+                        dataset.sort_order.clear();
+                    }
+                    dataset.sort_preserve_tags.clear();
+                    self.data_changed = true;
                 }
             }
         }
@@ -5678,23 +5696,6 @@ impl Interpreter {
         }
         for &c in &const_cols {
             new_variables.push(dataset.variables[c].clone());
-        }
-
-        // Verify i_vars uniquely identify observations in wide data.
-        {
-            let mut seen_i = std::collections::HashSet::<Vec<KeyVal>>::new();
-            for row in &dataset.rows {
-                let key: Vec<KeyVal> = i_cols.iter().map(|&c| KeyVal::from_cell(&row[c])).collect();
-                if !seen_i.insert(key) {
-                    return Err(rc_err(
-                        9,
-                        format!(
-                            "variable {} does not uniquely identify the observations",
-                            i_vars.join(" ")
-                        ),
-                    ));
-                }
-            }
         }
 
         let mut row_indices: Vec<usize> = (0..dataset.row_count()).collect();
@@ -7280,6 +7281,11 @@ impl Interpreter {
                     for (code, target_mv) in &rules {
                         if (num - *code).abs() == 0.0 {
                             dataset.rows[r][col] = target_mv.clone();
+                            if dataset.sort_order.contains(&(col as u32)) {
+                                dataset.sort_order.clear();
+                            }
+                            dataset.sort_preserve_tags.clear();
+                            self.data_changed = true;
                             break;
                         }
                     }
@@ -7376,6 +7382,10 @@ impl Interpreter {
                     if matches {
                         dataset.rows[r][col] = Cell::Number(*target);
                         encoded += 1;
+                        if dataset.sort_order.contains(&(col as u32)) {
+                            dataset.sort_order.clear();
+                        }
+                        dataset.sort_preserve_tags.clear();
                         break;
                     }
                 }

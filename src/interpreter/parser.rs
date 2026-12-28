@@ -413,9 +413,7 @@ pub(super) fn parse_statements(
                 }
             }
         }
-        if line.eq_ignore_ascii_case("dyngen {")
-            || (line.ends_with('{') && strip_prefix_word(&line, "dyngen").is_some())
-        {
+        if let Some(by_prefix) = parse_dyngen_opener(&line) {
             *index += 1;
             let mut body = Vec::new();
             let mut qualifiers = String::new();
@@ -435,7 +433,11 @@ pub(super) fn parse_statements(
             if !found_close {
                 return Err("dyngen block is missing closing '}'".to_string());
             }
-            statements.push(Stmt::DyngenBlock { body, qualifiers });
+            statements.push(Stmt::DyngenBlock {
+                body,
+                qualifiers,
+                by_prefix,
+            });
             continue;
         }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`
@@ -481,6 +483,31 @@ pub(super) fn parse_statements(
                     *index = saved_idx;
                     let body = parse_statements(lines, index, true, depth + 1)?;
                     inner_stmt_opt = Some(Stmt::While { condition, body });
+                } else if let Some(by_prefix) = parse_dyngen_opener(il) {
+                    *index = saved_idx;
+                    let mut body = Vec::new();
+                    let mut qualifiers = String::new();
+                    let mut found_close = false;
+                    while *index < lines.len() {
+                        let current = lines[*index].trim();
+                        *index += 1;
+                        if let Some(after_brace) = current.strip_prefix('}') {
+                            qualifiers = after_brace.trim().to_string();
+                            found_close = true;
+                            break;
+                        }
+                        if !current.is_empty() {
+                            body.push(Stmt::Command(current.to_string()));
+                        }
+                    }
+                    if !found_close {
+                        return Err("dyngen block is missing closing '}'".to_string());
+                    }
+                    inner_stmt_opt = Some(Stmt::DyngenBlock {
+                        body,
+                        qualifiers,
+                        by_prefix,
+                    });
                 }
                 let _ = &mut tmp_lines;
                 if let Some(inner_stmt) = inner_stmt_opt {
@@ -3411,6 +3438,29 @@ pub(super) fn parse_prefix_block_opener(line: &str) -> Option<(bool, Option<bool
     Some((capture, quiet))
 }
 
+fn parse_dyngen_opener(line: &str) -> Option<Option<String>> {
+    let t = line.trim();
+    if !t.ends_with('{') {
+        return None;
+    }
+    if t.eq_ignore_ascii_case("dyngen {") || strip_prefix_word(t, "dyngen").is_some() {
+        return Some(None);
+    }
+    if let Some(colon) = find_top_level_char(t, ':') {
+        let lhs = t[..colon].trim();
+        let rhs = t[colon + 1..].trim();
+        let (first, _) = split_word(lhs);
+        if matches!(
+            first.to_ascii_lowercase().as_str(),
+            "by" | "bys" | "byso" | "bysor" | "bysort"
+        ) && (rhs.eq_ignore_ascii_case("dyngen {") || strip_prefix_word(rhs, "dyngen").is_some())
+        {
+            return Some(Some(lhs.to_string()));
+        }
+    }
+    None
+}
+
 pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool>, String)> {
     let mut capture = false;
     let mut quiet: Option<bool> = None;
@@ -3446,7 +3496,8 @@ pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool
         && (strip_if_prefix(rest).is_some()
             || rest.starts_with("foreach ")
             || strip_forvalues_prefix(rest).is_some()
-            || rest.starts_with("while "))
+            || rest.starts_with("while ")
+            || parse_dyngen_opener(rest).is_some())
     {
         Some((capture, quiet, rest.to_string()))
     } else {

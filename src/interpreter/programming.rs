@@ -6932,11 +6932,14 @@ impl Interpreter {
             }
         };
         let resolve_target = |ds: &Dataset, tok: &str| -> Result<CharacteristicTarget, String> {
-            if tok.eq_ignore_ascii_case("_dta") || tok.eq_ignore_ascii_case("dta") {
+            if tok.eq_ignore_ascii_case("_dta") {
+                Ok(CharacteristicTarget::Dataset)
+            } else if let Ok(idx) = ds.column_index(tok) {
+                Ok(CharacteristicTarget::Variable(ds.variables[idx].name.clone()))
+            } else if tok.eq_ignore_ascii_case("dta") {
                 Ok(CharacteristicTarget::Dataset)
             } else {
-                let idx = ds.column_index(tok)?;
-                Ok(CharacteristicTarget::Variable(ds.variables[idx].name.clone()))
+                Err(rc_err(111, format!("variable {tok} not found")))
             }
         };
         let collect_notes = |ds: &Dataset, filter_target: Option<&CharacteristicTarget>| -> Vec<(String, Vec<(usize, String)>)> {
@@ -7017,19 +7020,53 @@ impl Interpreter {
                         });
                     } else {
                         for tok in split_names(arg) {
-                            let target = if tok.eq_ignore_ascii_case("_dta") || tok.eq_ignore_ascii_case("dta") {
-                                CharacteristicTarget::Dataset
-                            } else {
-                                let resolved = ds
-                                    .column_index(&tok)
-                                    .map(|i| ds.variables[i].name.clone())
-                                    .unwrap_or(tok);
-                                CharacteristicTarget::Variable(resolved)
-                            };
+                            let target = resolve_target(ds, &tok)?;
                             ds.characteristics.retain(|c| {
                                 !(c.target() == &target && c.name().starts_with("note"))
                             });
                         }
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        // Handle `notes renumber [<var|_dta>]`
+        if sub_low == "renumber" || sub_low == "renum" || sub_low == "renu" || sub_low == "ren" {
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let arg = after_sub.trim();
+            let targets: Vec<CharacteristicTarget> = if arg.is_empty() || arg.eq_ignore_ascii_case("_all") {
+                let mut seen: Vec<CharacteristicTarget> = Vec::new();
+                for c in &ds.characteristics {
+                    if c.name().starts_with("note") && c.name() != "note0" && !seen.contains(c.target()) {
+                        seen.push(c.target().clone());
+                    }
+                }
+                seen
+            } else {
+                let mut v = Vec::new();
+                for tok in split_names(arg) {
+                    v.push(resolve_target(ds, &tok)?);
+                }
+                v
+            };
+            for target in targets {
+                let mut notes: Vec<(usize, String)> = ds
+                    .characteristics
+                    .iter()
+                    .filter(|c| c.target() == &target && c.name().starts_with("note") && c.name() != "note0")
+                    .filter_map(|c| c.name()[4..].parse::<usize>().ok().map(|n| (n, c.value().to_string())))
+                    .collect();
+                notes.sort_by_key(|(n, _)| *n);
+                ds.characteristics
+                    .retain(|c| !(c.target() == &target && c.name().starts_with("note")));
+                if !notes.is_empty() {
+                    ds.set_characteristic(target.clone(), "note0", &notes.len().to_string())?;
+                    for (i, (_, txt)) in notes.into_iter().enumerate() {
+                        ds.set_characteristic(target.clone(), &format!("note{}", i + 1), &txt)?;
                     }
                 }
             }
@@ -7098,22 +7135,28 @@ impl Interpreter {
         }
 
         // Handle `notes`, `notes list`, `notes <var|_dta> [in <#>]`
-        if !quiet {
-            if let Some(ds) = &self.dataset {
-                if sub_low.is_empty() || sub_low == "list" || sub_low == "l" {
-                    let arg = if sub_low.is_empty() { "" } else { after_sub.trim() };
-                    let (ft, only_num) = if arg.is_empty() {
-                        (None, None)
+        if let Some(ds) = &self.dataset {
+            if sub_low.is_empty() || sub_low == "list" || sub_low == "l" {
+                let arg = if sub_low.is_empty() { "" } else { after_sub.trim() };
+                let (ft, only_num) = if arg.is_empty() {
+                    (None, None)
+                } else {
+                    let parts: Vec<&str> = arg.split_whitespace().collect();
+                    let t = resolve_target(ds, parts[0])?;
+                    let n = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                        Some(
+                            parts[2]
+                                .parse::<usize>()
+                                .map_err(|_| rc_err(198, format!("invalid note number: {}", parts[2])))?,
+                        )
+                    } else if parts.len() > 1 {
+                        return Err(rc_err(198, format!("invalid notes list syntax: {arg}")));
                     } else {
-                        let parts: Vec<&str> = arg.split_whitespace().collect();
-                        let t = resolve_target(ds, parts[0]).ok();
-                        let n = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
-                            parts[2].parse::<usize>().ok()
-                        } else {
-                            None
-                        };
-                        (t, n)
+                        None
                     };
+                    (Some(t), n)
+                };
+                if !quiet {
                     for (tname, items) in collect_notes(ds, ft.as_ref()) {
                         let shown: Vec<_> = match only_num {
                             Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
@@ -7126,29 +7169,40 @@ impl Interpreter {
                             }
                         }
                     }
+                }
+            } else {
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                let t = resolve_target(ds, parts[0]).map_err(|_| {
+                    rc_err(198, format!("unknown notes subcommand or variable: {}", parts[0]))
+                })?;
+                let only_num = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                    Some(
+                        parts[2]
+                            .parse::<usize>()
+                            .map_err(|_| rc_err(198, format!("invalid note number: {}", parts[2])))?,
+                    )
+                } else if parts.len() > 1 {
+                    return Err(rc_err(198, format!("invalid notes syntax: {trimmed}")));
                 } else {
-                    let parts: Vec<&str> = trimmed.split_whitespace().collect();
-                    if let Ok(t) = resolve_target(ds, parts[0]) {
-                        let only_num = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
-                            parts[2].parse::<usize>().ok()
-                        } else {
-                            None
+                    None
+                };
+                if !quiet {
+                    for (tname, items) in collect_notes(ds, Some(&t)) {
+                        let shown: Vec<_> = match only_num {
+                            Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
+                            None => items,
                         };
-                        for (tname, items) in collect_notes(ds, Some(&t)) {
-                            let shown: Vec<_> = match only_num {
-                                Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
-                                None => items,
-                            };
-                            if !shown.is_empty() {
-                                println!("{tname}:");
-                                for (n, txt) in shown {
-                                    println!("{:>4}.  {}", n, strip_smcl_display(&txt));
-                                }
+                        if !shown.is_empty() {
+                            println!("{tname}:");
+                            for (n, txt) in shown {
+                                println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                             }
                         }
                     }
                 }
             }
+        } else if !sub_low.is_empty() && sub_low != "list" && sub_low != "l" {
+            return Err(rc_err(3, "no data in memory"));
         }
         Ok(())
     }

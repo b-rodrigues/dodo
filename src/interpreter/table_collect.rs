@@ -20,23 +20,17 @@
 //!   `collect preview`, `collect clear`, `collect set`, `collect drop`,
 //!   `collect dir`, `collect dims`
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use super::coef_table::{fmt_g, fmt_int_commas, lookup_value_label};
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Thread-local collection storage
+// Interpreter-scoped collection storage
 // ---------------------------------------------------------------------------
 
-thread_local! {
-    static COLLECTIONS: RefCell<CollectionStore> = RefCell::new(CollectionStore::default());
-    static COLLECT_SETTINGS: RefCell<CollectSettings> = RefCell::new(CollectSettings::default());
-}
-
 #[derive(Debug, Clone)]
-struct CollectSettings {
+pub struct CollectSettings {
     collect_double: String,
     collect_warn: String,
     collect_label: String,
@@ -66,56 +60,52 @@ impl Default for CollectSettings {
     }
 }
 
-pub fn get_collect_setting(key: &str) -> Option<String> {
-    COLLECT_SETTINGS.with(|s| {
-        let st = s.borrow();
+impl CollectSettings {
+    pub fn get(&self, key: &str) -> Option<&str> {
         match key {
-            "collect_double" => Some(st.collect_double.clone()),
-            "collect_warn" => Some(st.collect_warn.clone()),
-            "collect_label" => Some(st.collect_label.clone()),
-            "collect_style" => Some(st.collect_style.clone()),
-            "dtable_style" => Some(st.dtable_style.clone()),
-            "etable_style" => Some(st.etable_style.clone()),
-            "table_style" => Some(st.table_style.clone()),
-            "tabulate_style" => Some(st.tabulate_style.clone()),
-            "tabulate_comps" => Some(st.tabulate_comps.clone()),
-            "svy_tab_comps" => Some(st.svy_tab_comps.clone()),
+            "collect_double" => Some(&self.collect_double),
+            "collect_warn" => Some(&self.collect_warn),
+            "collect_label" => Some(&self.collect_label),
+            "collect_style" => Some(&self.collect_style),
+            "dtable_style" => Some(&self.dtable_style),
+            "etable_style" => Some(&self.etable_style),
+            "table_style" => Some(&self.table_style),
+            "tabulate_style" => Some(&self.tabulate_style),
+            "tabulate_comps" => Some(&self.tabulate_comps),
+            "svy_tab_comps" => Some(&self.svy_tab_comps),
             _ => None,
         }
-    })
-}
+    }
 
-pub(super) fn set_collect_setting(key: &str, val: &str) -> Result<(), String> {
-    let trimmed = val.trim();
-    COLLECT_SETTINGS.with(|s| {
-        let mut st = s.borrow_mut();
+    pub(super) fn set(&mut self, key: &str, val: &str) -> Result<(), String> {
+        let trimmed = val.trim();
         match key {
             "collect_double" => {
                 let low = trimmed.to_ascii_lowercase();
                 if low != "on" && low != "off" {
                     return Err(rc_err(198, format!("invalid collect_double value '{trimmed}'")));
                 }
-                st.collect_double = low;
+                self.collect_double = low;
             }
             "collect_warn" => {
                 let low = trimmed.to_ascii_lowercase();
                 if low != "on" && low != "off" {
                     return Err(rc_err(198, format!("invalid collect_warn value '{trimmed}'")));
                 }
-                st.collect_warn = low;
+                self.collect_warn = low;
             }
-            "collect_label" => st.collect_label = trimmed.to_string(),
-            "collect_style" => st.collect_style = trimmed.to_string(),
-            "dtable_style" => st.dtable_style = trimmed.to_string(),
-            "etable_style" => st.etable_style = trimmed.to_string(),
-            "table_style" => st.table_style = trimmed.to_string(),
-            "tabulate_style" => st.tabulate_style = trimmed.to_string(),
-            "tabulate_comps" => st.tabulate_comps = trimmed.to_string(),
-            "svy_tab_comps" => st.svy_tab_comps = trimmed.to_string(),
+            "collect_label" => self.collect_label = trimmed.to_string(),
+            "collect_style" => self.collect_style = trimmed.to_string(),
+            "dtable_style" => self.dtable_style = trimmed.to_string(),
+            "etable_style" => self.etable_style = trimmed.to_string(),
+            "table_style" => self.table_style = trimmed.to_string(),
+            "tabulate_style" => self.tabulate_style = trimmed.to_string(),
+            "tabulate_comps" => self.tabulate_comps = trimmed.to_string(),
+            "svy_tab_comps" => self.svy_tab_comps = trimmed.to_string(),
             _ => return Err(rc_err(198, format!("unknown collect setting '{key}'"))),
         }
         Ok(())
-    })
+    }
 }
 
 fn split_subcmd(text: &str) -> (&str, &str) {
@@ -128,20 +118,9 @@ fn split_subcmd(text: &str) -> (&str, &str) {
 }
 
 #[derive(Debug, Clone, Default)]
-struct CollectionStore {
-    collections: HashMap<String, Collection>,
+pub(super) struct CollectionStore {
+    pub(super) collections: HashMap<String, Collection>,
     current: String,
-}
-
-pub(super) fn reset_collections() {
-    COLLECTIONS.with(|store| {
-        let mut st = store.borrow_mut();
-        st.collections.clear();
-        st.current.clear();
-    });
-    COLLECT_SETTINGS.with(|s| {
-        *s.borrow_mut() = CollectSettings::default();
-    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,6 +292,8 @@ pub(super) struct Collection {
     showbase: ShowBaseMode,
     /// Composite results defined via `collect composite define`.
     pub(super) composites: HashMap<String, CompositeDef>,
+    /// Confidence level used for CI labels (`__LEVEL__`), defaulting to 95.
+    pub(super) ci_level: f64,
     /// Star rule defined via `collect stars`.
     pub(super) stars_spec: Option<StarsSpec>,
     /// CI delimiter overrides (`global` and `(dim, level)`).
@@ -390,6 +371,7 @@ impl Collection {
             putpdf_width: "100%".to_string(),
             putpdf_halign: "left".to_string(),
             table_dimdelimiter: ", ".to_string(),
+            ci_level: 95.0,
             ..Default::default()
         }
     }
@@ -501,7 +483,11 @@ impl Collection {
         } else {
             normalize_dashes(level)
         };
-        let base_lbl = base_lbl.replace("__LEVEL__", "95");
+        let lvl_str = {
+            let lv = if self.ci_level > 0.0 { self.ci_level } else { 95.0 };
+            format_stata_number(lv)
+        };
+        let base_lbl = base_lbl.replace("__LEVEL__", &lvl_str);
         if dim == "colname" {
             let is_fv1 = is_fv1_style(self.style_name.as_deref());
             let strip_var_eq = is_fv1
@@ -3504,6 +3490,7 @@ pub(super) fn render_collection_pdf(text: &str) -> Vec<u8> {
 /// Populate a collection from a two-way `tabulate ..., collect` execution.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn populate_tabulate_twoway_collection(
+    store: &mut CollectionStore,
     dataset: &Dataset,
     row_var: &str,
     col_var: &str,
@@ -3519,14 +3506,13 @@ pub(super) fn populate_tabulate_twoway_collection(
     append: bool,
 ) {
     let mut coll = if append {
-        COLLECTIONS.with(|store| {
+        {
             store
-                .borrow()
                 .collections
                 .get(coll_name)
                 .cloned()
                 .unwrap_or_else(|| Collection::new(coll_name.to_string()))
-        })
+        }
     } else {
         Collection::new(coll_name.to_string())
     };
@@ -3715,11 +3701,11 @@ pub(super) fn populate_tabulate_twoway_collection(
     }
 
     let cname = coll_name.to_string();
-    COLLECTIONS.with(|store| {
-        let mut st = store.borrow_mut();
+    {
+        let st = &mut *store;
         st.current = cname.clone();
         st.collections.insert(cname, coll);
-    });
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -4043,13 +4029,13 @@ impl Interpreter {
 
         // Build or fetch collection
         let mut coll = if append {
-            COLLECTIONS.with(|store| {
-                let st = store.borrow();
+            {
+                let st = &self.collections;
                 st.collections
                     .get(&coll_name)
                     .cloned()
                     .unwrap_or_else(|| Collection::new(coll_name.clone()))
-            })
+            }
         } else {
             Collection::new(coll_name.clone())
         };
@@ -4857,11 +4843,11 @@ impl Interpreter {
 
         // Persist collection and make it current
         let rendered = render_collection(&coll, false, false);
-        COLLECTIONS.with(|store| {
-            let mut st = store.borrow_mut();
+        {
+            let st = &mut self.collections;
             st.current = coll_name.clone();
             st.collections.insert(coll_name, coll);
-        });
+        };
 
         self.r_results.clear();
         self.r_results
@@ -4878,7 +4864,9 @@ impl Interpreter {
     }
 
     pub(super) fn clear_all_collections(&mut self) {
-        reset_collections();
+        self.collections.collections.clear();
+        self.collections.current.clear();
+        self.collect_settings = CollectSettings::default();
         self.set_s_results_pairs(&[
             ("current", String::new()),
             ("collections", String::new()),
@@ -4895,9 +4883,9 @@ impl Interpreter {
         }
     }
 
-    fn ensure_target_collection(&self, name_override: Option<&str>, clear: bool) -> String {
-        COLLECTIONS.with(|store| {
-            let mut st = store.borrow_mut();
+    fn ensure_target_collection(&mut self, name_override: Option<&str>, clear: bool) -> String {
+        {
+            let st = &mut self.collections;
             let target = if let Some(n) = name_override {
                 n.to_string()
             } else if !st.current.is_empty() && st.collections.contains_key(&st.current) {
@@ -4911,7 +4899,7 @@ impl Interpreter {
             }
             st.current = target.clone();
             target
-        })
+        }
     }
 
     pub(super) fn exec_collect_prefix(
@@ -4997,8 +4985,8 @@ impl Interpreter {
                             Ok(())
                         },
                     )?;
-                    COLLECTIONS.with(|store| {
-                        let mut st = store.borrow_mut();
+                    {
+                        let st = &mut self.collections;
                         if let Some(coll) = st.collections.get_mut(&target_name) {
                             for meta in &group_meta {
                                 coll.dim_labels
@@ -5012,7 +5000,7 @@ impl Interpreter {
                                 }
                             }
                         }
-                    });
+                    };
                     self.set_s_results_pairs(&[("collection", target_name)]);
                     return Ok(());
                 }
@@ -5225,13 +5213,28 @@ impl Interpreter {
                         })
                         .unwrap_or(f64::NAN);
                     let z = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
+                    let level = if self.default_level > 0.0 && self.default_level < 100.0 {
+                        self.default_level
+                    } else {
+                        95.0
+                    };
+                    let alpha = 1.0 - level / 100.0;
+                    let df_r = self
+                        .e_results
+                        .get("df_r")
+                        .and_then(Cell::as_number)
+                        .filter(|d| d.is_finite() && *d > 0.0);
                     let p = if z.is_finite() {
                         2.0 * crate::regression::normal_cdf(-z.abs())
                     } else {
                         f64::NAN
                     };
-                    let lb = if se.is_finite() { b - 1.959_963_984_540_054 * se } else { f64::NAN };
-                    let ub = if se.is_finite() { b + 1.959_963_984_540_054 * se } else { f64::NAN };
+                    let crit = match df_r {
+                        Some(df) => crate::regression::t_inv_two_sided(alpha, df),
+                        None => crate::regression::normal_inv_cdf(1.0 - alpha / 2.0),
+                    };
+                    let lb = if se.is_finite() { b - crit * se } else { f64::NAN };
+                    let ub = if se.is_finite() { b + crit * se } else { f64::NAN };
                     data[j] = b;
                     data[k + j] = se;
                     data[2 * k + j] = z;
@@ -5410,14 +5413,15 @@ impl Interpreter {
             }
         }
 
-        COLLECTIONS.with(|store| {
-            let mut st = store.borrow_mut();
+        {
+            let st = &mut self.collections;
             let coll = st
                 .collections
                 .entry(target_name.to_string())
                 .or_insert_with(|| Collection::new(target_name.to_string()));
             coll.cmdset_counter += 1;
             coll.is_from_collect = true;
+            coll.ci_level = self.default_level;
             let cmdset_id = coll.cmdset_counter.to_string();
 
             let mut base_tags = BTreeMap::new();
@@ -5852,7 +5856,7 @@ impl Interpreter {
                     }
                 }
             }
-        });
+        };
     }
 
     /// Stata 19 `[TABLES] collect` suite (`label`, `style`, `layout`, `preview`, etc.).
@@ -5918,16 +5922,16 @@ impl Interpreter {
                 let replace = split_option_tokens(opts)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                {
+                    let st = &mut self.collections;
                     if st.collections.contains_key(&name) && !replace {
                         return Err(rc_err(110, format!("collection {name} already defined")));
                     }
                     st.collections
                         .insert(name.clone(), Collection::new(name.clone()));
                     st.current = name.clone();
-                    Ok(())
-                })?;
+                    Ok::<(), String>(())
+                }?;
                 self.set_s_results_pairs(&[
                     ("collection", name.clone()),
                     ("current", name),
@@ -5945,8 +5949,8 @@ impl Interpreter {
                 let replace = split_option_tokens(opts)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                {
+                    let st = &mut self.collections;
                     let Some(orig) = st.collections.get(&old_name).cloned() else {
                         return Err(rc_err(111, format!("collection {old_name} not found")));
                     };
@@ -5957,8 +5961,8 @@ impl Interpreter {
                     cloned.name = new_name.clone();
                     st.collections.insert(new_name.clone(), cloned);
                     st.current = new_name.clone();
-                    Ok(())
-                })?;
+                    Ok::<(), String>(())
+                }?;
                 self.set_s_results_pairs(&[
                     ("collection", new_name.clone()),
                     ("current", new_name),
@@ -5979,8 +5983,8 @@ impl Interpreter {
                 let replace = split_option_tokens(opts)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                {
+                    let st = &mut self.collections;
                     if !st.collections.contains_key(&old_name) {
                         return Err(rc_err(111, format!("collection {old_name} not found")));
                     }
@@ -5994,8 +5998,8 @@ impl Interpreter {
                     if st.current == old_name {
                         st.current = new_name.clone();
                     }
-                    Ok(())
-                })?;
+                    Ok::<(), String>(())
+                }?;
                 self.set_s_results_pairs(&[
                     ("collection", new_name.clone()),
                     ("current", new_name),
@@ -6010,8 +6014,8 @@ impl Interpreter {
                         name_override = Some(strip_quotes(n.trim()).to_string());
                     }
                 }
-                let (coll_name, rows_s, cols_s, tabs_s, rendered, k_tables) = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let (coll_name, rows_s, cols_s, tabs_s, rendered, k_tables) = {
+                    let st = &self.collections;
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     st.collections.get(target).map(|c| {
                         let (txt, kt) = if c.layout_rows.is_empty() && c.layout_cols.is_empty() {
@@ -6035,7 +6039,7 @@ impl Interpreter {
                             kt,
                         )
                     })
-                }).ok_or_else(|| rc_err(111, "collection not found"))?;
+                }.ok_or_else(|| rc_err(111, "collection not found"))?;
                 if !quiet {
                     println!("{rendered}");
                 }
@@ -6057,8 +6061,8 @@ impl Interpreter {
                     }
                 }
                 let slots = parse_table_main_slots(main);
-                let (coll_name, rows_s, cols_s, tabs_s, rendered, k_tables) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (coll_name, rows_s, cols_s, tabs_s, rendered, k_tables) = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -6085,7 +6089,7 @@ impl Interpreter {
                         coll.layout_tabs.clear();
                     }
                     let (txt, kt) = render_collection_with_count(coll, true, true);
-                    Ok((
+                    Ok::<_, String>((
                         coll.name.clone(),
                         coll.raw_rowspec.clone(),
                         coll.raw_colspec.clone(),
@@ -6093,7 +6097,7 @@ impl Interpreter {
                         txt,
                         kt,
                     ))
-                })?;
+                }?;
                 if !quiet {
                     println!("{rendered}");
                 }
@@ -6131,14 +6135,14 @@ impl Interpreter {
                     if !fname.to_ascii_lowercase().ends_with(".stjson") {
                         fname.push_str(".stjson");
                     }
-                    let (cname, json_text) = COLLECTIONS.with(|store| {
-                        let st = store.borrow();
+                    let (cname, json_text) = {
+                        let st = &self.collections;
                         let target = name_override.as_deref().unwrap_or(&st.current);
                         let Some(coll) = st.collections.get(target) else {
                             return Err(rc_err(111, format!("collection {target} not found")));
                         };
-                        Ok((coll.name.clone(), serialize_collection_json(coll)))
-                    })?;
+                        Ok::<_, String>((coll.name.clone(), serialize_collection_json(coll)))
+                    }?;
                     let path = self.resolve_path(&fname)?;
                     if path.exists() && !replace {
                         return Err(rc_err(602, format!("file {fname} already exists")));
@@ -6162,8 +6166,8 @@ impl Interpreter {
                     let content = std::fs::read_to_string(&path)
                         .map_err(|e| rc_err(601, format!("file {fname} not found: {e}")))?;
                     let loaded = deserialize_collection_json(&content)?;
-                    let cname = COLLECTIONS.with(|store| {
-                        let mut st = store.borrow_mut();
+                    let cname = {
+                        let st = &mut self.collections;
                         let target = name_override.unwrap_or_else(|| st.current.clone());
                         let Some(coll) = st.collections.get_mut(&target) else {
                             return Err(rc_err(111, format!("collection {target} not found")));
@@ -6174,14 +6178,14 @@ impl Interpreter {
                         for (k, v) in loaded.level_labels {
                             coll.level_labels.insert(k, v);
                         }
-                        Ok(coll.name.clone())
-                    })?;
+                        Ok::<_, String>(coll.name.clone())
+                    }?;
                     self.set_s_results_pairs(&[("collection", cname), ("filename", fname)]);
                     return Ok(());
                 }
                 let mut extra_s: Vec<(&str, String)> = Vec::new();
-                let (coll_name, label_out) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (coll_name, label_out) = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -6264,8 +6268,8 @@ impl Interpreter {
                             ));
                         }
                     };
-                    Ok((cname, out))
-                })?;
+                    Ok::<_, String>((cname, out))
+                }?;
                 if !quiet {
                     if let Some(text) = label_out {
                         println!("{text}");
@@ -6300,14 +6304,14 @@ impl Interpreter {
                     if !fname.to_ascii_lowercase().ends_with(".stjson") {
                         fname.push_str(".stjson");
                     }
-                    let (cname, json_text) = COLLECTIONS.with(|store| {
-                        let st = store.borrow();
+                    let (cname, json_text) = {
+                        let st = &self.collections;
                         let target = name_override.as_deref().unwrap_or(&st.current);
                         let Some(coll) = st.collections.get(target) else {
                             return Err(rc_err(111, format!("collection {target} not found")));
                         };
-                        Ok((coll.name.clone(), serialize_collection_json(coll)))
-                    })?;
+                        Ok::<_, String>((coll.name.clone(), serialize_collection_json(coll)))
+                    }?;
                     let path = self.resolve_path(&fname)?;
                     if path.exists() && !replace {
                         return Err(rc_err(602, format!("file {fname} already exists")));
@@ -6327,8 +6331,8 @@ impl Interpreter {
                     let target_name = self.ensure_target_collection(name_override.as_deref(), false);
                     let low_style = raw_style.to_ascii_lowercase();
                     if low_style == "anova" {
-                        let anova_header = COLLECTIONS.with(|store| {
-                            let mut st = store.borrow_mut();
+                        let anova_header = {
+                            let st = &mut self.collections;
                             if let Some(coll) = st.collections.get_mut(&target_name) {
                                 coll.style_name = Some("anova".to_string());
                                 coll.raw_rowspec = "term".to_string();
@@ -6346,14 +6350,17 @@ impl Interpreter {
                                 coll.dim_level_nformat.insert(("result".to_string(), "p".to_string()), "%6.4f".to_string());
                                 coll.dim_level_minimum.insert(("result".to_string(), "p".to_string()), 0.0001);
                                 if replace || layout_opt {
-                                    return Some(format!(
+                                    Some(format!(
                                         "Collection: {}\n      Rows: {}\n   Columns: {}\n    Tables: {}",
                                         coll.name, coll.raw_rowspec, coll.raw_colspec, coll.raw_tabspec
-                                    ));
+                                    ))
+                                } else {
+                                    None
                                 }
+                            } else {
+                                None
                             }
-                            None
-                        });
+                        };
                         if !quiet {
                             if let Some(hdr) = anova_header {
                                 println!("{hdr}");
@@ -6374,26 +6381,26 @@ impl Interpreter {
                         let content = std::fs::read_to_string(&path)
                             .map_err(|e| rc_err(601, format!("file {fname} not found: {e}")))?;
                         let loaded = deserialize_collection_json(&content)?;
-                        COLLECTIONS.with(|store| {
-                            let mut st = store.borrow_mut();
+                        {
+                            let st = &mut self.collections;
                             if let Some(coll) = st.collections.get_mut(&target_name) {
                                 apply_loaded_style(coll, &loaded, layout_opt || replace, replace);
                             }
-                        });
+                        };
                     } else {
-                        COLLECTIONS.with(|store| {
-                            let mut st = store.borrow_mut();
+                        {
+                            let st = &mut self.collections;
                             if let Some(coll) = st.collections.get_mut(&target_name) {
                                 coll.style_name = Some(raw_style.clone());
                             }
-                        });
+                        };
                     }
                     self.set_s_results_pairs(&[("collection", target_name), ("filename", fname)]);
                     return Ok(());
                 }
                 let mut style_s_pairs: Vec<(&str, String)> = Vec::new();
-                let cname = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let cname = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -6954,7 +6961,7 @@ impl Interpreter {
                             format!("unknown collect style subcommand '{other}'"),
                         )),
                     }
-                })?;
+                }?;
                 style_s_pairs.insert(0, ("collection", cname));
                 self.set_s_results_pairs(&style_s_pairs);
                 Ok(())
@@ -6968,14 +6975,14 @@ impl Interpreter {
                 if name.is_empty() {
                     return Err(rc_err(198, "collect set requires a collection name"));
                 }
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                {
+                    let st = &mut self.collections;
                     if !st.collections.contains_key(&name) {
                         return Err(rc_err(111, format!("collection {name} not found")));
                     }
                     st.current = name.clone();
-                    Ok(())
-                })?;
+                    Ok::<(), String>(())
+                }?;
                 self.set_s_results_pairs(&[
                     ("collection", name.clone()),
                     ("current", name),
@@ -6992,8 +6999,8 @@ impl Interpreter {
                 if names.is_empty() {
                     return Err(rc_err(198, "collect drop requires a collection name"));
                 }
-                let (dropped, cur) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (dropped, cur) = {
+                    let st = &mut self.collections;
                     let dropped_list: Vec<String> = if names.len() == 1 && names[0] == "_all" {
                         let mut all: Vec<String> = st.collections.keys().cloned().collect();
                         all.sort();
@@ -7020,8 +7027,8 @@ impl Interpreter {
                             .or_insert_with(|| Collection::new("default".to_string()));
                         st.current = "default".to_string();
                     }
-                    Ok((dropped_list.join(" "), st.current.clone()))
-                })?;
+                    Ok::<_, String>((dropped_list.join(" "), st.current.clone()))
+                }?;
                 self.set_s_results_pairs(&[("collections", dropped), ("current", cur)]);
                 Ok(())
             }
@@ -7035,8 +7042,8 @@ impl Interpreter {
                 if keep_names.is_empty() {
                     return Err(rc_err(198, "collect keep requires a collection name"));
                 }
-                let (dropped, cur) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (dropped, cur) = {
+                    let st = &mut self.collections;
                     for n in &keep_names {
                         if !st.collections.contains_key(n) {
                             return Err(rc_err(111, format!("collection {n} not found")));
@@ -7061,14 +7068,14 @@ impl Interpreter {
                             .or_insert_with(|| Collection::new("default".to_string()));
                         st.current = "default".to_string();
                     }
-                    Ok((to_drop.join(" "), st.current.clone()))
-                })?;
+                    Ok::<_, String>((to_drop.join(" "), st.current.clone()))
+                }?;
                 self.set_s_results_pairs(&[("collections", dropped), ("current", cur)]);
                 Ok(())
             }
             "dir" => {
-                let (current, names_counts) = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let (current, names_counts) = {
+                    let st = &self.collections;
                     let mut names: Vec<String> = st.collections.keys().cloned().collect();
                     names.sort();
                     let pairs: Vec<(String, usize)> = names
@@ -7079,7 +7086,7 @@ impl Interpreter {
                         })
                         .collect();
                     (st.current.clone(), pairs)
-                });
+                };
                 if !quiet {
                     println!("Collections in memory");
                     if !current.is_empty() {
@@ -7113,8 +7120,8 @@ impl Interpreter {
                         name_override = Some(strip_quotes(n.trim()).to_string());
                     }
                 }
-                let (coll_name, dims_counts) = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let (coll_name, dims_counts) = {
+                    let st = &self.collections;
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     let Some(coll) = st.collections.get(target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -7128,8 +7135,8 @@ impl Interpreter {
                             (d, cnt)
                         })
                         .collect();
-                    Ok((coll.name.clone(), pairs))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), pairs))
+                }?;
                 if !quiet {
                     println!("Collection: {coll_name}");
                     println!();
@@ -7179,8 +7186,8 @@ impl Interpreter {
                         name_override = Some(strip_quotes(n.trim()).to_string());
                     }
                 }
-                let (coll_name, levels) = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let (coll_name, levels) = {
+                    let st = &self.collections;
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     let Some(coll) = st.collections.get(target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -7209,8 +7216,8 @@ impl Interpreter {
                     } else {
                         Vec::new()
                     };
-                    Ok((coll.name.clone(), lvs))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), lvs))
+                }?;
                 let joined = levels.join(" ");
                 if !quiet {
                     println!("Collection: {coll_name}");
@@ -7256,11 +7263,11 @@ impl Interpreter {
                         name_override = Some(strip_quotes(n.trim()).to_string());
                     }
                 }
-                let info = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let info = {
+                    let st = &self.collections;
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     st.collections.get(target).cloned()
-                });
+                };
                 let Some(coll) = info else {
                     if qsub.is_empty() || qsub == "collection" {
                         self.set_s_results_pairs(&[("collection", String::new())]);
@@ -7534,24 +7541,26 @@ impl Interpreter {
                         format!("collect export: append is not supported for '{ext}'"),
                     ));
                 }
-                let coll = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let coll = {
+                    let st = &self.collections;
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     st.collections
                         .get(target)
                         .cloned()
                         .ok_or_else(|| rc_err(111, format!("collection {target} not found")))
-                })?;
+                }?;
                 let coll_name = coll.name.clone();
                 let path = self.resolve_path(&filename)?;
-                if path.exists() && !replace && !append {
+                if std::fs::symlink_metadata(&path).is_ok() && !replace && !append {
                     return Err(rc_err(602, format!("file {filename} already exists")));
                 }
+                check_no_dest_symlink(&path, &filename)?;
                 if let Some(ref df) = dofile {
                     let df_path = self.resolve_path(df)?;
-                    if df_path.exists() && !dofile_replace && !replace {
+                    if std::fs::symlink_metadata(&df_path).is_ok() && !dofile_replace && !replace {
                         return Err(rc_err(602, format!("file {df} already exists")));
                     }
+                    check_no_dest_symlink(&df_path, df)?;
                 }
                 match ext.as_str() {
                     "xlsx" => {
@@ -7638,8 +7647,19 @@ impl Interpreter {
                                 }
                             }
                         }
-                        wb.save(&path)
-                            .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                        let tmp = create_temp_sibling(&path, &filename, "xlsx")?;
+                        if let Err(e) = wb.save(&tmp) {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(rc_err(603, format!("could not write {filename}: {e}")));
+                        }
+                        if let Err(e) = check_no_dest_symlink(&path, &filename) {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(e);
+                        }
+                        std::fs::rename(&tmp, &path).map_err(|e| {
+                            let _ = std::fs::remove_file(&tmp);
+                            rc_err(603, format!("could not write {filename}: {e}"))
+                        })?;
                     }
                     "docx" => {
                         let has_subset = term_has_subset_filter(&coll.layout_rows)
@@ -7664,13 +7684,24 @@ impl Interpreter {
                             body_rows.push(r);
                         }
                         let note = coll.notes.first().map(|n| n.text.as_str());
-                        write_table_docx(&path, coll.title.as_deref(), &headers, &body_rows, note)?;
+                        let tmp = create_temp_sibling(&path, &filename, "docx")?;
+                        if let Err(e) = write_table_docx(&tmp, coll.title.as_deref(), &headers, &body_rows, note) {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(e);
+                        }
+                        if let Err(e) = check_no_dest_symlink(&path, &filename) {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(e);
+                        }
+                        std::fs::rename(&tmp, &path).map_err(|e| {
+                            let _ = std::fs::remove_file(&tmp);
+                            rc_err(603, format!("could not write {filename}: {e}"))
+                        })?;
                     }
                     "pdf" => {
                         let text = render_collection(&coll, false, false);
                         let pdf_bytes = render_collection_pdf(&text);
-                        std::fs::write(&path, &pdf_bytes)
-                            .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                        write_bytes_atomic(&path, &filename, &pdf_bytes)?;
                     }
                     _ => {
                         let content = if matches!(ext.as_str(), "html" | "htm") {
@@ -7759,16 +7790,14 @@ impl Interpreter {
                             f.write_all(content.as_bytes())
                                 .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
                         } else {
-                            std::fs::write(&path, content.as_bytes())
-                                .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
+                            write_bytes_atomic(&path, &filename, content.as_bytes())?;
                         }
                     }
                 }
                 if let Some(ref df) = dofile {
                     let df_path = self.resolve_path(df)?;
                     let body = format!("// Generated by dodo collect export\n// collection: {coll_name}\n");
-                    std::fs::write(&df_path, body.as_bytes())
-                        .map_err(|e| rc_err(603, format!("could not write {df}: {e}")))?;
+                    write_bytes_atomic(&df_path, df, body.as_bytes())?;
                 }
                 if !quiet {
                     println!("(collection {coll_name} exported to file {filename})");
@@ -7856,9 +7885,24 @@ impl Interpreter {
                         }
                         v
                     };
-                let target_name = self.ensure_target_collection(name_override.as_deref(), replace);
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let target_name = {
+                    let st = &mut self.collections;
+                    let target = if let Some(n) = name_override.as_deref() {
+                        n.to_string()
+                    } else if !st.current.is_empty() && st.collections.contains_key(&st.current) {
+                        st.current.clone()
+                    } else {
+                        "default".to_string()
+                    };
+                    if replace || !st.collections.contains_key(&target) {
+                        st.collections
+                            .insert(target.clone(), Collection::new(target.clone()));
+                    }
+                    st.current = target.clone();
+                    target
+                };
+                {
+                    let st = &mut self.collections;
                     let coll = st
                         .collections
                         .entry(target_name.clone())
@@ -7901,7 +7945,7 @@ impl Interpreter {
                             });
                         }
                     }
-                });
+                };
                 self.set_s_results_pairs(&[("collection", target_name)]);
                 Ok(())
             }
@@ -7921,8 +7965,8 @@ impl Interpreter {
                     .map(|s| strip_quotes(s).to_string())
                     .filter(|s| !s.is_empty())
                     .collect();
-                let (cname, k_removed) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (cname, k_removed) = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -7941,8 +7985,8 @@ impl Interpreter {
                         !(res_ok && tag_ok)
                     });
                     let removed = before - coll.items.len();
-                    Ok((coll.name.clone(), removed))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), removed))
+                }?;
                 if !quiet {
                     println!("({k_removed} items removed from collection {cname})");
                 }
@@ -7964,8 +8008,8 @@ impl Interpreter {
                         fortags = Some(parse_fortags_spec(ft));
                     }
                 }
-                let (cname, k_changed) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (cname, k_changed) = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -7988,8 +8032,8 @@ impl Interpreter {
                     for (d, lv) in dims_to_ensure {
                         coll.ensure_dim_level(&d, &lv);
                     }
-                    Ok((coll.name.clone(), changed))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), changed))
+                }?;
                 if !quiet {
                     println!("({k_changed} items changed in collection {cname})");
                 }
@@ -8016,8 +8060,8 @@ impl Interpreter {
                         fortags = Some(parse_fortags_spec(ft));
                     }
                 }
-                let (cname, k_recoded) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (cname, k_recoded) = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -8055,8 +8099,8 @@ impl Interpreter {
                     if let Some(list) = coll.dim_order.get_mut(&dim) {
                         list.retain(|lv| active.contains(lv));
                     }
-                    Ok((coll.name.clone(), recoded))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), recoded))
+                }?;
                 if !quiet {
                     println!("({k_recoded} items recoded in collection {cname})");
                 }
@@ -8106,8 +8150,8 @@ impl Interpreter {
                         fortags = Some(parse_fortags_spec(ft));
                     }
                 }
-                let (cname, k_remapped) = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let (cname, k_remapped) = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -8165,8 +8209,8 @@ impl Interpreter {
                     if let Some(list) = coll.dim_order.get_mut(&old_dim) {
                         list.retain(|lv| active.contains(lv));
                     }
-                    Ok((coll.name.clone(), remapped))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), remapped))
+                }?;
                 if !quiet {
                     println!("({k_remapped} items remapped in collection {cname})");
                 }
@@ -8202,8 +8246,8 @@ impl Interpreter {
                         style_right = s.trim().eq_ignore_ascii_case("right");
                     }
                 }
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                {
+                    let st = &mut self.collections;
                     for sn in &src_names {
                         if !st.collections.contains_key(sn) {
                             return Err(rc_err(111, format!("collection {sn} not found")));
@@ -8257,8 +8301,8 @@ impl Interpreter {
                     }
                     st.collections.insert(new_name.clone(), combined);
                     st.current = new_name.clone();
-                    Ok(())
-                })?;
+                    Ok::<(), String>(())
+                }?;
                 self.set_s_results_pairs(&[
                     ("current", new_name.clone()),
                     ("collection", new_name),
@@ -8287,8 +8331,8 @@ impl Interpreter {
                         override_style = true;
                     }
                 }
-                let cname = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let cname = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -8330,8 +8374,8 @@ impl Interpreter {
                             ));
                         }
                     }
-                    Ok(coll.name.clone())
-                })?;
+                    Ok::<_, String>(coll.name.clone())
+                }?;
                 self.set_s_results_pairs(&[("collection", cname)]);
                 Ok(())
             }
@@ -8362,8 +8406,8 @@ impl Interpreter {
                     }
                 }
                 let mut s_pairs: Vec<(String, String)> = Vec::new();
-                let cname = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let cname = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -8374,9 +8418,8 @@ impl Interpreter {
                         if let Some(list) = coll.dim_order.get_mut("result") {
                             list.retain(|x| x != "stars");
                         }
-                        return Ok(coll.name.clone());
-                    }
-                    if main.trim().is_empty() && shownote {
+                        Ok::<_, String>(coll.name.clone())
+                    } else if main.trim().is_empty() && shownote {
                         if let Some(ref mut spec) = coll.stars_spec {
                             spec.shownote = true;
                             let note_txt = build_stars_note(&spec.thresholds);
@@ -8387,33 +8430,33 @@ impl Interpreter {
                                 });
                             }
                         }
-                        return Ok(coll.name.clone());
-                    }
-                    let toks = split_quoted_tokens(main);
-                    let mut p_results = Vec::new();
-                    let mut idx = 0usize;
-                    while idx < toks.len() && toks[idx].trim().parse::<f64>().is_err() {
-                        p_results.push(strip_quotes(&toks[idx]).to_string());
-                        idx += 1;
-                    }
-                    let mut thresholds: Vec<(f64, String)> = Vec::new();
-                    while idx + 1 < toks.len() {
-                        if let Ok(v) = toks[idx].trim().parse::<f64>() {
-                            let lbl = strip_stata_quotes(&toks[idx + 1]);
-                            thresholds.push((v, lbl));
-                            idx += 2;
-                        } else {
-                            break;
+                        Ok::<_, String>(coll.name.clone())
+                    } else {
+                        let toks = split_quoted_tokens(main);
+                        let mut p_results = Vec::new();
+                        let mut idx = 0usize;
+                        while idx < toks.len() && toks[idx].trim().parse::<f64>().is_err() {
+                            p_results.push(strip_quotes(&toks[idx]).to_string());
+                            idx += 1;
                         }
-                    }
-                    thresholds.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                    for (k, (v, l)) in thresholds.iter().enumerate() {
-                        s_pairs.push((format!("value{}", k + 1), format!("{v}")));
-                        s_pairs.push((format!("label{}", k + 1), l.trim().to_string()));
-                    }
-                    let spec = StarsSpec {
-                        p_results: p_results.clone(),
-                        thresholds: thresholds.clone(),
+                        let mut thresholds: Vec<(f64, String)> = Vec::new();
+                        while idx + 1 < toks.len() {
+                            if let Ok(v) = toks[idx].trim().parse::<f64>() {
+                                let lbl = strip_stata_quotes(&toks[idx + 1]);
+                                thresholds.push((v, lbl));
+                                idx += 2;
+                            } else {
+                                break;
+                            }
+                        }
+                        thresholds.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                        for (k, (v, l)) in thresholds.iter().enumerate() {
+                            s_pairs.push((format!("value{}", k + 1), format!("{v}")));
+                            s_pairs.push((format!("label{}", k + 1), l.trim().to_string()));
+                        }
+                        let spec = StarsSpec {
+                            p_results: p_results.clone(),
+                            thresholds: thresholds.clone(),
                         attach: attach.clone(),
                         dimension,
                         shownote,
@@ -8495,8 +8538,9 @@ impl Interpreter {
                         }
                     }
                     coll.stars_spec = Some(spec);
-                    Ok(coll.name.clone())
-                })?;
+                    Ok::<_, String>(coll.name.clone())
+                    }
+                }?;
                 self.s_results.clear();
                 self.s_results.insert("collection".to_string(), Cell::String(cname));
                 for (k, v) in s_pairs {
@@ -8531,8 +8575,8 @@ impl Interpreter {
                 } else {
                     (None, trimmed)
                 };
-                let cname = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let cname = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -8557,8 +8601,8 @@ impl Interpreter {
                             _ => coll.notes.push(entry),
                         }
                     }
-                    Ok(coll.name.clone())
-                })?;
+                    Ok::<_, String>(coll.name.clone())
+                }?;
                 self.set_s_results_pairs(&[("collection", cname)]);
                 Ok(())
             }
@@ -8573,8 +8617,8 @@ impl Interpreter {
                         clear = true;
                     }
                 }
-                let cname = COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                let cname = {
+                    let st = &mut self.collections;
                     let target = name_override.unwrap_or_else(|| st.current.clone());
                     let Some(coll) = st.collections.get_mut(&target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
@@ -8584,8 +8628,8 @@ impl Interpreter {
                     } else {
                         coll.title = Some(strip_stata_quotes(main.trim()));
                     }
-                    Ok(coll.name.clone())
-                })?;
+                    Ok::<_, String>(coll.name.clone())
+                }?;
                 self.set_s_results_pairs(&[("collection", cname)]);
                 Ok(())
             }
@@ -8600,14 +8644,14 @@ impl Interpreter {
                         replace = true;
                     }
                 }
-                let (cname, json_text) = COLLECTIONS.with(|store| {
-                    let st = store.borrow();
+                let (cname, json_text) = {
+                    let st = &self.collections;
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     let Some(coll) = st.collections.get(target) else {
                         return Err(rc_err(111, format!("collection {target} not found")));
                     };
-                    Ok((coll.name.clone(), serialize_collection_json(coll)))
-                })?;
+                    Ok::<_, String>((coll.name.clone(), serialize_collection_json(coll)))
+                }?;
                 let mut fname = strip_quotes(main.trim()).trim().to_string();
                 if fname.is_empty() {
                     fname = format!("{cname}.stjson");
@@ -8659,8 +8703,8 @@ impl Interpreter {
                     coll.name = nn;
                 }
                 let cname = coll.name.clone();
-                COLLECTIONS.with(|store| {
-                    let mut st = store.borrow_mut();
+                {
+                    let st = &mut self.collections;
                     if !replace
                         && st
                             .collections
@@ -8671,8 +8715,8 @@ impl Interpreter {
                     }
                     st.collections.insert(cname.clone(), coll);
                     st.current = cname.clone();
-                    Ok(())
-                })?;
+                    Ok::<_, String>(())
+                }?;
                 if !quiet {
                     println!("(collection {cname} read from file {fname})");
                 }
@@ -8984,13 +9028,17 @@ fn escape_md_cell(s: &str) -> String {
         .replace('\n', " ")
 }
 
-fn write_stjson_atomic(path: &Path, fname: &str, json_text: &str) -> Result<(), String> {
-    use std::io::Write;
+fn check_no_dest_symlink(path: &Path, fname: &str) -> Result<(), String> {
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             return Err(rc_err(603, format!("refusing to write through symlink: {fname}")));
         }
     }
+    Ok(())
+}
+
+fn create_temp_sibling(path: &Path, fname: &str, ext: &str) -> Result<std::path::PathBuf, String> {
+    check_no_dest_symlink(path, fname)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -9000,36 +9048,52 @@ fn write_stjson_atomic(path: &Path, fname: &str, json_text: &str) -> Result<(), 
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let mut tmp_file_and_path = None;
     for attempt in 0..1000u32 {
-        let candidate = parent.join(format!(".dodo_stjson_{pid}_{stamp}_{attempt}.tmp"));
+        let candidate = if ext.is_empty() {
+            parent.join(format!(".dodo_tmp_{pid}_{stamp}_{attempt}"))
+        } else {
+            parent.join(format!(".dodo_tmp_{pid}_{stamp}_{attempt}.{ext}"))
+        };
         if let Ok(f) = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&candidate)
         {
-            tmp_file_and_path = Some((f, candidate));
-            break;
+            drop(f);
+            return Ok(candidate);
         }
     }
-    let (mut f, tmp) = tmp_file_and_path
-        .ok_or_else(|| rc_err(603, format!("could not create temporary file for {fname}")))?;
-    if let Err(e) = f.write_all(json_text.as_bytes()).and_then(|_| f.sync_all()) {
-        drop(f);
+    Err(rc_err(603, format!("could not create temporary file for {fname}")))
+}
+
+fn write_bytes_atomic(path: &Path, fname: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    check_no_dest_symlink(path, fname)?;
+    let tmp = create_temp_sibling(path, fname, "")?;
+    let res = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        });
+    if let Err(e) = res {
         let _ = std::fs::remove_file(&tmp);
         return Err(rc_err(603, format!("could not write {fname}: {e}")));
     }
-    drop(f);
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(rc_err(603, format!("refusing to write through symlink: {fname}")));
-        }
+    if let Err(e) = check_no_dest_symlink(path, fname) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         rc_err(603, format!("could not write {fname}: {e}"))
     })
+}
+
+fn write_stjson_atomic(path: &Path, fname: &str, json_text: &str) -> Result<(), String> {
+    write_bytes_atomic(path, fname, json_text.as_bytes())
 }
 
 fn apply_loaded_style(
