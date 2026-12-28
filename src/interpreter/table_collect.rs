@@ -441,6 +441,9 @@ impl Collection {
         if level == ".m" {
             return "Total".to_string();
         }
+        if level == "_hide" {
+            return String::new();
+        }
         if let Some(hs) = self.header_styles.get(dim) {
             match hs.level_mode {
                 LevelDisplayMode::Hide => return String::new(),
@@ -797,12 +800,11 @@ fn default_result_label(stat: &str) -> String {
         "sum" => "Sum".to_string(),
         "r2" => "R-squared".to_string(),
         "r2_a" => "Adj R-squared".to_string(),
-        "F" => "F".to_string(),
-        "N_strata" => "Number of strata".to_string(),
-        "N_psu" => "Number of sampled PSU".to_string(),
+        "F" => "F statistic".to_string(),
         "p" => "p-value".to_string(),
-        "df_m" => "Model df".to_string(),
-        "df_r" => "Residual df".to_string(),
+        "df_m" => "Model DF".to_string(),
+        "df_r" => "Residual DF".to_string(),
+        "ll" => "Log likelihood".to_string(),
         other => {
             if let Some(p) = other.strip_prefix('p') {
                 if p.parse::<f64>().is_ok() {
@@ -1111,6 +1113,15 @@ fn format_collection_cell(
         apply_nformat(fmt, item.value)
     } else if item.result_kind == "_r_p" {
         format!("{:.3}", item.value)
+    } else if item.tags.get("cmd").map(String::as_str) == Some("summarize")
+        && (item.result_kind == "mean"
+            || item.result_kind == "sd"
+            || item
+                .result_kind
+                .strip_prefix('p')
+                .is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())))
+    {
+        format!("{:.2}", item.value)
     } else if is_collect_layout && has_subset_filter && !coll.has_collect_cell_style && !coll.is_from_append {
         // Stata 19 `collect layout` on a subsetted factor interaction without explicit
         // `nformat`/`collect style cell` falls back to `%9.0g`.
@@ -2258,9 +2269,15 @@ fn build_panel_grid(
         });
     }
 
-    // For `style(table-tab2)`, collapse data-level headers onto their first statistic
-    // row, hide `result` row labels, and insert blank lines between row levels.
-    if is_tab2 {
+    // For `style(table-tab2)` or `collect style row stack` with hidden `result` header,
+    // collapse data-level/colname headers onto their first statistic row.
+    let collapse_stacked_res = is_tab2
+        || (coll.row_stack
+            && coll
+                .header_styles
+                .get("result")
+                .is_some_and(|h| h.level_mode == LevelDisplayMode::Hide));
+    if collapse_stacked_res {
         let mut collapsed: Vec<RenderedRow> = Vec::with_capacity(rows.len());
         let mut i = 0usize;
         let mut saw_group = false;
@@ -3685,7 +3702,7 @@ impl Interpreter {
                 coll.ensure_dim_level("result", &sp.stat);
                 coll.set_level_label("result", &sp.stat, default_result_label(&sp.stat));
                 if all_has_statcmd_dim {
-                    let sc_key = format!("stat_{}", sp.stat);
+                    let sc_key = (cmd_specs.len() + 1).to_string();
                     coll.ensure_dim_level("statcmd", &sc_key);
                     coll.set_level_label("statcmd", &sc_key, default_result_label(&sp.stat));
                 }
@@ -3822,7 +3839,7 @@ impl Interpreter {
                                 tags.insert("var".to_string(), vn.clone());
                             }
                             if all_has_statcmd_dim {
-                                let sc_key = format!("stat_{}", sp.stat);
+                                let sc_key = (cmd_specs.len() + 1).to_string();
                                 tags.insert("statcmd".to_string(), sc_key);
                                 tags.insert("colname".to_string(), vn.clone());
                                 let vlbl = coll
@@ -3858,7 +3875,7 @@ impl Interpreter {
                     coll.set_level_label("command", &cmd_idx, cspec.command.clone());
                 }
                 if all_has_statcmd_dim {
-                    let sc_key = format!("cmd{cmd_idx}");
+                    let sc_key = cmd_idx.clone();
                     coll.ensure_dim_level("statcmd", &sc_key);
                     coll.set_level_label("statcmd", &sc_key, cspec.command.clone());
                 }
@@ -3910,7 +3927,7 @@ impl Interpreter {
                     }
                     base_tags.insert("command".to_string(), cmd_idx.clone());
                     if all_has_statcmd_dim {
-                        base_tags.insert("statcmd".to_string(), format!("cmd{cmd_idx}"));
+                        base_tags.insert("statcmd".to_string(), cmd_idx.clone());
                     }
 
                     let cmd_word = split_word(cspec.command.trim()).0.to_ascii_lowercase();
@@ -5606,7 +5623,7 @@ impl Interpreter {
                     let target_name = self.ensure_target_collection(name_override.as_deref(), false);
                     let low_style = raw_style.to_ascii_lowercase();
                     if low_style == "anova" {
-                        COLLECTIONS.with(|store| {
+                        let anova_header = COLLECTIONS.with(|store| {
                             let mut st = store.borrow_mut();
                             if let Some(coll) = st.collections.get_mut(&target_name) {
                                 coll.style_name = Some("anova".to_string());
@@ -5624,8 +5641,20 @@ impl Interpreter {
                                 coll.dim_level_nformat.insert(("result".to_string(), "df".to_string()), "%9.0fc".to_string());
                                 coll.dim_level_nformat.insert(("result".to_string(), "p".to_string()), "%6.4f".to_string());
                                 coll.dim_level_minimum.insert(("result".to_string(), "p".to_string()), 0.0001);
+                                if replace || layout_opt {
+                                    return Some(format!(
+                                        "Collection: {}\n      Rows: {}\n   Columns: {}\n    Tables: {}",
+                                        coll.name, coll.raw_rowspec, coll.raw_colspec, coll.raw_tabspec
+                                    ));
+                                }
                             }
+                            None
                         });
+                        if !quiet {
+                            if let Some(hdr) = anova_header {
+                                println!("{hdr}");
+                            }
+                        }
                         self.set_s_results_pairs(&[
                             ("collection", target_name),
                             ("filename", "anova.stjson".to_string()),
@@ -5891,10 +5920,16 @@ impl Interpreter {
                         }
                         "row" => {
                             let mode = main.trim().to_ascii_lowercase();
+                            let has_opts = opt_tokens.iter().any(|o| {
+                                let ol = o.to_ascii_lowercase();
+                                ol == "nobinder"
+                                    || ol == "spacer"
+                                    || parse_paren_option(o, &["delimiter", "binder"]).is_some()
+                            });
                             if mode == "stack" {
                                 coll.row_stack = true;
                                 coll.row_split = false;
-                                if coll.row_binder.is_none() && !coll.row_nobinder {
+                                if !has_opts && coll.row_binder.is_none() && !coll.row_nobinder {
                                     coll.row_binder = Some("=".to_string());
                                 }
                             } else if mode == "split" {

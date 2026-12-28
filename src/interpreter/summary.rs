@@ -2526,6 +2526,25 @@ impl Interpreter {
             r_map.insert("rho".to_string(), Cell::Number(corr[0][1]));
         }
         self.r_results = r_map;
+        let k = var_names.len();
+        if k > 0 {
+            let mut c_data = Vec::with_capacity(k * k);
+            let mut s_data = Vec::with_capacity(k * k);
+            for i in 0..k {
+                for j in 0..k {
+                    c_data.push(corr[i][j]);
+                    s_data.push(if i == j { f64::NAN } else { pvals[i][j] });
+                }
+            }
+            let mut c_mat = StataMatrix::new(k, k, c_data);
+            c_mat.row_names = var_names.clone();
+            c_mat.col_names = var_names.clone();
+            let mut s_mat = StataMatrix::new(k, k, s_data);
+            s_mat.row_names = var_names.clone();
+            s_mat.col_names = var_names.clone();
+            self.r_matrices.insert("C".to_string(), c_mat);
+            self.r_matrices.insert("sig".to_string(), s_mat);
+        }
 
         if !quiet {
             print!("{:>12}  ", "");

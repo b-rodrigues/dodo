@@ -1002,6 +1002,13 @@ impl Interpreter {
             .insert("cmd".to_string(), Cell::String("anova".to_string()));
         self.e_results
             .insert("cmdline".to_string(), Cell::String(format!("anova {rest}")));
+        for (idx, (nm, ss_t, df_t, _ms_t, f_t, _p_t)) in term_rows.iter().enumerate() {
+            let k = idx + 1;
+            self.e_results.insert(format!("var_{k}"), Cell::String(nm.clone()));
+            self.e_results.insert(format!("ss_{k}"), Cell::Number(*ss_t));
+            self.e_results.insert(format!("df_{k}"), Cell::Number(*df_t as f64));
+            self.e_results.insert(format!("F_{k}"), Cell::Number(*f_t));
+        }
         let anova_terms_str = term_rows
             .iter()
             .map(|(nm, _, _, _, _, _)| nm.as_str())
