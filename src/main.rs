@@ -692,7 +692,7 @@ fn run_cli() -> Result<(), (String, i32)> {
                 if statuses.is_empty() {
                     println!("No community packages declared in dodo-config.toml.");
                 } else {
-                    println!("{:<18} {:<8} {:<10} {}", "NAME", "SOURCE", "STATUS", "PATH");
+                    println!("{:<18} {:<8} {:<10} PATH", "NAME", "SOURCE", "STATUS");
                     for st in statuses {
                         let state = if !st.enabled {
                             "disabled"

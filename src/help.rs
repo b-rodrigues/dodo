@@ -547,8 +547,8 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         ]),
         "frlink" => Some(&["1:1", "m:1"]),
         "label" | "lab" | "la" => Some(&[
-            "copy", "data", "define", "dir", "drop", "language", "list", "save", "values",
-            "variable",
+            "copy", "data", "define", "dir", "drop", "language", "list", "rename", "save",
+            "values", "variable",
         ]),
         "mi" => Some(&[
             "add", "append", "convert", "describe", "estimate", "export", "extract", "import",
@@ -613,6 +613,8 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "printer" => Some(&["define", "query"]),
         "timer" => Some(&["clear", "list", "off", "on"]),
         "notes" | "note" => Some(&["drop", "list", "renumber", "replace", "search"]),
+        "snapshot" => Some(&["erase", "label", "list", "restore", "save"]),
+        "fralias" => Some(&["add", "describe"]),
         "power" => Some(&["onemean", "oneproportion", "twomeans", "twoproportions"]),
         "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),
         "sts" => Some(&["generate", "graph", "list", "test"]),

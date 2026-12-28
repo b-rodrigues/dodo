@@ -4436,7 +4436,942 @@ fn snapshot_dta_preserves_dirty_flag_and_state() {
     let err = interp
         .exec_snippet(&format!("use \"{}\"", ref_dta.to_str().unwrap()))
         .unwrap_err();
-    assert!(err.contains("data already in memory"), "unexpected error: {err}");
+    assert!(
+        err.contains("dataset in memory has changed"),
+        "unexpected error: {err}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pr11_review_regression_fixes() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_pr11_review_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 1000,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    // 1. `input` with existing variable name must error with r(110) and preserve data.
+    interp
+        .exec_snippet("input x y\n1 10\n2 20\nend\n")
+        .unwrap();
+    let err = interp
+        .exec_snippet("input x z\n99 999\nend\n")
+        .unwrap_err();
+    assert!(err.contains("already defined"), "unexpected error: {err}");
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+    assert_eq!(interp.dataset.as_ref().unwrap().variables.len(), 2);
+
+    // 5. `input` appending rows clears sort_order.
+    interp.exec_snippet("sort x\n").unwrap();
+    assert!(!interp.dataset.as_ref().unwrap().sort_order.is_empty());
+    interp.exec_snippet("input\n0 5\nend\n").unwrap();
+    assert!(interp.dataset.as_ref().unwrap().sort_order.is_empty());
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 3);
+
+    // 2. `list`, `summarize`, and `describe, numbers` abbreviating non-ASCII names ending in an accent must not panic.
+    interp
+        .exec_snippet("gen taux_d_activité = 1\nlist taux_d_activité in 1\nsummarize taux_d_activité\ndescribe taux_d_activité, numbers\n")
+        .unwrap();
+
+    // 4. Zero-row `input` with existing variables must preserve existing variables and add the new one.
+    interp
+        .exec_snippet("clear\ngen double existing_var = .\ninput z\n10\n20\nend\nassert existing_var == . in 1\nassert z == 10 in 1\nassert z == 20 in 2\n")
+        .unwrap();
+    let ds_zero = interp.dataset.as_ref().unwrap();
+    assert_eq!(ds_zero.variables.len(), 2);
+    assert_eq!(ds_zero.row_count(), 2);
+
+    // 6b. `import delimited` treats `Country name,2019,2020` as a header row, not data.
+    let ctry_csv = dir.join("country_years.csv");
+    fs::write(&ctry_csv, "Country name,2019,2020\nFrance,10,20\nBelgium,30,40\n").unwrap();
+    interp
+        .exec_snippet("import delimited using country_years.csv, clear\n")
+        .unwrap();
+    let ds_c = interp.dataset.as_ref().unwrap();
+    assert_eq!(ds_c.row_count(), 2);
+    assert_eq!(ds_c.variables.len(), 3);
+    assert!(!matches!(
+        ds_c.variables[1].storage_type,
+        VariableType::FixedString(_) | VariableType::LongString
+    ));
+
+    // 4. `egen ends(), last` returns the whole word for single-word strings.
+    interp
+        .exec_snippet(
+            r#"clear
+input str12 word
+"solo"
+"two words"
+end
+egen lastw = ends(word), last
+assert lastw == "solo" in 1
+assert lastw == "words" in 2
+"#,
+        )
+        .unwrap();
+
+    // 3. Tab-delimited `infile` respects `_skip()`.
+    let tsv_path = dir.join("tab_skip.raw");
+    fs::write(&tsv_path, "1\t999\t42\n2\t888\t43\n").unwrap();
+    interp
+        .exec_snippet("clear\ninfile a _skip b using tab_skip.raw, clear\nassert a == 1 & b == 42 in 1\nassert a == 2 & b == 43 in 2\n")
+        .unwrap();
+
+    // 6. `import delimited` treats `id,2019,2020` as a header row, not data.
+    let yr_csv = dir.join("years.csv");
+    fs::write(&yr_csv, "id,2019,2020\n1,10,20\n2,30,40\n").unwrap();
+    interp
+        .exec_snippet("import delimited using years.csv, clear\n")
+        .unwrap();
+    let ds = interp.dataset.as_ref().unwrap();
+    assert_eq!(ds.row_count(), 2);
+    assert_eq!(ds.variables.len(), 3);
+    assert!(!matches!(
+        ds.variables[1].storage_type,
+        VariableType::FixedString(_) | VariableType::LongString
+    ));
+
+    // 7. `xtile` and `pctile` reject unknown options; `altdef` is implemented and rejects weights.
+    let e1 = interp
+        .exec_snippet("clear\nset obs 5\ngen x = _n\nxtile q = x, bogusopt\n")
+        .unwrap_err();
+    assert!(e1.contains("not implemented"), "unexpected error: {e1}");
+    interp.exec_snippet("xtile q = x, altdef\n").unwrap();
+    interp.exec_snippet("pctile p = x, altdef\n").unwrap();
+    let e2 = interp
+        .exec_snippet("xtile qw = x [fw=x], altdef\n")
+        .unwrap_err();
+    assert!(e2.contains("weights not allowed"), "unexpected error: {e2}");
+    let e3 = interp
+        .exec_snippet("pctile pw = x [fw=x], altdef\n")
+        .unwrap_err();
+    assert!(e3.contains("weights not allowed"), "unexpected error: {e3}");
+
+    // 8. `changeeol` refuses to overwrite an existing different destination without `force`.
+    let src_eol = dir.join("src.txt");
+    let dst_eol = dir.join("dst.txt");
+    fs::write(&src_eol, "a\nb\n").unwrap();
+    fs::write(&dst_eol, "keep\n").unwrap();
+    let e_eol = interp
+        .exec_snippet("changeeol src.txt dst.txt, eol(windows)\n")
+        .unwrap_err();
+    assert!(e_eol.contains("already exists"), "unexpected error: {e_eol}");
+    assert_eq!(fs::read_to_string(&dst_eol).unwrap(), "keep\n");
+
+    // 9. `zipfile *, saving(all.zip, replace)` must not include itself.
+    interp
+        .exec_snippet("zipfile *, saving(all.zip, replace)\n")
+        .unwrap();
+    let zf = fs::File::open(dir.join("all.zip")).unwrap();
+    let mut za = zip::ZipArchive::new(zf).unwrap();
+    for i in 0..za.len() {
+        let name = za.by_index(i).unwrap().name().to_string();
+        assert_ne!(name, "all.zip", "zipfile must not archive itself");
+    }
+
+    // 10. Round-3 review: `corr2data ..., clear` without `n()` must preserve data in memory.
+    interp
+        .exec_snippet("clear\ninput a b\n1 2\n3 4\nend\n")
+        .unwrap();
+    let e_c2d = interp
+        .exec_snippet("matrix M = (0, 0)\nmatrix V = (1, 0 \\ 0, 1)\ncorr2data u v, cov(V) means(M) clear\n")
+        .unwrap_err();
+    assert!(e_c2d.contains("n(#)"), "unexpected error: {e_c2d}");
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+    // 11. Round-3 review: `vl set` puts negative integers in vlcontinuous and honors varlist.
+    interp
+        .exec_snippet("clear\ninput neg pos extra\n-1 0 5\n1 1 6\nend\nvl set neg pos\n")
+        .unwrap();
+    let vl_cont = interp.globals.get("vlcontinuous").cloned().unwrap_or_default();
+    let vl_cat = interp.globals.get("vlcategorical").cloned().unwrap_or_default();
+    assert!(vl_cont.split_whitespace().any(|v| v == "neg"), "vlcontinuous={vl_cont}");
+    assert!(vl_cat.split_whitespace().any(|v| v == "pos"), "vlcategorical={vl_cat}");
+    assert!(!vl_cat.split_whitespace().any(|v| v == "extra"), "extra should not be classified");
+    assert!(!vl_cont.split_whitespace().any(|v| v == "extra"), "extra should not be classified");
+
+    // 12. Round-3 review: `vl move` rejects misspelled system list target.
+    let e_vlm = interp.exec_snippet("vl move neg vlcontinous\n").unwrap_err();
+    assert!(e_vlm.contains("invalid system variable list"), "unexpected error: {e_vlm}");
+
+    // 13. Round-3 review: `infix` rejects unrecognized tokens.
+    let inf_path = dir.join("inf.raw");
+    fs::write(&inf_path, "12345\n").unwrap();
+    let e_inf = interp
+        .exec_snippet("infix bogus_tok a 1-2 using inf.raw, clear\n")
+        .unwrap_err();
+    assert!(e_inf.contains("unrecognized"), "unexpected error: {e_inf}");
+
+    // 14. Round-3/4 review: `monthly()`/`quarterly()`/`halfyearly()`/`weekly()` month names & century prefixes,
+    // `age()` / `age_frac()` default to Stata's "01mar" convention (matching `birthday()`), with "28feb" override.
+    interp
+        .exec_snippet(
+            r#"clear
+set obs 1
+assert monthly("Jan 2010", "MY") == tm(2010m1)
+assert monthly("9/94", "M19Y") == tm(1994m9)
+assert quarterly("3/94", "Q19Y") == (1994 - 1960) * 4 + 2
+assert halfyearly("2/94", "H19Y") == (1994 - 1960) * 2 + 1
+assert weekly("10/94", "W19Y") == (1994 - 1960) * 52 + 9
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001)) == 0
+assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001)) < 1
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001), "01mar") == 0
+assert age(mdy(2, 29, 2000), mdy(2, 28, 2001), "28feb") == 1
+assert age_frac(mdy(2, 29, 2000), mdy(2, 28, 2001), "28feb") == 1
+"#,
+        )
+        .unwrap();
+
+    // 15. Round-4 review: `infix` dictionary with inline data starts on the line AFTER `}` (not the empty remainder).
+    let dct_path = dir.join("inline_test.dct");
+    fs::write(
+        &dct_path,
+        "infix dictionary {\n  * comment line\n  2 lines\n  1: id 1-2\n  2: val 1-3\n}\n11\n101\n22\n202\n",
+    )
+    .unwrap();
+    interp
+        .exec_snippet("clear\ninfix using inline_test.dct, clear\nassert id == 11 & val == 101 in 1\nassert id == 22 & val == 202 in 2\n")
+        .unwrap();
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+    // 16. Round-5: `dyngen` supports line-level `if`/`in` and block-level `} if ...` qualifiers.
+    interp
+        .exec_snippet(
+            r#"clear
+set obs 5
+gen time = _n
+gen double x = 10
+gen byte flag = (_n != 4)
+dyngen {
+    update x = x[_n-1] + 1 if flag == 1
+} if time >= 3
+assert x == 10 in 1
+assert x == 10 in 2
+assert x == 11 in 3
+assert x == 10 in 4
+assert x == 11 in 5
+"#,
+        )
+        .unwrap();
+
+    // 17. Round-5: `fralias add` returns not implemented instead of making a silent one-time copy.
+    let e_fa = interp
+        .exec_snippet("fralias add x, from(other)\n")
+        .unwrap_err();
+    assert!(e_fa.contains("not implemented"), "unexpected error: {e_fa}");
+
+    // 18. Round-6: `copy` refuses copying a file onto itself (including via `.`).
+    let copy_src = dir.join("selfcopy.txt");
+    fs::write(&copy_src, "important data\n").unwrap();
+    let e_cp = interp
+        .exec_snippet("copy selfcopy.txt ., replace\n")
+        .unwrap_err();
+    assert!(e_cp.contains("onto itself"), "unexpected error: {e_cp}");
+    assert_eq!(fs::read_to_string(&copy_src).unwrap(), "important data\n");
+
+    // 19. Round-6: `frames use` rejects missing frame names without dropping existing frames.
+    interp
+        .exec_snippet("clear\ninput a\n1\n2\nend\nframes save fs_test, replace\n")
+        .unwrap();
+    let e_fu = interp
+        .exec_snippet("frames use fs_test, frames(nonexistent) clear\n")
+        .unwrap_err();
+    assert!(e_fu.contains("not found"), "unexpected error: {e_fu}");
+    assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 2);
+
+    // 20. Round-6: `notes` preserves braced text `{a, b}`.
+    interp
+        .exec_snippet("notes: set {a, b}\n")
+        .unwrap();
+    let stored_note = interp
+        .dataset
+        .as_ref()
+        .unwrap()
+        .characteristics
+        .iter()
+        .find(|c| c.name() == "note1")
+        .map(|c| c.value().to_string())
+        .unwrap_or_default();
+    assert_eq!(stored_note, "set {a, b}");
+
+    // 21. Round-6: `frval(linkvar, var, unm)` uses 3rd arg as unmatched fallback, and `frval(frame, var, i)` works.
+    interp
+        .exec_snippet(
+            r#"clear
+frames reset
+frame create lk
+frame lk {
+    input id val
+    1 100
+    2 200
+    end
+}
+input id
+1
+99
+end
+frlink m:1 id, frame(lk)
+frame create frm2
+frame frm2 {
+    input id val
+    1 100
+    2 200
+    end
+}
+gen v_unm = frval(lk, val, -1)
+gen v_direct = frval(frm2, val, 2)
+assert v_unm == 100 in 1
+assert v_unm == -1 in 2
+assert v_direct == 200 in 1
+"#,
+        )
+        .unwrap();
+
+    // 22. Round-6: `bcal` rejects unrecognised rules instead of silently dropping them.
+    let bad_cal = dir.join("badcal.stbcal");
+    fs::write(
+        &bad_cal,
+        "range 01jan2020 31dec2020\nomit dowinmonth +1 th 11\n",
+    )
+    .unwrap();
+    assert!(crate::expression::load_stbcal_from_dir("badcal", &dir).is_none());
+
+    // 23. Deep review P1: `bcal create` persists `.stbcal` and rejects path traversal names.
+    interp
+        .exec_snippet("clear\ninput double d\n20000\n20002\nend\nbcal create mycal, from(d) purpose(\"test\") replace\n")
+        .unwrap();
+    assert!(dir.join("mycal.stbcal").exists());
+    let loaded = crate::expression::load_stbcal_from_dir("mycal", &dir).unwrap();
+    assert_eq!(loaded.included_days.len(), 2);
+    assert!(crate::expression::load_stbcal_from_dir("../mycal", &dir).is_none());
+    let other_dir = dir.join("other_ws");
+    fs::create_dir_all(&other_dir).unwrap();
+    assert!(crate::expression::load_stbcal_from_dir("mycal", &other_dir).is_none());
+
+    // 24. Deep review P1: `zipfile`/`unzipfile` reject symlinks pointing outside workdir.
+    #[cfg(unix)]
+    {
+        let secret = std::env::temp_dir().join(format!("dodo_secret_{}.txt", std::process::id()));
+        fs::write(&secret, "secret").unwrap();
+        let sym = dir.join("leak.txt");
+        let _ = std::os::unix::fs::symlink(&secret, &sym);
+        interp
+            .exec_snippet("zipfile leak.txt, saving(safe.zip, replace)\n")
+            .unwrap();
+        let zf = fs::File::open(dir.join("safe.zip")).unwrap();
+        let za = zip::ZipArchive::new(zf).unwrap();
+        assert_eq!(za.len(), 0, "zipfile must not archive symlink target");
+        let _ = fs::remove_file(&secret);
+    }
+
+    // 25. Deep review P1: `cross` and `contract, zero` enforce `max_obs`.
+    let mut small_interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 10,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    small_interp
+        .exec_snippet("clear\ninput a b\n1 10\n2 20\n3 30\n4 40\nend\nsave u_cross.dta, replace\n")
+        .unwrap();
+    let e_cross = small_interp
+        .exec_snippet("cross using u_cross.dta\n")
+        .unwrap_err();
+    assert!(e_cross.contains("max_obs"), "unexpected error: {e_cross}");
+    assert_eq!(small_interp.dataset.as_ref().unwrap().row_count(), 4);
+    let e_con = small_interp
+        .exec_snippet("contract a b, zero\n")
+        .unwrap_err();
+    assert!(e_con.contains("max_obs"), "unexpected error: {e_con}");
+
+    // 26. Deep review P2: `%tC` accounts for leap seconds (2016-12-31 23:59:60 vs %tc).
+    let tc_val = crate::expression::evaluate("tC(31dec2016 23:59:60)", &interp.scalar_env())
+        .unwrap()
+        .as_number()
+        .unwrap();
+    let fmt_big = crate::expression::format_with_stata_fmt(tc_val, "%tC");
+    assert_eq!(fmt_big, "31dec2016 23:59:60");
+    let fmt_small = crate::expression::format_with_stata_fmt(tc_val, "%tc");
+    assert_ne!(fmt_small, fmt_big);
+
+    // 27. Deep review P2: `splitsample split()` rejects NaN / inf; `corr2data` rejects asymmetric & ignored options.
+    let e_ss_nan = interp
+        .exec_snippet("clear\nset obs 10\nsplitsample, gen(s) split(0.5 .)\n")
+        .unwrap_err();
+    assert!(e_ss_nan.contains("invalid") || e_ss_nan.contains("finite"));
+    let e_c2d_opt = interp
+        .exec_snippet("matrix V = (1, 0 \\ 0, 1)\ncorr2data x y, n(10) cov(V) forcepsd clear\n")
+        .unwrap_err();
+    assert!(e_c2d_opt.contains("not implemented"));
+    let e_c2d_asym = interp
+        .exec_snippet("matrix V = (1, 0.5 \\ 0, 1)\ncorr2data x y, n(10) cov(V) clear\n")
+        .unwrap_err();
+    assert!(e_c2d_asym.contains("not symmetric"));
+
+    // 28. Re-review P1: `bcal create ... replace` must not overwrite an external symlink target.
+    #[cfg(unix)]
+    {
+        let bcal_sym_dir = dir.join("bcal_sym");
+        fs::create_dir_all(&bcal_sym_dir).unwrap();
+        let ext_cal = dir.join("ext_target.stbcal");
+        fs::write(&ext_cal, "original sentinel\n").unwrap();
+        let sym_cal = bcal_sym_dir.join("evil.stbcal");
+        let _ = fs::remove_file(&sym_cal);
+        std::os::unix::fs::symlink(&ext_cal, &sym_cal).unwrap();
+        let mut ia_sym = Interpreter::new(RunOptions {
+            workdir: bcal_sym_dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: true,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ia_sym
+            .exec_snippet("clear\ninput td\n20000\n20001\nend\n")
+            .unwrap();
+        let e_sym = ia_sym
+            .exec_snippet("bcal create evil, from(td) replace\n")
+            .unwrap_err();
+        assert!(
+            e_sym.contains("symlink") || e_sym.contains("outside"),
+            "unexpected bcal symlink error: {e_sym}"
+        );
+        assert_eq!(fs::read_to_string(&ext_cal).unwrap(), "original sentinel\n");
+    }
+
+    // 29. Re-review P1: `%tb` formatting uses the active working directory, never another dir's cache.
+    {
+        let dir_x = dir.join("tb_x");
+        let dir_y = dir.join("tb_y");
+        fs::create_dir_all(&dir_x).unwrap();
+        fs::create_dir_all(&dir_y).unwrap();
+        fs::write(
+            dir_x.join("sharedcal.stbcal"),
+            "version 19.5\ndateformat dmy\nrange 01jan2020 10jan2020\ncenterdate 01jan2020\n",
+        )
+        .unwrap();
+        fs::write(
+            dir_y.join("sharedcal.stbcal"),
+            "version 19.5\ndateformat dmy\nrange 01feb2020 10feb2020\ncenterdate 01feb2020\n",
+        )
+        .unwrap();
+        let mut ix = Interpreter::new(RunOptions {
+            workdir: dir_x.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        let mut iy = Interpreter::new(RunOptions {
+            workdir: dir_y.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ix.exec_snippet("bcal load sharedcal\n").unwrap();
+        iy.exec_snippet("bcal load sharedcal\n").unwrap();
+        assert_eq!(
+            crate::expression::format_with_stata_fmt_in_dir(0.0, "%tbsharedcal", Some(&dir_x)),
+            "01jan2020"
+        );
+        assert_eq!(
+            crate::expression::format_with_stata_fmt_in_dir(0.0, "%tbsharedcal", Some(&dir_y)),
+            "01feb2020"
+        );
+        // Without a dir context, %tb must not arbitrarily pick a cached calendar.
+        assert_eq!(
+            crate::expression::format_with_stata_fmt(0.0, "%tbsharedcal"),
+            "0"
+        );
+    }
+
+    // 30. Re-review P2: Business calendar range cap in both `bcal create` and `parse_stbcal`.
+    {
+        assert!(crate::expression::parse_stbcal(
+            "huge",
+            "version 19.5\ndateformat dmy\nrange 01jan1000 01jan3000\ncenterdate 01jan2000\n",
+            "huge.stbcal"
+        )
+        .is_none());
+        let mut ib = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ib.exec_snippet("clear\ninput td\n0\n300000\nend\n").unwrap();
+        let e_rng = ib
+            .exec_snippet("bcal create hugecal, from(td) replace\n")
+            .unwrap_err();
+        assert!(
+            e_rng.contains("maximum") && e_rng.contains("days"),
+            "unexpected huge bcal error: {e_rng}"
+        );
+        assert!(!dir.join("hugecal.stbcal").exists());
+    }
+
+    // 31. Re-review P2: `bcal create` with conflicting gen() must not leave a `.stbcal` file behind.
+    {
+        let mut ib = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ib.exec_snippet("clear\ninput td\n20000\n20001\nend\n").unwrap();
+        let e_gen = ib
+            .exec_snippet("bcal create atomiccal, from(td) gen(td) replace\n")
+            .unwrap_err();
+        assert!(e_gen.contains("already defined"), "unexpected error: {e_gen}");
+        assert!(!dir.join("atomiccal.stbcal").exists());
+    }
+
+    // 32. Re-review P2: `splitsample` uses Int for >100 groups and caps excessive nsplit().
+    {
+        interp
+            .exec_snippet("clear\nset obs 200\nsplitsample, nsplit(120) gen(sg) rseed(1)\n")
+            .unwrap();
+        let ds = interp.dataset.as_ref().unwrap();
+        let sg_col = ds.variable_index("sg").unwrap();
+        assert_eq!(ds.variables[sg_col].storage_type, VariableType::Int);
+        let max_g = ds
+            .rows
+            .iter()
+            .filter_map(|r| r[sg_col].as_number())
+            .fold(0.0_f64, f64::max);
+        assert_eq!(max_g, 120.0);
+        let e_big = interp
+            .exec_snippet("splitsample, nsplit(20000) gen(sg2)\n")
+            .unwrap_err();
+        assert!(e_big.contains("maximum"), "unexpected nsplit error: {e_big}");
+    }
+
+    // 33. Re-review P2: `insobs` checks overflow with `checked_add`.
+    {
+        interp.exec_snippet("clear\nset obs 5\n").unwrap();
+        let e_ovf = interp
+            .exec_snippet(&format!("insobs {}\n", usize::MAX))
+            .unwrap_err();
+        assert!(
+            e_ovf.contains("observation limit"),
+            "unexpected insobs overflow error: {e_ovf}"
+        );
+        assert_eq!(interp.dataset.as_ref().unwrap().row_count(), 5);
+    }
+
+    // 34. Re-review P2: `corr2data` validates finite means and finite nonnegative sds.
+    {
+        let e_m = interp
+            .exec_snippet("corr2data x y, n(10) means(NaN 0) clear\n")
+            .unwrap_err();
+        assert!(e_m.contains("finite"), "unexpected means error: {e_m}");
+        let e_sd = interp
+            .exec_snippet("corr2data x y, n(10) sds(-1 1) clear\n")
+            .unwrap_err();
+        assert!(e_sd.contains("nonnegative"), "unexpected sds error: {e_sd}");
+        let e_sd_inf = interp
+            .exec_snippet("corr2data x y, n(10) sds(inf 1) clear\n")
+            .unwrap_err();
+        assert!(e_sd_inf.contains("finite"), "unexpected sds inf error: {e_sd_inf}");
+    }
+
+    // 35. Re-review P3: `%tc` and `%tC` truncate fractional milliseconds (`.sss`).
+    {
+        let fmt_ms = crate::expression::format_with_stata_fmt(tc_val + 987.0, "%tCDDmonCCYY_HH:MM:SS.sss");
+        assert_eq!(fmt_ms, "31dec2016 23:59:60.987");
+        let fmt_ms_small = crate::expression::format_with_stata_fmt(1234.0, "%tcDDmonCCYY_HH:MM:SS.sss");
+        assert_eq!(fmt_ms_small, "01jan1960 00:00:01.234");
+        let fmt_ms_trunc = crate::expression::format_with_stata_fmt(1239.0, "%tcDDmonCCYY_HH:MM:SS.ss");
+        assert_eq!(fmt_ms_trunc, "01jan1960 00:00:01.23");
+    }
+
+    // 36. Re-review: `bofd()` over a large dataset uses cached calendar (and invalidates on edit).
+    {
+        let cal_dir = dir.join("bcal_cache_perf");
+        fs::create_dir_all(&cal_dir).unwrap();
+        let cal_path = cal_dir.join("perfcal.stbcal");
+        fs::write(
+            &cal_path,
+            "version 19.5\ndateformat dmy\nrange 01jan2020 31dec2025\ncenterdate 01jan2020\n",
+        )
+        .unwrap();
+        let mut ic = Interpreter::new(RunOptions {
+            workdir: cal_dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 10000,
+            max_loop_iters: 10000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ic.exec_snippet(
+            "clear\nset obs 5000\ngen td = td(01jan2020) + mod(_n - 1, 1000)\ngen bd = bofd(\"perfcal\", td)\n",
+        )
+        .unwrap();
+        let ds = ic.dataset.as_ref().unwrap();
+        let bd_col = ds.variable_index("bd").unwrap();
+        assert_eq!(ds.rows[0][bd_col].as_number(), Some(0.0));
+        assert_eq!(ds.rows[10][bd_col].as_number(), Some(10.0));
+        assert_eq!(ds.rows[4999][bd_col].as_number(), Some(999.0));
+        // Overwrite calendar with a shifted centerdate and verify cache invalidates.
+        fs::write(
+            &cal_path,
+            "version 19.5\ndateformat dmy\nrange 01jan2020 31dec2025\ncenterdate 02jan2020\nomit date 01jan2020\n",
+        )
+        .unwrap();
+        ic.exec_snippet("gen bd2 = bofd(\"perfcal\", td)\n").unwrap();
+        let ds2 = ic.dataset.as_ref().unwrap();
+        let bd2_col = ds2.variable_index("bd2").unwrap();
+        assert_eq!(ds2.rows[0][bd2_col].as_number(), None);
+        assert_eq!(ds2.rows[1][bd2_col].as_number(), Some(0.0));
+    }
+
+    // 37. Re-review: `unzipfile, replace` preserves existing file if zip entry is corrupt.
+    {
+        let udir = dir.join("unzip_atomic");
+        fs::create_dir_all(&udir).unwrap();
+        let target = udir.join("keep.txt");
+        fs::write(&target, "original content").unwrap();
+        let zip_path = udir.join("corrupt.zip");
+        // Build a valid zip archive, then corrupt a byte inside the compressed payload / CRC.
+        {
+            let zf = fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(zf);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("keep.txt", opts).unwrap();
+            std::io::Write::write_all(&mut zw, b"new content that should not overwrite on failure!!").unwrap();
+            zw.finish().unwrap();
+        }
+        let mut bytes = fs::read(&zip_path).unwrap();
+        // Flip a byte inside the compressed payload (right after the 30-byte local header + "keep.txt")
+        // so decompression / CRC verification fails while reading the entry.
+        bytes[30 + "keep.txt".len()] ^= 0xFF;
+        fs::write(&zip_path, &bytes).unwrap();
+        let mut iu = Interpreter::new(RunOptions {
+            workdir: udir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        let err = iu.exec_snippet("unzipfile corrupt.zip, replace\n").unwrap_err();
+        assert!(err.contains("zip") || err.contains("checksum") || err.contains("CRC"), "unexpected error: {err}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "original content");
+        let leftovers: Vec<_> = fs::read_dir(&udir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".dodo_unzip_"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files found: {leftovers:?}");
+    }
+
+    // 38. Re-review: `codebook` handles many continuous values without quadratic slowdown.
+    {
+        let mut icb = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 20_000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        icb.exec_snippet("clear\nset obs 15000\ngen cont = _n * 1.25\ncodebook cont\n")
+            .unwrap();
+    }
+
+    // 39. Re-review: `merge, update` and `joinby, update` update master `.a` to using `.` (_merge == 4).
+    {
+        let mut im = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        im.exec_snippet(
+            "clear\ninput id x\n1 .\nend\nsave extmiss_using.dta, replace\nclear\ninput id x\n1 .a\nend\nmerge 1:1 id using extmiss_using.dta, update\n",
+        )
+        .unwrap();
+        let ds = im.dataset.as_ref().unwrap();
+        let x_col = ds.variable_index("x").unwrap();
+        let m_col = ds.variable_index("_merge").unwrap();
+        assert!(matches!(ds.rows[0][x_col], Cell::Missing), "expected '.', got {:?}", ds.rows[0][x_col]);
+        assert_eq!(ds.rows[0][m_col].as_number(), Some(4.0));
+
+        im.exec_snippet(
+            "clear\ninput id x\n1 .a\nend\njoinby id using extmiss_using.dta, update unmatched(both)\n",
+        )
+        .unwrap();
+        let ds2 = im.dataset.as_ref().unwrap();
+        let x2_col = ds2.variable_index("x").unwrap();
+        let m2_col = ds2.variable_index("_merge").unwrap();
+        assert!(matches!(ds2.rows[0][x2_col], Cell::Missing), "joinby expected '.', got {:?}", ds2.rows[0][x2_col]);
+        assert_eq!(ds2.rows[0][m2_col].as_number(), Some(4.0));
+    }
+
+    // 40. Re-review: `vl set ..., update` preserves already-classified variables and classifies new ones.
+    {
+        let mut ivl = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        ivl.exec_snippet(
+            "clear\ninput a\n1\n2\n3\nend\nvl set, categorical(10)\nreplace a = 1.5 in 1\ngen b = _n\nvl set, update\n",
+        )
+        .unwrap();
+        assert_eq!(ivl.globals.get("vlcategorical").map(String::as_str), Some("a b"));
+        assert_eq!(ivl.globals.get("vlcontinuous").map(String::as_str), Some(""));
+    }
+
+    // 41. Re-review: `merge 1:m` keeps master rows in the upper-left corner, followed by extra matches and using-only rows.
+    {
+        let mut im = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        im.exec_snippet(
+            "clear\ninput id seq\n1 1\n1 2\n2 1\n2 2\n10 1\nend\nsave m1m_using.dta, replace\nclear\ninput id bar\n1 11\n2 12\n20 18\nend\nmerge 1:m id using m1m_using.dta\n",
+        )
+        .unwrap();
+        let ds = im.dataset.as_ref().unwrap();
+        let id_col = ds.variable_index("id").unwrap();
+        let seq_col = ds.variable_index("seq").unwrap();
+        let ids: Vec<Option<f64>> = ds.rows.iter().map(|r| r[id_col].as_number()).collect();
+        let seqs: Vec<Option<f64>> = ds.rows.iter().map(|r| r[seq_col].as_number()).collect();
+        assert_eq!(ids, vec![Some(1.0), Some(2.0), Some(20.0), Some(1.0), Some(2.0), Some(10.0)]);
+        assert_eq!(seqs, vec![Some(1.0), Some(1.0), None, Some(2.0), Some(2.0), Some(1.0)]);
+    }
+
+    // 42. `merge 1:1 _n` and `merge m:m` semantics + `_n` validation.
+    {
+        let mut im = Interpreter::new(RunOptions {
+            workdir: dir.clone(),
+            ignore_cd: false,
+            username: "dodo".to_string(),
+            quiet: true,
+            stata_version: StataVersion::V19,
+            allow_gui_noop: false,
+            sandbox: false,
+            max_obs: 1000,
+            max_loop_iters: 1000,
+            timeout_secs: None,
+            adopath: Vec::new(),
+        });
+        // 1:1 _n with using longer and overlapping column update (x1 overlaps and conflicts; ov updates)
+        im.exec_snippet(
+            "clear\ninput x1 ov\n7 100\n2 200\n1 300\nend\nsave seq_ov_u.dta, replace\nclear\ninput x1 ov\n10 .\n2 999\nend\nmerge 1:1 _n using seq_ov_u.dta, update\n",
+        )
+        .unwrap();
+        let ds = im.dataset.as_ref().unwrap();
+        let x1_col = ds.variable_index("x1").unwrap();
+        let ov_col = ds.variable_index("ov").unwrap();
+        let m_col = ds.variable_index("_merge").unwrap();
+        assert_eq!(ds.rows.len(), 3);
+        assert_eq!(ds.rows[0][x1_col].as_number(), Some(10.0));
+        assert_eq!(ds.rows[0][ov_col].as_number(), Some(100.0));
+        assert_eq!(ds.rows[0][m_col].as_number(), Some(5.0)); // x1 conflicts (10 vs 7) while ov updates
+        assert_eq!(ds.rows[1][ov_col].as_number(), Some(999.0));
+        assert_eq!(ds.rows[1][m_col].as_number(), Some(5.0));
+        assert_eq!(ds.rows[2][ov_col].as_number(), Some(300.0));
+        assert_eq!(ds.rows[2][m_col].as_number(), Some(2.0));
+
+        // 1:1 _n with pure missing update (_merge == 4)
+        im.exec_snippet(
+            "clear\ninput x2 ov\n7 100\n2 200\nend\nsave seq_ov_u2.dta, replace\nclear\ninput x1 ov\n10 .\n30 200\nend\nmerge 1:1 _n using seq_ov_u2.dta, update\n",
+        )
+        .unwrap();
+        let ds_u4 = im.dataset.as_ref().unwrap();
+        let ov_c4 = ds_u4.variable_index("ov").unwrap();
+        let m_c4 = ds_u4.variable_index("_merge").unwrap();
+        assert_eq!(ds_u4.rows[0][ov_c4].as_number(), Some(100.0));
+        assert_eq!(ds_u4.rows[0][m_c4].as_number(), Some(4.0));
+        assert_eq!(ds_u4.rows[1][ov_c4].as_number(), Some(200.0));
+        assert_eq!(ds_u4.rows[1][m_c4].as_number(), Some(3.0));
+
+        // 1:1 _n with master longer
+        im.exec_snippet(
+            "clear\ninput y\n5\nend\nsave seq_short_u.dta, replace\nclear\ninput x\n1\n2\nend\nmerge 1:1 _n using seq_short_u.dta\n",
+        )
+        .unwrap();
+        let ds_ml = im.dataset.as_ref().unwrap();
+        let y_col = ds_ml.variable_index("y").unwrap();
+        let m_col2 = ds_ml.variable_index("_merge").unwrap();
+        assert_eq!(ds_ml.rows.len(), 2);
+        assert_eq!(ds_ml.rows[0][y_col].as_number(), Some(5.0));
+        assert_eq!(ds_ml.rows[0][m_col2].as_number(), Some(3.0));
+        assert_eq!(ds_ml.rows[1][y_col].as_number(), None);
+        assert_eq!(ds_ml.rows[1][m_col2].as_number(), Some(1.0));
+
+        // _n rejected outside `merge 1:1 _n`
+        let e1 = im.exec_snippet("merge m:1 _n using seq_short_u.dta\n").unwrap_err();
+        assert!(e1.contains("_n only allowed with merge 1:1 _n"), "unexpected error: {e1}");
+        let e2 = im.exec_snippet("merge 1:1 _n x using seq_short_u.dta\n").unwrap_err();
+        assert!(e2.contains("_n only allowed with merge 1:1 _n"), "unexpected error: {e2}");
+
+        // merge m:m with both a > b and a < b groups + update
+        im.exec_snippet(
+            "clear\ninput id uv ov\n1 100 10\n1 200 20\n2 300 30\n2 400 40\n2 500 50\n4 600 60\nend\nsave mm_u.dta, replace\nclear\ninput id mv ov\n1 10 .\n1 20 20\n1 30 99\n2 40 .\n2 50 40\n3 60 60\nend\nmerge m:m id using mm_u.dta, update\n",
+        )
+        .unwrap();
+        let dsm = im.dataset.as_ref().unwrap();
+        let id_c = dsm.variable_index("id").unwrap();
+        let mv_c = dsm.variable_index("mv").unwrap();
+        let uv_c = dsm.variable_index("uv").unwrap();
+        let ov_c = dsm.variable_index("ov").unwrap();
+        let mc = dsm.variable_index("_merge").unwrap();
+        let rows: Vec<(Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = dsm
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r[id_c].as_number(),
+                    r[mv_c].as_number(),
+                    r[uv_c].as_number(),
+                    r[ov_c].as_number(),
+                    r[mc].as_number(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (Some(1.0), Some(10.0), Some(100.0), Some(10.0), Some(4.0)),
+                (Some(1.0), Some(20.0), Some(200.0), Some(20.0), Some(3.0)),
+                (Some(1.0), Some(30.0), Some(200.0), Some(99.0), Some(5.0)),
+                (Some(2.0), Some(40.0), Some(300.0), Some(30.0), Some(4.0)),
+                (Some(2.0), Some(50.0), Some(400.0), Some(40.0), Some(3.0)),
+                (Some(3.0), Some(60.0), None, Some(60.0), Some(1.0)),
+                (Some(2.0), Some(50.0), Some(500.0), Some(40.0), Some(5.0)),
+                (Some(4.0), None, Some(600.0), Some(60.0), Some(2.0)),
+            ]
+        );
+    }
+
+    // 43. P3 nits: `contract` duplicate name check, `xtile altdef` on all-missing, `egen ends()` dirty flag.
+    {
+        interp
+            .exec_snippet("clear\ninput g\n1\n2\nend\n")
+            .unwrap();
+        let ec1 = interp.exec_snippet("contract g, freq(g)\n").unwrap_err();
+        assert!(ec1.contains("already defined"), "unexpected error: {ec1}");
+        let ec2 = interp
+            .exec_snippet("contract g, percent(p) cpercent(p)\n")
+            .unwrap_err();
+        assert!(ec2.contains("already defined"), "unexpected error: {ec2}");
+        assert_eq!(interp.dataset.as_ref().unwrap().variables.len(), 1);
+
+        interp
+            .exec_snippet("clear\ninput x\n.\n.\nend\nxtile q = x, nq(4) altdef\n")
+            .unwrap();
+        let dsx = interp.dataset.as_ref().unwrap();
+        let qc = dsx.variable_index("q").unwrap();
+        assert!(dsx.rows.iter().all(|r| r[qc].as_number().is_none()));
+
+        interp
+            .exec_snippet("clear\ninput str10 s\n\"foo bar\"\nend\n")
+            .unwrap();
+        interp.data_changed = false;
+        interp.exec_snippet("egen e = ends(s)\n").unwrap();
+        assert!(interp.data_changed, "egen ends() must mark dataset dirty");
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

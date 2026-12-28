@@ -805,7 +805,7 @@ enum MCompareMethod {
 
 impl MCompareMethod {
     fn parse(raw: &str) -> Result<Self, String> {
-        let low = raw.trim().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        let low = raw.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
         if low.is_empty() || "noadjust".starts_with(&low) {
             Ok(Self::NoAdjust)
         } else if "bonferroni".starts_with(&low) {
@@ -2347,9 +2347,9 @@ impl Interpreter {
                     samples.push(vec![f64::NAN; k]);
                 }
                 if show_dots {
-                    if n_done % d_label == 0 {
+                    if n_done.is_multiple_of(d_label) {
                         print!("{}", fmt_int_commas(n_done));
-                    } else if n_done % d_step == 0 {
+                    } else if n_done.is_multiple_of(d_step) {
                         print!("{}", if iter_ok { "." } else { "x" });
                     }
                 }
@@ -2423,9 +2423,9 @@ impl Interpreter {
                     samples.push(rv);
                 }
                 if show_dots {
-                    if n_done % d_label == 0 {
+                    if n_done.is_multiple_of(d_label) {
                         print!("{}", fmt_int_commas(n_done));
-                    } else if n_done % d_step == 0 {
+                    } else if n_done.is_multiple_of(d_step) {
                         print!("{}", if iter_ok { "." } else { "x" });
                     }
                 }
@@ -2754,7 +2754,7 @@ impl Interpreter {
             .unwrap_or_default();
         let n_strata = ds_char("N_strata")
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .or_else(|| if strata_vars.is_empty() { None } else { Some(0) });
+            .or(if strata_vars.is_empty() { None } else { Some(0) });
         let rngstate_str = ds_char("rngstate").unwrap_or_default();
         let default_title = if enumerate {
             "Enumeration permutation results"
@@ -4726,7 +4726,7 @@ impl Interpreter {
             let (tail_no_w, weight_raw) = split_weight_clause(&tail)?;
             let (_, qualifiers) = split_qualifiers(&tail_no_w)?;
             let mut m = self.selected_mask(&orig_ds, &qualifiers)?;
-            let dep_col = orig_ds.column_index(&depvar)?;
+            let dep_col = orig_ds.column_index(depvar)?;
             let w_col = match &weight_raw {
                 Some((_, wvar)) => Some(orig_ds.column_index(wvar)?),
                 None => None,
@@ -6707,7 +6707,7 @@ impl Interpreter {
         }
         let se_m: Vec<f64> = (0..k).map(|i| v_m[i][i].max(0.0).sqrt()).collect();
 
-        let df = df_opt.or_else(|| if reg.df_r > 0 { Some(reg.df_r as f64) } else { None });
+        let df = df_opt.or(if reg.df_r > 0 { Some(reg.df_r as f64) } else { None });
         let alpha = 1.0 - level / 100.0;
         let crit_unadj = match df {
             Some(d) => t_inv_two_sided(alpha, d),
@@ -6946,7 +6946,7 @@ impl Interpreter {
         self.r_matrices.insert("L".to_string(), l_mat.clone());
         self.r_matrices.insert(
             "k_groups".to_string(),
-            vec_to_row_matrix(&[k_groups as f64], &[term_header.clone()]),
+            vec_to_row_matrix(&[k_groups as f64], std::slice::from_ref(&term_header)),
         );
 
         // Post e(b) and e(V) if requested (always for pwmean)

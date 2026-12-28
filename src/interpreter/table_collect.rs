@@ -489,14 +489,13 @@ impl Collection {
                 }
             }
         }
-        if dim == "command" {
-            if matches!(
+        if dim == "command"
+            && matches!(
                 self.style_name.as_deref(),
                 Some("table-reg1" | "table-reg2" | "table-reg3" | "table-reg1-fv1" | "table-reg2-fv1")
             ) {
                 return level.to_string();
             }
-        }
         let base_lbl = if let Some(lbl) = self.level_labels.get(&(dim.to_string(), level.to_string())) {
             normalize_dashes(lbl)
         } else {

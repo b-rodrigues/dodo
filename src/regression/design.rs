@@ -280,7 +280,7 @@ pub(super) fn expand_rhs_token(
         if let Some(rp_rel) = token[dot_lp + 2..].find(')') {
             let rp = dot_lp + 2 + rp_rel;
             let op_start = token[..dot_lp]
-                .rfind(|c: char| c == '#')
+                .rfind('#')
                 .map(|i| i + 1)
                 .unwrap_or(0);
             let prefix = &token[..op_start];

@@ -2164,13 +2164,72 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r: n, c: n, d: out }))
             }
-            "luinv" | "pinv" | "inv" => {
+            "luinv" | "inv" => {
                 let m = real(name, v, 0)?;
+                if m.r != m.c {
+                    return Err(rc_err(3200, format!("{name}(): matrix not square")));
+                }
                 let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
                 let inv = crate::regression::invert_matrix(&rows)
                     .map_err(|e| rc_err(3352, format!("{name}(): {e}")))?;
                 let d: Vec<f64> = inv.into_iter().flatten().collect();
                 Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            "pinv" => {
+                let m = real(name, v, 0)?;
+                if m.r == m.c {
+                    let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
+                    let inv = crate::regression::invert_matrix(&rows)
+                        .map_err(|e| rc_err(3352, format!("pinv(): {e}")))?;
+                    let d: Vec<f64> = inv.into_iter().flatten().collect();
+                    Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+                } else if m.r > m.c {
+                    // (X'X)^(-1) X'  ->  (c x r)
+                    let mut xtx = vec![vec![0.0_f64; m.c]; m.c];
+                    for i in 0..m.c {
+                        for j in 0..=i {
+                            let s: f64 = (0..m.r)
+                                .map(|r| m.d[r * m.c + i] * m.d[r * m.c + j])
+                                .sum();
+                            xtx[i][j] = s;
+                            xtx[j][i] = s;
+                        }
+                    }
+                    let inv = crate::regression::invert_matrix(&xtx)
+                        .map_err(|e| rc_err(3352, format!("pinv(): {e}")))?;
+                    let mut d = vec![0.0_f64; m.c * m.r];
+                    for i in 0..m.c {
+                        for r in 0..m.r {
+                            d[i * m.r + r] = (0..m.c)
+                                .map(|k| inv[i][k] * m.d[r * m.c + k])
+                                .sum();
+                        }
+                    }
+                    Ok(Value::Real(Mat { r: m.c, c: m.r, d }))
+                } else {
+                    // X' (X X')^(-1)  ->  (c x r)
+                    let mut xxt = vec![vec![0.0_f64; m.r]; m.r];
+                    for i in 0..m.r {
+                        for j in 0..=i {
+                            let s: f64 = (0..m.c)
+                                .map(|c| m.d[i * m.c + c] * m.d[j * m.c + c])
+                                .sum();
+                            xxt[i][j] = s;
+                            xxt[j][i] = s;
+                        }
+                    }
+                    let inv = crate::regression::invert_matrix(&xxt)
+                        .map_err(|e| rc_err(3352, format!("pinv(): {e}")))?;
+                    let mut d = vec![0.0_f64; m.c * m.r];
+                    for c in 0..m.c {
+                        for j in 0..m.r {
+                            d[c * m.r + j] = (0..m.r)
+                                .map(|k| m.d[k * m.c + c] * inv[k][j])
+                                .sum();
+                        }
+                    }
+                    Ok(Value::Real(Mat { r: m.c, c: m.r, d }))
+                }
             }
             // ---------------------------------------------------------- math
             "reldif" => {

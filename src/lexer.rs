@@ -210,6 +210,16 @@ fn clean_physical_line(line: &str, block_comment_depth: &mut usize) -> (String, 
             continue;
         }
         if ch == '/' && chars.get(index + 1) == Some(&'*') {
+            let preceded_by_path = index > 0
+                && !chars[index - 1].is_whitespace()
+                && (chars[index - 1].is_ascii_alphanumeric()
+                    || matches!(chars[index - 1], '?' | '*' | '.' | '_' | '-'));
+            let has_close_on_line = chars[index + 2..].windows(2).any(|w| w == ['*', '/']);
+            if preceded_by_path && !has_close_on_line {
+                output.push(ch);
+                index += 1;
+                continue;
+            }
             *block_comment_depth += 1;
             index += 2;
             continue;
