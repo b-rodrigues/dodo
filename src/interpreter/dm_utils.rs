@@ -92,7 +92,7 @@ fn collect_glob_files(root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {
     let norm = pattern.replace('\\', "/");
     let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
     let mut out = Vec::new();
-    if parts.is_empty() || parts.iter().any(|p| *p == "..") {
+    if parts.is_empty() || parts.contains(&"..") {
         return out;
     }
     let Ok(root_canon) = fs::canonicalize(root) else {
@@ -992,9 +992,9 @@ impl Interpreter {
             let nrows = ds.row_count();
             if !varlist_str.trim().is_empty() {
                 let vcols = expand_varlist_columns(ds, varlist_str.trim())?;
-                for r in 0..nrows {
-                    if mask[r] && vcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
-                        mask[r] = false;
+                for (r, flag) in mask.iter_mut().enumerate() {
+                    if *flag && vcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
+                        *flag = false;
                     }
                 }
             }
@@ -1030,8 +1030,8 @@ impl Interpreter {
                 let ccol = ds.column_index(cvar)?;
                 let mut cgroups: Vec<(Cell, Vec<usize>)> = Vec::new();
                 let mut key_to_idx: HashMap<KeyVal, usize> = HashMap::new();
-                for r in 0..nrows {
-                    if !mask[r] || ds.rows[r][ccol].is_missing() {
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel || ds.rows[r][ccol].is_missing() {
                         continue;
                     }
                     let kv = KeyVal::from_cell(&ds.rows[r][ccol]);
@@ -1077,8 +1077,8 @@ impl Interpreter {
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut bgroups: Vec<(Vec<Cell>, Vec<usize>)> = Vec::new();
                 let mut key_to_idx: HashMap<Vec<KeyVal>, usize> = HashMap::new();
-                for r in 0..nrows {
-                    if !mask[r] {
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
                         continue;
                     }
                     if bcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
@@ -1445,9 +1445,7 @@ impl Interpreter {
                     if m.rows * m.cols != p {
                         return Err(rc_err(503, format!("means({inner_t}) must have {p} elements")));
                     }
-                    for i in 0..p {
-                        means[i] = m.data[i];
-                    }
+                    means[..p].copy_from_slice(&m.data[..p]);
                 } else {
                     let vals: Vec<&str> = inner_t.split_whitespace().collect();
                     if vals.len() != p {
@@ -1466,9 +1464,7 @@ impl Interpreter {
                     if m.rows * m.cols != p {
                         return Err(rc_err(503, format!("sds({inner_t}) must have {p} elements")));
                     }
-                    for i in 0..p {
-                        sds[i] = m.data[i];
-                    }
+                    sds[..p].copy_from_slice(&m.data[..p]);
                 } else {
                     let vals: Vec<&str> = inner_t.split_whitespace().collect();
                     if vals.len() != p {

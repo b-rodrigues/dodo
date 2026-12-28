@@ -127,19 +127,10 @@ fn split_subcmd(text: &str) -> (&str, &str) {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct CollectionStore {
     collections: HashMap<String, Collection>,
     current: String,
-}
-
-impl Default for CollectionStore {
-    fn default() -> Self {
-        Self {
-            collections: HashMap::new(),
-            current: String::new(),
-        }
-    }
 }
 
 pub(super) fn reset_collections() {
@@ -1185,15 +1176,14 @@ fn format_collection_cell(
         apply_nformat(fmt, item.value)
     } else if item.result_kind == "_r_p" {
         format!("{:.3}", item.value)
-    } else if item.result_kind == "_r_z" {
-        format!("{:.2}", item.value)
-    } else if item.tags.get("cmd").map(String::as_str) == Some("summarize")
-        && (item.result_kind == "mean"
-            || item.result_kind == "sd"
-            || item
-                .result_kind
-                .strip_prefix('p')
-                .is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())))
+    } else if item.result_kind == "_r_z"
+        || (item.tags.get("cmd").map(String::as_str) == Some("summarize")
+            && (item.result_kind == "mean"
+                || item.result_kind == "sd"
+                || item
+                    .result_kind
+                    .strip_prefix('p')
+                    .is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))))
     {
         format!("{:.2}", item.value)
     } else if is_collect_layout && has_subset_filter && !coll.has_collect_cell_style && !coll.is_from_append {
@@ -2013,10 +2003,12 @@ fn levels_for_factor(coll: &Collection, factor: &DimFactor, for_layout: bool) ->
                 if let Some(var) = lv.strip_prefix("i.").or_else(|| lv.strip_prefix("I.")) {
                     let suffix = format!(".{var}");
                     for a in all {
-                        if !a.contains('#') && a.ends_with(&suffix) && is_factor_level_token(a) {
-                            if !out.contains(a) {
-                                out.push(a.clone());
-                            }
+                        if !a.contains('#')
+                            && a.ends_with(&suffix)
+                            && is_factor_level_token(a)
+                            && !out.contains(a)
+                        {
+                            out.push(a.clone());
                         }
                     }
                     continue;
@@ -2387,12 +2379,14 @@ fn expand_tab_factors(
     }
 }
 
+type PanelGrid = (Vec<RenderedCol>, Vec<RenderedRow>, Vec<Vec<String>>, Vec<String>, usize, Vec<usize>);
+
 fn build_panel_grid(
     coll: &Collection,
     is_collect_layout: bool,
     tab_tags: &BTreeMap<String, String>,
     has_subset: bool,
-) -> (Vec<RenderedCol>, Vec<RenderedRow>, Vec<Vec<String>>, Vec<String>, usize, Vec<usize>) {
+) -> PanelGrid {
     let is_tab2 = matches!(coll.style_name.as_deref(), Some("table-tab2"));
     let is_fv1 = is_fv1_style(coll.style_name.as_deref());
     let is_reg3 = matches!(coll.style_name.as_deref(), Some("table-reg3"));
@@ -3058,8 +3052,8 @@ fn render_collection_with_count(
         panel_specs.push((String::new(), BTreeMap::new()));
     }
 
-    let mut rendered_panels: Vec<(String, String, usize, usize, BTreeMap<String, String>)> =
-        Vec::with_capacity(panel_specs.len());
+    type RenderedPanel = (String, String, usize, usize, BTreeMap<String, String>);
+    let mut rendered_panels: Vec<RenderedPanel> = Vec::with_capacity(panel_specs.len());
     for (title, tab_tags) in panel_specs {
         let (body, nr, nc) = render_single_panel(coll, is_collect_layout, &tab_tags, has_subset);
         rendered_panels.push((title, body, nr, nc, tab_tags));
@@ -3929,11 +3923,6 @@ impl Interpreter {
             if distinct_vars.len() > 1 {
                 if row_factors.is_empty() {
                     row_factors.push(DimFactor {
-                        dim: "var".to_string(),
-                        levels: None,
-                    });
-                } else if col_factors.is_empty() {
-                    col_factors.push(DimFactor {
                         dim: "var".to_string(),
                         levels: None,
                     });
@@ -5848,16 +5837,18 @@ impl Interpreter {
             }
 
             // 5. Update autolevels for result when an explicit explist was provided.
-            if record_autolevels && !has_e_or_r_paren && !explicit_result_order.is_empty() {
-                if !(is_collect_get && !has_est_or_class_token) {
-                    let entry = coll
-                        .autolevels
-                        .entry("result".to_string())
-                        .or_default();
-                    for r in explicit_result_order {
-                        if !entry.iter().any(|x| x == &r) {
-                            entry.push(r);
-                        }
+            if record_autolevels
+                && !has_e_or_r_paren
+                && !explicit_result_order.is_empty()
+                && !(is_collect_get && !has_est_or_class_token)
+            {
+                let entry = coll
+                    .autolevels
+                    .entry("result".to_string())
+                    .or_default();
+                for r in explicit_result_order {
+                    if !entry.iter().any(|x| x == &r) {
+                        entry.push(r);
                     }
                 }
             }

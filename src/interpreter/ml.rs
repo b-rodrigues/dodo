@@ -11,6 +11,7 @@ use crate::mata::{
 };
 
 type AdoMlEval = (f64, Option<Vec<f64>>, Option<Vec<f64>>);
+type ObsScoreResult = Result<Option<(Vec<usize>, Vec<f64>)>, String>;
 
 #[derive(Debug, Clone)]
 pub(super) struct MlEq {
@@ -48,7 +49,6 @@ pub(super) struct MlModelState {
     pub eval_count: usize,
     pub lf0: Option<(usize, f64)>,
     pub crittype_override: Option<String>,
-    pub svy: bool,
     pub subpop_var: Option<String>,
     pub svy_n_total: Option<usize>,
     pub svy_n_sub: Option<usize>,
@@ -1353,11 +1353,11 @@ impl Interpreter {
             let mut full_mask = mask.clone();
             let mut est_mask = mask.clone();
             if let Some(sbc) = sub_col {
-                for r in 0..n_all {
-                    if est_mask[r] {
+                for (r, flag) in est_mask.iter_mut().enumerate() {
+                    if *flag {
                         let in_sub = matches!(ds_ref.rows[r][sbc].as_number(), Some(v) if v != 0.0);
                         if !in_sub {
-                            est_mask[r] = false;
+                            *flag = false;
                         }
                     }
                 }
@@ -1566,7 +1566,6 @@ impl Interpreter {
             eval_count: 0,
             lf0,
             crittype_override: crittype_opt,
-            svy: svy_opt,
             subpop_var,
             svy_n_total,
             svy_n_sub,
@@ -2557,7 +2556,6 @@ impl Interpreter {
             eval_count: 0,
             lf0: None,
             crittype_override: None,
-            svy: false,
             subpop_var: None,
             svy_n_total: None,
             svy_n_sub: None,
@@ -2732,7 +2730,7 @@ impl Interpreter {
         &mut self,
         st: &MlModelState,
         b: &[f64],
-    ) -> Result<Option<(Vec<usize>, Vec<f64>)>, String> {
+    ) -> ObsScoreResult {
         if !matches!(st.method.as_str(), "lf" | "lf0" | "lf1" | "lf2") {
             return Ok(None);
         }

@@ -1,5 +1,18 @@
 use super::*;
 
+type GnbFitResult = Result<(Vec<f64>, f64, Vec<Vec<f64>>), String>;
+type GlsResult = Result<(Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>), String>;
+type GmmJacResult = Option<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>)>;
+type GmmCallEval = Result<(Vec<Vec<Option<f64>>>, Vec<Vec<Option<f64>>>), String>;
+type GmmEvalGJac = Result<(Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>), String>;
+type XtVarVec = (String, Vec<Option<f64>>, usize, Option<usize>);
+type XtTimeMap = Vec<Vec<(f64, Vec<(usize, usize, usize)>)>>;
+type PanelZ = Vec<Vec<Vec<(usize, f64, Vec<(usize, f64)>)>>>;
+type PanelEval = (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>);
+type GmmFitResult = Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64, bool, usize), String>;
+type GmmNlFitResult = Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64), String>;
+type TsExpansion = Result<(Vec<String>, Vec<Vec<Option<f64>>>), String>;
+
 /// Parse demandsys `labels(...)`: handles unquoted `labels(a b c)`,
 /// quoted `labels("a b c")`, and individually quoted `labels("a" "b" "c")`.
 pub(super) fn split_demandsys_labels(labels_s: &str) -> Vec<String> {
@@ -1499,7 +1512,7 @@ impl Interpreter {
                     println!("{ln}");
                 }
             }
-            if fitted.extra_e.get("hascons_false").is_some() {
+            if fitted.extra_e.contains_key("hascons_false") {
                 println!("note: option hascons false.");
             }
             if let Some((wk, wv)) = &weight_clause {
@@ -2720,74 +2733,6 @@ impl Interpreter {
                 None,
                 self.level,
                 &[],
-            );
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    pub(super) fn exec_ivregress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (est_word, after_est) = split_word(rest.trim());
-        if !est_word.eq_ignore_ascii_case("2sls") {
-            return Err(format!("ivregress estimator '{est_word}' is not implemented (use 2sls)"));
-        }
-        let (main, options) = split_comma(after_est.trim());
-        let mut opts = ParsedOptions::parse("ivregress", options);
-        let noconstant = opts.flag(NOCONSTANT_ALIASES);
-        let small = opts.flag(&["small"]);
-        let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
-        opts.accept_value(&["level", "l"]);
-        opts.finish()?;
-        let (main_spec, qualifiers) = split_qualifiers(main)?;
-        let open = main_spec
-            .find('(')
-            .ok_or_else(|| "ivregress requires (endog = instruments)".to_string())?;
-        let close = main_spec
-            .rfind(')')
-            .ok_or_else(|| "ivregress missing ')' in (endog = instruments)".to_string())?;
-        let before_paren = main_spec[..open].trim();
-        let after_paren = main_spec[close + 1..].trim();
-        let inside_paren = main_spec[open + 1..close].trim();
-        let eq_pos = inside_paren
-            .find('=')
-            .ok_or_else(|| "ivregress (endog = instruments) requires '='".to_string())?;
-        let endog_tokens = split_names(inside_paren[..eq_pos].trim());
-        let instr_tokens = split_names(inside_paren[eq_pos + 1..].trim());
-        let mut head_tokens = split_names(before_paren);
-        head_tokens.extend(split_names(after_paren));
-        let Some((depvar, exog_tokens)) = head_tokens.split_first() else {
-            return Err("ivregress requires a dependent variable".to_string());
-        };
-        let fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            fit_ivregress_2sls(
-                dataset,
-                depvar,
-                exog_tokens,
-                &endog_tokens,
-                &instr_tokens,
-                &mask,
-                noconstant,
-                vce,
-                small,
-            )?
-        };
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
-        if !quiet {
-            println!("Instrumental variables 2SLS regression (N = {})", fitted.n_obs);
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
-                None,
-                self.level,
             );
         }
         self.store_fitted_regression(fitted);
@@ -4529,11 +4474,7 @@ impl Interpreter {
                             }
                         }
                     }
-                    for j in 0..k_act {
-                        for k in 0..j {
-                            info_sub[j][k] = info_sub[k][j];
-                        }
-                    }
+                    symmetrize_from_upper(&mut info_sub);
                     if let Ok(inv_sub) = crate::regression::invert_matrix(&info_sub) {
                         let mut v_mb = vec![0.0; p * p];
                         for (ai, &orig_i) in active_cols.iter().enumerate() {
@@ -6623,14 +6564,15 @@ impl Interpreter {
                     let mut etas = vec![0.0; n_eq];
                     for i in 0..n {
                         let mut max_eta = 0.0_f64;
-                        for m in 0..n_eq {
-                            let mut e = 0.0;
+                        for (m, eta) in etas.iter_mut().enumerate().take(n_eq) {
                             let m_off = m * k_per_eq;
-                            for j in 0..k_per_eq {
-                                e += x_rows[i][j] * b[m_off + j];
-                            }
+                            let e: f64 = x_rows[i]
+                                .iter()
+                                .zip(&b[m_off..m_off + k_per_eq])
+                                .map(|(x, c)| x * c)
+                                .sum();
                             if e > max_eta { max_eta = e; }
-                            etas[m] = e;
+                            *eta = e;
                         }
                         let mut denom = (-max_eta).exp();
                         for &e in &etas {
@@ -6653,14 +6595,15 @@ impl Interpreter {
                     for i in 0..n {
                         let wi = w_vals[i];
                         let mut max_eta = 0.0_f64;
-                        for m in 0..n_eq {
-                            let mut e = 0.0;
+                        for (m, prob) in probs.iter_mut().enumerate().take(n_eq) {
                             let m_off = m * k_per_eq;
-                            for j in 0..k_per_eq {
-                                e += x_rows[i][j] * beta[m_off + j];
-                            }
+                            let e: f64 = x_rows[i]
+                                .iter()
+                                .zip(&beta[m_off..m_off + k_per_eq])
+                                .map(|(x, c)| x * c)
+                                .sum();
                             if e > max_eta { max_eta = e; }
-                            probs[m] = e;
+                            *prob = e;
                         }
                         let mut denom = (-max_eta).exp();
                         for pm in &mut probs {
@@ -6690,11 +6633,7 @@ impl Interpreter {
                             }
                         }
                     }
-                    for r in 0..p {
-                        for c in 0..r {
-                            h[r][c] = h[c][r];
-                        }
-                    }
+                    symmetrize_from_upper(&mut h);
                     let mut kkt = vec![vec![0.0; dim]; dim];
                     let mut rhs_kkt = vec![0.0; dim];
                     let mut max_feas = 0.0_f64;
@@ -6746,14 +6685,15 @@ impl Interpreter {
                 for i in 0..n {
                     let wi = w_vals[i];
                     let mut max_eta = 0.0_f64;
-                    for m in 0..n_eq {
-                        let mut e = 0.0;
+                    for (m, prob) in probs.iter_mut().enumerate().take(n_eq) {
                         let m_off = m * k_per_eq;
-                        for j in 0..k_per_eq {
-                            e += x_rows[i][j] * beta[m_off + j];
-                        }
+                        let e: f64 = x_rows[i]
+                            .iter()
+                            .zip(&beta[m_off..m_off + k_per_eq])
+                            .map(|(x, c)| x * c)
+                            .sum();
                         if e > max_eta { max_eta = e; }
-                        probs[m] = e;
+                        *prob = e;
                     }
                     let mut denom = (-max_eta).exp();
                     for pm in &mut probs {
@@ -6778,11 +6718,7 @@ impl Interpreter {
                         }
                     }
                 }
-                for r in 0..p {
-                    for c in 0..r {
-                        h[r][c] = h[c][r];
-                    }
-                }
+                symmetrize_from_upper(&mut h);
                 let mut kkt = vec![vec![0.0; dim]; dim];
                 for j in 0..p {
                     for k in 0..p { kkt[j][k] = h[j][k]; }
@@ -6802,9 +6738,11 @@ impl Interpreter {
                     .map(|j| (0..p).map(|k| inv_src[j][k]).collect())
                     .collect();
                 for &(idx, _val) in &fixed_zero_idxs {
-                    for k in 0..p {
-                        vcov[idx][k] = 0.0;
-                        vcov[k][idx] = 0.0;
+                    for cell in vcov[idx].iter_mut().take(p) {
+                        *cell = 0.0;
+                    }
+                    for row in vcov.iter_mut().take(p) {
+                        row[idx] = 0.0;
                     }
                 }
                 let ses: Vec<f64> = (0..p)
@@ -7437,18 +7375,14 @@ impl Interpreter {
                         }
                     }
                     if want_hess {
-                        for a in 0..dim {
-                            for b in 0..a {
-                                neg_h[a][b] = neg_h[b][a];
-                            }
-                        }
+                        symmetrize_from_upper(&mut neg_h);
                     }
                     (grad, neg_h, scores)
                 };
 
             // BFGS + exact Newton-Raphson polish
             let optimize_gnb =
-                |init: Vec<f64>, xm: &[Vec<f64>], kb: usize| -> Result<(Vec<f64>, f64, Vec<Vec<f64>>), String> {
+                |init: Vec<f64>, xm: &[Vec<f64>], kb: usize| -> GnbFitResult {
                     let dim = kb + p_g;
                     let mut th = init;
                     let mut ll = eval_ll(&th, xm, kb);
@@ -7458,8 +7392,8 @@ impl Interpreter {
                     }
                     let (mut g, _, _) = eval_grad_hess_scores(&th, xm, kb, false, false);
                     let mut inv_b = vec![vec![0.0; dim]; dim];
-                    for i in 0..dim {
-                        inv_b[i][i] = 1.0;
+                    for (i, row) in inv_b.iter_mut().enumerate() {
+                        row[i] = 1.0;
                     }
                     // BFGS phase (maximizing ll => minimizing -ll)
                     for _ in 0..150 {
@@ -7605,9 +7539,7 @@ impl Interpreter {
 
             // Full model initialized from Poisson coefficients + gamma = 0
             let mut init_full = vec![0.0; d];
-            for j in 0..p_b {
-                init_full[j] = pois.coefs[j];
-            }
+            init_full[..p_b].copy_from_slice(&pois.coefs[..p_b]);
             let (theta, ll_full, neg_h) = optimize_gnb(init_full, &x_mat, p_b)?;
             let bread = crate::regression::invert_matrix(&neg_h)?;
             let want_scores = !matches!(vce, VceMode::Ols | VceMode::Oim);
@@ -7677,8 +7609,8 @@ impl Interpreter {
                 Some((2.0 * (ll_full - ll_0)).max(0.0))
             } else if df_m > 0 {
                 let mut r_m = vec![vec![0.0; d]; df_m];
-                for j in 0..df_m {
-                    r_m[j][j] = 1.0;
+                for (j, row) in r_m.iter_mut().enumerate() {
+                    row[j] = 1.0;
                 }
                 crate::regression::wald_stat(&theta, &vcov, &r_m, &vec![0.0; df_m]).ok()
             } else {
@@ -9296,10 +9228,9 @@ impl Interpreter {
         let want_rr = opts.flag(&["rr"]);
         let want_rd = opts.flag(&["rd"]);
         let want_hr = opts.flag(&["hr"]);
-        let want_or = opts.flag(&["or"]);
         let want_coefs = opts.flag(&["coefficients", "coef"]);
         let n_var = opts.value(&["n"]);
-        opts.accept_flag(&["nolog", "log", "nocnsreport"]);
+        opts.accept_flag(&["nolog", "log", "nocnsreport", "or"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_value(&["level", "l", "iterate", "iter"]);
         opts.finish()?;
@@ -9309,8 +9240,6 @@ impl Interpreter {
             ("identity", false, "Risk diff.", "")
         } else if want_hr {
             ("logc", !want_coefs, "Health ratio", "Note: _cons estimates baseline health.")
-        } else if want_or {
-            ("logit", !want_coefs, "Odds ratio", "Note: _cons estimates baseline odds.")
         } else {
             ("logit", !want_coefs, "Odds ratio", "Note: _cons estimates baseline odds.")
         };
@@ -9958,7 +9887,7 @@ impl Interpreter {
         let t_min = pmf.first().map(|p| p.0).unwrap_or(0.0);
         let t_max = pmf.last().map(|p| p.0).unwrap_or(0.0);
         let scale = (t_max - t_min).max(1e-6);
-        let b_bound = (40.0 / scale).max(10.0).min(1e6);
+        let b_bound = (40.0 / scale).clamp(10.0, 1e6);
         let at_lo = (t_obs - t_min).abs() <= 1e-9;
         let at_hi = (t_obs - t_max).abs() <= 1e-9;
         let alpha = 1.0 - level / 100.0;
@@ -10433,12 +10362,12 @@ impl Interpreter {
                     let mut next: HashMap<(usize, Vec<i64>, i64), f64> = HashMap::new();
                     for (&(sy, ref sn, tj), &lw) in &dp {
                         let rem = y_tot - sy;
-                        for yg in 0..=rem {
+                        for (yg, &lnf) in ln_fact.iter().enumerate().take(rem + 1) {
                             let ygi = yg as i64;
                             let mut sn2 = sn.clone();
                             for (ni, &m) in nuis_idx.iter().enumerate() { sn2[ni] += ygi * x_int[gi][m]; }
                             let tj2 = tj + ygi * x_int[gi][j];
-                            let add = (yg as f64) * ln_t - ln_fact[yg];
+                            let add = (yg as f64) * ln_t - lnf;
                             let entry = next.entry((sy + yg, sn2, tj2)).or_insert(f64::NEG_INFINITY);
                             *entry = log_add(*entry, lw + add);
                         }
@@ -10824,13 +10753,14 @@ impl Interpreter {
                 w[i][k_ex - 1] = 1.0;
             }
             let mut wtw = vec![vec![0.0; k_ex]; k_ex];
-            for i in 0..n {
-                for a in 0..k_ex {
-                    for b in 0..k_ex {
-                        wtw[a][b] += w[i][a] * w[i][b];
+            for row in w.iter().take(n) {
+                for (a, &wa) in row.iter().enumerate().take(k_ex) {
+                    for (b, &wb) in row.iter().enumerate().skip(a).take(k_ex.saturating_sub(a)) {
+                        wtw[a][b] += wa * wb;
                     }
                 }
             }
+            symmetrize_from_upper(&mut wtw);
             let wtw_inv =
                 invert_matrix(&wtw).map_err(|_| "reg3: collinear instruments".to_string())?;
             let project_col = |col: &[f64]| -> Vec<f64> {
@@ -10947,7 +10877,7 @@ impl Interpreter {
             }
 
             let solve_gls =
-                |sig_inv: &[Vec<f64>]| -> Result<(Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>), String> {
+                |sig_inv: &[Vec<f64>]| -> GlsResult {
                     let mut big_h = vec![vec![0.0; k_tot]; k_tot];
                     let mut big_g = vec![0.0; k_tot];
                     for a in 0..m {
@@ -11039,8 +10969,8 @@ impl Interpreter {
 
             // Stage 2: 2SLS (Sigma = I) -> initial residual covariance Sigma
             let mut eye = vec![vec![0.0; m]; m];
-            for d in 0..m {
-                eye[d][d] = 1.0;
+            for (d, row) in eye.iter_mut().enumerate() {
+                row[d] = 1.0;
             }
             let (_, _, mut sigma) = solve_gls(&eye)?;
             let mut sig_inv = invert_matrix(&sigma).map_err(|_| "reg3: singular Sigma".to_string())?;
@@ -11462,7 +11392,7 @@ impl Interpreter {
                     for b in a..p_fs { xtx[a][b] += x_fs[i][a] * x_fs[i][b]; }
                 }
             }
-            for a in 0..p_fs { for b in 0..a { xtx[a][b] = xtx[b][a]; } }
+            symmetrize_from_upper(&mut xtx);
             let fs_b = crate::regression::solve_linear_system(&xtx, &xtd)?;
             let mut w_mat = Vec::with_capacity(n);
             let mut psi_mat = Vec::with_capacity(n);
@@ -11508,13 +11438,14 @@ impl Interpreter {
         let nf = n as f64;
         // Precompute S_base = (Psi' Psi) / N
         let mut s_base = vec![vec![0.0; p]; p];
-        for i in 0..n {
-            for a in 0..p {
-                let pa = psi_mat[i][a];
-                for b in a..p { s_base[a][b] += pa * psi_mat[i][b]; }
+        for row in psi_mat.iter().take(n) {
+            for (a, &pa) in row.iter().enumerate().take(p) {
+                for (b, &pb) in row.iter().enumerate().skip(a).take(p.saturating_sub(a)) {
+                    s_base[a][b] += pa * pb;
+                }
             }
         }
-        for a in 0..p { for b in 0..a { s_base[a][b] = s_base[b][a]; } }
+        symmetrize_from_upper(&mut s_base);
         for row in &mut s_base { for v in row.iter_mut() { *v /= nf; } }
         let s_base_inv = crate::regression::invert_matrix(&s_base).unwrap_or_else(|_| vec![vec![0.0; p]; p]);
 
@@ -11552,7 +11483,7 @@ impl Interpreter {
                             for c in a..p { xtx[a][c] += xm[i][a] * xm[i][c]; }
                         }
                     }
-                    for a in 0..p { for c in 0..a { xtx[a][c] = xtx[c][a]; } }
+                    symmetrize_from_upper(&mut xtx);
                     crate::regression::solve_linear_system(&xtx, &xty).unwrap_or_else(|_| vec![0.0; p])
                 }
             };
@@ -11575,7 +11506,7 @@ impl Interpreter {
                         for c in a..p { xtx[a][c] += wa * row[c]; }
                     }
                 }
-                for a in 0..p { for c in 0..a { xtx[a][c] = xtx[c][a]; } }
+                symmetrize_from_upper(&mut xtx);
                 let Ok(nb) = crate::regression::solve_linear_system(&xtx, &xty) else { break; };
                 let scale = 1.0 + b.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
                 let md = b.iter().zip(nb.iter()).map(|(a, c)| (a - c).abs()).fold(0.0f64, f64::max);
@@ -11618,7 +11549,7 @@ impl Interpreter {
                     }
                 }
             }
-            for a in 0..p { for b in 0..a { jmat[a][b] = jmat[b][a]; } }
+            symmetrize_from_upper(&mut jmat);
             for row in &mut jmat { for v in row.iter_mut() { *v /= nf * h; } }
             let Ok(ji) = crate::regression::invert_matrix(&jmat) else { return 1.0; };
             let mut v00 = 0.0;
@@ -11993,16 +11924,16 @@ impl Interpreter {
         if !raw_labels.is_empty() {
             self.e_results.insert("labels".to_string(), Cell::String(raw_labels.join(" ")));
         }
-        for j in 0..k {
-            self.e_results.insert(format!("r2_{}", j + 1), Cell::Number(r2s[j]));
+        for (j, &r2) in r2s.iter().enumerate() {
+            self.e_results.insert(format!("r2_{}", j + 1), Cell::Number(r2));
         }
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas};
             let zcrit = crate::regression::normal_inv_cdf(1.0 - (1.0 - self.level / 100.0) / 2.0);
             println!("{:<48}Number of obs   = {:>9}", "Cobb- Douglas model", fmt_int_commas(n));
             println!("{:<48}Number of goods = {:>9}", format!("Expenditure variable: {exp_var}"), k);
-            for j in 0..k {
-                println!("Good {} = {:.4}", j + 1, r2s[j]);
+            for (j, &r2) in r2s.iter().enumerate() {
+                println!("Good {} = {:.4}", j + 1, r2);
             }
             println!("{}", "-".repeat(78));
             println!("{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]", "", "Coefficient", "Std. err.", "z", "P>|z|", super::coef_table::fmt_level(self.level));
@@ -12225,7 +12156,7 @@ impl Interpreter {
         for j in 0..g { w_mean[j] /= n as f64; }
 
         let mut th = vec![0.0f64; np];
-        for j in 0..k { th[j] = w_mean[j]; }
+        th[..k].copy_from_slice(&w_mean[..k]);
 
         // Evaluate predicted shares for a single observation (all g goods) into w_out[0..g].
         let eval_obs_shares = |theta: &[f64], pv: &[f64], lpv: &[f64], mv: f64, dv: &[f64],
@@ -13280,16 +13211,16 @@ impl Interpreter {
                 for t in &mo_t { if let Some(v) = t.eval(row) { mov.push(v); } else { ok = false; break; } }
                 if !ok { continue; }
                 let mut inv_all = Vec::with_capacity(clauses.len());
-                for k in 0..clauses.len() {
-                    let mut iv = Vec::with_capacity(fs_in_t[k].len());
-                    for t in &fs_in_t[k] { if let Some(v) = t.eval(row) { iv.push(v); } else { ok = false; break; } }
+                for ts in fs_in_t.iter().take(clauses.len()) {
+                    let mut iv = Vec::with_capacity(ts.len());
+                    for t in ts { if let Some(v) = t.eval(row) { iv.push(v); } else { ok = false; break; } }
                     if !ok { break; }
                     inv_all.push(iv);
                 }
                 if !ok { continue; }
                 let mut iv_int = Vec::with_capacity(clauses.len());
-                for k in 0..clauses.len() {
-                    if let Some(ic) = int_cols[k] {
+                for &ic_opt in int_cols.iter().take(clauses.len()) {
+                    if let Some(ic) = ic_opt {
                         if let Some(v) = row[ic].as_number() { iv_int.push(v); } else { ok = false; break; }
                     } else {
                         iv_int.push(0.0);
@@ -13336,12 +13267,14 @@ impl Interpreter {
                         let im = if z > -25.0 { phi / p } else { -z - 1.0 / z };
                         let sc = q * im;
                         let wt = (im * (z + im)).max(1e-12);
-                        for a in 0..d {
-                            g[a] += sc * x_m[i][a];
-                            for c in a..d { h[a][c] += wt * x_m[i][a] * x_m[i][c]; }
+                        for (a, xa) in x_m[i].iter().enumerate().take(d) {
+                            g[a] += sc * xa;
+                            for (c, xc) in x_m[i].iter().enumerate().skip(a).take(d - a) {
+                                h[a][c] += wt * xa * xc;
+                            }
                         }
                     }
-                    for a in 0..d { for c in 0..a { h[a][c] = h[c][a]; } }
+                    symmetrize_from_upper(&mut h);
                     let step = crate::regression::solve_linear_system(&h, &g)?;
                     let max_s = step.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
                     let mut alpha = 1.0;
@@ -13398,12 +13331,14 @@ impl Interpreter {
                     let mut ztz = vec![vec![0.0; pz]; pz];
                     let mut zty = vec![0.0; pz];
                     for i in 0..n {
-                        for a in 0..pz {
-                            zty[a] += zm[i][a] * en_v[k][i];
-                            for c in a..pz { ztz[a][c] += zm[i][a] * zm[i][c]; }
+                        for (a, za) in zm[i].iter().enumerate().take(pz) {
+                            zty[a] += za * en_v[k][i];
+                            for (c, zc) in zm[i].iter().enumerate().skip(a).take(pz - a) {
+                                ztz[a][c] += za * zc;
+                            }
                         }
                     }
-                    for a in 0..pz { for c in 0..a { ztz[a][c] = ztz[c][a]; } }
+                    symmetrize_from_upper(&mut ztz);
                     let pi = crate::regression::solve_linear_system(&ztz, &zty)?;
                     let vh: Vec<f64> = (0..n).map(|i| en_v[k][i] - zm[i].iter().zip(&pi).map(|(a, b)| a * b).sum::<f64>()).collect();
                     fs_pi.push(pi);
@@ -13464,7 +13399,7 @@ impl Interpreter {
             let mut w_mat = Vec::with_capacity(n);
             for i in 0..n {
                 let mut wr = Vec::with_capacity(pw);
-                for k in 0..p_fs { wr.push(en_v[k][i]); }
+                for ev in en_v.iter().take(p_fs) { wr.push(ev[i]); }
                 wr.extend_from_slice(&mo_r[i]);
                 wr.extend_from_slice(&ex_r[i]);
                 wr.push(1.0);
@@ -13489,12 +13424,14 @@ impl Interpreter {
                 let mut wtw = vec![vec![0.0; pw]; pw];
                 let mut wty = vec![0.0; pw];
                 for i in 0..n {
-                    for a in 0..pw {
-                        wty[a] += w_mat[i][a] * y_v[i];
-                        for c in a..pw { wtw[a][c] += w_mat[i][a] * w_mat[i][c]; }
+                    for (a, wa) in w_mat[i].iter().enumerate().take(pw) {
+                        wty[a] += wa * y_v[i];
+                        for (c, wc) in w_mat[i].iter().enumerate().skip(a).take(pw - a) {
+                            wtw[a][c] += wa * wc;
+                        }
                     }
                 }
-                for a in 0..pw { for c in 0..a { wtw[a][c] = wtw[c][a]; } }
+                symmetrize_from_upper(&mut wtw);
                 (crate::regression::solve_linear_system(&wtw, &wty)?, None)
             };
 
@@ -13582,7 +13519,7 @@ impl Interpreter {
                 }
             }
             if is_robust {
-                for a in 0..d_tot { for c in 0..a { s_mat[a][c] = s_mat[c][a]; } }
+                symmetrize_from_upper(&mut s_mat);
             } else {
                 // System homoskedastic S: block Cov(u_p, u_q) * (1/N) sum Z_p' Z_q
                 let n_eq = 1 + p_fs;
@@ -13600,38 +13537,38 @@ impl Interpreter {
                         for q in p..n_eq {
                             let (oq, zq): (usize, &[f64]) = if q == 0 { (0, &w_mat[i]) } else { (fs_offsets[q - 1], &z_mats[q - 1][i]) };
                             let spq = sig[p][q] / nf;
-                            for a in 0..zp.len() {
-                                for c in 0..zq.len() {
-                                    s_mat[op + a][oq + c] += spq * zp[a] * zq[c];
+                            for (a, &za) in zp.iter().enumerate() {
+                                for (c, &zc) in zq.iter().enumerate() {
+                                    s_mat[op + a][oq + c] += spq * za * zc;
                                 }
                             }
                         }
                     }
                 }
-                for a in 0..d_tot { for c in 0..a { s_mat[a][c] = s_mat[c][a]; } }
+                symmetrize_from_upper(&mut s_mat);
             }
             let g_inv = crate::regression::invert_matrix(&g_mat)?;
             let mut v_full = vec![vec![0.0; pw]; pw];
             // Only need top-left pw x pw block of (1/N) * G^-1 S G^-T
             let mut gs = vec![vec![0.0; d_tot]; pw];
-            for i in 0..pw {
+            for (i, grow) in gs.iter_mut().enumerate() {
                 for c in 0..d_tot {
                     let mut s = 0.0;
                     for a in 0..d_tot { s += g_inv[i][a] * s_mat[a][c]; }
-                    gs[i][c] = s;
+                    grow[c] = s;
                 }
             }
-            for i in 0..pw {
-                for j in 0..pw {
+            for (i, vrow) in v_full.iter_mut().enumerate() {
+                for (j, cell) in vrow.iter_mut().enumerate() {
                     let mut s = 0.0;
-                    for c in 0..d_tot { s += gs[i][c] * g_inv[j][c]; }
-                    v_full[i][j] = s / nf;
+                    for (c, gsc) in gs[i].iter().enumerate().take(d_tot) { s += gsc * g_inv[j][c]; }
+                    *cell = s / nf;
                 }
             }
             let ses: Vec<f64> = (0..pw).map(|j| v_full[j][j].max(0.0).sqrt()).collect();
             let df_m = n_main - 1;
             let mut r_m = vec![vec![0.0; pw]; df_m];
-            for j in 0..df_m { r_m[j][j] = 1.0; }
+            for (j, row) in r_m.iter_mut().enumerate() { row[j] = 1.0; }
             let chi2_opt = crate::regression::wald_stat(&b_w, &v_full, &r_m, &vec![0.0; df_m]).ok();
             let fr = FittedRegression {
                 kind: if is_probit { ModelKind::Probit } else { ModelKind::Ols },
@@ -14189,19 +14126,15 @@ impl Interpreter {
                             1.0
                         }
                     };
-                    for a in 0..p {
+                    for (a, xa) in xtx.iter_mut().enumerate() {
                         let va = row_val(a);
                         xty[a] += va * y_v[i];
-                        for c in a..p {
-                            xtx[a][c] += va * row_val(c);
+                        for (c, xac) in xa.iter_mut().enumerate().skip(a) {
+                            *xac += va * row_val(c);
                         }
                     }
                 }
-                for a in 0..p {
-                    for c in 0..a {
-                        xtx[a][c] = xtx[c][a];
-                    }
-                }
+                symmetrize_from_upper(&mut xtx);
                 let Ok(b) = crate::regression::solve_linear_system(&xtx, &xty) else {
                     return f64::INFINITY;
                 };
@@ -14800,9 +14733,7 @@ impl Interpreter {
             let fspec = fraw.split(',').next().unwrap_or(fraw).trim();
             if let Some(mat) = self.matrices.get(fspec) {
                 if mat.data.len() >= px {
-                    for j in 0..px {
-                        init_vals[j] = mat.data[j];
-                    }
+                    init_vals[..px].copy_from_slice(&mat.data[..px]);
                 } else {
                     return Err(rc_err(503, format!("from({fspec}): matrix has fewer than {px} elements")));
                 }
@@ -16749,7 +16680,7 @@ impl Interpreter {
                 None
             };
 
-            let eval_g_jac_u = |th: &[f64]| -> Option<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>)> {
+            let eval_g_jac_u = |th: &[f64]| -> GmmJacResult {
                 let mut g = vec![0.0; pz];
                 let mut jac = vec![vec![0.0; px]; pz];
                 let mut u_vec = Vec::with_capacity(n);
@@ -16978,9 +16909,7 @@ impl Interpreter {
         let fspec = fraw.split(',').next().unwrap_or(fraw).trim();
         if let Some(mat) = self.matrices.get(fspec) {
             if mat.data.len() >= px {
-                for j in 0..px {
-                    init_vals[j] = mat.data[j];
-                }
+                init_vals[..px].copy_from_slice(&mat.data[..px]);
             } else {
                 return Err(rc_err(
                     503,
@@ -17681,7 +17610,7 @@ impl Interpreter {
             let call_eval = |this: &mut Self,
                              theta: &[f64],
                              with_derivs: bool|
-             -> Result<(Vec<Vec<Option<f64>>>, Vec<Vec<Option<f64>>>), String> {
+             -> GmmCallEval {
                 let at_mat = StataMatrix {
                     rows: 1,
                     cols: px,
@@ -17998,7 +17927,7 @@ impl Interpreter {
 
             let eval_g_jac = |this: &mut Self,
                               th: &[f64]|
-             -> Result<(Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>), String> {
+             -> GmmEvalGJac {
                 let with_derivs = hasderivatives || haslfderivatives;
                 let (u_raw, d_raw) = call_eval(this, th, with_derivs)?;
                 let (g, u_comp) = build_g(&u_raw);
@@ -18603,8 +18532,7 @@ impl Interpreter {
             }
 
             // XT instrument variable vectors per equation
-            let mut xt_var_vecs: Vec<Vec<(String, Vec<Option<f64>>, usize, Option<usize>)>> =
-                vec![Vec::new(); n_eq];
+            let mut xt_var_vecs: Vec<Vec<XtVarVec>> = vec![Vec::new(); n_eq];
             for ei in 0..n_eq {
                 for spec in &eq_xt_specs[ei] {
                     for vnm in &spec.vars {
@@ -18760,7 +18688,7 @@ impl Interpreter {
 
             // Pre-index XT columns by target_t for fast sparse panel assembly
             let mut xt_by_time: Vec<Vec<(usize, usize, usize)>> = Vec::new(); // flat per eq: (local_col, xt_entry, lag)
-            let mut xt_time_map: Vec<Vec<(f64, Vec<(usize, usize, usize)>)>> = vec![Vec::new(); n_eq];
+            let mut xt_time_map: XtTimeMap = vec![Vec::new(); n_eq];
             for ei in 0..n_eq {
                 for (lc, xc) in xt_cols_eq[ei].iter().enumerate() {
                     if let Some((_, bucket)) = xt_time_map[ei]
@@ -18809,7 +18737,7 @@ impl Interpreter {
             };
 
             // Precompute sparse Z for every panel/eq/row
-            let panel_z: Vec<Vec<Vec<(usize, f64, Vec<(usize, f64)>)>>> = panel_eq_rows
+            let panel_z: PanelZ = panel_eq_rows
                 .iter()
                 .map(|pe| {
                     (0..n_eq)
@@ -18867,7 +18795,7 @@ impl Interpreter {
                 gmm_invsym(&lam)
             };
 
-            let eval_panel = |th: &[f64]| -> (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>) {
+            let eval_panel = |th: &[f64]| -> PanelEval {
                 let mut g_bar = vec![0.0; pz];
                 let mut jac = vec![vec![0.0; px]; pz];
                 let mut g_panels = vec![vec![0.0; pz]; n_panels];
@@ -19791,12 +19719,12 @@ impl Interpreter {
         match mode {
             GmmWType::Unadjusted => {
                 let s2 = u.iter().map(|e| e * e).sum::<f64>() / nf;
-                for i in 0..n {
-                    let c = s2 / nf;
-                    for a in 0..pz {
-                        let za = c * z_r[i][a];
-                        for b in 0..pz {
-                            s[a][b] += za * z_r[i][b];
+                let c = s2 / nf;
+                for row in z_r.iter().take(n) {
+                    for (a, &za0) in row.iter().enumerate().take(pz) {
+                        let za = c * za0;
+                        for (b, &zb) in row.iter().enumerate().take(pz).skip(a) {
+                            s[a][b] += za * zb;
                         }
                     }
                 }
@@ -19804,10 +19732,10 @@ impl Interpreter {
             GmmWType::Robust => {
                 for i in 0..n {
                     let e2 = u[i] * u[i] / nf;
-                    for a in 0..pz {
-                        let eza = e2 * z_r[i][a];
-                        for b in 0..pz {
-                            s[a][b] += eza * z_r[i][b];
+                    for (a, &za) in z_r[i].iter().enumerate().take(pz) {
+                        let eza = e2 * za;
+                        for (b, &zb) in z_r[i].iter().enumerate().take(pz).skip(a) {
+                            s[a][b] += eza * zb;
                         }
                     }
                 }
@@ -19816,10 +19744,10 @@ impl Interpreter {
                 // Newey-West Bartlett-kernel HAC: S = Gamma_0 + sum_{l=1}^{L} (1 - l/(L+1)) (Gamma_l + Gamma_l')
                 for i in 0..n {
                     let e2 = u[i] * u[i] / nf;
-                    for a in 0..pz {
-                        let eza = e2 * z_r[i][a];
-                        for b in 0..pz {
-                            s[a][b] += eza * z_r[i][b];
+                    for (a, &za) in z_r[i].iter().enumerate().take(pz) {
+                        let eza = e2 * za;
+                        for (b, &zb) in z_r[i].iter().enumerate().take(pz).skip(a) {
+                            s[a][b] += eza * zb;
                         }
                     }
                 }
@@ -19829,12 +19757,12 @@ impl Interpreter {
                     for t in l..n {
                         let ut = u[t];
                         let utl = u[t - l];
-                        for a in 0..pz {
-                            let mta = ut * z_r[t][a];
-                            let mtla = utl * z_r[t - l][a];
-                            for b in 0..pz {
-                                let mtb = ut * z_r[t][b];
-                                let mtlb = utl * z_r[t - l][b];
+                        for (a, (&za, &zla)) in z_r[t].iter().zip(&z_r[t - l]).enumerate().take(pz) {
+                            let mta = ut * za;
+                            let mtla = utl * zla;
+                            for (b, (&zb, &zlb)) in z_r[t].iter().zip(&z_r[t - l]).enumerate().take(pz).skip(a) {
+                                let mtb = ut * zb;
+                                let mtlb = utl * zlb;
                                 s[a][b] += wl * (mta * mtlb + mtla * mtb);
                             }
                         }
@@ -19853,16 +19781,17 @@ impl Interpreter {
                         }
                     }
                     for q in &sums {
-                        for a in 0..pz {
-                            let qa = q[a] / nf;
-                            for b in 0..pz {
-                                s[a][b] += qa * q[b];
+                        for (a, &qa) in q.iter().enumerate().take(pz) {
+                            let qa = qa / nf;
+                            for (b, &qb) in q.iter().enumerate().take(pz).skip(a) {
+                                s[a][b] += qa * qb;
                             }
                         }
                     }
                 }
             }
         }
+        symmetrize_from_upper(&mut s);
         s
     }
 
@@ -19870,22 +19799,23 @@ impl Interpreter {
         let pz = z_r[0].len();
         if identity {
             let mut w = vec![vec![0.0; pz]; pz];
-            for a in 0..pz {
-                w[a][a] = 1.0;
+            for (a, row) in w.iter_mut().enumerate() {
+                row[a] = 1.0;
             }
             return Ok(w);
         }
         let n = z_r.len();
         let nf = n as f64;
         let mut ztz = vec![vec![0.0; pz]; pz];
-        for i in 0..n {
-            for a in 0..pz {
-                let za = z_r[i][a] / nf;
-                for b in 0..pz {
-                    ztz[a][b] += za * z_r[i][b];
+        for row in z_r.iter().take(n) {
+            for (a, &za0) in row.iter().enumerate().take(pz) {
+                let za = za0 / nf;
+                for (b, &zb) in row.iter().enumerate().take(pz).skip(a) {
+                    ztz[a][b] += za * zb;
                 }
             }
         }
+        symmetrize_from_upper(&mut ztz);
         crate::regression::invert_matrix(&ztz)
     }
 
@@ -19988,7 +19918,7 @@ impl Interpreter {
         vce_cids: Option<&[usize]>,
         estimator: &str,
         max_iter: usize,
-    ) -> Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64, bool, usize), String> {
+    ) -> GmmFitResult {
         let n = y_v.len();
         let px = x_r[0].len();
         let pz = z_r[0].len();
@@ -20205,7 +20135,7 @@ impl Interpreter {
         z_r: &[Vec<f64>],
         multiplicative: bool,
         onestep: bool,
-    ) -> Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64), String> {
+    ) -> GmmNlFitResult {
         let model = if multiplicative {
             GmmNlKind::ExpMultiplicative
         } else {
@@ -20243,7 +20173,7 @@ impl Interpreter {
         vce_cids: Option<&[usize]>,
         estimator: &str,
         max_iter: usize,
-    ) -> Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64, bool, usize), String> {
+    ) -> GmmFitResult {
         let n = y_v.len();
         let px = x_r[0].len();
         let pz = z_r[0].len();
@@ -20358,8 +20288,8 @@ impl Interpreter {
                 let step = match crate::regression::solve_linear_system(&h, &rhs) {
                     Ok(s) => s,
                     Err(_) => {
-                        for i in 0..px {
-                            h[i][i] += 1e-6 * h[i][i].abs().max(1.0);
+                        for (i, row) in h.iter_mut().enumerate().take(px) {
+                            row[i] += 1e-6 * row[i].abs().max(1.0);
                         }
                         crate::regression::solve_linear_system(&h, &rhs)?
                     }
@@ -20584,7 +20514,7 @@ impl Interpreter {
                 let mut w_r: Vec<Vec<f64>> = Vec::with_capacity(n);
                 for i in 0..n {
                     let mut wr = Vec::with_capacity(px_y + 1);
-                    for j in 0..px_ex { wr.push(x1_r[i][j]); }
+                    wr.extend_from_slice(&x1_r[i][..px_ex]);
                     wr.push(y2_v[i]);
                     wr.push(1.0);
                     wr.push(v_hat[i]);
@@ -20604,21 +20534,26 @@ impl Interpreter {
                     for a in 0..px_y { mi[a] = w_r[i][a] * uy; }
                     mi[px_y] = v_hat[i] * uy;
                     for a in 0..pz { mi[px_y + 1 + a] = z_r[i][a] * uen; }
-                    for a in 0..d { for c in 0..d { s_mat[a][c] += mi[a] * mi[c] / nf; } }
+                    for (a, ma) in mi.iter().enumerate() {
+                        for (c, mc) in mi.iter().enumerate().skip(a) {
+                            s_mat[a][c] += ma * mc / nf;
+                        }
+                    }
                     // Jacobian rows for outcome moments (0..=px_y)
                     let row_w = |a: usize| if a < px_y { w_r[i][a] } else { v_hat[i] };
-                    for a in 0..=px_y {
+                    for (a, jrow) in jac.iter_mut().enumerate().take(px_y + 1) {
                         let wa = row_w(a) / nf;
-                        for j in 0..px_y { jac[a][j] += wa * (-em) * w_r[i][j]; }
+                        for j in 0..px_y { jrow[j] += wa * (-em) * w_r[i][j]; }
                         // d(u_y)/d(pi) = (-em) * (-rho) * z_i = em * rho * z_i
-                        for j in 0..pz { jac[a][px_y + j] += wa * (em * rho) * z_r[i][j]; }
-                        jac[a][px_y + pz] += wa * (-em) * v_hat[i];
+                        for j in 0..pz { jrow[px_y + j] += wa * (em * rho) * z_r[i][j]; }
+                        jrow[px_y + pz] += wa * (-em) * v_hat[i];
                     }
                     // Jacobian rows for fs moments (px_y+1..d)
                     for a in 0..pz {
                         for j in 0..pz { jac[px_y + 1 + a][px_y + j] += -z_r[i][a] * z_r[i][j] / nf; }
                     }
                 }
+                symmetrize_from_upper(&mut s_mat);
                 let g_inv = crate::regression::invert_matrix(&jac)?;
                 // V = (1/N) * G^-1 S G^-T
                 let mut vcov = vec![vec![0.0; d]; d];
@@ -21989,11 +21924,7 @@ impl Interpreter {
                         }
                     }
                 }
-                for a in 0..p {
-                    for b in 0..a {
-                        h[a][b] = h[b][a];
-                    }
-                }
+                symmetrize_from_upper(&mut h);
                 let Ok(delta) = crate::regression::solve_linear_system(&h, &g) else {
                     break;
                 };
@@ -22098,10 +22029,8 @@ impl Interpreter {
                         let c2 = alpha_corr / (1.0 + ((ni as f64) - 1.0) * alpha_corr);
                         let sum_r: f64 = rg.iter().sum();
                         let mut cs_d = vec![0.0; p];
-                        for k in 0..ni {
-                            for j in 0..p {
-                                cs_d[j] += dg[k][j];
-                            }
+                        for row in dg.iter().take(ni) {
+                            for (c, x) in cs_d.iter_mut().zip(row) { *c += x; }
                         }
                         let mut gi = vec![0.0; p];
                         for k in 0..ni {
@@ -22120,8 +22049,8 @@ impl Interpreter {
                         for a in 0..p {
                             for b in a..p {
                                 let mut dot = 0.0;
-                                for k in 0..ni {
-                                    dot += dg[k][a] * dg[k][b];
+                                for row in dg.iter().take(ni) {
+                                    dot += row[a] * row[b];
                                 }
                                 h[a][b] += c1 * (dot - c2 * cs_d[a] * cs_d[b]);
                             }
@@ -22185,8 +22114,8 @@ impl Interpreter {
                         for a in 0..p {
                             for b in a..p {
                                 let mut dot = 0.0;
-                                for k in 0..ni {
-                                    dot += dg[k][a] * dg[k][b];
+                                for row in dg.iter().take(ni) {
+                                    dot += row[a] * row[b];
                                 }
                                 h[a][b] += dot;
                             }
@@ -22221,8 +22150,8 @@ impl Interpreter {
             let df_m = terms.len();
             let chi2_opt = if df_m > 0 {
                 let mut r_m = vec![vec![0.0; p]; df_m];
-                for j in 0..df_m {
-                    r_m[j][j] = 1.0;
+                for (j, row) in r_m.iter_mut().enumerate() {
+                    row[j] = 1.0;
                 }
                 crate::regression::wald_stat(&beta, &vcov, &r_m, &vec![0.0; df_m]).ok()
             } else {
@@ -22743,11 +22672,7 @@ impl Interpreter {
                             }
                         }
                     }
-                    for a in 0..ki {
-                        for b in 0..a {
-                            xtx[a][b] = xtx[b][a];
-                        }
-                    }
+                    symmetrize_from_upper(&mut xtx);
                     if let Ok(b_i) = crate::regression::solve_linear_system(&xtx, &xty) {
                         for r in 0..n {
                             let yhat: f64 = x_eqs[ei][r].iter().zip(&b_i).map(|(x, b)| x * b).sum();
@@ -23716,8 +23641,8 @@ impl GmmTsIndex {
                     }
                     let off = -(order as f64) * self.delta;
                     let mut next = vec![None; n];
-                    for r in 0..n {
-                        next[r] = self.lookup(r, off).and_then(|idx| cur[idx]);
+                    for (r, cell) in next.iter_mut().enumerate() {
+                        *cell = self.lookup(r, off).and_then(|idx| cur[idx]);
                     }
                     cur = next;
                 }
@@ -23727,8 +23652,8 @@ impl GmmTsIndex {
                     }
                     let off = (order as f64) * self.delta;
                     let mut next = vec![None; n];
-                    for r in 0..n {
-                        next[r] = self.lookup(r, off).and_then(|idx| cur[idx]);
+                    for (r, cell) in next.iter_mut().enumerate() {
+                        *cell = self.lookup(r, off).and_then(|idx| cur[idx]);
                     }
                     cur = next;
                 }
@@ -23809,7 +23734,7 @@ fn gmm_build_inst_cols(
     ts_cache: &mut HashMap<String, Vec<Option<f64>>>,
     panel_var: Option<&str>,
     time_var: Option<&str>,
-) -> Result<(Vec<String>, Vec<Vec<Option<f64>>>), String> {
+) -> TsExpansion {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
         return Ok((Vec::new(), Vec::new()));

@@ -1,5 +1,7 @@
 use super::*;
 
+type OptResult = Result<(Vec<f64>, f64, Vec<Vec<f64>>), String>;
+
 
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 pub fn fit_poisson_mle(
@@ -7580,7 +7582,7 @@ pub fn fit_frontier(
     let _ = eval_grad;
     let mut init = Vec::with_capacity(d_mle);
     init.extend_from_slice(&b_ols);
-    for _ in 0..(pv - 1) { init.push(0.0); }
+    init.extend(std::iter::repeat_n(0.0, pv - 1));
     init.push((0.5 * s2_ols).ln());
     init.push((0.5 * s2_ols).ln());
     let (theta, ll, neg_h) = optimize_mle_nr(init, &eval_ll, &eval_grad_exact, 100)?;
@@ -8001,7 +8003,7 @@ fn fit_frontier_tnormal(
     fallback_init[l_idx] = s2_ols.ln().clamp(-20.0, 20.0);
     fallback_init[g_idx] = 0.0;
 
-    let try_opt = |start: Vec<f64>| -> Result<(Vec<f64>, f64, Vec<Vec<f64>>), String> {
+    let try_opt = |start: Vec<f64>| -> OptResult {
         let (th_bfgs, _) = bfgs_maximize(start, 300);
         let (th, ll, neg_h) = optimize_mle_nr(th_bfgs, &eval_ll, &eval_grad, 100)?;
         let vcov = invert_matrix(&neg_h)?;
@@ -8394,6 +8396,7 @@ pub fn fit_ivprobit(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fit_ivfprobit(
     dataset: &Dataset,
     depvar_col: usize,
@@ -8564,7 +8567,7 @@ fn fit_ivprobit_inner(
         names.push("_cons".to_string());
         let chi2_exog = (lam_cf / se_lam).powi(2);
         let mut r_m = vec![vec![0.0; px]; px - 1];
-        for j in 0..(px - 1) { r_m[j][j] = 1.0; }
+        for (j, row) in r_m.iter_mut().enumerate() { row[j] = 1.0; }
         let chi2_opt = wald_stat(&b_2s, &v_2s, &r_m, &vec![0.0; px - 1]).ok();
         let mut extra_e = HashMap::new();
         extra_e.insert("cmd".to_string(), Cell::String("ivprobit".to_string()));
@@ -8672,7 +8675,7 @@ fn fit_ivprobit_inner(
         sc
     };
     let mut init = vec![0.0; d_mle];
-    for j in 0..pz { init[px + j] = pi0[j]; }
+    init[px..px + pz].copy_from_slice(&pi0[..pz]);
     init[ls_idx] = sig0.ln();
     let (theta, ll, neg_h) = optimize_mle_nr(
         init,
@@ -8715,7 +8718,7 @@ fn fit_ivprobit_inner(
     let se_ar = ses[ar_idx];
     let chi2_exog = if se_ar > 0.0 && se_ar.is_finite() { (ar / se_ar).powi(2) } else { 0.0 };
     let mut r_m = vec![vec![0.0; d_mle]; px - 1];
-    for j in 0..(px - 1) { r_m[j][j] = 1.0; }
+    for (j, row) in r_m.iter_mut().enumerate() { row[j] = 1.0; }
     let chi2_opt = wald_stat(&theta, &vcov, &r_m, &vec![0.0; px - 1]).ok();
 
     let mut extra_e = HashMap::new();

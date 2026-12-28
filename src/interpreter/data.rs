@@ -4956,9 +4956,7 @@ impl Interpreter {
                         }
                     }
                 }
-                if !has_num {
-                    VariableType::Byte
-                } else if all_int && min_v >= -127.0 && max_v <= 100.0 {
+                if !has_num || (all_int && min_v >= -127.0 && max_v <= 100.0) {
                     VariableType::Byte
                 } else if all_int && min_v >= -32767.0 && max_v <= 32740.0 {
                     VariableType::Int
@@ -6207,75 +6205,6 @@ impl Interpreter {
             dataset.sort_rows(&keys);
         }
         Ok(())
-    }
-
-    pub(super) fn exec_xtile(&mut self, rest: &str) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut nq: usize = 2;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(
-                &opt,
-                &["nq", "nquantiles", "nquantile", "nquant", "nquan", "nqu", "n"],
-            ) {
-                nq = inner
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid nquantiles({inner})"))?;
-                if nq < 2 {
-                    return Err("xtile nquantiles() must be at least 2".to_string());
-                }
-            } else {
-                return Err(format!("xtile option is not implemented: {opt}"));
-            }
-        }
-        let (_, newvar, expr, qualifiers) = parse_assignment(main)?;
-        let values = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            if dataset.variable_index(&newvar).is_some() {
-                return Err(format!("variable '{newvar}' already defined"));
-            }
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let row_count = dataset.row_count();
-            let mut row_vals: Vec<Option<f64>> = vec![None; row_count];
-            let mut nonmissing: Vec<f64> = Vec::new();
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel {
-                    continue;
-                }
-                let env = self.row_env(dataset, r);
-                if let Some(v) = evaluate(&expr, &env)?.as_number() {
-                    row_vals[r] = Some(v);
-                    nonmissing.push(v);
-                }
-            }
-            nonmissing.sort_by(|a, b| a.total_cmp(b));
-            let mut cuts = Vec::with_capacity(nq - 1);
-            if !nonmissing.is_empty() {
-                for j in 1..nq {
-                    let p = (100.0 * j as f64) / (nq as f64);
-                    cuts.push(stata_percentile(&nonmissing, p));
-                }
-            }
-            let mut out = vec![Cell::Missing; row_count];
-            for (r, val_opt) in row_vals.into_iter().enumerate() {
-                if let Some(v) = val_opt {
-                    let mut bin = 1usize;
-                    for &cut in &cuts {
-                        if v > cut {
-                            bin += 1;
-                        }
-                    }
-                    out[r] = Cell::Number(bin as f64);
-                }
-            }
-            out
-        };
-        self.dataset
-            .as_mut()
-            .unwrap()
-            .add_variable(newvar, VariableType::Int, values)
     }
 
     pub(super) fn exec_levelsof(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -7546,8 +7475,8 @@ impl Interpreter {
                         rhs.replacen('#', &(i + 1).to_string(), 1)
                     } else if rhs.contains('=') {
                         rhs.replacen('=', old_name, 1)
-                    } else if rhs.ends_with('*') {
-                        format!("{}{}", &rhs[..rhs.len() - 1], old_name)
+                    } else if let Some(prefix) = rhs.strip_suffix('*') {
+                        format!("{prefix}{old_name}")
                     } else {
                         return Err("rename requires (old names) (new names)".to_string());
                     };

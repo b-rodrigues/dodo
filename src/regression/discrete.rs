@@ -560,10 +560,10 @@ fn fit_binary_mle_impl(
     let mut n_cdf = 0usize;
     let mut n_cds = 0usize;
     if matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
-        for i in 0..n {
+        for row in x_sub.iter().take(n) {
             let mut eta = 0.0;
-            for j in 0..k_act {
-                eta += x_sub[i][j] * beta_sub[j];
+            for (x, b) in row.iter().zip(beta_sub.iter().take(k_act)) {
+                eta += x * b;
             }
             let pr = match kind {
                 ModelKind::Logit => logistic(eta),

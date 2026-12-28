@@ -476,7 +476,7 @@ impl Interpreter {
             let df_m = reg.df_m;
             if df_m > 0 && df_m <= k && exprs_opt.is_none() {
                 let mut rm = vec![vec![0.0; k]; df_m];
-                for j in 0..df_m { rm[j][j] = 1.0; }
+                for (j, row) in rm.iter_mut().enumerate() { row[j] = 1.0; }
                 crate::regression::wald_stat(&obs_vals, &v_bs, &rm, &vec![0.0; df_m]).ok()
             } else {
                 None
@@ -541,9 +541,9 @@ impl Interpreter {
                 n_obs_opt = inner.trim().parse::<usize>().ok();
             } else if let Some(inner) = parse_paren_option(&opt, &["level"]) {
                 level_opt = inner.trim().parse::<f64>().ok();
-            } else if matches!(opt.to_ascii_lowercase().as_str(), "noheader" | "nolegend" | "coeflegend" | "all" | "normal" | "percentile" | "bc" | "bca" | "title") {
-                // accepted
-            } else if parse_paren_option(&opt, &["title"]).is_some() {
+            } else if matches!(opt.to_ascii_lowercase().as_str(), "noheader" | "nolegend" | "coeflegend" | "all" | "normal" | "percentile" | "bc" | "bca" | "title")
+                || parse_paren_option(&opt, &["title"]).is_some()
+            {
                 // accepted
             } else {
                 return Err(format!("bstat option not implemented: {opt}"));
@@ -694,8 +694,8 @@ impl Interpreter {
         };
         let wald_opt = if wald_df > 0 && n_reps > 1 {
             let mut rm = vec![vec![0.0; k]; wald_df];
-            for j in 0..wald_df {
-                rm[j][j] = 1.0;
+            for (j, row) in rm.iter_mut().enumerate() {
+                row[j] = 1.0;
             }
             crate::regression::wald_stat(&obs_vals, &v_bs, &rm, &vec![0.0; wald_df]).ok()
         } else {
@@ -817,7 +817,7 @@ impl Interpreter {
                     for c in a..k { xwx[a][c] += w * x_rows[i][a] * x_rows[i][c]; }
                 }
             }
-            for a in 0..k { for c in 0..a { xwx[a][c] = xwx[c][a]; } }
+            symmetrize_from_upper(&mut xwx);
             if let Ok(b) = crate::regression::solve_linear_system(&xwx, &xwy) {
                 samples.push(b);
             }
@@ -835,7 +835,7 @@ impl Interpreter {
         let se_bb: Vec<f64> = (0..k).map(|j| v_bb[j][j].max(0.0).sqrt()).collect();
         let df_m = reg.df_m;
         let mut rm = vec![vec![0.0; k]; df_m];
-        for j in 0..df_m { rm[j][j] = 1.0; }
+        for (j, row) in rm.iter_mut().enumerate() { row[j] = 1.0; }
         let wald = crate::regression::wald_stat(&obs, &v_bb, &rm, &vec![0.0; df_m]).unwrap_or(0.0);
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};

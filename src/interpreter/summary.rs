@@ -1,5 +1,11 @@
 use super::*;
 
+type TwowayMats = (Vec<Cell>, Vec<Cell>, Vec<Vec<usize>>);
+type NormalitySeries = (usize, Vec<(String, Vec<(usize, f64)>)>);
+type GroupedData = (String, String, String, Vec<(String, Vec<(f64, f64)>)>);
+type NumericGroups = std::collections::BTreeMap<String, (f64, Vec<f64>, HashMap<String, usize>)>;
+type StringGroups = std::collections::BTreeMap<String, (String, Vec<f64>, HashMap<String, usize>)>;
+
 #[derive(Default, Clone, Copy)]
 struct TwowayOpts {
     chi2: bool,
@@ -334,9 +340,9 @@ fn render_twoway_table(
                 for j in 0..nc {
                     let mut conc = 0.0;
                     let mut disc = 0.0;
-                    for k in 0..nr {
-                        for l in 0..nc {
-                            let val = table[k][l] as f64;
+                    for (k, row_t) in table.iter().enumerate() {
+                        for (l, &cell_t) in row_t.iter().enumerate() {
+                            let val = cell_t as f64;
                             if (k > i && l > j) || (k < i && l < j) {
                                 conc += val;
                             } else if (k > i && l < j) || (k < i && l > j) {
@@ -2163,49 +2169,6 @@ impl Interpreter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn exec_tabulate_twoway(
-        &mut self,
-        row_var: &str,
-        col_var: &str,
-        qualifiers: &Qualifiers,
-        fweight_var: Option<&str>,
-        include_missing: bool,
-        compute_chi2: bool,
-        show_row: bool,
-        show_col: bool,
-        show_cell: bool,
-        nofreq: bool,
-        nolabel: bool,
-        matcell_name: Option<&str>,
-        matrow_name: Option<&str>,
-        matcol_name: Option<&str>,
-        quiet: bool,
-    ) -> Result<(), String> {
-        let opts = TwowayOpts {
-            chi2: compute_chi2,
-            show_row,
-            show_col,
-            show_cell,
-            nofreq,
-            nolabel,
-            ..TwowayOpts::default()
-        };
-        self.exec_tabulate_twoway_opts(
-            row_var,
-            col_var,
-            qualifiers,
-            fweight_var,
-            include_missing,
-            &opts,
-            matcell_name,
-            matrow_name,
-            matcol_name,
-            None,
-            quiet,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn exec_tabulate_twoway_opts(
         &mut self,
         row_var: &str,
@@ -2245,7 +2208,7 @@ impl Interpreter {
         };
 
         let mut last_r: Option<HashMap<String, Cell>> = None;
-        let mut last_mats: Option<(Vec<Cell>, Vec<Cell>, Vec<Vec<usize>>)> = None;
+        let mut last_mats: Option<TwowayMats> = None;
 
         {
             let dataset = self
@@ -2502,18 +2465,18 @@ impl Interpreter {
             }
             let n_pairs = (k * k.saturating_sub(1)) / 2;
             if bonferroni && n_pairs > 1 {
-                for i in 0..k {
-                    for j in 0..k {
-                        if i != j && pvals[i][j].is_finite() {
-                            pvals[i][j] = (pvals[i][j] * n_pairs as f64).min(1.0);
+                for (i, row) in pvals.iter_mut().enumerate() {
+                    for (j, cell) in row.iter_mut().enumerate() {
+                        if i != j && cell.is_finite() {
+                            *cell = (*cell * n_pairs as f64).min(1.0);
                         }
                     }
                 }
             } else if sidak && n_pairs > 1 {
-                for i in 0..k {
-                    for j in 0..k {
-                        if i != j && pvals[i][j].is_finite() {
-                            pvals[i][j] = (1.0 - (1.0 - pvals[i][j]).powi(n_pairs as i32)).clamp(0.0, 1.0);
+                for (i, row) in pvals.iter_mut().enumerate() {
+                    for (j, cell) in row.iter_mut().enumerate() {
+                        if i != j && cell.is_finite() {
+                            *cell = (1.0 - (1.0 - *cell).powi(n_pairs as i32)).clamp(0.0, 1.0);
                         }
                     }
                 }
@@ -2582,8 +2545,7 @@ impl Interpreter {
                 println!();
                 if show_sig && i > 0 {
                     print!("{:>12}  ", "");
-                    for j in 0..i {
-                        let pv = pvals[i][j];
+                    for &pv in pvals[i].iter().take(i) {
                         if pv.is_finite() {
                             print!(" {:>9.4}", pv);
                         } else {
@@ -2594,8 +2556,8 @@ impl Interpreter {
                 }
                 if show_obs {
                     print!("{:>12}  ", "");
-                    for j in 0..=i {
-                        print!(" {:>9}", counts[i][j]);
+                    for &count in counts[i].iter().take(i + 1) {
+                        print!(" {:>9}", count);
                     }
                     println!();
                 }
@@ -4635,7 +4597,7 @@ impl Interpreter {
             }
         }
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
-        let (total_rows, series): (usize, Vec<(String, Vec<(usize, f64)>)>) = {
+        let (total_rows, series): NormalitySeries = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -6773,12 +6735,7 @@ impl Interpreter {
             Missing,
             Str(String),
         }
-        let (y_title, g_title, y_fmt, groups_data): (
-            String,
-            String,
-            String,
-            Vec<(String, Vec<(f64, f64)>)>,
-        ) = {
+        let (y_title, g_title, y_fmt, groups_data): GroupedData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -7133,8 +7090,8 @@ impl Interpreter {
                     let j_end = (j_start + step).min(k - 1);
                     println!("{:>max_lbl$}", "Row Mean-");
                     let mut hdr = format!("{:>max_lbl$}", "Col Mean");
-                    for col_idx in j_start..j_end {
-                        hdr.push_str(&format!("  {:>col_w$}", grp_stats[col_idx].0));
+                    for stat in grp_stats.iter().take(j_end).skip(j_start) {
+                        hdr.push_str(&format!("  {:>col_w$}", stat.0));
                     }
                     println!("{hdr}");
                     println!(
@@ -8659,8 +8616,7 @@ impl Interpreter {
                     }
                     None => None,
                 };
-                let mut groups: std::collections::BTreeMap<String, (f64, Vec<f64>, HashMap<String, usize>)> =
-                    std::collections::BTreeMap::new();
+                let mut groups: NumericGroups = std::collections::BTreeMap::new();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel {
                         continue;
@@ -10151,243 +10107,6 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Stata 17-19 `[R] table`: flexible 1-way / 2-way summary tables
-    /// `table rowvar [colvar] [if] [in] [, statistic(stat [var]) ... nformat(%fmt) nototals]`.
-    pub(super) fn exec_table(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main_raw, options) = split_comma(rest);
-        let (main_no_wt, _wt) = split_weight_clause(main_raw.trim())?;
-        let (varlist_raw, qualifiers) = split_qualifiers(&main_no_wt)?;
-        let dim_vars: Vec<String> = split_names(&varlist_raw)
-            .into_iter()
-            .map(|s| s.trim_matches(|c| c == '(' || c == ')').to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        let mut stat_specs: Vec<(String, Option<String>)> = Vec::new();
-        let mut nfmt: Option<String> = None;
-        let mut nototals = false;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["statistic", "stat", "stats"]) {
-                let parts = split_names(&inner);
-                if let Some((st, rest_vars)) = parts.split_first() {
-                    let st_low = st.to_ascii_lowercase();
-                    if rest_vars.is_empty() {
-                        stat_specs.push((st_low, None));
-                    } else {
-                        for v in rest_vars {
-                            stat_specs.push((st_low.clone(), Some(v.clone())));
-                        }
-                    }
-                }
-            } else if let Some(inner) = parse_paren_option(&opt, &["nformat", "format"]) {
-                let f = strip_quotes(inner.trim()).split_whitespace().next().unwrap_or("");
-                if !f.is_empty() {
-                    nfmt = Some(f.to_string());
-                }
-            } else if opt.eq_ignore_ascii_case("nototals") || opt.eq_ignore_ascii_case("nototal") {
-                nototals = true;
-            } else if parse_paren_option(
-                &opt,
-                &["totals", "sformat", "name", "style", "command", "title"],
-            )
-            .is_some()
-                || opt.eq_ignore_ascii_case("replace")
-                || opt.eq_ignore_ascii_case("append")
-                || opt.eq_ignore_ascii_case("zerocounts")
-                || opt.eq_ignore_ascii_case("missing")
-            {
-                // accepted formatting/metadata options
-            } else {
-                return Err(rc_err(198, format!("table option is not implemented: {opt}")));
-            }
-        }
-        if stat_specs.is_empty() {
-            stat_specs.push(("frequency".to_string(), None));
-        }
-
-        let dataset = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
-        let mask = self.selected_mask(dataset, &qualifiers)?;
-
-        let row_col = dim_vars
-            .first()
-            .map(|n| dataset.column_index(n))
-            .transpose()?;
-        let col_col = dim_vars
-            .get(1)
-            .map(|n| dataset.column_index(n))
-            .transpose()?;
-
-        let mut row_keys: Vec<Cell> = Vec::new();
-        let mut col_keys: Vec<Cell> = Vec::new();
-        for (r, &sel) in mask.iter().enumerate() {
-            if !sel {
-                continue;
-            }
-            if let Some(rc) = row_col {
-                let c = &dataset.rows[r][rc];
-                if !c.is_missing() && !row_keys.iter().any(|k| compare_cells(k, c).is_eq()) {
-                    row_keys.push(c.clone());
-                }
-            }
-            if let Some(cc) = col_col {
-                let c = &dataset.rows[r][cc];
-                if !c.is_missing() && !col_keys.iter().any(|k| compare_cells(k, c).is_eq()) {
-                    col_keys.push(c.clone());
-                }
-            }
-        }
-        row_keys.sort_by(compare_cells);
-        col_keys.sort_by(compare_cells);
-
-        let compute_stat = |stat: &str, var_opt: &Option<String>, rows: &[usize]| -> Result<f64, String> {
-            match stat {
-                "frequency" | "freq" => Ok(rows.len() as f64),
-                _ => {
-                    let vname = var_opt
-                        .as_deref()
-                        .ok_or_else(|| format!("table stat({stat}) requires a variable"))?;
-                    let vcol = dataset.column_index(vname)?;
-                    let mut vals: Vec<f64> = rows
-                        .iter()
-                        .filter_map(|&r| dataset.rows[r][vcol].as_number())
-                        .collect();
-                    let n = vals.len();
-                    if stat == "count" || stat == "n" {
-                        return Ok(n as f64);
-                    }
-                    if n == 0 {
-                        return Ok(f64::NAN);
-                    }
-                    vals.sort_by(f64::total_cmp);
-                    let sum: f64 = vals.iter().sum();
-                    let mean = sum / (n as f64);
-                    match stat {
-                        "mean" => Ok(mean),
-                        "sum" | "total" => Ok(sum),
-                        "min" => Ok(vals[0]),
-                        "max" => Ok(vals[n - 1]),
-                        "sd" => {
-                            if n < 2 {
-                                Ok(f64::NAN)
-                            } else {
-                                let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
-                                    / ((n - 1) as f64);
-                                Ok(var.sqrt())
-                            }
-                        }
-                        "variance" | "var" => {
-                            if n < 2 {
-                                Ok(f64::NAN)
-                            } else {
-                                Ok(vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
-                                    / ((n - 1) as f64))
-                            }
-                        }
-                        "median" | "p50" => Ok(stata_percentile(&vals, 50.0)),
-                        _ => Err(rc_err(198, format!("table statistic '{stat}' is not implemented"))),
-                    }
-                }
-            }
-        };
-
-        let active_rows: Vec<usize> = mask
-            .iter()
-            .enumerate()
-            .filter_map(|(r, &s)| if s { Some(r) } else { None })
-            .collect();
-
-        // Build row-label slices (either row_keys + Total, or Total only)
-        let cell_disp = |c: &Cell| -> String {
-            match c {
-                Cell::Number(v) => {
-                    if (*v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
-                        format!("{}", v.round() as i64)
-                    } else {
-                        format!("{v:.4}")
-                    }
-                }
-                Cell::String(s) => s.clone(),
-                _ => ".".to_string(),
-            }
-        };
-        let mut row_groups: Vec<(String, Vec<usize>)> = Vec::new();
-        if let Some(rc) = row_col {
-            for rk in &row_keys {
-                let subset: Vec<usize> = active_rows
-                    .iter()
-                    .copied()
-                    .filter(|&r| compare_cells(&dataset.rows[r][rc], rk).is_eq())
-                    .collect();
-                row_groups.push((cell_disp(rk), subset));
-            }
-            if !nototals {
-                row_groups.push(("Total".to_string(), active_rows.clone()));
-            }
-        } else {
-            row_groups.push(("Total".to_string(), active_rows.clone()));
-        }
-
-        let mut col_filters: Vec<(String, Option<Cell>)> = Vec::new();
-        if col_col.is_some() {
-            for ck in &col_keys {
-                col_filters.push((cell_disp(ck), Some(ck.clone())));
-            }
-            if !nototals {
-                col_filters.push(("Total".to_string(), None));
-            }
-        } else {
-            col_filters.push(("Total".to_string(), None));
-        }
-
-        let fmt_val = |v: f64| -> String {
-            if !v.is_finite() {
-                return ".".to_string();
-            }
-            if let Some(ref f) = nfmt {
-                let s = crate::expression::format_with_stata_fmt(v, f);
-                if !s.is_empty() {
-                    return s;
-                }
-            }
-            format!("{v:.2}")
-        };
-
-        if !quiet {
-            print!("{:>28} |", "");
-            for (cname, _) in &col_filters {
-                print!(" {:>11}", cname);
-            }
-            println!();
-            println!("{}", "-".repeat(30 + 12 * col_filters.len()));
-            for (rlabel, r_indices) in &row_groups {
-                for (st, vopt) in &stat_specs {
-                    let lbl = match vopt {
-                        Some(v) => format!("{rlabel} {st}({v})"),
-                        None => format!("{rlabel} {st}"),
-                    };
-                    print!("{lbl:>28} |");
-                    for (_, ckey_opt) in &col_filters {
-                        let cell_rows: Vec<usize> = match (col_col, ckey_opt) {
-                            (Some(cc), Some(ck)) => r_indices
-                                .iter()
-                                .copied()
-                                .filter(|&r| compare_cells(&dataset.rows[r][cc], ck).is_eq())
-                                .collect(),
-                            _ => r_indices.clone(),
-                        };
-                        let val = compute_stat(st, vopt, &cell_rows)?;
-                        print!(" {:>11}", fmt_val(val));
-                    }
-                    println!();
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Estimate means and their covariance matrix (`[R] mean`), supporting
     /// `[if] [in] [weight]`, `over(varlist)`, `vce(analytic | cluster clustvar)`,
     /// `cluster(clustvar)`, `level(#)`, and `noheader`.
@@ -11477,8 +11196,8 @@ impl Interpreter {
                     let (k, exposure) = if let Some(ec) = exp_col {
                         let mut ks = 0.0;
                         let mut es = 0.0;
-                        for r in 0..ds.row_count() {
-                            if !mask[r] { continue; }
+                        for (r, &sel) in mask.iter().take(ds.row_count()).enumerate() {
+                            if !sel { continue; }
                             if let (Some(yv), Some(ev)) = (ds.rows[r][col].as_number(), ds.rows[r][ec].as_number()) {
                                 ks += yv;
                                 es += ev;
@@ -11948,8 +11667,7 @@ impl Interpreter {
                     }
                     None => None,
                 };
-                let mut groups: std::collections::BTreeMap<String, (String, Vec<f64>, HashMap<String, usize>)> =
-                    std::collections::BTreeMap::new();
+                let mut groups: StringGroups = std::collections::BTreeMap::new();
                 for (r, &selected) in mask.iter().enumerate().take(ds.row_count()) {
                     if !selected {
                         continue;
@@ -12322,8 +12040,8 @@ impl Interpreter {
                     };
                     let mut vals = Vec::new();
                     let mut cl_counts: HashMap<String, usize> = HashMap::new();
-                    for r in 0..ds.row_count() {
-                        if !mask[r] {
+                    for (r, &sel) in mask.iter().take(ds.row_count()).enumerate() {
+                        if !sel {
                             continue;
                         }
                         let Some(v) = ds.rows[r][col1].as_number() else {

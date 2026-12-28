@@ -7,6 +7,22 @@ use crate::regression::{
     ln_gamma, ncf_cdf, normal_cdf, normal_inv_cdf, npnf, npnt, reg_incomplete_beta, t_inv_two_sided,
 };
 
+type StdRow<K> = (usize, Vec<K>, Vec<String>, Vec<K>, Vec<String>, f64, f64);
+type StdGroups<K> = std::collections::BTreeMap<
+    Vec<K>,
+    (Vec<String>, std::collections::BTreeMap<Vec<String>, (Vec<K>, f64, f64)>),
+>;
+type StandardizedRow = (String, Vec<String>, f64, f64, f64, f64, f64, f64);
+type StdPopGroups<K> = std::collections::BTreeMap<
+    Vec<K>,
+    (Vec<String>, Option<f64>, std::collections::BTreeMap<Vec<K>, f64>),
+>;
+type StratumStats = std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)>;
+type MhGroups = std::collections::BTreeMap<
+    Vec<u64>,
+    (String, std::collections::BTreeMap<Vec<u64>, Vec<(f64, f64, f64)>>),
+>;
+
 fn binom_pmf(k: usize, n: usize, p: f64) -> f64 {
     if k > n {
         return 0.0;
@@ -391,6 +407,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_binomial_test(
         &mut self,
         label: &str,
@@ -1277,8 +1294,7 @@ impl Interpreter {
 
         // Collect complete-case observations from master dataset (non-missing in
         // charvar, popvar, all stratavars, and all by_vars).
-        let mut valid_rows: Vec<(usize, Vec<StdKey>, Vec<String>, Vec<StdKey>, Vec<String>, f64, f64)> =
-            Vec::new();
+        let mut valid_rows: Vec<StdRow<StdKey>> = Vec::new();
         let mut excluded: usize = 0;
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
@@ -1468,10 +1484,7 @@ impl Interpreter {
         }
 
         // Group valid rows by sorted tuple of by-variable keys.
-        let mut groups: std::collections::BTreeMap<
-            Vec<StdKey>,
-            (Vec<String>, std::collections::BTreeMap<Vec<String>, (Vec<StdKey>, f64, f64)>),
-        > = std::collections::BTreeMap::new();
+        let mut groups: StdGroups<StdKey> = std::collections::BTreeMap::new();
         for (_, gk, glabels, sk, slabels, cv, pv) in &valid_rows {
             let g_entry = groups
                 .entry(gk.clone())
@@ -1487,8 +1500,7 @@ impl Interpreter {
         let z_crit = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
         let lvl_str = fmt_level(level);
         // (gname, gparts, pop, crude_store, adj_store, se, lb, ub)
-        let mut summary_rows: Vec<(String, Vec<String>, f64, f64, f64, f64, f64, f64)> =
-            Vec::new();
+        let mut summary_rows: Vec<StandardizedRow> = Vec::new();
 
         if !quiet {
             println!("Direct standardization");
@@ -2123,10 +2135,7 @@ impl Interpreter {
 
         // Group study population rows by by_vars (or single group if no by()).
         // Group entry: (group labels, observed_cases, strata pop map).
-        let mut groups: std::collections::BTreeMap<
-            Vec<StdKey>,
-            (Vec<String>, Option<f64>, std::collections::BTreeMap<Vec<StdKey>, f64>),
-        > = std::collections::BTreeMap::new();
+        let mut groups: StdPopGroups<StdKey> = std::collections::BTreeMap::new();
 
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
@@ -2424,6 +2433,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_esize_twosample(
         &mut self,
         n1: f64,
@@ -3013,6 +3023,7 @@ impl Interpreter {
         ((or.ln() - z * se).exp(), (or.ln() + z * se).exp())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_iri_core(&mut self, a: f64, b: f64, t1: f64, t0: f64, exact: bool, level: f64, quiet: bool) -> Result<(), String> {
         let cases_tot = a + b;
         let t_tot = t1 + t0;
@@ -3196,8 +3207,7 @@ impl Interpreter {
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
             let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut strata_map: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
-                std::collections::BTreeMap::new();
+            let mut strata_map: StratumStats = std::collections::BTreeMap::new();
             let (mut at, mut bt, mut t1t, mut t0t) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
@@ -3515,6 +3525,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_csi_core(&mut self, a: f64, b: f64, c: f64, d: f64, show_or: bool, woolf: bool, exact: bool, level: f64, quiet: bool) -> Result<(), String> {
         let m1 = a + b;
         let m0 = c + d;
@@ -3711,8 +3722,7 @@ impl Interpreter {
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
             let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
-                std::collections::BTreeMap::new();
+            let mut smap: StratumStats = std::collections::BTreeMap::new();
             let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
@@ -4055,6 +4065,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_cci_core(&mut self, a: f64, b: f64, c: f64, d: f64, cornfield: bool, woolf: bool, exact: bool, level: f64, quiet: bool) -> Result<(), String> {
         let m1 = a + b;
         let m0 = c + d;
@@ -4207,8 +4218,7 @@ impl Interpreter {
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
             let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
-                std::collections::BTreeMap::new();
+            let mut smap: StratumStats = std::collections::BTreeMap::new();
             let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
@@ -5223,10 +5233,7 @@ impl Interpreter {
         let has_by = !by_names.is_empty();
 
         // Group observations by (by_key) -> (adj_key) -> Vec<&MhRow>
-        let mut by_groups: std::collections::BTreeMap<
-            Vec<u64>,
-            (String, std::collections::BTreeMap<Vec<u64>, Vec<(f64, f64, f64)>>),
-        > = std::collections::BTreeMap::new();
+        let mut by_groups: MhGroups = std::collections::BTreeMap::new();
         for row in &rows {
             if let Some((v1, v2)) = active_compare {
                 if (row.x - v1).abs() > 0.0 && (row.x - v2).abs() > 0.0 {

@@ -3,6 +3,22 @@ use super::extra_est::{
     eval_bspline_basis, eval_nl_rhs_for_rows, predict_mprobit_prob, predict_slogit_prob,
 };
 
+type MarginsAtScenario = (bool, Vec<(String, String)>, Vec<(String, Vec<f64>)>, Vec<String>);
+type GenRows = Vec<(String, Vec<(usize, Vec<f64>)>)>;
+type ScenGrids = Vec<(usize, Vec<(usize, f64, String)>)>;
+type ContrastPrecomputed = Option<(Vec<(String, usize, f64, f64)>, Vec<(String, f64, f64, f64, f64)>)>;
+type AtGrid = Vec<(Vec<(usize, f64)>, Vec<String>)>;
+type LevelData = Result<(usize, Vec<f64>, Vec<String>, Vec<usize>), String>;
+type WaldBlock = (Option<String>, Vec<(String, usize, f64, f64)>);
+type EffectBlock = (Option<String>, Vec<(String, f64, f64, f64, f64, f64, f64)>);
+type NlcomResult = (Option<Vec<(String, String)>>, Vec<String>, Vec<f64>, Vec<Vec<f64>>, Vec<f64>);
+type MultiEqBlock = (String, usize, usize, Vec<crate::regression::DesignTerm>, Vec<String>, bool);
+type ModelFactor = (String, usize, Vec<f64>, Vec<String>, Vec<usize>);
+type BCombo = (Vec<(usize, usize)>, Vec<String>, Vec<String>);
+type AOpCombo = (Vec<String>, Vec<(usize, Vec<f64>)>, Vec<String>);
+type OpCombo = (Vec<String>, Vec<(usize, Vec<f64>)>);
+type EstRowsStat = (String, f64, f64, f64, f64, f64, f64, f64, f64);
+
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -747,7 +763,7 @@ impl Interpreter {
                 Some(Cell::String(c)) if matches!(c.as_str(), "betareg" | "ivprobit" | "ivfprobit" | "zip" | "zinb" | "ziologit" | "zioprobit" | "churdle" | "hetoprobit" | "tpoisson" | "intreg")
             )
         {
-            let mut at_scens_simple: Vec<(bool, Vec<(String, String)>, Vec<(String, Vec<f64>)>, Vec<String>)> =
+            let mut at_scens_simple: Vec<MarginsAtScenario> =
                 Vec::with_capacity(at_scenarios.len());
             for s in &at_scenarios {
                 let mut vals = s.vals.clone();
@@ -2064,12 +2080,15 @@ impl Interpreter {
                     if !reg.noconstant {
                         eta += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
                     }
-                    let pred = if reg.kind == ModelKind::Ols && !is_intreg && predict_pr_bounds.is_some() && nose_opt {
-                        let (lo_opt, hi_opt) = predict_pr_bounds.unwrap();
-                        let sig = reg.rmse.max(1e-12);
-                        let ca = lo_opt.map(|a| normal_cdf((a - eta) / sig)).unwrap_or(0.0);
-                        let cb = hi_opt.map(|b| normal_cdf((b - eta) / sig)).unwrap_or(1.0);
-                        cb - ca
+                    let pred = if reg.kind == ModelKind::Ols && !is_intreg && nose_opt {
+                        if let Some((lo_opt, hi_opt)) = predict_pr_bounds {
+                            let sig = reg.rmse.max(1e-12);
+                            let ca = lo_opt.map(|a| normal_cdf((a - eta) / sig)).unwrap_or(0.0);
+                            let cb = hi_opt.map(|b| normal_cdf((b - eta) / sig)).unwrap_or(1.0);
+                            cb - ca
+                        } else {
+                            eval_mu_c(eta, coefs)
+                        }
                     } else {
                         eval_mu_c(eta, coefs)
                     };
@@ -2547,7 +2566,7 @@ impl Interpreter {
             }
         } else if !at_gen_specs.is_empty() {
             // Multiple `at(var = generate(expr))` specifications
-            let mut gen_rows: Vec<(String, Vec<(usize, Vec<f64>)>)> = Vec::new();
+            let mut gen_rows: GenRows = Vec::new();
             for (vname, expr) in &at_gen_specs {
                 let col = dataset.column_index(vname)?;
                 let mut col_vals = Vec::with_capacity(est_rows.len());
@@ -2903,7 +2922,7 @@ impl Interpreter {
                     grids = next;
                 }
                 if multi_at_scenarios.len() > 1 {
-                    let mut scen_grids: Vec<(usize, Vec<(usize, f64, String)>)> = Vec::new();
+                    let mut scen_grids: ScenGrids = Vec::new();
                     for (si, (ov, _)) in multi_at_scenarios.iter().enumerate() {
                         for g in &grids {
                             let mut c = Vec::with_capacity(g.len() + ov.len());
@@ -3391,7 +3410,7 @@ impl Interpreter {
             r_table.data[8 * m_len + i] = 0.0;
         }
         // Precompute contrast Wald test results before mutating `self` (borrows `dataset`/`avg_pred`).
-        let contrast_precomputed: Option<(Vec<(String, usize, f64, f64)>, Vec<(String, f64, f64, f64, f64)>)> =
+        let contrast_precomputed: ContrastPrecomputed =
             if do_contrast && !contrast_nowald && !main.trim().is_empty() && !main.trim().contains('#') && !main.trim().contains('@') {
                 let mut mvars_c: Vec<String> = Vec::new();
                 for tok in split_names(main.trim()) {
@@ -3874,10 +3893,9 @@ impl Interpreter {
             posted.coefs = estimates.clone();
             posted.ses = ses.clone();
             let mut pv = vec![vec![0.0; m_len]; m_len];
-            for i in 0..m_len {
-                for j in 0..m_len {
-                    pv[i][j] = r_v.data[i * m_len + j];
-                }
+            for (i, row) in pv.iter_mut().enumerate() {
+                let offset = i * m_len;
+                row.copy_from_slice(&r_v.data[offset..offset + m_len]);
             }
             posted.vcov = pv;
             posted.noconstant = true;
@@ -3989,11 +4007,10 @@ impl Interpreter {
                         reg.depvar_name
                     );
                 }
-            } else if is_hetoprobit && predict_outcome.is_some() {
-                let oc = coef_table::fmt_g(predict_outcome.unwrap(), 9);
+            } else if let Some(oc_value) = predict_outcome.filter(|_| is_hetoprobit) {
+                let oc = coef_table::fmt_g(oc_value, 9);
                 println!("Expression: Pr({}=={oc}), predict(outcome({oc}))", reg.depvar_name);
-            } else if is_intreg && predict_pr_bounds.is_some() {
-                let (lo, hi) = predict_pr_bounds.unwrap();
+            } else if let Some((lo, hi)) = predict_pr_bounds.filter(|_| is_intreg) {
                 let pr_lbl = match (lo, hi) {
                     (Some(a), None) => format!("Pr(y>{})", coef_table::fmt_g(a, 9)),
                     (None, Some(b)) => format!("Pr(y<{})", coef_table::fmt_g(b, 9)),
@@ -4011,9 +4028,7 @@ impl Interpreter {
                 || reg.kind == ModelKind::Poisson
             {
                 println!("Expression: Predicted number of events, predict()");
-            } else if is_betareg {
-                println!("Expression: Conditional mean of {}, predict()", reg.depvar_name);
-            } else if is_fracreg {
+            } else if is_betareg || is_fracreg {
                 println!("Expression: Conditional mean of {}, predict()", reg.depvar_name);
             } else if matches!(reg.kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
                 println!("Expression: Pr({}), predict()", reg.depvar_name);
@@ -4294,7 +4309,7 @@ impl Interpreter {
         est_rows: &[usize],
         over_vars: &[String],
         subpop_var: Option<&str>,
-        at_scens: &[(bool, Vec<(String, String)>, Vec<(String, Vec<f64>)>, Vec<String>)],
+        at_scens: &[MarginsAtScenario],
         at_specs: &[(String, Vec<f64>)],
         contrast_overjoint: bool,
         contrast_atjoint: bool,
@@ -4854,7 +4869,7 @@ impl Interpreter {
                     });
                 }
             } else if !at_specs.is_empty() {
-                let mut grid: Vec<(Vec<(usize, f64)>, Vec<String>)> = vec![(Vec::new(), Vec::new())];
+                let mut grid: AtGrid = vec![(Vec::new(), Vec::new())];
                 for (vn, vals) in at_specs {
                     let col = dataset.column_index(vn)?;
                     let mut next = Vec::with_capacity(grid.len() * vals.len());
@@ -5010,7 +5025,7 @@ impl Interpreter {
                 }
             };
 
-            let collect_levels = |vn: &str| -> Result<(usize, Vec<f64>, Vec<String>, Vec<usize>), String> {
+            let collect_levels = |vn: &str| -> LevelData {
                 let col = dataset.column_index(vn)?;
                 let mut map: std::collections::BTreeMap<u64, (f64, usize)> = std::collections::BTreeMap::new();
                 for (ei, &r) in est_rows.iter().enumerate() {
@@ -5036,8 +5051,8 @@ impl Interpreter {
                 Ok((col, lvls, lbls, counts))
             };
 
-            let mut wald_blocks: Vec<(Option<String>, Vec<(String, usize, f64, f64)>)> = Vec::new();
-            let mut effect_blocks: Vec<(Option<String>, Vec<(String, f64, f64, f64, f64, f64, f64)>)> = Vec::new();
+            let mut wald_blocks: Vec<WaldBlock> = Vec::new();
+            let mut effect_blocks: Vec<EffectBlock> = Vec::new();
             let mut all_c_labels: Vec<String> = Vec::new();
             let mut all_c_ests: Vec<f64> = Vec::new();
             let mut all_l_rows: Vec<Vec<f64>> = Vec::new();
@@ -5053,7 +5068,7 @@ impl Interpreter {
                                         c_l_rows: &[Vec<f64>],
                                         cell_means: &[f64],
                                         cell_vcov: &[Vec<f64>],
-                                        eff_blocks: &mut Vec<(Option<String>, Vec<(String, f64, f64, f64, f64, f64, f64)>)>,
+                                        eff_blocks: &mut Vec<EffectBlock>,
                                         ac_lbls: &mut Vec<String>,
                                         ac_ests: &mut Vec<f64>,
                                         ac_lrows: &mut Vec<Vec<f64>>| -> Vec<Vec<f64>> {
@@ -5652,12 +5667,7 @@ impl Interpreter {
                     let c_lbls: Vec<String> = op_rows.iter().map(|(l, _)| l.clone()).collect();
                     let local_l: Vec<Vec<f64>> = op_rows.iter().map(|(_, w)| w.clone()).collect();
                     let (j_df, j_stat, j_p) = compute_wald(&local_l, cmeans, cvc);
-                    if *m_op == McOp::None {
-                        wald_blocks.push((None, vec![(m_vn.clone(), j_df, j_stat, j_p)]));
-                        r_wald_stats.push(j_stat);
-                        r_wald_ps.push(j_p);
-                        r_wald_dfs.push(j_df as f64);
-                    } else if local_l.len() == 1 {
+                    if *m_op == McOp::None || local_l.len() == 1 {
                         wald_blocks.push((None, vec![(m_vn.clone(), j_df, j_stat, j_p)]));
                         r_wald_stats.push(j_stat);
                         r_wald_ps.push(j_p);
@@ -6684,8 +6694,8 @@ impl Interpreter {
                 w_raw.push(col);
             }
         }
-        for a in 0..p_rhs {
-            w_raw.push((0..n_usize).map(|i| x_mat[i][a]).collect());
+        for col in (0..p_rhs).map(|a| (0..n_usize).map(|i| x_mat[i][a]).collect::<Vec<_>>()) {
+            w_raw.push(col);
         }
         let mut w_design: Vec<Vec<f64>> = vec![vec![1.0]; n_usize];
         for col in &w_raw {
@@ -6718,14 +6728,21 @@ impl Interpreter {
         // Skewness (Cameron-Trivedi): uncentered R^2 * n of m2 = e^3 - 3*s2*e regressed on X (with intercept)
         let m2: Vec<f64> = e.iter().map(|&ei| ei * ei * ei - 3.0 * s2 * ei).collect();
         let mut x_scaled: Vec<Vec<f64>> = vec![vec![1.0]; n_usize];
+        #[allow(clippy::needless_range_loop)]
         for a in 0..p_rhs {
-            let mean = (0..n_usize).map(|i| x_mat[i][a]).sum::<f64>() / n;
-            let sd = ((0..n_usize).map(|i| (x_mat[i][a] - mean).powi(2)).sum::<f64>() / n).sqrt();
+            let mean = x_mat.iter().take(n_usize).map(|row| row[a]).sum::<f64>() / n;
+            let sd = (x_mat
+                .iter()
+                .take(n_usize)
+                .map(|row| (row[a] - mean).powi(2))
+                .sum::<f64>()
+                / n)
+                .sqrt();
             if sd <= 1e-18 {
                 continue;
             }
-            for i in 0..n_usize {
-                x_scaled[i].push((x_mat[i][a] - mean) / sd);
+            for (row, xrow) in x_scaled.iter_mut().zip(x_mat.iter().take(n_usize)) {
+                row.push((xrow[a] - mean) / sd);
             }
         }
         let (beta_s, _, rank_s) = crate::regression::solve_ols_qr(x_scaled.clone(), m2.clone());
@@ -7198,13 +7215,7 @@ impl Interpreter {
             }
         }
         // Symmetrize V_diff and compute eigendecomposition for PD check, rank, and Moore-Penrose quadratic form.
-        for a in 0..k {
-            for b in (a + 1)..k {
-                let avg = 0.5 * (vdiff[a][b] + vdiff[b][a]);
-                vdiff[a][b] = avg;
-                vdiff[b][a] = avg;
-            }
-        }
+        symmetrize_average(&mut vdiff);
         let (eigvals, eigvecs) = crate::regression::jacobi_eigen_symmetric(&vdiff);
         let max_abs_eig = eigvals.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
         let tol = (k as f64) * 1e-12 * max_abs_eig;
@@ -7444,13 +7455,7 @@ impl Interpreter {
         let reg = self.active_regression_or_eclass()?;
         let is_replay = main.trim().is_empty();
 
-        let (specs_for_print, names, g_vals, v_g, se_g): (
-            Option<Vec<(String, String)>>,
-            Vec<String>,
-            Vec<f64>,
-            Vec<Vec<f64>>,
-            Vec<f64>,
-        ) = if is_replay {
+        let (specs_for_print, names, g_vals, v_g, se_g): NlcomResult = if is_replay {
             let is_nlcom_post =
                 matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "nlcom");
             if !is_nlcom_post {
@@ -7692,7 +7697,7 @@ impl Interpreter {
     pub(super) fn parse_multieq_layout(
         dataset: &Dataset,
         reg: &FittedRegression,
-    ) -> Option<Vec<(String, usize, usize, Vec<crate::regression::DesignTerm>, Vec<String>, bool)>> {
+    ) -> Option<Vec<MultiEqBlock>> {
         if !reg.terms.is_empty() {
             return None;
         }
@@ -7774,7 +7779,7 @@ impl Interpreter {
     }
 
     pub(super) fn resolve_equation_idx(
-        eqs: &[(String, usize, usize, Vec<crate::regression::DesignTerm>, Vec<String>, bool)],
+        eqs: &[MultiEqBlock],
         spec: &str,
     ) -> Result<usize, String> {
         let s = spec.trim();
@@ -8372,7 +8377,7 @@ impl Interpreter {
             // Collect all factor variables in the model and their sorted distinct levels + labels + counts.
             // Entry: (canon_name, dataset_col, sorted_levels, labels, observed_counts)
             // Note: virtual `_eqns` factor uses `dataset_col = usize::MAX`.
-            let mut model_factors: Vec<(String, usize, Vec<f64>, Vec<String>, Vec<usize>)> = Vec::new();
+            let mut model_factors: Vec<ModelFactor> = Vec::new();
             let mut add_real_factor = |vn: &str| {
                 if !model_factors.iter().any(|(n, _, _, _, _)| n.eq_ignore_ascii_case(vn)) {
                     if let Ok(col) = dataset.column_index(vn) {
@@ -8473,19 +8478,13 @@ impl Interpreter {
             }
 
             let cell_count = |conditions: &[(usize, usize)]| -> usize {
-                let mut cnt = 0usize;
-                'row: for i in 0..n_est {
-                    for &(fi, li) in conditions {
-                        if model_factors[fi].1 == usize::MAX {
-                            continue;
-                        }
-                        if obs_level_idx[fi][i] != Some(li) {
-                            continue 'row;
-                        }
-                    }
-                    cnt += 1;
-                }
-                cnt
+                (0..n_est)
+                    .filter(|&i| {
+                        conditions.iter().all(|&(fi, li)| {
+                            model_factors[fi].1 == usize::MAX || obs_level_idx[fi][i] == Some(li)
+                        })
+                    })
+                    .count()
             };
 
             // Helper: design row vector x(overrides) averaged according to `asobserved` and `emptycells_reweight`,
@@ -8494,14 +8493,14 @@ impl Interpreter {
             // `overrides` is a slice of `(factor_idx, level_idx)`.
             let marg_x_cont = |overrides: &[(usize, usize)], active_cont_col: Option<usize>| -> Option<Vec<f64>> {
                 let mut grids: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
-                for fi in 0..n_factors {
-                    if model_factors[fi].1 == usize::MAX {
+                for (fi, factor) in model_factors.iter().enumerate().take(n_factors) {
+                    if factor.1 == usize::MAX {
                         continue;
                     }
                     if overrides.iter().any(|&(f, _)| f == fi) {
                         continue;
                     }
-                    let k_f = model_factors[fi].2.len();
+                    let k_f = factor.2.len();
                     let mut next = Vec::with_capacity(grids.len() * k_f);
                     for g in &grids {
                         for li in 0..k_f {
@@ -8604,8 +8603,8 @@ impl Interpreter {
                         let lv = model_factors[fi].2[li];
                         row[col] = Cell::Number(lv);
                     }
-                    for j in 0..k_terms {
-                        if let Some(xv) = reg.terms[j].eval(&row) {
+                    for (j, term) in reg.terms.iter().enumerate().take(k_terms) {
+                        if let Some(xv) = term.eval(&row) {
                             acc[j] += wt * xv;
                         }
                     }
@@ -8807,9 +8806,7 @@ impl Interpreter {
                         let rem = (k - 1 - i) as f64;
                         let mut w = vec![0.0; k];
                         w[i] = 1.0;
-                        for j in (i + 1)..k {
-                            w[j] = -1.0 / rem;
-                        }
+                        w[i + 1..].fill(-1.0 / rem);
                         let lbl = if i == k - 2 {
                             format!("({} vs {})", lbls[i], lbls[k - 1])
                         } else {
@@ -8826,14 +8823,12 @@ impl Interpreter {
                         let mut w = vec![0.0; k];
                         w[i] = 1.0;
                         if w_sub > 0.0 {
-                            for j in (i + 1)..k {
-                                w[j] = -(counts[j] as f64) / w_sub;
+                            for (val, &cnt) in w.iter_mut().skip(i + 1).zip(counts.iter().skip(i + 1)) {
+                                *val = -(cnt as f64) / w_sub;
                             }
                         } else {
                             let rem = (k - 1 - i) as f64;
-                            for j in (i + 1)..k {
-                                w[j] = -1.0 / rem;
-                            }
+                            w[i + 1..].fill(-1.0 / rem);
                         }
                         let lbl = if i == k - 2 {
                             format!("({} vs {})", lbls[i], lbls[k - 1])
@@ -8849,9 +8844,7 @@ impl Interpreter {
                     for i in 1..k {
                         let prev = i as f64;
                         let mut w = vec![0.0; k];
-                        for j in 0..i {
-                            w[j] = -1.0 / prev;
-                        }
+                        w[..i].fill(-1.0 / prev);
                         w[i] = 1.0;
                         let lbl = if i == 1 {
                             format!("({} vs {})", lbls[1], lbls[0])
@@ -8868,14 +8861,12 @@ impl Interpreter {
                         let w_prev: f64 = counts[0..i].iter().sum::<usize>() as f64;
                         let mut w = vec![0.0; k];
                         if w_prev > 0.0 {
-                            for j in 0..i {
-                                w[j] = -(counts[j] as f64) / w_prev;
+                            for (val, &cnt) in w.iter_mut().take(i).zip(counts.iter().take(i)) {
+                                *val = -(cnt as f64) / w_prev;
                             }
                         } else {
                             let prev = i as f64;
-                            for j in 0..i {
-                                w[j] = -1.0 / prev;
-                            }
+                            w[..i].fill(-1.0 / prev);
                         }
                         w[i] = 1.0;
                         let lbl = if i == 1 {
@@ -8936,21 +8927,14 @@ impl Interpreter {
             }
             let m = l_rows.len();
             let mut diff = vec![0.0; m];
-            for i in 0..m {
-                let mut s = 0.0;
-                for j in 0..p {
-                    s += l_rows[i][j] * reg.coefs[j];
-                }
-                diff[i] = s;
+            for (i, d) in diff.iter_mut().enumerate() {
+                *d = l_rows[i].iter().zip(&reg.coefs).map(|(l, c)| l * c).sum();
             }
             let mut lv = vec![vec![0.0; p]; m];
-            for i in 0..m {
-                for j in 0..p {
-                    let mut s = 0.0;
-                    for k in 0..p {
-                        s += l_rows[i][k] * reg.vcov[k][j];
-                    }
-                    lv[i][j] = s;
+            for (i, lv_row) in lv.iter_mut().enumerate() {
+                let lrow = &l_rows[i];
+                for (j, cell) in lv_row.iter_mut().enumerate() {
+                    *cell = lrow.iter().enumerate().map(|(k, &a)| a * reg.vcov[k][j]).sum();
                 }
             }
             let mut rvr = vec![vec![0.0; m]; m];
@@ -9396,8 +9380,7 @@ impl Interpreter {
                                 .iter()
                                 .any(|(op, _, _)| !matches!(op, ContrastOp::None | ContrastOp::SelectLevels(_)));
                             // Build Cartesian product of conditioning cells on RHS.
-                            let mut b_combos: Vec<(Vec<(usize, usize)>, Vec<String>, Vec<String>)> =
-                                vec![(Vec::new(), Vec::new(), Vec::new())];
+                            let mut b_combos: Vec<BCombo> = vec![(Vec::new(), Vec::new(), Vec::new())];
                             for (op_b, fi_b, vb) in &b_parts {
                                 let idxs: Vec<usize> = match op_b {
                                     ContrastOp::SelectLevels(Some(want)) => model_factors[*fi_b]
@@ -9424,8 +9407,7 @@ impl Interpreter {
                                 b_combos = next;
                             }
                             // Build Cartesian product of contrast ops on LHS.
-                            let mut a_ops: Vec<(Vec<String>, Vec<(usize, Vec<f64>)>, Vec<String>)> =
-                                vec![(Vec::new(), Vec::new(), Vec::new())];
+                            let mut a_ops: Vec<AOpCombo> = vec![(Vec::new(), Vec::new(), Vec::new())];
                             for (op_a, fi_a, va) in &a_parts {
                                 let rows_a = build_op_rows(
                                     op_a,
@@ -9893,8 +9875,7 @@ impl Interpreter {
                                 .enumerate()
                                 .filter_map(|(i, (_, _, _, h))| (!h).then_some(i))
                                 .collect();
-                            let mut op_combos: Vec<(Vec<String>, Vec<(usize, Vec<f64>)>)> =
-                                vec![(Vec::new(), Vec::new())];
+                            let mut op_combos: Vec<OpCombo> = vec![(Vec::new(), Vec::new())];
                             for &oi in &op_indices {
                                 let fi = parts[oi].1;
                                 let mut next = Vec::new();
@@ -10741,7 +10722,7 @@ impl Interpreter {
                     ));
                 }
             }
-            denom_inserts.sort_by(|a, b| b.0.cmp(&a.0));
+            denom_inserts.sort_by_key(|x| std::cmp::Reverse(x.0));
             for (pos, row) in denom_inserts {
                 wald_rows.insert(pos, row);
             }
@@ -10908,11 +10889,8 @@ impl Interpreter {
         let mut mat_l = StataMatrix::filled(m_len, p, 0.0);
         mat_l.row_names = stored_contrast_names.clone();
         mat_l.col_names = pnames.clone();
-        for i in 0..m_len {
-            let cv = &stored_contrast_vecs[i];
-            for j in 0..p {
-                mat_l.data[i * p + j] = cv[j];
-            }
+        for (i, cv) in stored_contrast_vecs.iter().enumerate().take(m_len) {
+            mat_l.data[i * p..(i + 1) * p].copy_from_slice(cv);
             if stored_contrast_errors[i] == 0.0 {
                 mat_b_vals[i] = cv.iter().zip(reg.coefs.iter()).map(|(a, b)| a * b).sum();
             }
@@ -11051,9 +11029,7 @@ impl Interpreter {
                 println!("{}", "-".repeat(line_w));
                 for (w_idx, wr) in wald_rows.iter().enumerate() {
                     if let Some(ref sh) = wr.section_hdr {
-                        if w_idx > 0 && !vsquish {
-                            println!();
-                        } else if w_idx > 0 {
+                        if !vsquish && w_idx > 0 {
                             println!();
                         }
                         println!("{sh}");
@@ -12426,8 +12402,8 @@ impl Interpreter {
         // row matching Stata's backward pivot elimination (`(1) a=b (2) a=20 (3) b=21` drops 2).
         let n_orig = r_mat.len();
         let mut valid_idx: Vec<usize> = Vec::new();
-        for i in 0..n_orig {
-            if row_quad(&r_mat[i]) > 1e-30 {
+        for (i, row) in r_mat.iter().enumerate().take(n_orig) {
+            if row_quad(row) > 1e-30 {
                 valid_idx.push(i);
             } else {
                 dropped.push(i + 1);
@@ -12609,13 +12585,9 @@ impl Interpreter {
             let k = kept_r.len();
             let mut rvr = vec![vec![0.0; k]; k];
             let mut vr = vec![vec![0.0; k]; p];
-            for i in 0..p {
-                for a in 0..k {
-                    let mut s = 0.0;
-                    for j in 0..p {
-                        s += reg.vcov[i][j] * kept_r[a][j];
-                    }
-                    vr[i][a] = s;
+            for (i, vr_row) in vr.iter_mut().enumerate() {
+                for (a, cell) in vr_row.iter_mut().enumerate() {
+                    *cell = reg.vcov[i].iter().zip(&kept_r[a]).map(|(v, r)| v * r).sum();
                 }
             }
             for a in 0..k {
@@ -13937,7 +13909,7 @@ impl Interpreter {
                     _ => None,
                 })
                 .unwrap_or_default();
-            let p_eq = if n_q > 0 { b_mat.cols / n_q } else { 0 };
+            let p_eq = b_mat.cols.checked_div(n_q).unwrap_or(0);
             if p_eq == 0 {
                 return Err(rc_err(301, "last estimates not found"));
             }
@@ -14134,31 +14106,38 @@ impl Interpreter {
             for (qi, &tau) in st.quantiles.iter().enumerate() {
                 let mut xtx = vec![vec![0.0; p]; p];
                 let mut xty = vec![0.0; p];
-                for i in 0..n {
-                    for a in 0..p {
-                        xty[a] += st.w_mat[i][a] * st.y[i];
-                        for c in a..p { xtx[a][c] += st.w_mat[i][a] * st.w_mat[i][c]; }
+                for (w_row, &yi) in st.w_mat.iter().take(n).zip(st.y.iter()) {
+                    for (a, &wa) in w_row.iter().enumerate().take(p) {
+                        xty[a] += wa * yi;
+                        for (c, &wc) in w_row.iter().enumerate().skip(a).take(p.saturating_sub(a)) {
+                            xtx[a][c] += wa * wc;
+                        }
                     }
                 }
-                for a in 0..p { for c in 0..a { xtx[a][c] = xtx[c][a]; } }
+                symmetrize_from_upper(&mut xtx);
                 let mut b = crate::regression::solve_linear_system(&xtx, &xty).unwrap_or_else(|_| vec![0.0; p]);
-                let mut r: Vec<f64> = (0..n).map(|i| st.y[i] - (0..p).map(|j| st.w_mat[i][j] * b[j]).sum::<f64>()).collect();
+                let mut r: Vec<f64> = (0..n).map(|i| st.y[i] - st.w_mat[i].iter().zip(&b).map(|(w, bj)| w * bj).sum::<f64>()).collect();
                 let eps = (1e-8 * (r.iter().map(|e| e.abs()).sum::<f64>() / nf)).max(1e-10);
                 for _ in 0..30 {
                     for row in &mut xtx { row.fill(0.0); }
                     xty.fill(0.0);
-                    for i in 0..n {
+                    for (i, w_row) in st.w_mat.iter().enumerate().take(n) {
+                        let yi = st.y[i];
                         let wt = if r[i] >= 0.0 { tau } else { 1.0 - tau } / r[i].abs().max(eps);
-                        for a in 0..p {
-                            let wa = wt * st.w_mat[i][a];
-                            xty[a] += wa * st.y[i];
-                            for c in a..p { xtx[a][c] += wa * st.w_mat[i][c]; }
+                        for (a, &wa0) in w_row.iter().enumerate().take(p) {
+                            let wa = wt * wa0;
+                            xty[a] += wa * yi;
+                            for (c, &wc) in w_row.iter().enumerate().skip(a).take(p.saturating_sub(a)) {
+                                xtx[a][c] += wa * wc;
+                            }
                         }
                     }
-                    for a in 0..p { for c in 0..a { xtx[a][c] = xtx[c][a]; } }
+                    symmetrize_from_upper(&mut xtx);
                     if let Ok(nb) = crate::regression::solve_linear_system(&xtx, &xty) {
                         b = nb;
-                        for i in 0..n { r[i] = st.y[i] - (0..p).map(|j| st.w_mat[i][j] * b[j]).sum::<f64>(); }
+                        for (i, ri) in r.iter_mut().enumerate().take(n) {
+                            *ri = st.y[i] - st.w_mat[i].iter().zip(&b).map(|(w, bj)| w * bj).sum::<f64>();
+                        }
                     } else { break; }
                 }
                 mx = mx.max(((st.q_coefs[qi][0] - b[0]) / ses[qi]).abs());
@@ -14231,7 +14210,7 @@ impl Interpreter {
         if !quiet {
             println!("{:>12}         Mean   Std. dev.", "");
             println!("----------------------------------------");
-            for i in 0..p {
+            for (i, &mean_v) in b_mat.data.iter().enumerate().take(p) {
                 let lbl = if b_mat.col_eqs.get(i).map(|s| s.as_str()).unwrap_or("_") != "_" {
                     format!("{}:{}", b_mat.col_eqs[i], b_mat.col_names[i])
                 } else {
@@ -14239,7 +14218,7 @@ impl Interpreter {
                 };
                 println!(
                     "{lbl:>12}   {:>10}  {:>10}",
-                    coef_table::fmt_g(b_mat.data[i], 9),
+                    coef_table::fmt_g(mean_v, 9),
                     coef_table::fmt_g(sd_data[i], 9)
                 );
                 let _ = &v_mat;
@@ -14425,8 +14404,8 @@ impl Interpreter {
                 for dd in 0..d { d_mean[dd] += d_raw[obs][dd]; }
             }
             m_mean /= nf;
-            for j in 0..g { p_mean[j] /= nf; }
-            for dd in 0..d { d_mean[dd] /= nf; }
+            for val in &mut p_mean { *val /= nf; }
+            for val in &mut d_mean { *val /= nf; }
             let lnp_mean: Vec<f64> = p_mean.iter().map(|v| v.ln()).collect();
             (vec![p_mean], vec![lnp_mean], vec![m_mean], vec![d_mean])
         } else {
@@ -14485,6 +14464,7 @@ impl Interpreter {
             if let Some(ref stub) = gen_stub {
                 if !atmeans && e_rows.len() == valid_rows.len() {
                     let ds_mut = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
+                    #[allow(clippy::needless_range_loop)]
                     for j in 0..g {
                         let mut col = vec![Cell::Missing; total_rows];
                         for (obs, &r) in valid_rows.iter().enumerate() {
@@ -14511,12 +14491,11 @@ impl Interpreter {
                 for j in 0..g { grad[j][p] = (ep[j] - em[j]) / (2.0 * h); }
             }
             let mut ses = vec![0.0; g];
-            for j in 0..g {
+            for (j, gj) in grad.iter().enumerate() {
                 let mut v = 0.0;
-                for a in 0..np {
-                    let mut row_s = 0.0;
-                    for b in 0..np { row_s += st.vcov[a][b] * grad[j][b]; }
-                    v += grad[j][a] * row_s;
+                for (a, &ga) in gj.iter().enumerate().take(np) {
+                    let row_s: f64 = st.vcov[a].iter().zip(gj).map(|(vc, b)| vc * b).sum();
+                    v += ga * row_s;
                 }
                 ses[j] = v.max(0.0).sqrt();
             }
@@ -14639,12 +14618,11 @@ impl Interpreter {
                 for idx in 0..g * g { grads[idx][p] = (ep[idx] - em[idx]) / (2.0 * h); }
             }
             let mut ses = vec![0.0; g * g];
-            for idx in 0..g * g {
+            for (idx, g_row) in grads.iter().enumerate() {
                 let mut v = 0.0;
-                for a in 0..np {
-                    let mut row_s = 0.0;
-                    for b in 0..np { row_s += st.vcov[a][b] * grads[idx][b]; }
-                    v += grads[idx][a] * row_s;
+                for (a, &ga) in g_row.iter().enumerate().take(np) {
+                    let row_s: f64 = st.vcov[a].iter().zip(g_row).map(|(vc, b)| vc * b).sum();
+                    v += ga * row_s;
                 }
                 ses[idx] = v.max(0.0).sqrt();
             }
@@ -15865,10 +15843,11 @@ impl Interpreter {
             return Ok(());
         }
         // Multi-equation analytical scores for `mlogit` (`predict sc*, scores` or `v1 ... vM, scores`)
-        if mode == Some("score") && fitted.kind == ModelKind::Mlogit && fitted.base_outcome.is_some()
-            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c != "mlogit")
-        {
-            let base = fitted.base_outcome.unwrap();
+        if let Some(base) = fitted.base_outcome.filter(|_| {
+            mode == Some("score")
+                && fitted.kind == ModelKind::Mlogit
+                && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c != "mlogit")
+        }) {
             let non_base: Vec<f64> = fitted
                 .categories
                 .iter()
@@ -16007,7 +15986,9 @@ impl Interpreter {
                     let f_hi = f_hi_cdf * (1.0 - f_hi_cdf);
                     let f_lo = f_lo_cdf * (1.0 - f_lo_cdf);
                     cols[0][r] = Cell::Number((f_lo - f_hi) / p_i);
-                    for k in 1..n_cats {
+                    let col_end = n_cats.min(cols.len());
+                    for (offset, col) in cols[1..col_end].iter_mut().enumerate() {
+                        let k = 1 + offset;
                         let s_k = if m + 1 == k {
                             f_hi / p_i
                         } else if m == k {
@@ -16015,7 +15996,7 @@ impl Interpreter {
                         } else {
                             0.0
                         };
-                        cols[k][r] = Cell::Number(s_k);
+                        col[r] = Cell::Number(s_k);
                     }
                 }
                 cols
@@ -16124,9 +16105,7 @@ impl Interpreter {
             "mu"
         } else if is_churdle {
             "ystar"
-        } else if is_heckprobit {
-            "pmargin"
-        } else if is_zio {
+        } else if is_heckprobit || is_zio {
             "pmargin"
         } else {
             match fitted.kind {
@@ -16563,8 +16542,8 @@ impl Interpreter {
                 // Covariate-pattern diagnostics for binary logit/logistic/probit (Pregibon 1981).
                 let nr = dataset.row_count();
                 let mut keys: Vec<(usize, Vec<u64>)> = Vec::new();
-                for r in 0..nr {
-                    if !mask[r] { continue; }
+                for (r, &sel) in mask.iter().enumerate().take(nr) {
+                    if !sel { continue; }
                     let mut kv = Vec::with_capacity(fitted.terms.len());
                     let mut ok = true;
                     for t in &fitted.terms {
@@ -17715,7 +17694,7 @@ impl Interpreter {
                 };
                 let mut mat_data: Vec<f64> = Vec::new();
                 let mut row_names: Vec<String> = Vec::new();
-                let mut rows: Vec<(String, f64, f64, f64, f64, f64, f64, f64, f64)> = Vec::new();
+                let mut rows: Vec<EstRowsStat> = Vec::new();
                 for name in &names {
                     let snap_opt = if name == "." {
                         Some(self.snapshot_eclass())
@@ -19859,7 +19838,8 @@ impl Interpreter {
             InvRoc(f64),
             Pauc(f64),
         }
-        let parse_np_opts = |opt_str: &str| -> Result<(Vec<NpStat>, Option<u64>, Option<usize>, bool, bool, bool, bool, Option<String>), String> {
+        type NpOpts = Result<(Vec<NpStat>, Option<u64>, Option<usize>, bool, bool, bool, bool, Option<String>), String>;
+        let parse_np_opts = |opt_str: &str| -> NpOpts {
             let mut stats = Vec::new();
             let mut bseed = None;
             let mut breps = None;
@@ -20597,13 +20577,13 @@ impl Interpreter {
                 if nm.eq_ignore_ascii_case(&st.exp_var) {
                     m_override = Some(*val);
                 }
-                for j in 0..g {
-                    if nm.eq_ignore_ascii_case(&st.price_vars[j]) {
+                for (j, pvar) in st.price_vars.iter().enumerate().take(g) {
+                    if nm.eq_ignore_ascii_case(pvar) {
                         p_override[j] = Some(*val);
                     }
                 }
-                for dd in 0..d {
-                    if nm.eq_ignore_ascii_case(&st.demo_vars[dd]) {
+                for (dd, dvar) in st.demo_vars.iter().enumerate().take(d) {
+                    if nm.eq_ignore_ascii_case(dvar) {
                         d_override[dd] = Some(*val);
                     }
                 }
@@ -20676,13 +20656,12 @@ impl Interpreter {
             }
         }
         let mut v_mat = vec![vec![0.0; n_sc]; n_sc];
-        for i in 0..n_sc {
-            for j in 0..n_sc {
+        for (i, g_row_i) in grads.iter().enumerate().take(n_sc) {
+            for (j, g_row_j) in grads.iter().enumerate().take(n_sc) {
                 let mut s = 0.0;
-                for a in 0..np {
-                    let mut rs = 0.0;
-                    for b in 0..np { rs += st.vcov[a][b] * grads[j][b]; }
-                    s += grads[i][a] * rs;
+                for (a, &g_ia) in g_row_i.iter().enumerate().take(np) {
+                    let rs: f64 = st.vcov[a].iter().zip(g_row_j).map(|(vc, gb)| vc * gb).sum();
+                    s += g_ia * rs;
                 }
                 v_mat[i][j] = s;
             }
@@ -21610,9 +21589,9 @@ impl Interpreter {
                         }
                         for gpt in &grids {
                             let mut targets = Vec::with_capacity(n_obs * k_x);
-                            for i in 0..n_obs {
+                            for x_row in x_mat.iter().take(n_obs) {
                                 let base = targets.len();
-                                targets.extend_from_slice(&x_mat[i]);
+                                targets.extend_from_slice(x_row);
                                 for &(j, lv, _, _) in gpt {
                                     targets[base + j] = lv;
                                 }
@@ -21770,8 +21749,7 @@ impl Interpreter {
                                     continue;
                                 }
                                 let mut nbrs = Vec::new();
-                                for i in 0..n_obs {
-                                    let xi = &x_mat[i];
+                                for (i, xi) in x_mat.iter().enumerate().take(n_obs) {
                                     let mut w = 1.0_f64;
                                     for j in 0..k_x {
                                         let d = xi[j] - x0[j];
@@ -21928,8 +21906,8 @@ impl Interpreter {
                             let ri = ((u * n_obs as f64) as usize).min(n_obs - 1);
                             mult[ri] += 1.0;
                         }
-                        for si in 0..n_specs {
-                            rep_ests[si] = eval_spec_with_mult(si, &mult);
+                        for (si, slot) in rep_ests.iter_mut().enumerate().take(n_specs) {
+                            *slot = eval_spec_with_mult(si, &mult);
                         }
                         if is_contrast {
                             let mut row_d = Vec::with_capacity(n_out);
