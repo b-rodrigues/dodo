@@ -6363,14 +6363,16 @@ impl Interpreter {
         let vname = tokens[0].clone();
         let env = self.scalar_env();
         let first: f64 = tokens[1]
-            .parse()
+            .parse::<f64>()
             .ok()
-            .or_else(|| evaluate(&tokens[1], &env).ok()?.as_number())
+            .filter(|v| v.is_finite())
+            .or_else(|| evaluate(&tokens[1], &env).ok()?.as_number().filter(|v| v.is_finite()))
             .ok_or_else(|| rc_err(198, format!("invalid range start: {}", tokens[1])))?;
         let last: f64 = tokens[2]
-            .parse()
+            .parse::<f64>()
             .ok()
-            .or_else(|| evaluate(&tokens[2], &env).ok()?.as_number())
+            .filter(|v| v.is_finite())
+            .or_else(|| evaluate(&tokens[2], &env).ok()?.as_number().filter(|v| v.is_finite()))
             .ok_or_else(|| rc_err(198, format!("invalid range end: {}", tokens[2])))?;
         let cur_n = self.dataset.as_ref().map(|d| d.row_count()).unwrap_or(0);
         let n_obs: usize = if let Some(n_tok) = tokens.get(3) {
@@ -6382,6 +6384,12 @@ impl Interpreter {
         };
         if n_obs == 0 {
             return Err(rc_err(198, "range #obs must be positive"));
+        }
+        if n_obs > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!("range ({n_obs} obs) exceeds max_obs ({})", self.options.max_obs),
+            ));
         }
         if self.dataset.is_none() {
             self.dataset = Some(Dataset {
@@ -6410,6 +6418,8 @@ impl Interpreter {
                 let empty_row: Vec<Cell> = col_types.iter().map(|&t| default_missing_cell(t)).collect();
                 ds.rows.push(empty_row);
             }
+            ds.sort_order.clear();
+            ds.sort_preserve_tags.clear();
             if !self.options.quiet {
                 println!("Number of observations (_N) was {old_n}, now {n_obs}.");
             }

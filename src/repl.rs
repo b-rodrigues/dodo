@@ -41,7 +41,7 @@ pub const STATA_COMMANDS: &[&str] = &[
     "compare", "compress", "confirm", "constraint", "continue", "contract", "contrast", "copy",
     "corr2data", "correlate", "count", "cpoisson", "cprplot", "cross", "cs", "cscript", "csi", "cumul", "cusum", "cwf",
     "datasignature", "decode", "demandsys", "describe", "destring", "dfbeta", "dfuller",
-    "didregress", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
+    "didregress", "dir", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
     "dtable", "duplicates", "dydx", "dyngen", "egen", "eivreg", "else", "encode", "end", "erase", "ereturn",
     "error", "esize", "esizei", "estat", "est_expand", "estimates", "etable", "exit", "exlogistic",
     "expand", "expandcl", "expoisson", "export", "factor", "file", "filefilter", "fillin",
@@ -50,11 +50,11 @@ pub const STATA_COMMANDS: &[&str] = &[
     "generate", "getmata", "gettoken", "gladder", "glm", "global", "gmm", "gnbreg", "graph",
     "gsort", "hausman", "heckman", "heckoprobit", "heckpoisson", "heckprobit", "help",
     "hetoprobit", "hetprobit", "hetregress", "hexdump", "histogram", "icc", "if", "import", "include",
-    "infile", "input", "insheet", "insobs", "inspect", "integ", "intreg", "ipolate", "iqreg", "ir", "iri",
+    "infile", "infix", "input", "insheet", "insobs", "inspect", "integ", "intreg", "ipolate", "iqreg", "ir", "iri",
     "isid", "istdize", "ivfprobit", "ivpoisson", "ivprobit", "ivqregress", "ivregress", "ivtobit",
     "jackknife", "joinby", "kappa", "kapwgt", "kdensity", "keep", "ksmirnov", "ktau", "kwallis",
     "label", "labelbook", "ladder", "levelsof", "lincom", "line", "linktest", "list", "lmbuild", "lnskew0",
-    "local", "log", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "lsens",
+    "local", "log", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "ls", "lsens",
     "lv", "lvr2plot", "macro", "makespline", "margins", "marginsplot", "mark", "markout",
     "marksample", "mata", "mat_capp", "matlist", "matrix", "mcc", "mcci", "mean", "median",
     "melogit", "mepoisson", "merge", "mfp", "mhodds", "mi", "misstable", "mkdir", "mkf", "mkmat",
@@ -62,16 +62,16 @@ pub const STATA_COMMANDS: &[&str] = &[
     "move", "mprobit", "mvdecode", "mvencode", "mvreg", "nbreg", "nestreg", "newey", "nl", "nlcom",
     "nlsur", "noisily", "notes", "npgraph", "npregress", "nptrend", "numlist", "ologit", "oneway",
     "oprobit", "opts_exclusive", "order", "orthog", "orthpoly", "outfile", "outsheet", "parse",
-    "pause", "pchart", "pcorr", "permute", "pkcollapse", "pkcross", "pkequiv", "pkexamine",
+    "pause", "pchart", "pcorr", "pctile", "permute", "pkcollapse", "pkcross", "pkequiv", "pkexamine",
     "pkshape", "pksumm", "pnorm", "post", "postclose", "postfile", "power", "pperron", "prais",
     "predict", "predictnl", "preserve", "print", "printer", "program", "proportion", "prtest",
     "prtesti", "putexcel", "putmata", "pwcompare", "pwcorr", "pwd", "pwf", "pwmean", "qladder",
-    "qreg", "query", "quietly", "quit", "range", "ranksum", "ratio", "rchart", "rcof", "recast",
+    "qreg", "qqplot", "query", "quietly", "quit", "range", "ranksum", "ratio", "rchart", "rcof", "recast",
     "recode", "reg3", "regress", "rename", "replace", "reri", "reshape", "restore", "return",
     "rmdir", "robvar", "roccomp", "rocfit", "rocgold", "rocreg", "rocregplot", "roctab", "rolling",
-    "rreg", "run", "runtest", "rvfplot", "rvpplot", "rwgen", "save", "scalar", "scatter", "scobit",
-    "sdtest", "sdtesti", "separate", "serrbar", "set", "set_defaults", "sfrancia", "shewhart",
-    "signrank", "signtest", "simulate", "sktest", "slogit", "smooth", "sort", "spearman",
+    "rreg", "run", "runtest", "rvfplot", "rvpplot", "rwgen", "sample", "save", "scalar", "scatter", "scobit",
+    "sdtest", "sdtesti", "separate", "serrbar", "set", "set_defaults", "sfrancia", "shell", "shewhart",
+    "signrank", "signtest", "simulate", "sktest", "slogit", "smooth", "snapshot", "sort", "spearman",
     "spikeplot", "split", "splitsample", "sqreg", "sreturn", "stack", "statsby", "stcox", "stdescribe", "stem",
     "stepwise", "stmh", "stphplot", "strate", "sts", "stset", "stsplit", "stsum", "suest",
     "summarize", "sunflower", "sureg", "svmat", "svy", "svyset", "swilk", "symmetry", "symmi",
@@ -80,7 +80,7 @@ pub const STATA_COMMANDS: &[&str] = &[
     "tetrachoric", "timer", "tnbreg", "tobit", "tokenize", "tostring", "total", "tpoisson",
     "translate", "translator", "transmap", "truncreg", "tsappend", "tsfill", "tsline", "tsreport",
     "tsset", "tsunab", "ttest", "ttesti", "twoway", "type", "unopvarlist", "unzipfile", "update", "use", "var",
-    "varsoc", "version", "view", "vl", "vwls", "webuse", "which", "while", "wildbootstrap", "xchart",
+    "varsoc", "varmanage", "version", "view", "vl", "vwls", "webuse", "which", "while", "wildbootstrap", "xchart",
     "xi", "xpose", "xtcloglog", "xtdescribe", "xtdidregress", "xtgee", "xtgls", "xtile",
     "xtivreg", "xtlogit", "xtmixed", "xtpoisson", "xtreg", "xtregar", "xtset", "zinb", "ziologit",
     "zioprobit", "zip", "zipfile", "ztest", "ztesti",
@@ -1025,6 +1025,17 @@ impl MultilineState {
         let trimmed = line.trim();
         let lower = trimmed.to_ascii_lowercase();
 
+        // Full-line `*` comments cannot open braces, block comments, or continuations.
+        // Skip only at the start of a logical line (not on a `///` continuation where `*` is multiplication).
+        if !self.line_cont
+            && !self.in_block_comment
+            && !self.in_input
+            && !self.in_mata
+            && trimmed.starts_with('*')
+        {
+            return;
+        }
+
         // Check `///` continuation outside block comments & input data
         if !self.in_block_comment && !self.in_input {
             let mut in_dq = false;
@@ -1767,6 +1778,26 @@ mod tests {
         assert!(!st.is_continuation());
 
         st.feed_line("program dir");
+        assert!(!st.is_continuation());
+
+        st.feed_line("* note {");
+        assert!(!st.is_continuation());
+
+        st.feed_line("* /* comment opener in star comment");
+        assert!(!st.is_continuation());
+
+        st.feed_line("gen y = a ///");
+        assert!(st.is_continuation());
+        st.feed_line("    * b ///");
+        assert!(st.is_continuation());
+        st.feed_line("    + c");
+        assert!(!st.is_continuation());
+
+        st.feed_line("if a ///");
+        assert!(st.is_continuation());
+        st.feed_line("    * b > 0 {");
+        assert!(st.is_continuation());
+        st.feed_line("}");
         assert!(!st.is_continuation());
     }
 }

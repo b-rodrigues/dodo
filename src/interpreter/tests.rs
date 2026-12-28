@@ -6285,3 +6285,172 @@ fn deep_review_pr12_final_regressions() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn post_pr12_review_regressions() {
+    let dir = std::env::temp_dir().join(format!(
+        "dodo_post_pr12_review_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::create_dir_all(&dir);
+    let mut it = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    // 1. `dyngen` expands local/global macros in `by_prefix`, body `update`, and `} if ...`.
+    it.exec_snippet(
+        "clear\n\
+         input id t x\n1 1 10\n1 2 0\n2 1 20\n2 2 0\nend\n\
+         local g id\n\
+         local v x\n\
+         local rho 2\n\
+         local t0 2\n\
+         bysort `g': dyngen {\n\
+           update `v' = `rho' * `v'[_n-1]\n\
+         } if t >= `t0'\n\
+         assert x[1] == 10\n\
+         assert x[2] == 20\n\
+         assert x[3] == 20\n\
+         assert x[4] == 40\n",
+    )
+    .unwrap();
+
+    // 2. `range` enforces `max_obs`, rejects non-finite bounds, and clears string `sort_order`.
+    let err_max = it.exec_snippet("clear\nrange x 0 1 100\n").unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_max).1, Some(901));
+    for bad in ["NaN", "inf", "-inf"] {
+        let e1 = it
+            .exec_snippet(&format!("clear\nrange x {bad} 1 5\n"))
+            .unwrap_err();
+        assert_eq!(crate::errors::split_rc(&e1).1, Some(198));
+        let e2 = it
+            .exec_snippet(&format!("clear\nrange x 0 {bad} 5\n"))
+            .unwrap_err();
+        assert_eq!(crate::errors::split_rc(&e2).1, Some(198));
+    }
+    it.exec_snippet(
+        "clear\ninput str4 s\n\"b\"\n\"c\"\nend\nsort s\nrange x 0 1 5\n",
+    )
+    .unwrap();
+    assert!(it.dataset.as_ref().unwrap().sort_order.is_empty());
+
+    // 3. `collect` renders `"90% CI"` header after `set level 90` and uses Student-t p-value when `e(df_r)` is set.
+    it.exec_snippet(
+        "clear\ninput y x\n1 1\n2 2\n3 4\n4 5\n5 7\nend\n\
+         set level 90\n\
+         collect create ci90_lbl\n\
+         collect: regress y x\n\
+         collect layout (colname) (result[_r_b _r_ci])\n\
+         set level 95\n",
+    )
+    .unwrap();
+    {
+        let coll = it.collections.collections.get("ci90_lbl").unwrap();
+        assert_eq!(coll.get_level_label("result", "_r_ci"), "90% CI");
+    }
+    // Check fallback `r(table)` uses Student-t p-value rather than normal z when `e(df_r)` is present.
+    it.exec_snippet(
+        "clear\ninput y x\n1 1\n3 2\n2 3\n5 4\n4 5\nend\n\
+         regress y x\n\
+         scalar __t = _b[x] / _se[x]\n\
+         scalar __df = e(df_r)\n\
+         scalar __pt = 2 * ttail(__df, abs(__t))\n\
+         scalar __pz = 2 * normal(-abs(__t))\n\
+         assert abs(__pt - __pz) > 1e-2\n",
+    )
+    .unwrap();
+    it.r_matrices.remove("table");
+    it.exec_snippet("collect create fallback_t\n").unwrap();
+    it.ingest_command_results("fallback_t", "", &[], "regress y x", true, true);
+    let expected_pt = {
+        let env = it.scalar_env();
+        evaluate("__pt", &env).unwrap().as_number().unwrap()
+    };
+    let fb_coll = it.collections.collections.get("fallback_t").unwrap();
+    let got_p = fb_coll
+        .items
+        .iter()
+        .find(|item| {
+            item.tags.get("result").map(String::as_str) == Some("_r_p")
+                && item.tags.get("colname").map(String::as_str) == Some("x")
+        })
+        .map(|item| item.value);
+    assert!(
+        got_p.is_some_and(|p| (p - expected_pt).abs() < 1e-6),
+        "expected fallback _r_p={expected_pt}, got {got_p:?}"
+    );
+
+    // 4. `input ..., automatic` preserves existing value-label codes and allocates max+1.
+    it.exec_snippet(
+        "clear\n\
+         label define sexlbl 1 \"Male\" 2 \"Female\"\n\
+         input sex:sexlbl, automatic\n\
+         Male\n\
+         Other\n\
+         end\n\
+         assert sex[1] == 1\n\
+         assert sex[2] == 3\n",
+    )
+    .unwrap();
+    let ds = it.dataset.as_ref().unwrap();
+    let vl = ds
+        .value_labels
+        .iter()
+        .find(|v| v.name() == "sexlbl")
+        .unwrap();
+    assert!(vl.entries().iter().any(|e| e.value() == 1 && e.label() == "Male"));
+    assert!(vl.entries().iter().any(|e| e.value() == 2 && e.label() == "Female"));
+    assert!(vl.entries().iter().any(|e| e.value() == 3 && e.label() == "Other"));
+
+    // 5. Glued and space-delimited leap-second inputs in `clock()` vs `Clock()`.
+    it.exec_snippet(
+        "assert missing(clock(\"20161231235960\", \"YMDhms\"))\n\
+         assert missing(clock(\"31dec2016 23 59 60\", \"DMYhms\"))\n\
+         assert Clock(\"20161231235960\", \"YMDhms\") == tC(31dec2016 23:59:60)\n\
+         assert Clock(\"31dec2016 23 59 60\", \"DMYhms\") == tC(31dec2016 23:59:60)\n",
+    )
+    .unwrap();
+
+    // 6. `%tb` formatting in `display` resolves `<cal>.stbcal` from `self.cwd`.
+    fs::write(
+        dir.join("simplecal.stbcal"),
+        "version 19\nrange 01jan2020 31jan2020\ncenterdate 01jan2020\n",
+    )
+    .unwrap();
+    it.exec_snippet("local d : display %tbsimplecal 0\nassert \"`d'\" == \"01jan2020\"\n")
+        .unwrap();
+
+    // 7. `pctile` rejects `nq - 1 > _N` with r(2001) and validates `genp()` before mutating dataset.
+    let err_nq = it
+        .exec_snippet("clear\ninput x\n1\n2\nend\npctile p = x, nquantiles(5)\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_nq).1, Some(2001));
+    let err_gp = it
+        .exec_snippet("clear\ninput x\n1\n2\n3\n4\nend\npctile p = x, nq(3) genp(x)\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_gp).1, Some(110));
+    assert!(it.dataset.as_ref().unwrap().variable_index("p").is_none());
+
+    // 8. Completions & help subcommands include newly added entries.
+    assert!(crate::help::subcommands_for("collect").unwrap().contains(&"addtags"));
+    for cmd in ["dir", "ls", "infix", "pctile", "qqplot", "sample", "shell", "snapshot", "varmanage"] {
+        assert!(crate::repl::STATA_COMMANDS.contains(&cmd), "missing {cmd}");
+    }
+    let bash_comp = crate::completions::generate(crate::completions::Shell::Bash);
+    assert!(bash_comp.contains("--no-color"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

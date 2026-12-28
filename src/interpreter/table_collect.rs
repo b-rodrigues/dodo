@@ -214,9 +214,9 @@ struct NoteEntry {
 }
 
 #[derive(Debug, Clone)]
-struct CollectionItem {
-    tags: BTreeMap<String, String>,
-    value: f64,
+pub(super) struct CollectionItem {
+    pub(super) tags: BTreeMap<String, String>,
+    pub(super) value: f64,
     str_value: Option<String>,
     is_zero_count: bool,
     /// Origin result name (e.g. `"frequency"`, `"percent"`, `"mean"`, `"_r_b"`, `"_r_se"`).
@@ -250,7 +250,7 @@ struct LayoutTerm {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Collection {
     name: String,
-    items: Vec<CollectionItem>,
+    pub(super) items: Vec<CollectionItem>,
     dim_order: HashMap<String, Vec<String>>,
     dim_labels: HashMap<String, String>,
     level_labels: HashMap<(String, String), String>,
@@ -424,7 +424,7 @@ impl Collection {
         }
     }
 
-    fn get_level_label(&self, dim: &str, level: &str) -> String {
+    pub(super) fn get_level_label(&self, dim: &str, level: &str) -> String {
         if level == ".m" {
             return "Total".to_string();
         }
@@ -790,7 +790,7 @@ fn default_result_label(stat: &str) -> String {
         "_r_p" => "p-value".to_string(),
         "_r_lb" => "Lower CI".to_string(),
         "_r_ub" => "Upper CI".to_string(),
-        "_r_ci" => "95% CI".to_string(),
+        "_r_ci" => "__LEVEL__% CI".to_string(),
         "_r_df" => "df".to_string(),
         "N" => "Number of observations".to_string(),
         "N_1" => "Sample size n1".to_string(),
@@ -4040,6 +4040,7 @@ impl Interpreter {
             Collection::new(coll_name.clone())
         };
         coll.is_from_append = append || coll.is_from_append;
+        coll.ci_level = self.default_level;
         for (k, v) in var_labels {
             coll.var_labels.insert(k, v);
         }
@@ -5032,7 +5033,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn ingest_command_results(
+    pub(super) fn ingest_command_results(
         &mut self,
         target_name: &str,
         explist_str: &str,
@@ -5225,7 +5226,10 @@ impl Interpreter {
                         .and_then(Cell::as_number)
                         .filter(|d| d.is_finite() && *d > 0.0);
                     let p = if z.is_finite() {
-                        2.0 * crate::regression::normal_cdf(-z.abs())
+                        match df_r {
+                            Some(df) => crate::regression::t_two_sided_p(z.abs(), df),
+                            None => 2.0 * crate::regression::normal_cdf(-z.abs()),
+                        }
                     } else {
                         f64::NAN
                     };

@@ -3156,14 +3156,56 @@ fn read_xlsx_col_formats(
     let Ok(mut archive) = zip::ZipArchive::new(file) else {
         return vec![None; ncols];
     };
+    const MAX_STYLES_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_SHEET_BYTES: usize = 16 * 1024 * 1024;
+    const CHUNK_BYTES: usize = 64 * 1024;
+    let target_r = data_row_0based + 1;
     let mut styles_xml = String::new();
-    if let Ok(mut entry) = archive.by_name("xl/styles.xml") {
-        let _ = entry.read_to_string(&mut styles_xml);
+    if let Ok(entry) = archive.by_name("xl/styles.xml") {
+        let _ = entry.take(MAX_STYLES_BYTES).read_to_string(&mut styles_xml);
     }
     let sheet_xml_name = format!("xl/worksheets/sheet{}.xml", sheet_idx + 1);
     let mut sheet_xml = String::new();
     if let Ok(mut entry) = archive.by_name(&sheet_xml_name) {
-        let _ = entry.read_to_string(&mut sheet_xml);
+        let mut raw = Vec::new();
+        let mut buf = [0u8; CHUNK_BYTES];
+        let mut scanned_up_to = 0usize;
+        while raw.len() < MAX_SHEET_BYTES {
+            let max_read = (MAX_SHEET_BYTES - raw.len()).min(buf.len());
+            let Ok(n) = entry.read(&mut buf[..max_read]) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            let window_start = scanned_up_to.saturating_sub(256);
+            let text = String::from_utf8_lossy(&raw[window_start..]);
+            if text.contains("</sheetData>") {
+                break;
+            }
+            let mut saw_past_target = false;
+            let mut scan = 0usize;
+            while let Some(idx) = text[scan..].find("<row ") {
+                let abs = scan + idx;
+                let Some(end_rel) = text[abs..].find('>') else {
+                    break;
+                };
+                let tag = &text[abs..abs + end_rel];
+                if let Some(rn) = extract_xml_attr(tag, "r").and_then(|v| v.parse::<u32>().ok()) {
+                    if rn > target_r {
+                        saw_past_target = true;
+                        break;
+                    }
+                }
+                scan = abs + end_rel + 1;
+            }
+            if saw_past_target {
+                break;
+            }
+            scanned_up_to = raw.len();
+        }
+        sheet_xml = String::from_utf8_lossy(&raw).into_owned();
     }
     if styles_xml.is_empty() || sheet_xml.is_empty() {
         return vec![None; ncols];
@@ -3208,7 +3250,6 @@ fn read_xlsx_col_formats(
         }
     }
     // Scan target 1-based row in sheet XML for cell `r="A2"` and `s="idx"`
-    let target_r = data_row_0based + 1;
     let mut out = vec![None; ncols];
     let mut p = 0usize;
     while let Some(idx) = sheet_xml[p..].find("<c ") {

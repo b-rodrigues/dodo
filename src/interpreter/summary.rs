@@ -857,7 +857,11 @@ impl Interpreter {
                     if use_format {
                         let vfmt = dataset.variables[index].format.trim();
                         if !vfmt.is_empty() {
-                            let s = format_cell_with_stata_fmt(&Cell::Number(x), vfmt);
+                            let s = format_cell_with_stata_fmt_in_dir(
+                                &Cell::Number(x),
+                                vfmt,
+                                Some(&self.cwd),
+                            );
                             if !s.is_empty() {
                                 return s;
                             }
@@ -6954,7 +6958,7 @@ impl Interpreter {
                 let use_y_fmt = y_fmt_low.ends_with('f') || y_fmt_low.ends_with("fc");
                 let fmt_stat = |v: f64| -> String {
                     if use_y_fmt {
-                        format_cell_with_stata_fmt(&Cell::Number(v), &y_fmt)
+                        format_cell_with_stata_fmt_in_dir(&Cell::Number(v), &y_fmt, Some(&self.cwd))
                             .trim()
                             .to_string()
                     } else {

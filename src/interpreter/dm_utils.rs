@@ -1686,7 +1686,8 @@ impl Interpreter {
         block_qual_str: &str,
         by_prefix: Option<&str>,
     ) -> Result<(), String> {
-        let prev_groups = if let Some(bp) = by_prefix {
+        let expanded_bp = by_prefix.map(|s| self.expand_macros(s));
+        let prev_groups = if let Some(ref bp) = expanded_bp {
             let (first_word, after_by) = split_word(bp.trim());
             let low_first = first_word.to_ascii_lowercase();
             let mut do_sort = matches!(low_first.as_str(), "bys" | "byso" | "bysor" | "bysort");
@@ -1753,7 +1754,22 @@ impl Interpreter {
     }
 
     fn exec_dyngen_inner(&mut self, body: &[Stmt], block_qual_str: &str) -> Result<(), String> {
-        let (_, block_quals) = split_qualifiers(block_qual_str.trim())?;
+        let expanded_quals = self.expand_macros(block_qual_str);
+        let (_, block_quals) = split_qualifiers(expanded_quals.trim())?;
+        let mut expanded_lines: Vec<String> = Vec::with_capacity(body.len());
+        for stmt in body {
+            match stmt {
+                Stmt::Command(line) => {
+                    expanded_lines.push(self.expand_macros(line));
+                }
+                _ => {
+                    return Err(rc_err(
+                        198,
+                        "dyngen block currently supports update statements",
+                    ));
+                }
+            }
+        }
         // Parse each `update var = exp [if] [in] [, missval(val)]` line
         let mut updates: Vec<(usize, String, Qualifiers, Option<String>)> = Vec::new();
         {
@@ -1761,16 +1777,8 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
-            for stmt in body {
-                let raw_line = match stmt {
-                    Stmt::Command(line) => line.trim(),
-                    _ => {
-                        return Err(rc_err(
-                            198,
-                            "dyngen block currently supports update statements",
-                        ));
-                    }
-                };
+            for line in &expanded_lines {
+                let raw_line = line.trim();
                 if raw_line.is_empty() {
                     continue;
                 }
@@ -3730,6 +3738,20 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            if ds.variable_index(&newvar).is_some() {
+                return Err(rc_err(110, format!("variable {newvar} already defined")));
+            }
+            if let Some(ref gp) = genp {
+                if gp == &newvar {
+                    return Err(rc_err(110, format!("variable {gp} already defined")));
+                }
+                if ds.variable_index(gp).is_some() {
+                    return Err(rc_err(110, format!("variable {gp} already defined")));
+                }
+            }
+            if nq.saturating_sub(1) > ds.row_count() {
+                return Err(rc_err(2001, "insufficient observations"));
+            }
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut w_assumed = false;
             let w_col = if let Some(ref wc) = weight_opt {

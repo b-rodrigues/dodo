@@ -13,7 +13,7 @@ pub enum Shell {
 
 const SUBCOMMANDS: &[&str] = &["init", "run", "repl", "pkg", "help", "completions"];
 
-const INIT_FLAGS: &[&str] = &["--project", "--name", "--force", "--help"];
+const INIT_FLAGS: &[&str] = &["--project", "--name", "--force", "--no-color", "--help"];
 const RUN_FLAGS: &[&str] = &[
     "--execute",
     "-e",

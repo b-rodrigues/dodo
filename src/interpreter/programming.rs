@@ -1705,7 +1705,9 @@ impl Interpreter {
                 let env = self.scalar_env();
                 let val = evaluate(expr_buf.trim(), &env)?;
                 if let Some(fmt) = fmt_spec {
-                    out.extend_from_slice(format_cell_with_stata_fmt(&val, &fmt).as_bytes());
+                    out.extend_from_slice(
+                        format_cell_with_stata_fmt_in_dir(&val, &fmt, Some(&self.cwd)).as_bytes(),
+                    );
                 } else {
                     match val {
                         Cell::Number(n) => out.extend_from_slice(format_stata_number(n).as_bytes()),
@@ -4167,7 +4169,13 @@ impl Interpreter {
         let (first_tok, after_fmt) = split_word(trimmed);
         if first_tok.starts_with('%') && !after_fmt.trim().is_empty() {
             match evaluate(after_fmt.trim(), &env) {
-                Ok(cell) => return Ok(format_cell_with_stata_fmt(&cell, first_tok)),
+                Ok(cell) => {
+                    return Ok(format_cell_with_stata_fmt_in_dir(
+                        &cell,
+                        first_tok,
+                        Some(&self.cwd),
+                    ));
+                }
                 Err(msg) if msg.contains("is not supported") => return Err(msg),
                 Err(_) => {}
             }
@@ -4319,7 +4327,7 @@ impl Interpreter {
                 if let Ok(cell) = evaluate(after.trim(), &env) {
                     return Some(format!(
                         "{prefix_out}{}",
-                        format_cell_with_stata_fmt(&cell, tok)
+                        format_cell_with_stata_fmt_in_dir(&cell, tok, Some(&self.cwd))
                     ));
                 }
             }

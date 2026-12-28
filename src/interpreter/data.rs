@@ -3717,7 +3717,13 @@ impl Interpreter {
                                     ));
                                     continue;
                                 }
-                                let next_code = (entries.len() + 1) as i32;
+                                let existing_max = existing_labels
+                                    .iter()
+                                    .find(|v| v.name() == vmeta.value_label)
+                                    .and_then(|vl| vl.entries().iter().map(|e| e.value()).max())
+                                    .unwrap_or(0);
+                                let auto_max = entries.iter().map(|(c, _)| *c).max().unwrap_or(0);
+                                let next_code = existing_max.max(auto_max) + 1;
                                 let mut chars = raw.chars();
                                 let cap_label = match chars.next() {
                                     None => String::new(),
