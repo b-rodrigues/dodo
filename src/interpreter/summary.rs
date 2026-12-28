@@ -6212,9 +6212,9 @@ impl Interpreter {
         } else {
             0.0
         };
-        let p_two = 2.0 * (1.0 - normal_cdf(z.abs()));
+        let p_two = 2.0 * normal_cdf(-z.abs());
         let p_l = normal_cdf(z);
-        let p_u = 1.0 - normal_cdf(z);
+        let p_u = normal_cdf(-z);
 
         // Exact permutation p-value via DP on doubled midranks when sample size is modest
         // Stata computes two-sided exact p as min(1, 2 * min(p_l_exact, p_u_exact))

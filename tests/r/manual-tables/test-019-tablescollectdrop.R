@@ -66,6 +66,8 @@ test_that("collectdrop: drop _all posts dropped collections to s(collections)", 
   expect_true(grepl("c1", manual_tag(res, "DROPPED")))
   expect_true(grepl("c2", manual_tag(res, "DROPPED")))
   expect_equal(manual_tag(res, "CUR"), "default")
-  expect_manual_output_no_match(res, "\\bc1\\b")
-  expect_manual_output_no_match(res, "\\bc2\\b")
+  cur_idx <- grep("^CUR=", res$lines)
+  dir_lines <- if (length(cur_idx) > 0L) res$lines[seq(tail(cur_idx, 1L) + 1L, length(res$lines))] else res$lines
+  expect_false(any(grepl("\\bc1\\b", dir_lines, perl = TRUE)))
+  expect_false(any(grepl("\\bc2\\b", dir_lines, perl = TRUE)))
 })

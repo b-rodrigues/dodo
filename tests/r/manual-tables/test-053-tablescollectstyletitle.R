@@ -52,7 +52,7 @@ test_that("collectstyletitle: manual example styles and exports the table title"
   expect_true(file.exists(file.path(res$workdir, "table2.tex")))
   if (file.exists(file.path(res$workdir, "table2.tex"))) {
     tex <- paste(readLines(file.path(res$workdir, "table2.tex"), warn = FALSE), collapse = "\n")
-    expect_true(grepl("\\textbf\\{Models for systolic blood pressure\\}", tex))
+    expect_true(grepl("\\\\textbf\\{Models for systolic blood pressure\\}", tex))
   }
 })
 

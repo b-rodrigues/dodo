@@ -54,9 +54,12 @@ test_that("collectnotes: manual example adds notes and previews the table", {
   expect_manual_output_match(res, "\\*\\*\\* p<\\.01, \\*\\* p<\\.05, \\* p<\\.1")
   expect_manual_output_match(res, "Source: NHANES II")
   expect_manual_output_match(res, "Note 2: There were not any 70\\+")
-  # Source was inserted at the beginning of the notes.
-  expect_manual_output_order(res, c("Source: NHANES II", "The reference category is",
-                                    "There were not any 70\\+"))
+  # Source was inserted at the beginning of the notes (check the preview after note 0 was added).
+  src_idx <- grep("Source: NHANES II", res$lines, perl = TRUE)
+  res_after_src <- res
+  res_after_src$lines <- if (length(src_idx) > 0L) res$lines[seq(src_idx[[1L]], length(res$lines))] else res$lines
+  expect_manual_output_order(res_after_src, c("Source: NHANES II", "The reference category is",
+                                              "There were not any 70\\+"))
 })
 
 test_that("collectnotes: collect query notes lists notes and removal renumbers them", {

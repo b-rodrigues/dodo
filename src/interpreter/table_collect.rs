@@ -360,9 +360,12 @@ struct Collection {
     title_latex: Option<String>,
     /// Default header style when `collect style header, ...` omits a dimension.
     dim_level_header_hide: std::collections::HashSet<(String, String)>,
+    dim_level_header_show: std::collections::HashSet<(String, String)>,
+    table_dimdelimiter: String,
     row_binder: Option<String>,
     row_nobinder: bool,
     row_split: bool,
+    row_titles_stack: bool,
     fvlevels_hide: bool,
     header_title_mode: HashMap<String, String>,
     cell_rules: Vec<CellStyleRule>,
@@ -377,6 +380,7 @@ impl Collection {
             showomit: true,
             col_dups: "default".to_string(),
             html_bcollapse: true,
+            tex_centering: true,
             tex_begintable: true,
             smcl_wrapnotes: true,
             txt_wrapnotes: true,
@@ -385,6 +389,7 @@ impl Collection {
             putdocx_layout: "autofitcontents".to_string(),
             putpdf_width: "100%".to_string(),
             putpdf_halign: "left".to_string(),
+            table_dimdelimiter: ", ".to_string(),
             ..Default::default()
         }
     }
@@ -444,18 +449,44 @@ impl Collection {
         if level == "_hide" {
             return String::new();
         }
-        if let Some(hs) = self.header_styles.get(dim) {
-            match hs.level_mode {
-                LevelDisplayMode::Hide => return String::new(),
-                LevelDisplayMode::Value => return level.to_string(),
-                LevelDisplayMode::Label => {
-                    if let Some(lbl) = self.level_labels.get(&(dim.to_string(), level.to_string()))
-                    {
-                        return normalize_dashes(lbl);
-                    }
-                    return normalize_dashes(level);
+        if dim == "colname" && self.fvlevels_hide && level != "_cons" {
+            if level.contains('#') {
+                let parts: Vec<String> = level
+                    .split('#')
+                    .map(|p| {
+                        if let Some((_, v)) = p.split_once('.') {
+                            v.to_string()
+                        } else {
+                            p.to_string()
+                        }
+                    })
+                    .collect();
+                let delim = self.row_delimiter.as_deref().unwrap_or(" # ");
+                return parts.join(delim);
+            } else if is_factor_level_token(level) {
+                if let Some((_, v)) = level.split_once('.') {
+                    return v.to_string();
                 }
-                LevelDisplayMode::Default => {}
+            }
+        }
+        let level_forced_show = self
+            .dim_level_header_show
+            .contains(&(dim.to_string(), level.to_string()));
+        if !level_forced_show {
+            if let Some(hs) = self.header_styles.get(dim) {
+                match hs.level_mode {
+                    LevelDisplayMode::Hide => return String::new(),
+                    LevelDisplayMode::Value => return level.to_string(),
+                    LevelDisplayMode::Label => {
+                        if let Some(lbl) =
+                            self.level_labels.get(&(dim.to_string(), level.to_string()))
+                        {
+                            return normalize_dashes(lbl);
+                        }
+                        return normalize_dashes(level);
+                    }
+                    LevelDisplayMode::Default => {}
+                }
             }
         }
         if dim == "command" {
@@ -473,26 +504,6 @@ impl Collection {
         };
         let base_lbl = base_lbl.replace("__LEVEL__", "95");
         if dim == "colname" {
-            if self.fvlevels_hide && level != "_cons" {
-                if level.contains('#') {
-                    let parts: Vec<String> = level
-                        .split('#')
-                        .map(|p| {
-                            if let Some((_, v)) = p.split_once('.') {
-                                v.to_string()
-                            } else {
-                                p.to_string()
-                            }
-                        })
-                        .collect();
-                    let delim = self.row_delimiter.as_deref().unwrap_or(" # ");
-                    return parts.join(delim);
-                } else if is_factor_level_token(level) {
-                    if let Some((_, v)) = level.split_once('.') {
-                        return v.to_string();
-                    }
-                }
-            }
             let is_fv1 = is_fv1_style(self.style_name.as_deref());
             let strip_var_eq = is_fv1
                 || (self.is_from_collect && self.row_binder.is_none())
@@ -548,7 +559,7 @@ impl Collection {
                 return show && !self.get_dim_label(dim).is_empty();
             }
         }
-        if is_meta_dim(dim) {
+        if dim == "cmdset" || is_meta_dim(dim) {
             return false;
         }
         !self.get_dim_label(dim).is_empty()
@@ -758,10 +769,12 @@ fn infer_command_factor_bases(
 
 fn default_result_label(stat: &str) -> String {
     match stat {
-        "frequency" | "fvfrequency" => "Frequency".to_string(),
+        "frequency" => "Frequency".to_string(),
+        "fvfrequency" => "Factor-variable frequency".to_string(),
         "sumw" => "Sum of weights".to_string(),
         "proportion" | "rawproportion" | "fvproportion" => "Proportion".to_string(),
-        "percent" | "rawpercent" | "fvpercent" => "Percent".to_string(),
+        "percent" | "rawpercent" => "Percent".to_string(),
+        "fvpercent" => "Factor-variable percent".to_string(),
         "mean" => "Mean".to_string(),
         "semean" => "Std. err.".to_string(),
         "variance" => "Variance".to_string(),
@@ -795,11 +808,18 @@ fn default_result_label(stat: &str) -> String {
         "_r_ci" => "95% CI".to_string(),
         "_r_df" => "df".to_string(),
         "N" => "Number of observations".to_string(),
+        "N_1" => "Sample size n1".to_string(),
+        "N_2" => "Sample size n2".to_string(),
+        "mu_1" => "x1 mean for population 1".to_string(),
+        "mu_2" => "x2 mean for population 2".to_string(),
+        "N_strata" => "Number of strata".to_string(),
+        "N_psu" => "Number of sampled PSU".to_string(),
         "sum_w" => "Sum wts.".to_string(),
         "Var" => "Variance".to_string(),
         "sum" => "Sum".to_string(),
         "r2" => "R-squared".to_string(),
         "r2_a" => "Adj R-squared".to_string(),
+        "rmse" => "RMSE".to_string(),
         "F" => "F statistic".to_string(),
         "p" => "p-value".to_string(),
         "df_m" => "Model DF".to_string(),
@@ -1113,6 +1133,8 @@ fn format_collection_cell(
         apply_nformat(fmt, item.value)
     } else if item.result_kind == "_r_p" {
         format!("{:.3}", item.value)
+    } else if item.result_kind == "_r_z" {
+        format!("{:.2}", item.value)
     } else if item.tags.get("cmd").map(String::as_str) == Some("summarize")
         && (item.result_kind == "mean"
             || item.result_kind == "sd"
@@ -1230,11 +1252,16 @@ fn single_factor_label(dataset: Option<&Dataset>, part: &str) -> String {
         }
     }
     if let Some(ds) = dataset {
-        if let Ok(c) = ds.column_index(part) {
+        let bare = part
+            .strip_prefix("c.")
+            .or_else(|| part.strip_prefix("C."))
+            .unwrap_or(part);
+        if let Ok(c) = ds.column_index(bare) {
             let lbl = &ds.variables[c].label;
             if !lbl.is_empty() {
                 return normalize_dashes(lbl);
             }
+            return normalize_dashes(bare);
         }
     }
     normalize_dashes(part)
@@ -1452,6 +1479,7 @@ enum CmdExp {
     EstStat(String), // "_r_b", "_r_se", etc.
     MatrixOrScalar { source: char, name: String },
     NamedExpr { name: String, expr: String },
+    NamedMatrixExpr { alias: String, expr: String },
 }
 
 #[derive(Debug, Clone)]
@@ -1492,7 +1520,14 @@ fn parse_command_option(inner: &str) -> CommandSpec {
                 let name = tok[..eq].trim().to_string();
                 let expr = tok[eq + 1..].trim().to_string();
                 if !name.is_empty() && !expr.is_empty() {
-                    explist.push(CmdExp::NamedExpr { name, expr });
+                    if let Some(inner_m) = expr.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+                        explist.push(CmdExp::NamedMatrixExpr {
+                            alias: name,
+                            expr: inner_m.trim().to_string(),
+                        });
+                    } else {
+                        explist.push(CmdExp::NamedExpr { name, expr });
+                    }
                 }
             } else if let Some(inner_r) = tok
                 .strip_prefix("r(")
@@ -1869,15 +1904,46 @@ struct RenderedCol {
 
 fn levels_for_factor(coll: &Collection, factor: &DimFactor, for_layout: bool) -> Vec<String> {
     if let Some(ref explicit) = factor.levels {
-        return explicit
-            .iter()
-            .filter(|lv| {
-                coll.dim_order
-                    .get(&factor.dim)
-                    .is_some_and(|all| all.iter().any(|a| a == *lv))
-            })
-            .cloned()
-            .collect();
+        let Some(all) = coll.dim_order.get(&factor.dim) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for lv in explicit {
+            if factor.dim == "colname" {
+                if let Some(var) = lv.strip_prefix("i.").or_else(|| lv.strip_prefix("I.")) {
+                    let suffix = format!(".{var}");
+                    for a in all {
+                        if !a.contains('#') && a.ends_with(&suffix) && is_factor_level_token(a) {
+                            if !out.contains(a) {
+                                out.push(a.clone());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if (lv.starts_with("i(") || lv.starts_with("I(")) && lv.contains(").") {
+                    if let Some((num_part, var)) = lv[2..].split_once(").") {
+                        let wanted: Vec<&str> = num_part.split_whitespace().collect();
+                        let suffix = format!(".{var}");
+                        for a in all {
+                            if !a.contains('#') && a.ends_with(&suffix) {
+                                if let Some((pref, _)) = a.split_once('.') {
+                                    let num = pref.trim_end_matches(['b', 'o', 'n']);
+                                    if wanted.contains(&num) && !out.contains(a) {
+                                        out.push(a.clone());
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            if all.iter().any(|a| a == lv) && !out.contains(lv) {
+                out.push(lv.clone());
+            }
+        }
+        return out;
     }
     let Some(all) = coll.dim_order.get(&factor.dim) else {
         return Vec::new();
@@ -1971,7 +2037,7 @@ fn expand_col_factors(
             .dim_level_header_hide
             .contains(&(first.dim.clone(), lv.clone()));
         if !hide_single_result {
-            if first.dim == "colname" && coll.col_dups == "center" {
+            if first.dim == "colname" && coll.col_dups == "center" && coll.col_binder.is_none() {
                 let raw_lbl = if lvl_hidden {
                     String::new()
                 } else {
@@ -2063,11 +2129,35 @@ fn expand_row_factors(
     let level_indent = if show_title { indent + 2 } else { indent };
 
     let mut prev_factor_var: Option<String> = None;
+    let mut prev_inter_vars: Option<(String, String)> = None;
     for lv in levels {
         let mut t = cur_tags.clone();
         t.insert(first.dim.clone(), lv.clone());
         let mut lbl = coll.get_level_label(&first.dim, &lv);
         let mut row_indent = level_indent;
+        if first.dim == "colname" && lv.contains('#') && coll.row_titles_stack {
+            let parts: Vec<&str> = lv.split('#').collect();
+            if parts.len() == 2 && is_factor_level_token(parts[0]) && is_factor_level_token(parts[1]) {
+                let v1 = parts[0].split_once('.').map(|(_, v)| v.to_string()).unwrap_or_default();
+                let v2 = parts[1].split_once('.').map(|(_, v)| v.to_string()).unwrap_or_default();
+                let pair = (v1.clone(), v2.clone());
+                if prev_inter_vars.as_ref() != Some(&pair) {
+                    let t1 = coll.dim_labels.get(&v1).cloned().unwrap_or(v1);
+                    let t2 = coll.dim_labels.get(&v2).cloned().unwrap_or(v2);
+                    out.push(RenderedRow {
+                        indent: level_indent,
+                        label: format!("{t1}   {t2}"),
+                        is_header: true,
+                        tags: cur_tags.clone(),
+                    });
+                    prev_inter_vars = Some(pair);
+                }
+            } else {
+                prev_inter_vars = None;
+            }
+        } else {
+            prev_inter_vars = None;
+        }
         if first.dim == "colname" && !lv.contains('#') && is_factor_level_token(&lv) && !coll.fvlevels_hide {
             let vname = lv.split_once('.').map(|(_, v)| v.to_string()).unwrap_or_default();
             if prev_factor_var.as_deref() != Some(vname.as_str()) {
@@ -2177,7 +2267,7 @@ fn expand_tab_factors(
     out: &mut Vec<(String, BTreeMap<String, String>)>,
 ) {
     let Some((first, rest)) = factors.split_first() else {
-        out.push((cur_title.join(", "), cur_tags));
+        out.push((cur_title.join(&coll.table_dimdelimiter), cur_tags));
         return;
     };
     let levels = levels_for_factor(coll, first, is_layout);
@@ -2269,26 +2359,57 @@ fn build_panel_grid(
         });
     }
 
-    // For `style(table-tab2)` or `collect style row stack` with hidden `result` header,
-    // collapse data-level/colname headers onto their first statistic row.
-    let collapse_stacked_res = is_tab2
-        || (coll.row_stack
-            && coll
-                .header_styles
-                .get("result")
-                .is_some_and(|h| h.level_mode == LevelDisplayMode::Hide));
-    if collapse_stacked_res {
+    let is_result_hidden = |rlv: &str| -> bool {
+        if coll
+            .dim_level_header_hide
+            .contains(&("result".to_string(), rlv.to_string()))
+        {
+            return true;
+        }
+        if coll
+            .dim_level_header_show
+            .contains(&("result".to_string(), rlv.to_string()))
+        {
+            return false;
+        }
+        coll.header_styles
+            .get("result")
+            .is_some_and(|h| h.level_mode == LevelDisplayMode::Hide)
+    };
+    let has_hidden_result_row = rows
+        .iter()
+        .any(|r| !r.is_header && r.tags.get("result").is_some_and(|rv| is_result_hidden(rv)));
+    let has_hidden_colname_row = rows.iter().any(|r| {
+        !r.is_header
+            && r.tags
+                .get("colname")
+                .is_some_and(|cv| coll.dim_level_header_hide.contains(&("colname".to_string(), cv.clone())))
+    });
+
+    // For `style(table-tab2)` or stacked rows with hidden `result` / `colname` level headers,
+    // collapse parent headers onto their first leaf child row.
+    if is_tab2 || has_hidden_result_row || has_hidden_colname_row {
         let mut collapsed: Vec<RenderedRow> = Vec::with_capacity(rows.len());
         let mut i = 0usize;
         let mut saw_group = false;
         while i < rows.len() {
             let row = &rows[i];
-            let is_level_hdr =
-                row.is_header && !row.tags.is_empty() && !row.tags.contains_key("result");
-            if is_level_hdr {
+            let is_parent_for_res = row.is_header
+                && !row.tags.is_empty()
+                && !row.tags.contains_key("result");
+            let is_parent_for_col = row.is_header
+                && !row.tags.is_empty()
+                && row.tags.contains_key("result")
+                && !row.tags.contains_key("colname");
+            if is_parent_for_res {
                 if let Some(next) = rows.get(i + 1) {
-                    if !next.is_header && next.tags.contains_key("result") {
-                        if saw_group {
+                    let next_hidden = is_tab2
+                        || next
+                            .tags
+                            .get("result")
+                            .is_some_and(|rv| is_result_hidden(rv));
+                    if !next.is_header && next.tags.contains_key("result") && next_hidden {
+                        if is_tab2 && saw_group {
                             collapsed.push(RenderedRow {
                                 indent: 0,
                                 label: String::new(),
@@ -2309,15 +2430,66 @@ fn build_panel_grid(
                             && rows[j].tags.contains_key("result")
                             && row.tags.iter().all(|(k, v)| rows[j].tags.get(k) == Some(v))
                         {
+                            let r_lbl = if rows[j]
+                                .tags
+                                .get("result")
+                                .is_some_and(|rv| is_result_hidden(rv))
+                                || is_tab2
+                            {
+                                String::new()
+                            } else {
+                                rows[j].label.clone()
+                            };
                             collapsed.push(RenderedRow {
-                                indent: 0,
-                                label: String::new(),
+                                indent: if r_lbl.is_empty() { 0 } else { rows[j].indent },
+                                label: r_lbl,
                                 is_header: false,
                                 tags: rows[j].tags.clone(),
                             });
                             j += 1;
                         }
                         i = j;
+                        continue;
+                    }
+                }
+            } else if is_parent_for_col && has_hidden_colname_row {
+                let mut k = i + 1;
+                while k < rows.len()
+                    && !rows[k].is_header
+                    && !rows[k].tags.get("colname").is_some_and(|cv| {
+                        coll.dim_level_header_hide
+                            .contains(&("colname".to_string(), cv.clone()))
+                    })
+                {
+                    let mut q = tab_tags.clone();
+                    for (tk, tv) in &rows[k].tags {
+                        q.insert(tk.clone(), tv.clone());
+                    }
+                    let any_val = cols.iter().any(|col| {
+                        let mut cq = q.clone();
+                        for (tk, tv) in &col.tags {
+                            cq.insert(tk.clone(), tv.clone());
+                        }
+                        !format_composite_or_item(coll, &cq, is_collect_layout, has_subset, 0).is_empty()
+                    });
+                    if any_val {
+                        break;
+                    }
+                    k += 1;
+                }
+                if let Some(next) = rows.get(k) {
+                    let next_col_hidden = next.tags.get("colname").is_some_and(|cv| {
+                        coll.dim_level_header_hide
+                            .contains(&("colname".to_string(), cv.clone()))
+                    });
+                    if !next.is_header && next_col_hidden {
+                        collapsed.push(RenderedRow {
+                            indent: row.indent,
+                            label: row.label.clone(),
+                            is_header: false,
+                            tags: next.tags.clone(),
+                        });
+                        i = k + 1;
                         continue;
                     }
                 }
@@ -2359,6 +2531,62 @@ fn build_panel_grid(
             line_cells.push(text);
         }
         body_cells.push(line_cells);
+    }
+
+    // Prune completely empty leaf rows and orphaned headers when layout mixes compound rows.
+    let has_compound_rows = coll.layout_rows.iter().any(|t| t.factors.len() > 1)
+        || coll.layout_rows.len() > 1;
+    let has_nonempty_row = rows
+        .iter()
+        .enumerate()
+        .any(|(i, r)| !r.is_header && body_cells[i].iter().any(|c| !c.is_empty()));
+    if has_compound_rows && has_nonempty_row && !coll.zerocounts {
+        let mut keep = vec![true; rows.len()];
+        for (i, r) in rows.iter().enumerate() {
+            if !r.is_header && body_cells[i].iter().all(|c| c.is_empty()) {
+                keep[i] = false;
+            }
+        }
+        let mut filtered_rows = Vec::with_capacity(rows.len());
+        let mut filtered_cells = Vec::with_capacity(body_cells.len());
+        for (i, r) in rows.into_iter().enumerate() {
+            if keep[i] {
+                filtered_rows.push(r);
+                filtered_cells.push(std::mem::take(&mut body_cells[i]));
+            }
+        }
+        // Drop any parent header row that now has zero leaf children below it.
+        let mut keep_hdr = vec![true; filtered_rows.len()];
+        for i in 0..filtered_rows.len() {
+            if filtered_rows[i].is_header
+                && !(filtered_rows[i].label.is_empty() && filtered_rows[i].tags.is_empty())
+            {
+                let mut has_child = false;
+                for j in (i + 1)..filtered_rows.len() {
+                    if filtered_rows[j].is_header
+                        && filtered_rows[j].indent <= filtered_rows[i].indent
+                        && !(filtered_rows[j].label.is_empty() && filtered_rows[j].tags.is_empty())
+                    {
+                        break;
+                    }
+                    if !filtered_rows[j].is_header {
+                        has_child = true;
+                        break;
+                    }
+                }
+                if !has_child {
+                    keep_hdr[i] = false;
+                }
+            }
+        }
+        rows = Vec::with_capacity(filtered_rows.len());
+        body_cells = Vec::with_capacity(filtered_cells.len());
+        for (i, r) in filtered_rows.into_iter().enumerate() {
+            if keep_hdr[i] {
+                rows.push(r);
+                body_cells.push(std::mem::take(&mut filtered_cells[i]));
+            }
+        }
     }
 
     // Determine row label text (for `table-reg3`, hide `_r_b`/`_r_se` subrow labels).
@@ -2440,11 +2668,17 @@ fn render_single_panel(
                     line.push_str(text);
                 }
             } else {
+                let merge_dups = !coll.is_from_collect
+                    || coll.col_dups == "center"
+                    || coll.col_dups == "first";
                 let mut j = 0usize;
                 while j < cols.len() {
                     let label = &cols[j].headers[level];
                     let mut end = j + 1;
-                    while end < cols.len() && cols[end].headers[level] == *label && !label.is_empty()
+                    while merge_dups
+                        && end < cols.len()
+                        && cols[end].headers[level] == *label
+                        && !label.is_empty()
                     {
                         end += 1;
                     }
@@ -2535,11 +2769,28 @@ fn format_composite_or_item(
         {
             return String::new();
         }
-        let nfmt = coll
-            .dim_level_nformat
-            .get(&("result".to_string(), "_r_ci".to_string()))
-            .or(coll.global_nformat.as_ref())
-            .map(String::as_str);
+        let mut nfmt: Option<&str> = None;
+        for rule in &coll.cell_rules {
+            if rule_matches_item(rule, query) {
+                if let Some(ref f) = rule.nformat {
+                    nfmt = Some(f.as_str());
+                }
+            }
+        }
+        if nfmt.is_none() {
+            for (dim, lvl) in query {
+                if let Some(f) = coll.dim_level_nformat.get(&(dim.clone(), lvl.clone())) {
+                    nfmt = Some(f.as_str());
+                }
+            }
+        }
+        if nfmt.is_none() {
+            nfmt = coll
+                .dim_level_nformat
+                .get(&("result".to_string(), "_r_ci".to_string()))
+                .or(coll.global_nformat.as_ref())
+                .map(String::as_str);
+        }
         let fmt_bound = |v: f64| -> String {
             if let Some(f) = nfmt {
                 apply_nformat(f, v).trim().to_string()
@@ -2624,12 +2875,32 @@ fn format_composite_or_item(
     // Append attached stars in non-dimension mode.
     if depth == 0 && !text.is_empty() {
         if let (Some(spec), Some(rn)) = (coll.stars_spec.as_ref(), res_name) {
-            if !spec.dimension && spec.attach.iter().any(|a| a == rn) {
-                let mut sq = query.clone();
-                sq.insert("result".to_string(), "stars".to_string());
-                if let Some(star_it) = coll.find_item(&sq) {
-                    if let Some(ref s) = star_it.str_value {
-                        text.push_str(s);
+            if !spec.dimension {
+                if let Some(ai) = spec.attach.iter().position(|a| a == rn) {
+                    let paired = spec.p_results.len() > 1 && spec.attach.len() == spec.p_results.len();
+                    if paired {
+                        let mut pq = query.clone();
+                        pq.insert("result".to_string(), spec.p_results[ai].clone());
+                        if let Some(p_it) = coll.find_item(&pq) {
+                            if p_it.value.is_finite() {
+                                for &(thr, ref lbl) in &spec.thresholds {
+                                    if (thr < 1.0 && p_it.value < thr)
+                                        || (thr >= 1.0 && p_it.value <= thr)
+                                    {
+                                        text.push_str(lbl);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let mut sq = query.clone();
+                        sq.insert("result".to_string(), "stars".to_string());
+                        if let Some(star_it) = coll.find_item(&sq) {
+                            if let Some(ref s) = star_it.str_value {
+                                text.push_str(s);
+                            }
+                        }
                     }
                 }
             }
@@ -2832,15 +3103,32 @@ fn render_collection_html(coll: &Collection, tableonly: bool) -> String {
                 }
             }
         }
-        html.push_str("<table>\n<thead>\n");
-        for level in 0..max_hdr_depth {
-            html.push_str(&format!("<tr><{hdr_tag}></{hdr_tag}>"));
-            for col in &cols {
-                html.push_str(&format!("<{hdr_tag}>{}</{hdr_tag}>", escape_html(&col.headers[level])));
+        if coll.html_useth {
+            html.push_str("<table>\n<thead>\n");
+            for level in 0..max_hdr_depth {
+                html.push_str(&format!("<tr><{hdr_tag}></{hdr_tag}>"));
+                for col in &cols {
+                    html.push_str(&format!(
+                        "<{hdr_tag}>{}</{hdr_tag}>",
+                        escape_html(&col.headers[level])
+                    ));
+                }
+                html.push_str("</tr>\n");
             }
-            html.push_str("</tr>\n");
+            html.push_str("</thead>\n<tbody>\n");
+        } else {
+            html.push_str("<table>\n<tbody>\n");
+            for level in 0..max_hdr_depth {
+                html.push_str(&format!("<tr><{hdr_tag}></{hdr_tag}>"));
+                for col in &cols {
+                    html.push_str(&format!(
+                        "<{hdr_tag}>{}</{hdr_tag}>",
+                        escape_html(&col.headers[level])
+                    ));
+                }
+                html.push_str("</tr>\n");
+            }
         }
-        html.push_str("</thead>\n<tbody>\n");
         for (i, row) in rows.iter().enumerate() {
             if row.is_header && row.label.is_empty() && row.tags.is_empty() {
                 continue;
@@ -3407,6 +3695,20 @@ impl Interpreter {
             || tab_factors.iter().any(|f| f.dim == "colname");
 
         let has_both_cmd_and_stat = !cmd_specs.is_empty() && !stat_specs.is_empty();
+        if row_factors.is_empty() && col_factors.is_empty() && tab_factors.is_empty() && !cmd_specs.is_empty() && stat_specs.is_empty() {
+            row_factors.push(DimFactor {
+                dim: "colname".to_string(),
+                levels: None,
+            });
+            col_factors.push(DimFactor {
+                dim: "command".to_string(),
+                levels: None,
+            });
+            col_factors.push(DimFactor {
+                dim: "result".to_string(),
+                levels: None,
+            });
+        }
         if has_both_cmd_and_stat && has_colname_in_layout && !has_statcmd_in_layout {
             row_factors.push(DimFactor {
                 dim: "statcmd".to_string(),
@@ -3571,8 +3873,44 @@ impl Interpreter {
         coll.zerocounts = zerocounts;
         coll.nototals = nototals;
         coll.totals_dims = totals_dims;
-        if let Some(sn) = style_name {
-            coll.style_name = Some(sn);
+        if let Some(ref sn) = style_name {
+            let is_builtin = matches!(
+                sn.as_str(),
+                "table-1"
+                    | "table-2"
+                    | "table-right"
+                    | "table-tab2"
+                    | "table-reg1"
+                    | "table-reg2"
+                    | "table-reg3"
+                    | "table-reg1-fv1"
+                    | "table-reg2-fv1"
+                    | "style-table"
+                    | "dtable"
+                    | "etable"
+                    | "anova"
+            );
+            if !is_builtin {
+                let mut fname = sn.clone();
+                if !fname.to_ascii_lowercase().ends_with(".stjson") {
+                    fname.push_str(".stjson");
+                }
+                if let Some(path) = self.resolve_path(&fname).ok().filter(|p| p.is_file()) {
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        if let Ok(loaded) = deserialize_collection_json(&content) {
+                            coll.global_nformat = loaded.global_nformat;
+                            coll.global_sformat = loaded.global_sformat;
+                            if coll.global_nformat.is_some() {
+                                coll.has_collect_cell_style = true;
+                            }
+                            coll.row_stack = loaded.row_stack;
+                            coll.showbase = loaded.showbase;
+                            coll.cons_first = loaded.cons_first;
+                        }
+                    }
+                }
+            }
+            coll.style_name = Some(sn.clone());
         }
         if let Some(nf) = global_nformat {
             coll.global_nformat = Some(nf);
@@ -3655,6 +3993,17 @@ impl Interpreter {
 
         // Compute `statistic(...)` items
         if !stat_specs.is_empty() {
+            let all_has_statcmd_dim_pre = col_factors.iter().any(|f| f.dim == "statcmd")
+                || row_factors.iter().any(|f| f.dim == "statcmd");
+            if all_has_statcmd_dim_pre && !cmd_specs.is_empty() {
+                for (ci, cspec) in cmd_specs.iter().enumerate() {
+                    let ck = (ci + 1).to_string();
+                    coll.ensure_dim_level("statcmd", &ck);
+                    if !coll.level_labels.contains_key(&("statcmd".to_string(), ck.clone())) {
+                        coll.set_level_label("statcmd", &ck, cspec.command.clone());
+                    }
+                }
+            }
             let dataset = self.dataset.as_ref().unwrap();
             let subset_for = |combo: &[Option<Cell>]| -> Vec<usize> {
                 active_rows
@@ -3784,7 +4133,7 @@ impl Interpreter {
                         for flv in flevels {
                             let fkey = format!("{}.{vn}", cell_key_string(flv));
                             let flbl = format!(
-                                "{} {}",
+                                "{}={}",
                                 coll.var_labels.get(vn).map(String::as_str).unwrap_or(vn),
                                 lookup_cell_label(dataset, *vcol, flv)
                             );
@@ -3842,13 +4191,16 @@ impl Interpreter {
                                 let sc_key = (cmd_specs.len() + 1).to_string();
                                 tags.insert("statcmd".to_string(), sc_key);
                                 tags.insert("colname".to_string(), vn.clone());
+                                tags.insert("var".to_string(), vn.clone());
                                 let vlbl = coll
                                     .var_labels
                                     .get(vn)
                                     .cloned()
                                     .unwrap_or_else(|| vn.clone());
                                 coll.ensure_dim_level("colname", vn);
-                                coll.set_level_label("colname", vn, vlbl);
+                                coll.set_level_label("colname", vn, vlbl.clone());
+                                coll.ensure_dim_level("var", vn);
+                                coll.set_level_label("var", vn, vlbl);
                             }
                         }
                         coll.upsert_item(CollectionItem {
@@ -3935,57 +4287,117 @@ impl Interpreter {
                     if cspec.explist.is_empty() {
                         // Default: `_r_b` if `r(table)` exists (estimation command), else all r() scalars.
                         if let Some(rtab) = self.r_matrices.get("table").cloned() {
-                            coll.ensure_dim_level("result", "_r_b");
-                            coll.set_level_label("result", "_r_b", default_result_label("_r_b"));
                             let inferred_bases = infer_command_factor_bases(
                                 self.dataset.as_ref(),
                                 &cspec.command,
                                 &rtab.col_names,
                             );
-                            let mut inserted_bases: std::collections::HashSet<String> =
-                                std::collections::HashSet::new();
-                            for j in 0..rtab.cols {
-                                let pname = rtab.col_names.get(j).cloned().unwrap_or_default();
-                                if !pname.contains('#') && is_factor_level_token(&pname) {
-                                    if let Some((_, var)) = pname.split_once('.') {
-                                        if let Some(base_lvl) = inferred_bases.get(var) {
-                                            if inserted_bases.insert(var.to_string()) {
-                                                let bpname = format!("{base_lvl}b.{var}");
-                                                let bplbl = factor_term_label(
-                                                    self.dataset.as_ref(),
-                                                    &bpname,
-                                                );
-                                                coll.ensure_colname_level(&bpname, bplbl);
-                                                let mut btags = base_tags.clone();
-                                                btags.insert("colname".to_string(), bpname);
-                                                btags.insert(
-                                                    "result".to_string(),
-                                                    "_r_b".to_string(),
-                                                );
-                                                coll.upsert_item(CollectionItem {
-                                                    tags: btags,
-                                                    value: 0.0,
-                                                    str_value: None,
-                                                    is_zero_count: false,
-                                                    result_kind: "_r_b".to_string(),
-                                                });
+                            let row_stats = [
+                                (0usize, "_r_b"),
+                                (1, "_r_se"),
+                                (2, "_r_z"),
+                                (3, "_r_p"),
+                                (4, "_r_lb"),
+                                (5, "_r_ub"),
+                            ];
+                            for &(ri, stat_name) in &row_stats {
+                                if ri >= rtab.rows {
+                                    continue;
+                                }
+                                coll.ensure_dim_level("result", stat_name);
+                                if !coll
+                                    .level_labels
+                                    .contains_key(&("result".to_string(), stat_name.to_string()))
+                                {
+                                    coll.set_level_label(
+                                        "result",
+                                        stat_name,
+                                        default_result_label(stat_name),
+                                    );
+                                }
+                                let base_val = if stat_name == "_r_b" || stat_name == "_r_se" {
+                                    0.0
+                                } else {
+                                    f64::NAN
+                                };
+                                let mut inserted_bases: std::collections::HashSet<String> =
+                                    std::collections::HashSet::new();
+                                for j in 0..rtab.cols {
+                                    let pname = rtab.col_names.get(j).cloned().unwrap_or_default();
+                                    if !pname.contains('#') && is_factor_level_token(&pname) {
+                                        if let Some((_, var)) = pname.split_once('.') {
+                                            if let Some(base_lvl) = inferred_bases.get(var) {
+                                                if inserted_bases.insert(var.to_string()) {
+                                                    let bpname = format!("{base_lvl}.{var}");
+                                                    let bplbl = factor_term_label(
+                                                        self.dataset.as_ref(),
+                                                        &bpname,
+                                                    );
+                                                    coll.ensure_colname_level(&bpname, bplbl);
+                                                    coll.base_colnames
+                                                        .insert(bpname.clone(), BaseKind::Factor);
+                                                    let mut btags = base_tags.clone();
+                                                    btags.insert("colname".to_string(), bpname);
+                                                    btags.insert(
+                                                        "result".to_string(),
+                                                        stat_name.to_string(),
+                                                    );
+                                                    coll.upsert_item(CollectionItem {
+                                                        tags: btags,
+                                                        value: base_val,
+                                                        str_value: None,
+                                                        is_zero_count: false,
+                                                        result_kind: stat_name.to_string(),
+                                                    });
+                                                }
                                             }
                                         }
                                     }
+                                    let plbl = factor_term_label(self.dataset.as_ref(), &pname);
+                                    coll.ensure_colname_level(&pname, plbl);
+                                    let mut tags = base_tags.clone();
+                                    tags.insert("colname".to_string(), pname);
+                                    tags.insert("result".to_string(), stat_name.to_string());
+                                    let val = rtab.get(ri, j);
+                                    coll.upsert_item(CollectionItem {
+                                        tags,
+                                        value: val,
+                                        str_value: None,
+                                        is_zero_count: false,
+                                        result_kind: stat_name.to_string(),
+                                    });
                                 }
-                                let plbl = factor_term_label(self.dataset.as_ref(), &pname);
-                                coll.ensure_colname_level(&pname, plbl);
-                                let mut tags = base_tags.clone();
-                                tags.insert("colname".to_string(), pname);
-                                tags.insert("result".to_string(), "_r_b".to_string());
-                                let val = rtab.get(0, j);
-                                coll.upsert_item(CollectionItem {
-                                    tags,
-                                    value: val,
-                                    str_value: None,
-                                    is_zero_count: false,
-                                    result_kind: "_r_b".to_string(),
-                                });
+                            }
+                            if rtab.rows >= 6 {
+                                coll.ensure_dim_level("result", "_r_ci");
+                                if !coll
+                                    .level_labels
+                                    .contains_key(&("result".to_string(), "_r_ci".to_string()))
+                                {
+                                    coll.set_level_label(
+                                        "result",
+                                        "_r_ci",
+                                        default_result_label("_r_ci"),
+                                    );
+                                }
+                            }
+                            if !coll.autolevels.contains_key("result") {
+                                if stat_specs.is_empty() {
+                                    let mut auto = vec!["_r_b".to_string()];
+                                    if rtab.rows > 1 {
+                                        auto.push("_r_se".to_string());
+                                    }
+                                    coll.autolevels.insert("result".to_string(), auto);
+                                } else {
+                                    let mut auto: Vec<String> = Vec::new();
+                                    for sp in &stat_specs {
+                                        if !auto.contains(&sp.stat) {
+                                            auto.push(sp.stat.clone());
+                                        }
+                                    }
+                                    auto.push("_r_b".to_string());
+                                    coll.autolevels.insert("result".to_string(), auto);
+                                }
                             }
                         } else {
                             let mut keys: Vec<String> = self.r_results.keys().cloned().collect();
@@ -3994,7 +4406,12 @@ impl Interpreter {
                                 if let Some(val) = self.r_results.get(&k).and_then(Cell::as_number) {
                                     coll.ensure_dim_level("result", &k);
                                     if !coll.level_labels.contains_key(&("result".to_string(), k.clone())) {
-                                        coll.set_level_label("result", &k, k.clone());
+                                        let lbl = if cmd_word == "ttest" && k == "p" {
+                                            "Two-sided p-value".to_string()
+                                        } else {
+                                            default_result_label(&k)
+                                        };
+                                        coll.set_level_label("result", &k, lbl);
                                     }
                                     let mut tags = base_tags.clone();
                                     tags.insert("result".to_string(), k.clone());
@@ -4177,6 +4594,79 @@ impl Interpreter {
                                         is_zero_count: false,
                                         result_kind: name.clone(),
                                     });
+                                }
+                                CmdExp::NamedMatrixExpr { alias, expr } => {
+                                    let mat = self.eval_matrix_expr(expr)?;
+                                    coll.ensure_dim_level("result", alias);
+                                    if !coll.level_labels.contains_key(&("result".to_string(), alias.clone())) {
+                                        coll.set_level_label("result", alias, alias.clone());
+                                    }
+                                    for r in 0..mat.rows {
+                                        let rname = mat.row_names.get(r).cloned().unwrap_or_default();
+                                        let req = mat.row_eqs.get(r).cloned().unwrap_or_default();
+                                        if !rname.is_empty() {
+                                            coll.ensure_dim_level("rowname", &rname);
+                                            if !coll.level_labels.contains_key(&("rowname".to_string(), rname.clone())) {
+                                                let rlbl = factor_term_label(self.dataset.as_ref(), &rname);
+                                                coll.set_level_label("rowname", &rname, rlbl);
+                                            }
+                                        }
+                                        if !req.is_empty() {
+                                            coll.ensure_dim_level("roweq", &req);
+                                            if !coll.level_labels.contains_key(&("roweq".to_string(), req.clone())) {
+                                                let qlbl = factor_term_label(self.dataset.as_ref(), &req);
+                                                coll.set_level_label("roweq", &req, qlbl);
+                                            }
+                                        }
+                                        for c in 0..mat.cols {
+                                            let raw_cname = mat.col_names.get(c).cloned().unwrap_or_default();
+                                            let raw_ceq = mat.col_eqs.get(c).cloned().unwrap_or_default();
+                                            let (ceq, cname) = if raw_ceq.is_empty() {
+                                                if let Some((eq_p, cn_p)) = raw_cname.split_once(':') {
+                                                    (eq_p.to_string(), cn_p.to_string())
+                                                } else {
+                                                    (String::new(), raw_cname)
+                                                }
+                                            } else {
+                                                (raw_ceq, raw_cname)
+                                            };
+                                            if !cname.is_empty() {
+                                                coll.ensure_dim_level("colname", &cname);
+                                                if !coll.level_labels.contains_key(&("colname".to_string(), cname.clone())) {
+                                                    let clbl = factor_term_label(self.dataset.as_ref(), &cname);
+                                                    coll.set_level_label("colname", &cname, clbl);
+                                                }
+                                            }
+                                            if !ceq.is_empty() {
+                                                coll.ensure_dim_level("coleq", &ceq);
+                                                if !coll.level_labels.contains_key(&("coleq".to_string(), ceq.clone())) {
+                                                    let qlbl = factor_term_label(self.dataset.as_ref(), &ceq);
+                                                    coll.set_level_label("coleq", &ceq, qlbl);
+                                                }
+                                            }
+                                            let mut tags = base_tags.clone();
+                                            tags.insert("result".to_string(), alias.clone());
+                                            if !rname.is_empty() {
+                                                tags.insert("rowname".to_string(), rname.clone());
+                                            }
+                                            if !req.is_empty() {
+                                                tags.insert("roweq".to_string(), req.clone());
+                                            }
+                                            if !cname.is_empty() {
+                                                tags.insert("colname".to_string(), cname.clone());
+                                            }
+                                            if !ceq.is_empty() {
+                                                tags.insert("coleq".to_string(), ceq.clone());
+                                            }
+                                            coll.upsert_item(CollectionItem {
+                                                tags,
+                                                value: mat.get(r, c),
+                                                str_value: None,
+                                                is_zero_count: false,
+                                                result_kind: alias.clone(),
+                                            });
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -4821,7 +5311,10 @@ impl Interpreter {
 
             // 1. Extract all rows of r(table) if available.
             if let Some(ref rtab) = rtab_opt {
-                coll.ensure_dim_level("coleq", "_");
+                let has_eq_prefix = rtab.col_names.iter().any(|n| n.contains(':'));
+                if !has_eq_prefix {
+                    coll.ensure_dim_level("coleq", "_");
+                }
                 coll.ensure_dim_level("colname_remainder", "_");
                 coll.ensure_dim_level("rowname", "_");
                 coll.ensure_dim_level("result_type", "matrix");
@@ -4869,7 +5362,19 @@ impl Interpreter {
                         f64::NAN
                     };
                     for j in 0..rtab.cols {
-                        let pname = rtab.col_names.get(j).cloned().unwrap_or_default();
+                        let raw_pname = rtab.col_names.get(j).cloned().unwrap_or_default();
+                        let (eq_opt, pname) = if let Some((eq, col)) = raw_pname.split_once(':') {
+                            (Some(eq.to_string()), col.to_string())
+                        } else {
+                            (None, raw_pname)
+                        };
+                        if let Some(ref eq) = eq_opt {
+                            coll.ensure_dim_level("coleq", eq);
+                            if !coll.level_labels.contains_key(&("coleq".to_string(), eq.clone())) {
+                                let eqlbl = factor_term_label(self.dataset.as_ref(), eq);
+                                coll.set_level_label("coleq", eq, eqlbl);
+                            }
+                        }
                         if !inserted_inter_bases && pname.contains('#') {
                             inserted_inter_bases = true;
                             for (iname, flag) in &interaction_bases {
@@ -4931,9 +5436,42 @@ impl Interpreter {
                         if is_omit {
                             coll.omit_colnames.insert(clean_pname.clone());
                         }
+                        if clean_pname.contains('#')
+                            && rtab.get(0, j) == 0.0
+                            && (rtab.rows <= 1
+                                || rtab.get(1, j) == 0.0
+                                || !rtab.get(1, j).is_finite())
+                        {
+                            let parts: Vec<&str> = clean_pname.split('#').collect();
+                            if parts.iter().all(|p| is_factor_level_token(p)) {
+                                if let Some(ref ds) = self.dataset {
+                                    let pairs: Vec<(usize, f64)> = parts
+                                        .iter()
+                                        .filter_map(|p| {
+                                            let (lv, v) = p.split_once('.')?;
+                                            let col = ds.column_index(v).ok()?;
+                                            let val = lv.trim_end_matches(['b', 'o', 'n']).parse::<f64>().ok()?;
+                                            Some((col, val))
+                                        })
+                                        .collect();
+                                    if pairs.len() == parts.len()
+                                        && !ds.rows.iter().any(|row| {
+                                            pairs.iter().all(|&(c, v)| {
+                                                row[c].as_number().is_some_and(|rv| (rv - v).abs() < 1e-9)
+                                            })
+                                        })
+                                    {
+                                        coll.empty_colnames.insert(clean_pname.clone());
+                                    }
+                                }
+                            }
+                        }
                         let plbl = factor_term_label(self.dataset.as_ref(), &clean_pname);
                         coll.ensure_colname_level(&clean_pname, plbl);
                         let mut tags = base_tags.clone();
+                        if let Some(ref eq) = eq_opt {
+                            tags.insert("coleq".to_string(), eq.clone());
+                        }
                         tags.insert("colname".to_string(), clean_pname);
                         tags.insert("result".to_string(), stat_name.to_string());
                     coll.upsert_item(CollectionItem::num(
@@ -4977,11 +5515,25 @@ impl Interpreter {
             r_sorted.sort_by(|a, b| a.0.cmp(&b.0));
             for (k, val) in r_sorted {
                 coll.ensure_dim_level("result", &k);
+                let cmd_lbl = match (cmd_word.as_str(), k.as_str()) {
+                    ("summarize", "sd") => Some("Std. dev."),
+                    ("summarize", "min") => Some("Minimum"),
+                    ("summarize", "max") => Some("Maximum"),
+                    ("ranksum", "p") => Some("Two-sided p-value from normal approximation"),
+                    ("ttest", "p") => Some("Two-sided p-value"),
+                    _ => None,
+                };
                 if !coll
                     .level_labels
                     .contains_key(&("result".to_string(), k.clone()))
                 {
-                    coll.set_level_label("result", &k, default_result_label(&k));
+                    coll.set_level_label(
+                        "result",
+                        &k,
+                        cmd_lbl
+                            .map(str::to_string)
+                            .unwrap_or_else(|| default_result_label(&k)),
+                    );
                 }
                 let mut tags = base_tags.clone();
                 tags.insert("result".to_string(), k.clone());
@@ -5327,7 +5879,18 @@ impl Interpreter {
                     let st = store.borrow();
                     let target = name_override.as_deref().unwrap_or(&st.current);
                     st.collections.get(target).map(|c| {
-                        let (txt, kt) = render_collection_with_count(c, false, false);
+                        let (txt, kt) = if c.layout_rows.is_empty() && c.layout_cols.is_empty() {
+                            let mut tmp = c.clone();
+                            if tmp.dim_order.contains_key("colname") {
+                                tmp.raw_rowspec = "colname".to_string();
+                                tmp.layout_rows = parse_collect_layout_spec("colname");
+                            }
+                            tmp.raw_colspec = "result".to_string();
+                            tmp.layout_cols = parse_collect_layout_spec("result");
+                            render_collection_with_count(&tmp, false, false)
+                        } else {
+                            render_collection_with_count(c, false, false)
+                        };
                         (
                             c.name.clone(),
                             c.raw_rowspec.clone(),
@@ -5375,10 +5938,16 @@ impl Interpreter {
                     if let Some(c) = slots.get(1) {
                         coll.raw_colspec = c.clone();
                         coll.layout_cols = parse_collect_layout_spec(c);
+                    } else if slots.len() == 1 {
+                        coll.raw_colspec.clear();
+                        coll.layout_cols.clear();
                     }
                     if let Some(t) = slots.get(2) {
                         coll.raw_tabspec = t.clone();
                         coll.layout_tabs = parse_collect_layout_spec(t);
+                    } else if !slots.is_empty() && slots.len() <= 2 {
+                        coll.raw_tabspec.clear();
+                        coll.layout_tabs.clear();
                     }
                     let (txt, kt) = render_collection_with_count(coll, true, true);
                     Ok((
@@ -5767,6 +6336,18 @@ impl Interpreter {
                                             for lv in lvs.split_whitespace() {
                                                 coll.dim_level_header_hide
                                                     .insert((dname.clone(), lv.to_string()));
+                                                coll.dim_level_header_show
+                                                    .remove(&(dname.clone(), lv.to_string()));
+                                            }
+                                        } else if matches!(
+                                            level_mode,
+                                            Some(LevelDisplayMode::Label | LevelDisplayMode::Value)
+                                        ) {
+                                            for lv in lvs.split_whitespace() {
+                                                coll.dim_level_header_hide
+                                                    .remove(&(dname.clone(), lv.to_string()));
+                                                coll.dim_level_header_show
+                                                    .insert((dname.clone(), lv.to_string()));
                                             }
                                         }
                                     } else {
@@ -5929,6 +6510,7 @@ impl Interpreter {
                             if mode == "stack" {
                                 coll.row_stack = true;
                                 coll.row_split = false;
+                                coll.row_titles_stack = false;
                                 if !has_opts && coll.row_binder.is_none() && !coll.row_nobinder {
                                     coll.row_binder = Some("=".to_string());
                                 }
@@ -5943,6 +6525,12 @@ impl Interpreter {
                                 if let Some(inner) = parse_paren_option(opt, &["delimiter"]) {
                                     coll.row_delimiter =
                                         Some(strip_quotes(inner.trim()).to_string());
+                                } else if olow == "nodelimiter" {
+                                    coll.row_delimiter = Some("   ".to_string());
+                                } else if let Some(inner) = parse_paren_option(opt, &["titles"]) {
+                                    if inner.to_ascii_lowercase().contains("stack") {
+                                        coll.row_titles_stack = true;
+                                    }
                                 } else if let Some(inner) = parse_paren_option(opt, &["binder"]) {
                                     coll.row_binder = Some(strip_quotes(&inner).to_string());
                                     coll.row_nobinder = false;
@@ -6036,6 +6624,7 @@ impl Interpreter {
                         "clear" => {
                             coll.header_styles.clear();
                             coll.dim_level_header_hide.clear();
+                            coll.dim_level_header_show.clear();
                             coll.global_nformat = None;
                             coll.dim_level_nformat.clear();
                             coll.global_sformat = None;
@@ -6048,7 +6637,10 @@ impl Interpreter {
                             coll.style_name = None;
                             coll.has_collect_cell_style = false;
                             coll.row_stack = false;
+                            coll.row_split = false;
+                            coll.row_titles_stack = false;
                             coll.row_delimiter = None;
+                            coll.table_dimdelimiter = ", ".to_string();
                             coll.showbase = ShowBaseMode::All;
                             coll.showempty = true;
                             coll.showomit = true;
@@ -6059,7 +6651,7 @@ impl Interpreter {
                             coll.col_extraspace = 0;
                             coll.html_useth = false;
                             coll.html_bcollapse = true;
-                            coll.tex_centering = false;
+                            coll.tex_centering = true;
                             coll.tex_begintable = true;
                             coll.smcl_wrapnotes = true;
                             coll.txt_wrapnotes = true;
@@ -6108,7 +6700,7 @@ impl Interpreter {
                         }
                         "tex" => {
                             if opt_tokens.is_empty() {
-                                coll.tex_centering = false;
+                                coll.tex_centering = true;
                                 coll.tex_begintable = true;
                             } else {
                                 for opt in &opt_tokens {
@@ -6232,7 +6824,14 @@ impl Interpreter {
                             }
                             Ok(cname)
                         }
-                        "table" => Ok(cname),
+                        "table" => {
+                            for opt in &opt_tokens {
+                                if let Some(v) = parse_paren_option(opt, &["dimdelimiter"]) {
+                                    coll.table_dimdelimiter = strip_quotes(&v).to_string();
+                                }
+                            }
+                            Ok(cname)
+                        }
                         _ => Ok(cname),
                     }
                 })?;
@@ -6595,8 +7194,44 @@ impl Interpreter {
                     }
                     "notes" => {
                         if !quiet {
-                            for (i, n) in coll.notes.iter().enumerate() {
-                                println!("Note {}: {}", i + 1, n.text);
+                            let has_tagged = coll.notes.iter().any(|n| n.fortags.is_some());
+                            if has_tagged {
+                                let common: Vec<&NoteEntry> =
+                                    coll.notes.iter().filter(|n| n.fortags.is_none()).collect();
+                                if !common.is_empty() {
+                                    println!("Common notes:");
+                                    for (i, n) in common.iter().enumerate() {
+                                        println!("  Note {}: {}", i + 1, n.text);
+                                    }
+                                }
+                                let mut groups: Vec<(String, Vec<&NoteEntry>)> = Vec::new();
+                                for n in coll.notes.iter().filter(|n| n.fortags.is_some()) {
+                                    let tag_str = n
+                                        .fortags
+                                        .as_ref()
+                                        .unwrap()
+                                        .iter()
+                                        .map(|(d, lvs)| format!("{d}[{}]", lvs.join(" ")))
+                                        .collect::<Vec<_>>()
+                                        .join("#");
+                                    if let Some((_, list)) =
+                                        groups.iter_mut().find(|(k, _)| k == &tag_str)
+                                    {
+                                        list.push(n);
+                                    } else {
+                                        groups.push((tag_str, vec![n]));
+                                    }
+                                }
+                                for (tag_str, list) in groups {
+                                    println!("Notes for tag: {tag_str}");
+                                    for (i, n) in list.iter().enumerate() {
+                                        println!("  Note {}: {}", i + 1, n.text);
+                                    }
+                                }
+                            } else {
+                                for (i, n) in coll.notes.iter().enumerate() {
+                                    println!("Note {}: {}", i + 1, n.text);
+                                }
                             }
                         }
                         self.set_s_results_pairs(&[
@@ -7502,7 +8137,7 @@ impl Interpreter {
                         shownote,
                     };
                     // Compute star label for each distinct context containing a p-value result.
-                    let mut star_items: Vec<(BTreeMap<String, String>, String)> = Vec::new();
+                    let mut star_items: Vec<(BTreeMap<String, String>, String, String)> = Vec::new();
                     for it in &coll.items {
                         if let Some(res) = it.tags.get("result") {
                             if p_results.iter().any(|pr| pr == res) && it.value.is_finite() {
@@ -7516,7 +8151,7 @@ impl Interpreter {
                                 let mut ctx = it.tags.clone();
                                 ctx.remove("result");
                                 ctx.remove("stars");
-                                star_items.push((ctx, star_lbl));
+                                star_items.push((ctx, res.clone(), star_lbl));
                             }
                         }
                     }
@@ -7531,14 +8166,16 @@ impl Interpreter {
                             .or_default()
                             .level_mode = LevelDisplayMode::Hide;
                         for it in &mut coll.items {
-                            if let Some(res) = it.tags.get("result") {
-                                if attach.iter().any(|a| a == res) {
-                                    it.tags.insert("stars".to_string(), "value".to_string());
-                                }
+                            if it.tags.contains_key("result") {
+                                it.tags.insert("stars".to_string(), "value".to_string());
                             }
                         }
-                        for (ctx, slbl) in star_items {
-                            for att in &attach {
+                        let paired = p_results.len() > 1 && attach.len() == p_results.len();
+                        for (ctx, pres, slbl) in star_items {
+                            for (ai, att) in attach.iter().enumerate() {
+                                if paired && p_results[ai] != pres {
+                                    continue;
+                                }
                                 let mut tags = ctx.clone();
                                 tags.insert("result".to_string(), att.clone());
                                 tags.insert("stars".to_string(), "stars".to_string());
@@ -7554,7 +8191,7 @@ impl Interpreter {
                     } else {
                         coll.ensure_dim_level("result", "stars");
                         coll.set_level_label("result", "stars", "stars".to_string());
-                        for (ctx, slbl) in star_items {
+                        for (ctx, _pres, slbl) in star_items {
                             let mut tags = ctx;
                             tags.insert("result".to_string(), "stars".to_string());
                             coll.upsert_item(CollectionItem {

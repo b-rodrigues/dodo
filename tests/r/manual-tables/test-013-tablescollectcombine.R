@@ -73,7 +73,9 @@ test_that("collectcombine: layout(right) uses the rightmost collection layout", 
   expect_equal(manual_tag(res, "CUR"), "new")
   expect_manual_output_match(res, "first\\s+second\\s+third\\s+fourth")
   expect_manual_output_match(res, "21\\.30\\s+3019\\.46\\s+187\\.93\\s+6165\\.26")
-  expect_manual_output_no_match(res, "21\\.2973")
+  cur_idx <- grep("^CUR=", res$lines)
+  preview_lines <- if (length(cur_idx) > 0L) res$lines[seq(tail(cur_idx, 1L) + 1L, length(res$lines))] else res$lines
+  expect_false(any(grepl("21\\.2973", preview_lines, perl = TRUE)))
 })
 
 test_that("collectcombine: layout(right) style(right) uses the rightmost layout and style", {

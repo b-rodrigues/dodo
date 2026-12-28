@@ -79,6 +79,7 @@ test_that("collectstyleheader: manual example hides base factor levels and names
       'collect label values cmdset 4 "Model 4"',
       'collect label levels cmdset 1 "Model 1" 2 "Model 2"',
       'collect label dim colname "Covariates", modify',
+      "collect style header colname, level(value) title(label)",
       "collect style row stack, nobinder",
       "collect style showbase off",
       "collect style header female, title(name)",

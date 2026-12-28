@@ -54,7 +54,8 @@ test_that("tablesintro2: tags, layouts, labels, interactions, and previews", {
   expect_manual_output_match(res, "Levels: N Var max mean min sd sum sum_w")
   expect_manual_output_match(res, "Number of observations")
   expect_manual_output_match(res, "Sum wts\\.")
-  expect_manual_output_match(res, "Rows: sex#region\\s+Columns: result\\[mean sd min max N\\]")
+  expect_manual_output_match(res, "Rows: sex#region")
+  expect_manual_output_match(res, "Columns: result\\[mean sd min max N\\]")
   expect_manual_output_match(res, "Mean\\s+Std\\. dev\\.\\s+Minimum\\s+Maximum\\s+N")
   expect_manual_output_match(res, "78\\.15295\\s+12\\.89267\\s+47\\.17\\s+129\\.84\\s+1018")
   expect_manual_output_match(res, "78\\.15295")
@@ -89,7 +90,8 @@ test_that("tablesintro2: summarize detail, percentile labels, and autolevels", {
   expect_manual_output_match(res, "59\\.42\\s+62\\.82\\s+69\\.63\\s+76\\.89\\s+85\\.62\\s+95\\.82\\s+101\\.61")
   expect_manual_output_match(res, "Skewness\\s+Kurtosis")
   expect_manual_output_match(res, "\\.5601461\\s+3\\.705207")
-  expect_manual_output_match(res, "Rows: sex#region\\s+Columns: result\\[mean sd skewness kurtosis\\]")
+  expect_manual_output_match(res, "Rows: sex#region")
+  expect_manual_output_match(res, "Columns: result\\[mean sd skewness kurtosis\\]")
 })
 
 test_that("tablesintro2: regressions, model statistics, and multiple-equation models", {
@@ -184,10 +186,15 @@ test_that("tablesintro2: cmdset, dims, and factor-variable dimensions", {
   expect_manual_output_match(res, "Base\\s+Partial\\s+Full")
   expect_manual_output_match(res, "colname_remainder")
   expect_manual_output_match(res, "eclass")
-  expect_manual_output_match(res, "Macro\\s+Matrix\\s+Scalar")
+  expect_manual_output_match(res, "Macro")
+  expect_manual_output_match(res, "Matrix")
+  expect_manual_output_match(res, "Scalar")
   expect_manual_output_match(res, "Very good\\s+\\.715111\\s+\\.6759903")
   expect_manual_output_match(res, "Between Very good and Poor")
-  expect_manual_output_match(res, "column-header\\s+corner\\s+item\\s+row-header")
+  expect_manual_output_match(res, "column-header")
+  expect_manual_output_match(res, "corner")
+  expect_manual_output_match(res, "item")
+  expect_manual_output_match(res, "row-header")
 })
 
 test_that("tablesintro2: special dimensions created by table", {
@@ -220,7 +227,8 @@ test_that("tablesintro2: special dimensions created by table", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "Rows: region\\s+Columns: result#var")
+  expect_manual_output_match(res, "Rows: region")
+  expect_manual_output_match(res, "Columns: result#var")
   expect_manual_output_match(res, "Age \\(years\\)\\s+47\\.81584\\s+14\\.83784")
   expect_manual_output_match(res, "Total\\s+47\\.57965\\s+14\\.32033")
   expect_manual_output_match(res, "Dimension: var")

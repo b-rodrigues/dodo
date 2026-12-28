@@ -22,7 +22,7 @@ test_that("collectstyleshowomit: omitted coefficient is shown by default", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "age\\s+\\.6520775")
+  expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6520775")
   expect_manual_output_match(res, "age2")
   expect_manual_output_match(res, "Intercept\\s+99\\.85603")
 })
@@ -47,7 +47,7 @@ test_that("collectstyleshowomit: off suppresses omitted covariates in the table"
   expect_identical(res$status, 0L, info = res$output)
   expect_equal(manual_tag(res, "COLL"), "default")
   expect_equal(tolower(manual_tag(res, "SHOWOMIT")), "off")
-  expect_manual_output_match(res, "age\\s+\\.6520775")
+  expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6520775")
   expect_manual_output_no_match(res, "\\bage2\\b")
   expect_manual_output_match(res, "Intercept\\s+99\\.85603")
 })

@@ -65,7 +65,7 @@ test_that("collectstylenotes: quick start latex macro and clear are applied", {
   expect_true(file.exists(file.path(res$workdir, "table1.tex")))
   if (file.exists(file.path(res$workdir, "table1.tex"))) {
     tex <- paste(readLines(file.path(res$workdir, "table1.tex"), warn = FALSE), collapse = "\n")
-    expect_true(grepl("\\textbf\\{Data source: NHANES II\\}", tex))
+    expect_true(grepl("\\\\textbf\\{Data source: NHANES II\\}", tex))
   }
 })
 
