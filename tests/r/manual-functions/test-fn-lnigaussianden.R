@@ -5,6 +5,6 @@ test_that("fn lnigaussianden: log inverse Gaussian density", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, log(stata_igaussian_pdf(1.5, 2, 3)))
+  expect_fn_number(res, log(stata_igaussian_pdf(2, 3, 1.5)))
 })
 

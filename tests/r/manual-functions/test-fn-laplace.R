@@ -5,6 +5,6 @@ test_that("fn laplace: Laplace CDF", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, stata_laplace_cdf(1.5, 1, 2))
+  expect_fn_number(res, stata_laplace_cdf(1, 2, 1.5))
 })
 

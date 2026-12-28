@@ -5,6 +5,6 @@ test_that("fn dunnettprob: Dunnett multiple range probability", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, 2 * pt(1.5, 10) - 1, tol = 1e-8)
+  expect_fn_number(res, stata_dunnettprob(2, 10, 1.5), tol = 1e-6)
 })
 

@@ -1,7 +1,7 @@
 # Stata 19 Functions Reference Manual - mindouble()
 test_that("fn mindouble: smallest double", {
   res <- run_manual_example(c(
-    "display \"RESULT=\" + strofreal(mindouble(), \"%21.17g\")"
+    "display \"RESULT=\" + strofreal(mindouble(), \"%25.17g\")"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)

@@ -5,6 +5,6 @@ test_that("fn poissontail: Poisson upper tail", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, stata_poisson_tail(2, 3))
+  expect_fn_number(res, stata_poisson_tail(3, 2))
 })
 

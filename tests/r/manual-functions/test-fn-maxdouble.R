@@ -1,7 +1,7 @@
 # Stata 19 Functions Reference Manual - maxdouble()
 test_that("fn maxdouble: largest double", {
   res <- run_manual_example(c(
-    "display \"RESULT=\" + strofreal(maxdouble(), \"%21.17g\")"
+    "display \"RESULT=\" + strofreal(maxdouble(), \"%25.17g\")"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)

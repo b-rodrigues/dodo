@@ -14,6 +14,7 @@ test_that("fn invvecp: symmetric matrix from upper triangle vector", {
     "display \"M33=\" + strofreal(A[3,3], \"%21.17g\")"  ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  # Per [FN] Matrix functions: invvecp() fills the upper triangle column-by-column.
   expected <- matrix(c(1, 2, 4, 2, 3, 5, 4, 5, 6), 3, 3)
   for (i in seq_len(nrow(expected))) for (j in seq_len(ncol(expected))) {
     expect_fn_number(res, expected[i, j], tag = sprintf("M%d%d", i, j))

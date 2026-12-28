@@ -5,6 +5,6 @@ test_that("fn invigaussian: inverse inverse Gaussian CDF", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, stata_invigaussian(0.25, 2, 3), tol = 1e-6)
+  expect_fn_number(res, stata_invigaussian(2, 3, 0.25), tol = 1e-6)
 })
 

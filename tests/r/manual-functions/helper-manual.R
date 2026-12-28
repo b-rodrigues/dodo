@@ -188,9 +188,10 @@ run_manual_example <- function(code, data = character(), files = list(),
       "corpus", "projects", "intro-stata-econ", "files",
       "stata_tutorial_files", "auto.dta"
     )
-    if (file.exists(auto_path)) {
-      file.copy(auto_path, file.path(wd, "auto.dta"))
+    if (!file.exists(auto_path)) {
+      stop("auto.dta fixture not found at ", auto_path, call. = FALSE)
     }
+    file.copy(auto_path, file.path(wd, "auto.dta"))
     data <- setdiff(data, c("auto", "auto.dta"))
   }
   for (name in data) {
@@ -472,43 +473,43 @@ stata_recode <- function(x, cuts) {
   cuts[if (length(idx)) idx[1] else length(cuts)]
 }
 
-stata_laplace_pdf <- function(x, m, b) {
+stata_laplace_pdf <- function(m, b, x) {
   1 / (2 * b) * exp(-abs(x - m) / b)
 }
 
-stata_laplace_cdf <- function(x, m, b) {
+stata_laplace_cdf <- function(m, b, x) {
   ifelse(x < m, 0.5 * exp((x - m) / b), 1 - 0.5 * exp(-(x - m) / b))
 }
 
-stata_laplace_tail <- function(x, m, b) {
-  1 - stata_laplace_cdf(x, m, b)
+stata_laplace_tail <- function(m, b, x) {
+  1 - stata_laplace_cdf(m, b, x)
 }
 
-stata_invlaplace <- function(p, m, b) {
+stata_invlaplace <- function(m, b, p) {
   ifelse(p <= 0.5, m + b * log(2 * p), m - b * log(2 * (1 - p)))
 }
 
-stata_invlaplacetail <- function(p, m, b) {
+stata_invlaplacetail <- function(m, b, p) {
   ifelse(p <= 0.5, m - b * log(2 * p), m + b * log(2 * (1 - p)))
 }
 
-stata_igaussian_pdf <- function(x, m, a) {
+stata_igaussian_pdf <- function(m, a, x) {
   ifelse(x <= 0, 0, sqrt(a / (2 * pi * x^3)) *
            exp(-a * (x - m)^2 / (2 * m^2 * x)))
 }
 
-stata_igaussian_cdf <- function(x, m, a) {
+stata_igaussian_cdf <- function(m, a, x) {
   ifelse(x <= 0, 0, pnorm(sqrt(a / x) * (x / m - 1)) +
            exp(2 * a / m) * pnorm(-sqrt(a / x) * (x / m + 1)))
 }
 
-stata_igaussian_tail <- function(x, m, a) {
-  ifelse(x <= 0, 1, 1 - stata_igaussian_cdf(x, m, a))
+stata_igaussian_tail <- function(m, a, x) {
+  ifelse(x <= 0, 1, 1 - stata_igaussian_cdf(m, a, x))
 }
 
-stata_invigaussian <- function(p, m, a, tail = FALSE) {
-  f <- if (tail) function(x) stata_igaussian_tail(x, m, a) - p else
-    function(x) stata_igaussian_cdf(x, m, a) - p
+stata_invigaussian <- function(m, a, p, tail = FALSE) {
+  f <- if (tail) function(x) stata_igaussian_tail(m, a, x) - p else
+    function(x) stata_igaussian_cdf(m, a, x) - p
   uniroot(f, c(1e-12, max(10, 20 * m * sqrt(a))), tol = 1e-12)$root
 }
 
@@ -526,7 +527,7 @@ stata_binomial_tail <- function(n, k, p) {
   ifelse(k <= 0, 1, ifelse(k > n, 0, pbinom(k - 1, size = n, prob = p, lower.tail = FALSE)))
 }
 
-stata_poisson_tail <- function(k, m) {
+stata_poisson_tail <- function(m, k) {
   k <- floor(k)
   ifelse(k <= 0, 1, ppois(k - 1, lambda = m, lower.tail = FALSE))
 }
@@ -587,25 +588,25 @@ stata_binormal <- function(h, k, rho) {
   integrate(f, -Inf, h, rel.tol = 1e-10, abs.tol = 1e-12)$value
 }
 
+# Stata 19 `dunnettprob(k, df, x)` (Domain k >= 2) gives the probability that
+# max_{j=1..k} |d_j| <= x where d_j are k many-to-one t-statistics with rho = 1/2.
 stata_dunnettprob <- function(k, df, x) {
   if (x < 0) return(0)
-  if (k == 2) return(2 * pt(x, df) - 1)
-  m <- k - 1
-  cond_scale <- function(s) {
+  cond_scale <- Vectorize(function(s) {
     a <- sqrt(2) * x * s
-    integrate(function(u) (pnorm(u + a) - pnorm(u - a))^m * dnorm(u),
-              -Inf, Inf, rel.tol = 1e-8)$value
-  }
-  integrate(function(s) cond_scale(s) * dchisq(s^2 * df, df) * 2 * s,
-            0, Inf, rel.tol = 1e-8)$value
+    integrate(function(u) (pnorm(u + a) - pnorm(u - a))^k * dnorm(u),
+              -Inf, Inf, rel.tol = 1e-10)$value
+  })
+  integrate(function(s) cond_scale(s) * dchisq(s^2 * df, df) * 2 * df * s,
+            0, Inf, rel.tol = 1e-10)$value
 }
 
 stata_invdunnettprob <- function(k, df, p) {
-  if (k == 2) return(qt((p + 1) / 2, df))
   uniroot(function(x) stata_dunnettprob(k, df, x) - p,
-          c(1e-8, 1e3), tol = 1e-9)$root
+          c(1e-8, 1e3), tol = 1e-10)$root
 }
 
+# Per Stata 19 [FN] String functions: if n < 5 (and no "."), n defaults to 5.
 stata_abbrev <- function(s, n) {
   if (is.na(n)) return(s)
   if (grepl(".", s, fixed = TRUE) && n < 8) n <- 8
@@ -792,9 +793,10 @@ stata_udstrlen <- function(s) {
 
 stata_udsubstr <- function(s, n1, n2) {
   chars <- stringi::stri_split_boundaries(s, type = "character")[[1]]
-  if (is.na(n1) || n1 < 1) return("")
+  if (is.na(n1)) return("")
   start <- as.integer(n1)
-  if (start > length(chars)) return("")
+  if (start < 0L) start <- length(chars) + start + 1L
+  if (start < 1L || start > length(chars)) return("")
   if (is.na(n2)) return(paste(chars[start:length(chars)], collapse = ""))
   remaining <- as.integer(n2)
   out <- character(0)
@@ -905,19 +907,34 @@ stata_datediff <- function(ed1, ed2, su, frac = FALSE) {
   }
   su <- tolower(su)
   if (su == "day") {
-    d <- ed2 - ed1
-    return(if (frac) d else floor(d))
+    # Both datediff() and datediff_frac() return integer day differences.
+    return(as.numeric(trunc(ed2 - ed1)))
   }
   p1 <- stata_ymd(ed1); p2 <- stata_ymd(ed2)
+  add_months_ed <- function(y, mo, d, k) {
+    total <- (y * 12L + (mo - 1L)) + k
+    ny <- total %/% 12L
+    nm <- (total %% 12L) + 1L
+    mdays <- c(31L, if ((ny %% 4L == 0L && ny %% 100L != 0L) || ny %% 400L == 0L) 29L else 28L,
+               31L, 30L, 31L, 30L, 31L, 31L, 30L, 31L, 30L, 31L)
+    nd <- min(d, mdays[nm])
+    as.numeric(as.Date(sprintf("%04d-%02d-%02d", ny, nm, nd)) - as.Date("1960-01-01"))
+  }
   if (su == "month") {
     m <- (p2[["year"]] - p1[["year"]]) * 12L + p2[["month"]] - p1[["month"]]
     if (p2[["day"]] < p1[["day"]]) m <- m - 1L
-    return(as.numeric(m))
+    if (!frac) return(as.numeric(m))
+    anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], m)
+    next_anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], m + 1L)
+    return(as.numeric(m) + (ed2 - anchor) / (next_anchor - anchor))
   }
   y <- p2[["year"]] - p1[["year"]]
   if (p2[["month"]] < p1[["month"]] ||
       (p2[["month"]] == p1[["month"]] && p2[["day"]] < p1[["day"]])) y <- y - 1L
-  as.numeric(y)
+  if (!frac) return(as.numeric(y))
+  anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], y * 12L)
+  next_anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], (y + 1L) * 12L)
+  as.numeric(y) + (ed2 - anchor) / (next_anchor - anchor)
 }
 
 stata_timepart <- function(dt, su) {
@@ -1054,6 +1071,12 @@ stata_gammaptail <- function(a, x) {
 }
 
 stata_halfyearly <- function(s, order = "DMY", year = NULL) {
+  s_trim <- trimws(tolower(s))
+  if (grepl("^[0-9]{4}h[12]$", s_trim)) {
+    yr <- as.integer(substr(s_trim, 1L, 4L))
+    hf <- as.integer(substr(s_trim, 6L, 6L))
+    return((yr - 1960L) * 2L + (hf - 1L))
+  }
   d <- as.Date(s, format = "%d%b%Y")
   if (is.na(d)) d <- as.Date(s, format = "%m/%d/%Y")
   (as.integer(format(d, "%Y")) - 1960L) * 2L +

@@ -5,6 +5,6 @@ test_that("fn laplacetail: Laplace upper tail", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, stata_laplace_tail(1.5, 1, 2))
+  expect_fn_number(res, stata_laplace_tail(1, 2, 1.5))
 })
 

@@ -5,6 +5,6 @@ test_that("fn igaussiantail: inverse Gaussian upper tail", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, stata_igaussian_tail(1.5, 2, 3), tol = 1e-7)
+  expect_fn_number(res, stata_igaussian_tail(2, 3, 1.5), tol = 1e-7)
 })
 
