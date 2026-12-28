@@ -195,7 +195,7 @@ test_that("gsdesign: example 2a Pocock efficacy with nonbinding futility", {
   }
   n1 <- c("27", "54", "81", "108", "135")
   for (i in 1:5) {
-    expect_manual_output_match(res, manual_gs_row_regex(i, c(n1[i], n1[i], as.character(27 * i))))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(n1[i], n1[i], as.character(2 * 27 * i))))
   }
   expect_equal(manual_num(res, "E2A_STOP"), 2)
   expect_equal(manual_num(res, "E2A_BINDING"), 0)
@@ -232,7 +232,7 @@ test_that("gsdesign: example 2b Pocock efficacy with binding futility", {
   }
   n1 <- c("26", "52", "78", "104", "130")
   for (i in 1:5) {
-    expect_manual_output_match(res, manual_gs_row_regex(i, c(n1[i], n1[i], as.character(26 * i))))
+    expect_manual_output_match(res, manual_gs_row_regex(i, c(n1[i], n1[i], as.character(2 * 26 * i))))
   }
   expect_equal(manual_num(res, "E2B_STOP"), 2)
   expect_equal(manual_num(res, "E2B_BINDING"), 1)

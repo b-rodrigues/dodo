@@ -5,6 +5,7 @@ mod distributions;
 mod errors;
 mod expression;
 mod graphics;
+mod gs;
 mod help;
 mod interpreter;
 mod lexer;
