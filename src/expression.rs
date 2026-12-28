@@ -1903,7 +1903,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         if lower == "yearly" {
             return Ok(match nums.first() {
-                Some(&y) => Cell::Number(y as f64),
+                Some(&y) => Cell::Number(apply_century(y) as f64),
                 None => Cell::Missing,
             });
         }
@@ -1916,15 +1916,22 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         let x = eval_expr(&args[0], env)?;
         let a = eval_expr(&args[1], env)?;
         let b = eval_expr(&args[2], env)?;
-        let (Some(xv), Some(av), Some(bv)) = (x.as_number(), a.as_number(), b.as_number()) else {
-            return Ok(x);
-        };
-        if !xv.is_finite() {
-            return Ok(x);
+        if matches!(x, Cell::String(_))
+            || matches!(a, Cell::String(_))
+            || matches!(b, Cell::String(_))
+        {
+            return Err(crate::errors::rc_err(109, "type mismatch"));
         }
-        let lo = if av.is_finite() { av } else { xv };
-        let hi = if bv.is_finite() { bv } else { xv };
-        return Ok(Cell::Number(xv.max(lo).min(hi)));
+        if matches!(x, Cell::Missing | Cell::ExtendedMissing(_)) {
+            return Ok(Cell::Missing);
+        }
+        let (Some(xv), Some(av), Some(bv)) = (x.as_number(), a.as_number(), b.as_number()) else {
+            return Ok(Cell::Missing);
+        };
+        if !xv.is_finite() || !av.is_finite() || !bv.is_finite() || av > bv {
+            return Ok(Cell::Missing);
+        }
+        return Ok(Cell::Number(xv.max(av).min(bv)));
     }
 
     if lower == "age" || lower == "age_frac" {
@@ -3161,22 +3168,15 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Ok(Cell::Missing);
             };
             let dow_str = string_arg(&values, 2)?.trim().to_ascii_lowercase();
-            let target_dow = if dow_str.starts_with("sun") {
-                0
-            } else if dow_str.starts_with("mon") {
-                1
-            } else if dow_str.starts_with("tue") {
-                2
-            } else if dow_str.starts_with("wed") {
-                3
-            } else if dow_str.starts_with("thu") {
-                4
-            } else if dow_str.starts_with("fri") {
-                5
-            } else if dow_str.starts_with("sat") {
-                6
-            } else {
-                return Ok(Cell::Missing);
+            let target_dow = match dow_str.as_str() {
+                "su" | "sun" | "sunday" => 0,
+                "mo" | "mon" | "monday" => 1,
+                "tu" | "tue" | "tuesday" => 2,
+                "we" | "wed" | "wednesday" => 3,
+                "th" | "thu" | "thursday" => 4,
+                "fr" | "fri" | "friday" => 5,
+                "sa" | "sat" | "saturday" => 6,
+                _ => return Ok(Cell::Missing),
             };
             let Some(first) = stata_mdy(m.floor() as i32, 1, y.floor() as i32) else {
                 return Ok(Cell::Missing);
@@ -5131,11 +5131,18 @@ pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> 
         if !val.is_finite() {
             return ".".to_string();
         }
-        let cname = body[2..].split(':').next().unwrap_or("").trim();
+        let (cname, detail_opt) = match body[2..].split_once(':') {
+            Some((c, d)) => (c.trim(), Some(d.trim())),
+            None => (body[2..].trim(), None),
+        };
         let cal_opt = dir.and_then(|d| load_stbcal_from_dir(cname, d));
         if let Some(cal) = cal_opt {
             if let Some(td) = cal.dofb(val) {
-                return format_with_stata_fmt(td, "%td");
+                let td_fmt = match detail_opt {
+                    Some(d) if !d.is_empty() => format!("%td{d}"),
+                    _ => "%td".to_string(),
+                };
+                return format_with_stata_fmt(td, &td_fmt);
             }
         }
         return format!("{val}");

@@ -5073,17 +5073,19 @@ pub(super) fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
                 return ".".to_string();
             }
             let trimmed_fmt = fmt.trim();
-            if trimmed_fmt.ends_with('c')
-                || trimmed_fmt.ends_with('C')
-                || trimmed_fmt.starts_with("%td")
-                || trimmed_fmt.starts_with("%tc")
-                || trimmed_fmt.starts_with("%tm")
-                || trimmed_fmt.starts_with("%tq")
-                || trimmed_fmt.starts_with("%th")
-                || trimmed_fmt.starts_with("%tw")
-                || trimmed_fmt.starts_with("%ty")
-                || trimmed_fmt.starts_with("%-td")
-                || trimmed_fmt.starts_with("%-tc")
+            let low_fmt = trimmed_fmt.to_ascii_lowercase();
+            if low_fmt.ends_with('c')
+                || low_fmt.starts_with("%td")
+                || low_fmt.starts_with("%tc")
+                || low_fmt.starts_with("%tb")
+                || low_fmt.starts_with("%tm")
+                || low_fmt.starts_with("%tq")
+                || low_fmt.starts_with("%th")
+                || low_fmt.starts_with("%tw")
+                || low_fmt.starts_with("%ty")
+                || low_fmt.starts_with("%-td")
+                || low_fmt.starts_with("%-tc")
+                || low_fmt.starts_with("%-tb")
             {
                 let s = crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
                 if !s.is_empty() {

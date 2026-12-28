@@ -85,20 +85,25 @@ manual_data_path <- function(name) {
     options(timeout = max(old_timeout, 120))
     on.exit(options(timeout = old_timeout), add = TRUE)
     err <- NULL
-    ok <- tryCatch(
-      {
-        utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
-        TRUE
-      },
-      error = function(e) {
-        err <<- conditionMessage(e)
-        FALSE
-      },
-      warning = function(w) {
-        err <<- conditionMessage(w)
-        FALSE
-      }
-    )
+    ok <- FALSE
+    for (attempt in 1:3) {
+      ok <- tryCatch(
+        {
+          utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
+          file.exists(tmp) && file.info(tmp)$size > 0
+        },
+        error = function(e) {
+          err <<- conditionMessage(e)
+          FALSE
+        },
+        warning = function(w) {
+          err <<- conditionMessage(w)
+          FALSE
+        }
+      )
+      if (ok) break
+      Sys.sleep(attempt)
+    }
     if (!ok || !file.exists(tmp) || file.info(tmp)$size == 0) {
       unlink(tmp)
       stop(
@@ -162,38 +167,46 @@ run_manual_example <- function(code, data = character(), files = list(),
                                dfs = list(), quiet = FALSE) {
   wd <- tempfile("dodo-manual-")
   dir.create(wd, recursive = TRUE)
-  # The in-repo auto.dta fixture is used by collection-principles examples.
-  auto_path <- file.path(
-    rhea::repo_root(),
-    "corpus", "projects", "intro-stata-econ", "files",
-    "stata_tutorial_files", "auto.dta"
+  tryCatch(
+    {
+      # The in-repo auto.dta fixture is used by collection-principles examples.
+      auto_path <- file.path(
+        rhea::repo_root(),
+        "corpus", "projects", "intro-stata-econ", "files",
+        "stata_tutorial_files", "auto.dta"
+      )
+      if (file.exists(auto_path)) {
+        file.copy(auto_path, file.path(wd, "auto.dta"))
+      }
+      for (name in data) {
+        src <- manual_data_path(name)
+        file.copy(src, file.path(wd, basename(src)))
+      }
+      for (name in names(files)) {
+        dest <- file.path(wd, name)
+        dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+        writeLines(files[[name]], dest)
+      }
+      for (name in names(dfs)) {
+        dest <- file.path(wd, paste0(name, ".dta"))
+        haven::write_dta(dfs[[name]], dest)
+      }
+      script_path <- file.path(wd, "test.do")
+      writeLines(code, script_path)
+      res <- rhea::run_dodo(
+        script = script_path,
+        workdir = wd,
+        quiet = quiet,
+        extra_args = "--allow-gui-noop"
+      )
+      res$workdir <- wd
+      res
+    },
+    error = function(e) {
+      unlink(wd, recursive = TRUE)
+      stop(e)
+    }
   )
-  if (file.exists(auto_path)) {
-    file.copy(auto_path, file.path(wd, "auto.dta"))
-  }
-  for (name in data) {
-    src <- manual_data_path(name)
-    file.copy(src, file.path(wd, basename(src)))
-  }
-  for (name in names(files)) {
-    dest <- file.path(wd, name)
-    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
-    writeLines(files[[name]], dest)
-  }
-  for (name in names(dfs)) {
-    dest <- file.path(wd, paste0(name, ".dta"))
-    haven::write_dta(dfs[[name]], dest)
-  }
-  script_path <- file.path(wd, "test.do")
-  writeLines(code, script_path)
-  res <- rhea::run_dodo(
-    script = script_path,
-    workdir = wd,
-    quiet = quiet,
-    extra_args = "--allow-gui-noop"
-  )
-  res$workdir <- wd
-  res
 }
 
 # Convenience wrapper for a simple two-variable regression on nhanes2, which is

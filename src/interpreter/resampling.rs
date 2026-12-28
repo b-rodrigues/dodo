@@ -1717,6 +1717,12 @@ impl Interpreter {
         }
         if include_subsets && !by_cols.is_empty() {
             let n_by = by_cols.len();
+            if n_by > 16 {
+                return Err(rc_err(
+                    198,
+                    "statsby: too many variables in by() for option subsets",
+                ));
+            }
             // Add proper non-empty subsets (e.g. for (a, b): (a, .), (., b))
             if n_by > 1 {
                 for mask in (1usize..(1 << n_by) - 1).rev() {

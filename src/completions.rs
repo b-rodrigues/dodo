@@ -49,7 +49,7 @@ const REPL_FLAGS: &[&str] = &[
     "--help",
 ];
 const PKG_FLAGS: &[&str] = &["--config", "--force", "--help"];
-const HELP_FLAGS: &[&str] = &["--open", "--list", "--search", "--help"];
+const HELP_FLAGS: &[&str] = &["--open", "--list", "-l", "--search", "-s", "--help"];
 
 pub fn generate(shell: Shell) -> String {
     let topics = all_topic_names().join(" ");
@@ -81,16 +81,18 @@ fn generate_bash(topics: &str) -> String {
     fi
 
     local subcmd=""
+    local subcmd_idx=0
     local i
     for ((i=1; i<cword; i++)); do
         case "${{words[i]}}" in
-            -e|--execute|--config|--workdir|--username|--stata-version|--max-obs|--max-loop-iters|--timeout-secs|--name|--history|--search)
+            -e|--execute|--config|--workdir|--username|--stata-version|--max-obs|--max-loop-iters|--timeout-secs|--name|--history|--search|-s)
                 ((i++))
                 ;;
             -*)
                 ;;
             *)
                 subcmd="${{words[i]}}"
+                subcmd_idx=$i
                 break
                 ;;
         esac
@@ -139,7 +141,14 @@ fn generate_bash(topics: &str) -> String {
             COMPREPLY=( $(compgen -W "{repl_flags}" -- "$cur") )
             ;;
         pkg)
-            if [[ "$cword" -eq 2 ]]; then
+            local pkg_sub=""
+            for ((i=subcmd_idx+1; i<cword; i++)); do
+                if [[ "${{words[i]}}" == "list" || "${{words[i]}}" == "sync" ]]; then
+                    pkg_sub="${{words[i]}}"
+                    break
+                fi
+            done
+            if [[ -z "$pkg_sub" && "$cur" != -* ]]; then
                 COMPREPLY=( $(compgen -W "list sync" -- "$cur") )
             else
                 COMPREPLY=( $(compgen -W "{pkg_flags}" -- "$cur") )

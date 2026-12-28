@@ -960,7 +960,7 @@ fn validate_stata_nformat(fmt: &str) -> Result<(), String> {
         Some((w, d)) => (w, Some(d)),
         None => (spec, None),
     };
-    if !w_str.bytes().all(|b| b.is_ascii_digit()) {
+    if w_str.is_empty() || !w_str.bytes().all(|b| b.is_ascii_digit()) {
         return Err(rc_err(120, format!("invalid %format: {fmt}")));
     }
     if let Some(d) = d_str {
@@ -3280,6 +3280,8 @@ fn latex_escape(s: &str) -> String {
             '_' => out.push_str("\\_"),
             '{' => out.push_str("\\{"),
             '}' => out.push_str("\\}"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
             other => out.push(other),
         }
     }
@@ -3293,71 +3295,93 @@ fn render_collection_tex(coll: &Collection, tableonly: bool) -> String {
     if !tableonly {
         out.push_str("\\documentclass{article}\n\\begin{document}\n");
     }
-    if coll.tex_begintable {
-        out.push_str("\\begin{table}[!h]\n");
+    let mut panel_specs: Vec<(String, BTreeMap<String, String>)> = Vec::new();
+    for term in &coll.layout_tabs {
+        expand_tab_factors(
+            coll,
+            &term.factors,
+            Vec::new(),
+            BTreeMap::new(),
+            false,
+            &mut panel_specs,
+        );
     }
-    if coll.tex_centering {
-        out.push_str("\\centering\n");
+    if panel_specs.is_empty() {
+        panel_specs.push((String::new(), BTreeMap::new()));
     }
-    if let Some(ref t) = coll.title {
-        if !t.is_empty() {
-            let esc = latex_escape(t);
-            if let Some(ref mac) = coll.title_latex {
+
+    for (panel_title, tab_tags) in &panel_specs {
+        if coll.tex_begintable {
+            out.push_str("\\begin{table}[!h]\n");
+        }
+        if coll.tex_centering {
+            out.push_str("\\centering\n");
+        }
+        if let Some(ref t) = coll.title {
+            if !t.is_empty() {
+                let esc = latex_escape(t);
+                if let Some(ref mac) = coll.title_latex {
+                    out.push_str(&format!("\\{mac}{{{esc}}}\\\\\n"));
+                } else if coll.title_bold {
+                    out.push_str(&format!("\\textbf{{{esc}}}\\\\\n"));
+                } else {
+                    out.push_str(&format!("{esc}\\\\\n"));
+                }
+            }
+        }
+        if !panel_title.is_empty() {
+            out.push_str(&format!("{}\\\\\n", latex_escape(panel_title)));
+        }
+        let (cols, rows, body_cells, row_labels, _, _) =
+            build_panel_grid(coll, false, tab_tags, has_subset);
+        let col_spec = format!("l{}", "r".repeat(cols.len()));
+        out.push_str(&format!("\\begin{{tabular}}{{{col_spec}}}\n\\hline\n"));
+        let max_hdr_depth = cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
+        for level in 0..max_hdr_depth {
+            let mut line = String::new();
+            for col in &cols {
+                line.push_str(" & ");
+                line.push_str(&latex_escape(&col.headers[level]));
+            }
+            line.push_str(" \\\\\n");
+            out.push_str(&line);
+        }
+        out.push_str("\\hline\n");
+        for (i, row) in rows.iter().enumerate() {
+            if row.is_header && row.label.is_empty() && row.tags.is_empty() {
+                continue;
+            }
+            let mut line = latex_escape(&row_labels[i]);
+            if row.is_header {
+                for _ in &cols {
+                    line.push_str(" & ");
+                }
+            } else {
+                for cell in &body_cells[i] {
+                    line.push_str(" & ");
+                    line.push_str(&latex_escape(cell));
+                }
+            }
+            line.push_str(" \\\\\n");
+            out.push_str(&line);
+        }
+        out.push_str("\\hline\n\\end{tabular}\n");
+        for n in &coll.notes {
+            if !note_matches_tags(n, tab_tags) {
+                continue;
+            }
+            let esc = latex_escape(&n.text);
+            if let Some(ref mac) = coll.notes_latex {
                 out.push_str(&format!("\\{mac}{{{esc}}}\\\\\n"));
-            } else if coll.title_bold {
+            } else if coll.notes_bold {
                 out.push_str(&format!("\\textbf{{{esc}}}\\\\\n"));
             } else {
                 out.push_str(&format!("{esc}\\\\\n"));
             }
         }
-    }
-    let tab_tags = BTreeMap::new();
-    let (cols, rows, body_cells, row_labels, _, _) =
-        build_panel_grid(coll, false, &tab_tags, has_subset);
-    let col_spec = format!("l{}", "r".repeat(cols.len()));
-    out.push_str(&format!("\\begin{{tabular}}{{{col_spec}}}\n\\hline\n"));
-    let max_hdr_depth = cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
-    for level in 0..max_hdr_depth {
-        let mut line = String::new();
-        for col in &cols {
-            line.push_str(" & ");
-            line.push_str(&latex_escape(&col.headers[level]));
+        if coll.tex_begintable {
+            out.push_str("\\end{table}\n");
         }
-        line.push_str(" \\\\\n");
-        out.push_str(&line);
-    }
-    out.push_str("\\hline\n");
-    for (i, row) in rows.iter().enumerate() {
-        if row.is_header && row.label.is_empty() && row.tags.is_empty() {
-            continue;
-        }
-        let mut line = latex_escape(&row_labels[i]);
-        if row.is_header {
-            for _ in &cols {
-                line.push_str(" & ");
-            }
-        } else {
-            for cell in &body_cells[i] {
-                line.push_str(" & ");
-                line.push_str(&latex_escape(cell));
-            }
-        }
-        line.push_str(" \\\\\n");
-        out.push_str(&line);
-    }
-    out.push_str("\\hline\n\\end{tabular}\n");
-    for n in &coll.notes {
-        let esc = latex_escape(&n.text);
-        if let Some(ref mac) = coll.notes_latex {
-            out.push_str(&format!("\\{mac}{{{esc}}}\\\\\n"));
-        } else if coll.notes_bold {
-            out.push_str(&format!("\\textbf{{{esc}}}\\\\\n"));
-        } else {
-            out.push_str(&format!("{esc}\\\\\n"));
-        }
-    }
-    if coll.tex_begintable {
-        out.push_str("\\end{table}\n");
     }
     if !tableonly {
         out.push_str("\\end{document}\n");
@@ -5210,7 +5234,7 @@ impl Interpreter {
                         .unwrap_or(f64::NAN);
                     let z = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
                     let p = if z.is_finite() {
-                        2.0 * (1.0 - crate::regression::normal_cdf(z.abs()))
+                        2.0 * crate::regression::normal_cdf(-z.abs())
                     } else {
                         f64::NAN
                     };
@@ -7544,8 +7568,20 @@ impl Interpreter {
                     "xlsx" => {
                         let has_subset = term_has_subset_filter(&coll.layout_rows)
                             || term_has_subset_filter(&coll.layout_cols);
-                        let (cols, rows, body_cells, row_labels, _, _) =
-                            build_panel_grid(&coll, false, &BTreeMap::new(), has_subset);
+                        let mut panel_specs: Vec<(String, BTreeMap<String, String>)> = Vec::new();
+                        for term in &coll.layout_tabs {
+                            expand_tab_factors(
+                                &coll,
+                                &term.factors,
+                                Vec::new(),
+                                BTreeMap::new(),
+                                false,
+                                &mut panel_specs,
+                            );
+                        }
+                        if panel_specs.is_empty() {
+                            panel_specs.push((String::new(), BTreeMap::new()));
+                        }
                         let mut wb = rust_xlsxwriter::Workbook::new();
                         let ws = wb.add_worksheet();
                         if let Some(ref sn) = sheet_name {
@@ -7559,32 +7595,47 @@ impl Interpreter {
                                 r_idx += 1;
                             }
                         }
-                        let max_hdr_depth = cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
-                        for level in 0..max_hdr_depth {
-                            for (j, col) in cols.iter().enumerate() {
-                                ws.write_string(r_idx, (j + 1) as u16, &col.headers[level])
+                        for (p_idx, (panel_title, tab_tags)) in panel_specs.iter().enumerate() {
+                            if p_idx > 0 {
+                                r_idx += 1;
+                            }
+                            if !panel_title.is_empty() {
+                                ws.write_string(r_idx, 0, panel_title)
                                     .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                r_idx += 1;
                             }
-                            r_idx += 1;
-                        }
-                        for (i, row) in rows.iter().enumerate() {
-                            if row.is_header && row.label.is_empty() && row.tags.is_empty() {
-                                continue;
+                            let (cols, rows, body_cells, row_labels, _, _) =
+                                build_panel_grid(&coll, false, tab_tags, has_subset);
+                            let max_hdr_depth =
+                                cols.iter().map(|c| c.headers.len()).max().unwrap_or(1);
+                            for level in 0..max_hdr_depth {
+                                for (j, col) in cols.iter().enumerate() {
+                                    ws.write_string(r_idx, (j + 1) as u16, &col.headers[level])
+                                        .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                }
+                                r_idx += 1;
                             }
-                            ws.write_string(r_idx, 0, &row_labels[i])
-                                .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
-                            if !row.is_header {
-                                for (j, cell) in body_cells[i].iter().enumerate() {
-                                    if let Ok(v) = cell.trim().parse::<f64>() {
-                                        ws.write_number(r_idx, (j + 1) as u16, v)
-                                            .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
-                                    } else {
-                                        ws.write_string(r_idx, (j + 1) as u16, cell)
-                                            .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                            for (i, row) in rows.iter().enumerate() {
+                                if row.is_header && row.label.is_empty() && row.tags.is_empty() {
+                                    continue;
+                                }
+                                ws.write_string(r_idx, 0, &row_labels[i])
+                                    .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                if !row.is_header {
+                                    for (j, cell) in body_cells[i].iter().enumerate() {
+                                        if let Ok(v) = cell.trim().parse::<f64>() {
+                                            ws.write_number(r_idx, (j + 1) as u16, v).map_err(
+                                                |e| rc_err(603, format!("xlsx error: {e}")),
+                                            )?;
+                                        } else {
+                                            ws.write_string(r_idx, (j + 1) as u16, cell).map_err(
+                                                |e| rc_err(603, format!("xlsx error: {e}")),
+                                            )?;
+                                        }
                                     }
                                 }
+                                r_idx += 1;
                             }
-                            r_idx += 1;
                         }
                         wb.save(&path)
                             .map_err(|e| rc_err(603, format!("could not write {filename}: {e}")))?;
@@ -7628,39 +7679,63 @@ impl Interpreter {
                         } else if ext == "md" {
                             let has_subset = term_has_subset_filter(&coll.layout_rows)
                                 || term_has_subset_filter(&coll.layout_cols);
-                            let (cols, rows, body_cells, row_labels, _, _) =
-                                build_panel_grid(&coll, false, &BTreeMap::new(), has_subset);
+                            let mut panel_specs: Vec<(String, BTreeMap<String, String>)> =
+                                Vec::new();
+                            for term in &coll.layout_tabs {
+                                expand_tab_factors(
+                                    &coll,
+                                    &term.factors,
+                                    Vec::new(),
+                                    BTreeMap::new(),
+                                    false,
+                                    &mut panel_specs,
+                                );
+                            }
+                            if panel_specs.is_empty() {
+                                panel_specs.push((String::new(), BTreeMap::new()));
+                            }
                             let mut md = String::new();
                             if let Some(ref t) = coll.title {
                                 if !t.is_empty() {
                                     md.push_str(&format!("{t}\n\n"));
                                 }
                             }
-                            let hdr: Vec<String> = std::iter::once(String::new())
-                                .chain(cols.iter().map(|c| {
-                                    escape_md_cell(
-                                        c.headers.last().map(String::as_str).unwrap_or_default(),
-                                    )
-                                }))
-                                .collect();
-                            md.push_str(&format!("| {} |\n", hdr.join(" | ")));
-                            md.push_str(&format!(
-                                "| {} |\n",
-                                std::iter::repeat_n("---", hdr.len())
-                                    .collect::<Vec<_>>()
-                                    .join(" | ")
-                            ));
-                            for (i, row) in rows.iter().enumerate() {
-                                if row.is_header && row.label.is_empty() && row.tags.is_empty() {
-                                    continue;
+                            for (p_idx, (panel_title, tab_tags)) in panel_specs.iter().enumerate() {
+                                if p_idx > 0 {
+                                    md.push('\n');
                                 }
-                                let mut cells = vec![escape_md_cell(&row_labels[i])];
-                                if row.is_header {
-                                    cells.extend(vec![String::new(); cols.len()]);
-                                } else {
-                                    cells.extend(body_cells[i].iter().map(|c| escape_md_cell(c)));
+                                if !panel_title.is_empty() {
+                                    md.push_str(&format!("{panel_title}\n\n"));
                                 }
-                                md.push_str(&format!("| {} |\n", cells.join(" | ")));
+                                let (cols, rows, body_cells, row_labels, _, _) =
+                                    build_panel_grid(&coll, false, tab_tags, has_subset);
+                                let hdr: Vec<String> = std::iter::once(String::new())
+                                    .chain(cols.iter().map(|c| {
+                                        escape_md_cell(
+                                            c.headers.last().map(String::as_str).unwrap_or_default(),
+                                        )
+                                    }))
+                                    .collect();
+                                md.push_str(&format!("| {} |\n", hdr.join(" | ")));
+                                md.push_str(&format!(
+                                    "| {} |\n",
+                                    std::iter::repeat_n("---", hdr.len())
+                                        .collect::<Vec<_>>()
+                                        .join(" | ")
+                                ));
+                                for (i, row) in rows.iter().enumerate() {
+                                    if row.is_header && row.label.is_empty() && row.tags.is_empty()
+                                    {
+                                        continue;
+                                    }
+                                    let mut cells = vec![escape_md_cell(&row_labels[i])];
+                                    if row.is_header {
+                                        cells.extend(vec![String::new(); cols.len()]);
+                                    } else {
+                                        cells.extend(body_cells[i].iter().map(|c| escape_md_cell(c)));
+                                    }
+                                    md.push_str(&format!("| {} |\n", cells.join(" | ")));
+                                }
                             }
                             md
                         } else {

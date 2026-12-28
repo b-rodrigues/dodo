@@ -5914,3 +5914,108 @@ fn review_round_premerge_fixes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn review_round_second_tier_fixes() {
+    let dir = temp_dir("review-second-tier");
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+
+    // 1. %tb<cal>:<detail>, yearly() century mask, clip() validation, 2-letter weekday.
+    fs::write(
+        dir.join("simple.stbcal"),
+        "version 19.5\ndateformat dmy\nrange 01nov2011 30nov2011\ncenterdate 01nov2011\nomit dayofweek (Sa Su)\n",
+    )
+    .unwrap();
+    interp
+        .exec_snippet(
+            r#"clear
+set obs 1
+assert string(3, "%tbsimple:CCYY.NN.DD") == "2011.11.04"
+assert yearly("94", "19Y") == 1994
+assert clip(5, 1, 10) == 5
+assert missing(clip(5, ., 10))
+assert missing(clip(5, 10, 2))
+assert firstweekdayofmonth(1, 2000, "Mo") == td(03jan2000)
+"#,
+        )
+        .unwrap();
+    assert_eq!(
+        crate::errors::split_rc(
+            &interp
+                .exec_snippet("scalar _bad_clip = clip(\"a\", 1, 2)\n")
+                .unwrap_err()
+        )
+        .1,
+        Some(109)
+    );
+
+    // 2. input str10(a b), egen ends() multi-char punct() & by: rejection, assertnested precision.
+    interp
+        .exec_snippet(
+            r#"clear
+input str10(first last) double(parent child)
+"Jane" "Doe,Jr;III" 1000000000001 1
+"John" "Smith;Sr,IV" 1000000000002 1
+end
+egen p1 = ends(last), punct(",;")
+assert p1 == "Doe" in 1
+assert p1 == "Smith" in 2
+"#,
+        )
+        .unwrap();
+    assert!(interp.data_changed);
+    assert_eq!(
+        crate::errors::split_rc(
+            &interp
+                .exec_snippet("bysort first: egen p2 = ends(last)\n")
+                .unwrap_err()
+        )
+        .1,
+        Some(190)
+    );
+    assert_eq!(
+        crate::errors::split_rc(
+            &interp
+                .exec_snippet("assertnested parent child\n")
+                .unwrap_err()
+        )
+        .1,
+        Some(459)
+    );
+
+    // 3. Multi-panel `collect export` (.tex & .md) + LaTeX `~` / `^` escaping + matrix hcat user names.
+    interp
+        .exec_snippet(
+            r#"clear
+input g x y
+1 1 2
+1 2 5
+2 1 3
+2 2 7
+end
+collect clear
+collect: bysort g: summarize y
+collect title "Caret ^ and Tilde ~ test"
+collect layout (result[N mean]) () (g)
+collect export panels.tex, tableonly replace
+collect export panels.md, replace
+matrix A = (1, 2)
+matrix colnames A = c1 c5
+matrix B = (3)
+matrix colnames B = c9
+matrix C = A, B
+local cn : colnames C
+assert "`cn'" == "c1 c5 c9"
+"#,
+        )
+        .unwrap();
+    let tex = fs::read_to_string(dir.join("panels.tex")).unwrap();
+    assert!(tex.contains("\\textasciicircum{}"));
+    assert!(tex.contains("\\textasciitilde{}"));
+    assert_eq!(tex.matches("\\begin{tabular}").count(), 2);
+    let md = fs::read_to_string(dir.join("panels.md")).unwrap();
+    assert_eq!(md.matches("| --- |").count(), 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

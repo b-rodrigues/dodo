@@ -753,6 +753,9 @@ impl Interpreter {
         }
 
         if function == "ends" {
+            if self.active_groups.is_some() {
+                return Err(rc_err(190, "egen ends() may not be combined with by"));
+            }
             let mut mode = "head";
             let mut punct = " ".to_string();
             let mut do_trim = false;
@@ -789,6 +792,7 @@ impl Interpreter {
                 let mask = self.selected_mask(ds, &qualifiers)?;
                 let mut out = Vec::with_capacity(ds.row_count());
                 let mut mlen = 1usize;
+                let delim_chars: Vec<char> = punct.chars().collect();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel {
                         out.push(Cell::String(String::new()));
@@ -798,20 +802,33 @@ impl Interpreter {
                         Cell::String(v) => v.as_str(),
                         _ => "",
                     };
-                    let mut res = match mode {
-                        "head" => match s.find(&punct) {
-                            Some(pos) => &s[..pos],
-                            None => s,
-                        },
-                        "tail" => match s.find(&punct) {
-                            Some(pos) => &s[pos + punct.len()..],
-                            None => "",
-                        },
-                        "last" => match s.rfind(&punct) {
-                            Some(pos) => &s[pos + punct.len()..],
-                            None => s,
-                        },
-                        _ => s,
+                    let mut res = if delim_chars.is_empty() {
+                        match mode {
+                            "tail" => "",
+                            _ => s,
+                        }
+                    } else {
+                        match mode {
+                            "head" => match s.find(|c| delim_chars.contains(&c)) {
+                                Some(pos) => &s[..pos],
+                                None => s,
+                            },
+                            "tail" => match s.find(|c| delim_chars.contains(&c)) {
+                                Some(pos) => {
+                                    let ch_len = s[pos..].chars().next().map_or(1, char::len_utf8);
+                                    &s[pos + ch_len..]
+                                }
+                                None => "",
+                            },
+                            "last" => match s.rfind(|c| delim_chars.contains(&c)) {
+                                Some(pos) => {
+                                    let ch_len = s[pos..].chars().next().map_or(1, char::len_utf8);
+                                    &s[pos + ch_len..]
+                                }
+                                None => s,
+                            },
+                            _ => s,
+                        }
                     };
                     if do_trim {
                         res = res.trim();
@@ -3541,9 +3558,22 @@ impl Interpreter {
                 new_rows.push(row);
             }
             if let Some(ds) = self.dataset.as_mut() {
+                let total_obs = ds.rows.len().checked_add(new_rows.len()).ok_or_else(|| {
+                    rc_err(901, "input exceeds maximum observation limit")
+                })?;
+                if total_obs > self.options.max_obs {
+                    return Err(rc_err(
+                        901,
+                        format!(
+                            "input ({total_obs} obs) exceeds max_obs ({})",
+                            self.options.max_obs
+                        ),
+                    ));
+                }
                 if !new_rows.is_empty() {
                     ds.sort_order.clear();
                     ds.sort_preserve_tags.clear();
+                    self.data_changed = true;
                 }
                 ds.rows.extend(new_rows);
             }
@@ -3571,10 +3601,16 @@ impl Interpreter {
                     continue;
                 }
                 if !in_paren
-                    && matches!(
+                    && (matches!(
                         tok.to_ascii_lowercase().as_str(),
                         "byte" | "int" | "long" | "float" | "double"
-                    )
+                    ) || {
+                        let low = tok.to_ascii_lowercase();
+                        low == "strl"
+                            || low.strip_prefix("str").is_some_and(|n| {
+                                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                            })
+                    })
                 {
                     cur_type = Some(tok.to_string());
                     continue;
@@ -3692,6 +3728,16 @@ impl Interpreter {
             }
             rows.push(row);
         }
+        if rows.len() > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!(
+                    "input ({} obs) exceeds max_obs ({})",
+                    rows.len(),
+                    self.options.max_obs
+                ),
+            ));
+        }
         // If dataset already has variables, never silently overwrite it:
         // error with r(110) if any requested variable already exists.
         if let Some(ds) = self.dataset.as_mut() {
@@ -3751,6 +3797,7 @@ impl Interpreter {
                 for (lname, entries) in auto_labels {
                     ds.define_value_label(&lname, &entries, true);
                 }
+                self.data_changed = true;
                 return Ok(());
             }
         }
@@ -3770,6 +3817,7 @@ impl Interpreter {
             ds.define_value_label(&lname, &entries, true);
         }
         self.dataset = Some(ds);
+        self.data_changed = true;
         Ok(())
     }
 

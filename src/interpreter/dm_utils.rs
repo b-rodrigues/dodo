@@ -238,7 +238,7 @@ impl Interpreter {
             let parent_name = &ds.variables[parent_col].name;
             let child_name = &ds.variables[child_col].name;
             for group in &row_groups {
-                let mut map: HashMap<String, String> = HashMap::new();
+                let mut map: HashMap<KeyVal, KeyVal> = HashMap::new();
                 for &r in group {
                     if !mask[r] {
                         continue;
@@ -248,8 +248,8 @@ impl Interpreter {
                     if !include_missing && (pc.is_missing() || cc.is_missing()) {
                         continue;
                     }
-                    let ckey = format_cell_for_display(cc);
-                    let pkey = format_cell_for_display(pc);
+                    let ckey = KeyVal::from_cell(cc);
+                    let pkey = KeyVal::from_cell(pc);
                     if let Some(prev) = map.get(&ckey) {
                         if prev != &pkey {
                             return Err(rc_err(
@@ -2063,6 +2063,7 @@ impl Interpreter {
             let mut n_crlf = 0usize;
             let mut n_cr = 0usize;
             let mut n_blank = 0usize;
+            let mut n_tab = 0usize;
             let mut n_upper = 0usize;
             let mut n_lower = 0usize;
             let mut n_digit = 0usize;
@@ -2099,6 +2100,7 @@ impl Interpreter {
                 cur_len += 1;
                 match b {
                     b' ' => n_blank += 1,
+                    b'\t' => n_tab += 1,
                     b'A'..=b'Z' => n_upper += 1,
                     b'a'..=b'z' => n_lower += 1,
                     b'0'..=b'9' => n_digit += 1,
@@ -2138,6 +2140,9 @@ impl Interpreter {
                 n_blank,
                 if eol_at_eof { "yes" } else { "no" }
             );
+            if n_tab > 0 {
+                println!("    \\t (tab)                    {:>10}", n_tab);
+            }
             println!("  Control characters");
             println!("    \\0                          {:>10}", bytes.iter().filter(|&&b| b == 0).count());
             println!("    binary 0                    {:>10}", bytes.iter().filter(|&&b| b == 0).count());
