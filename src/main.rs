@@ -1,6 +1,7 @@
 mod completions;
 mod config;
 mod dataset;
+mod distributions;
 mod errors;
 mod expression;
 mod graphics;

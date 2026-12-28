@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 thread_local! {
     static LAST_REGEX_CAPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static LAST_REGEX_NAMED_CAPS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 use std::path::Path;
 
@@ -13,11 +14,15 @@ use crate::dataset::{compare_cells, Cell, Dataset};
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::regression::FittedRegression;
 
+#[derive(Clone)]
 pub struct EvalEnv<'a> {
     pub dataset: Option<&'a Dataset>,
     pub row: Option<usize>,
     pub username: &'a str,
     pub cwd: &'a Path,
+    pub workdir: &'a Path,
+    pub sandbox: bool,
+    pub allow_file_io: bool,
     pub group_rows: Option<&'a [usize]>,
     pub group_position: Option<usize>,
     pub group_size: Option<usize>,
@@ -75,6 +80,9 @@ impl<'a> EvalEnv<'a> {
             row: None,
             username,
             cwd,
+            workdir: cwd,
+            sandbox: true,
+            allow_file_io: false,
             group_rows: None,
             group_position: None,
             group_size: None,
@@ -121,6 +129,9 @@ impl<'a> EvalEnv<'a> {
             row: Some(row),
             username,
             cwd,
+            workdir: cwd,
+            sandbox: true,
+            allow_file_io: false,
             group_rows: None,
             group_position: None,
             group_size: None,
@@ -175,6 +186,9 @@ impl<'a> EvalEnv<'a> {
             row: Some(row),
             username,
             cwd,
+            workdir: cwd,
+            sandbox: true,
+            allow_file_io: false,
             group_rows,
             group_position,
             group_size,
@@ -1425,7 +1439,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
                 "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
                 "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
-                "mindouble" => Ok(Cell::Number(-8.988465674311579e307)),
+                "mindouble" => Ok(Cell::Number(-f64::MAX)),
+                "smallestdouble" => Ok(Cell::Number(f64::MIN_POSITIVE)),
+                "pi" => Ok(Cell::Number(std::f64::consts::PI)),
+                "byteorder" => Ok(Cell::Number(if cfg!(target_endian = "little") {
+                    2.0
+                } else {
+                    1.0
+                })),
                 "maxfloat" => Ok(Cell::Number(1.7014117331926443e38)),
                 "minfloat" => Ok(Cell::Number(-1.7014117331926443e38)),
                 "maxlong" => Ok(Cell::Number(2147483620.0)),
@@ -2024,75 +2045,133 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         return Ok(Cell::Number((years as f64) + frac));
     }
 
-    if lower == "frval" {
-        if args.len() != 2 && args.len() != 3 {
-            return Err("frval() expects 2 or 3 arguments".to_string());
-        }
-        let first_name = match &args[0] {
-            Expr::Variable(n) => n.as_str(),
-            _ => return Err("frval(): first argument must be a link variable or frame name".to_string()),
-        };
-        let target_var = match &args[1] {
-            Expr::Variable(n) => n.as_str(),
-            _ => return Err("frval(): second argument must be a variable name".to_string()),
-        };
-        let ds = env
-            .dataset
-            .ok_or_else(|| "frval(): no dataset in memory".to_string())?;
-        let row = env
-            .row
-            .ok_or_else(|| "frval(): requires an observation context".to_string())?;
-        // Form 1: `frval(linkvar, var [, unmatched_val])`
-        // Form 2: `frval(framename, var, obs_index)` when `first_name` is not a link var in `ds`
-        let link_col_opt = ds.column_index(first_name).ok().filter(|&col| {
-            let canonical_link = &ds.variables[col].name;
-            let is_link_var = ds.characteristics.iter().any(|c| {
-                matches!(
-                    c.target(),
-                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
-                        if v == canonical_link
-                ) && c.name() == "_frlink_frame"
-            });
-            is_link_var || args.len() == 2
-        });
-        if let Some(link_col) = link_col_opt {
-            let canonical_link = &ds.variables[link_col].name;
-            let frame_name = ds
-                .characteristics
-                .iter()
-                .find(|c| {
-                    matches!(
-                        c.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
-                            if v == canonical_link
-                    ) && c.name() == "_frlink_frame"
-                })
-                .map(|c| c.value().trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(canonical_link.as_str());
-            let target_ds = env
-                .frames
-                .and_then(|fm| fm.get(frame_name))
-                .and_then(|opt| opt.as_ref())
-                .ok_or_else(|| format!("frame {frame_name} not found"))?;
+    if lower == "frval" || lower == "_frval" {
+        if lower == "_frval" {
+            if args.len() != 3 {
+                return Err("_frval() expects 3 arguments".to_string());
+            }
+            let frame_name = match &args[0] {
+                Expr::Variable(n) => n.as_str(),
+                other => {
+                    return Err(format!(
+                        "_frval(): first argument must be a frame name, got {other:?}"
+                    ))
+                }
+            };
+            let target_var = match &args[1] {
+                Expr::Variable(n) => n.as_str(),
+                _ => return Err("_frval(): second argument must be a variable name".to_string()),
+            };
+            let target_ds = if frame_name == env.current_frame {
+                env.dataset
+            } else {
+                env.frames
+                    .and_then(|fm| fm.get(frame_name))
+                    .and_then(|o| o.as_ref())
+            }
+            .ok_or_else(|| format!("frame {frame_name} not found"))?;
             let target_col = target_ds.column_index(target_var)?;
             let is_str = matches!(
                 target_ds.variables[target_col].storage_type,
                 dta::stata::dta::variable_type::VariableType::FixedString(_)
                     | dta::stata::dta::variable_type::VariableType::LongString
             );
-            let obs_num = ds.rows[row][link_col].as_number();
+            let obs_num = eval_expr(&args[2], env)?.as_number();
             return Ok(match obs_num {
-                Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                Some(pos)
+                    if pos.is_finite()
+                        && pos >= 1.0
+                        && (pos as usize) <= target_ds.row_count() =>
+                {
                     target_ds.rows[(pos as usize) - 1][target_col].clone()
                 }
-                _ if args.len() == 3 => eval_expr(&args[2], env)?,
                 _ if is_str => Cell::String(String::new()),
                 _ => Cell::Missing,
             });
         }
+        if args.len() != 2 && args.len() != 3 {
+            return Err("frval() expects 2 or 3 arguments".to_string());
+        }
+        let first_name = match &args[0] {
+            Expr::Variable(n) => n.as_str(),
+            _ => {
+                return Err(
+                    "frval(): first argument must be a link variable or frame name".to_string(),
+                )
+            }
+        };
+        let target_var = match &args[1] {
+            Expr::Variable(n) => n.as_str(),
+            _ => return Err("frval(): second argument must be a variable name".to_string()),
+        };
+        // Form 1: `frval(linkvar, var [, unmatched_val])` when `first_name` is a link var in `ds`
+        if let Some(ds) = env.dataset {
+            let link_col_opt = ds.column_index(first_name).ok().filter(|&col| {
+                let canonical_link = &ds.variables[col].name;
+                let is_link_var = ds.characteristics.iter().any(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                            if v == canonical_link
+                    ) && c.name() == "_frlink_frame"
+                });
+                is_link_var || args.len() == 2
+            });
+            if let Some(link_col) = link_col_opt {
+                let row = env.row.unwrap_or(0);
+                let canonical_link = &ds.variables[link_col].name;
+                let frame_name = ds
+                    .characteristics
+                    .iter()
+                    .find(|c| {
+                        matches!(
+                            c.target(),
+                            dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                                if v == canonical_link
+                        ) && c.name() == "_frlink_frame"
+                    })
+                    .map(|c| c.value().trim())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(canonical_link.as_str());
+                let target_ds = env
+                    .frames
+                    .and_then(|fm| fm.get(frame_name))
+                    .and_then(|opt| opt.as_ref())
+                    .ok_or_else(|| format!("frame {frame_name} not found"))?;
+                let target_col = target_ds.column_index(target_var)?;
+                let is_str = matches!(
+                    target_ds.variables[target_col].storage_type,
+                    dta::stata::dta::variable_type::VariableType::FixedString(_)
+                        | dta::stata::dta::variable_type::VariableType::LongString
+                );
+                let obs_num = ds
+                    .rows
+                    .get(row)
+                    .and_then(|r| r[link_col].as_number());
+                return Ok(match obs_num {
+                    Some(pos)
+                        if pos.is_finite()
+                            && pos >= 1.0
+                            && (pos as usize) <= target_ds.row_count() =>
+                    {
+                        target_ds.rows[(pos as usize) - 1][target_col].clone()
+                    }
+                    _ if args.len() == 3 => eval_expr(&args[2], env)?,
+                    _ if is_str => Cell::String(String::new()),
+                    _ => Cell::Missing,
+                });
+            }
+        }
+        // Form 2: `frval(framename, var, obs_index)`
         if args.len() == 3 {
-            if let Some(target_ds) = env.frames.and_then(|fm| fm.get(first_name)).and_then(|o| o.as_ref()) {
+            let target_ds_opt = if first_name == env.current_frame {
+                env.dataset
+            } else {
+                env.frames
+                    .and_then(|fm| fm.get(first_name))
+                    .and_then(|o| o.as_ref())
+            };
+            if let Some(target_ds) = target_ds_opt {
                 let target_col = target_ds.column_index(target_var)?;
                 let is_str = matches!(
                     target_ds.variables[target_col].storage_type,
@@ -2101,7 +2180,11 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 );
                 let obs_num = eval_expr(&args[2], env)?.as_number();
                 return Ok(match obs_num {
-                    Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                    Some(pos)
+                        if pos.is_finite()
+                            && pos >= 1.0
+                            && (pos as usize) <= target_ds.row_count() =>
+                    {
                         target_ds.rows[(pos as usize) - 1][target_col].clone()
                     }
                     _ if is_str => Cell::String(String::new()),
@@ -2137,6 +2220,15 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
     }
 
+    if lower == "matrix" {
+        if args.len() != 1 {
+            return Err("matrix() expects 1 argument".to_string());
+        }
+        let mut menv = env.clone();
+        menv.dataset = None;
+        return eval_expr(&args[0], &menv);
+    }
+
     if lower == "cond" {
         if args.len() != 3 {
             return Err("cond() expects 3 arguments".to_string());
@@ -2151,7 +2243,24 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
 
     if matches!(
         lower.as_str(),
-        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el" | "mreldif" | "det" | "trace"
+        "colsof"
+            | "rowsof"
+            | "diag0cnt"
+            | "matmissing"
+            | "rownumb"
+            | "colnumb"
+            | "coleqnumb"
+            | "roweqnumb"
+            | "colnfreeparms"
+            | "rownfreeparms"
+            | "issymmetric"
+            | "lnmvnormalden"
+            | "lnwishartden"
+            | "lniwishartden"
+            | "el"
+            | "mreldif"
+            | "det"
+            | "trace"
     ) {
         let empty_map = HashMap::new();
         let resolve_arg_matrix = |arg: &Expr| -> Result<StataMatrix, String> {
@@ -2300,6 +2409,161 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Ok(match found {
                     Some(idx) => Cell::Number((idx + 1) as f64),
                     None => Cell::Missing,
+                });
+            }
+            "coleqnumb" | "roweqnumb" => {
+                if args.len() != 2 {
+                    return Err(format!("{lower}() expects 2 arguments"));
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let raw = match eval_expr(&args[1], env)? {
+                    Cell::String(s) => s,
+                    _ => return Err(format!("{lower}() expects a string equation name")),
+                };
+                let stripped = raw.trim().trim_end_matches(':');
+                let target = if stripped.is_empty() { "_" } else { stripped };
+                let eqs = if lower == "roweqnumb" {
+                    &mat.row_eqs
+                } else {
+                    &mat.col_eqs
+                };
+                let mut eq_num = 0usize;
+                let mut prev: Option<&str> = None;
+                for eq in eqs {
+                    let norm = if eq.is_empty() { "_" } else { eq.as_str() };
+                    if prev != Some(norm) {
+                        eq_num += 1;
+                        prev = Some(norm);
+                    }
+                    if norm == target {
+                        return Ok(Cell::Number(eq_num as f64));
+                    }
+                }
+                return Ok(Cell::Missing);
+            }
+            "colnfreeparms" | "rownfreeparms" => {
+                if args.len() != 1 {
+                    return Err(format!("{lower}() expects 1 argument"));
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let (names, eqs) = if lower == "rownfreeparms" {
+                    (&mat.row_names, &mat.row_eqs)
+                } else {
+                    (&mat.col_names, &mat.col_eqs)
+                };
+                let count = names
+                    .iter()
+                    .zip(eqs.iter())
+                    .filter(|(nm, eq)| nm.starts_with('/') || eq.starts_with('/'))
+                    .count();
+                return Ok(Cell::Number(count as f64));
+            }
+            "issymmetric" => {
+                if args.len() != 1 {
+                    return Err("issymmetric() expects 1 argument".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                if mat.rows != mat.cols {
+                    return Ok(Cell::Number(0.0));
+                }
+                let n = mat.rows;
+                let mut sym = true;
+                'outer: for i in 0..n {
+                    for j in (i + 1)..n {
+                        let a = mat.get(i, j);
+                        let b = mat.get(j, i);
+                        let both_miss =
+                            crate::matrix::is_mat_missing(a) && crate::matrix::is_mat_missing(b);
+                        if !both_miss && a != b {
+                            sym = false;
+                            break 'outer;
+                        }
+                    }
+                }
+                return Ok(Cell::Number(if sym { 1.0 } else { 0.0 }));
+            }
+            "lnmvnormalden" => {
+                if args.len() != 3 {
+                    return Err("lnmvnormalden() expects 3 arguments".to_string());
+                }
+                let m = resolve_arg_matrix(&args[0])?;
+                let v = resolve_arg_matrix(&args[1])?;
+                let x = resolve_arg_matrix(&args[2])?;
+                let k = v.rows;
+                if k == 0 || v.cols != k || m.data.len() != k || x.data.len() != k {
+                    return Err("lnmvnormalden(): conformability error".to_string());
+                }
+                let Some(l) = cholesky_lower(&v) else {
+                    return Ok(Cell::Missing);
+                };
+                let log_det_v: f64 = 2.0 * (0..k).map(|i| l[i * k + i].ln()).sum::<f64>();
+                let diff: Vec<f64> = x
+                    .data
+                    .iter()
+                    .zip(m.data.iter())
+                    .map(|(xi, mi)| xi - mi)
+                    .collect();
+                let y = solve_lower(&l, k, &diff);
+                let quad: f64 = y.iter().map(|yi| yi * yi).sum();
+                let out = -0.5 * ((k as f64) * (2.0 * std::f64::consts::PI).ln() + log_det_v + quad);
+                return Ok(if out.is_finite() {
+                    Cell::Number(out)
+                } else {
+                    Cell::Missing
+                });
+            }
+            "lnwishartden" | "lniwishartden" => {
+                if args.len() != 3 {
+                    return Err(format!("{lower}() expects 3 arguments"));
+                }
+                let Some(df) = eval_expr(&args[0], env)?.as_number() else {
+                    return Ok(Cell::Missing);
+                };
+                let v = resolve_arg_matrix(&args[1])?;
+                let x = resolve_arg_matrix(&args[2])?;
+                let p = v.rows;
+                if p == 0 || v.cols != p || x.rows != p || x.cols != p {
+                    return Err(format!("{lower}(): conformability error"));
+                }
+                if !df.is_finite() || df <= (p - 1) as f64 {
+                    return Ok(Cell::Missing);
+                }
+                let (Some(lv), Some(lx)) = (cholesky_lower(&v), cholesky_lower(&x)) else {
+                    return Ok(Cell::Missing);
+                };
+                let log_det_v: f64 = 2.0 * (0..p).map(|i| lv[i * p + i].ln()).sum::<f64>();
+                let log_det_x: f64 = 2.0 * (0..p).map(|i| lx[i * p + i].ln()).sum::<f64>();
+                let pf = p as f64;
+                let log_c = 0.5 * df * pf * 2.0_f64.ln() + ln_mv_gamma(p, 0.5 * df);
+                let out = if lower == "lnwishartden" {
+                    // tr(V^-1 X) = ||Lv^-1 Lx||_F^2
+                    let mut tr = 0.0_f64;
+                    let mut col_rhs = vec![0.0_f64; p];
+                    for j in 0..p {
+                        for i in 0..p {
+                            col_rhs[i] = lx[i * p + j];
+                        }
+                        let y = solve_lower(&lv, p, &col_rhs);
+                        tr += y.iter().map(|yi| yi * yi).sum::<f64>();
+                    }
+                    0.5 * (df - pf - 1.0) * log_det_x - 0.5 * tr - 0.5 * df * log_det_v - log_c
+                } else {
+                    // tr(V X^-1) = ||Lx^-1 Lv||_F^2
+                    let mut tr = 0.0_f64;
+                    let mut col_rhs = vec![0.0_f64; p];
+                    for j in 0..p {
+                        for i in 0..p {
+                            col_rhs[i] = lv[i * p + j];
+                        }
+                        let y = solve_lower(&lx, p, &col_rhs);
+                        tr += y.iter().map(|yi| yi * yi).sum::<f64>();
+                    }
+                    -0.5 * (df + pf + 1.0) * log_det_x - 0.5 * tr + 0.5 * df * log_det_v - log_c
+                };
+                return Ok(if out.is_finite() {
+                    Cell::Number(out)
+                } else {
+                    Cell::Missing
                 });
             }
             "el" => {
@@ -2677,15 +2941,46 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 Ok(Cell::Missing)
             }
         }
-        "ustrcompare" | "ustrcompareex" => {
+        "ustrcompare" => {
             let s1 = string_arg(&values, 0)?;
             let s2 = string_arg(&values, 1)?;
-            let ord = match s1.cmp(s2) {
-                std::cmp::Ordering::Less => -1.0,
-                std::cmp::Ordering::Equal => 0.0,
-                std::cmp::Ordering::Greater => 1.0,
+            let loc = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let ord = ustr_compare_ex(s1, s2, loc, 3, -1, -1, -1);
+            let val = match ord {
+                Ordering::Less => -1.0,
+                Ordering::Equal => 0.0,
+                Ordering::Greater => 1.0,
             };
-            Ok(Cell::Number(ord))
+            Ok(Cell::Number(val))
+        }
+        "ustrcompareex" => {
+            let s1 = string_arg(&values, 0)?;
+            let s2 = string_arg(&values, 1)?;
+            let loc = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let st_raw = numeric_arg(&values, 3).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let st = if st_raw <= 0 { 3 } else { st_raw };
+            let case_opt = numeric_arg(&values, 4).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let alt_opt = numeric_arg(&values, 8).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let fr_opt = numeric_arg(&values, 9).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let ord = ustr_compare_ex(s1, s2, loc, st, case_opt, alt_opt, fr_opt);
+            let val = match ord {
+                Ordering::Less => -1.0,
+                Ordering::Equal => 0.0,
+                Ordering::Greater => 1.0,
+            };
+            Ok(Cell::Number(val))
         }
         "min" | "max" => {
             // In Stata ([FN] Mathematical functions), min() and max() ignore
@@ -2898,13 +3193,26 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Err("plural() requires 2 or 3 arguments".to_string());
             }
             let n = numeric_arg(&values, 0)?;
-            let is_one = n.is_some_and(|v| v == 1.0);
+            let is_singular = n.is_some_and(|v| v == 1.0 || v == -1.0);
             let s1 = string_arg(&values, 1)?;
             if values.len() >= 3 {
                 let s2 = string_arg(&values, 2)?;
-                Ok(Cell::String(if is_one { s1 } else { s2 }.to_string()))
+                let out = if is_singular {
+                    s1.to_string()
+                } else if let Some(suffix) = s2.strip_prefix('+') {
+                    format!("{s1}{suffix}")
+                } else if let Some(strip) = s2.strip_prefix('-') {
+                    s1.strip_suffix(strip).unwrap_or(s1).to_string()
+                } else {
+                    s2.to_string()
+                };
+                Ok(Cell::String(out))
             } else {
-                Ok(Cell::String(if is_one { "" } else { s1 }.to_string()))
+                Ok(Cell::String(if is_singular {
+                    s1.to_string()
+                } else {
+                    format!("{s1}s")
+                }))
             }
         }
         "d" | "td" => {
@@ -3032,10 +3340,12 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
         },
         "dofc" => match numeric_arg(&values, 0)? {
+            Some(tc) if name == "dofC" => Ok(Cell::Number(tc_leap_to_dhms(tc).0)),
             Some(tc) => Ok(Cell::Number((tc / 86_400_000.0).floor())),
             None => Ok(Cell::Missing),
         },
         "cofd" => match numeric_arg(&values, 0)? {
+            Some(td) if name == "Cofd" => Ok(Cell::Number(tc_to_tc_leap_ms(td.floor() * 86_400_000.0))),
             Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
             None => Ok(Cell::Missing),
         },
@@ -3376,13 +3686,28 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "strlen" | "length" => {
             let s = string_arg(&values, 0)?;
-            // Stata strlen() counts bytes (so "é" has length 2)
-            Ok(Cell::Number(s.len() as f64))
+            // Stata strlen() counts bytes (PUA U+E080..=U+E0FF sentinels represent 1 raw byte)
+            let bytes: usize = s
+                .chars()
+                .map(|c| {
+                    if (0xE080..=0xE0FF).contains(&(c as u32)) {
+                        1
+                    } else {
+                        c.len_utf8()
+                    }
+                })
+                .sum();
+            Ok(Cell::Number(bytes as f64))
         }
-        "ustrlen" | "udstrlen" => {
+        "ustrlen" => {
             let s = string_arg(&values, 0)?;
             // ustrlen() counts Unicode code points ("é" has length 1)
             Ok(Cell::Number(s.chars().count() as f64))
+        }
+        "udstrlen" => {
+            let s = string_arg(&values, 0)?;
+            let width: usize = s.chars().map(char_display_width).sum();
+            Ok(Cell::Number(width as f64))
         }
         "ustrinvalidcnt" => {
             let s = string_arg(&values, 0)?;
@@ -3404,7 +3729,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "maxfloat" => Ok(Cell::Number(1.7014117331926443e38)),
         "minfloat" => Ok(Cell::Number(-1.7014117331926443e38)),
         "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
-        "mindouble" => Ok(Cell::Number(-8.988465674311579e307)),
+        "mindouble" => Ok(Cell::Number(-f64::MAX)),
         "float" => match numeric_arg(&values, 0)? {
             Some(v) => Ok(Cell::Number(f64::from(v as f32))),
             None => Ok(Cell::Missing),
@@ -3589,8 +3914,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Ok(Cell::String(String::new()));
             }
             let ch = if name.eq_ignore_ascii_case("char") {
-                if code <= 255 {
+                if code <= 127 {
                     Some((code as u8) as char)
+                } else if code <= 255 {
+                    char::from_u32(0xE000 + code as u32)
                 } else {
                     None
                 }
@@ -3601,11 +3928,39 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "fileexists" => {
             let raw = string_arg(&values, 0)?;
-            let p = Path::new(raw);
-            let resolved = if p.is_absolute() { p.to_path_buf() } else { env.cwd.join(p) };
-            Ok(Cell::Number(if resolved.is_file() { 1.0 } else { 0.0 }))
+            match resolve_expr_path(raw, env, false) {
+                Ok(resolved) => Ok(Cell::Number(if resolved.is_file() { 1.0 } else { 0.0 })),
+                Err(_) => Ok(Cell::Number(0.0)),
+            }
         }
-        "substr" | "usubstr" | "udsubstr" => {
+        "substr" => {
+            // Stata substr() operates on raw bytes (with PUA U+E080..=U+E0FF sentinels for 0x80..=0xFF).
+            let s = string_arg(&values, 0)?;
+            let bytes = str_to_stata_bytes(s);
+            let len = bytes.len() as i64;
+            let Some(n1_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n1 = n1_f.trunc() as i64;
+            let start = if n1 > 0 {
+                (n1 - 1).clamp(0, len) as usize
+            } else if n1 < 0 {
+                (len + n1).clamp(0, len) as usize
+            } else {
+                0
+            };
+            let count = if values.len() > 2 {
+                match numeric_arg(&values, 2)? {
+                    Some(n2_f) => (n2_f.trunc().max(0.0)) as usize,
+                    None => bytes.len().saturating_sub(start),
+                }
+            } else {
+                bytes.len().saturating_sub(start)
+            };
+            let end = (start + count).min(bytes.len());
+            Ok(Cell::String(stata_bytes_to_str(&bytes[start..end])))
+        }
+        "usubstr" => {
             let s = string_arg(&values, 0)?;
             let chars: Vec<char> = s.chars().collect();
             let len = chars.len() as i64;
@@ -3631,6 +3986,50 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let end = (start + count).min(chars.len());
             Ok(Cell::String(chars[start..end].iter().collect()))
         }
+        "udsubstr" => {
+            let s = string_arg(&values, 0)?;
+            let chars: Vec<char> = s.chars().collect();
+            let len = chars.len() as i64;
+            let Some(n1_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n1 = n1_f.trunc() as i64;
+            let start = if n1 > 0 {
+                if n1 > len {
+                    return Ok(Cell::String(String::new()));
+                }
+                (n1 - 1) as usize
+            } else if n1 < 0 {
+                if len + n1 < 0 {
+                    return Ok(Cell::String(String::new()));
+                }
+                (len + n1) as usize
+            } else {
+                return Ok(Cell::String(String::new()));
+            };
+            let max_cols = if values.len() > 2 {
+                match numeric_arg(&values, 2)? {
+                    Some(n2_f) if n2_f >= 0.0 => Some(n2_f.trunc() as usize),
+                    Some(_) => return Ok(Cell::String(String::new())),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let mut out = String::new();
+            let mut cols = 0usize;
+            for &ch in &chars[start..] {
+                let w = char_display_width(ch);
+                if let Some(lim) = max_cols {
+                    if cols + w > lim {
+                        break;
+                    }
+                }
+                out.push(ch);
+                cols += w;
+            }
+            Ok(Cell::String(out))
+        }
         "_caller" => {
             if !args.is_empty() {
                 return Err("_caller() takes 0 arguments".to_string());
@@ -3648,18 +4047,23 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "abbrev" => {
             let s = string_arg(&values, 0)?;
-            let n = numeric_arg(&values, 1)?.unwrap_or(12.0).max(1.0) as usize;
+            let Some(n_val) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(s.to_string()));
+            };
+            let mut max_len = n_val.trunc() as isize;
+            if s.contains('.') && max_len < 8 {
+                max_len = 8;
+            } else if max_len < 5 {
+                max_len = 5;
+            }
+            let max_len = max_len as usize;
             let chars: Vec<char> = s.chars().collect();
-            if chars.len() <= n {
+            if chars.len() <= max_len {
                 Ok(Cell::String(s.to_string()))
-            } else if n <= 5 {
-                Ok(Cell::String(chars[..n].iter().collect()))
             } else {
-                let keep_end = 2usize.min(n - 3);
-                let keep_start = n - 1 - keep_end;
-                let mut res: String = chars[..keep_start].iter().collect();
+                let mut res: String = chars[..max_len - 2].iter().collect();
                 res.push('~');
-                res.extend(&chars[chars.len() - keep_end..]);
+                res.push(chars[chars.len() - 1]);
                 Ok(Cell::String(res))
             }
         }
@@ -3727,9 +4131,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::String(out))
         }
-        "subinstr" => {
+        "subinstr" | "usubinstr" => {
             if values.len() < 4 {
-                return Err("subinstr() requires 4 arguments".to_string());
+                return Err(format!("{name}() requires 4 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let from = string_arg(&values, 1)?;
@@ -3766,31 +4170,42 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Some(Cell::String(s)) => Ok(Cell::String(s.clone())),
         },
-        "regexm" | "ustrregexm" => {
+        "regexm" | "ustrregexm" | "regexmatch" => {
             if values.len() < 2 {
                 return Err(format!("{name}() requires 2 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let noc = values.get(2).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
-            match regex_match_with_lookaround(s, pat, noc) {
-                Ok(Some(captured)) => {
+            match regex_match_with_lookaround_named(s, pat, noc) {
+                Ok(Some((captured, named))) => {
                     LAST_REGEX_CAPS.with(|c| *c.borrow_mut() = captured);
+                    LAST_REGEX_NAMED_CAPS.with(|m| *m.borrow_mut() = named);
                     Ok(Cell::Number(1.0))
                 }
                 Ok(None) => {
                     LAST_REGEX_CAPS.with(|c| c.borrow_mut().clear());
+                    LAST_REGEX_NAMED_CAPS.with(|m| m.borrow_mut().clear());
                     Ok(Cell::Number(0.0))
                 }
                 Err(e) => Err(format!("{name}(): invalid regular expression '{pat}': {e}")),
             }
         }
-        "regexs" | "ustrregexs" => {
+        "regexs" | "ustrregexs" | "regexcapture" => {
             let idx = numeric_arg(&values, 0)?.unwrap_or(0.0) as usize;
             let val = LAST_REGEX_CAPS.with(|c| c.borrow().get(idx).cloned().unwrap_or_default());
             Ok(Cell::String(val))
         }
-        "regexr" | "ustrregexrf" => {
+        "regexcapturenamed" => {
+            if values.len() != 1 {
+                return Err("regexcapturenamed() requires 1 argument".to_string());
+            }
+            let grp = string_arg(&values, 0)?;
+            let val = LAST_REGEX_NAMED_CAPS
+                .with(|m| m.borrow().get(grp).cloned().unwrap_or_default());
+            Ok(Cell::String(val))
+        }
+        "regexr" | "ustrregexrf" | "regexreplace" => {
             if values.len() < 3 {
                 return Err(format!("{name}() requires 3 arguments"));
             }
@@ -3802,16 +4217,16 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(out))
         }
-        "ustrregexra" => {
+        "ustrregexra" | "regexreplaceall" => {
             if values.len() < 3 {
-                return Err("ustrregexra() requires 3 arguments".to_string());
+                return Err(format!("{name}() requires 3 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let rep = string_arg(&values, 2)?;
             let noc = values.get(3).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
             let out = regex_replace_with_lookaround(s, pat, rep, true, noc)
-                .map_err(|e| format!("ustrregexra(): invalid regular expression '{pat}': {e}"))?;
+                .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(out))
         }
         "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
@@ -4138,7 +4553,2493 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 _ => Ok(Cell::Missing),
             }
         }
+        // --- Batch 2: Math & Numeric Precision ---
+        "chop" => {
+            if values.len() != 2 {
+                return Err("chop() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(x), Some(eps)) => {
+                    let r = x.round();
+                    if eps > 0.0 && (x - r).abs() < eps {
+                        Ok(Cell::Number(r))
+                    } else {
+                        Ok(Cell::Number(x))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "digamma" => match numeric_arg(&values, 0)? {
+            Some(x) => {
+                let v = stata_digamma(x);
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            None => Ok(Cell::Missing),
+        },
+        "trigamma" => match numeric_arg(&values, 0)? {
+            Some(x) => {
+                let v = stata_trigamma(x);
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            None => Ok(Cell::Missing),
+        },
+        "expm1" => match numeric_arg(&values, 0)? {
+            Some(x) => {
+                let v = x.exp_m1();
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            None => Ok(Cell::Missing),
+        },
+        "ln1p" | "log1p" => match numeric_arg(&values, 0)? {
+            Some(x) if x > -1.0 => {
+                let v = x.ln_1p();
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "ln1m" | "log1m" => match numeric_arg(&values, 0)? {
+            Some(x) if x < 1.0 => {
+                let v = (-x).ln_1p();
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
+        "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
+        "smallestdouble" => Ok(Cell::Number(f64::MIN_POSITIVE)),
+
+        // --- Batch 2: Programming, System & Sandbox-Safe File I/O ---
+        "byteorder" => Ok(Cell::Number(if cfg!(target_endian = "little") {
+            2.0
+        } else {
+            1.0
+        })),
+        "caller" => {
+            if !args.is_empty() {
+                return Err("caller() takes 0 arguments".to_string());
+            }
+            Ok(Cell::Number(env.caller_version))
+        }
+        "has_eprop" => {
+            if values.len() != 1 {
+                return Err("has_eprop() expects 1 argument".to_string());
+            }
+            let prop = string_arg(&values, 0)?.trim();
+            let found = env
+                .e_results
+                .and_then(|m| m.get("properties"))
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.split_whitespace().any(|w| w == prop)),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            Ok(Cell::Number(if found { 1.0 } else { 0.0 }))
+        }
+        "fileread" => {
+            if values.len() != 1 {
+                return Err("fileread() expects 1 argument".to_string());
+            }
+            let raw = string_arg(&values, 0)?;
+            let path = match resolve_expr_path(raw, env, false) {
+                Ok(p) => p,
+                Err(rc) => return Ok(Cell::String(format!("{FILEREAD_ERR_PREFIX}{rc}"))),
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) => Ok(Cell::String(stata_bytes_to_str(&bytes))),
+                Err(e) => {
+                    let rc = match e.kind() {
+                        std::io::ErrorKind::NotFound => 601,
+                        std::io::ErrorKind::PermissionDenied => 603,
+                        _ => 603,
+                    };
+                    Ok(Cell::String(format!("{FILEREAD_ERR_PREFIX}{rc}")))
+                }
+            }
+        }
+        "filereaderror" => {
+            if values.len() != 1 {
+                return Err("filereaderror() expects 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            if let Some(rest) = s.strip_prefix(FILEREAD_ERR_PREFIX) {
+                if let Ok(rc) = rest.parse::<f64>() {
+                    return Ok(Cell::Number(rc));
+                }
+            }
+            Ok(Cell::Number(0.0))
+        }
+        "filewrite" => {
+            if values.len() != 2 && values.len() != 3 {
+                return Err("filewrite() expects 2 or 3 arguments".to_string());
+            }
+            let raw = string_arg(&values, 0)?;
+            let content = string_arg(&values, 1)?;
+            let mode = if values.len() == 3 {
+                match numeric_arg(&values, 2)? {
+                    Some(v) if v.is_finite() && v.fract() == 0.0 && (0.0..=2.0).contains(&v) => {
+                        v as i32
+                    }
+                    _ => {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "filewrite(): replace argument must be 0, 1, or 2",
+                        ))
+                    }
+                }
+            } else {
+                0
+            };
+            let path = resolve_expr_path(raw, env, true)
+                .map_err(|rc| crate::errors::rc_err(rc, "filewrite(): access denied"))?;
+            let exists = std::fs::symlink_metadata(&path).is_ok();
+            if exists && mode == 0 {
+                return Err(crate::errors::rc_err(
+                    602,
+                    format!("file {raw} already exists"),
+                ));
+            }
+            let raw_bytes = str_to_stata_bytes(content);
+            if mode == 2 {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                    .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
+                f.write_all(&raw_bytes)
+                    .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
+            } else {
+                std::fs::write(&path, &raw_bytes)
+                    .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
+            }
+            Ok(Cell::Number(raw_bytes.len() as f64))
+        }
+
+        // --- Batch 2: Date & Time Functions ---
+        "dmy" => {
+            if values.len() != 3 {
+                return Err("dmy() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(d), Some(m), Some(y)) => Ok(stata_mdy(m as i32, d as i32, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing)),
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "hms" | "chms" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(h), Some(m), Some(s))
+                    if (0.0..24.0).contains(&h)
+                        && (0.0..60.0).contains(&m)
+                        && (0.0..60.0).contains(&s) =>
+                {
+                    Ok(Cell::Number((h * 3600.0 + m * 60.0 + s) * 1000.0))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "dhms" | "cdhms" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let is_leap_tc = name == "Cdhms";
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(ed), Some(h), Some(m), Some(s)) => {
+                    let ed_f = ed.floor();
+                    if is_leap_tc && h == 23.0 && m == 59.0 && (60.0..61.0).contains(&s) {
+                        if let Some((idx, _)) = UTC_LEAP_SECOND_DAYS
+                            .iter()
+                            .enumerate()
+                            .find(|(_, &ld)| (ld - ed_f).abs() < 1e-9)
+                        {
+                            let tc = (ed_f + 1.0) * 86_400_000.0
+                                + (idx as f64) * 1000.0
+                                + (s - 60.0) * 1000.0;
+                            return Ok(Cell::Number(tc));
+                        }
+                        return Ok(Cell::Missing);
+                    }
+                    let tc_unadj = ed_f * 86_400_000.0 + (h * 3600.0 + m * 60.0 + s) * 1000.0;
+                    Ok(Cell::Number(if is_leap_tc {
+                        tc_to_tc_leap_ms(tc_unadj)
+                    } else {
+                        tc_unadj
+                    }))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "cmdyhms" => {
+            if values.len() != 6 {
+                return Err(format!("{name}() expects 6 arguments"));
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+                numeric_arg(&values, 4)?,
+                numeric_arg(&values, 5)?,
+            ) {
+                (Some(m), Some(d), Some(y), Some(h), Some(min), Some(sec)) => {
+                    let Some(ed_f) = stata_mdy(m as i32, d as i32, y as i32) else {
+                        return Ok(Cell::Missing);
+                    };
+                    if h == 23.0 && min == 59.0 && (60.0..61.0).contains(&sec) {
+                        if let Some((idx, _)) = UTC_LEAP_SECOND_DAYS
+                            .iter()
+                            .enumerate()
+                            .find(|(_, &ld)| (ld - ed_f).abs() < 1e-9)
+                        {
+                            let tc = (ed_f + 1.0) * 86_400_000.0
+                                + (idx as f64) * 1000.0
+                                + (sec - 60.0) * 1000.0;
+                            return Ok(Cell::Number(tc));
+                        }
+                        return Ok(Cell::Missing);
+                    }
+                    let tc_unadj = ed_f * 86_400_000.0 + (h * 3600.0 + min * 60.0 + sec) * 1000.0;
+                    Ok(Cell::Number(tc_to_tc_leap_ms(tc_unadj)))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "hhc" => match numeric_arg(&values, 0)? {
+            Some(etc) => Ok(Cell::Number(tc_leap_to_dhms(etc).1 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "mmc" => match numeric_arg(&values, 0)? {
+            Some(etc) => Ok(Cell::Number(tc_leap_to_dhms(etc).2 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "ssc" => match numeric_arg(&values, 0)? {
+            Some(etc) => Ok(Cell::Number(tc_leap_to_dhms(etc).3)),
+            None => Ok(Cell::Missing),
+        },
+        "previousbirthday" => {
+            if values.len() < 2 {
+                return Err("previousbirthday() requires at least 2 arguments".to_string());
+            }
+            let (Some(dob), Some(ref_d)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?)
+            else {
+                return Ok(Cell::Missing);
+            };
+            let use_28feb = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .map(|s| s.to_ascii_lowercase().contains("28"))
+                .unwrap_or(false);
+            let (_, m, d) = stata_days_to_ymd(dob.floor() as i64);
+            let (ref_y, _, _) = stata_days_to_ymd(ref_d.floor() as i64);
+            let bday_in = |yi: i32| -> Option<f64> {
+                let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+                let (bm, bd) = if m == 2 && d == 29 && !ly {
+                    if use_28feb { (2, 28) } else { (3, 1) }
+                } else {
+                    (m, d)
+                };
+                stata_mdy(bm, bd, yi)
+            };
+            let ref_floor = ref_d.floor();
+            let cand1 = bday_in(ref_y);
+            let ans = if let Some(c) = cand1 {
+                if c < ref_floor {
+                    Some(c)
+                } else {
+                    bday_in(ref_y - 1)
+                }
+            } else {
+                bday_in(ref_y - 1)
+            };
+            Ok(ans.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "doy" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let ed = d.floor();
+                let (y, _, _) = stata_days_to_ymd(ed as i64);
+                Ok(stata_mdy(1, 1, y)
+                    .map(|jan1| Cell::Number(ed - jan1 + 1.0))
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "week" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let ed = d.floor();
+                let (y, _, _) = stata_days_to_ymd(ed as i64);
+                Ok(stata_mdy(1, 1, y)
+                    .map(|jan1| {
+                        let doy = (ed - jan1) as i64 + 1;
+                        Cell::Number(((doy - 1) / 7 + 1).min(52) as f64)
+                    })
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "halfyear" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (_, m, _) = stata_days_to_ymd(d.floor() as i64);
+                Ok(Cell::Number(if m <= 6 { 1.0 } else { 2.0 }))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "today" => {
+            // Note: uses UTC SystemTime::now() for deterministic cross-platform behavior.
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            Ok(Cell::Number((secs / 86_400) as f64 + 3653.0))
+        }
+        "now" => {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            Ok(Cell::Number(ms as f64 + 3653.0 * 86_400_000.0))
+        }
+        "dofh" => match numeric_arg(&values, 0)? {
+            Some(eh) => {
+                let hi = eh.floor() as i64;
+                let y = 1960 + hi.div_euclid(2);
+                let m = if hi.rem_euclid(2) == 0 { 1 } else { 7 };
+                Ok(stata_mdy(m, 1, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dofw" => match numeric_arg(&values, 0)? {
+            Some(ew) => {
+                let wi = ew.floor() as i64;
+                let y = 1960 + wi.div_euclid(52);
+                let w = wi.rem_euclid(52);
+                Ok(stata_mdy(1, 1, y as i32)
+                    .map(|jan1| Cell::Number(jan1 + (w * 7) as f64))
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dofy" => match numeric_arg(&values, 0)? {
+            Some(ey) => Ok(stata_mdy(1, 1, ey.floor() as i32)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing)),
+            None => Ok(Cell::Missing),
+        },
+        "hofd" => match numeric_arg(&values, 0)? {
+            Some(ed) => {
+                let (y, m, _) = stata_days_to_ymd(ed.floor() as i64);
+                Ok(Cell::Number(
+                    ((y - 1960) * 2 + if m <= 6 { 0 } else { 1 }) as f64,
+                ))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "wofd" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let ed = d.floor();
+                let (y, _, _) = stata_days_to_ymd(ed as i64);
+                Ok(stata_mdy(1, 1, y)
+                    .map(|jan1| {
+                        let doy = (ed - jan1) as i64 + 1;
+                        let w = ((doy - 1) / 7).min(51);
+                        Cell::Number(((y - 1960) * 52 + w as i32) as f64)
+                    })
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "yh" => {
+            if values.len() != 2 {
+                return Err("yh() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(y), Some(h)) => {
+                    let hi = h.floor() as i64;
+                    if (1..=2).contains(&hi) {
+                        Ok(Cell::Number(((y.floor() as i64 - 1960) * 2 + (hi - 1)) as f64))
+                    } else {
+                        Ok(Cell::Missing)
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "yw" => {
+            if values.len() != 2 {
+                return Err("yw() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(y), Some(w)) => {
+                    let wi = w.floor() as i64;
+                    if (1..=52).contains(&wi) {
+                        Ok(Cell::Number(((y.floor() as i64 - 1960) * 52 + (wi - 1)) as f64))
+                    } else {
+                        Ok(Cell::Missing)
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "th" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            if let Some((ys, hs)) = s.split_once('h') {
+                if let (Ok(y), Ok(h)) = (ys.parse::<i64>(), hs.parse::<i64>()) {
+                    if (1..=2).contains(&h) {
+                        return Ok(Cell::Number(((y - 1960) * 2 + (h - 1)) as f64));
+                    }
+                }
+            }
+            Ok(Cell::Missing)
+        }
+        "tw" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            if let Some((ys, ws)) = s.split_once('w') {
+                if let (Ok(y), Ok(w)) = (ys.parse::<i64>(), ws.parse::<i64>()) {
+                    if (1..=52).contains(&w) {
+                        return Ok(Cell::Number(((y - 1960) * 52 + (w - 1)) as f64));
+                    }
+                }
+            }
+            Ok(Cell::Missing)
+        }
+        "datediff" | "datediff_frac" => {
+            if values.len() < 3 || values.len() > 4 {
+                return Err(format!("{name}() expects 3 or 4 arguments"));
+            }
+            let frac = lower == "datediff_frac";
+            let (Some(d1_raw), Some(d2_raw)) =
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?)
+            else {
+                return Ok(Cell::Missing);
+            };
+            let su = string_arg(&values, 2)?.trim().to_ascii_lowercase();
+            let use_28feb = values
+                .get(3)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.to_ascii_lowercase().contains("28")),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            let mut ed1 = d1_raw.floor();
+            let mut ed2 = d2_raw.floor();
+            let sign = if ed2 < ed1 {
+                std::mem::swap(&mut ed1, &mut ed2);
+                -1.0
+            } else {
+                1.0
+            };
+            let val = match su.as_str() {
+                "d" | "day" | "days" => ed2 - ed1,
+                "w" | "week" | "weeks" => {
+                    let days = ed2 - ed1;
+                    if frac { days / 7.0 } else { (days / 7.0).floor() }
+                }
+                "m" | "mon" | "month" | "months" => {
+                    let (y1, m1, d1) = stata_days_to_ymd(ed1 as i64);
+                    let (y2, m2, _) = stata_days_to_ymd(ed2 as i64);
+                    let mut m = (y2 - y1) * 12 + (m2 - m1);
+                    if let Some(a) = add_months_ed_helper(y1, m1, d1, m, use_28feb) {
+                        if ed2 < a {
+                            m -= 1;
+                        }
+                    }
+                    if !frac {
+                        m as f64
+                    } else {
+                        let (Some(anchor), Some(next_anchor)) = (
+                            add_months_ed_helper(y1, m1, d1, m, use_28feb),
+                            add_months_ed_helper(y1, m1, d1, m + 1, use_28feb),
+                        ) else {
+                            return Ok(Cell::Missing);
+                        };
+                        let span = next_anchor - anchor;
+                        m as f64 + if span > 0.0 { (ed2 - anchor) / span } else { 0.0 }
+                    }
+                }
+                "y" | "yr" | "year" | "years" => {
+                    let (y1, m1, d1) = stata_days_to_ymd(ed1 as i64);
+                    let (y2, _, _) = stata_days_to_ymd(ed2 as i64);
+                    let mut y = y2 - y1;
+                    if let Some(a) = add_months_ed_helper(y1, m1, d1, y * 12, use_28feb) {
+                        if ed2 < a {
+                            y -= 1;
+                        }
+                    }
+                    if !frac {
+                        y as f64
+                    } else {
+                        let (Some(anchor), Some(next_anchor)) = (
+                            add_months_ed_helper(y1, m1, d1, y * 12, use_28feb),
+                            add_months_ed_helper(y1, m1, d1, (y + 1) * 12, use_28feb),
+                        ) else {
+                            return Ok(Cell::Missing);
+                        };
+                        let span = next_anchor - anchor;
+                        y as f64 + if span > 0.0 { (ed2 - anchor) / span } else { 0.0 }
+                    }
+                }
+                _ => return Ok(Cell::Missing),
+            };
+            Ok(Cell::Number(sign * val))
+        }
+        "clockdiff" | "clockdiff_frac" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let frac = lower == "clockdiff_frac";
+            let is_leap_tc = name == "Clockdiff" || name == "Clockdiff_frac";
+            let (Some(mut t1), Some(mut t2)) =
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?)
+            else {
+                return Ok(Cell::Missing);
+            };
+            let su = string_arg(&values, 2)?.trim().to_ascii_lowercase();
+            let Some(unit_ms) = clock_unit_ms(&su) else {
+                return Ok(Cell::Missing);
+            };
+            let sign = if t2 < t1 {
+                std::mem::swap(&mut t1, &mut t2);
+                -1.0
+            } else {
+                1.0
+            };
+            let val = if !is_leap_tc || unit_ms <= 1000.0 {
+                let raw = (t2 - t1) / unit_ms;
+                if frac { raw } else { raw.floor() }
+            } else {
+                // For %tC minute/hour/day differences, step calendar-aligned anchors in unadjusted %tc time
+                // and map each anchor to %tC via tc_to_tc_leap_ms so leap-second minutes have 61 seconds.
+                let (ed1, h1, m1, s1) = tc_leap_to_dhms(t1);
+                let base_tc = if h1 == 23 && m1 == 59 && s1 >= 60.0 {
+                    // Leap second 23:59:60.xxx anchors at 23:59:59.xxx + step
+                    ed1 * 86_400_000.0 + (23.0 * 3600.0 + 59.0 * 60.0 + s1.min(59.999)) * 1000.0
+                } else {
+                    ed1 * 86_400_000.0 + (h1 as f64 * 3600.0 + m1 as f64 * 60.0 + s1) * 1000.0
+                };
+                let anchor = |k: i64| tc_to_tc_leap_ms(base_tc + (k as f64) * unit_ms);
+                let mut k = ((t2 - t1) / unit_ms).floor() as i64 - 1;
+                if k < 0 {
+                    k = 0;
+                }
+                while anchor(k + 1) <= t2 {
+                    k += 1;
+                }
+                while k > 0 && anchor(k) > t2 {
+                    k -= 1;
+                }
+                if !frac {
+                    k as f64
+                } else {
+                    let a0 = anchor(k);
+                    let a1 = anchor(k + 1);
+                    let span = a1 - a0;
+                    k as f64 + if span > 0.0 { (t2 - a0) / span } else { 0.0 }
+                }
+            };
+            Ok(Cell::Number(sign * val))
+        }
+        "datepart" => {
+            if values.len() != 2 {
+                return Err("datepart() expects 2 arguments".to_string());
+            }
+            let Some(d) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let ed = d.floor();
+            let (y, m, day) = stata_days_to_ymd(ed as i64);
+            let su = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let out = match su.as_str() {
+                "y" | "year" | "years" => y as f64,
+                "m" | "mon" | "month" | "months" => m as f64,
+                "d" | "day" | "days" => day as f64,
+                "doy" => match stata_mdy(1, 1, y) {
+                    Some(jan1) => ed - jan1 + 1.0,
+                    None => return Ok(Cell::Missing),
+                },
+                "dow" => (ed as i64 + 5).rem_euclid(7) as f64,
+                "q" | "quarter" | "quarters" => (((m - 1) / 3) + 1) as f64,
+                "h" | "halfyear" | "halfyears" => if m <= 6 { 1.0 } else { 2.0 },
+                "w" | "week" | "weeks" => match stata_mdy(1, 1, y) {
+                    Some(jan1) => {
+                        let doy = (ed - jan1) as i64 + 1;
+                        ((doy - 1) / 7 + 1).min(52) as f64
+                    }
+                    None => return Ok(Cell::Missing),
+                },
+                _ => return Ok(Cell::Missing),
+            };
+            Ok(Cell::Number(out))
+        }
+        "clockpart" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let Some(t) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let is_leap_tc = name == "Clockpart";
+            let (ed, h, min, sec) = if is_leap_tc {
+                tc_leap_to_dhms(t)
+            } else {
+                let ed = (t / 86_400_000.0).floor();
+                let rem = t - ed * 86_400_000.0;
+                let h = (rem / 3_600_000.0).floor() as i64;
+                let min = ((rem - h as f64 * 3_600_000.0) / 60_000.0).floor() as i64;
+                let sec = (rem - h as f64 * 3_600_000.0 - min as f64 * 60_000.0) / 1000.0;
+                (ed, h, min, sec)
+            };
+            let (y, m, day) = stata_days_to_ymd(ed as i64);
+            let su = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let out = match su.as_str() {
+                "y" | "year" | "years" => y as f64,
+                "m" | "mon" | "month" | "months" => m as f64,
+                "d" | "day" | "days" => day as f64,
+                "h" | "hr" | "hour" | "hours" => h as f64,
+                "min" | "minute" | "minutes" => min as f64,
+                "s" | "sec" | "second" | "seconds" => sec.floor(),
+                "ms" | "millisecond" | "milliseconds" => ((sec - sec.floor()) * 1000.0).round(),
+                _ => return Ok(Cell::Missing),
+            };
+            Ok(Cell::Number(out))
+        }
+        "firstdowofmonth" => {
+            if values.len() < 3 {
+                return Err("firstdowofmonth() requires 3 arguments".to_string());
+            }
+            let (Some(m), Some(y)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target_dow) = parse_weekday_cell(&values[2]) else {
+                return Ok(Cell::Missing);
+            };
+            let Some(first) = stata_mdy(m.floor() as i32, 1, y.floor() as i32) else {
+                return Ok(Cell::Missing);
+            };
+            let first_dow = (first.floor() as i64 + 5).rem_euclid(7);
+            let diff = (target_dow - first_dow).rem_euclid(7);
+            Ok(Cell::Number(first + diff as f64))
+        }
+        "lastweekdayofmonth" | "lastdowofmonth" => {
+            if values.len() < 3 {
+                return Err(format!("{name}() requires 3 arguments"));
+            }
+            let (Some(m), Some(y)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target_dow) = parse_weekday_cell(&values[2]) else {
+                return Ok(Cell::Missing);
+            };
+            let yi = y.floor() as i32;
+            let mi = m.floor() as i32;
+            let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+            let dim = match mi {
+                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                4 | 6 | 9 | 11 => 30,
+                2 => if ly { 29 } else { 28 },
+                _ => return Ok(Cell::Missing),
+            };
+            let Some(last) = stata_mdy(mi, dim, yi) else {
+                return Ok(Cell::Missing);
+            };
+            let last_dow = (last.floor() as i64 + 5).rem_euclid(7);
+            let diff = (last_dow - target_dow).rem_euclid(7);
+            Ok(Cell::Number(last - diff as f64))
+        }
+        "dayssinceweekday" | "dayssincedow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_dow = (ed.floor() as i64 + 5).rem_euclid(7);
+            Ok(Cell::Number((ed_dow - target).rem_euclid(7) as f64))
+        }
+        "daysuntilweekday" | "daysuntildow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_dow = (ed.floor() as i64 + 5).rem_euclid(7);
+            Ok(Cell::Number((target - ed_dow).rem_euclid(7) as f64))
+        }
+        "nextweekday" | "nextdow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_f = ed.floor();
+            let ed_dow = (ed_f as i64 + 5).rem_euclid(7);
+            let step = (target - ed_dow - 1).rem_euclid(7) + 1;
+            Ok(Cell::Number(ed_f + step as f64))
+        }
+        "previousweekday" | "previousdow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_f = ed.floor();
+            let ed_dow = (ed_f as i64 + 5).rem_euclid(7);
+            let step = (ed_dow - target - 1).rem_euclid(7) + 1;
+            Ok(Cell::Number(ed_f - step as f64))
+        }
+        // --- Batch 3: String, Unicode & Locale Functions ---
+        "strcat" | "strdup" => Err(crate::errors::rc_err(
+            133,
+            format!("unknown function {name}()"),
+        )),
+        "indexnot" => {
+            if values.len() != 2 {
+                return Err("indexnot() requires 2 arguments".to_string());
+            }
+            let s1 = string_arg(&values, 0)?;
+            let s2 = string_arg(&values, 1)?;
+            let pos = s1
+                .chars()
+                .enumerate()
+                .find(|(_, c)| !s2.contains(*c))
+                .map(|(i, _)| i + 1)
+                .unwrap_or(0);
+            Ok(Cell::Number(pos as f64))
+        }
+        "soundex" | "soundex_nara" => {
+            if values.len() != 1 {
+                return Err(format!("{name}() requires 1 argument"));
+            }
+            let s = string_arg(&values, 0)?;
+            Ok(Cell::String(stata_soundex(s, lower == "soundex_nara")))
+        }
+        "tobytes" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("tobytes() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let hex = values
+                .get(1)
+                .and_then(|c| c.as_number())
+                .is_some_and(|v| v != 0.0);
+            let bytes = str_to_stata_bytes(s);
+            let mut out = String::with_capacity(bytes.len() * 4);
+            for b in bytes {
+                if hex {
+                    out.push_str(&format!("\\x{b:02x}"));
+                } else {
+                    out.push_str(&format!("\\d{b:03}"));
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "uisdigit" => {
+            if values.len() != 1 {
+                return Err("uisdigit() requires 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let ok = s.chars().next().is_some_and(is_unicode_decimal_digit);
+            Ok(Cell::Number(if ok { 1.0 } else { 0.0 }))
+        }
+        "uisletter" => {
+            if values.len() != 1 {
+                return Err("uisletter() requires 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let ok = s.chars().next().is_some_and(|c| c.is_alphabetic());
+            Ok(Cell::Number(if ok { 1.0 } else { 0.0 }))
+        }
+        "ustrleft" => {
+            if values.len() != 2 {
+                return Err("ustrleft() requires 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let Some(n_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n = n_f.trunc() as i64;
+            if n <= 0 {
+                return Ok(Cell::String(String::new()));
+            }
+            Ok(Cell::String(s.chars().take(n as usize).collect()))
+        }
+        "ustrright" => {
+            if values.len() != 2 {
+                return Err("ustrright() requires 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let Some(n_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n = n_f.trunc() as i64;
+            if n <= 0 {
+                return Ok(Cell::String(String::new()));
+            }
+            let chars: Vec<char> = s.chars().collect();
+            let start = chars.len().saturating_sub(n as usize);
+            Ok(Cell::String(chars[start..].iter().collect()))
+        }
+        "ustrpos" => {
+            if values.len() < 2 || values.len() > 3 {
+                return Err("ustrpos() requires 2 or 3 arguments".to_string());
+            }
+            let hay = string_arg(&values, 0)?;
+            let needle = string_arg(&values, 1)?;
+            if needle.is_empty() {
+                return Ok(Cell::Number(0.0));
+            }
+            let start_char = if values.len() == 3 {
+                match numeric_arg(&values, 2)? {
+                    Some(v) if v >= 1.0 => (v.trunc() as usize) - 1,
+                    Some(_) => 0,
+                    None => return Ok(Cell::Number(0.0)),
+                }
+            } else {
+                0
+            };
+            let byte_off = hay
+                .char_indices()
+                .nth(start_char)
+                .map(|(i, _)| i);
+            let pos = match byte_off {
+                Some(off) => hay[off..]
+                    .find(needle)
+                    .map(|rel| hay[..off + rel].chars().count() + 1)
+                    .unwrap_or(0),
+                None => 0,
+            };
+            Ok(Cell::Number(pos as f64))
+        }
+        "ustrfix" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("ustrfix() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let rep = if values.len() == 2 {
+                string_arg(&values, 1)?
+            } else {
+                "\u{FFFD}"
+            };
+            let mut out = String::with_capacity(s.len());
+            for c in s.chars() {
+                let cp = c as u32;
+                if c == '\u{FFFD}' || (0xE080..=0xE0FF).contains(&cp) {
+                    out.push_str(rep);
+                } else {
+                    out.push(c);
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "ustrfrom" => {
+            if values.len() != 3 {
+                return Err("ustrfrom() requires 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let enc = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let mode = numeric_arg(&values, 2)?.map(|v| v.trunc() as i32).unwrap_or(1);
+            let bytes = str_to_stata_bytes(s);
+            let out = match enc.as_str() {
+                "latin1" | "iso-8859-1" | "iso8859-1" | "iso88591" => {
+                    bytes.into_iter().map(char::from).collect()
+                }
+                "windows-1252" | "cp1252" => {
+                    bytes.into_iter().map(decode_cp1252).collect()
+                }
+                "ascii" | "us-ascii" => {
+                    let mut buf = String::with_capacity(bytes.len());
+                    for b in bytes {
+                        if b < 128 {
+                            buf.push(b as char);
+                        } else {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                4 => buf.push_str(&format!("\\x{b:02x}")),
+                                _ => buf.push('\u{FFFD}'),
+                            }
+                        }
+                    }
+                    buf
+                }
+                _ => decode_utf8_with_mode(&bytes, mode),
+            };
+            Ok(Cell::String(out))
+        }
+        "ustrto" => {
+            if values.len() != 3 {
+                return Err("ustrto() requires 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let enc = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let mode = numeric_arg(&values, 2)?.map(|v| v.trunc() as i32).unwrap_or(1);
+            let mut out = String::with_capacity(s.len());
+            match enc.as_str() {
+                "ascii" | "us-ascii" => {
+                    for c in s.chars() {
+                        let cp = c as u32;
+                        if cp <= 0x7F {
+                            out.push(c);
+                        } else {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                4 => {
+                                    if cp <= 0xFFFF {
+                                        out.push_str(&format!("\\u{cp:04x}"));
+                                    } else {
+                                        out.push_str(&format!("\\U{cp:08x}"));
+                                    }
+                                }
+                                _ => out.push('?'),
+                            }
+                        }
+                    }
+                }
+                "latin1" | "iso-8859-1" | "iso8859-1" | "iso88591" => {
+                    for c in s.chars() {
+                        let cp = c as u32;
+                        if cp <= 0x7F {
+                            out.push(c);
+                        } else if cp <= 0xFF {
+                            if let Some(pua) = char::from_u32(0xE000 + cp) {
+                                out.push(pua);
+                            }
+                        } else {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                4 => {
+                                    if cp <= 0xFFFF {
+                                        out.push_str(&format!("\\u{cp:04x}"));
+                                    } else {
+                                        out.push_str(&format!("\\U{cp:08x}"));
+                                    }
+                                }
+                                _ => out.push('?'),
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    for c in s.chars() {
+                        let cp = c as u32;
+                        if c == '\u{FFFD}' || (0xE080..=0xE0FF).contains(&cp) {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                _ => out.push('\u{FFFD}'),
+                            }
+                        } else {
+                            out.push(c);
+                        }
+                    }
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "ustrtohex" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("ustrtohex() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let skip = values
+                .get(1)
+                .and_then(|c| c.as_number())
+                .map(|v| (v.trunc().max(1.0) as usize).saturating_sub(1))
+                .unwrap_or(0);
+            let mut out = String::new();
+            for c in s.chars().skip(skip) {
+                let cp = c as u32;
+                if cp <= 0xFFFF {
+                    out.push_str(&format!("\\u{cp:04x}"));
+                } else {
+                    out.push_str(&format!("\\U{cp:08x}"));
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "ustrunescape" => {
+            if values.len() != 1 {
+                return Err("ustrunescape() requires 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            Ok(Cell::String(stata_ustrunescape(s)))
+        }
+        "ustrword" => {
+            if values.len() < 2 || values.len() > 3 {
+                return Err("ustrword() requires 2 or 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let Some(n_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let loc = values.get(2).and_then(|c| match c {
+                Cell::String(t) => Some(t.as_str()),
+                _ => None,
+            }).unwrap_or("");
+            let words = unicode_words(s, loc);
+            let n = n_f.trunc() as isize;
+            let idx = if n > 0 {
+                let i = (n - 1) as usize;
+                (i < words.len()).then_some(i)
+            } else if n < 0 {
+                words.len().checked_sub((-n) as usize)
+            } else {
+                None
+            };
+            Ok(Cell::String(
+                idx.and_then(|i| words.get(i).cloned()).unwrap_or_default(),
+            ))
+        }
+        "ustrwordcount" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("ustrwordcount() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let loc = values.get(1).and_then(|c| match c {
+                Cell::String(t) => Some(t.as_str()),
+                _ => None,
+            }).unwrap_or("");
+            Ok(Cell::Number(unicode_words(s, loc).len() as f64))
+        }
+        "ustrsortkey" | "ustrsortkeyex" => {
+            if values.is_empty() {
+                return Err(format!("{name}() requires at least 1 argument"));
+            }
+            let s = string_arg(&values, 0)?;
+            if s.is_empty() {
+                return Ok(Cell::String(String::new()));
+            }
+            let st_raw = if lower == "ustrsortkeyex" {
+                numeric_arg(&values, 2).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+            } else {
+                -1
+            };
+            let st = if st_raw <= 0 { 3 } else { st_raw };
+            let alt = if lower == "ustrsortkeyex" {
+                numeric_arg(&values, 7).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+            } else {
+                -1
+            };
+            let fr = if lower == "ustrsortkeyex" {
+                numeric_arg(&values, 8).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+            } else {
+                -1
+            };
+            let nfd = stata_ustrnormalize(s, "nfd").unwrap_or_else(|_| s.to_string());
+            let base: String = if alt == 1 {
+                nfd.chars()
+                    .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+                    .collect()
+            } else {
+                nfd
+            };
+            let primary: String = base
+                .chars()
+                .filter(|&c| !is_combining_mark(c))
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            let mut key = primary;
+            if st >= 2 {
+                key.push('\x01');
+                let sec: String = base.chars().flat_map(|c| c.to_lowercase()).collect();
+                if fr == 1 {
+                    key.extend(sec.chars().rev());
+                } else {
+                    key.push_str(&sec);
+                }
+            }
+            if st >= 3 {
+                key.push('\x01');
+                key.push_str(&base);
+            }
+            Ok(Cell::String(key))
+        }
+        "collatorlocale" => {
+            if values.len() != 2 {
+                return Err("collatorlocale() requires 2 arguments".to_string());
+            }
+            let loc = string_arg(&values, 0)?;
+            let ty = numeric_arg(&values, 1)?.map(|v| v.trunc() as i32).unwrap_or(0);
+            Ok(Cell::String(stata_collator_locale(loc, ty)))
+        }
+        "collatorversion" => {
+            if values.len() != 1 {
+                return Err("collatorversion() requires 1 argument".to_string());
+            }
+            let _loc = string_arg(&values, 0)?;
+            Ok(Cell::String("153.112.0.0".to_string()))
+        }
+        "wordbreaklocale" => {
+            if values.len() != 2 {
+                return Err("wordbreaklocale() requires 2 arguments".to_string());
+            }
+            let loc = string_arg(&values, 0)?;
+            let ty = numeric_arg(&values, 1)?.map(|v| v.trunc() as i32).unwrap_or(0);
+            Ok(Cell::String(stata_wordbreak_locale(loc, ty)))
+        }
+        // --- Batch 4: Statistical Distributions, Densities, Tails, Inverses & RNG ---
+        "lnnormal" => {
+            if values.len() != 1 {
+                return Err("lnnormal() expects 1 argument".to_string());
+            }
+            Ok(numeric_arg(&values, 0)?
+                .and_then(crate::distributions::lnnormal)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "lnnormalden" => {
+            if values.is_empty() || values.len() > 3 {
+                return Err("lnnormalden() expects 1, 2, or 3 arguments".to_string());
+            }
+            let x = numeric_arg(&values, 0)?;
+            let (m, s) = match values.len() {
+                1 => (Some(0.0), Some(1.0)),
+                2 => (Some(0.0), numeric_arg(&values, 1)?),
+                _ => (numeric_arg(&values, 1)?, numeric_arg(&values, 2)?),
+            };
+            Ok(match (x, m, s) {
+                (Some(x), Some(m), Some(s)) => crate::distributions::lnnormalden(x, m, s)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing),
+                _ => Cell::Missing,
+            })
+        }
+        "cauchyden" | "lncauchyden" | "cauchy" | "cauchytail" | "invcauchy" | "invcauchytail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(a), Some(b), Some(x)) => match lower.as_str() {
+                    "cauchyden" => crate::distributions::cauchyden(a, b, x),
+                    "lncauchyden" => crate::distributions::lncauchyden(a, b, x),
+                    "cauchy" => crate::distributions::cauchy(a, b, x),
+                    "cauchytail" => crate::distributions::cauchytail(a, b, x),
+                    "invcauchy" => crate::distributions::invcauchy(a, b, x),
+                    _ => crate::distributions::invcauchytail(a, b, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "exponentialden" | "exponential" | "exponentialtail" | "invexponential" | "invexponentialtail" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(b), Some(x)) => match lower.as_str() {
+                    "exponentialden" => crate::distributions::exponentialden(b, x),
+                    "exponential" => crate::distributions::exponential(b, x),
+                    "exponentialtail" => crate::distributions::exponentialtail(b, x),
+                    "invexponential" => crate::distributions::invexponential(b, x),
+                    _ => crate::distributions::invexponentialtail(b, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "laplaceden" | "lnlaplaceden" | "laplace" | "laplacetail" | "invlaplace" | "invlaplacetail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(m), Some(b), Some(x)) => match lower.as_str() {
+                    "laplaceden" => crate::distributions::laplaceden(m, b, x),
+                    "lnlaplaceden" => crate::distributions::lnlaplaceden(m, b, x),
+                    "laplace" => crate::distributions::laplace(m, b, x),
+                    "laplacetail" => crate::distributions::laplacetail(m, b, x),
+                    "invlaplace" => crate::distributions::invlaplace(m, b, x),
+                    _ => crate::distributions::invlaplacetail(m, b, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "logisticden" | "logistic" | "logistictail" | "invlogistic" | "invlogistictail" => {
+            if values.is_empty() || values.len() > 3 {
+                return Err(format!("{name}() expects 1, 2, or 3 arguments"));
+            }
+            let (m, s, x) = match values.len() {
+                1 => (Some(0.0), Some(1.0), numeric_arg(&values, 0)?),
+                2 => (Some(0.0), numeric_arg(&values, 0)?, numeric_arg(&values, 1)?),
+                _ => (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?),
+            };
+            let out = match (m, s, x) {
+                (Some(m), Some(s), Some(x)) => match lower.as_str() {
+                    "logisticden" => crate::distributions::logisticden(m, s, x),
+                    "logistic" => crate::distributions::logistic(m, s, x),
+                    "logistictail" => crate::distributions::logistictail(m, s, x),
+                    "invlogistic" => crate::distributions::invlogistic(m, s, x),
+                    _ => crate::distributions::invlogistictail(m, s, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "weibullden" | "weibull" | "weibulltail" | "invweibull" | "invweibulltail"
+        | "weibullphden" | "weibullph" | "weibullphtail" | "invweibullph" | "invweibullphtail" => {
+            if values.len() != 3 && values.len() != 4 {
+                return Err(format!("{name}() expects 3 or 4 arguments"));
+            }
+            let (a, b, g, x) = if values.len() == 3 {
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, Some(0.0), numeric_arg(&values, 2)?)
+            } else {
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?, numeric_arg(&values, 3)?)
+            };
+            let out = match (a, b, g, x) {
+                (Some(a), Some(b), Some(g), Some(x)) => match lower.as_str() {
+                    "weibullden" => crate::distributions::weibullden(a, b, g, x),
+                    "weibull" => crate::distributions::weibull(a, b, g, x),
+                    "weibulltail" => crate::distributions::weibulltail(a, b, g, x),
+                    "invweibull" => crate::distributions::invweibull(a, b, g, x),
+                    "invweibulltail" => crate::distributions::invweibulltail(a, b, g, x),
+                    "weibullphden" => crate::distributions::weibullphden(a, b, g, x),
+                    "weibullph" => crate::distributions::weibullph(a, b, g, x),
+                    "weibullphtail" => crate::distributions::weibullphtail(a, b, g, x),
+                    "invweibullph" => crate::distributions::invweibullph(a, b, g, x),
+                    _ => crate::distributions::invweibullphtail(a, b, g, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "igaussianden" | "lnigaussianden" | "igaussian" | "igaussiantail" | "invigaussian" | "invigaussiantail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(m), Some(a), Some(x)) => match lower.as_str() {
+                    "igaussianden" => crate::distributions::igaussianden(m, a, x),
+                    "lnigaussianden" => crate::distributions::lnigaussianden(m, a, x),
+                    "igaussian" => crate::distributions::igaussian(m, a, x),
+                    "igaussiantail" => crate::distributions::igaussiantail(m, a, x),
+                    "invigaussian" => crate::distributions::invigaussian(m, a, x),
+                    _ => crate::distributions::invigaussiantail(m, a, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "chi2den" => {
+            if values.len() != 2 {
+                return Err("chi2den() expects 2 arguments".to_string());
+            }
+            Ok(match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(df), Some(x)) => crate::distributions::chi2den(df, x)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing),
+                _ => Cell::Missing,
+            })
+        }
+        "tden" => {
+            if values.len() != 2 {
+                return Err("tden() expects 2 arguments".to_string());
+            }
+            Ok(match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(df), Some(t)) => crate::distributions::tden(df, t)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing),
+                _ => Cell::Missing,
+            })
+        }
+        "f" | "fden" | "invf" | "invftail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(d1), Some(d2), Some(x)) => match lower.as_str() {
+                    "f" => crate::distributions::f_cdf(d1, d2, x),
+                    "fden" => crate::distributions::f_den(d1, d2, x),
+                    "invf" => crate::distributions::inv_f(d1, d2, x),
+                    _ => crate::distributions::inv_ftail(d1, d2, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "gammaden" => {
+            if values.len() != 4 {
+                return Err("gammaden() expects 4 arguments".to_string());
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(a), Some(b), Some(g), Some(x)) => crate::distributions::gammaden(a, b, g, x),
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "lnigammaden" => {
+            if values.len() != 3 {
+                return Err("lnigammaden() expects 3 arguments".to_string());
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(a), Some(b), Some(x)) => crate::distributions::lnigammaden(a, b, x),
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "gammaptail" | "invgammaptail" | "dgammapda" | "dgammapdada" | "dgammapdadx" | "dgammapdx" | "dgammapdxdx" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(x)) => match lower.as_str() {
+                    "gammaptail" => crate::distributions::gammaptail(a, x),
+                    "invgammaptail" => crate::distributions::inv_gammaptail(a, x),
+                    "dgammapda" => crate::distributions::dgammapda(a, x),
+                    "dgammapdada" => crate::distributions::dgammapdada(a, x),
+                    "dgammapdadx" => crate::distributions::dgammapdadx(a, x),
+                    "dgammapdx" => crate::distributions::dgammapdx(a, x),
+                    _ => crate::distributions::dgammapdxdx(a, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "ibetatail" | "invibetatail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(a), Some(b), Some(x)) => {
+                    if lower == "ibetatail" {
+                        crate::distributions::ibetatail(a, b, x)
+                    } else {
+                        crate::distributions::inv_ibetatail(a, b, x)
+                    }
+                }
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nchi2den" | "npnchi2" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(df), Some(a), Some(b)) => {
+                    if lower == "nchi2den" {
+                        crate::distributions::nchi2den(df, a, b)
+                    } else {
+                        crate::distributions::npnchi2(df, a, b)
+                    }
+                }
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nbetaden" | "nibeta" | "invnibeta" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(a), Some(b), Some(np), Some(x)) => match lower.as_str() {
+                    "nbetaden" => crate::distributions::nbetaden(a, b, np, x),
+                    "nibeta" => crate::distributions::nibeta(a, b, np, x),
+                    _ => crate::distributions::inv_nibeta(a, b, np, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nf" | "nfden" | "nftail" | "invnf" | "invnftail" | "npnf" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(d1), Some(d2), Some(a), Some(b)) => match lower.as_str() {
+                    "nf" => crate::distributions::nf_cdf(d1, d2, a, b),
+                    "nfden" => crate::distributions::nf_den(d1, d2, a, b),
+                    "nftail" => crate::distributions::nf_tail(d1, d2, a, b),
+                    "invnf" => crate::distributions::inv_nf(d1, d2, a, b),
+                    "invnftail" => crate::distributions::inv_nftail(d1, d2, a, b),
+                    _ => crate::distributions::npn_f(d1, d2, a, b),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nt" | "ntden" | "nttail" | "invnt" | "invnttail" | "npnt" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(df), Some(a), Some(b)) => match lower.as_str() {
+                    "nt" => crate::distributions::nt_cdf(df, a, b),
+                    "ntden" => crate::distributions::nt_den(df, a, b),
+                    "nttail" => crate::distributions::nt_tail(df, a, b),
+                    "invnt" => crate::distributions::inv_nt(df, a, b),
+                    "invnttail" => crate::distributions::inv_nttail(df, a, b),
+                    _ => crate::distributions::npn_t(df, a, b),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "dunnettprob" | "invdunnettprob" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let Some(k) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let df = numeric_arg(&values, 1)?;
+            let Some(xp) = numeric_arg(&values, 2)? else {
+                return Ok(Cell::Missing);
+            };
+            let out = if lower == "dunnettprob" {
+                crate::distributions::dunnettprob(k, df, xp)
+            } else {
+                crate::distributions::invdunnettprob(k, df, xp)
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "invbinomial" | "invbinomialtail" | "nbinomial" | "nbinomialp" | "nbinomialtail"
+        | "invnbinomial" | "invnbinomialtail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(n), Some(k), Some(p)) => match lower.as_str() {
+                    "invbinomial" => crate::distributions::invbinomial(n, k, p),
+                    "invbinomialtail" => crate::distributions::invbinomialtail(n, k, p),
+                    "nbinomial" => crate::distributions::nbinomial(n, k, p),
+                    "nbinomialp" => crate::distributions::nbinomialp(n, k, p),
+                    "nbinomialtail" => crate::distributions::nbinomialtail(n, k, p),
+                    "invnbinomial" => crate::distributions::invnbinomial(n, k, p),
+                    _ => crate::distributions::invnbinomialtail(n, k, p),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "poisson" | "poissonp" | "poissontail" | "invpoisson" | "invpoissontail" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) => match lower.as_str() {
+                    "poisson" => crate::distributions::poisson(a, b),
+                    "poissonp" => crate::distributions::poissonp(a, b),
+                    "poissontail" => crate::distributions::poissontail(a, b),
+                    "invpoisson" => crate::distributions::invpoisson(a, b),
+                    _ => crate::distributions::invpoissontail(a, b),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "hypergeometric" | "hypergeometricp" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(big_n), Some(big_k), Some(n), Some(k)) => {
+                    if lower == "hypergeometric" {
+                        crate::distributions::hypergeometric(big_n, big_k, n, k)
+                    } else {
+                        crate::distributions::hypergeometricp(big_n, big_k, n, k)
+                    }
+                }
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "rcauchy" => {
+            if values.len() != 2 {
+                return Err("rcauchy() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) if b > 0.0 => {
+                    let u = next_uniform(env.rng_state).clamp(1e-15, 1.0 - 1e-15);
+                    Ok(Cell::Number(a + b * (std::f64::consts::PI * (u - 0.5)).tan()))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rexponential" => {
+            if values.len() != 1 {
+                return Err("rexponential() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(b) if b > 0.0 => {
+                    let u = next_uniform(env.rng_state).max(1e-300);
+                    Ok(Cell::Number(-b * u.ln()))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rlaplace" => {
+            if values.len() != 2 {
+                return Err("rlaplace() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(m), Some(b)) if b > 0.0 => {
+                    let u = next_uniform(env.rng_state).clamp(1e-300, 1.0 - 1e-16);
+                    let x = if u <= 0.5 {
+                        m + b * (2.0 * u).ln()
+                    } else {
+                        m - b * (2.0 * (1.0 - u)).ln()
+                    };
+                    Ok(Cell::Number(x))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rt" => {
+            if values.len() != 1 {
+                return Err("rt() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(df) if df > 0.0 => {
+                    let u1 = next_uniform(env.rng_state).max(1e-300);
+                    let u2 = next_uniform(env.rng_state);
+                    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                    let w = sample_gamma(env.rng_state, 0.5 * df) * 2.0;
+                    Ok(Cell::Number(z / (w / df).sqrt()))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rweibull" | "rweibullph" => {
+            if values.len() != 2 && values.len() != 3 {
+                return Err(format!("{name}() expects 2 or 3 arguments"));
+            }
+            let g = if values.len() == 3 {
+                numeric_arg(&values, 2)?
+            } else {
+                Some(0.0)
+            };
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, g) {
+                (Some(a), Some(b), Some(g)) if a > 0.0 && b > 0.0 => {
+                    let u = next_uniform(env.rng_state).max(1e-300);
+                    let x = if lower == "rweibull" {
+                        g + b * (-u.ln()).powf(1.0 / a)
+                    } else {
+                        g + (-u.ln() / b).powf(1.0 / a)
+                    };
+                    Ok(Cell::Number(x))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rigaussian" => {
+            if values.len() != 2 {
+                return Err("rigaussian() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(m), Some(a)) if m > 0.0 && a > 0.0 => {
+                    // Michael-Schucany-Haas exact algorithm
+                    let u1 = next_uniform(env.rng_state).max(1e-300);
+                    let u2 = next_uniform(env.rng_state);
+                    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                    let y = z * z;
+                    let x = m + (m * m * y) / (2.0 * a)
+                        - (m / (2.0 * a)) * (4.0 * m * a * y + m * m * y * y).sqrt();
+                    let u = next_uniform(env.rng_state);
+                    if u <= m / (m + x) {
+                        Ok(Cell::Number(x))
+                    } else {
+                        Ok(Cell::Number((m * m) / x))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rnbinomial" => {
+            if values.len() != 2 {
+                return Err("rnbinomial() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(n), Some(p)) if n > 0.0 && p > 0.0 && p <= 1.0 => {
+                    if p == 1.0 {
+                        Ok(Cell::Number(0.0))
+                    } else {
+                        let scale = (1.0 - p) / p;
+                        let lam = sample_gamma(env.rng_state, n) * scale;
+                        Ok(Cell::Number(sample_poisson(env.rng_state, lam) as f64))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rhypergeometric" => {
+            if values.len() != 3 {
+                return Err("rhypergeometric() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(big_n), Some(big_k), Some(n))
+                    if big_n >= 0.0 && big_k >= 0.0 && n >= 0.0 && big_k <= big_n && n <= big_n =>
+                {
+                    let mut rem_n = big_n.floor();
+                    let mut rem_k = big_k.floor();
+                    let draw = n.floor() as u64;
+                    let mut successes = 0u64;
+                    if draw <= 10_000 {
+                        for _ in 0..draw {
+                            if rem_k <= 0.0 || rem_n <= 0.0 {
+                                break;
+                            }
+                            if next_uniform(env.rng_state) < rem_k / rem_n {
+                                successes += 1;
+                                rem_k -= 1.0;
+                            }
+                            rem_n -= 1.0;
+                        }
+                        Ok(Cell::Number(successes as f64))
+                    } else {
+                        let u = next_uniform(env.rng_state);
+                        let nn = big_n.floor();
+                        let kk = big_k.floor();
+                        let d = n.floor();
+                        let lo = (d - (nn - kk)).max(0.0);
+                        let hi = d.min(kk);
+                        let mut cdf = 0.0;
+                        let mut k = lo;
+                        while k < hi {
+                            cdf += crate::distributions::hypergeometricp(nn, kk, d, k).unwrap_or(0.0);
+                            if cdf >= u {
+                                break;
+                            }
+                            k += 1.0;
+                        }
+                        Ok(Cell::Number(k))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
         _ => Err(format!("function '{name}()' is not supported")),
+    }
+}
+
+const FILEREAD_ERR_PREFIX: &str = "\0__DODO_FILEREAD_ERR__:";
+
+fn char_display_width(c: char) -> usize {
+    let cp = c as u32;
+    if matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0xFE20..=0xFE2F
+            | 0x200B..=0x200D
+            | 0xFEFF
+    ) {
+        return 0;
+    }
+    if matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x2329..=0x232A
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F9FF
+            | 0x1FA00..=0x1FAFF
+            | 0x20000..=0x2FFFD
+            | 0x30000..=0x3FFFD
+    ) {
+        return 2;
+    }
+    1
+}
+
+fn is_combining_mark(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+    )
+}
+
+fn ustr_compare_ex(
+    s1: &str,
+    s2: &str,
+    loc: &str,
+    st: i32,
+    case_opt: i32,
+    alt_opt: i32,
+    fr_opt: i32,
+) -> Ordering {
+    let loc_low = loc.trim().to_ascii_lowercase();
+    let is_sv = loc_low == "sv" || loc_low.starts_with("sv_") || loc_low.starts_with("sv-");
+    let nfd1 = stata_ustrnormalize(s1, "nfd").unwrap_or_else(|_| s1.to_string());
+    let nfd2 = stata_ustrnormalize(s2, "nfd").unwrap_or_else(|_| s2.to_string());
+    let filter_alt = |s: &str| -> String {
+        if alt_opt == 1 {
+            s.chars()
+                .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+                .collect()
+        } else {
+            s.to_string()
+        }
+    };
+    let primary_key = |raw: &str, nfd: &str| -> Vec<u32> {
+        let mut out = Vec::new();
+        if is_sv {
+            // In Swedish collation, å, ä, ö are primary letters sorted after z.
+            for c in filter_alt(raw).chars() {
+                for lc in c.to_lowercase() {
+                    let cp = match lc {
+                        'å' => 0x0100_0001,
+                        'ä' => 0x0100_0002,
+                        'ö' => 0x0100_0003,
+                        _ => {
+                            let n = stata_ustrnormalize(&lc.to_string(), "nfd")
+                                .unwrap_or_else(|_| lc.to_string());
+                            if let Some(base) = n.chars().find(|&ch| !is_combining_mark(ch)) {
+                                base as u32
+                            } else {
+                                continue;
+                            }
+                        }
+                    };
+                    out.push(cp);
+                }
+            }
+            return out;
+        }
+        for c in filter_alt(nfd).chars() {
+            if !is_combining_mark(c) {
+                for lc in c.to_lowercase() {
+                    out.push(lc as u32);
+                }
+            }
+        }
+        out
+    };
+    let p_ord = primary_key(s1, &nfd1).cmp(&primary_key(s2, &nfd2));
+    if p_ord != Ordering::Equal || st == 1 {
+        return p_ord;
+    }
+    let secondary_key = |nfd: &str| -> String {
+        let base: String = filter_alt(nfd)
+            .chars()
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        if fr_opt == 1 {
+            base.chars().rev().collect()
+        } else {
+            base
+        }
+    };
+    let s_ord = secondary_key(&nfd1).cmp(&secondary_key(&nfd2));
+    if s_ord != Ordering::Equal || st == 2 {
+        return s_ord;
+    }
+    let f1 = filter_alt(&nfd1);
+    let f2 = filter_alt(&nfd2);
+    let t_ord = if case_opt == 0 {
+        // uppercase first
+        let mut ord = Ordering::Equal;
+        for (c1, c2) in f1.chars().zip(f2.chars()) {
+            let l1: String = c1.to_lowercase().collect();
+            let l2: String = c2.to_lowercase().collect();
+            if l1 == l2 && c1 != c2 {
+                ord = c2.is_uppercase().cmp(&c1.is_uppercase());
+                if ord != Ordering::Equal {
+                    break;
+                }
+            }
+        }
+        if ord == Ordering::Equal { f1.cmp(&f2) } else { ord }
+    } else if case_opt == 1 {
+        // lowercase first
+        let mut ord = Ordering::Equal;
+        for (c1, c2) in f1.chars().zip(f2.chars()) {
+            let l1: String = c1.to_lowercase().collect();
+            let l2: String = c2.to_lowercase().collect();
+            if l1 == l2 && c1 != c2 {
+                ord = c1.is_uppercase().cmp(&c2.is_uppercase());
+                if ord != Ordering::Equal {
+                    break;
+                }
+            }
+        }
+        if ord == Ordering::Equal { f1.cmp(&f2) } else { ord }
+    } else {
+        f1.cmp(&f2)
+    };
+    if t_ord != Ordering::Equal || st == 3 {
+        return t_ord;
+    }
+    s1.cmp(s2)
+}
+
+fn cholesky_lower(mat: &StataMatrix) -> Option<Vec<f64>> {
+    if mat.rows == 0 || mat.rows != mat.cols {
+        return None;
+    }
+    let n = mat.rows;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let a = mat.get(i, j);
+            let b = mat.get(j, i);
+            if !a.is_finite() || !b.is_finite() {
+                return None;
+            }
+            if (a - b).abs() > 1e-10 * (a.abs() + b.abs() + 1.0) {
+                return None;
+            }
+        }
+    }
+    let mut l = vec![0.0_f64; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut s = 0.5 * (mat.get(i, j) + mat.get(j, i));
+            for p in 0..j {
+                s -= l[i * n + p] * l[j * n + p];
+            }
+            if i == j {
+                if !s.is_finite() || s <= 0.0 {
+                    return None;
+                }
+                l[i * n + j] = s.sqrt();
+            } else {
+                l[i * n + j] = s / l[j * n + j];
+            }
+        }
+    }
+    Some(l)
+}
+
+fn solve_lower(l: &[f64], n: usize, rhs: &[f64]) -> Vec<f64> {
+    let mut y = vec![0.0_f64; n];
+    for i in 0..n {
+        let mut s = rhs[i];
+        for j in 0..i {
+            s -= l[i * n + j] * y[j];
+        }
+        y[i] = s / l[i * n + i];
+    }
+    y
+}
+
+fn ln_mv_gamma(p: usize, a: f64) -> f64 {
+    let mut out = 0.25 * (p * (p - 1)) as f64 * std::f64::consts::PI.ln();
+    for j in 1..=p {
+        out += crate::regression::ln_gamma(a + 0.5 * (1.0 - j as f64));
+    }
+    out
+}
+
+fn tc_to_tc_leap_ms(tc_unadj: f64) -> f64 {
+    let mut offset = 0.0_f64;
+    for &ls_day in UTC_LEAP_SECOND_DAYS {
+        let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+        if tc_unadj >= ls_ms {
+            offset += 1000.0;
+        }
+    }
+    tc_unadj + offset
+}
+
+fn tc_leap_to_dhms(etc: f64) -> (f64, i64, i64, f64) {
+    let mut offset = 0.0_f64;
+    for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+        let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+        let end = start + 1000.0;
+        if etc >= end {
+            offset += 1000.0;
+        } else if etc >= start {
+            return (ls_day, 23, 59, 60.0 + (etc - start) / 1000.0);
+        } else {
+            break;
+        }
+    }
+    let tc_unadj = etc - offset;
+    let ed = (tc_unadj / 86_400_000.0).floor();
+    let rem = tc_unadj - ed * 86_400_000.0;
+    let h = (rem / 3_600_000.0).floor() as i64;
+    let m = ((rem - h as f64 * 3_600_000.0) / 60_000.0).floor() as i64;
+    let s = (rem - h as f64 * 3_600_000.0 - m as f64 * 60_000.0) / 1000.0;
+    (ed, h, m, s)
+}
+
+pub(crate) fn stata_digamma(mut x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        if (x - x.round()).abs() == 0.0 {
+            return f64::NAN;
+        }
+        return stata_digamma(1.0 - x) - std::f64::consts::PI / (std::f64::consts::PI * x).tan();
+    }
+    let mut res = 0.0_f64;
+    while x < 8.0 {
+        res -= 1.0 / x;
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    res + x.ln()
+        - 0.5 * inv
+        - inv2
+            * (1.0 / 12.0
+                - inv2 * (1.0 / 120.0 - inv2 * (1.0 / 252.0 - inv2 * (1.0 / 240.0 - inv2 / 132.0))))
+}
+
+pub(crate) fn stata_trigamma(mut x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        if (x - x.round()).abs() == 0.0 {
+            return f64::NAN;
+        }
+        let s = (std::f64::consts::PI * x).sin();
+        return (std::f64::consts::PI / s).powi(2) - stata_trigamma(1.0 - x);
+    }
+    let mut res = 0.0_f64;
+    while x < 8.0 {
+        res += 1.0 / (x * x);
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    res + inv
+        + 0.5 * inv2
+        + inv2 * inv
+            * (1.0 / 6.0
+                - inv2 * (1.0 / 30.0 - inv2 * (1.0 / 42.0 - inv2 * (1.0 / 30.0 - inv2 * (5.0 / 66.0)))))
+}
+
+fn resolve_expr_path(raw: &str, env: &EvalEnv<'_>, check_write: bool) -> Result<std::path::PathBuf, i32> {
+    if !env.allow_file_io {
+        return Err(603);
+    }
+    let p = Path::new(raw);
+    if env.sandbox {
+        if p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(603);
+        }
+        let root = std::fs::canonicalize(env.workdir).map_err(|_| 603)?;
+        let candidate = env.cwd.join(p);
+        // Reject any existing symlink component or symlink target.
+        let mut cur = env.cwd.to_path_buf();
+        for comp in p.components() {
+            if let std::path::Component::Normal(seg) = comp {
+                cur.push(seg);
+                if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+                    if meta.file_type().is_symlink() {
+                        if check_write {
+                            return Err(603);
+                        }
+                        let canon = std::fs::canonicalize(&cur).map_err(|_| 603)?;
+                        if !canon.starts_with(&root) {
+                            return Err(603);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(canon) = std::fs::canonicalize(&candidate) {
+            if !canon.starts_with(&root) {
+                return Err(603);
+            }
+        } else if let Some(parent) = candidate.parent() {
+            if let Ok(pcanon) = std::fs::canonicalize(parent) {
+                if !pcanon.starts_with(&root) {
+                    return Err(603);
+                }
+            } else {
+                return Err(603);
+            }
+        }
+        Ok(candidate)
+    } else if p.is_absolute() {
+        Ok(p.to_path_buf())
+    } else {
+        Ok(env.cwd.join(p))
+    }
+}
+
+fn parse_weekday_cell(cell: &Cell) -> Option<i64> {
+    match cell {
+        Cell::Number(v) if v.is_finite() => {
+            let d = v.floor() as i64;
+            if (0..=6).contains(&d) { Some(d) } else { None }
+        }
+        Cell::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "su" | "sun" | "sunday" => Some(0),
+            "mo" | "mon" | "monday" => Some(1),
+            "tu" | "tue" | "tuesday" => Some(2),
+            "we" | "wed" | "wednesday" => Some(3),
+            "th" | "thu" | "thursday" => Some(4),
+            "fr" | "fri" | "friday" => Some(5),
+            "sa" | "sat" | "saturday" => Some(6),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn add_months_ed_helper(y: i32, mo: i32, d: i32, k: i32, use_28feb: bool) -> Option<f64> {
+    let total = (y * 12 + (mo - 1)) + k;
+    let ny = total.div_euclid(12);
+    let nm = total.rem_euclid(12) + 1;
+    let ly = (ny % 4 == 0 && ny % 100 != 0) || (ny % 400 == 0);
+    let mdays = match nm {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if ly { 29 } else { 28 },
+        _ => return None,
+    };
+    if mo == 2 && d == 29 && nm == 2 && !ly && !use_28feb {
+        return stata_mdy(3, 1, ny);
+    }
+    stata_mdy(nm, d.min(mdays), ny)
+}
+
+fn clock_unit_ms(su: &str) -> Option<f64> {
+    match su {
+        "ms" | "millisecond" | "milliseconds" => Some(1.0),
+        "s" | "sec" | "second" | "seconds" => Some(1_000.0),
+        "m" | "min" | "minute" | "minutes" => Some(60_000.0),
+        "h" | "hr" | "hour" | "hours" => Some(3_600_000.0),
+        "d" | "day" | "days" => Some(86_400_000.0),
+        _ => None,
+    }
+}
+
+fn stata_bytes_to_str(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match std::str::from_utf8(&bytes[i..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                break;
+            }
+            Err(e) => {
+                let good = e.valid_up_to();
+                if good > 0 {
+                    out.push_str(std::str::from_utf8(&bytes[i..i + good]).unwrap());
+                }
+                i += good;
+                let b = bytes[i];
+                if b >= 0x80 {
+                    if let Some(pua) = char::from_u32(0xE000 + b as u32) {
+                        out.push(pua);
+                    }
+                } else {
+                    out.push(b as char);
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn str_to_stata_bytes(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        let cp = c as u32;
+        if (0xE080..=0xE0FF).contains(&cp) {
+            out.push((cp - 0xE000) as u8);
+        } else {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    out
+}
+
+fn decode_cp1252(b: u8) -> char {
+    match b {
+        0x80 => '\u{20AC}',
+        0x82 => '\u{201A}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201E}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02C6}',
+        0x89 => '\u{2030}',
+        0x8A => '\u{0160}',
+        0x8B => '\u{2039}',
+        0x8C => '\u{0152}',
+        0x8E => '\u{017D}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201C}',
+        0x94 => '\u{201D}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02DC}',
+        0x99 => '\u{2122}',
+        0x9A => '\u{0161}',
+        0x9B => '\u{203A}',
+        0x9C => '\u{0153}',
+        0x9E => '\u{017E}',
+        0x9F => '\u{0178}',
+        other => char::from(other),
+    }
+}
+
+fn decode_utf8_with_mode(bytes: &[u8], mode: i32) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match std::str::from_utf8(&bytes[i..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                break;
+            }
+            Err(e) => {
+                let good = e.valid_up_to();
+                if good > 0 {
+                    out.push_str(std::str::from_utf8(&bytes[i..i + good]).unwrap());
+                }
+                i += good;
+                let err_len = e.error_len().unwrap_or(1);
+                match mode {
+                    2 => {}
+                    3 => break,
+                    4 => {
+                        for &b in &bytes[i..i + err_len] {
+                            out.push_str(&format!("\\x{b:02x}"));
+                        }
+                    }
+                    _ => out.push('\u{FFFD}'),
+                }
+                i += err_len;
+            }
+        }
+    }
+    out
+}
+
+fn is_unicode_decimal_digit(c: char) -> bool {
+    let cp = c as u32;
+    c.is_ascii_digit()
+        || matches!(
+            cp,
+            0x0660..=0x0669
+                | 0x06F0..=0x06F9
+                | 0x0966..=0x096F
+                | 0x09E6..=0x09EF
+                | 0x0A66..=0x0A6F
+                | 0x0AE6..=0x0AEF
+                | 0x0B66..=0x0B6F
+                | 0x0BE6..=0x0BEF
+                | 0x0C66..=0x0C6F
+                | 0x0CE6..=0x0CEF
+                | 0x0D66..=0x0D6F
+                | 0x0E50..=0x0E59
+                | 0x0ED0..=0x0ED9
+                | 0x0F20..=0x0F29
+                | 0xFF10..=0xFF19
+        )
+}
+
+fn soundex_digit(c: char) -> Option<char> {
+    match c {
+        'B' | 'F' | 'P' | 'V' => Some('1'),
+        'C' | 'G' | 'J' | 'K' | 'Q' | 'S' | 'X' | 'Z' => Some('2'),
+        'D' | 'T' => Some('3'),
+        'L' => Some('4'),
+        'M' | 'N' => Some('5'),
+        'R' => Some('6'),
+        _ => None,
+    }
+}
+
+fn stata_soundex(s: &str, nara: bool) -> String {
+    let mut chars = s.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase());
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(4);
+    out.push(first);
+    let mut prev_code = soundex_digit(first);
+    for ch in chars {
+        if nara && (ch == 'H' || ch == 'W') {
+            continue;
+        }
+        let code = soundex_digit(ch);
+        if let Some(d) = code {
+            if Some(d) != prev_code {
+                out.push(d);
+                if out.len() == 4 {
+                    break;
+                }
+            }
+            prev_code = Some(d);
+        } else {
+            prev_code = None;
+        }
+    }
+    while out.len() < 4 {
+        out.push('0');
+    }
+    out
+}
+
+fn stata_ustrunescape(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                '\\' => { out.push('\\'); i += 2; continue; }
+                'n' => { out.push('\n'); i += 2; continue; }
+                'r' => { out.push('\r'); i += 2; continue; }
+                't' => { out.push('\t'); i += 2; continue; }
+                '"' => { out.push('"'); i += 2; continue; }
+                '\'' => { out.push('\''); i += 2; continue; }
+                'a' => { out.push('\x07'); i += 2; continue; }
+                'b' => { out.push('\x08'); i += 2; continue; }
+                'f' => { out.push('\x0C'); i += 2; continue; }
+                'v' => { out.push('\x0B'); i += 2; continue; }
+                'u' if i + 6 <= chars.len() => {
+                    let hex: String = chars[i + 2..i + 6].iter().collect();
+                    if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                        if let Some(ch) = char::from_u32(cp) {
+                            out.push(ch);
+                            i += 6;
+                            continue;
+                        }
+                    }
+                }
+                'U' if i + 10 <= chars.len() => {
+                    let hex: String = chars[i + 2..i + 10].iter().collect();
+                    if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                        if let Some(ch) = char::from_u32(cp) {
+                            out.push(ch);
+                            i += 10;
+                            continue;
+                        }
+                    }
+                }
+                'x' if i + 4 <= chars.len() => {
+                    let hex: String = chars[i + 2..i + 4].iter().collect();
+                    if let Ok(b) = u8::from_str_radix(&hex, 16) {
+                        if b < 128 {
+                            out.push(b as char);
+                        } else if let Some(pua) = char::from_u32(0xE000 + b as u32) {
+                            out.push(pua);
+                        }
+                        i += 4;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn unicode_words(s: &str, loc: &str) -> Vec<String> {
+    let is_fr = loc.trim().to_ascii_lowercase().starts_with("fr");
+    let chars: Vec<char> = s.chars().collect();
+    let mut words = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_alphabetic() {
+            let mut w = String::new();
+            while i < chars.len() {
+                let ch = chars[i];
+                let is_internal_apos = !is_fr
+                    && ch == '\''
+                    && i + 1 < chars.len()
+                    && chars[i + 1].is_alphabetic();
+                if ch.is_alphabetic() || is_combining_mark(ch) || is_internal_apos {
+                    w.push(ch);
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            words.push(w);
+        } else if is_unicode_decimal_digit(c) {
+            let mut w = String::new();
+            while i < chars.len() && is_unicode_decimal_digit(chars[i]) {
+                w.push(chars[i]);
+                i += 1;
+            }
+            words.push(w);
+        } else {
+            words.push(c.to_string());
+            i += 1;
+        }
+    }
+    words
+}
+
+fn stata_collator_locale(loc: &str, ty: i32) -> String {
+    let parts: Vec<&str> = loc
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return if ty == 2 { "root".to_string() } else { "en".to_string() };
+    }
+    let canon: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i == 0 {
+                p.to_ascii_lowercase()
+            } else if i == 1 && p.len() == 4 {
+                let mut ch = p.chars();
+                match ch.next() {
+                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), ch.as_str().to_ascii_lowercase()),
+                    None => String::new(),
+                }
+            } else {
+                p.to_ascii_uppercase()
+            }
+        })
+        .collect();
+    match ty {
+        1 => {
+            if canon.len() >= 2 {
+                format!("{}_{}", canon[0], canon[1])
+            } else {
+                canon[0].clone()
+            }
+        }
+        2 => {
+            if matches!(canon[0].as_str(), "en" | "und") {
+                "root".to_string()
+            } else {
+                canon[0].clone()
+            }
+        }
+        _ => canon.join("_"),
+    }
+}
+
+fn stata_wordbreak_locale(loc: &str, ty: i32) -> String {
+    if ty != 1 && ty != 2 {
+        return String::new();
+    }
+    let parts: Vec<&str> = loc
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return if ty == 2 { "root".to_string() } else { String::new() };
+    }
+    let lang = parts[0].to_ascii_lowercase();
+    if ty == 2 {
+        if matches!(lang.as_str(), "th" | "lo" | "my" | "km" | "ja" | "zh") {
+            lang
+        } else {
+            "root".to_string()
+        }
+    } else if parts.len() >= 2 {
+        format!("{}_{}", lang, parts[1].to_ascii_uppercase())
+    } else {
+        lang
     }
 }
 
@@ -4257,7 +7158,7 @@ pub(crate) fn comb_fn(n: f64, k: f64) -> Option<f64> {
 }
 
 /// Regularized lower incomplete gamma P(a, x) (series for x < a+1, Lentz CF otherwise).
-fn reg_lower_gamma(a: f64, x: f64) -> f64 {
+pub(crate) fn reg_lower_gamma(a: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
@@ -5395,6 +8296,16 @@ pub(crate) fn regex_match_with_lookaround(
     pat: &str,
     case_insensitive: bool,
 ) -> Result<Option<Vec<String>>, String> {
+    Ok(regex_match_with_lookaround_named(s, pat, case_insensitive)?.map(|(caps, _)| caps))
+}
+
+pub(crate) type RegexMatchCaptures = (Vec<String>, HashMap<String, String>);
+
+pub(crate) fn regex_match_with_lookaround_named(
+    s: &str,
+    pat: &str,
+    case_insensitive: bool,
+) -> Result<Option<RegexMatchCaptures>, String> {
     let find_matching_paren = |text: &str, open_idx: usize| -> Option<usize> {
         let bytes = text.as_bytes();
         let mut depth = 0usize;
@@ -5514,7 +8425,18 @@ pub(crate) fn regex_match_with_lookaround(
                         for i in 1..scaps.len() {
                             out.push(scaps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default());
                         }
-                        return Ok(Some(out));
+                        let mut named = HashMap::new();
+                        for cname in pre_re.capture_names().flatten() {
+                            if let Some(g) = caps.name(cname) {
+                                named.insert(cname.to_string(), g.as_str().to_string());
+                            }
+                        }
+                        for cname in suf_re.capture_names().flatten() {
+                            if let Some(g) = scaps.name(cname) {
+                                named.insert(cname.to_string(), g.as_str().to_string());
+                            }
+                        }
+                        return Ok(Some((out, named)));
                     }
                 }
                 return Ok(None);
@@ -5529,9 +8451,16 @@ pub(crate) fn regex_match_with_lookaround(
 
     if lookbehind.is_none() && lookahead.is_none() {
         return Ok(core_re.captures(s).map(|caps| {
-            (0..caps.len())
+            let positional: Vec<String> = (0..caps.len())
                 .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
-                .collect()
+                .collect();
+            let mut named = HashMap::new();
+            for cname in core_re.capture_names().flatten() {
+                if let Some(g) = caps.name(cname) {
+                    named.insert(cname.to_string(), g.as_str().to_string());
+                }
+            }
+            (positional, named)
         }));
     }
 
@@ -5574,11 +8503,16 @@ pub(crate) fn regex_match_with_lookaround(
             None => true,
         };
         if lb_ok && la_ok {
-            return Ok(Some(
-                (0..caps.len())
-                    .map(|i| caps.get(i).map(|g| g.as_str().to_string()).unwrap_or_default())
-                    .collect(),
-            ));
+            let positional: Vec<String> = (0..caps.len())
+                .map(|i| caps.get(i).map(|g| g.as_str().to_string()).unwrap_or_default())
+                .collect();
+            let mut named = HashMap::new();
+            for cname in core_re.capture_names().flatten() {
+                if let Some(g) = caps.name(cname) {
+                    named.insert(cname.to_string(), g.as_str().to_string());
+                }
+            }
+            return Ok(Some((positional, named)));
         }
         // Advance past m.start() by one UTF-8 character
         if m.start() >= s.len() {

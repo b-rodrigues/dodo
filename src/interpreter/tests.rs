@@ -3020,8 +3020,11 @@ gen y = 3 * x + g
 assert "`c(type)'" == "float"
 local ty : set type
 assert "`ty'" == "float"
-assert plural(1, "s") == ""
-assert plural(3, "s") == "s"
+assert plural(1, "horse") == "horse"
+assert plural(3, "horse") == "horses"
+assert plural(-1, "horse") == "horse"
+assert plural(2, "glass", "+es") == "glasses"
+assert plural(2, "abcdefg", "-efg") == "abcd"
 assert plural(1, "group", "groups") == "group"
 assert plural(3, "group", "groups") == "groups"
 assert abs(Ftail(2, 10, 4.102821) - 0.05) < 1e-4
@@ -6452,5 +6455,237 @@ fn post_pr12_review_regressions() {
     assert!(bash_comp.contains("--no-color"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn expr_file_io_sandbox_and_modes() {
+    let base = std::env::temp_dir().join(format!(
+        "dodo_expr_io_sandbox_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let work = base.join("work");
+    let outside = base.join("outside.txt");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(&outside, "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, work.join("link.txt")).unwrap();
+
+    let mut it = Interpreter::new(RunOptions {
+        workdir: work.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    // Relative write, read, append, overwrite protection
+    it.exec_snippet(
+        r#"
+        assert filewrite("ok.txt", "hello") == 5
+        assert fileexists("ok.txt") == 1
+        scalar s = fileread("ok.txt")
+        assert s == "hello"
+        assert filereaderror(s) == 0
+        assert filewrite("ok.txt", "!", 2) == 1
+        assert fileread("ok.txt") == "hello!"
+        assert filewrite("ok.txt", "new", 1) == 3
+        assert fileread("ok.txt") == "new"
+        scalar m = fileread("no_such_file.txt")
+        assert filereaderror(m) == 601
+        "#,
+    )
+    .unwrap();
+
+    // mode 0 refuses overwrite
+    let err_exists = it
+        .exec_snippet(r#"scalar n = filewrite("ok.txt", "x")"#)
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_exists).1, Some(602));
+
+    // Sandbox blocks traversal, absolute paths, and symlink escapes
+    it.exec_snippet(
+        r#"
+        assert fileexists("../outside.txt") == 0
+        assert filereaderror(fileread("../outside.txt")) == 603
+        "#,
+    )
+    .unwrap();
+    let abs_outside = outside.to_string_lossy().replace('\\', "/");
+    it.exec_snippet(&format!(
+        "assert fileexists(\"{abs_outside}\") == 0\nassert filereaderror(fileread(\"{abs_outside}\")) == 603\n"
+    ))
+    .unwrap();
+    let err_w_trav = it
+        .exec_snippet(r#"scalar n = filewrite("../escape.txt", "bad", 1)"#)
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_w_trav).1, Some(603));
+
+    #[cfg(unix)]
+    {
+        it.exec_snippet(
+            r#"
+            assert fileexists("link.txt") == 0
+            assert filereaderror(fileread("link.txt")) == 603
+            "#,
+        )
+        .unwrap();
+        let err_w_link = it
+            .exec_snippet(r#"scalar n = filewrite("link.txt", "bad", 1)"#)
+            .unwrap_err();
+        assert_eq!(crate::errors::split_rc(&err_w_link).1, Some(603));
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+    }
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn batch3_string_unicode_regex_functions() {
+    let dir = std::env::temp_dir().join(format!("dodo_batch3_{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let mut it = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    it.exec_snippet(
+        r#"
+        assert regexmatch("abc123", "(?<num>[0-9]+)") == 1
+        assert regexcapture(1) == "123"
+        assert regexcapturenamed("num") == "123"
+        assert regexreplace("abc123abc456", "[0-9]+", "X") == "abcXabc456"
+        assert regexreplaceall("abc123abc456", "[0-9]+", "X") == "abcXabcX"
+        assert indexnot("abc", "ab") == 3
+        assert soundex("Ashcraft") == "A226"
+        assert soundex_nara("Ashcraft") == "A261"
+        assert tobytes("abc") == "\d097\d098\d099"
+        assert tobytes("abc", 1) == "\x61\x62\x63"
+        assert uisdigit("5") == 1
+        assert uisletter("a") == 1
+        assert ustrfix(char(200)) == uchar(65533)
+        assert strlen(char(200)) == 1
+        assert ustrfrom("caf" + char(233), "latin1", 1) == "café"
+        assert ustrto("café!", "ascii", 2) == "caf!"
+        assert ustrto("café!", "ascii", 3) == "caf"
+        assert ustrleft("médiane", 3) == "méd"
+        assert ustrright("médiane", 3) == "ane"
+        assert ustrpos("médiane", "édi") == 2
+        assert ustrtohex("abc") == "\u0061\u0062\u0063"
+        assert ustrunescape(char(92) + "u0061" + char(92) + "u0062") == "ab"
+        assert ustrword("Parlez-vous français", 1, "fr") == "Parlez"
+        assert ustrwordcount("Parlez-vous français", "fr") == 4
+        assert usubinstr("de très près", "ès", "es", 1) == "de tres près"
+        assert collatorlocale("en us texas", 0) == "en_US_TEXAS"
+        assert wordbreaklocale("en us texas", 1) == "en_US"
+        assert wordbreaklocale("en us texas", 2) == "root"
+        assert wordbreaklocale("ja JP", 2) == "ja"
+        "#,
+    )
+    .unwrap();
+    let e1 = it.exec_snippet(r#"display strcat("a", "b")"#).unwrap_err();
+    assert_eq!(crate::errors::split_rc(&e1).1, Some(133));
+    let e2 = it.exec_snippet(r#"display strdup("a", 3)"#).unwrap_err();
+    assert_eq!(crate::errors::split_rc(&e2).1, Some(133));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fn_pr_review_regressions() {
+    let base = std::env::temp_dir().join(format!(
+        "dodo_fn_review_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let work = base.join("work");
+    let outside = base.join("outside.txt");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(&outside, "secret").unwrap();
+
+    let mut it = Interpreter::new(RunOptions {
+        workdir: work.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    it.exec_snippet(
+        r#"
+        * 1. ustrcompareex alt index (8), ustrsortkeyex fr index (8), locale-aware ustrcompare
+        assert ustrcompareex("a-b", "ab", "en", 1, -1, -1, -1, -1, 1, -1) == 0
+        assert ustrcompareex("a-b", "ab", "en", 1, -1, -1, -1, -1, 0, -1) != 0
+        assert ustrsortkeyex("cote", "fr", 2, -1, -1, -1, -1, -1, 1) != ustrsortkeyex("cote", "fr", 2, -1, -1, -1, -1, -1, 0)
+        assert ustrcompare("z", "ö", "sv") == -1
+        assert ustrcompare("z", "ö", "de") == 1
+
+        * 2. Byte-based substr() vs Unicode char-based usubstr()
+        assert strlen(substr("médiane", 1, 2)) == 2
+        assert usubstr("médiane", 1, 2) == "mé"
+
+        * 3. Lossless raw byte round-trip for filewrite/fileread
+        assert filewrite("raw.bin", char(200), 1) == 1
+        assert fileread("raw.bin") == char(200)
+        assert strlen(fileread("raw.bin")) == 1
+
+        * 4. sweep() propagates missing values on off-pivot entries
+        matrix A = (2, 1 \ ., 3)
+        matrix B = sweep(A, 1)
+        assert missing(B[2, 1]) == 1
+        assert missing(B[2, 2]) == 1
+        assert abs(B[1, 1] - 0.5) < 1e-12
+
+        * 5. Row-level sandbox enforcement inside generate
+        clear
+        set obs 1
+        gen double e = filereaderror(fileread("../outside.txt"))
+        assert e[1] == 603
+        "#,
+    )
+    .unwrap();
+
+    // 6. filewrite rejects invalid replace modes (-1, 3, 99) with r(198)
+    for bad in ["-1", "3", "99"] {
+        let err = it
+            .exec_snippet(&format!(r#"scalar n = filewrite("bad.txt", "x", {bad})"#))
+            .unwrap_err();
+        assert_eq!(crate::errors::split_rc(&err).1, Some(198), "mode={bad}: {err}");
+    }
+
+    // 7. Parse-time EvalEnv::scalar fails closed on file I/O (default allow_file_io=false, sandbox=true)
+    let parse_env = crate::expression::EvalEnv::scalar("", &work);
+    assert!(!parse_env.allow_file_io && parse_env.sandbox);
+    let err_parse = crate::expression::evaluate(r#"filewrite("evil.txt", "x", 1)"#, &parse_env)
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_parse).1, Some(603), "{err_parse}");
+    assert!(!work.join("evil.txt").exists());
+
+    let _ = fs::remove_dir_all(&base);
 }
 

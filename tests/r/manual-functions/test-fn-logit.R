@@ -1,0 +1,10 @@
+# Stata 19 Functions Reference Manual - logit(x)
+test_that("fn logit: logit link", {
+  res <- run_manual_example(c(
+    "display \"RESULT=\" + strofreal(logit(0.25), \"%21.17g\")"
+  ))
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_fn_number(res, stata_logit(0.25))
+})
+

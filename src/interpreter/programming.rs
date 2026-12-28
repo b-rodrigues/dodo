@@ -2576,6 +2576,263 @@ impl Interpreter {
                         out.col_eqs = m.col_eqs;
                         return Ok(out);
                     }
+                    "get" => {
+                        let arg = args_str.trim();
+                        let mat = match arg {
+                            "_b" => resolve_matrix(
+                                "e(b)",
+                                &self.matrices,
+                                &self.r_matrices,
+                                &self.e_matrices,
+                                self.last_regression.as_ref(),
+                            ),
+                            "VCE" | "vce" => resolve_matrix(
+                                "e(V)",
+                                &self.matrices,
+                                &self.r_matrices,
+                                &self.e_matrices,
+                                self.last_regression.as_ref(),
+                            ),
+                            "Cns" | "_Cns" => resolve_matrix(
+                                "e(Cns)",
+                                &self.matrices,
+                                &self.r_matrices,
+                                &self.e_matrices,
+                                self.last_regression.as_ref(),
+                            ),
+                            "Rr" => resolve_matrix(
+                                "e(Rr)",
+                                &self.matrices,
+                                &self.r_matrices,
+                                &self.e_matrices,
+                                self.last_regression.as_ref(),
+                            ),
+                            other => resolve_matrix(
+                                other,
+                                &self.matrices,
+                                &self.r_matrices,
+                                &self.e_matrices,
+                                self.last_regression.as_ref(),
+                            )
+                            .or_else(|| {
+                                resolve_matrix(
+                                    &format!("e({other})"),
+                                    &self.matrices,
+                                    &self.r_matrices,
+                                    &self.e_matrices,
+                                    self.last_regression.as_ref(),
+                                )
+                            }),
+                        };
+                        return mat.ok_or_else(|| rc_err(111, format!("matrix {arg} not found")));
+                    }
+                    "hadamard" => {
+                        let parts = split_top_level_op(args_str, ',');
+                        if parts.len() != 2 {
+                            return Err(rc_err(198, format!("hadamard() requires 2 arguments: {trimmed}")));
+                        }
+                        let a = self.eval_matrix_expr(parts[0].trim())?;
+                        let b = self.eval_matrix_expr(parts[1].trim())?;
+                        if a.rows != b.rows || a.cols != b.cols {
+                            return Err(rc_err(503, "conformability error"));
+                        }
+                        let mut data = Vec::with_capacity(a.rows * a.cols);
+                        for idx in 0..a.data.len() {
+                            let av = a.data[idx];
+                            let bv = b.data[idx];
+                            if crate::matrix::is_mat_missing(av) || crate::matrix::is_mat_missing(bv) {
+                                data.push(crate::mata::MISSING);
+                            } else {
+                                data.push(av * bv);
+                            }
+                        }
+                        let mut out = StataMatrix::new(a.rows, a.cols, data);
+                        out.row_names = a.row_names;
+                        out.row_eqs = a.row_eqs;
+                        out.col_names = a.col_names;
+                        out.col_eqs = a.col_eqs;
+                        return Ok(out);
+                    }
+                    "vec" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        let mut data = Vec::with_capacity(m.rows * m.cols);
+                        let mut row_names = Vec::with_capacity(m.rows * m.cols);
+                        for j in 0..m.cols {
+                            let cname = m
+                                .col_names
+                                .get(j)
+                                .cloned()
+                                .unwrap_or_else(|| format!("c{}", j + 1));
+                            for i in 0..m.rows {
+                                let rname = m
+                                    .row_names
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("r{}", i + 1));
+                                data.push(m.get(i, j));
+                                row_names.push(format!("{cname}:{rname}"));
+                            }
+                        }
+                        let mut out = StataMatrix::new(data.len(), 1, data);
+                        out.row_names = row_names;
+                        out.col_names = vec!["c1".to_string()];
+                        return Ok(out);
+                    }
+                    "vecp" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "vecp() requires a square matrix"));
+                        }
+                        let n = m.rows;
+                        let mut data = Vec::with_capacity(n * (n + 1) / 2);
+                        let mut row_names = Vec::with_capacity(n * (n + 1) / 2);
+                        for j in 0..n {
+                            let cname = m
+                                .col_names
+                                .get(j)
+                                .cloned()
+                                .unwrap_or_else(|| format!("c{}", j + 1));
+                            for i in 0..=j {
+                                let rname = m
+                                    .row_names
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("r{}", i + 1));
+                                data.push(m.get(i, j));
+                                row_names.push(format!("{cname}:{rname}"));
+                            }
+                        }
+                        let mut out = StataMatrix::new(data.len(), 1, data);
+                        out.row_names = row_names;
+                        out.col_names = vec!["c1".to_string()];
+                        return Ok(out);
+                    }
+                    "invvech" | "invvecp" => {
+                        let v = self.eval_matrix_expr(args_str)?;
+                        if v.rows != 1 && v.cols != 1 {
+                            return Err(rc_err(503, "conformability error"));
+                        }
+                        let len = v.rows * v.cols;
+                        let n = ((((1 + 8 * len) as f64).sqrt() - 1.0) / 2.0).round() as usize;
+                        if n * (n + 1) / 2 != len {
+                            return Err(rc_err(503, "conformability error"));
+                        }
+                        let mut data = vec![0.0_f64; n * n];
+                        let mut idx = 0usize;
+                        if fname.eq_ignore_ascii_case("invvech") {
+                            for j in 0..n {
+                                for i in j..n {
+                                    let val = v.data[idx];
+                                    idx += 1;
+                                    data[i * n + j] = val;
+                                    data[j * n + i] = val;
+                                }
+                            }
+                        } else {
+                            for j in 0..n {
+                                for i in 0..=j {
+                                    let val = v.data[idx];
+                                    idx += 1;
+                                    data[i * n + j] = val;
+                                    data[j * n + i] = val;
+                                }
+                            }
+                        }
+                        return Ok(StataMatrix::new(n, n, data));
+                    }
+                    "sweep" => {
+                        let parts = split_top_level_op(args_str, ',');
+                        if parts.len() != 2 {
+                            return Err(rc_err(198, format!("sweep() requires 2 arguments: {trimmed}")));
+                        }
+                        let m = self.eval_matrix_expr(parts[0].trim())?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "sweep() requires a square matrix"));
+                        }
+                        let n = m.rows;
+                        let env = self.scalar_env();
+                        let k_f = evaluate(parts[1].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| rc_err(198, "sweep() pivot index must be numeric"))?;
+                        let k = k_f.trunc() as isize;
+                        if k < 1 || (k as usize) > n {
+                            return Err(rc_err(503, "sweep(): pivot index out of range"));
+                        }
+                        let p = (k - 1) as usize;
+                        let d = m.get(p, p);
+                        if crate::matrix::is_mat_missing(d) || d == 0.0 {
+                            return Err(rc_err(506, "sweep(): zero or missing pivot"));
+                        }
+                        let mut data = Vec::with_capacity(n * n);
+                        for i in 0..n {
+                            for j in 0..n {
+                                let val = if i == p && j == p {
+                                    1.0 / d
+                                } else if i == p {
+                                    let mpj = m.get(p, j);
+                                    if crate::matrix::is_mat_missing(mpj) {
+                                        crate::mata::MISSING
+                                    } else {
+                                        mpj / d
+                                    }
+                                } else if j == p {
+                                    let mip = m.get(i, p);
+                                    if crate::matrix::is_mat_missing(mip) {
+                                        crate::mata::MISSING
+                                    } else {
+                                        -mip / d
+                                    }
+                                } else {
+                                    let mij = m.get(i, j);
+                                    let mip = m.get(i, p);
+                                    let mpj = m.get(p, j);
+                                    if crate::matrix::is_mat_missing(mij)
+                                        || crate::matrix::is_mat_missing(mip)
+                                        || crate::matrix::is_mat_missing(mpj)
+                                    {
+                                        crate::mata::MISSING
+                                    } else {
+                                        mij - mip * mpj / d
+                                    }
+                                };
+                                data.push(val);
+                            }
+                        }
+                        let mut out = StataMatrix::new(n, n, data);
+                        out.row_names = m.row_names;
+                        out.row_eqs = m.row_eqs;
+                        out.col_names = m.col_names;
+                        out.col_eqs = m.col_eqs;
+                        return Ok(out);
+                    }
+                    "matuniform" => {
+                        let parts = split_top_level_op(args_str, ',');
+                        if parts.len() != 2 {
+                            return Err(rc_err(198, format!("matuniform() requires 2 arguments: {trimmed}")));
+                        }
+                        let env = self.scalar_env();
+                        let r_f = evaluate(parts[0].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| rc_err(198, "matuniform() rows must be numeric"))?;
+                        let c_f = evaluate(parts[1].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| rc_err(198, "matuniform() cols must be numeric"))?;
+                        let r = r_f.trunc() as isize;
+                        let c = c_f.trunc() as isize;
+                        if r < 1 || c < 1 {
+                            return Err(rc_err(198, "matuniform() dimensions must be positive"));
+                        }
+                        let total = (r as usize).saturating_mul(c as usize);
+                        if total > 1_000_000 {
+                            return Err(rc_err(915, "matuniform() matrix too large"));
+                        }
+                        let mut data = Vec::with_capacity(total);
+                        for _ in 0..total {
+                            let bits = self.rng_state.borrow_mut().next_u64();
+                            data.push((bits >> 11) as f64 / ((1u64 << 53) as f64));
+                        }
+                        return Ok(StataMatrix::new(r as usize, c as usize, data));
+                    }
                     _ => {}
                 }
             }
@@ -4176,7 +4433,7 @@ impl Interpreter {
                         Some(&self.cwd),
                     ));
                 }
-                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(msg) if msg.contains("is not supported") || msg.contains("unknown function") => return Err(msg),
                 Err(_) => {}
             }
         }
@@ -4198,7 +4455,7 @@ impl Interpreter {
             match evaluate(trimmed, &env) {
                 Ok(Cell::Number(n)) => return Ok(coef_table::fmt_g(n, 10)),
                 Ok(cell) => return Ok(format_cell_for_display(&cell)),
-                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(msg) if msg.contains("is not supported") || msg.contains("unknown function") => return Err(msg),
                 Err(_) => {}
             }
         }
