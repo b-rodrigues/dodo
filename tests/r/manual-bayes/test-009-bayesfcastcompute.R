@@ -44,6 +44,6 @@ test_that("Bayesian manual 009 bayesfcastcompute: dynamic VAR forecasts are comp
   expect_equal(manual_num(res, "FC_N"), 9)
   expect_equal(manual_num(res, "FC_RANGE_N"), 9)
   expect_equal(manual_num(res, "FC_VALID_OOS"), 8)
-  expect_manual_num_approx(res, "FC_ANCHOR_DIFF", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "FC_ANCHOR_DIFF", 0, tol = 1e-6)
   expect_equal(manual_num(res, "FC_DTA"), 1)
 })

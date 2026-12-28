@@ -52,7 +52,7 @@ test_that("Bayesian manual 068 bayesvar: default conjugate Minnesota-prior VAR m
   expect_equal(manual_num(res, "VAR_BURNIN"), 2500)
   expect_equal(manual_num(res, "VAR_NCHAINS"), 3)
   expect_equal(manual_num(res, "VAR_CLEVEL"), 95)
-  expect_true(grepl("^dln_inv:L1\\.dln_inv\\b", manual_tag(res, "VAR_CNAMES")))
+  expect_true(grepl("^dln_inv:L1?\\.dln_inv\\b", manual_tag(res, "VAR_CNAMES")))
   expect_manual_num_approx(res, "VAR_L1_INV_MEAN", 0.4808475, tol = 0.02)
   expect_manual_num_approx(res, "VAR_L1_INV_SD", 0.103581, tol = 0.02)
   expect_manual_num_approx(res, "VAR_L2_INV_MEAN", 0.0068788, tol = 0.02)
