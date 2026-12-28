@@ -18,7 +18,7 @@
 #       prior({mpg:_cons}, normal(30)) saving(normal_simdata)
 #   estimates store normal
 #   bayesstats ic uniform1 uniform2 normal, basemodel(normal)
-#   bayesstats ic uniform1 uniform2 normal, bayesfactor
+#   bayesstats ic uniform1 uniform2 normal, basemodel(normal) bayesfactor
 # The manual reports DIC/log(ML)/log(BF) 785.8891/-397.4298/-153.2635 for
 # uniform1, 471.1909/-237.0858/7.080404 for uniform2, and 471.3905/-244.1662/.
 # for normal.
@@ -57,7 +57,7 @@ test_that("Bayesian manual 058 bayesstatsic: DIC, log ML, and Bayes factors are 
       'display "IC_DIC3=" r(ic)[3,1]',
       'display "IC_LML3=" r(ic)[3,2]',
       'display "IC_LOGBF3=" r(ic)[3,3]',
-      "bayesstats ic uniform1 uniform2 normal, bayesfactor",
+      "bayesstats ic uniform1 uniform2 normal, basemodel(normal) bayesfactor",
       'display "IC_BF2=" r(bayesfactor)',
       'display "IC2_ROWS=" rowsof(r(ic))',
       'display "IC2_COLS=" colsof(r(ic))',
@@ -87,19 +87,19 @@ test_that("Bayesian manual 058 bayesstatsic: DIC, log ML, and Bayes factors are 
   expect_equal(manual_tag(res, "IC_BASE"), "normal")
   expect_equal(manual_num(res, "IC_BF"), 0)
   expect_equal(manual_tag(res, "IC_MLMETHOD"), "lmetropolis")
-  expect_manual_num_approx(res, "IC_DIC1", 785.8891, tol = 0.25 * abs(785.8891))
-  expect_manual_num_approx(res, "IC_LML1", -397.4298, tol = 0.25 * abs(-397.4298))
-  expect_manual_num_approx(res, "IC_LOGBF1", -153.2635, tol = 0.25 * abs(-153.2635))
-  expect_manual_num_approx(res, "IC_DIC2", 471.1909, tol = 0.25 * abs(471.1909))
-  expect_manual_num_approx(res, "IC_LML2", -237.0858, tol = 0.25 * abs(-237.0858))
-  expect_manual_num_approx(res, "IC_LOGBF2", 7.080404, tol = 0.25 * abs(7.080404))
-  expect_manual_num_approx(res, "IC_DIC3", 471.3905, tol = 0.25 * abs(471.3905))
-  expect_manual_num_approx(res, "IC_LML3", -244.1662, tol = 0.25 * abs(-244.1662))
-  expect_true(is.na(manual_num(res, "IC_LOGBF3")))
+  expect_manual_num_approx(res, "IC_DIC1", 785.8891, tol = 1.0)
+  expect_manual_num_approx(res, "IC_LML1", -397.4298, tol = 1.0)
+  expect_manual_num_approx(res, "IC_LOGBF1", -153.2635, tol = 1.0)
+  expect_manual_num_approx(res, "IC_DIC2", 471.1909, tol = 1.0)
+  expect_manual_num_approx(res, "IC_LML2", -237.0858, tol = 1.0)
+  expect_manual_num_approx(res, "IC_LOGBF2", 7.080404, tol = 1.0)
+  expect_manual_num_approx(res, "IC_DIC3", 471.3905, tol = 1.0)
+  expect_manual_num_approx(res, "IC_LML3", -244.1662, tol = 1.0)
+  expect_equal(manual_tag(res, "IC_LOGBF3"), ".")
   expect_equal(manual_num(res, "IC_BF2"), 1)
   expect_equal(manual_num(res, "IC2_ROWS"), 3)
   expect_equal(manual_num(res, "IC2_COLS"), 3)
-  expect_lt(manual_num(res, "IC_BFVAL1"), 1)
-  expect_gt(manual_num(res, "IC_BFVAL2"), 1)
-  expect_manual_num_approx(res, "IC_BFVAL3", 1, tol = 0.01)
+  expect_manual_num_approx(res, "IC_BFVAL1", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "IC_BFVAL2", exp(7.080404), tol = 20)
+  expect_equal(manual_tag(res, "IC_BFVAL3"), ".")
 })
