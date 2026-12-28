@@ -6549,3 +6549,61 @@ fn expr_file_io_sandbox_and_modes() {
     let _ = fs::remove_dir_all(&base);
 }
 
+#[test]
+fn batch3_string_unicode_regex_functions() {
+    let dir = std::env::temp_dir().join(format!("dodo_batch3_{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let mut it = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: false,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    it.exec_snippet(
+        r#"
+        assert regexmatch("abc123", "(?<num>[0-9]+)") == 1
+        assert regexcapture(1) == "123"
+        assert regexcapturenamed("num") == "123"
+        assert regexreplace("abc123abc456", "[0-9]+", "X") == "abcXabc456"
+        assert regexreplaceall("abc123abc456", "[0-9]+", "X") == "abcXabcX"
+        assert indexnot("abc", "ab") == 3
+        assert soundex("Ashcraft") == "A226"
+        assert soundex_nara("Ashcraft") == "A261"
+        assert tobytes("abc") == "\d097\d098\d099"
+        assert tobytes("abc", 1) == "\x61\x62\x63"
+        assert uisdigit("5") == 1
+        assert uisletter("a") == 1
+        assert ustrfix(char(200)) == uchar(65533)
+        assert strlen(char(200)) == 1
+        assert ustrfrom("caf" + char(233), "latin1", 1) == "café"
+        assert ustrto("café!", "ascii", 2) == "caf!"
+        assert ustrto("café!", "ascii", 3) == "caf"
+        assert ustrleft("médiane", 3) == "méd"
+        assert ustrright("médiane", 3) == "ane"
+        assert ustrpos("médiane", "édi") == 2
+        assert ustrtohex("abc") == "\u0061\u0062\u0063"
+        assert ustrunescape(char(92) + "u0061" + char(92) + "u0062") == "ab"
+        assert ustrword("Parlez-vous français", 1, "fr") == "Parlez"
+        assert ustrwordcount("Parlez-vous français", "fr") == 4
+        assert usubinstr("de très près", "ès", "es", 1) == "de tres près"
+        assert collatorlocale("en us texas", 0) == "en_US_TEXAS"
+        assert wordbreaklocale("en us texas", 1) == "en_US"
+        assert wordbreaklocale("en us texas", 2) == "root"
+        assert wordbreaklocale("ja JP", 2) == "ja"
+        "#,
+    )
+    .unwrap();
+    let e1 = it.exec_snippet(r#"display strcat("a", "b")"#).unwrap_err();
+    assert_eq!(crate::errors::split_rc(&e1).1, Some(133));
+    let e2 = it.exec_snippet(r#"display strdup("a", 3)"#).unwrap_err();
+    assert_eq!(crate::errors::split_rc(&e2).1, Some(133));
+    let _ = fs::remove_dir_all(&dir);
+}
+

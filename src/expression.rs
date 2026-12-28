@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 thread_local! {
     static LAST_REGEX_CAPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static LAST_REGEX_NAMED_CAPS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 use std::path::Path;
 
@@ -3666,8 +3667,18 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "strlen" | "length" => {
             let s = string_arg(&values, 0)?;
-            // Stata strlen() counts bytes (so "é" has length 2)
-            Ok(Cell::Number(s.len() as f64))
+            // Stata strlen() counts bytes (PUA U+E080..=U+E0FF sentinels represent 1 raw byte)
+            let bytes: usize = s
+                .chars()
+                .map(|c| {
+                    if (0xE080..=0xE0FF).contains(&(c as u32)) {
+                        1
+                    } else {
+                        c.len_utf8()
+                    }
+                })
+                .sum();
+            Ok(Cell::Number(bytes as f64))
         }
         "ustrlen" => {
             let s = string_arg(&values, 0)?;
@@ -3884,8 +3895,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Ok(Cell::String(String::new()));
             }
             let ch = if name.eq_ignore_ascii_case("char") {
-                if code <= 255 {
+                if code <= 127 {
                     Some((code as u8) as char)
+                } else if code <= 255 {
+                    char::from_u32(0xE000 + code as u32)
                 } else {
                     None
                 }
@@ -4072,9 +4085,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::String(out))
         }
-        "subinstr" => {
+        "subinstr" | "usubinstr" => {
             if values.len() < 4 {
-                return Err("subinstr() requires 4 arguments".to_string());
+                return Err(format!("{name}() requires 4 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let from = string_arg(&values, 1)?;
@@ -4111,31 +4124,42 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Some(Cell::String(s)) => Ok(Cell::String(s.clone())),
         },
-        "regexm" | "ustrregexm" => {
+        "regexm" | "ustrregexm" | "regexmatch" => {
             if values.len() < 2 {
                 return Err(format!("{name}() requires 2 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let noc = values.get(2).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
-            match regex_match_with_lookaround(s, pat, noc) {
-                Ok(Some(captured)) => {
+            match regex_match_with_lookaround_named(s, pat, noc) {
+                Ok(Some((captured, named))) => {
                     LAST_REGEX_CAPS.with(|c| *c.borrow_mut() = captured);
+                    LAST_REGEX_NAMED_CAPS.with(|m| *m.borrow_mut() = named);
                     Ok(Cell::Number(1.0))
                 }
                 Ok(None) => {
                     LAST_REGEX_CAPS.with(|c| c.borrow_mut().clear());
+                    LAST_REGEX_NAMED_CAPS.with(|m| m.borrow_mut().clear());
                     Ok(Cell::Number(0.0))
                 }
                 Err(e) => Err(format!("{name}(): invalid regular expression '{pat}': {e}")),
             }
         }
-        "regexs" | "ustrregexs" => {
+        "regexs" | "ustrregexs" | "regexcapture" => {
             let idx = numeric_arg(&values, 0)?.unwrap_or(0.0) as usize;
             let val = LAST_REGEX_CAPS.with(|c| c.borrow().get(idx).cloned().unwrap_or_default());
             Ok(Cell::String(val))
         }
-        "regexr" | "ustrregexrf" => {
+        "regexcapturenamed" => {
+            if values.len() != 1 {
+                return Err("regexcapturenamed() requires 1 argument".to_string());
+            }
+            let grp = string_arg(&values, 0)?;
+            let val = LAST_REGEX_NAMED_CAPS
+                .with(|m| m.borrow().get(grp).cloned().unwrap_or_default());
+            Ok(Cell::String(val))
+        }
+        "regexr" | "ustrregexrf" | "regexreplace" => {
             if values.len() < 3 {
                 return Err(format!("{name}() requires 3 arguments"));
             }
@@ -4147,16 +4171,16 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(out))
         }
-        "ustrregexra" => {
+        "ustrregexra" | "regexreplaceall" => {
             if values.len() < 3 {
-                return Err("ustrregexra() requires 3 arguments".to_string());
+                return Err(format!("{name}() requires 3 arguments"));
             }
             let s = string_arg(&values, 0)?;
             let pat = string_arg(&values, 1)?;
             let rep = string_arg(&values, 2)?;
             let noc = values.get(3).and_then(|c| c.as_number()).is_some_and(|n| n != 0.0);
             let out = regex_replace_with_lookaround(s, pat, rep, true, noc)
-                .map_err(|e| format!("ustrregexra(): invalid regular expression '{pat}': {e}"))?;
+                .map_err(|e| format!("{name}(): invalid regular expression '{pat}': {e}"))?;
             Ok(Cell::String(out))
         }
         "replay" => Ok(Cell::Number(if env.replay { 1.0 } else { 0.0 })),
@@ -5264,6 +5288,398 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let step = (ed_dow - target - 1).rem_euclid(7) + 1;
             Ok(Cell::Number(ed_f - step as f64))
         }
+        // --- Batch 3: String, Unicode & Locale Functions ---
+        "strcat" | "strdup" => Err(crate::errors::rc_err(
+            133,
+            format!("unknown function {name}()"),
+        )),
+        "indexnot" => {
+            if values.len() != 2 {
+                return Err("indexnot() requires 2 arguments".to_string());
+            }
+            let s1 = string_arg(&values, 0)?;
+            let s2 = string_arg(&values, 1)?;
+            let pos = s1
+                .chars()
+                .enumerate()
+                .find(|(_, c)| !s2.contains(*c))
+                .map(|(i, _)| i + 1)
+                .unwrap_or(0);
+            Ok(Cell::Number(pos as f64))
+        }
+        "soundex" | "soundex_nara" => {
+            if values.len() != 1 {
+                return Err(format!("{name}() requires 1 argument"));
+            }
+            let s = string_arg(&values, 0)?;
+            Ok(Cell::String(stata_soundex(s, lower == "soundex_nara")))
+        }
+        "tobytes" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("tobytes() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let hex = values
+                .get(1)
+                .and_then(|c| c.as_number())
+                .is_some_and(|v| v != 0.0);
+            let bytes = str_to_stata_bytes(s);
+            let mut out = String::with_capacity(bytes.len() * 4);
+            for b in bytes {
+                if hex {
+                    out.push_str(&format!("\\x{b:02x}"));
+                } else {
+                    out.push_str(&format!("\\d{b:03}"));
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "uisdigit" => {
+            if values.len() != 1 {
+                return Err("uisdigit() requires 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let ok = s.chars().next().is_some_and(is_unicode_decimal_digit);
+            Ok(Cell::Number(if ok { 1.0 } else { 0.0 }))
+        }
+        "uisletter" => {
+            if values.len() != 1 {
+                return Err("uisletter() requires 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let ok = s.chars().next().is_some_and(|c| c.is_alphabetic());
+            Ok(Cell::Number(if ok { 1.0 } else { 0.0 }))
+        }
+        "ustrleft" => {
+            if values.len() != 2 {
+                return Err("ustrleft() requires 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let Some(n_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n = n_f.trunc() as i64;
+            if n <= 0 {
+                return Ok(Cell::String(String::new()));
+            }
+            Ok(Cell::String(s.chars().take(n as usize).collect()))
+        }
+        "ustrright" => {
+            if values.len() != 2 {
+                return Err("ustrright() requires 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let Some(n_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n = n_f.trunc() as i64;
+            if n <= 0 {
+                return Ok(Cell::String(String::new()));
+            }
+            let chars: Vec<char> = s.chars().collect();
+            let start = chars.len().saturating_sub(n as usize);
+            Ok(Cell::String(chars[start..].iter().collect()))
+        }
+        "ustrpos" => {
+            if values.len() < 2 || values.len() > 3 {
+                return Err("ustrpos() requires 2 or 3 arguments".to_string());
+            }
+            let hay = string_arg(&values, 0)?;
+            let needle = string_arg(&values, 1)?;
+            if needle.is_empty() {
+                return Ok(Cell::Number(0.0));
+            }
+            let start_char = if values.len() == 3 {
+                match numeric_arg(&values, 2)? {
+                    Some(v) if v >= 1.0 => (v.trunc() as usize) - 1,
+                    Some(_) => 0,
+                    None => return Ok(Cell::Number(0.0)),
+                }
+            } else {
+                0
+            };
+            let byte_off = hay
+                .char_indices()
+                .nth(start_char)
+                .map(|(i, _)| i);
+            let pos = match byte_off {
+                Some(off) => hay[off..]
+                    .find(needle)
+                    .map(|rel| hay[..off + rel].chars().count() + 1)
+                    .unwrap_or(0),
+                None => 0,
+            };
+            Ok(Cell::Number(pos as f64))
+        }
+        "ustrfix" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("ustrfix() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let rep = if values.len() == 2 {
+                string_arg(&values, 1)?
+            } else {
+                "\u{FFFD}"
+            };
+            let mut out = String::with_capacity(s.len());
+            for c in s.chars() {
+                let cp = c as u32;
+                if c == '\u{FFFD}' || (0xE080..=0xE0FF).contains(&cp) {
+                    out.push_str(rep);
+                } else {
+                    out.push(c);
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "ustrfrom" => {
+            if values.len() != 3 {
+                return Err("ustrfrom() requires 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let enc = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let mode = numeric_arg(&values, 2)?.map(|v| v.trunc() as i32).unwrap_or(1);
+            let bytes = str_to_stata_bytes(s);
+            let out = match enc.as_str() {
+                "latin1" | "iso-8859-1" | "iso8859-1" | "iso88591" => {
+                    bytes.into_iter().map(char::from).collect()
+                }
+                "windows-1252" | "cp1252" => {
+                    bytes.into_iter().map(decode_cp1252).collect()
+                }
+                "ascii" | "us-ascii" => {
+                    let mut buf = String::with_capacity(bytes.len());
+                    for b in bytes {
+                        if b < 128 {
+                            buf.push(b as char);
+                        } else {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                4 => buf.push_str(&format!("\\x{b:02x}")),
+                                _ => buf.push('\u{FFFD}'),
+                            }
+                        }
+                    }
+                    buf
+                }
+                _ => decode_utf8_with_mode(&bytes, mode),
+            };
+            Ok(Cell::String(out))
+        }
+        "ustrto" => {
+            if values.len() != 3 {
+                return Err("ustrto() requires 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let enc = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let mode = numeric_arg(&values, 2)?.map(|v| v.trunc() as i32).unwrap_or(1);
+            let mut out = String::with_capacity(s.len());
+            match enc.as_str() {
+                "ascii" | "us-ascii" => {
+                    for c in s.chars() {
+                        let cp = c as u32;
+                        if cp <= 0x7F {
+                            out.push(c);
+                        } else {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                4 => {
+                                    if cp <= 0xFFFF {
+                                        out.push_str(&format!("\\u{cp:04x}"));
+                                    } else {
+                                        out.push_str(&format!("\\U{cp:08x}"));
+                                    }
+                                }
+                                _ => out.push('?'),
+                            }
+                        }
+                    }
+                }
+                "latin1" | "iso-8859-1" | "iso8859-1" | "iso88591" => {
+                    for c in s.chars() {
+                        let cp = c as u32;
+                        if cp <= 0x7F {
+                            out.push(c);
+                        } else if cp <= 0xFF {
+                            if let Some(pua) = char::from_u32(0xE000 + cp) {
+                                out.push(pua);
+                            }
+                        } else {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                4 => {
+                                    if cp <= 0xFFFF {
+                                        out.push_str(&format!("\\u{cp:04x}"));
+                                    } else {
+                                        out.push_str(&format!("\\U{cp:08x}"));
+                                    }
+                                }
+                                _ => out.push('?'),
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    for c in s.chars() {
+                        let cp = c as u32;
+                        if c == '\u{FFFD}' || (0xE080..=0xE0FF).contains(&cp) {
+                            match mode {
+                                2 => {}
+                                3 => break,
+                                _ => out.push('\u{FFFD}'),
+                            }
+                        } else {
+                            out.push(c);
+                        }
+                    }
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "ustrtohex" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("ustrtohex() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let skip = values
+                .get(1)
+                .and_then(|c| c.as_number())
+                .map(|v| (v.trunc().max(1.0) as usize).saturating_sub(1))
+                .unwrap_or(0);
+            let mut out = String::new();
+            for c in s.chars().skip(skip) {
+                let cp = c as u32;
+                if cp <= 0xFFFF {
+                    out.push_str(&format!("\\u{cp:04x}"));
+                } else {
+                    out.push_str(&format!("\\U{cp:08x}"));
+                }
+            }
+            Ok(Cell::String(out))
+        }
+        "ustrunescape" => {
+            if values.len() != 1 {
+                return Err("ustrunescape() requires 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            Ok(Cell::String(stata_ustrunescape(s)))
+        }
+        "ustrword" => {
+            if values.len() < 2 || values.len() > 3 {
+                return Err("ustrword() requires 2 or 3 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let Some(n_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let loc = values.get(2).and_then(|c| match c {
+                Cell::String(t) => Some(t.as_str()),
+                _ => None,
+            }).unwrap_or("");
+            let words = unicode_words(s, loc);
+            let n = n_f.trunc() as isize;
+            let idx = if n > 0 {
+                let i = (n - 1) as usize;
+                (i < words.len()).then_some(i)
+            } else if n < 0 {
+                words.len().checked_sub((-n) as usize)
+            } else {
+                None
+            };
+            Ok(Cell::String(
+                idx.and_then(|i| words.get(i).cloned()).unwrap_or_default(),
+            ))
+        }
+        "ustrwordcount" => {
+            if values.is_empty() || values.len() > 2 {
+                return Err("ustrwordcount() requires 1 or 2 arguments".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            let loc = values.get(1).and_then(|c| match c {
+                Cell::String(t) => Some(t.as_str()),
+                _ => None,
+            }).unwrap_or("");
+            Ok(Cell::Number(unicode_words(s, loc).len() as f64))
+        }
+        "ustrsortkey" | "ustrsortkeyex" => {
+            if values.is_empty() {
+                return Err(format!("{name}() requires at least 1 argument"));
+            }
+            let s = string_arg(&values, 0)?;
+            if s.is_empty() {
+                return Ok(Cell::String(String::new()));
+            }
+            let st_raw = if lower == "ustrsortkeyex" {
+                numeric_arg(&values, 2).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+            } else {
+                -1
+            };
+            let st = if st_raw <= 0 { 3 } else { st_raw };
+            let alt = if lower == "ustrsortkeyex" {
+                numeric_arg(&values, 7).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+            } else {
+                -1
+            };
+            let fr = if lower == "ustrsortkeyex" {
+                numeric_arg(&values, 9).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+            } else {
+                -1
+            };
+            let nfd = stata_ustrnormalize(s, "nfd").unwrap_or_else(|_| s.to_string());
+            let base: String = if alt == 1 {
+                nfd.chars()
+                    .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+                    .collect()
+            } else {
+                nfd
+            };
+            let primary: String = base
+                .chars()
+                .filter(|&c| !is_combining_mark(c))
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            let mut key = primary;
+            if st >= 2 {
+                key.push('\x01');
+                let sec: String = base.chars().flat_map(|c| c.to_lowercase()).collect();
+                if fr == 1 {
+                    key.extend(sec.chars().rev());
+                } else {
+                    key.push_str(&sec);
+                }
+            }
+            if st >= 3 {
+                key.push('\x01');
+                key.push_str(&base);
+            }
+            Ok(Cell::String(key))
+        }
+        "collatorlocale" => {
+            if values.len() != 2 {
+                return Err("collatorlocale() requires 2 arguments".to_string());
+            }
+            let loc = string_arg(&values, 0)?;
+            let ty = numeric_arg(&values, 1)?.map(|v| v.trunc() as i32).unwrap_or(0);
+            Ok(Cell::String(stata_collator_locale(loc, ty)))
+        }
+        "collatorversion" => {
+            if values.len() != 1 {
+                return Err("collatorversion() requires 1 argument".to_string());
+            }
+            let _loc = string_arg(&values, 0)?;
+            Ok(Cell::String("153.112.0.0".to_string()))
+        }
+        "wordbreaklocale" => {
+            if values.len() != 2 {
+                return Err("wordbreaklocale() requires 2 arguments".to_string());
+            }
+            let loc = string_arg(&values, 0)?;
+            let ty = numeric_arg(&values, 1)?.map(|v| v.trunc() as i32).unwrap_or(0);
+            Ok(Cell::String(stata_wordbreak_locale(loc, ty)))
+        }
         _ => Err(format!("function '{name}()' is not supported")),
     }
 }
@@ -5628,6 +6044,323 @@ fn clock_unit_ms(su: &str) -> Option<f64> {
         "h" | "hr" | "hour" | "hours" => Some(3_600_000.0),
         "d" | "day" | "days" => Some(86_400_000.0),
         _ => None,
+    }
+}
+
+fn str_to_stata_bytes(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        let cp = c as u32;
+        if (0xE080..=0xE0FF).contains(&cp) {
+            out.push((cp - 0xE000) as u8);
+        } else {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    out
+}
+
+fn decode_cp1252(b: u8) -> char {
+    match b {
+        0x80 => '\u{20AC}',
+        0x82 => '\u{201A}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201E}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02C6}',
+        0x89 => '\u{2030}',
+        0x8A => '\u{0160}',
+        0x8B => '\u{2039}',
+        0x8C => '\u{0152}',
+        0x8E => '\u{017D}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201C}',
+        0x94 => '\u{201D}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02DC}',
+        0x99 => '\u{2122}',
+        0x9A => '\u{0161}',
+        0x9B => '\u{203A}',
+        0x9C => '\u{0153}',
+        0x9E => '\u{017E}',
+        0x9F => '\u{0178}',
+        other => char::from(other),
+    }
+}
+
+fn decode_utf8_with_mode(bytes: &[u8], mode: i32) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match std::str::from_utf8(&bytes[i..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                break;
+            }
+            Err(e) => {
+                let good = e.valid_up_to();
+                if good > 0 {
+                    out.push_str(std::str::from_utf8(&bytes[i..i + good]).unwrap());
+                }
+                i += good;
+                let err_len = e.error_len().unwrap_or(1);
+                match mode {
+                    2 => {}
+                    3 => break,
+                    4 => {
+                        for &b in &bytes[i..i + err_len] {
+                            out.push_str(&format!("\\x{b:02x}"));
+                        }
+                    }
+                    _ => out.push('\u{FFFD}'),
+                }
+                i += err_len;
+            }
+        }
+    }
+    out
+}
+
+fn is_unicode_decimal_digit(c: char) -> bool {
+    let cp = c as u32;
+    c.is_ascii_digit()
+        || matches!(
+            cp,
+            0x0660..=0x0669
+                | 0x06F0..=0x06F9
+                | 0x0966..=0x096F
+                | 0x09E6..=0x09EF
+                | 0x0A66..=0x0A6F
+                | 0x0AE6..=0x0AEF
+                | 0x0B66..=0x0B6F
+                | 0x0BE6..=0x0BEF
+                | 0x0C66..=0x0C6F
+                | 0x0CE6..=0x0CEF
+                | 0x0D66..=0x0D6F
+                | 0x0E50..=0x0E59
+                | 0x0ED0..=0x0ED9
+                | 0x0F20..=0x0F29
+                | 0xFF10..=0xFF19
+        )
+}
+
+fn soundex_digit(c: char) -> Option<char> {
+    match c {
+        'B' | 'F' | 'P' | 'V' => Some('1'),
+        'C' | 'G' | 'J' | 'K' | 'Q' | 'S' | 'X' | 'Z' => Some('2'),
+        'D' | 'T' => Some('3'),
+        'L' => Some('4'),
+        'M' | 'N' => Some('5'),
+        'R' => Some('6'),
+        _ => None,
+    }
+}
+
+fn stata_soundex(s: &str, nara: bool) -> String {
+    let mut chars = s.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase());
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(4);
+    out.push(first);
+    let mut prev_code = soundex_digit(first);
+    for ch in chars {
+        if nara && (ch == 'H' || ch == 'W') {
+            continue;
+        }
+        let code = soundex_digit(ch);
+        if let Some(d) = code {
+            if Some(d) != prev_code {
+                out.push(d);
+                if out.len() == 4 {
+                    break;
+                }
+            }
+            prev_code = Some(d);
+        } else {
+            prev_code = None;
+        }
+    }
+    while out.len() < 4 {
+        out.push('0');
+    }
+    out
+}
+
+fn stata_ustrunescape(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                '\\' => { out.push('\\'); i += 2; continue; }
+                'n' => { out.push('\n'); i += 2; continue; }
+                'r' => { out.push('\r'); i += 2; continue; }
+                't' => { out.push('\t'); i += 2; continue; }
+                '"' => { out.push('"'); i += 2; continue; }
+                '\'' => { out.push('\''); i += 2; continue; }
+                'a' => { out.push('\x07'); i += 2; continue; }
+                'b' => { out.push('\x08'); i += 2; continue; }
+                'f' => { out.push('\x0C'); i += 2; continue; }
+                'v' => { out.push('\x0B'); i += 2; continue; }
+                'u' if i + 6 <= chars.len() => {
+                    let hex: String = chars[i + 2..i + 6].iter().collect();
+                    if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                        if let Some(ch) = char::from_u32(cp) {
+                            out.push(ch);
+                            i += 6;
+                            continue;
+                        }
+                    }
+                }
+                'U' if i + 10 <= chars.len() => {
+                    let hex: String = chars[i + 2..i + 10].iter().collect();
+                    if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                        if let Some(ch) = char::from_u32(cp) {
+                            out.push(ch);
+                            i += 10;
+                            continue;
+                        }
+                    }
+                }
+                'x' if i + 4 <= chars.len() => {
+                    let hex: String = chars[i + 2..i + 4].iter().collect();
+                    if let Ok(b) = u8::from_str_radix(&hex, 16) {
+                        if b < 128 {
+                            out.push(b as char);
+                        } else if let Some(pua) = char::from_u32(0xE000 + b as u32) {
+                            out.push(pua);
+                        }
+                        i += 4;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn unicode_words(s: &str, loc: &str) -> Vec<String> {
+    let is_fr = loc.trim().to_ascii_lowercase().starts_with("fr");
+    let chars: Vec<char> = s.chars().collect();
+    let mut words = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_alphabetic() {
+            let mut w = String::new();
+            while i < chars.len() {
+                let ch = chars[i];
+                let is_internal_apos = !is_fr
+                    && ch == '\''
+                    && i + 1 < chars.len()
+                    && chars[i + 1].is_alphabetic();
+                if ch.is_alphabetic() || is_combining_mark(ch) || is_internal_apos {
+                    w.push(ch);
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            words.push(w);
+        } else if is_unicode_decimal_digit(c) {
+            let mut w = String::new();
+            while i < chars.len() && is_unicode_decimal_digit(chars[i]) {
+                w.push(chars[i]);
+                i += 1;
+            }
+            words.push(w);
+        } else {
+            words.push(c.to_string());
+            i += 1;
+        }
+    }
+    words
+}
+
+fn stata_collator_locale(loc: &str, ty: i32) -> String {
+    let parts: Vec<&str> = loc
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return if ty == 2 { "root".to_string() } else { "en".to_string() };
+    }
+    let canon: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i == 0 {
+                p.to_ascii_lowercase()
+            } else if i == 1 && p.len() == 4 {
+                let mut ch = p.chars();
+                match ch.next() {
+                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), ch.as_str().to_ascii_lowercase()),
+                    None => String::new(),
+                }
+            } else {
+                p.to_ascii_uppercase()
+            }
+        })
+        .collect();
+    match ty {
+        1 => {
+            if canon.len() >= 2 {
+                format!("{}_{}", canon[0], canon[1])
+            } else {
+                canon[0].clone()
+            }
+        }
+        2 => {
+            if matches!(canon[0].as_str(), "en" | "und") {
+                "root".to_string()
+            } else {
+                canon[0].clone()
+            }
+        }
+        _ => canon.join("_"),
+    }
+}
+
+fn stata_wordbreak_locale(loc: &str, ty: i32) -> String {
+    if ty != 1 && ty != 2 {
+        return String::new();
+    }
+    let parts: Vec<&str> = loc
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return if ty == 2 { "root".to_string() } else { String::new() };
+    }
+    let lang = parts[0].to_ascii_lowercase();
+    if ty == 2 {
+        if matches!(lang.as_str(), "th" | "lo" | "my" | "km" | "ja" | "zh") {
+            lang
+        } else {
+            "root".to_string()
+        }
+    } else if parts.len() >= 2 {
+        format!("{}_{}", lang, parts[1].to_ascii_uppercase())
+    } else {
+        lang
     }
 }
 
@@ -6884,6 +7617,16 @@ pub(crate) fn regex_match_with_lookaround(
     pat: &str,
     case_insensitive: bool,
 ) -> Result<Option<Vec<String>>, String> {
+    Ok(regex_match_with_lookaround_named(s, pat, case_insensitive)?.map(|(caps, _)| caps))
+}
+
+pub(crate) type RegexMatchCaptures = (Vec<String>, HashMap<String, String>);
+
+pub(crate) fn regex_match_with_lookaround_named(
+    s: &str,
+    pat: &str,
+    case_insensitive: bool,
+) -> Result<Option<RegexMatchCaptures>, String> {
     let find_matching_paren = |text: &str, open_idx: usize| -> Option<usize> {
         let bytes = text.as_bytes();
         let mut depth = 0usize;
@@ -7003,7 +7746,18 @@ pub(crate) fn regex_match_with_lookaround(
                         for i in 1..scaps.len() {
                             out.push(scaps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default());
                         }
-                        return Ok(Some(out));
+                        let mut named = HashMap::new();
+                        for cname in pre_re.capture_names().flatten() {
+                            if let Some(g) = caps.name(cname) {
+                                named.insert(cname.to_string(), g.as_str().to_string());
+                            }
+                        }
+                        for cname in suf_re.capture_names().flatten() {
+                            if let Some(g) = scaps.name(cname) {
+                                named.insert(cname.to_string(), g.as_str().to_string());
+                            }
+                        }
+                        return Ok(Some((out, named)));
                     }
                 }
                 return Ok(None);
@@ -7018,9 +7772,16 @@ pub(crate) fn regex_match_with_lookaround(
 
     if lookbehind.is_none() && lookahead.is_none() {
         return Ok(core_re.captures(s).map(|caps| {
-            (0..caps.len())
+            let positional: Vec<String> = (0..caps.len())
                 .map(|i| caps.get(i).map(|m| m.as_str().to_string()).unwrap_or_default())
-                .collect()
+                .collect();
+            let mut named = HashMap::new();
+            for cname in core_re.capture_names().flatten() {
+                if let Some(g) = caps.name(cname) {
+                    named.insert(cname.to_string(), g.as_str().to_string());
+                }
+            }
+            (positional, named)
         }));
     }
 
@@ -7063,11 +7824,16 @@ pub(crate) fn regex_match_with_lookaround(
             None => true,
         };
         if lb_ok && la_ok {
-            return Ok(Some(
-                (0..caps.len())
-                    .map(|i| caps.get(i).map(|g| g.as_str().to_string()).unwrap_or_default())
-                    .collect(),
-            ));
+            let positional: Vec<String> = (0..caps.len())
+                .map(|i| caps.get(i).map(|g| g.as_str().to_string()).unwrap_or_default())
+                .collect();
+            let mut named = HashMap::new();
+            for cname in core_re.capture_names().flatten() {
+                if let Some(g) = caps.name(cname) {
+                    named.insert(cname.to_string(), g.as_str().to_string());
+                }
+            }
+            return Ok(Some((positional, named)));
         }
         // Advance past m.start() by one UTF-8 character
         if m.start() >= s.len() {

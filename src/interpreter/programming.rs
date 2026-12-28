@@ -4384,7 +4384,7 @@ impl Interpreter {
                         Some(&self.cwd),
                     ));
                 }
-                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(msg) if msg.contains("is not supported") || msg.contains("unknown function") => return Err(msg),
                 Err(_) => {}
             }
         }
@@ -4406,7 +4406,7 @@ impl Interpreter {
             match evaluate(trimmed, &env) {
                 Ok(Cell::Number(n)) => return Ok(coef_table::fmt_g(n, 10)),
                 Ok(cell) => return Ok(format_cell_for_display(&cell)),
-                Err(msg) if msg.contains("is not supported") => return Err(msg),
+                Err(msg) if msg.contains("is not supported") || msg.contains("unknown function") => return Err(msg),
                 Err(_) => {}
             }
         }
