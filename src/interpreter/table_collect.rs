@@ -1678,12 +1678,14 @@ fn expand_tab_factors(
     }
 }
 
+type PanelGrid = (Vec<RenderedCol>, Vec<RenderedRow>, Vec<Vec<String>>, Vec<String>, usize, Vec<usize>);
+
 fn build_panel_grid(
     coll: &Collection,
     is_collect_layout: bool,
     tab_tags: &BTreeMap<String, String>,
     has_subset: bool,
-) -> (Vec<RenderedCol>, Vec<RenderedRow>, Vec<Vec<String>>, Vec<String>, usize, Vec<usize>) {
+) -> PanelGrid {
     let is_tab2 = matches!(coll.style_name.as_deref(), Some("table-tab2"));
     let is_fv1 = is_fv1_style(coll.style_name.as_deref());
     let is_reg3 = matches!(coll.style_name.as_deref(), Some("table-reg3"));
@@ -2556,11 +2558,6 @@ impl Interpreter {
             if distinct_vars.len() > 1 {
                 if row_factors.is_empty() {
                     row_factors.push(DimFactor {
-                        dim: "var".to_string(),
-                        levels: None,
-                    });
-                } else if col_factors.is_empty() {
-                    col_factors.push(DimFactor {
                         dim: "var".to_string(),
                         levels: None,
                     });

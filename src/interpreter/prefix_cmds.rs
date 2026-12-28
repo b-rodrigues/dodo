@@ -6,6 +6,12 @@ use crate::regression::{
     ModelKind, VceMode, WeightSpec,
 };
 
+type SuestModelScores = Result<
+    (Vec<usize>, Vec<f64>, Vec<(String, String)>, Vec<Vec<f64>>, Vec<Vec<f64>>),
+    String,
+>;
+type WaldRow = (usize, f64, usize, usize, f64, f64, Option<f64>);
+
 #[inline]
 fn pc_normal_pdf(x: f64) -> f64 {
     const INV_SQRT_2PI: f64 = 0.3989422804014327;
@@ -237,7 +243,7 @@ fn next_permutation<T: PartialOrd>(a: &mut [T]) -> bool {
         i -= 1;
     }
     let mut j = a.len() - 1;
-    while !(a[i] < a[j]) {
+    while !a[i].lt(&a[j]) {
         j -= 1;
     }
     a.swap(i, j);
@@ -1071,7 +1077,7 @@ fn mcompare_p_and_crit(
 fn compute_suest_model_scores(
     ds: &Dataset,
     reg: &FittedRegression,
-) -> Result<(Vec<usize>, Vec<f64>, Vec<(String, String)>, Vec<Vec<f64>>, Vec<Vec<f64>>), String> {
+) -> SuestModelScores {
     let est_rows: Vec<usize> = reg
         .sample_mask
         .iter()
@@ -3455,8 +3461,8 @@ impl Interpreter {
                     const WEBB: [f64; 6] = [
                         -1.224744871391589,
                         -1.0,
-                        -0.7071067811865476,
-                        0.7071067811865476,
+                        -std::f64::consts::FRAC_1_SQRT_2,
+                        std::f64::consts::FRAC_1_SQRT_2,
                         1.0,
                         1.224744871391589,
                     ];
@@ -4259,7 +4265,7 @@ impl Interpreter {
         let mut prev_r2 = 0.0_f64;
         let mut prev_ll = f64::NAN;
         let mut prev_df_m = 0usize;
-        let mut wald_rows: Vec<(usize, f64, usize, usize, f64, f64, Option<f64>)> = Vec::new();
+        let mut wald_rows: Vec<WaldRow> = Vec::new();
         let mut lr_rows: Vec<(usize, f64, f64, usize, f64, f64, f64)> = Vec::new();
 
         for (bi, blk) in blocks.iter().enumerate() {
@@ -5270,7 +5276,7 @@ impl Interpreter {
                 } else {
                     crate::regression::normal_inv_cdf(0.5 + self.level / 200.0)
                 };
-                for j in 0..reg.coefs.len().min(pnames.len()) {
+                for (j, pname) in pnames.iter().enumerate().take(reg.coefs.len()) {
                     let b = reg.coefs[j];
                     let se = reg.ses[j];
                     let stat = if se > 0.0 { b / se } else { 0.0 };
@@ -5287,7 +5293,7 @@ impl Interpreter {
                     };
                     let mut line = format!(
                         "{:>12} {:>12} {:>10} {:>8.2}",
-                        pnames[j],
+                        pname,
                         format_with_stata_fmt(cb, cformat_opt.as_deref(), false),
                         format_with_stata_fmt(cse, cformat_opt.as_deref(), false),
                         stat

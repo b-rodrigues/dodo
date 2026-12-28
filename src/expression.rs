@@ -382,21 +382,18 @@ impl BusinessCalendar {
     }
 }
 
-static BIZ_CALS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>>,
-> = std::sync::OnceLock::new();
+type BizCalMap = std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>;
+type BizCalMetaMap = std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>;
 
-static BIZ_CAL_META: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>>,
-> = std::sync::OnceLock::new();
+static BIZ_CALS: std::sync::OnceLock<std::sync::Mutex<BizCalMap>> = std::sync::OnceLock::new();
 
-pub fn biz_cal_map(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<BusinessCalendar>>> {
+static BIZ_CAL_META: std::sync::OnceLock<std::sync::Mutex<BizCalMetaMap>> = std::sync::OnceLock::new();
+
+pub fn biz_cal_map() -> &'static std::sync::Mutex<BizCalMap> {
     BIZ_CALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-fn biz_cal_meta_map(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, (u64, Option<std::time::SystemTime>)>> {
+fn biz_cal_meta_map() -> &'static std::sync::Mutex<BizCalMetaMap> {
     BIZ_CAL_META.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -510,12 +507,11 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
             omit_dates.insert(d.floor() as i64);
         } else if low.starts_with("version ") {
             // accepted metadata line
-        } else if let Some(rest) = low.strip_prefix("dateformat ") {
+        } else {
+            let rest = low.strip_prefix("dateformat ")?;
             if !rest.trim().eq_ignore_ascii_case("dmy") {
                 return None;
             }
-        } else {
-            return None;
         }
     }
     let rs = range_start?.floor() as i64;

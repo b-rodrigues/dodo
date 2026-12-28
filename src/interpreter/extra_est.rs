@@ -6,10 +6,26 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use super::estimation::symmetrize_from_upper;
 use crate::regression::{
     ln_gamma, ln_normal_cdf, reg_incomplete_beta, sandwich_matrix, solve_linear_system,
     t_inv_two_sided, t_two_sided_p, DesignTerm,
 };
+
+type PlacementValues = Option<(Vec<usize>, Vec<f64>, Vec<usize>, Vec<Vec<f64>>)>;
+type SampleResolution = Result<(
+    Vec<bool>,
+    Vec<usize>,
+    Vec<f64>,
+    Vec<f64>,
+    f64,
+    usize,
+    Option<(&'static str, String)>,
+), String>;
+type LmCoreFit = Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, f64, bool, usize), String>;
+type LmFitResult = Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, f64, bool, usize, bool), String>;
+type NlsurEval = Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>), String>;
+type KnotFit = Option<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>, f64)>;
 
 // ---------------------------------------------------------------------------
 // Shared numerical & matrix helpers
@@ -47,6 +63,7 @@ fn ee_softplus(x: f64) -> f64 {
 
 /// Numerically stable `ln(logistic(x)) = -ln(1 + exp(-x))`.
 #[inline]
+#[allow(dead_code)]
 fn ee_ln_logistic(x: f64) -> f64 {
     -ee_softplus(-x)
 }
@@ -314,21 +331,18 @@ pub(super) fn predict_slogit_prob(
         x_vals.push(term.eval(cells)?);
     }
     let mut xb = vec![0.0; dim];
-    for d in 0..dim {
+    for (d, xbd) in xb.iter_mut().enumerate() {
         let off = d * k_x;
-        let mut s = 0.0;
-        for j in 0..k_x {
-            s += x_vals[j] * fitted.coefs[off + j];
-        }
-        xb[d] = s;
+        *xbd = x_vals.iter().zip(&fitted.coefs[off..off + k_x]).map(|(x, c)| x * c).sum();
     }
     let mut etas = Vec::with_capacity(n_nb);
     let mut max_e = 0.0_f64;
     for k in 0..n_nb {
-        let mut e = fitted.coefs[n_beta + n_phi + k];
-        for d in 0..dim {
-            e -= fitted.coefs[n_beta + d * n_nb + k] * xb[d];
-        }
+        let e = fitted.coefs[n_beta + n_phi + k]
+            - xb.iter()
+                .enumerate()
+                .map(|(d, &xbd)| fitted.coefs[n_beta + d * n_nb + k] * xbd)
+                .sum::<f64>();
         if e > max_e {
             max_e = e;
         }
@@ -387,10 +401,7 @@ pub(super) fn predict_mprobit_prob(
             .iter()
             .position(|&c| (c - nb_cat).abs() < 1e-9)?;
         let off = m * k_eq_p;
-        let mut e = 0.0;
-        for j in 0..k_eq_p {
-            e += x_vals[j] * fitted.coefs[off + j];
-        }
+        let e: f64 = x_vals.iter().zip(&fitted.coefs[off..off + k_eq_p]).map(|(x, c)| x * c).sum();
         etas[ci] = e;
     }
     let (gh_z, gh_w) = ee_gauss_hermite(intpoints);
@@ -741,12 +752,13 @@ fn ee_num_hess_from_grad<G: Fn(&[f64]) -> Vec<f64>>(grad: &G, x: &[f64]) -> Vec<
             }
         }
     }
-    for i in 0..p {
-        for j in (i + 1)..p {
-            let avg = 0.5 * (hess[i][j] + hess[j][i]);
-            hess[i][j] = avg;
-            hess[j][i] = avg;
-        }
+    let hess_ref = &hess;
+    let sym_pairs: Vec<(usize, usize, f64)> = (0..p)
+        .flat_map(|i| ((i + 1)..p).map(move |j| (i, j, 0.5 * (hess_ref[i][j] + hess_ref[j][i]))))
+        .collect();
+    for (i, j, avg) in sym_pairs {
+        hess[i][j] = avg;
+        hess[j][i] = avg;
     }
     hess
 }
@@ -799,16 +811,16 @@ fn ee_num_hess_per_obs<F: Fn(usize, &[f64]) -> f64>(
     let mut hess = vec![vec![0.0; p]; p];
     let mut f0 = vec![0.0; n_obs];
     let mut fp = vec![0.0; n_obs];
-    for i in 0..n_obs {
-        f0[i] = obs_f(i, x);
+    for (i, slot) in f0.iter_mut().enumerate() {
+        *slot = obs_f(i, x);
     }
     let mut xp = x.to_vec();
     for a in 0..p {
         let ha = h[a];
         let inv_h2 = 1.0 / (ha * ha);
         xp[a] = x[a] + ha;
-        for i in 0..n_obs {
-            fp[i] = obs_f(i, &xp);
+        for (i, slot) in fp.iter_mut().enumerate() {
+            *slot = obs_f(i, &xp);
         }
         xp[a] = x[a] - ha;
         let mut sum = 0.0;
@@ -879,8 +891,8 @@ where
     let mut g = grad(&x);
     // Inverse negative Hessian approximation H ≈ (-∇²f)^{-1}, initialized to I.
     let mut h_inv = vec![vec![0.0; p]; p];
-    for i in 0..p {
-        h_inv[i][i] = 1.0;
+    for (i, row) in h_inv.iter_mut().enumerate() {
+        row[i] = 1.0;
     }
     let mut iters = 0;
     for iter in 0..max_iter {
@@ -902,9 +914,9 @@ where
         if !gtd.is_finite() || gtd <= 0.0 {
             d = g.clone();
             gtd = g.iter().map(|gi| gi * gi).sum();
-            for i in 0..p {
-                for j in 0..p {
-                    h_inv[i][j] = if i == j { 1.0 } else { 0.0 };
+            for (i, row) in h_inv.iter_mut().enumerate() {
+                for (j, cell) in row.iter_mut().enumerate() {
+                    *cell = if i == j { 1.0 } else { 0.0 };
                 }
             }
         }
@@ -1050,9 +1062,9 @@ where
         for ridge in [0.0, 1e-8, 1e-6, 1e-4, 1e-2, 1e-1, 1.0, 10.0, 100.0] {
             let mut a = neg_h.clone();
             if ridge > 0.0 {
-                for i in 0..p {
-                    let scale = a[i][i].abs().max(1.0);
-                    a[i][i] += ridge * scale;
+                for (i, row) in a.iter_mut().enumerate() {
+                    let scale = row[i].abs().max(1.0);
+                    row[i] += ridge * scale;
                 }
             }
             if let Ok(d) = solve_linear_system(&a, &g) {
@@ -1128,8 +1140,8 @@ fn ee_safe_invert_pos(a: &[Vec<f64>]) -> Vec<Vec<f64>> {
     }
     for ridge in [1e-10, 1e-8, 1e-6, 1e-4, 1e-2] {
         let mut ar = a.to_vec();
-        for i in 0..p {
-            ar[i][i] += ridge * ar[i][i].abs().max(1.0);
+        for (i, row) in ar.iter_mut().enumerate() {
+            row[i] += ridge * row[i].abs().max(1.0);
         }
         if let Ok(inv) = invert_matrix(&ar) {
             return inv;
@@ -2241,15 +2253,15 @@ impl Interpreter {
                     })
                     .collect::<Vec<_>>()
                     .join("#");
-                for g in 0..g_count {
+                for (g, &gw) in group_w.iter().enumerate().take(g_count) {
                     let mut w_cell = 0.0_f64;
                     for &r in &valid_rows {
                         if row_over_idx[&r] == g && matches_cell(r, cols, lvls) {
                             w_cell += ee_row_weight(ds, r, wspec).unwrap_or(1.0);
                         }
                     }
-                    let p_hat = if group_w[g] > 0.0 {
-                        w_cell / group_w[g]
+                    let p_hat = if gw > 0.0 {
+                        w_cell / gw
                     } else {
                         0.0
                     };
@@ -2266,7 +2278,7 @@ impl Interpreter {
                     names.push(pname);
                     b_vec.push(p_hat);
                     freq_vec.push(w_cell);
-                    n_sub_vec.push(group_w[g]);
+                    n_sub_vec.push(gw);
                     cell_group.push(g);
                     cell_term_idx.push(vi);
                     cell_levels.push(lvls.clone());
@@ -2353,10 +2365,11 @@ impl Interpreter {
                     }
                 }
             }
-            for a in 0..p {
-                for b in 0..a {
-                    vcov[a][b] = vcov[b][a];
-                }
+            let lower_vals: Vec<Vec<f64>> = (0..p)
+                .map(|a| (0..a).map(|b| vcov[b][a]).collect())
+                .collect();
+            for (row, vals) in vcov.iter_mut().zip(lower_vals) {
+                row[..vals.len()].copy_from_slice(&vals);
             }
         }
 
@@ -2832,8 +2845,6 @@ impl Interpreter {
                 }
             }
         }
-        let g_count = over_keys.len();
-
         let mut names = Vec::new();
         let mut b_vec = Vec::new();
         let mut den_totals = Vec::new();
@@ -2841,7 +2852,7 @@ impl Interpreter {
         let mut cell_group = Vec::new();
 
         for (si, (sname, nc, dc, _, _)) in spec_cols.iter().enumerate() {
-            for g in 0..g_count {
+            for (g, key_vals) in over_keys.iter().enumerate() {
                 let mut sum_y = 0.0;
                 let mut sum_x = 0.0;
                 for &r in &valid_rows {
@@ -2855,7 +2866,7 @@ impl Interpreter {
                 let pname = if over_cols.is_empty() {
                     sname.clone()
                 } else {
-                    let gkey = over_keys[g]
+                    let gkey = key_vals
                         .iter()
                         .enumerate()
                         .map(|(oi, &v)| format!("{}.{}", ee_fmt_cat_val(v), ds.variables[over_cols[oi]].name))
@@ -3662,9 +3673,8 @@ impl Interpreter {
             offset_col,
             offset_is_log,
         ) {
-            for j in 0..k_beta.min(pf.coefs.len()) {
-                x0[j] = pf.coefs[j];
-            }
+            let n_coef = k_beta.min(pf.coefs.len());
+            x0[..n_coef].copy_from_slice(&pf.coefs[..n_coef]);
         }
         x0[k_beta] = -0.5;
 
@@ -3685,17 +3695,17 @@ impl Interpreter {
             _ => {
                 let mut scores = vec![vec![0.0; p]; n_obs];
                 let mut tp = coefs.clone();
-                for j in 0..p {
-                    let h = 1e-6 * coefs[j].abs().max(1.0);
-                    tp[j] = coefs[j] + h;
-                    for i in 0..n_obs {
-                        scores[i][j] = obs_ll(i, &tp);
+                for (j, &cj) in coefs.iter().enumerate().take(p) {
+                    let h = 1e-6 * cj.abs().max(1.0);
+                    tp[j] = cj + h;
+                    for (i, row) in scores.iter_mut().enumerate().take(n_obs) {
+                        row[j] = obs_ll(i, &tp);
                     }
-                    tp[j] = coefs[j] - h;
-                    for i in 0..n_obs {
-                        scores[i][j] = (scores[i][j] - obs_ll(i, &tp)) / (2.0 * h);
+                    tp[j] = cj - h;
+                    for (i, row) in scores.iter_mut().enumerate().take(n_obs) {
+                        row[j] = (row[j] - obs_ll(i, &tp)) / (2.0 * h);
                     }
-                    tp[j] = coefs[j];
+                    tp[j] = cj;
                 }
                 let cl_slice = if cl_col.is_some() {
                     Some(cl_vec.as_slice())
@@ -4484,9 +4494,8 @@ impl Interpreter {
             ModelKind::Logit,
             wspec,
         ) {
-            for j in 0..k_beta.min(lf.coefs.len()) {
-                x0[j] = lf.coefs[j];
-            }
+            let n_coef = k_beta.min(lf.coefs.len());
+            x0[..n_coef].copy_from_slice(&lf.coefs[..n_coef]);
             lf.ll
         } else {
             None
@@ -4584,10 +4593,11 @@ impl Interpreter {
                 }
                 h[k_beta][k_beta] += h_gg;
             }
-            for a in 0..p {
-                for b in (a + 1)..p {
-                    h[b][a] = h[a][b];
-                }
+            let lower_vals: Vec<Vec<f64>> = (0..p)
+                .map(|a| (0..a).map(|b| h[b][a]).collect())
+                .collect();
+            for (row, vals) in h.iter_mut().zip(lower_vals) {
+                row[..vals.len()].copy_from_slice(&vals);
             }
             h
         };
@@ -5033,12 +5043,10 @@ impl Interpreter {
                             if m == k {
                                 continue;
                             }
-                            let mut other_prod = 1.0;
-                            for j in 0..j_cnt {
-                                if j != k && j != m {
-                                    other_prod *= phi_vals[j];
-                                }
-                            }
+                            let other_prod: f64 = phi_vals.iter().enumerate().take(j_cnt).fold(
+                                1.0_f64,
+                                |acc, (j, &v)| if j != k && j != m { acc * v } else { acc },
+                            );
                             // d/d(eta_m) Phi(u - eta_m + eta_k) = -phi(...)
                             let dp_dm = -wq * pdf_vals[m] * other_prod;
                             d_etas[m] += dp_dm;
@@ -5080,8 +5088,8 @@ impl Interpreter {
             VceMode::Oim,
             wspec,
         ) {
-            for j in 0..p.min(mf.coefs.len()) {
-                x0[j] = mf.coefs[j] * 0.8;
+            for (slot, &c) in x0.iter_mut().zip(mf.coefs.iter().take(p)) {
+                *slot = c * 0.8;
             }
         }
 
@@ -5128,12 +5136,10 @@ impl Interpreter {
                             if m == k {
                                 continue;
                             }
-                            let mut op = 1.0;
-                            for j in 0..j_cnt {
-                                if j != k && j != m {
-                                    op *= phi_vals[j];
-                                }
-                            }
+                            let op: f64 = phi_vals.iter().enumerate().take(j_cnt).fold(
+                                1.0_f64,
+                                |acc, (j, &v)| if j != k && j != m { acc * v } else { acc },
+                            );
                             let dp = -wq * pdf_vals[m] * op;
                             d_etas[m] += dp;
                             d_etas[k] -= dp;
@@ -5490,13 +5496,13 @@ impl Interpreter {
             let mut etas = vec![0.0; m_cat];
             let mut probs = vec![0.0; m_cat];
             for i in 0..n_obs {
-                for d in 0..dim {
+                for (d, xbd) in xb.iter_mut().enumerate() {
                     let off = d * k_x;
-                    let mut s = 0.0;
-                    for j in 0..k_x {
-                        s += x_sc[i][j] * full[off + j];
-                    }
-                    xb[d] = s;
+                    *xbd = x_sc[i]
+                        .iter()
+                        .zip(&full[off..off + k_x])
+                        .map(|(x, c)| x * c)
+                        .sum();
                 }
                 let mut max_e = 0.0_f64;
                 for k in 0..n_nb {
@@ -5516,8 +5522,8 @@ impl Interpreter {
                     probs[k] = ev;
                     sum_e += ev;
                 }
-                for k in 0..m_cat {
-                    probs[k] /= sum_e;
+                for pval in probs.iter_mut().take(m_cat) {
+                    *pval /= sum_e;
                 }
                 let yi = y_mapped[i];
                 ll += w_vec[i] * probs[yi].max(1e-300).ln();
@@ -5631,8 +5637,8 @@ impl Interpreter {
         let mut free_map = vec![Vec::<usize>::new(); pf];
         for (fi, &pi) in free_idxs.iter().enumerate() {
             free_map[fi].push(pi);
-            for j in 0..p {
-                if alias_to[j] == Some(pi) {
+            for (j, alias) in alias_to.iter().enumerate() {
+                if *alias == Some(pi) {
                     free_map[fi].push(j);
                 }
             }
@@ -5647,14 +5653,22 @@ impl Interpreter {
                 }
             }
         }
-        for d in 0..dim {
-            for j in 0..k_x {
-                let idx = d * k_x + j;
-                coefs[idx] /= x_scale[j];
-                for c in 0..p {
-                    vcov[idx][c] /= x_scale[j];
-                    vcov[c][idx] /= x_scale[j];
-                }
+        let n_beta_scale = dim * k_x;
+        for (idx, coef) in coefs.iter_mut().enumerate().take(n_beta_scale) {
+            *coef /= x_scale[idx % k_x];
+        }
+        for (idx, row) in vcov.iter_mut().enumerate().take(n_beta_scale) {
+            let scale = x_scale[idx % k_x];
+            for cell in row.iter_mut() {
+                *cell /= scale;
+            }
+        }
+        let col_scales: Vec<f64> = (0..p)
+            .map(|c| if c < n_beta_scale { x_scale[c % k_x] } else { 1.0 })
+            .collect();
+        for row in vcov.iter_mut().take(p) {
+            for (c, cell) in row.iter_mut().enumerate().take(n_beta_scale) {
+                *cell /= col_scales[c];
             }
         }
         let ses = ee_diag_sqrt(&vcov);
@@ -5760,8 +5774,8 @@ impl Interpreter {
                     println!("dim{}", d + 1);
                 }
                 let mut last_factor_var = String::new();
-                for j in 0..k_x {
-                    let tn = term_names[j].as_str();
+                for (j, tn) in term_names.iter().enumerate().take(k_x) {
+                    let tn = tn.as_str();
                     let is_simple_factor = tn.contains('.')
                         && !tn.contains('#')
                         && !tn.contains('(')
@@ -7249,12 +7263,7 @@ impl Interpreter {
 
         // Helper: compute placement values PV_i = 1 - F_0(y_i) for cases in `idxs`
         // Returns (case_indices, case_pvs, per_case_stratum_grid_idx, grids)
-        let compute_pv_and_grids = |cls_i: usize, idxs: &[usize], need_ctrl_grid: bool| -> Option<(
-            Vec<usize>,
-            Vec<f64>,
-            Vec<usize>,
-            Vec<Vec<f64>>,
-        )> {
+        let compute_pv_and_grids = |cls_i: usize, idxs: &[usize], need_ctrl_grid: bool| -> PlacementValues {
             let y_col = &y_mats[cls_i];
             if ctrl_linear && !ctrl_cols.is_empty() {
                 let kc = ctrl_cols.len() + 1;
@@ -7504,9 +7513,9 @@ impl Interpreter {
             let compute_np_vec = |idxs: &[usize]| -> Option<Vec<f64>> {
                 let mut out = Vec::with_capacity(k_stat);
                 let mut pvs_cache: Vec<Option<Vec<f64>>> = vec![None; n_cls];
-                for ci in 0..n_cls {
+                for (ci, slot) in pvs_cache.iter_mut().enumerate().take(n_cls) {
                     let (_, pvs, _, _) = compute_pv_and_grids(ci, idxs, false)?;
-                    pvs_cache[ci] = Some(pvs);
+                    *slot = Some(pvs);
                 }
                 for sp in &specs {
                     let pvs = pvs_cache[sp.cls_i].as_ref()?;
@@ -8063,8 +8072,7 @@ impl Interpreter {
                 ll: f64,
             }
             let mut fits: Vec<MlClsFit> = Vec::with_capacity(n_cls);
-            for ci in 0..n_cls {
-                let y_col = &y_mats[ci];
+            for y_col in y_mats.iter().take(n_cls) {
                 let kw = kz + kx;
                 let mut s0 = 1.0_f64;
                 let mut s1 = 1.0_f64;
@@ -8210,21 +8218,21 @@ impl Interpreter {
             // Stack bread and scores across all classifiers for joint suest / cluster sandwich
             let q_tot = n_cls * q_cls;
             let mut full_bread = vec![vec![0.0; q_tot]; q_tot];
-            for ci in 0..n_cls {
+            for (ci, fit) in fits.iter().enumerate().take(n_cls) {
                 let off = ci * q_cls;
                 for a in 0..q_cls {
                     for b in 0..q_cls {
-                        full_bread[off + a][off + b] = fits[ci].bread[a][b];
+                        full_bread[off + a][off + b] = fit.bread[a][b];
                     }
                 }
             }
             let use_sandwich = n_cls > 1 || cl_col.is_some();
             let v_psi = if use_sandwich {
                 let mut stacked = vec![vec![0.0; q_tot]; n_obs];
-                for i in 0..n_obs {
-                    for ci in 0..n_cls {
+                for (i, row) in stacked.iter_mut().enumerate().take(n_obs) {
+                    for (ci, fit) in fits.iter().enumerate().take(n_cls) {
                         let off = ci * q_cls;
-                        stacked[i][off..off + q_cls].copy_from_slice(&fits[ci].scores[i]);
+                        row[off..off + q_cls].copy_from_slice(&fit.scores[i]);
                     }
                 }
                 let cl_ref = if cl_col.is_some() {
@@ -8417,13 +8425,13 @@ impl Interpreter {
                     "P>|z|"
                 );
                 println!("{}", "-".repeat(78));
-                for ci in 0..n_cls {
+                for (ci, cls_name) in cls_names.iter().enumerate().take(n_cls) {
                     let poff = ci * p_roc_cls;
-                    println!("{}", cls_names[ci]);
-                    for j in 0..p_roc_cls {
+                    println!("{}", cls_name);
+                    for (j, roc_name) in roc_names.iter().enumerate().take(p_roc_cls) {
                         let idx = poff + j;
                         let bare = if j < k_rc {
-                            roc_names[j].as_str()
+                            roc_name.as_str()
                         } else if j == k_rc {
                             "i_cons"
                         } else if j == k_rc + 1 {
@@ -8638,8 +8646,8 @@ impl Interpreter {
                     Ok(s) => s,
                     Err(_) => {
                         let mut hr = h.clone();
-                        for a in 0..p_cls {
-                            hr[a][a] += 1e-6 * hr[a][a].abs().max(1.0);
+                        for (a, row) in hr.iter_mut().enumerate() {
+                            row[a] += 1e-6 * row[a].abs().max(1.0);
                         }
                         solve_linear_system(&hr, &g).ok()?
                     }
@@ -8775,15 +8783,14 @@ impl Interpreter {
                 self.cwd.join(&fname)
             };
             let mut vars = Vec::with_capacity(p_tot);
-            for ci in 0..n_cls {
-                let cn = &cls_names[ci];
-                for j in 0..k_rc {
+            for cn in cls_names.iter().take(n_cls) {
+                for roc_name in roc_names.iter().take(k_rc) {
                     vars.push(VariableMeta {
-                        name: format!("{cn}_b_{}", roc_names[j]),
+                        name: format!("{cn}_b_{roc_name}"),
                         storage_type: VariableType::Double,
                         format: "%9.0g".to_string(),
                         value_label: String::new(),
-                        label: format!("{cn}:{}", roc_names[j]),
+                        label: format!("{cn}:{roc_name}"),
                     });
                 }
                 vars.push(VariableMeta {
@@ -10708,19 +10715,7 @@ impl Interpreter {
                               depvar_col: usize,
                               used_cols: &[usize],
                               qualifiers: &Qualifiers,
-                              weight_spec: &Option<(WeightKind, String)>|
-         -> Result<
-            (
-                Vec<bool>,
-                Vec<usize>,
-                Vec<f64>,
-                Vec<f64>,
-                f64,
-                usize,
-                Option<(&'static str, String)>,
-            ),
-            String,
-        > {
+                              weight_spec: &Option<(WeightKind, String)>| -> SampleResolution {
             let ds = interp
                 .dataset
                 .as_ref()
@@ -10939,10 +10934,9 @@ impl Interpreter {
                         .map(|&r| ds.rows[r][xcol].as_number().unwrap_or(f64::NAN))
                         .collect();
                     if let Some(inits) = nl_builtin_initial(bname, &y_vec, &x_vec, &w_tilde) {
-                        for j in 0..p.min(inits.len()) {
-                            theta[j] = inits[j];
-                            theta_check[j] = inits[j];
-                        }
+                        let n_init = p.min(inits.len());
+                        theta[..n_init].copy_from_slice(&inits[..n_init]);
+                        theta_check[..n_init].copy_from_slice(&inits[..n_init]);
                     }
                 }
                 nl_apply_from_opt(
@@ -11232,7 +11226,7 @@ impl Interpreter {
             Ok(j_mat)
         };
 
-        let fit_res: Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, f64, bool, usize), String> = (|| {
+        let fit_res: LmCoreFit = (|| {
             // Verify equation can be evaluated at initial values (raises r(480) on div-by-zero/non-finite)
             let check_preds = eval_batch(self, &theta_check)?;
             if !check_preds.iter().all(|v| v.is_finite()) {
@@ -11244,7 +11238,7 @@ impl Interpreter {
 
             let run_lm = |interp: &mut Interpreter,
                           mut th: Vec<f64>|
-             -> Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, f64, bool, usize, bool), String> {
+             -> LmFitResult {
                 let mut cur_preds = eval_batch(interp, &th)?;
                 let mut rss_fit = calc_rss_from_preds(&cur_preds);
                 if !rss_fit.is_finite() {
@@ -11282,8 +11276,8 @@ impl Interpreter {
                         }
                     }
                     let mut a_mat = jtj.clone();
-                    for i in 0..p {
-                        a_mat[i][i] += lambda * a_mat[i][i].abs().max(1.0);
+                    for (i, row) in a_mat.iter_mut().enumerate() {
+                        row[i] += lambda * row[i].abs().max(1.0);
                     }
                     let Ok(delta) = solve_linear_system(&a_mat, &jtr) else {
                         lambda *= 10.0;
@@ -11930,8 +11924,8 @@ impl Interpreter {
 
         // Start with Sigma_inv = I_M
         let mut sigma_inv = vec![vec![0.0; m_eq]; m_eq];
-        for e in 0..m_eq {
-            sigma_inv[e][e] = 1.0;
+        for (e, row) in sigma_inv.iter_mut().enumerate() {
+            row[e] = 1.0;
         }
 
         let outer_iters = if nls_only {
@@ -12006,8 +12000,8 @@ impl Interpreter {
                 }
                 final_h = h.clone();
                 let mut ah = h;
-                for i in 0..p {
-                    ah[i][i] += lambda * ah[i][i].abs().max(1.0);
+                for (i, row) in ah.iter_mut().enumerate() {
+                    row[i] += lambda * row[i].abs().max(1.0);
                 }
                 let Ok(delta) = solve_linear_system(&ah, &g) else {
                     lambda *= 10.0;
@@ -12058,8 +12052,7 @@ impl Interpreter {
 
         // Recompute final information matrix H with converged Sigma_inv
         final_h.iter_mut().for_each(|r| r.fill(0.0));
-        for k in 0..n_obs {
-            let r = rows_idx[k];
+        for &r in rows_idx.iter().take(n_obs) {
             let mut j_i = vec![vec![0.0; p]; m_eq];
             let mut tp = theta.clone();
             for j in 0..p {
@@ -12295,7 +12288,7 @@ impl Interpreter {
         let prev_at = self.matrices.get(at_name).cloned();
         let call_args = format!("{after_at}, at({at_name})");
 
-        let eval_res: Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>), String> = (|| {
+        let eval_res: NlsurEval = (|| {
             let eval_preds = |interp: &mut Interpreter, th: &[f64]| -> Result<Vec<Vec<f64>>, String> {
                 interp.matrices.insert(
                     at_name.to_string(),
@@ -12395,17 +12388,13 @@ impl Interpreter {
                         }
                     }
                 }
-                for j in 0..p {
-                    for j2 in 0..j {
-                        h[j][j2] = h[j2][j];
-                    }
-                }
+                symmetrize_from_upper(&mut h);
                 (h, g)
             };
 
             let mut sigma_inv = vec![vec![0.0; m_eq]; m_eq];
-            for e in 0..m_eq {
-                sigma_inv[e][e] = 1.0;
+            for (e, row) in sigma_inv.iter_mut().enumerate() {
+                row[e] = 1.0;
             }
             let outer_iters = if nls_only {
                 1
@@ -12466,8 +12455,8 @@ impl Interpreter {
                     }
                     // Scale-invariant Marquardt damping; do not recompute Jacobian on rejected steps
                     let mut ah = h.clone();
-                    for i in 0..p {
-                        ah[i][i] += lambda * ah[i][i].abs().max(1e-8);
+                    for (i, row) in ah.iter_mut().enumerate() {
+                        row[i] += lambda * row[i].abs().max(1e-8);
                     }
                     let Ok(delta) = solve_linear_system(&ah, &g) else {
                         lambda *= 10.0;
@@ -13709,11 +13698,7 @@ impl Interpreter {
                     }
                 }
             }
-            for a in 0..p {
-                for b in 0..a {
-                    xwx[a][b] = xwx[b][a];
-                }
-            }
+            symmetrize_from_upper(&mut xwx);
             if n_wt < p as f64 {
                 return None;
             }
@@ -14460,7 +14445,7 @@ impl Interpreter {
 
         // Select number of interior knots by exact leave-one-out CV criterion.
         // With factor covariates, build full interaction basis `B * cell` per [R] npregress series.
-        let fit_for_knots = |n_int: usize| -> Option<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>, f64)> {
+        let fit_for_knots = |n_int: usize| -> KnotFit {
             let knots = make_knots(n_int);
             let m_spl = knots.len() - degree - 1;
             let nb = m_spl * n_cells;
@@ -14557,9 +14542,9 @@ impl Interpreter {
 
         // Average marginal effect & delta-method SE
         let mut d_bar = vec![0.0; nb];
-        for i in 0..n_obs {
-            for j in 0..nb {
-                d_bar[j] += dz_mat[i][j] / n_obs as f64;
+        for row in dz_mat.iter().take(n_obs) {
+            for (d, x) in d_bar.iter_mut().zip(row) {
+                *d += x / n_obs as f64;
             }
         }
         let ame: f64 = d_bar.iter().zip(&beta).map(|(d, b)| d * b).sum();
@@ -14625,10 +14610,13 @@ impl Interpreter {
                 set_or_add(ds_mut, rname, format!("{x_name} rescaled to [0,1]"), col_vals);
             }
             if let Some(bpref) = b_stub {
-                for j in 0..nb {
+                let z_cols: Vec<Vec<f64>> = (0..nb)
+                    .map(|j| z_mat.iter().map(|row| row[j]).collect())
+                    .collect();
+                for (j, col) in z_cols.iter().enumerate() {
                     let mut col_vals = vec![Cell::Missing; nr];
                     for (i, &r) in rows_idx.iter().enumerate() {
-                        col_vals[r] = Cell::Number(z_mat[i][j]);
+                        col_vals[r] = Cell::Number(col[i]);
                     }
                     set_or_add(
                         ds_mut,

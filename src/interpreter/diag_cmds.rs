@@ -10,6 +10,15 @@ use crate::regression::{
 };
 use std::collections::BTreeSet;
 
+type CentileRow = (Option<char>, f64, f64, f64, f64, f64, f64, f64);
+type MedianData = (String, String, Vec<(f64, f64)>, Vec<(f64, String)>);
+type TabulateCounts = (String, String, Vec<String>, Option<Vec<f64>>, Vec<Vec<usize>>);
+type CuzickData = (String, String, Vec<f64>, Vec<f64>, Vec<(f64, String)>);
+type RankSumData = (Vec<String>, Vec<String>, Vec<Vec<f64>>, Vec<f64>, Vec<(f64, String)>);
+type SignRankData = (Vec<f64>, Vec<f64>, String, String, Vec<(f64, String)>);
+type RocData = (Vec<String>, Vec<usize>, Vec<f64>, Vec<Vec<f64>>, Vec<(String, Vec<f64>, Vec<f64>)>);
+type RocCompareData = (Vec<String>, Vec<f64>, Vec<Vec<f64>>, Vec<(String, Vec<f64>, Vec<f64>)>);
+
 // ---------------------------------------------------------------------------
 // Local mathematical and dataset helpers
 // ---------------------------------------------------------------------------
@@ -615,8 +624,7 @@ fn diag_rcs_terms(x: f64, knots: &[f64]) -> Vec<f64> {
     };
     let mut out = Vec::with_capacity(k - 1);
     out.push(x);
-    for j in 0..k - 2 {
-        let tj = knots[j];
+    for &tj in knots.iter().take(k - 2) {
         let val = tp(x, tj)
             - tp(x, kn1) * (kn - tj) / denom
             + tp(x, kn) * (kn1 - tj) / denom;
@@ -854,7 +862,7 @@ impl Interpreter {
             let mut d = (n + 1) as f64 / 2.0;
             let median = diag_order_stat(sorted, d);
 
-            let mut rows: Vec<(Option<char>, f64, f64, f64, f64, f64, f64, f64)> = Vec::new();
+            let mut rows: Vec<CentileRow> = Vec::new();
             let mut gen_rows: Vec<(f64, f64, f64, f64)> = vec![(f64::NAN, f64::NAN, f64::NAN, f64::NAN); 11];
             gen_rows[0] = (median, f64::NAN, f64::NAN, f64::NAN);
 
@@ -1680,8 +1688,8 @@ impl Interpreter {
             let mut cnt = 0usize;
             let mut mn = f64::INFINITY;
             let mut mx = f64::NEG_INFINITY;
-            for r in 0..ds.row_count() {
-                if !mask[r] {
+            for (r, &sel) in mask.iter().take(ds.row_count()).enumerate() {
+                if !sel {
                     vals.push(None);
                     continue;
                 }
@@ -1796,7 +1804,7 @@ impl Interpreter {
             if k_hat >= 0.0 {
                 format!("ln({exp_str}-{k_str})")
             } else {
-                format!("ln({exp_str}+{})", format!("{:.6}", -k_hat))
+                format!("ln({exp_str}+{:.6})", -k_hat)
             }
         } else {
             format!("ln(-{exp_str}-{k_str})")
@@ -1942,8 +1950,8 @@ impl Interpreter {
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut vals = Vec::with_capacity(ds.row_count());
             let mut cnt = 0usize;
-            for r in 0..ds.row_count() {
-                if !mask[r] {
+            for (r, &sel) in mask.iter().take(ds.row_count()).enumerate() {
+                if !sel {
                     vals.push(None);
                     continue;
                 }
@@ -2257,7 +2265,7 @@ impl Interpreter {
         let by_var = by_var.ok_or_else(|| rc_err(198, "option by() required"))?;
         let (var_str, qualifiers) = split_qualifiers(main)?;
 
-        let (vname, gname, pairs, group_labels): (String, String, Vec<(f64, f64)>, Vec<(f64, String)>) = {
+        let (vname, gname, pairs, group_labels): MedianData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -2478,13 +2486,7 @@ impl Interpreter {
             }
         }
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let (rname, cname, levels, numeric_scores, counts): (
-            String,
-            String,
-            Vec<String>,
-            Option<Vec<f64>>,
-            Vec<Vec<usize>>,
-        ) = {
+        let (rname, cname, levels, numeric_scores, counts): TabulateCounts = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -2687,9 +2689,9 @@ impl Interpreter {
         let mut chi2_sym = 0.0;
         let mut df_sym = 0usize;
         let mut contribs: Vec<(usize, usize, f64)> = Vec::new();
-        for i in 0..k {
-            for j in (i + 1)..k {
-                let n1 = counts[i][j] as f64;
+        for (i, row) in counts.iter().enumerate() {
+            for (j, &cij) in row.iter().enumerate().skip(i + 1).take(k.saturating_sub(i + 1)) {
+                let n1 = cij as f64;
                 let n2 = counts[j][i] as f64;
                 let s = n1 + n2;
                 if s > 0.0 {
@@ -2804,12 +2806,12 @@ impl Interpreter {
             let mut pair_ns: Vec<i64> = Vec::new();
             let mut pair_obs: Vec<i64> = Vec::new();
             let mut total_states: u128 = 1;
-            for i in 0..k {
-                for j in (i + 1)..k {
-                    let nij = (counts[i][j] + counts[j][i]) as i64;
+            for (i, row) in counts.iter().enumerate() {
+                for (j, &cij) in row.iter().enumerate().skip(i + 1).take(k.saturating_sub(i + 1)) {
+                    let nij = (cij + counts[j][i]) as i64;
                     if nij > 0 {
                         pair_ns.push(nij);
-                        pair_obs.push(counts[i][j] as i64);
+                        pair_obs.push(cij as i64);
                         total_states = total_states.saturating_mul((nij + 1) as u128);
                     }
                 }
@@ -3247,13 +3249,7 @@ impl Interpreter {
         let test_kind = test_kind.unwrap_or("cuzick");
         let (var_str, qualifiers) = split_qualifiers(main)?;
 
-        let (y_name, g_name, raw_y, raw_g, g_labels): (
-            String,
-            String,
-            Vec<f64>,
-            Vec<f64>,
-            Vec<(f64, String)>,
-        ) = {
+        let (y_name, g_name, raw_y, raw_g, g_labels): CuzickData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -3604,14 +3600,8 @@ impl Interpreter {
                         blk_cnt.fill(0);
                         for &g in &perm_g[start..end] {
                             blk_cnt[g] += 1;
-                            let mut less = 0i64;
-                            let mut greater = 0i64;
-                            for h in 0..g {
-                                less += seen[h];
-                            }
-                            for h in (g + 1)..k_grp {
-                                greater += seen[h];
-                            }
+                            let less: i64 = seen.iter().take(g).sum();
+                            let greater: i64 = seen.iter().skip(g + 1).take(k_grp.saturating_sub(g + 1)).sum();
                             cd += less - greater;
                         }
                         for h in 0..k_grp {
@@ -4023,13 +4013,7 @@ impl Interpreter {
 
         let (main_no_w, weight_spec) = split_weight_clause(main)?;
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let (names, var_labels, rows_data, row_weights, labels_vec): (
-            Vec<String>,
-            Vec<String>,
-            Vec<Vec<f64>>,
-            Vec<f64>,
-            Vec<(f64, String)>,
-        ) = {
+        let (names, var_labels, rows_data, row_weights, labels_vec): RankSumData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -4460,22 +4444,21 @@ impl Interpreter {
                         print!(" {lbl:>9}");
                     }
                     println!(" |     Total");
-                    for i in 0..k {
+                    for (i, row) in tab.iter().enumerate().take(k) {
                         let lbl = labels_vec
                             .get(i)
                             .map(|(_, s)| s.as_str())
                             .unwrap_or("");
                         print!("{lbl:>10} |");
                         let mut rs = 0.0;
-                        for j in 0..k {
-                            print!(" {:>9.0}", tab[i][j]);
-                            rs += tab[i][j];
+                        for &val in row.iter().take(k) {
+                            print!(" {:>9.0}", val);
+                            rs += val;
                         }
                         println!(" | {rs:>9.0}");
                     }
                     print!("{:>10} |", "Total");
-                    for j in 0..k {
-                        let cs: f64 = (0..k).map(|i| tab[i][j]).sum();
+                    for cs in (0..k).map(|j| (0..k).map(|i| tab[i][j]).sum::<f64>()) {
                         print!(" {cs:>9.0}");
                     }
                     println!(" | {nf:>9.0}");
@@ -4811,10 +4794,8 @@ impl Interpreter {
             if zeroadjust {
                 let n_zeros = [n00, n01, n10, n11].iter().filter(|&&v| v == 0.0).count();
                 if n_zeros == 1 {
-                    if n00 == 0.0 { n00 += 0.5; n01 -= 0.5; n10 -= 0.5; n11 += 0.5; }
-                    else if n01 == 0.0 { n00 -= 0.5; n01 += 0.5; n10 += 0.5; n11 -= 0.5; }
-                    else if n10 == 0.0 { n00 -= 0.5; n01 += 0.5; n10 += 0.5; n11 -= 0.5; }
-                    else if n11 == 0.0 { n00 += 0.5; n01 -= 0.5; n10 -= 0.5; n11 += 0.5; }
+                    if n00 == 0.0 || n11 == 0.0 { n00 += 0.5; n01 -= 0.5; n10 -= 0.5; n11 += 0.5; }
+                    else if n01 == 0.0 || n10 == 0.0 { n00 -= 0.5; n01 += 0.5; n10 += 0.5; n11 -= 0.5; }
                 }
             }
             let p1 = (n10 + n11) / n;
@@ -4912,19 +4893,19 @@ impl Interpreter {
         }
         if bonferroni {
             let m = (p * (p - 1) / 2) as f64;
-            for i in 0..p {
-                for j in 0..p {
+            for (i, row) in p_mat.iter_mut().enumerate() {
+                for (j, cell) in row.iter_mut().enumerate() {
                     if i != j {
-                        p_mat[i][j] = (p_mat[i][j] * m).min(1.0);
+                        *cell = (*cell * m).min(1.0);
                     }
                 }
             }
         } else if sidak {
             let m = (p * (p - 1) / 2) as f64;
-            for i in 0..p {
-                for j in 0..p {
+            for (i, row) in p_mat.iter_mut().enumerate() {
+                for (j, cell) in row.iter_mut().enumerate() {
                     if i != j {
-                        p_mat[i][j] = (1.0 - (1.0 - p_mat[i][j]).powf(m)).clamp(0.0, 1.0);
+                        *cell = (1.0 - (1.0 - *cell).powf(m)).clamp(0.0, 1.0);
                     }
                 }
             }
@@ -5182,8 +5163,8 @@ impl Interpreter {
             let norm = (q_ord[j].iter().map(|&a| a * a).sum::<f64>() / nf).sqrt();
             r_ord[j][j] = norm;
             if norm > 0.0 {
-                for t in 0..n {
-                    q_ord[j][t] /= norm;
+                for val in q_ord[j].iter_mut().take(n) {
+                    *val /= norm;
                 }
             }
         }
@@ -5200,9 +5181,7 @@ impl Interpreter {
                 r_mat[i][j] = r_ord[perm(i)][perm(j)];
             }
         }
-        for i in 0..k {
-            q[i] = q_ord[i + 1].clone();
-        }
+        q[..k].clone_from_slice(&q_ord[1..=k]);
         let _ = quiet;
 
         {
@@ -6382,12 +6361,12 @@ impl Interpreter {
             //   cols: deg1..deg{d}, _cons  (power of x: x^1..x^{d}, x^0)
             let dim = degree + 1;
             let mut data = vec![0.0_f64; dim * dim];
-            for k in 1..=degree {
+            for (k, coeffs) in poly_coeffs.iter().enumerate().skip(1).take(degree) {
                 let row = k - 1;
-                for j in 1..=degree {
-                    data[row * dim + (j - 1)] = poly_coeffs[k][j];
+                for (j, &c) in coeffs.iter().enumerate().skip(1).take(degree) {
+                    data[row * dim + (j - 1)] = c;
                 }
-                data[row * dim + degree] = poly_coeffs[k][0];
+                data[row * dim + degree] = coeffs[0];
             }
             data[degree * dim + degree] = 1.0;
             let mut sm = StataMatrix::new(dim, dim, data);
@@ -6565,13 +6544,7 @@ impl Interpreter {
             }
         }
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let (pos, neg, ref_name, cls_name, cuts_with_labels): (
-            Vec<f64>,
-            Vec<f64>,
-            String,
-            String,
-            Vec<(f64, String)>,
-        ) = {
+        let (pos, neg, ref_name, cls_name, cuts_with_labels): SignRankData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -6949,13 +6922,7 @@ impl Interpreter {
         }
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
 
-        let (names, obs_counts, aucs, cov_mat, graph_curves): (
-            Vec<String>,
-            Vec<usize>,
-            Vec<f64>,
-            Vec<Vec<f64>>,
-            Vec<(String, Vec<f64>, Vec<f64>)>,
-        ) = {
+        let (names, obs_counts, aucs, cov_mat, graph_curves): RocData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -7295,12 +7262,7 @@ impl Interpreter {
         }
         let (var_str, qualifiers) = split_qualifiers(&main_no_w)?;
 
-        let (names, aucs, cov_mat, graph_curves): (
-            Vec<String>,
-            Vec<f64>,
-            Vec<Vec<f64>>,
-            Vec<(String, Vec<f64>, Vec<f64>)>,
-        ) = {
+        let (names, aucs, cov_mat, graph_curves): RocCompareData = {
             let ds = self
                 .dataset
                 .as_ref()

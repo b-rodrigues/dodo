@@ -5317,7 +5317,8 @@ assert v_direct == 200 in 1
         let uv_c = dsm.variable_index("uv").unwrap();
         let ov_c = dsm.variable_index("ov").unwrap();
         let mc = dsm.variable_index("_merge").unwrap();
-        let rows: Vec<(Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = dsm
+        type MergeRow = (Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
+        let rows: Vec<MergeRow> = dsm
             .rows
             .iter()
             .map(|r| {

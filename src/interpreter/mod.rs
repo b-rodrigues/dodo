@@ -347,6 +347,8 @@ struct BoxCoxState {
     y_vals: Vec<Option<f64>>,
 }
 
+type InterpreterSnapshot = (usize, String, String, Option<Dataset>, Option<SvyDesign>);
+
 pub struct Interpreter {
     dataset: Option<Dataset>,
     cwd: PathBuf,
@@ -420,7 +422,7 @@ pub struct Interpreter {
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
     preserves: Vec<(Option<Dataset>, Option<SvyDesign>)>,
-    snapshots: Vec<(usize, String, String, Option<Dataset>, Option<SvyDesign>)>,
+    snapshots: Vec<InterpreterSnapshot>,
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
@@ -5584,8 +5586,8 @@ impl Interpreter {
                 forced_translator = Some(inner.trim().to_string());
             }
         }
-        let src_ext = if src_raw.starts_with('@') {
-            src_raw[1..].to_string()
+        let src_ext = if let Some(rest) = src_raw.strip_prefix('@') {
+            rest.to_string()
         } else {
             let raw_ext = std::path::Path::new(src_raw)
                 .extension()

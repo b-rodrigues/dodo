@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::*;
 
+type FactorCodeMaps = Result<(HashMap<String, Vec<String>>, HashMap<String, Vec<usize>>), String>;
+
 #[derive(Debug, Clone, Copy)]
 struct PkMeasures {
     auc: f64,
@@ -704,7 +706,7 @@ fn fit_anova_model(
     let mut seq_ss = vec![0.0; term_names.len()];
     let mut seq_df = vec![0usize; term_names.len()];
     let mut running_cols: Vec<Vec<f64>> = vec![vec![1.0; n]];
-    let (_, mut prev_q) = select_independent_cols(&running_cols, n);
+    let (_, prev_q) = select_independent_cols(&running_cols, n);
     let mut prev_rss = rss_from_basis(&prev_q, y);
     let mut prev_rank = prev_q.len();
     for (ti, cols) in term_cols.iter().enumerate() {
@@ -714,7 +716,6 @@ fn fit_anova_model(
         let cur_rank = cur_q.len();
         seq_ss[ti] = (prev_rss - cur_rss).max(0.0);
         seq_df[ti] = cur_rank.saturating_sub(prev_rank);
-        prev_q = cur_q;
         prev_rss = cur_rss;
         prev_rank = cur_rank;
     }
@@ -772,7 +773,7 @@ fn prepare_factor_codes(
     ds: &Dataset,
     rows: &[usize],
     terms: &[String],
-) -> Result<(HashMap<String, Vec<String>>, HashMap<String, Vec<usize>>), String> {
+) -> FactorCodeMaps {
     let mut var_names: BTreeSet<String> = BTreeSet::new();
     for term in terms {
         for part in term.split(&['|', '#'][..]) {
@@ -949,6 +950,7 @@ struct BeStats {
     sd_d: f64,
     se: f64,
     mu_r: f64,
+    #[allow(dead_code)]
     mu_t: f64,
     diff: f64,
 }

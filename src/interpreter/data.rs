@@ -4763,9 +4763,7 @@ impl Interpreter {
                         }
                     }
                 }
-                if !has_num {
-                    VariableType::Byte
-                } else if all_int && min_v >= -127.0 && max_v <= 100.0 {
+                if !has_num || (all_int && min_v >= -127.0 && max_v <= 100.0) {
                     VariableType::Byte
                 } else if all_int && min_v >= -32767.0 && max_v <= 32740.0 {
                     VariableType::Int
@@ -5995,6 +5993,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub(super) fn exec_xtile(&mut self, rest: &str) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut nq: usize = 2;
@@ -7330,8 +7329,8 @@ impl Interpreter {
                         rhs.replacen('#', &(i + 1).to_string(), 1)
                     } else if rhs.contains('=') {
                         rhs.replacen('=', old_name, 1)
-                    } else if rhs.ends_with('*') {
-                        format!("{}{}", &rhs[..rhs.len() - 1], old_name)
+                    } else if let Some(prefix) = rhs.strip_suffix('*') {
+                        format!("{prefix}{old_name}")
                     } else {
                         return Err("rename requires (old names) (new names)".to_string());
                     };

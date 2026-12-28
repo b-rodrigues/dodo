@@ -994,7 +994,7 @@ pub fn wald_stat(
     Ok(w.max(0.0))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub fn fit_ivregress_2sls(
     dataset: &Dataset,
     depvar: &str,
@@ -1711,7 +1711,7 @@ pub fn fit_qreg(
 }
 
 /// Quantile regression with optional Powell/Koenker-Bassett robust sandwich VCE (`vce(robust)`).
-#[allow(clippy::needless_range_loop)]
+#[allow(clippy::needless_range_loop, dead_code)]
 pub fn fit_qreg_robust(
     dataset: &Dataset,
     depvar: &str,

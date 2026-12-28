@@ -1,5 +1,11 @@
 use super::*;
 
+type TwowayMats = (Vec<Cell>, Vec<Cell>, Vec<Vec<usize>>);
+type NormalitySeries = (usize, Vec<(String, Vec<(usize, f64)>)>);
+type GroupedData = (String, String, String, Vec<(String, Vec<(f64, f64)>)>);
+type NumericGroups = std::collections::BTreeMap<String, (f64, Vec<f64>, HashMap<String, usize>)>;
+type StringGroups = std::collections::BTreeMap<String, (String, Vec<f64>, HashMap<String, usize>)>;
+
 #[derive(Default, Clone, Copy)]
 struct TwowayOpts {
     chi2: bool,
@@ -334,9 +340,9 @@ fn render_twoway_table(
                 for j in 0..nc {
                     let mut conc = 0.0;
                     let mut disc = 0.0;
-                    for k in 0..nr {
-                        for l in 0..nc {
-                            let val = table[k][l] as f64;
+                    for (k, row_t) in table.iter().enumerate() {
+                        for (l, &cell_t) in row_t.iter().enumerate() {
+                            let val = cell_t as f64;
                             if (k > i && l > j) || (k < i && l < j) {
                                 conc += val;
                             } else if (k > i && l < j) || (k < i && l > j) {
@@ -2162,7 +2168,7 @@ impl Interpreter {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, dead_code)]
     pub(super) fn exec_tabulate_twoway(
         &mut self,
         row_var: &str,
@@ -2245,7 +2251,7 @@ impl Interpreter {
         };
 
         let mut last_r: Option<HashMap<String, Cell>> = None;
-        let mut last_mats: Option<(Vec<Cell>, Vec<Cell>, Vec<Vec<usize>>)> = None;
+        let mut last_mats: Option<TwowayMats> = None;
 
         {
             let dataset = self
@@ -2502,18 +2508,18 @@ impl Interpreter {
             }
             let n_pairs = (k * k.saturating_sub(1)) / 2;
             if bonferroni && n_pairs > 1 {
-                for i in 0..k {
-                    for j in 0..k {
-                        if i != j && pvals[i][j].is_finite() {
-                            pvals[i][j] = (pvals[i][j] * n_pairs as f64).min(1.0);
+                for (i, row) in pvals.iter_mut().enumerate() {
+                    for (j, cell) in row.iter_mut().enumerate() {
+                        if i != j && cell.is_finite() {
+                            *cell = (*cell * n_pairs as f64).min(1.0);
                         }
                     }
                 }
             } else if sidak && n_pairs > 1 {
-                for i in 0..k {
-                    for j in 0..k {
-                        if i != j && pvals[i][j].is_finite() {
-                            pvals[i][j] = (1.0 - (1.0 - pvals[i][j]).powi(n_pairs as i32)).clamp(0.0, 1.0);
+                for (i, row) in pvals.iter_mut().enumerate() {
+                    for (j, cell) in row.iter_mut().enumerate() {
+                        if i != j && cell.is_finite() {
+                            *cell = (1.0 - (1.0 - *cell).powi(n_pairs as i32)).clamp(0.0, 1.0);
                         }
                     }
                 }
@@ -2563,8 +2569,7 @@ impl Interpreter {
                 println!();
                 if show_sig && i > 0 {
                     print!("{:>12}  ", "");
-                    for j in 0..i {
-                        let pv = pvals[i][j];
+                    for &pv in pvals[i].iter().take(i) {
                         if pv.is_finite() {
                             print!(" {:>9.4}", pv);
                         } else {
@@ -2575,8 +2580,8 @@ impl Interpreter {
                 }
                 if show_obs {
                     print!("{:>12}  ", "");
-                    for j in 0..=i {
-                        print!(" {:>9}", counts[i][j]);
+                    for &count in counts[i].iter().take(i + 1) {
+                        print!(" {:>9}", count);
                     }
                     println!();
                 }
@@ -4616,7 +4621,7 @@ impl Interpreter {
             }
         }
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
-        let (total_rows, series): (usize, Vec<(String, Vec<(usize, f64)>)>) = {
+        let (total_rows, series): NormalitySeries = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -6754,12 +6759,7 @@ impl Interpreter {
             Missing,
             Str(String),
         }
-        let (y_title, g_title, y_fmt, groups_data): (
-            String,
-            String,
-            String,
-            Vec<(String, Vec<(f64, f64)>)>,
-        ) = {
+        let (y_title, g_title, y_fmt, groups_data): GroupedData = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -7114,8 +7114,8 @@ impl Interpreter {
                     let j_end = (j_start + step).min(k - 1);
                     println!("{:>max_lbl$}", "Row Mean-");
                     let mut hdr = format!("{:>max_lbl$}", "Col Mean");
-                    for col_idx in j_start..j_end {
-                        hdr.push_str(&format!("  {:>col_w$}", grp_stats[col_idx].0));
+                    for stat in grp_stats.iter().take(j_end).skip(j_start) {
+                        hdr.push_str(&format!("  {:>col_w$}", stat.0));
                     }
                     println!("{hdr}");
                     println!(
@@ -8640,8 +8640,7 @@ impl Interpreter {
                     }
                     None => None,
                 };
-                let mut groups: std::collections::BTreeMap<String, (f64, Vec<f64>, HashMap<String, usize>)> =
-                    std::collections::BTreeMap::new();
+                let mut groups: NumericGroups = std::collections::BTreeMap::new();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel {
                         continue;
@@ -10134,6 +10133,7 @@ impl Interpreter {
 
     /// Stata 17-19 `[R] table`: flexible 1-way / 2-way summary tables
     /// `table rowvar [colvar] [if] [in] [, statistic(stat [var]) ... nformat(%fmt) nototals]`.
+    #[allow(dead_code)]
     pub(super) fn exec_table(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main_raw, options) = split_comma(rest);
         let (main_no_wt, _wt) = split_weight_clause(main_raw.trim())?;
@@ -11458,8 +11458,8 @@ impl Interpreter {
                     let (k, exposure) = if let Some(ec) = exp_col {
                         let mut ks = 0.0;
                         let mut es = 0.0;
-                        for r in 0..ds.row_count() {
-                            if !mask[r] { continue; }
+                        for (r, &sel) in mask.iter().take(ds.row_count()).enumerate() {
+                            if !sel { continue; }
                             if let (Some(yv), Some(ev)) = (ds.rows[r][col].as_number(), ds.rows[r][ec].as_number()) {
                                 ks += yv;
                                 es += ev;
@@ -11929,8 +11929,7 @@ impl Interpreter {
                     }
                     None => None,
                 };
-                let mut groups: std::collections::BTreeMap<String, (String, Vec<f64>, HashMap<String, usize>)> =
-                    std::collections::BTreeMap::new();
+                let mut groups: StringGroups = std::collections::BTreeMap::new();
                 for (r, &selected) in mask.iter().enumerate().take(ds.row_count()) {
                     if !selected {
                         continue;
@@ -12303,8 +12302,8 @@ impl Interpreter {
                     };
                     let mut vals = Vec::new();
                     let mut cl_counts: HashMap<String, usize> = HashMap::new();
-                    for r in 0..ds.row_count() {
-                        if !mask[r] {
+                    for (r, &sel) in mask.iter().take(ds.row_count()).enumerate() {
+                        if !sel {
                             continue;
                         }
                         let Some(v) = ds.rows[r][col1].as_number() else {

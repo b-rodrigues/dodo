@@ -3970,6 +3970,7 @@ pub(super) fn parse_linear_combination(
     Ok((weights, constant))
 }
 
+#[allow(dead_code)]
 pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(Vec<f64>, f64), String> {
     let normalized = eq.replace("==", "=");
     let parts: Vec<&str> = normalized.split('=').collect();

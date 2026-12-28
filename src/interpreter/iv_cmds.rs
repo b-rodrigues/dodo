@@ -14,6 +14,11 @@ use crate::regression::{
     t_inv_two_sided, t_two_sided_p, DesignTerm,
 };
 
+type KclassFit = Result<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>), String>;
+type GmmWFit = Result<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>, f64), String>;
+type IvtobitFit = Result<(Vec<f64>, f64, Vec<Vec<f64>>, usize, bool), String>;
+type IvDesignBundle = Result<(IvDesign, String, String, bool, bool, Option<String>), String>;
+
 const IV_INV_SQRT_2PI: f64 = 0.398_942_280_401_432_7;
 const IV_LN_2PI: f64 = 1.837_877_066_409_345_3;
 
@@ -99,10 +104,11 @@ fn iv_xtx(x: &[Vec<f64>]) -> Vec<Vec<f64>> {
             }
         }
     }
-    for i in 0..k {
-        for j in 0..i {
-            out[i][j] = out[j][i];
-        }
+    let lower_vals: Vec<Vec<f64>> = (0..k)
+        .map(|i| (0..i).map(|j| out[j][i]).collect())
+        .collect();
+    for (row, vals) in out.iter_mut().zip(lower_vals) {
+        row[..vals.len()].copy_from_slice(&vals);
     }
     out
 }
@@ -150,10 +156,11 @@ fn iv_weighted_xtx(x: &[Vec<f64>], w: &[f64]) -> Vec<Vec<f64>> {
             }
         }
     }
-    for i in 0..k {
-        for j in 0..i {
-            out[i][j] = out[j][i];
-        }
+    let lower_vals: Vec<Vec<f64>> = (0..k)
+        .map(|i| (0..i).map(|j| out[j][i]).collect())
+        .collect();
+    for (row, vals) in out.iter_mut().zip(lower_vals) {
+        row[..vals.len()].copy_from_slice(&vals);
     }
     out
 }
@@ -320,10 +327,11 @@ fn iv_cluster_meat(x: &[Vec<f64>], resid: &[f64], clusters: &[String]) -> (Vec<V
             }
         }
     }
-    for i in 0..k {
-        for j in 0..i {
-            meat[i][j] = meat[j][i];
-        }
+    let lower_vals: Vec<Vec<f64>> = (0..k)
+        .map(|i| (0..i).map(|j| meat[j][i]).collect())
+        .collect();
+    for (row, vals) in meat.iter_mut().zip(lower_vals) {
+        row[..vals.len()].copy_from_slice(&vals);
     }
     (meat, n_clust)
 }
@@ -486,6 +494,7 @@ struct IvDesign {
     exog_names: Vec<String>,
     exog_terms: Vec<DesignTerm>,
     excl_names: Vec<String>,
+    #[allow(dead_code)]
     excl_terms: Vec<DesignTerm>,
     /// `n x p` matrix of endogenous regressors.
     y_endog: Vec<Vec<f64>>,
@@ -876,6 +885,8 @@ struct StockYogoCrit {
     liml_size_10_15_20_25: [f64; 4],
 }
 
+// `6.28` is a published Stock-Yogo critical value, not an approximation of 2π.
+#[allow(clippy::approx_constant)]
 fn iv_stock_yogo_crit(n_endog: usize, n_excl: usize) -> Option<StockYogoCrit> {
     match (n_endog, n_excl) {
         (1, 4) => Some(StockYogoCrit {
@@ -967,14 +978,15 @@ fn iv_moment_cov(
                     }
                 }
             }
-            for i in 0..kz {
-                for j in 0..i {
-                    s[i][j] = s[j][i];
-                }
+            let lower_vals: Vec<Vec<f64>> = (0..kz)
+                .map(|i| (0..i).map(|j| s[j][i]).collect())
+                .collect();
+            for (row, vals) in s.iter_mut().zip(lower_vals) {
+                row[..vals.len()].copy_from_slice(&vals);
             }
-            for i in 0..kz {
-                for j in 0..kz {
-                    s[i][j] /= nf;
+            for row in &mut s {
+                for cell in row {
+                    *cell /= nf;
                 }
             }
             Ok((s, None))
@@ -993,7 +1005,7 @@ fn iv_fit_kclass(
     z: &[Vec<f64>],
     y: &[f64],
     kappa: f64,
-) -> Result<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>), String> {
+) -> KclassFit {
     let k = if x.is_empty() { 0 } else { x[0].len() };
     let ztz = iv_xtx(z);
     let ztz_inv = invert_matrix(&ztz)?;
@@ -1059,7 +1071,7 @@ fn iv_fit_gmm_with_w(
     z: &[Vec<f64>],
     y: &[f64],
     w_mat: &[Vec<f64>],
-) -> Result<(Vec<f64>, Vec<f64>, Vec<Vec<f64>>, f64), String> {
+) -> GmmWFit {
     let n = x.len() as f64;
     let xtz = iv_xtw(x, z);
     let ztx = iv_transpose(&xtz);
@@ -1203,12 +1215,13 @@ fn ivtobit_hessian_p1(d: &IvtobitData<'_>, th: &[f64]) -> Vec<Vec<f64>> {
         }
     }
     // Symmetrize
-    for i in 0..p {
-        for j in (i + 1)..p {
-            let avg = 0.5 * (h[i][j] + h[j][i]);
-            h[i][j] = avg;
-            h[j][i] = avg;
-        }
+    let h_ref = &h;
+    let sym_pairs: Vec<(usize, usize, f64)> = (0..p)
+        .flat_map(|i| ((i + 1)..p).map(move |j| (i, j, 0.5 * (h_ref[i][j] + h_ref[j][i]))))
+        .collect();
+    for (i, j, avg) in sym_pairs {
+        h[i][j] = avg;
+        h[j][i] = avg;
     }
     h
 }
@@ -1220,7 +1233,7 @@ fn ivtobit_fit_mle_p1(
     th_init: Vec<f64>,
     max_iter: usize,
     log: bool,
-) -> Result<(Vec<f64>, f64, Vec<Vec<f64>>, usize, bool), String> {
+) -> IvtobitFit {
     let p = th_init.len();
     let mut th = th_init;
     let (mut ll, mut grad, _) = ivtobit_ll_grad_p1(d, &th, false);
@@ -1941,7 +1954,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn iv_rebuild_design(&self) -> Result<(IvDesign, String, String, bool, bool, Option<String>), String> {
+    fn iv_rebuild_design(&self) -> IvDesignBundle {
         let cmd = self
             .e_results
             .get("cmd")
@@ -2364,10 +2377,11 @@ impl Interpreter {
                 let mut others = x1_mat.clone();
                 let mut others_hat = x1_mat.clone();
                 for (i, row) in others.iter_mut().enumerate() {
-                    for m in 0..p {
+                    let yhat_row = &y_hats[i];
+                    for (m, &yval) in design.y_endog[i].iter().enumerate() {
                         if m != j {
-                            row.push(design.y_endog[i][m]);
-                            others_hat[i].push(y_hats[i][m]);
+                            row.push(yval);
+                            others_hat[i].push(yhat_row[m]);
                         }
                     }
                 }
@@ -2846,7 +2860,7 @@ impl Interpreter {
                 let ones = vec![1.0; n];
                 let (meat, g) = iv_cluster_meat(&scores, &ones, cl);
                 let scale = if g > 1 {
-                    (g as f64 / (g - 1) as f64) * ((n - 1) as f64 / (n - 1) as f64)
+                    g as f64 / (g - 1) as f64
                 } else {
                     1.0
                 };
@@ -3195,10 +3209,9 @@ impl Interpreter {
         let theta = theta_mat.data.clone();
         let npar = theta.len();
         let mut v_full = vec![vec![0.0; npar]; npar];
-        for i in 0..npar {
-            for j in 0..npar {
-                v_full[i][j] = vfull_mat.data[i * npar + j];
-            }
+        for (i, row) in v_full.iter_mut().enumerate() {
+            let offset = i * npar;
+            row.copy_from_slice(&vfull_mat.data[offset..offset + npar]);
         }
 
         let depvar = self
