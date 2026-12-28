@@ -5,6 +5,6 @@ test_that("fn npnt: noncentrality parameter for t", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, uniroot(function(np) pt(0.5, 5, ncp = np) - 0.3, c(0, 100))$root, tol = 1e-6)
+  expect_fn_number(res, uniroot(function(np) pt(0.5, 5, ncp = np) - 0.3, c(0, 100), tol = 1e-12)$root, tol = 1e-6)
 })
 

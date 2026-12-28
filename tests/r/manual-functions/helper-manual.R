@@ -603,7 +603,7 @@ stata_dunnettprob <- function(k, df, x) {
 
 stata_invdunnettprob <- function(k, df, p) {
   uniroot(function(x) stata_dunnettprob(k, df, x) - p,
-          c(1e-8, 1e3), tol = 1e-10)$root
+          c(1e-8, 1e3), tol = 1e-12)$root
 }
 
 # Per Stata 19 [FN] String functions: if n < 5 (and no "."), n defaults to 5.

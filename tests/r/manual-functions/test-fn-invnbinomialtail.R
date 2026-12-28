@@ -5,6 +5,6 @@ test_that("fn invnbinomialtail: inverse negative binomial upper tail", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, uniroot(function(p) pnbinom(1, size = 5, prob = p, lower.tail = FALSE) - 0.25, c(1e-9, 1 - 1e-9))$root, tol = 1e-7)
+  expect_fn_number(res, uniroot(function(p) pnbinom(1, size = 5, prob = p, lower.tail = FALSE) - 0.25, c(1e-9, 1 - 1e-9), tol = 1e-12)$root, tol = 1e-7)
 })
 

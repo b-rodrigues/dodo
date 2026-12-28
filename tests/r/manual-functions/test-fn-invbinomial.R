@@ -5,6 +5,6 @@ test_that("fn invbinomial: inverse cumulative binomial", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, uniroot(function(q) pbinom(3, 10, q) - 0.25, c(1e-9, 1 - 1e-9))$root, tol = 1e-7)
+  expect_fn_number(res, uniroot(function(q) pbinom(3, 10, q) - 0.25, c(1e-9, 1 - 1e-9), tol = 1e-12)$root, tol = 1e-7)
 })
 

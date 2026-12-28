@@ -5,6 +5,6 @@ test_that("fn invnibeta: inverse noncentral beta CDF", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, uniroot(function(x) stata_nibeta(2, 3, 1, x) - 0.3, c(0, 1))$root, tol = 1e-6)
+  expect_fn_number(res, uniroot(function(x) stata_nibeta(2, 3, 1, x) - 0.3, c(0, 1), tol = 1e-12)$root, tol = 1e-6)
 })
 

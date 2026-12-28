@@ -13,11 +13,14 @@ use crate::dataset::{compare_cells, Cell, Dataset};
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::regression::FittedRegression;
 
+#[derive(Clone)]
 pub struct EvalEnv<'a> {
     pub dataset: Option<&'a Dataset>,
     pub row: Option<usize>,
     pub username: &'a str,
     pub cwd: &'a Path,
+    pub workdir: &'a Path,
+    pub sandbox: bool,
     pub group_rows: Option<&'a [usize]>,
     pub group_position: Option<usize>,
     pub group_size: Option<usize>,
@@ -75,6 +78,8 @@ impl<'a> EvalEnv<'a> {
             row: None,
             username,
             cwd,
+            workdir: cwd,
+            sandbox: false,
             group_rows: None,
             group_position: None,
             group_size: None,
@@ -121,6 +126,8 @@ impl<'a> EvalEnv<'a> {
             row: Some(row),
             username,
             cwd,
+            workdir: cwd,
+            sandbox: false,
             group_rows: None,
             group_position: None,
             group_size: None,
@@ -175,6 +182,8 @@ impl<'a> EvalEnv<'a> {
             row: Some(row),
             username,
             cwd,
+            workdir: cwd,
+            sandbox: false,
             group_rows,
             group_position,
             group_size,
@@ -1425,7 +1434,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
                 "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
                 "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
-                "mindouble" => Ok(Cell::Number(-8.988465674311579e307)),
+                "mindouble" => Ok(Cell::Number(-f64::MAX)),
+                "smallestdouble" => Ok(Cell::Number(f64::MIN_POSITIVE)),
+                "pi" => Ok(Cell::Number(std::f64::consts::PI)),
+                "byteorder" => Ok(Cell::Number(if cfg!(target_endian = "little") {
+                    2.0
+                } else {
+                    1.0
+                })),
                 "maxfloat" => Ok(Cell::Number(1.7014117331926443e38)),
                 "minfloat" => Ok(Cell::Number(-1.7014117331926443e38)),
                 "maxlong" => Ok(Cell::Number(2147483620.0)),
@@ -2024,75 +2040,133 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         return Ok(Cell::Number((years as f64) + frac));
     }
 
-    if lower == "frval" {
-        if args.len() != 2 && args.len() != 3 {
-            return Err("frval() expects 2 or 3 arguments".to_string());
-        }
-        let first_name = match &args[0] {
-            Expr::Variable(n) => n.as_str(),
-            _ => return Err("frval(): first argument must be a link variable or frame name".to_string()),
-        };
-        let target_var = match &args[1] {
-            Expr::Variable(n) => n.as_str(),
-            _ => return Err("frval(): second argument must be a variable name".to_string()),
-        };
-        let ds = env
-            .dataset
-            .ok_or_else(|| "frval(): no dataset in memory".to_string())?;
-        let row = env
-            .row
-            .ok_or_else(|| "frval(): requires an observation context".to_string())?;
-        // Form 1: `frval(linkvar, var [, unmatched_val])`
-        // Form 2: `frval(framename, var, obs_index)` when `first_name` is not a link var in `ds`
-        let link_col_opt = ds.column_index(first_name).ok().filter(|&col| {
-            let canonical_link = &ds.variables[col].name;
-            let is_link_var = ds.characteristics.iter().any(|c| {
-                matches!(
-                    c.target(),
-                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
-                        if v == canonical_link
-                ) && c.name() == "_frlink_frame"
-            });
-            is_link_var || args.len() == 2
-        });
-        if let Some(link_col) = link_col_opt {
-            let canonical_link = &ds.variables[link_col].name;
-            let frame_name = ds
-                .characteristics
-                .iter()
-                .find(|c| {
-                    matches!(
-                        c.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
-                            if v == canonical_link
-                    ) && c.name() == "_frlink_frame"
-                })
-                .map(|c| c.value().trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(canonical_link.as_str());
-            let target_ds = env
-                .frames
-                .and_then(|fm| fm.get(frame_name))
-                .and_then(|opt| opt.as_ref())
-                .ok_or_else(|| format!("frame {frame_name} not found"))?;
+    if lower == "frval" || lower == "_frval" {
+        if lower == "_frval" {
+            if args.len() != 3 {
+                return Err("_frval() expects 3 arguments".to_string());
+            }
+            let frame_name = match &args[0] {
+                Expr::Variable(n) => n.as_str(),
+                other => {
+                    return Err(format!(
+                        "_frval(): first argument must be a frame name, got {other:?}"
+                    ))
+                }
+            };
+            let target_var = match &args[1] {
+                Expr::Variable(n) => n.as_str(),
+                _ => return Err("_frval(): second argument must be a variable name".to_string()),
+            };
+            let target_ds = if frame_name == env.current_frame {
+                env.dataset
+            } else {
+                env.frames
+                    .and_then(|fm| fm.get(frame_name))
+                    .and_then(|o| o.as_ref())
+            }
+            .ok_or_else(|| format!("frame {frame_name} not found"))?;
             let target_col = target_ds.column_index(target_var)?;
             let is_str = matches!(
                 target_ds.variables[target_col].storage_type,
                 dta::stata::dta::variable_type::VariableType::FixedString(_)
                     | dta::stata::dta::variable_type::VariableType::LongString
             );
-            let obs_num = ds.rows[row][link_col].as_number();
+            let obs_num = eval_expr(&args[2], env)?.as_number();
             return Ok(match obs_num {
-                Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                Some(pos)
+                    if pos.is_finite()
+                        && pos >= 1.0
+                        && (pos as usize) <= target_ds.row_count() =>
+                {
                     target_ds.rows[(pos as usize) - 1][target_col].clone()
                 }
-                _ if args.len() == 3 => eval_expr(&args[2], env)?,
                 _ if is_str => Cell::String(String::new()),
                 _ => Cell::Missing,
             });
         }
+        if args.len() != 2 && args.len() != 3 {
+            return Err("frval() expects 2 or 3 arguments".to_string());
+        }
+        let first_name = match &args[0] {
+            Expr::Variable(n) => n.as_str(),
+            _ => {
+                return Err(
+                    "frval(): first argument must be a link variable or frame name".to_string(),
+                )
+            }
+        };
+        let target_var = match &args[1] {
+            Expr::Variable(n) => n.as_str(),
+            _ => return Err("frval(): second argument must be a variable name".to_string()),
+        };
+        // Form 1: `frval(linkvar, var [, unmatched_val])` when `first_name` is a link var in `ds`
+        if let Some(ds) = env.dataset {
+            let link_col_opt = ds.column_index(first_name).ok().filter(|&col| {
+                let canonical_link = &ds.variables[col].name;
+                let is_link_var = ds.characteristics.iter().any(|c| {
+                    matches!(
+                        c.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                            if v == canonical_link
+                    ) && c.name() == "_frlink_frame"
+                });
+                is_link_var || args.len() == 2
+            });
+            if let Some(link_col) = link_col_opt {
+                let row = env.row.unwrap_or(0);
+                let canonical_link = &ds.variables[link_col].name;
+                let frame_name = ds
+                    .characteristics
+                    .iter()
+                    .find(|c| {
+                        matches!(
+                            c.target(),
+                            dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                                if v == canonical_link
+                        ) && c.name() == "_frlink_frame"
+                    })
+                    .map(|c| c.value().trim())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(canonical_link.as_str());
+                let target_ds = env
+                    .frames
+                    .and_then(|fm| fm.get(frame_name))
+                    .and_then(|opt| opt.as_ref())
+                    .ok_or_else(|| format!("frame {frame_name} not found"))?;
+                let target_col = target_ds.column_index(target_var)?;
+                let is_str = matches!(
+                    target_ds.variables[target_col].storage_type,
+                    dta::stata::dta::variable_type::VariableType::FixedString(_)
+                        | dta::stata::dta::variable_type::VariableType::LongString
+                );
+                let obs_num = ds
+                    .rows
+                    .get(row)
+                    .and_then(|r| r[link_col].as_number());
+                return Ok(match obs_num {
+                    Some(pos)
+                        if pos.is_finite()
+                            && pos >= 1.0
+                            && (pos as usize) <= target_ds.row_count() =>
+                    {
+                        target_ds.rows[(pos as usize) - 1][target_col].clone()
+                    }
+                    _ if args.len() == 3 => eval_expr(&args[2], env)?,
+                    _ if is_str => Cell::String(String::new()),
+                    _ => Cell::Missing,
+                });
+            }
+        }
+        // Form 2: `frval(framename, var, obs_index)`
         if args.len() == 3 {
-            if let Some(target_ds) = env.frames.and_then(|fm| fm.get(first_name)).and_then(|o| o.as_ref()) {
+            let target_ds_opt = if first_name == env.current_frame {
+                env.dataset
+            } else {
+                env.frames
+                    .and_then(|fm| fm.get(first_name))
+                    .and_then(|o| o.as_ref())
+            };
+            if let Some(target_ds) = target_ds_opt {
                 let target_col = target_ds.column_index(target_var)?;
                 let is_str = matches!(
                     target_ds.variables[target_col].storage_type,
@@ -2101,7 +2175,11 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 );
                 let obs_num = eval_expr(&args[2], env)?.as_number();
                 return Ok(match obs_num {
-                    Some(pos) if pos.is_finite() && pos >= 1.0 && (pos as usize) <= target_ds.row_count() => {
+                    Some(pos)
+                        if pos.is_finite()
+                            && pos >= 1.0
+                            && (pos as usize) <= target_ds.row_count() =>
+                    {
                         target_ds.rows[(pos as usize) - 1][target_col].clone()
                     }
                     _ if is_str => Cell::String(String::new()),
@@ -2137,6 +2215,15 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
     }
 
+    if lower == "matrix" {
+        if args.len() != 1 {
+            return Err("matrix() expects 1 argument".to_string());
+        }
+        let mut menv = env.clone();
+        menv.dataset = None;
+        return eval_expr(&args[0], &menv);
+    }
+
     if lower == "cond" {
         if args.len() != 3 {
             return Err("cond() expects 3 arguments".to_string());
@@ -2151,7 +2238,24 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
 
     if matches!(
         lower.as_str(),
-        "colsof" | "rowsof" | "diag0cnt" | "matmissing" | "rownumb" | "colnumb" | "el" | "mreldif" | "det" | "trace"
+        "colsof"
+            | "rowsof"
+            | "diag0cnt"
+            | "matmissing"
+            | "rownumb"
+            | "colnumb"
+            | "coleqnumb"
+            | "roweqnumb"
+            | "colnfreeparms"
+            | "rownfreeparms"
+            | "issymmetric"
+            | "lnmvnormalden"
+            | "lnwishartden"
+            | "lniwishartden"
+            | "el"
+            | "mreldif"
+            | "det"
+            | "trace"
     ) {
         let empty_map = HashMap::new();
         let resolve_arg_matrix = |arg: &Expr| -> Result<StataMatrix, String> {
@@ -2300,6 +2404,161 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Ok(match found {
                     Some(idx) => Cell::Number((idx + 1) as f64),
                     None => Cell::Missing,
+                });
+            }
+            "coleqnumb" | "roweqnumb" => {
+                if args.len() != 2 {
+                    return Err(format!("{lower}() expects 2 arguments"));
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let raw = match eval_expr(&args[1], env)? {
+                    Cell::String(s) => s,
+                    _ => return Err(format!("{lower}() expects a string equation name")),
+                };
+                let stripped = raw.trim().trim_end_matches(':');
+                let target = if stripped.is_empty() { "_" } else { stripped };
+                let eqs = if lower == "roweqnumb" {
+                    &mat.row_eqs
+                } else {
+                    &mat.col_eqs
+                };
+                let mut eq_num = 0usize;
+                let mut prev: Option<&str> = None;
+                for eq in eqs {
+                    let norm = if eq.is_empty() { "_" } else { eq.as_str() };
+                    if prev != Some(norm) {
+                        eq_num += 1;
+                        prev = Some(norm);
+                    }
+                    if norm == target {
+                        return Ok(Cell::Number(eq_num as f64));
+                    }
+                }
+                return Ok(Cell::Missing);
+            }
+            "colnfreeparms" | "rownfreeparms" => {
+                if args.len() != 1 {
+                    return Err(format!("{lower}() expects 1 argument"));
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                let (names, eqs) = if lower == "rownfreeparms" {
+                    (&mat.row_names, &mat.row_eqs)
+                } else {
+                    (&mat.col_names, &mat.col_eqs)
+                };
+                let count = names
+                    .iter()
+                    .zip(eqs.iter())
+                    .filter(|(nm, eq)| nm.starts_with('/') || eq.starts_with('/'))
+                    .count();
+                return Ok(Cell::Number(count as f64));
+            }
+            "issymmetric" => {
+                if args.len() != 1 {
+                    return Err("issymmetric() expects 1 argument".to_string());
+                }
+                let mat = resolve_arg_matrix(&args[0])?;
+                if mat.rows != mat.cols {
+                    return Ok(Cell::Number(0.0));
+                }
+                let n = mat.rows;
+                let mut sym = true;
+                'outer: for i in 0..n {
+                    for j in (i + 1)..n {
+                        let a = mat.get(i, j);
+                        let b = mat.get(j, i);
+                        let both_miss =
+                            crate::matrix::is_mat_missing(a) && crate::matrix::is_mat_missing(b);
+                        if !both_miss && a != b {
+                            sym = false;
+                            break 'outer;
+                        }
+                    }
+                }
+                return Ok(Cell::Number(if sym { 1.0 } else { 0.0 }));
+            }
+            "lnmvnormalden" => {
+                if args.len() != 3 {
+                    return Err("lnmvnormalden() expects 3 arguments".to_string());
+                }
+                let m = resolve_arg_matrix(&args[0])?;
+                let v = resolve_arg_matrix(&args[1])?;
+                let x = resolve_arg_matrix(&args[2])?;
+                let k = v.rows;
+                if k == 0 || v.cols != k || m.data.len() != k || x.data.len() != k {
+                    return Err("lnmvnormalden(): conformability error".to_string());
+                }
+                let Some(l) = cholesky_lower(&v) else {
+                    return Ok(Cell::Missing);
+                };
+                let log_det_v: f64 = 2.0 * (0..k).map(|i| l[i * k + i].ln()).sum::<f64>();
+                let diff: Vec<f64> = x
+                    .data
+                    .iter()
+                    .zip(m.data.iter())
+                    .map(|(xi, mi)| xi - mi)
+                    .collect();
+                let y = solve_lower(&l, k, &diff);
+                let quad: f64 = y.iter().map(|yi| yi * yi).sum();
+                let out = -0.5 * ((k as f64) * (2.0 * std::f64::consts::PI).ln() + log_det_v + quad);
+                return Ok(if out.is_finite() {
+                    Cell::Number(out)
+                } else {
+                    Cell::Missing
+                });
+            }
+            "lnwishartden" | "lniwishartden" => {
+                if args.len() != 3 {
+                    return Err(format!("{lower}() expects 3 arguments"));
+                }
+                let Some(df) = eval_expr(&args[0], env)?.as_number() else {
+                    return Ok(Cell::Missing);
+                };
+                let v = resolve_arg_matrix(&args[1])?;
+                let x = resolve_arg_matrix(&args[2])?;
+                let p = v.rows;
+                if p == 0 || v.cols != p || x.rows != p || x.cols != p {
+                    return Err(format!("{lower}(): conformability error"));
+                }
+                if !df.is_finite() || df <= (p - 1) as f64 {
+                    return Ok(Cell::Missing);
+                }
+                let (Some(lv), Some(lx)) = (cholesky_lower(&v), cholesky_lower(&x)) else {
+                    return Ok(Cell::Missing);
+                };
+                let log_det_v: f64 = 2.0 * (0..p).map(|i| lv[i * p + i].ln()).sum::<f64>();
+                let log_det_x: f64 = 2.0 * (0..p).map(|i| lx[i * p + i].ln()).sum::<f64>();
+                let pf = p as f64;
+                let log_c = 0.5 * df * pf * 2.0_f64.ln() + ln_mv_gamma(p, 0.5 * df);
+                let out = if lower == "lnwishartden" {
+                    // tr(V^-1 X) = ||Lv^-1 Lx||_F^2
+                    let mut tr = 0.0_f64;
+                    let mut col_rhs = vec![0.0_f64; p];
+                    for j in 0..p {
+                        for i in 0..p {
+                            col_rhs[i] = lx[i * p + j];
+                        }
+                        let y = solve_lower(&lv, p, &col_rhs);
+                        tr += y.iter().map(|yi| yi * yi).sum::<f64>();
+                    }
+                    0.5 * (df - pf - 1.0) * log_det_x - 0.5 * tr - 0.5 * df * log_det_v - log_c
+                } else {
+                    // tr(V X^-1) = ||Lx^-1 Lv||_F^2
+                    let mut tr = 0.0_f64;
+                    let mut col_rhs = vec![0.0_f64; p];
+                    for j in 0..p {
+                        for i in 0..p {
+                            col_rhs[i] = lv[i * p + j];
+                        }
+                        let y = solve_lower(&lx, p, &col_rhs);
+                        tr += y.iter().map(|yi| yi * yi).sum::<f64>();
+                    }
+                    -0.5 * (df + pf + 1.0) * log_det_x - 0.5 * tr + 0.5 * df * log_det_v - log_c
+                };
+                return Ok(if out.is_finite() {
+                    Cell::Number(out)
+                } else {
+                    Cell::Missing
                 });
             }
             "el" => {
@@ -2677,7 +2936,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 Ok(Cell::Missing)
             }
         }
-        "ustrcompare" | "ustrcompareex" => {
+        "ustrcompare" => {
             let s1 = string_arg(&values, 0)?;
             let s2 = string_arg(&values, 1)?;
             let ord = match s1.cmp(s2) {
@@ -2686,6 +2945,22 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 std::cmp::Ordering::Greater => 1.0,
             };
             Ok(Cell::Number(ord))
+        }
+        "ustrcompareex" => {
+            let s1 = string_arg(&values, 0)?;
+            let s2 = string_arg(&values, 1)?;
+            let st_raw = numeric_arg(&values, 3).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let st = if st_raw <= 0 { 3 } else { st_raw };
+            let case_opt = numeric_arg(&values, 4).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let alt_opt = numeric_arg(&values, 7).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let fr_opt = numeric_arg(&values, 9).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let ord = ustr_compare_ex(s1, s2, st, case_opt, alt_opt, fr_opt);
+            let val = match ord {
+                Ordering::Less => -1.0,
+                Ordering::Equal => 0.0,
+                Ordering::Greater => 1.0,
+            };
+            Ok(Cell::Number(val))
         }
         "min" | "max" => {
             // In Stata ([FN] Mathematical functions), min() and max() ignore
@@ -2898,13 +3173,26 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Err("plural() requires 2 or 3 arguments".to_string());
             }
             let n = numeric_arg(&values, 0)?;
-            let is_one = n.is_some_and(|v| v == 1.0);
+            let is_singular = n.is_some_and(|v| v == 1.0 || v == -1.0);
             let s1 = string_arg(&values, 1)?;
             if values.len() >= 3 {
                 let s2 = string_arg(&values, 2)?;
-                Ok(Cell::String(if is_one { s1 } else { s2 }.to_string()))
+                let out = if is_singular {
+                    s1.to_string()
+                } else if let Some(suffix) = s2.strip_prefix('+') {
+                    format!("{s1}{suffix}")
+                } else if let Some(strip) = s2.strip_prefix('-') {
+                    s1.strip_suffix(strip).unwrap_or(s1).to_string()
+                } else {
+                    s2.to_string()
+                };
+                Ok(Cell::String(out))
             } else {
-                Ok(Cell::String(if is_one { "" } else { s1 }.to_string()))
+                Ok(Cell::String(if is_singular {
+                    s1.to_string()
+                } else {
+                    format!("{s1}s")
+                }))
             }
         }
         "d" | "td" => {
@@ -3032,10 +3320,12 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
         },
         "dofc" => match numeric_arg(&values, 0)? {
+            Some(tc) if name == "dofC" => Ok(Cell::Number(tc_leap_to_dhms(tc).0)),
             Some(tc) => Ok(Cell::Number((tc / 86_400_000.0).floor())),
             None => Ok(Cell::Missing),
         },
         "cofd" => match numeric_arg(&values, 0)? {
+            Some(td) if name == "Cofd" => Ok(Cell::Number(tc_to_tc_leap_ms(td.floor() * 86_400_000.0))),
             Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
             None => Ok(Cell::Missing),
         },
@@ -3379,10 +3669,15 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             // Stata strlen() counts bytes (so "é" has length 2)
             Ok(Cell::Number(s.len() as f64))
         }
-        "ustrlen" | "udstrlen" => {
+        "ustrlen" => {
             let s = string_arg(&values, 0)?;
             // ustrlen() counts Unicode code points ("é" has length 1)
             Ok(Cell::Number(s.chars().count() as f64))
+        }
+        "udstrlen" => {
+            let s = string_arg(&values, 0)?;
+            let width: usize = s.chars().map(char_display_width).sum();
+            Ok(Cell::Number(width as f64))
         }
         "ustrinvalidcnt" => {
             let s = string_arg(&values, 0)?;
@@ -3404,7 +3699,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "maxfloat" => Ok(Cell::Number(1.7014117331926443e38)),
         "minfloat" => Ok(Cell::Number(-1.7014117331926443e38)),
         "maxdouble" => Ok(Cell::Number(8.988465674311579e307)),
-        "mindouble" => Ok(Cell::Number(-8.988465674311579e307)),
+        "mindouble" => Ok(Cell::Number(-f64::MAX)),
         "float" => match numeric_arg(&values, 0)? {
             Some(v) => Ok(Cell::Number(f64::from(v as f32))),
             None => Ok(Cell::Missing),
@@ -3601,11 +3896,12 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "fileexists" => {
             let raw = string_arg(&values, 0)?;
-            let p = Path::new(raw);
-            let resolved = if p.is_absolute() { p.to_path_buf() } else { env.cwd.join(p) };
-            Ok(Cell::Number(if resolved.is_file() { 1.0 } else { 0.0 }))
+            match resolve_expr_path(raw, env, false) {
+                Ok(resolved) => Ok(Cell::Number(if resolved.is_file() { 1.0 } else { 0.0 })),
+                Err(_) => Ok(Cell::Number(0.0)),
+            }
         }
-        "substr" | "usubstr" | "udsubstr" => {
+        "substr" | "usubstr" => {
             let s = string_arg(&values, 0)?;
             let chars: Vec<char> = s.chars().collect();
             let len = chars.len() as i64;
@@ -3631,6 +3927,50 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let end = (start + count).min(chars.len());
             Ok(Cell::String(chars[start..end].iter().collect()))
         }
+        "udsubstr" => {
+            let s = string_arg(&values, 0)?;
+            let chars: Vec<char> = s.chars().collect();
+            let len = chars.len() as i64;
+            let Some(n1_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n1 = n1_f.trunc() as i64;
+            let start = if n1 > 0 {
+                if n1 > len {
+                    return Ok(Cell::String(String::new()));
+                }
+                (n1 - 1) as usize
+            } else if n1 < 0 {
+                if len + n1 < 0 {
+                    return Ok(Cell::String(String::new()));
+                }
+                (len + n1) as usize
+            } else {
+                return Ok(Cell::String(String::new()));
+            };
+            let max_cols = if values.len() > 2 {
+                match numeric_arg(&values, 2)? {
+                    Some(n2_f) if n2_f >= 0.0 => Some(n2_f.trunc() as usize),
+                    Some(_) => return Ok(Cell::String(String::new())),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let mut out = String::new();
+            let mut cols = 0usize;
+            for &ch in &chars[start..] {
+                let w = char_display_width(ch);
+                if let Some(lim) = max_cols {
+                    if cols + w > lim {
+                        break;
+                    }
+                }
+                out.push(ch);
+                cols += w;
+            }
+            Ok(Cell::String(out))
+        }
         "_caller" => {
             if !args.is_empty() {
                 return Err("_caller() takes 0 arguments".to_string());
@@ -3648,18 +3988,23 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         }
         "abbrev" => {
             let s = string_arg(&values, 0)?;
-            let n = numeric_arg(&values, 1)?.unwrap_or(12.0).max(1.0) as usize;
+            let Some(n_val) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(s.to_string()));
+            };
+            let mut max_len = n_val.trunc() as isize;
+            if s.contains('.') && max_len < 8 {
+                max_len = 8;
+            } else if max_len < 5 {
+                max_len = 5;
+            }
+            let max_len = max_len as usize;
             let chars: Vec<char> = s.chars().collect();
-            if chars.len() <= n {
+            if chars.len() <= max_len {
                 Ok(Cell::String(s.to_string()))
-            } else if n <= 5 {
-                Ok(Cell::String(chars[..n].iter().collect()))
             } else {
-                let keep_end = 2usize.min(n - 3);
-                let keep_start = n - 1 - keep_end;
-                let mut res: String = chars[..keep_start].iter().collect();
+                let mut res: String = chars[..max_len - 2].iter().collect();
                 res.push('~');
-                res.extend(&chars[chars.len() - keep_end..]);
+                res.push(chars[chars.len() - 1]);
                 Ok(Cell::String(res))
             }
         }
@@ -4138,7 +4483,1151 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 _ => Ok(Cell::Missing),
             }
         }
+        // --- Batch 2: Math & Numeric Precision ---
+        "chop" => {
+            if values.len() != 2 {
+                return Err("chop() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(x), Some(eps)) => {
+                    let r = x.round();
+                    if eps > 0.0 && (x - r).abs() < eps {
+                        Ok(Cell::Number(r))
+                    } else {
+                        Ok(Cell::Number(x))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "digamma" => match numeric_arg(&values, 0)? {
+            Some(x) => {
+                let v = stata_digamma(x);
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            None => Ok(Cell::Missing),
+        },
+        "trigamma" => match numeric_arg(&values, 0)? {
+            Some(x) => {
+                let v = stata_trigamma(x);
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            None => Ok(Cell::Missing),
+        },
+        "expm1" => match numeric_arg(&values, 0)? {
+            Some(x) => {
+                let v = x.exp_m1();
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            None => Ok(Cell::Missing),
+        },
+        "ln1p" | "log1p" => match numeric_arg(&values, 0)? {
+            Some(x) if x > -1.0 => {
+                let v = x.ln_1p();
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "ln1m" | "log1m" => match numeric_arg(&values, 0)? {
+            Some(x) if x < 1.0 => {
+                let v = (-x).ln_1p();
+                Ok(if v.is_finite() {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
+            _ => Ok(Cell::Missing),
+        },
+        "epsdouble" => Ok(Cell::Number(f64::EPSILON)),
+        "epsfloat" => Ok(Cell::Number(f32::EPSILON as f64)),
+        "smallestdouble" => Ok(Cell::Number(f64::MIN_POSITIVE)),
+
+        // --- Batch 2: Programming, System & Sandbox-Safe File I/O ---
+        "byteorder" => Ok(Cell::Number(if cfg!(target_endian = "little") {
+            2.0
+        } else {
+            1.0
+        })),
+        "caller" => {
+            if !args.is_empty() {
+                return Err("caller() takes 0 arguments".to_string());
+            }
+            Ok(Cell::Number(env.caller_version))
+        }
+        "has_eprop" => {
+            if values.len() != 1 {
+                return Err("has_eprop() expects 1 argument".to_string());
+            }
+            let prop = string_arg(&values, 0)?.trim();
+            let found = env
+                .e_results
+                .and_then(|m| m.get("properties"))
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.split_whitespace().any(|w| w == prop)),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            Ok(Cell::Number(if found { 1.0 } else { 0.0 }))
+        }
+        "fileread" => {
+            if values.len() != 1 {
+                return Err("fileread() expects 1 argument".to_string());
+            }
+            let raw = string_arg(&values, 0)?;
+            let path = match resolve_expr_path(raw, env, false) {
+                Ok(p) => p,
+                Err(rc) => return Ok(Cell::String(format!("{FILEREAD_ERR_PREFIX}{rc}"))),
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) => Ok(Cell::String(String::from_utf8_lossy(&bytes).into_owned())),
+                Err(e) => {
+                    let rc = match e.kind() {
+                        std::io::ErrorKind::NotFound => 601,
+                        std::io::ErrorKind::PermissionDenied => 603,
+                        _ => 603,
+                    };
+                    Ok(Cell::String(format!("{FILEREAD_ERR_PREFIX}{rc}")))
+                }
+            }
+        }
+        "filereaderror" => {
+            if values.len() != 1 {
+                return Err("filereaderror() expects 1 argument".to_string());
+            }
+            let s = string_arg(&values, 0)?;
+            if let Some(rest) = s.strip_prefix(FILEREAD_ERR_PREFIX) {
+                if let Ok(rc) = rest.parse::<f64>() {
+                    return Ok(Cell::Number(rc));
+                }
+            }
+            Ok(Cell::Number(0.0))
+        }
+        "filewrite" => {
+            if values.len() != 2 && values.len() != 3 {
+                return Err("filewrite() expects 2 or 3 arguments".to_string());
+            }
+            let raw = string_arg(&values, 0)?;
+            let content = string_arg(&values, 1)?;
+            let mode = if values.len() == 3 {
+                match numeric_arg(&values, 2)? {
+                    Some(v) => v.trunc() as i32,
+                    None => 0,
+                }
+            } else {
+                0
+            };
+            let path = resolve_expr_path(raw, env, true)
+                .map_err(|rc| crate::errors::rc_err(rc, "filewrite(): access denied"))?;
+            let exists = std::fs::symlink_metadata(&path).is_ok();
+            if exists && mode == 0 {
+                return Err(crate::errors::rc_err(
+                    602,
+                    format!("file {raw} already exists"),
+                ));
+            }
+            if mode == 2 {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                    .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
+                f.write_all(content.as_bytes())
+                    .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
+            } else {
+                std::fs::write(&path, content.as_bytes())
+                    .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
+            }
+            Ok(Cell::Number(content.len() as f64))
+        }
+
+        // --- Batch 2: Date & Time Functions ---
+        "dmy" => {
+            if values.len() != 3 {
+                return Err("dmy() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(d), Some(m), Some(y)) => Ok(stata_mdy(m as i32, d as i32, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing)),
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "hms" | "chms" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(h), Some(m), Some(s))
+                    if (0.0..24.0).contains(&h)
+                        && (0.0..60.0).contains(&m)
+                        && (0.0..60.0).contains(&s) =>
+                {
+                    Ok(Cell::Number((h * 3600.0 + m * 60.0 + s) * 1000.0))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "dhms" | "cdhms" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let is_leap_tc = name == "Cdhms";
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(ed), Some(h), Some(m), Some(s)) => {
+                    let ed_f = ed.floor();
+                    if is_leap_tc && h == 23.0 && m == 59.0 && (60.0..61.0).contains(&s) {
+                        if let Some((idx, _)) = UTC_LEAP_SECOND_DAYS
+                            .iter()
+                            .enumerate()
+                            .find(|(_, &ld)| (ld - ed_f).abs() < 1e-9)
+                        {
+                            let tc = (ed_f + 1.0) * 86_400_000.0
+                                + (idx as f64) * 1000.0
+                                + (s - 60.0) * 1000.0;
+                            return Ok(Cell::Number(tc));
+                        }
+                        return Ok(Cell::Missing);
+                    }
+                    let tc_unadj = ed_f * 86_400_000.0 + (h * 3600.0 + m * 60.0 + s) * 1000.0;
+                    Ok(Cell::Number(if is_leap_tc {
+                        tc_to_tc_leap_ms(tc_unadj)
+                    } else {
+                        tc_unadj
+                    }))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "cmdyhms" => {
+            if values.len() != 6 {
+                return Err(format!("{name}() expects 6 arguments"));
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+                numeric_arg(&values, 4)?,
+                numeric_arg(&values, 5)?,
+            ) {
+                (Some(m), Some(d), Some(y), Some(h), Some(min), Some(sec)) => {
+                    let Some(ed_f) = stata_mdy(m as i32, d as i32, y as i32) else {
+                        return Ok(Cell::Missing);
+                    };
+                    if h == 23.0 && min == 59.0 && (60.0..61.0).contains(&sec) {
+                        if let Some((idx, _)) = UTC_LEAP_SECOND_DAYS
+                            .iter()
+                            .enumerate()
+                            .find(|(_, &ld)| (ld - ed_f).abs() < 1e-9)
+                        {
+                            let tc = (ed_f + 1.0) * 86_400_000.0
+                                + (idx as f64) * 1000.0
+                                + (sec - 60.0) * 1000.0;
+                            return Ok(Cell::Number(tc));
+                        }
+                        return Ok(Cell::Missing);
+                    }
+                    let tc_unadj = ed_f * 86_400_000.0 + (h * 3600.0 + min * 60.0 + sec) * 1000.0;
+                    Ok(Cell::Number(tc_to_tc_leap_ms(tc_unadj)))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "hhc" => match numeric_arg(&values, 0)? {
+            Some(etc) => Ok(Cell::Number(tc_leap_to_dhms(etc).1 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "mmc" => match numeric_arg(&values, 0)? {
+            Some(etc) => Ok(Cell::Number(tc_leap_to_dhms(etc).2 as f64)),
+            None => Ok(Cell::Missing),
+        },
+        "ssc" => match numeric_arg(&values, 0)? {
+            Some(etc) => Ok(Cell::Number(tc_leap_to_dhms(etc).3)),
+            None => Ok(Cell::Missing),
+        },
+        "previousbirthday" => {
+            if values.len() < 2 {
+                return Err("previousbirthday() requires at least 2 arguments".to_string());
+            }
+            let (Some(dob), Some(ref_d)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?)
+            else {
+                return Ok(Cell::Missing);
+            };
+            let use_28feb = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .map(|s| s.to_ascii_lowercase().contains("28"))
+                .unwrap_or(false);
+            let (_, m, d) = stata_days_to_ymd(dob.floor() as i64);
+            let (ref_y, _, _) = stata_days_to_ymd(ref_d.floor() as i64);
+            let bday_in = |yi: i32| -> Option<f64> {
+                let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+                let (bm, bd) = if m == 2 && d == 29 && !ly {
+                    if use_28feb { (2, 28) } else { (3, 1) }
+                } else {
+                    (m, d)
+                };
+                stata_mdy(bm, bd, yi)
+            };
+            let ref_floor = ref_d.floor();
+            let cand1 = bday_in(ref_y);
+            let ans = if let Some(c) = cand1 {
+                if c < ref_floor {
+                    Some(c)
+                } else {
+                    bday_in(ref_y - 1)
+                }
+            } else {
+                bday_in(ref_y - 1)
+            };
+            Ok(ans.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "doy" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let ed = d.floor();
+                let (y, _, _) = stata_days_to_ymd(ed as i64);
+                Ok(stata_mdy(1, 1, y)
+                    .map(|jan1| Cell::Number(ed - jan1 + 1.0))
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "week" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let ed = d.floor();
+                let (y, _, _) = stata_days_to_ymd(ed as i64);
+                Ok(stata_mdy(1, 1, y)
+                    .map(|jan1| {
+                        let doy = (ed - jan1) as i64 + 1;
+                        Cell::Number(((doy - 1) / 7 + 1).min(52) as f64)
+                    })
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "halfyear" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let (_, m, _) = stata_days_to_ymd(d.floor() as i64);
+                Ok(Cell::Number(if m <= 6 { 1.0 } else { 2.0 }))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "today" => {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            Ok(Cell::Number((secs / 86_400) as f64 + 3653.0))
+        }
+        "now" => {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            Ok(Cell::Number(ms as f64 + 3653.0 * 86_400_000.0))
+        }
+        "dofh" => match numeric_arg(&values, 0)? {
+            Some(eh) => {
+                let hi = eh.floor() as i64;
+                let y = 1960 + hi.div_euclid(2);
+                let m = if hi.rem_euclid(2) == 0 { 1 } else { 7 };
+                Ok(stata_mdy(m, 1, y as i32)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dofw" => match numeric_arg(&values, 0)? {
+            Some(ew) => {
+                let wi = ew.floor() as i64;
+                let y = 1960 + wi.div_euclid(52);
+                let w = wi.rem_euclid(52);
+                Ok(stata_mdy(1, 1, y as i32)
+                    .map(|jan1| Cell::Number(jan1 + (w * 7) as f64))
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "dofy" => match numeric_arg(&values, 0)? {
+            Some(ey) => Ok(stata_mdy(1, 1, ey.floor() as i32)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing)),
+            None => Ok(Cell::Missing),
+        },
+        "hofd" => match numeric_arg(&values, 0)? {
+            Some(ed) => {
+                let (y, m, _) = stata_days_to_ymd(ed.floor() as i64);
+                Ok(Cell::Number(
+                    ((y - 1960) * 2 + if m <= 6 { 0 } else { 1 }) as f64,
+                ))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "wofd" => match numeric_arg(&values, 0)? {
+            Some(d) => {
+                let ed = d.floor();
+                let (y, _, _) = stata_days_to_ymd(ed as i64);
+                Ok(stata_mdy(1, 1, y)
+                    .map(|jan1| {
+                        let doy = (ed - jan1) as i64 + 1;
+                        let w = ((doy - 1) / 7).min(51);
+                        Cell::Number(((y - 1960) * 52 + w as i32) as f64)
+                    })
+                    .unwrap_or(Cell::Missing))
+            }
+            None => Ok(Cell::Missing),
+        },
+        "yh" => {
+            if values.len() != 2 {
+                return Err("yh() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(y), Some(h)) => {
+                    let hi = h.floor() as i64;
+                    if (1..=2).contains(&hi) {
+                        Ok(Cell::Number(((y.floor() as i64 - 1960) * 2 + (hi - 1)) as f64))
+                    } else {
+                        Ok(Cell::Missing)
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "yw" => {
+            if values.len() != 2 {
+                return Err("yw() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(y), Some(w)) => {
+                    let wi = w.floor() as i64;
+                    if (1..=52).contains(&wi) {
+                        Ok(Cell::Number(((y.floor() as i64 - 1960) * 52 + (wi - 1)) as f64))
+                    } else {
+                        Ok(Cell::Missing)
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "th" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            if let Some((ys, hs)) = s.split_once('h') {
+                if let (Ok(y), Ok(h)) = (ys.parse::<i64>(), hs.parse::<i64>()) {
+                    if (1..=2).contains(&h) {
+                        return Ok(Cell::Number(((y - 1960) * 2 + (h - 1)) as f64));
+                    }
+                }
+            }
+            Ok(Cell::Missing)
+        }
+        "tw" => {
+            let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
+            if let Some((ys, ws)) = s.split_once('w') {
+                if let (Ok(y), Ok(w)) = (ys.parse::<i64>(), ws.parse::<i64>()) {
+                    if (1..=52).contains(&w) {
+                        return Ok(Cell::Number(((y - 1960) * 52 + (w - 1)) as f64));
+                    }
+                }
+            }
+            Ok(Cell::Missing)
+        }
+        "datediff" | "datediff_frac" => {
+            if values.len() < 3 || values.len() > 4 {
+                return Err(format!("{name}() expects 3 or 4 arguments"));
+            }
+            let frac = lower == "datediff_frac";
+            let (Some(d1_raw), Some(d2_raw)) =
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?)
+            else {
+                return Ok(Cell::Missing);
+            };
+            let su = string_arg(&values, 2)?.trim().to_ascii_lowercase();
+            let use_28feb = values
+                .get(3)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.to_ascii_lowercase().contains("28")),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            let mut ed1 = d1_raw.floor();
+            let mut ed2 = d2_raw.floor();
+            let sign = if ed2 < ed1 {
+                std::mem::swap(&mut ed1, &mut ed2);
+                -1.0
+            } else {
+                1.0
+            };
+            let val = match su.as_str() {
+                "d" | "day" | "days" => ed2 - ed1,
+                "w" | "week" | "weeks" => {
+                    let days = ed2 - ed1;
+                    if frac { days / 7.0 } else { (days / 7.0).floor() }
+                }
+                "m" | "mon" | "month" | "months" => {
+                    let (y1, m1, d1) = stata_days_to_ymd(ed1 as i64);
+                    let (y2, m2, _) = stata_days_to_ymd(ed2 as i64);
+                    let mut m = (y2 - y1) * 12 + (m2 - m1);
+                    if let Some(a) = add_months_ed_helper(y1, m1, d1, m, use_28feb) {
+                        if ed2 < a {
+                            m -= 1;
+                        }
+                    }
+                    if !frac {
+                        m as f64
+                    } else {
+                        let (Some(anchor), Some(next_anchor)) = (
+                            add_months_ed_helper(y1, m1, d1, m, use_28feb),
+                            add_months_ed_helper(y1, m1, d1, m + 1, use_28feb),
+                        ) else {
+                            return Ok(Cell::Missing);
+                        };
+                        let span = next_anchor - anchor;
+                        m as f64 + if span > 0.0 { (ed2 - anchor) / span } else { 0.0 }
+                    }
+                }
+                "y" | "yr" | "year" | "years" => {
+                    let (y1, m1, d1) = stata_days_to_ymd(ed1 as i64);
+                    let (y2, _, _) = stata_days_to_ymd(ed2 as i64);
+                    let mut y = y2 - y1;
+                    if let Some(a) = add_months_ed_helper(y1, m1, d1, y * 12, use_28feb) {
+                        if ed2 < a {
+                            y -= 1;
+                        }
+                    }
+                    if !frac {
+                        y as f64
+                    } else {
+                        let (Some(anchor), Some(next_anchor)) = (
+                            add_months_ed_helper(y1, m1, d1, y * 12, use_28feb),
+                            add_months_ed_helper(y1, m1, d1, (y + 1) * 12, use_28feb),
+                        ) else {
+                            return Ok(Cell::Missing);
+                        };
+                        let span = next_anchor - anchor;
+                        y as f64 + if span > 0.0 { (ed2 - anchor) / span } else { 0.0 }
+                    }
+                }
+                _ => return Ok(Cell::Missing),
+            };
+            Ok(Cell::Number(sign * val))
+        }
+        "clockdiff" | "clockdiff_frac" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let frac = lower == "clockdiff_frac";
+            let is_leap_tc = name == "Clockdiff" || name == "Clockdiff_frac";
+            let (Some(mut t1), Some(mut t2)) =
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?)
+            else {
+                return Ok(Cell::Missing);
+            };
+            let su = string_arg(&values, 2)?.trim().to_ascii_lowercase();
+            let Some(unit_ms) = clock_unit_ms(&su) else {
+                return Ok(Cell::Missing);
+            };
+            let sign = if t2 < t1 {
+                std::mem::swap(&mut t1, &mut t2);
+                -1.0
+            } else {
+                1.0
+            };
+            let val = if !is_leap_tc || unit_ms <= 1000.0 {
+                let raw = (t2 - t1) / unit_ms;
+                if frac { raw } else { raw.floor() }
+            } else {
+                // For %tC minute/hour/day differences, step calendar-aligned anchors in unadjusted %tc time
+                // and map each anchor to %tC via tc_to_tc_leap_ms so leap-second minutes have 61 seconds.
+                let (ed1, h1, m1, s1) = tc_leap_to_dhms(t1);
+                let base_tc = if h1 == 23 && m1 == 59 && s1 >= 60.0 {
+                    // Leap second 23:59:60.xxx anchors at 23:59:59.xxx + step
+                    ed1 * 86_400_000.0 + (23.0 * 3600.0 + 59.0 * 60.0 + s1.min(59.999)) * 1000.0
+                } else {
+                    ed1 * 86_400_000.0 + (h1 as f64 * 3600.0 + m1 as f64 * 60.0 + s1) * 1000.0
+                };
+                let anchor = |k: i64| tc_to_tc_leap_ms(base_tc + (k as f64) * unit_ms);
+                let mut k = ((t2 - t1) / unit_ms).floor() as i64 - 1;
+                if k < 0 {
+                    k = 0;
+                }
+                while anchor(k + 1) <= t2 {
+                    k += 1;
+                }
+                while k > 0 && anchor(k) > t2 {
+                    k -= 1;
+                }
+                if !frac {
+                    k as f64
+                } else {
+                    let a0 = anchor(k);
+                    let a1 = anchor(k + 1);
+                    let span = a1 - a0;
+                    k as f64 + if span > 0.0 { (t2 - a0) / span } else { 0.0 }
+                }
+            };
+            Ok(Cell::Number(sign * val))
+        }
+        "datepart" => {
+            if values.len() != 2 {
+                return Err("datepart() expects 2 arguments".to_string());
+            }
+            let Some(d) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let ed = d.floor();
+            let (y, m, day) = stata_days_to_ymd(ed as i64);
+            let su = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let out = match su.as_str() {
+                "y" | "year" | "years" => y as f64,
+                "m" | "mon" | "month" | "months" => m as f64,
+                "d" | "day" | "days" => day as f64,
+                "doy" => match stata_mdy(1, 1, y) {
+                    Some(jan1) => ed - jan1 + 1.0,
+                    None => return Ok(Cell::Missing),
+                },
+                "dow" => (ed as i64 + 5).rem_euclid(7) as f64,
+                "q" | "quarter" | "quarters" => (((m - 1) / 3) + 1) as f64,
+                "h" | "halfyear" | "halfyears" => if m <= 6 { 1.0 } else { 2.0 },
+                "w" | "week" | "weeks" => match stata_mdy(1, 1, y) {
+                    Some(jan1) => {
+                        let doy = (ed - jan1) as i64 + 1;
+                        ((doy - 1) / 7 + 1).min(52) as f64
+                    }
+                    None => return Ok(Cell::Missing),
+                },
+                _ => return Ok(Cell::Missing),
+            };
+            Ok(Cell::Number(out))
+        }
+        "clockpart" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let Some(t) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let is_leap_tc = name == "Clockpart";
+            let (ed, h, min, sec) = if is_leap_tc {
+                tc_leap_to_dhms(t)
+            } else {
+                let ed = (t / 86_400_000.0).floor();
+                let rem = t - ed * 86_400_000.0;
+                let h = (rem / 3_600_000.0).floor() as i64;
+                let min = ((rem - h as f64 * 3_600_000.0) / 60_000.0).floor() as i64;
+                let sec = (rem - h as f64 * 3_600_000.0 - min as f64 * 60_000.0) / 1000.0;
+                (ed, h, min, sec)
+            };
+            let (y, m, day) = stata_days_to_ymd(ed as i64);
+            let su = string_arg(&values, 1)?.trim().to_ascii_lowercase();
+            let out = match su.as_str() {
+                "y" | "year" | "years" => y as f64,
+                "m" | "mon" | "month" | "months" => m as f64,
+                "d" | "day" | "days" => day as f64,
+                "h" | "hr" | "hour" | "hours" => h as f64,
+                "min" | "minute" | "minutes" => min as f64,
+                "s" | "sec" | "second" | "seconds" => sec.floor(),
+                "ms" | "millisecond" | "milliseconds" => ((sec - sec.floor()) * 1000.0).round(),
+                _ => return Ok(Cell::Missing),
+            };
+            Ok(Cell::Number(out))
+        }
+        "firstdowofmonth" => {
+            if values.len() < 3 {
+                return Err("firstdowofmonth() requires 3 arguments".to_string());
+            }
+            let (Some(m), Some(y)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target_dow) = parse_weekday_cell(&values[2]) else {
+                return Ok(Cell::Missing);
+            };
+            let Some(first) = stata_mdy(m.floor() as i32, 1, y.floor() as i32) else {
+                return Ok(Cell::Missing);
+            };
+            let first_dow = (first.floor() as i64 + 5).rem_euclid(7);
+            let diff = (target_dow - first_dow).rem_euclid(7);
+            Ok(Cell::Number(first + diff as f64))
+        }
+        "lastweekdayofmonth" | "lastdowofmonth" => {
+            if values.len() < 3 {
+                return Err(format!("{name}() requires 3 arguments"));
+            }
+            let (Some(m), Some(y)) = (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target_dow) = parse_weekday_cell(&values[2]) else {
+                return Ok(Cell::Missing);
+            };
+            let yi = y.floor() as i32;
+            let mi = m.floor() as i32;
+            let ly = (yi % 4 == 0 && yi % 100 != 0) || (yi % 400 == 0);
+            let dim = match mi {
+                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                4 | 6 | 9 | 11 => 30,
+                2 => if ly { 29 } else { 28 },
+                _ => return Ok(Cell::Missing),
+            };
+            let Some(last) = stata_mdy(mi, dim, yi) else {
+                return Ok(Cell::Missing);
+            };
+            let last_dow = (last.floor() as i64 + 5).rem_euclid(7);
+            let diff = (last_dow - target_dow).rem_euclid(7);
+            Ok(Cell::Number(last - diff as f64))
+        }
+        "dayssinceweekday" | "dayssincedow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_dow = (ed.floor() as i64 + 5).rem_euclid(7);
+            Ok(Cell::Number((ed_dow - target).rem_euclid(7) as f64))
+        }
+        "daysuntilweekday" | "daysuntildow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_dow = (ed.floor() as i64 + 5).rem_euclid(7);
+            Ok(Cell::Number((target - ed_dow).rem_euclid(7) as f64))
+        }
+        "nextweekday" | "nextdow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_f = ed.floor();
+            let ed_dow = (ed_f as i64 + 5).rem_euclid(7);
+            let step = (target - ed_dow - 1).rem_euclid(7) + 1;
+            Ok(Cell::Number(ed_f + step as f64))
+        }
+        "previousweekday" | "previousdow" => {
+            if values.len() < 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let Some(ed) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let Some(target) = parse_weekday_cell(&values[1]) else {
+                return Ok(Cell::Missing);
+            };
+            let ed_f = ed.floor();
+            let ed_dow = (ed_f as i64 + 5).rem_euclid(7);
+            let step = (ed_dow - target - 1).rem_euclid(7) + 1;
+            Ok(Cell::Number(ed_f - step as f64))
+        }
         _ => Err(format!("function '{name}()' is not supported")),
+    }
+}
+
+const FILEREAD_ERR_PREFIX: &str = "\0__DODO_FILEREAD_ERR__:";
+
+fn char_display_width(c: char) -> usize {
+    let cp = c as u32;
+    if matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0xFE20..=0xFE2F
+            | 0x200B..=0x200D
+            | 0xFEFF
+    ) {
+        return 0;
+    }
+    if matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x2329..=0x232A
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F9FF
+            | 0x1FA00..=0x1FAFF
+            | 0x20000..=0x2FFFD
+            | 0x30000..=0x3FFFD
+    ) {
+        return 2;
+    }
+    1
+}
+
+fn is_combining_mark(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
+    )
+}
+
+fn ustr_compare_ex(s1: &str, s2: &str, st: i32, case_opt: i32, alt_opt: i32, fr_opt: i32) -> Ordering {
+    let nfd1 = stata_ustrnormalize(s1, "nfd").unwrap_or_else(|_| s1.to_string());
+    let nfd2 = stata_ustrnormalize(s2, "nfd").unwrap_or_else(|_| s2.to_string());
+    let filter_alt = |s: &str| -> String {
+        if alt_opt == 1 {
+            s.chars()
+                .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+                .collect()
+        } else {
+            s.to_string()
+        }
+    };
+    let primary_key = |nfd: &str| -> String {
+        filter_alt(nfd)
+            .chars()
+            .filter(|&c| !is_combining_mark(c))
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    let p_ord = primary_key(&nfd1).cmp(&primary_key(&nfd2));
+    if p_ord != Ordering::Equal || st == 1 {
+        return p_ord;
+    }
+    let secondary_key = |nfd: &str| -> String {
+        let base: String = filter_alt(nfd)
+            .chars()
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        if fr_opt == 1 {
+            base.chars().rev().collect()
+        } else {
+            base
+        }
+    };
+    let s_ord = secondary_key(&nfd1).cmp(&secondary_key(&nfd2));
+    if s_ord != Ordering::Equal || st == 2 {
+        return s_ord;
+    }
+    let f1 = filter_alt(&nfd1);
+    let f2 = filter_alt(&nfd2);
+    let t_ord = if case_opt == 0 {
+        // uppercase first
+        let mut ord = Ordering::Equal;
+        for (c1, c2) in f1.chars().zip(f2.chars()) {
+            let l1: String = c1.to_lowercase().collect();
+            let l2: String = c2.to_lowercase().collect();
+            if l1 == l2 && c1 != c2 {
+                ord = c2.is_uppercase().cmp(&c1.is_uppercase());
+                if ord != Ordering::Equal {
+                    break;
+                }
+            }
+        }
+        if ord == Ordering::Equal { f1.cmp(&f2) } else { ord }
+    } else if case_opt == 1 {
+        // lowercase first
+        let mut ord = Ordering::Equal;
+        for (c1, c2) in f1.chars().zip(f2.chars()) {
+            let l1: String = c1.to_lowercase().collect();
+            let l2: String = c2.to_lowercase().collect();
+            if l1 == l2 && c1 != c2 {
+                ord = c1.is_uppercase().cmp(&c2.is_uppercase());
+                if ord != Ordering::Equal {
+                    break;
+                }
+            }
+        }
+        if ord == Ordering::Equal { f1.cmp(&f2) } else { ord }
+    } else {
+        f1.cmp(&f2)
+    };
+    if t_ord != Ordering::Equal || st == 3 {
+        return t_ord;
+    }
+    s1.cmp(s2)
+}
+
+fn cholesky_lower(mat: &StataMatrix) -> Option<Vec<f64>> {
+    if mat.rows == 0 || mat.rows != mat.cols {
+        return None;
+    }
+    let n = mat.rows;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let a = mat.get(i, j);
+            let b = mat.get(j, i);
+            if !a.is_finite() || !b.is_finite() {
+                return None;
+            }
+            if (a - b).abs() > 1e-10 * (a.abs() + b.abs() + 1.0) {
+                return None;
+            }
+        }
+    }
+    let mut l = vec![0.0_f64; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut s = 0.5 * (mat.get(i, j) + mat.get(j, i));
+            for p in 0..j {
+                s -= l[i * n + p] * l[j * n + p];
+            }
+            if i == j {
+                if !s.is_finite() || s <= 0.0 {
+                    return None;
+                }
+                l[i * n + j] = s.sqrt();
+            } else {
+                l[i * n + j] = s / l[j * n + j];
+            }
+        }
+    }
+    Some(l)
+}
+
+fn solve_lower(l: &[f64], n: usize, rhs: &[f64]) -> Vec<f64> {
+    let mut y = vec![0.0_f64; n];
+    for i in 0..n {
+        let mut s = rhs[i];
+        for j in 0..i {
+            s -= l[i * n + j] * y[j];
+        }
+        y[i] = s / l[i * n + i];
+    }
+    y
+}
+
+fn ln_mv_gamma(p: usize, a: f64) -> f64 {
+    let mut out = 0.25 * (p * (p - 1)) as f64 * std::f64::consts::PI.ln();
+    for j in 1..=p {
+        out += crate::regression::ln_gamma(a + 0.5 * (1.0 - j as f64));
+    }
+    out
+}
+
+fn tc_to_tc_leap_ms(tc_unadj: f64) -> f64 {
+    let mut offset = 0.0_f64;
+    for &ls_day in UTC_LEAP_SECOND_DAYS {
+        let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+        if tc_unadj >= ls_ms {
+            offset += 1000.0;
+        }
+    }
+    tc_unadj + offset
+}
+
+fn tc_leap_to_dhms(etc: f64) -> (f64, i64, i64, f64) {
+    let mut offset = 0.0_f64;
+    for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+        let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+        let end = start + 1000.0;
+        if etc >= end {
+            offset += 1000.0;
+        } else if etc >= start {
+            return (ls_day, 23, 59, 60.0 + (etc - start) / 1000.0);
+        } else {
+            break;
+        }
+    }
+    let tc_unadj = etc - offset;
+    let ed = (tc_unadj / 86_400_000.0).floor();
+    let rem = tc_unadj - ed * 86_400_000.0;
+    let h = (rem / 3_600_000.0).floor() as i64;
+    let m = ((rem - h as f64 * 3_600_000.0) / 60_000.0).floor() as i64;
+    let s = (rem - h as f64 * 3_600_000.0 - m as f64 * 60_000.0) / 1000.0;
+    (ed, h, m, s)
+}
+
+fn stata_digamma(mut x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        if (x - x.round()).abs() == 0.0 {
+            return f64::NAN;
+        }
+        return stata_digamma(1.0 - x) - std::f64::consts::PI / (std::f64::consts::PI * x).tan();
+    }
+    let mut res = 0.0_f64;
+    while x < 8.0 {
+        res -= 1.0 / x;
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    res + x.ln()
+        - 0.5 * inv
+        - inv2
+            * (1.0 / 12.0
+                - inv2 * (1.0 / 120.0 - inv2 * (1.0 / 252.0 - inv2 * (1.0 / 240.0 - inv2 / 132.0))))
+}
+
+fn stata_trigamma(mut x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        if (x - x.round()).abs() == 0.0 {
+            return f64::NAN;
+        }
+        let s = (std::f64::consts::PI * x).sin();
+        return (std::f64::consts::PI / s).powi(2) - stata_trigamma(1.0 - x);
+    }
+    let mut res = 0.0_f64;
+    while x < 8.0 {
+        res += 1.0 / (x * x);
+        x += 1.0;
+    }
+    let inv = 1.0 / x;
+    let inv2 = inv * inv;
+    res + inv
+        + 0.5 * inv2
+        + inv2 * inv
+            * (1.0 / 6.0
+                - inv2 * (1.0 / 30.0 - inv2 * (1.0 / 42.0 - inv2 * (1.0 / 30.0 - inv2 * (5.0 / 66.0)))))
+}
+
+fn resolve_expr_path(raw: &str, env: &EvalEnv<'_>, check_write: bool) -> Result<std::path::PathBuf, i32> {
+    let p = Path::new(raw);
+    if env.sandbox {
+        if p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(603);
+        }
+        let root = std::fs::canonicalize(env.workdir).map_err(|_| 603)?;
+        let candidate = env.cwd.join(p);
+        // Reject any existing symlink component or symlink target.
+        let mut cur = env.cwd.to_path_buf();
+        for comp in p.components() {
+            if let std::path::Component::Normal(seg) = comp {
+                cur.push(seg);
+                if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+                    if meta.file_type().is_symlink() {
+                        if check_write {
+                            return Err(603);
+                        }
+                        let canon = std::fs::canonicalize(&cur).map_err(|_| 603)?;
+                        if !canon.starts_with(&root) {
+                            return Err(603);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(canon) = std::fs::canonicalize(&candidate) {
+            if !canon.starts_with(&root) {
+                return Err(603);
+            }
+        } else if let Some(parent) = candidate.parent() {
+            if let Ok(pcanon) = std::fs::canonicalize(parent) {
+                if !pcanon.starts_with(&root) {
+                    return Err(603);
+                }
+            } else {
+                return Err(603);
+            }
+        }
+        Ok(candidate)
+    } else if p.is_absolute() {
+        Ok(p.to_path_buf())
+    } else {
+        Ok(env.cwd.join(p))
+    }
+}
+
+fn parse_weekday_cell(cell: &Cell) -> Option<i64> {
+    match cell {
+        Cell::Number(v) if v.is_finite() => {
+            let d = v.floor() as i64;
+            if (0..=6).contains(&d) { Some(d) } else { None }
+        }
+        Cell::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "su" | "sun" | "sunday" => Some(0),
+            "mo" | "mon" | "monday" => Some(1),
+            "tu" | "tue" | "tuesday" => Some(2),
+            "we" | "wed" | "wednesday" => Some(3),
+            "th" | "thu" | "thursday" => Some(4),
+            "fr" | "fri" | "friday" => Some(5),
+            "sa" | "sat" | "saturday" => Some(6),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn add_months_ed_helper(y: i32, mo: i32, d: i32, k: i32, use_28feb: bool) -> Option<f64> {
+    let total = (y * 12 + (mo - 1)) + k;
+    let ny = total.div_euclid(12);
+    let nm = total.rem_euclid(12) + 1;
+    let ly = (ny % 4 == 0 && ny % 100 != 0) || (ny % 400 == 0);
+    let mdays = match nm {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if ly { 29 } else { 28 },
+        _ => return None,
+    };
+    if mo == 2 && d == 29 && nm == 2 && !ly && !use_28feb {
+        return stata_mdy(3, 1, ny);
+    }
+    stata_mdy(nm, d.min(mdays), ny)
+}
+
+fn clock_unit_ms(su: &str) -> Option<f64> {
+    match su {
+        "ms" | "millisecond" | "milliseconds" => Some(1.0),
+        "s" | "sec" | "second" | "seconds" => Some(1_000.0),
+        "m" | "min" | "minute" | "minutes" => Some(60_000.0),
+        "h" | "hr" | "hour" | "hours" => Some(3_600_000.0),
+        "d" | "day" | "days" => Some(86_400_000.0),
+        _ => None,
     }
 }
 

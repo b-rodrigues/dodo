@@ -3020,8 +3020,11 @@ gen y = 3 * x + g
 assert "`c(type)'" == "float"
 local ty : set type
 assert "`ty'" == "float"
-assert plural(1, "s") == ""
-assert plural(3, "s") == "s"
+assert plural(1, "horse") == "horse"
+assert plural(3, "horse") == "horses"
+assert plural(-1, "horse") == "horse"
+assert plural(2, "glass", "+es") == "glasses"
+assert plural(2, "abcdefg", "-efg") == "abcd"
 assert plural(1, "group", "groups") == "group"
 assert plural(3, "group", "groups") == "groups"
 assert abs(Ftail(2, 10, 4.102821) - 0.05) < 1e-4
@@ -6452,5 +6455,97 @@ fn post_pr12_review_regressions() {
     assert!(bash_comp.contains("--no-color"));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn expr_file_io_sandbox_and_modes() {
+    let base = std::env::temp_dir().join(format!(
+        "dodo_expr_io_sandbox_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let work = base.join("work");
+    let outside = base.join("outside.txt");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(&outside, "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, work.join("link.txt")).unwrap();
+
+    let mut it = Interpreter::new(RunOptions {
+        workdir: work.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    // Relative write, read, append, overwrite protection
+    it.exec_snippet(
+        r#"
+        assert filewrite("ok.txt", "hello") == 5
+        assert fileexists("ok.txt") == 1
+        scalar s = fileread("ok.txt")
+        assert s == "hello"
+        assert filereaderror(s) == 0
+        assert filewrite("ok.txt", "!", 2) == 1
+        assert fileread("ok.txt") == "hello!"
+        assert filewrite("ok.txt", "new", 1) == 3
+        assert fileread("ok.txt") == "new"
+        scalar m = fileread("no_such_file.txt")
+        assert filereaderror(m) == 601
+        "#,
+    )
+    .unwrap();
+
+    // mode 0 refuses overwrite
+    let err_exists = it
+        .exec_snippet(r#"scalar n = filewrite("ok.txt", "x")"#)
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_exists).1, Some(602));
+
+    // Sandbox blocks traversal, absolute paths, and symlink escapes
+    it.exec_snippet(
+        r#"
+        assert fileexists("../outside.txt") == 0
+        assert filereaderror(fileread("../outside.txt")) == 603
+        "#,
+    )
+    .unwrap();
+    let abs_outside = outside.to_string_lossy().replace('\\', "/");
+    it.exec_snippet(&format!(
+        "assert fileexists(\"{abs_outside}\") == 0\nassert filereaderror(fileread(\"{abs_outside}\")) == 603\n"
+    ))
+    .unwrap();
+    let err_w_trav = it
+        .exec_snippet(r#"scalar n = filewrite("../escape.txt", "bad", 1)"#)
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_w_trav).1, Some(603));
+
+    #[cfg(unix)]
+    {
+        it.exec_snippet(
+            r#"
+            assert fileexists("link.txt") == 0
+            assert filereaderror(fileread("link.txt")) == 603
+            "#,
+        )
+        .unwrap();
+        let err_w_link = it
+            .exec_snippet(r#"scalar n = filewrite("link.txt", "bad", 1)"#)
+            .unwrap_err();
+        assert_eq!(crate::errors::split_rc(&err_w_link).1, Some(603));
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+    }
+
+    let _ = fs::remove_dir_all(&base);
 }
 

@@ -5,6 +5,6 @@ test_that("fn invnchi2: inverse noncentral chi-squared CDF", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, uniroot(function(x) pchisq(x, 5, ncp = 1) - 0.25, c(0, 100))$root, tol = 1e-7)
+  expect_fn_number(res, uniroot(function(x) pchisq(x, 5, ncp = 1) - 0.25, c(0, 100), tol = 1e-12)$root, tol = 1e-7)
 })
 

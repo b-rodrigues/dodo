@@ -4993,6 +4993,8 @@ impl Interpreter {
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
         env.collect_settings = Some(&self.collect_settings);
+        env.sandbox = self.options.sandbox;
+        env.workdir = &self.options.workdir;
         env
     }
 
@@ -5099,6 +5101,8 @@ impl Interpreter {
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
         env.collect_settings = Some(&self.collect_settings);
+        env.sandbox = self.options.sandbox;
+        env.workdir = &self.options.workdir;
         env
     }
 

@@ -3592,13 +3592,26 @@ impl Mata {
             "plural" => {
                 nargs(name, v, 2, 3)?;
                 let n = v[0].num()?;
-                let is_one = !is_miss(n) && n == 1.0;
+                let is_singular = !is_miss(n) && (n == 1.0 || n == -1.0);
                 let s1 = v[1].text()?;
                 if v.len() >= 3 {
                     let s2 = v[2].text()?;
-                    Ok(Value::string(if is_one { s1 } else { s2 }))
+                    let out = if is_singular {
+                        s1
+                    } else if let Some(suffix) = s2.strip_prefix('+') {
+                        format!("{s1}{suffix}")
+                    } else if let Some(strip) = s2.strip_prefix('-') {
+                        s1.strip_suffix(strip).unwrap_or(&s1).to_string()
+                    } else {
+                        s2
+                    };
+                    Ok(Value::string(out))
                 } else {
-                    Ok(Value::string(if is_one { String::new() } else { s1 }))
+                    Ok(Value::string(if is_singular {
+                        s1
+                    } else {
+                        format!("{s1}s")
+                    }))
                 }
             }
             "strproper" | "ustrtitle" => {
@@ -4165,7 +4178,7 @@ impl Mata {
             }
             "mindouble" => {
                 nargs(name, v, 0, 0)?;
-                Ok(Value::scalar(-8.988465674311579e307))
+                Ok(Value::scalar(-f64::MAX))
             }
             "smallestdouble" => {
                 nargs(name, v, 0, 0)?;

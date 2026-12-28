@@ -5,6 +5,6 @@ test_that("fn invnFtail: inverse noncentral F upper tail", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, uniroot(function(f) pf(f, 5, 10, ncp = 1, lower.tail = FALSE) - 0.25, c(0, 100))$root, tol = 1e-7)
+  expect_fn_number(res, uniroot(function(f) pf(f, 5, 10, ncp = 1, lower.tail = FALSE) - 0.25, c(0, 100), tol = 1e-12)$root, tol = 1e-7)
 })
 
