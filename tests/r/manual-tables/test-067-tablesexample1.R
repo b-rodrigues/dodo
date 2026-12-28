@@ -39,8 +39,8 @@ test_that("tablesexample1: correlation table from pwcorr and collect get", {
   expect_manual_output_match(res, "\\*\\*\\* p<\\.01, \\*\\* p<\\.05, \\* p<\\.1")
 })
 
-test_that("tablesexample1: table combines means, standard deviations, and correlations", {
-  res <- run_manual_example(
+run_ex1_corr2 <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect create corr2",
@@ -65,6 +65,10 @@ test_that("tablesexample1: table combines means, standard deviations, and correl
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesexample1: table combines means, standard deviations, and correlations", {
+  res <- run_ex1_corr2()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -75,6 +79,8 @@ test_that("tablesexample1: table combines means, standard deviations, and correl
 
 test_that("tablesexample1: known gap - aligning vech(r(C))' colname with table statistic() mean/sd rows", {
   skip("Known Dodo gap: aligning vech(r(C))' colname with table statistic() mean/sd rows")
+  res <- run_ex1_corr2()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Mean\\s+Mean\\s+47\\.58\\s+71\\.90\\s+130\\.88")
   expect_manual_output_match(res, "Standard deviation\\s+Standard deviation\\s+17\\.21\\s+15\\.36\\s+23\\.33")
   expect_manual_output_match(res, "Mean\\s+SD\\s+1\\s+2\\s+3")

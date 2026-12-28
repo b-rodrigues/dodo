@@ -95,8 +95,8 @@ test_that("tablesintro2: summarize detail, percentile labels, and autolevels", {
   expect_manual_output_match(res, "Columns: result\\[mean sd skewness kurtosis\\]")
 })
 
-test_that("tablesintro2: regressions, model statistics, and multiple-equation models", {
-  res <- run_manual_example(
+run_tablesintro2_reg <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect clear",
@@ -131,6 +131,10 @@ test_that("tablesintro2: regressions, model statistics, and multiple-equation mo
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesintro2: regressions, model statistics, and multiple-equation models", {
+  res <- run_tablesintro2_reg()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -148,13 +152,15 @@ test_that("tablesintro2: regressions, model statistics, and multiple-equation mo
 
 test_that("tablesintro2: known gap - mean over() label format and mvreg multi-equation coleq layout", {
   skip("Known Dodo gap: mean over() label format and mvreg multi-equation coleq layout")
+  res <- run_tablesintro2_reg()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Weight \\(kg\\) @ Male\\s+\\.1945289")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6161692")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.187733\\s+\\.1748355")
 })
 
-test_that("tablesintro2: cmdset, dims, and factor-variable dimensions", {
-  res <- run_manual_example(
+run_tablesintro2_cmdset <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect clear",
@@ -182,6 +188,10 @@ test_that("tablesintro2: cmdset, dims, and factor-variable dimensions", {
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesintro2: cmdset, dims, and factor-variable dimensions", {
+  res <- run_tablesintro2_cmdset()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -192,6 +202,8 @@ test_that("tablesintro2: cmdset, dims, and factor-variable dimensions", {
 
 test_that("tablesintro2: known gap - cmdset column alignment, result_type/cell_type label lists, and i(2 4).var expansion", {
   skip("Known Dodo gap: cmdset column alignment, result_type/cell_type label lists, and i(2 4).var expansion")
+  res <- run_tablesintro2_cmdset()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6071483")
   expect_manual_output_match(res, "Weight \\(kg\\)\\s+\\.4069041\\s+\\.4039598")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6071483\\s+\\.6070032")
@@ -206,8 +218,8 @@ test_that("tablesintro2: known gap - cmdset column alignment, result_type/cell_t
   expect_manual_output_match(res, "row-header")
 })
 
-test_that("tablesintro2: special dimensions created by table", {
-  res <- run_manual_example(
+run_tablesintro2_special <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "table region, statistic(mean age lead) statistic(sd age lead)",
@@ -233,6 +245,10 @@ test_that("tablesintro2: special dimensions created by table", {
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesintro2: special dimensions created by table", {
+  res <- run_tablesintro2_special()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -245,6 +261,8 @@ test_that("tablesintro2: special dimensions created by table", {
 
 test_that("tablesintro2: known gap - table default colspec result#var and mixed statcmd#result#colname layout", {
   skip("Known Dodo gap: table default colspec result#var and mixed statcmd#result#colname layout")
+  res <- run_tablesintro2_special()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Columns: result#var")
   expect_manual_output_match(res, "Age \\(years\\)\\s+47\\.81584\\s+14\\.83784")
   expect_manual_output_match(res, "Total\\s+47\\.57965\\s+14\\.32033")
@@ -253,8 +271,8 @@ test_that("tablesintro2: known gap - table default colspec result#var and mixed 
   expect_manual_output_match(res, "Mean\\s+Standard deviation\\s+regress bpsystol age lead")
 })
 
-test_that("tablesintro2: styles, targeting, and header cell contents", {
-  res <- run_manual_example(
+run_tablesintro2_styles <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect clear",
@@ -284,6 +302,10 @@ test_that("tablesintro2: styles, targeting, and header cell contents", {
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesintro2: styles, targeting, and header cell contents", {
+  res <- run_tablesintro2_styles()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -296,6 +318,8 @@ test_that("tablesintro2: styles, targeting, and header cell contents", {
 
 test_that("tablesintro2: known gap - colname#result cell override precedence for _r_ci and stacked row alignment", {
   skip("Known Dodo gap: colname#result cell override precedence for _r_ci and stacked row alignment")
+  res <- run_tablesintro2_styles()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Lead \\(mcg/dL\\)\\s+0\\.11834\\s+0\\.02967\\s+0\\.20700")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.4756206\\s+\\.783255\\s+\\.6373174")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.4756206\\s+0\\.78\\s+\\.6373174")

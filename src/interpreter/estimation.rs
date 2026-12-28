@@ -3206,7 +3206,7 @@ impl Interpreter {
                 .enumerate()
                 .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
                 .collect();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             fit_truncreg_mle(
                 dataset,
                 depvar_col,
@@ -3514,7 +3514,7 @@ impl Interpreter {
                 Some((_, wv)) => Some(dataset.column_index(wv)?),
                 None => None,
             };
-            let (term_names, terms) = expand_rhs_design(dataset, &rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, &rhs_tokens, &row_indices, !noconstant)?;
             let p = term_names.len() + usize::from(!noconstant);
             let m = dep_cols.len();
 
@@ -5041,7 +5041,7 @@ impl Interpreter {
                 .enumerate()
                 .filter_map(|(i, &k)| k.then_some(i))
                 .collect();
-            let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &sel_rows)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(ds, rhs_tokens, &sel_rows, !noconstant)?;
             let mut param_names = term_names.clone();
             if !noconstant {
                 param_names.push("_cons".to_string());
@@ -5744,7 +5744,7 @@ impl Interpreter {
                 .collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
                     kind: *wk,
@@ -6967,7 +6967,7 @@ impl Interpreter {
                 .collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
                     kind: *wk,
@@ -7968,7 +7968,7 @@ impl Interpreter {
                     .reduce(f64::max),
                 None => None,
             };
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let weights = match &weight_raw {
                 Some((wk, wvar)) => Some(WeightSpec {
                     kind: *wk,
@@ -8194,7 +8194,7 @@ impl Interpreter {
                 Some(sd) => Some(dataset.column_index(sd)?),
                 None => None,
             };
-            let (x_term_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_term_names, x_terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (z_term_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             let need_oim_refit = !twostep && !matches!(vce, VceMode::Ols | VceMode::Oim);
             let need_null_fit = !twostep && !noconstant && !x_terms.is_empty();
@@ -8553,7 +8553,7 @@ impl Interpreter {
             let dep1_col = dataset.column_index(dep1)?;
             let dep2_col = dataset.column_index(dep2)?;
             let dep1_name = dataset.variables[dep1_col].name.clone();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             crate::regression::fit_intreg(
                 dataset,
                 dep1_col,
@@ -8657,7 +8657,7 @@ impl Interpreter {
                 .collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (x_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_names, x_terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (z_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             crate::regression::fit_hetregress(
                 dataset,
@@ -8773,7 +8773,7 @@ impl Interpreter {
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let sel_col = dataset.column_index(sel_dep_s.trim())?;
             let sel_name = dataset.variables[sel_col].name.clone();
-            let (x_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_names, x_terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (z_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             crate::regression::fit_heckprobit(
                 dataset,
@@ -8905,7 +8905,7 @@ impl Interpreter {
                 .collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (x_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_names, x_terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (z_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             crate::regression::fit_hetprobit(
                 dataset,
@@ -9013,7 +9013,7 @@ impl Interpreter {
                 .collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             crate::regression::fit_cpoisson(
                 dataset,
                 depvar_col,
@@ -9242,7 +9242,7 @@ impl Interpreter {
             let row_indices: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &k)| if k { Some(i) } else { None }).collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (x_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_names, x_terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (z_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             crate::regression::fit_betareg(
                 dataset,
@@ -9330,7 +9330,7 @@ impl Interpreter {
                 Some(ref nv) => Some(dataset.column_index(nv)?),
                 None => None,
             };
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (term_names, terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             crate::regression::fit_binreg(
                 dataset,
                 depvar_col,
@@ -9421,7 +9421,7 @@ impl Interpreter {
             let depvar_name = dataset.variables[depvar_col].name.clone();
             let sel_col = dataset.column_index(sel_dep_s.trim())?;
             let sel_name = dataset.variables[sel_col].name.clone();
-            let (x_names, x_terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_names, x_terms) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (z_names, z_terms) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             let f = crate::regression::fit_heckpoisson(
                 dataset, depvar_col, depvar_name, x_names, x_terms, noconstant,
@@ -9520,7 +9520,7 @@ impl Interpreter {
             let row_indices: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &k)| if k { Some(i) } else { None }).collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (x_n, x_t) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_n, x_t) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (hx_n, hx_t) = expand_rhs_design(dataset, &hx_tokens, &row_indices)?;
             let (z_n, z_t) = expand_rhs_design(dataset, &z_tokens, &row_indices)?;
             let (hz_n, hz_t) = expand_rhs_design(dataset, &hz_tokens, &row_indices)?;
@@ -9623,7 +9623,7 @@ impl Interpreter {
             let row_indices: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &k)| if k { Some(i) } else { None }).collect();
             let depvar_col = dataset.column_index(depvar)?;
             let depvar_name = dataset.variables[depvar_col].name.clone();
-            let (x_n, x_t) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
+            let (x_n, x_t) = expand_rhs_design_with_cons(dataset, rhs_tokens, &row_indices, !noconstant)?;
             let (zv_n, zv_t) = expand_rhs_design(dataset, &zv_tokens, &row_indices)?;
             let (cm_n, cm_t) = if is_tnorm && !cm_tokens.is_empty() {
                 expand_rhs_design(dataset, &cm_tokens, &row_indices)?

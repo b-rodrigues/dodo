@@ -5761,6 +5761,93 @@ collect export pipe.md, replace
         "expected escaped pipe in markdown export, got:\n{md_out}"
     );
 
+    // 17. collect: bysort rejects non-byable commands like predict with r(190).
+    let err_by_pred = interp
+        .exec_snippet("collect: bysort a: predict p\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_by_pred).1,
+        Some(190),
+        "expected r(190) for collect: bysort predict, got: {err_by_pred}"
+    );
+
+    // 18. poisson honors ib2.a#ib2.b requested base when constant is present,
+    //     and keeps all 4 cells under noconstant.
+    interp
+        .exec_snippet(
+            r#"
+clear
+input y a b
+1 1 1
+2 1 2
+3 2 1
+5 2 2
+2 1 1
+3 1 2
+4 2 1
+6 2 2
+end
+poisson y ib2.a#ib2.b
+matrix pb = e(b)
+local pcols : colnames pb
+assert strpos("`pcols'", "1.a#1.b") > 0
+assert strpos("`pcols'", "2.a#2.b") == 0
+poisson y ib2.a#ib2.b, noconstant
+matrix pb_nc = e(b)
+local pcols_nc : colnames pb_nc
+assert strpos("`pcols_nc'", "1.a#1.b") > 0
+assert strpos("`pcols_nc'", "1.a#2.b") > 0
+assert strpos("`pcols_nc'", "2.a#1.b") > 0
+assert strpos("`pcols_nc'", "2.a#2.b") > 0
+"#,
+        )
+        .unwrap();
+
+    // 19. collect drop _all leaves an empty default that collect use can overwrite without replace,
+    //     while overwriting the now non-empty default still returns r(110).
+    let def_json = r#"{"name":"default","items":[{"tags":{"cmdset":"1","result":"mean"},"value":7.0,"str_value":null,"is_zero_count":false,"result_kind":"mean"}]}"#;
+    fs::write(dir.join("def_saved.stjson"), def_json).unwrap();
+    interp
+        .exec_snippet("collect drop _all\ncollect use def_saved.stjson\n")
+        .unwrap();
+    let err_def_dup = interp
+        .exec_snippet("collect use def_saved.stjson\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_def_dup).1,
+        Some(110),
+        "expected r(110) when overwriting non-empty default, got: {err_def_dup}"
+    );
+
+    // 20. collect style use without replace preserves non-default row_stack/showbase
+    //     and deduplicates cell_rules when applied twice.
+    let style_rule = r#"{
+  "name": "rule_style",
+  "cell_rules": [{"factors": [["result", ["_r_b"]]], "nformat": "%8.3f", "sformat": null, "cidelimiter": null, "minimum": null, "maximum": null}]
+}"#;
+    fs::write(dir.join("rule_style.stjson"), style_rule).unwrap();
+    interp
+        .exec_snippet(
+            r#"
+collect clear
+collect: poisson y a
+collect style row stack
+collect style showbase off
+collect style use rule_style.stjson
+collect style use rule_style.stjson
+collect save merged_style.stjson, replace
+"#,
+        )
+        .unwrap();
+    let merged_json = fs::read_to_string(dir.join("merged_style.stjson")).unwrap();
+    assert!(merged_json.contains("\"row_stack\": true"));
+    assert!(merged_json.contains("\"showbase\": \"off\""));
+    assert_eq!(
+        merged_json.matches("\"%8.3f\"").count(),
+        1,
+        "expected deduplicated cell_rules, got:\n{merged_json}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 

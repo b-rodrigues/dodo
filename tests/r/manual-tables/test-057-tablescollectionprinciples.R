@@ -4,8 +4,8 @@
 # The entry is one continuous worked example.  The tests below execute its
 # sections in order with the exact commands printed in the manual.
 
-test_that("collectionprinciples: basic concepts with echo and tags", {
-  res <- run_manual_example(
+run_cp_echo <- function() {
+  run_manual_example(
     c(
       "program define echo, rclass",
       "    display \"value = `1'\"",
@@ -27,6 +27,10 @@ test_that("collectionprinciples: basic concepts with echo and tags", {
       "collect layout (myrow) (mycol)"
     )
   )
+}
+
+test_that("collectionprinciples: basic concepts with echo and tags", {
+  res <- run_cp_echo()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -40,6 +44,8 @@ test_that("collectionprinciples: basic concepts with echo and tags", {
 
 test_that("collectionprinciples: known gap - return list formatting and custom myrow/mycol stub header layout", {
   skip("Known Dodo gap: return list formatting and custom myrow/mycol stub header layout")
+  res <- run_cp_echo()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "r\\(value\\)\\s+11")
   expect_manual_output_match(res, "mycol\\s+1\\s+2")
   expect_manual_output_match(res, "myrow\\s+1\\s+11\\s+12")
@@ -104,8 +110,8 @@ test_that("collectionprinciples: collect remap colname = parameters", {
   expect_manual_output_match(res, "Displacement \\(cu\\. in\\.\\)\\s+-\\.[0-9]+")
 })
 
-test_that("collectionprinciples: process in practice with two regressions", {
-  res <- run_manual_example(
+run_cp_process <- function() {
+  run_manual_example(
     c(
       'use "auto.dta", clear',
       "collect clear",
@@ -122,6 +128,10 @@ test_that("collectionprinciples: process in practice with two regressions", {
       "collect layout (colname#result[_r_b _r_se _r_z _r_p] result[N F r2 ll]) (cmdset)"
     )
   )
+}
+
+test_that("collectionprinciples: process in practice with two regressions", {
+  res <- run_cp_process()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -143,6 +153,8 @@ test_that("collectionprinciples: process in practice with two regressions", {
 
 test_that("collectionprinciples: known gap - exact Table 1 row counts for mixed colname#result layouts", {
   skip("Known Dodo gap: exact Table 1 row counts for mixed colname#result layouts")
+  res <- run_cp_process()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Table 1: 1 x 4")
   expect_manual_output_match(res, "Table 1: 48 x 2")
   expect_manual_output_match(res, "Table 1: 42 x 1")

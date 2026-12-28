@@ -4,8 +4,8 @@
 # Example 2: Table of medians and rank-sum test results.
 # Uses nhanes2l with table, ranksum via foreach, and collect styling.
 
-test_that("tablesexample2: medians and rank-sum p-values are laid out and displayed", {
-  res <- run_manual_example(
+run_ex2_ranksum <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "table (var) (diabetes), statistic(median age weight bpsystol tcresult iron) nototals",
@@ -26,6 +26,10 @@ test_that("tablesexample2: medians and rank-sum p-values are laid out and displa
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesexample2: medians and rank-sum p-values are laid out and displayed", {
+  res <- run_ex2_ranksum()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -64,6 +68,8 @@ test_that("tablesexample2: medians and rank-sum p-values are laid out and displa
 
 test_that("tablesexample2: known gap - top-row alignment of single-level result header beside titled dim", {
   skip("Known Dodo gap: top-row alignment of single-level result header beside titled dim")
+  res <- run_ex2_ranksum()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Diabetes status\\s+p-value")
 })
 

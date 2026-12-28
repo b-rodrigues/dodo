@@ -4,8 +4,8 @@
 # Example 3: Table of comparative summary statistics.
 # Uses nhanes2l with table, collect levelsof/style/recode, and final preview.
 
-test_that("tablesexample3: comparative summary statistics table and customization", {
-  res <- run_manual_example(
+run_ex3_table1 <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "table (var) (sex), statistic(fvfrequency diabetes) statistic(fvpercent diabetes) statistic(mean age bmi) statistic(sd age bmi) statistic(fvfrequency hlthstat) statistic(fvpercent hlthstat) statistic(mean bpsystol) statistic(sd bpsystol) nformat(%6.2f mean sd)",
@@ -24,6 +24,10 @@ test_that("tablesexample3: comparative summary statistics table and customizatio
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesexample3: comparative summary statistics table and customization", {
+  res <- run_ex3_table1()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -58,6 +62,8 @@ test_that("tablesexample3: comparative summary statistics table and customizatio
 
 test_that("tablesexample3: known gap - initial unhidden table row collapsing and exact Table 1 row count", {
   skip("Known Dodo gap: initial unhidden table row collapsing and exact Table 1 row count")
+  res <- run_ex3_table1()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "Systolic blood pressure\\s+132\\.89\\s+129\\.07\\s+130\\.88")
   expect_manual_output_match(res, "Table 1: 15 x 4")
 })

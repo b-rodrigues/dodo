@@ -544,7 +544,7 @@ pub fn expand_rhs_design(
     rhs_tokens: &[String],
     est_rows: &[usize],
 ) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
-    expand_rhs_design_with_cons(dataset, rhs_tokens, est_rows, false)
+    expand_rhs_design_with_cons(dataset, rhs_tokens, est_rows, true)
 }
 
 pub fn expand_rhs_design_with_cons(

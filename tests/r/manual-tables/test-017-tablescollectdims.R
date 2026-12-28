@@ -10,8 +10,8 @@
 #   region 4, result 33, result_type 3, rowname 1, sex 2
 #   Style only: border_block 4, cell_type 4, header_cell_contents 3
 
-test_that("collectdims: manual example lists dimensions and level counts", {
-  res <- run_manual_example(
+run_collectdims_ex <- function() {
+  run_manual_example(
     c(
       'use "nhanes2.dta", clear',
       "collect clear",
@@ -27,6 +27,10 @@ test_that("collectdims: manual example lists dimensions and level counts", {
     ),
     data = "nhanes2"
   )
+}
+
+test_that("collectdims: manual example lists dimensions and level counts", {
+  res <- run_collectdims_ex()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -59,6 +63,8 @@ test_that("collectdims: manual example lists dimensions and level counts", {
 
 test_that("collectdims: known gap - exact result level count", {
   skip("Known Dodo gap: exact result level count (e() scalar parity with Stata 19 regress)")
+  res <- run_collectdims_ex()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "result\\s+33")
 })
 

@@ -198,7 +198,7 @@ pub(super) struct CompositeDef {
     override_style: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct CellStyleRule {
     factors: Vec<(String, Vec<String>)>,
     nformat: Option<String>,
@@ -373,6 +373,15 @@ pub(super) struct Collection {
 }
 
 impl Collection {
+    fn is_empty_collection(&self) -> bool {
+        self.items.is_empty()
+            && self.notes.is_empty()
+            && self.title.is_none()
+            && !self.has_collect_cell_style
+            && self.composites.is_empty()
+            && self.stars_spec.is_none()
+    }
+
     fn new(name: String) -> Self {
         Self {
             name,
@@ -8573,7 +8582,12 @@ impl Interpreter {
                 let cname = coll.name.clone();
                 COLLECTIONS.with(|store| {
                     let mut st = store.borrow_mut();
-                    if st.collections.contains_key(&cname) && !replace {
+                    if !replace
+                        && st
+                            .collections
+                            .get(&cname)
+                            .is_some_and(|c| !c.is_empty_collection())
+                    {
                         return Err(rc_err(110, format!("collection {cname} already exists")));
                     }
                     st.collections.insert(cname.clone(), coll);
@@ -8897,12 +8911,12 @@ fn apply_loaded_style(
     include_layout: bool,
     replace_styles: bool,
 ) {
-    dst.style_name = src.style_name.clone();
     let src_has_cell_style = src.has_collect_cell_style
         || src.global_nformat.is_some()
         || !src.dim_level_nformat.is_empty()
         || !src.cell_rules.is_empty();
     if replace_styles {
+        dst.style_name = src.style_name.clone();
         dst.has_collect_cell_style = src_has_cell_style;
         dst.global_nformat = src.global_nformat.clone();
         dst.global_sformat = src.global_sformat.clone();
@@ -8918,7 +8932,42 @@ fn apply_loaded_style(
         dst.dim_level_header_hide = src.dim_level_header_hide.clone();
         dst.dim_level_header_show = src.dim_level_header_show.clone();
         dst.header_title_mode = src.header_title_mode.clone();
+        dst.fvlevels_hide = src.fvlevels_hide;
+        dst.row_stack = src.row_stack;
+        dst.row_split = src.row_split;
+        dst.row_nobinder = src.row_nobinder;
+        dst.row_titles_stack = src.row_titles_stack;
+        dst.row_delimiter = src.row_delimiter.clone();
+        dst.row_binder = src.row_binder.clone();
+        dst.table_dimdelimiter = src.table_dimdelimiter.clone();
+        dst.showbase = src.showbase;
+        dst.showempty = src.showempty;
+        dst.showomit = src.showomit;
+        dst.cons_first = src.cons_first;
+        dst.col_dups = src.col_dups.clone();
+        dst.col_delimiter = src.col_delimiter.clone();
+        dst.col_binder = src.col_binder.clone();
+        dst.col_extraspace = src.col_extraspace;
+        dst.html_useth = src.html_useth;
+        dst.html_bcollapse = src.html_bcollapse;
+        dst.tex_centering = src.tex_centering;
+        dst.tex_begintable = src.tex_begintable;
+        dst.smcl_wrapnotes = src.smcl_wrapnotes;
+        dst.txt_wrapnotes = src.txt_wrapnotes;
+        dst.putdocx_width = src.putdocx_width.clone();
+        dst.putdocx_halign = src.putdocx_halign.clone();
+        dst.putdocx_layout = src.putdocx_layout.clone();
+        dst.putpdf_width = src.putpdf_width.clone();
+        dst.putpdf_halign = src.putpdf_halign.clone();
+        dst.notes_bold = src.notes_bold;
+        dst.notes_latex = src.notes_latex.clone();
+        dst.title_bold = src.title_bold;
+        dst.title_latex = src.title_latex.clone();
     } else {
+        let def = Collection::new(String::new());
+        if src.style_name.is_some() {
+            dst.style_name = src.style_name.clone();
+        }
         dst.has_collect_cell_style = dst.has_collect_cell_style || src_has_cell_style;
         if let Some(ref v) = src.global_nformat {
             dst.global_nformat = Some(v.clone());
@@ -8938,15 +8987,111 @@ fn apply_loaded_style(
             .extend(src.dim_level_cidelimiter.clone());
         dst.dim_level_minimum.extend(src.dim_level_minimum.clone());
         dst.dim_level_halign.extend(src.dim_level_halign.clone());
-        dst.cell_rules.extend(src.cell_rules.clone());
+        for rule in &src.cell_rules {
+            if !dst.cell_rules.contains(rule) {
+                dst.cell_rules.push(rule.clone());
+            }
+        }
         dst.header_styles.extend(src.header_styles.clone());
         dst.dim_level_header_hide
             .extend(src.dim_level_header_hide.clone());
         dst.dim_level_header_show
             .extend(src.dim_level_header_show.clone());
         dst.header_title_mode.extend(src.header_title_mode.clone());
+        if src.fvlevels_hide != def.fvlevels_hide {
+            dst.fvlevels_hide = src.fvlevels_hide;
+        }
+        if src.row_stack != def.row_stack {
+            dst.row_stack = src.row_stack;
+        }
+        if src.row_split != def.row_split {
+            dst.row_split = src.row_split;
+        }
+        if src.row_nobinder != def.row_nobinder {
+            dst.row_nobinder = src.row_nobinder;
+        }
+        if src.row_titles_stack != def.row_titles_stack {
+            dst.row_titles_stack = src.row_titles_stack;
+        }
+        if src.row_delimiter.is_some() {
+            dst.row_delimiter = src.row_delimiter.clone();
+        }
+        if src.row_binder.is_some() {
+            dst.row_binder = src.row_binder.clone();
+        }
+        if src.table_dimdelimiter != def.table_dimdelimiter {
+            dst.table_dimdelimiter = src.table_dimdelimiter.clone();
+        }
+        if src.showbase != def.showbase {
+            dst.showbase = src.showbase;
+        }
+        if src.showempty != def.showempty {
+            dst.showempty = src.showempty;
+        }
+        if src.showomit != def.showomit {
+            dst.showomit = src.showomit;
+        }
+        if src.cons_first != def.cons_first {
+            dst.cons_first = src.cons_first;
+        }
+        if src.col_dups != def.col_dups {
+            dst.col_dups = src.col_dups.clone();
+        }
+        if src.col_delimiter.is_some() {
+            dst.col_delimiter = src.col_delimiter.clone();
+        }
+        if src.col_binder.is_some() {
+            dst.col_binder = src.col_binder.clone();
+        }
+        if src.col_extraspace != def.col_extraspace {
+            dst.col_extraspace = src.col_extraspace;
+        }
+        if src.html_useth != def.html_useth {
+            dst.html_useth = src.html_useth;
+        }
+        if src.html_bcollapse != def.html_bcollapse {
+            dst.html_bcollapse = src.html_bcollapse;
+        }
+        if src.tex_centering != def.tex_centering {
+            dst.tex_centering = src.tex_centering;
+        }
+        if src.tex_begintable != def.tex_begintable {
+            dst.tex_begintable = src.tex_begintable;
+        }
+        if src.smcl_wrapnotes != def.smcl_wrapnotes {
+            dst.smcl_wrapnotes = src.smcl_wrapnotes;
+        }
+        if src.txt_wrapnotes != def.txt_wrapnotes {
+            dst.txt_wrapnotes = src.txt_wrapnotes;
+        }
+        if src.putdocx_width != def.putdocx_width {
+            dst.putdocx_width = src.putdocx_width.clone();
+        }
+        if src.putdocx_halign != def.putdocx_halign {
+            dst.putdocx_halign = src.putdocx_halign.clone();
+        }
+        if src.putdocx_layout != def.putdocx_layout {
+            dst.putdocx_layout = src.putdocx_layout.clone();
+        }
+        if src.putpdf_width != def.putpdf_width {
+            dst.putpdf_width = src.putpdf_width.clone();
+        }
+        if src.putpdf_halign != def.putpdf_halign {
+            dst.putpdf_halign = src.putpdf_halign.clone();
+        }
+        if src.notes_bold != def.notes_bold {
+            dst.notes_bold = src.notes_bold;
+        }
+        if src.notes_latex.is_some() {
+            dst.notes_latex = src.notes_latex.clone();
+        }
+        if src.title_bold != def.title_bold {
+            dst.title_bold = src.title_bold;
+        }
+        if src.title_latex.is_some() {
+            dst.title_latex = src.title_latex.clone();
+        }
     }
-    dst.fvlevels_hide = src.fvlevels_hide;
     // Never wipe existing composites or stars_spec when the style file lacks them,
     // and never overwrite data-derived autolevels from a style file.
     for (k, v) in &src.composites {
@@ -8955,36 +9100,6 @@ fn apply_loaded_style(
     if let Some(ref sp) = src.stars_spec {
         dst.stars_spec = Some(sp.clone());
     }
-    dst.row_stack = src.row_stack;
-    dst.row_split = src.row_split;
-    dst.row_nobinder = src.row_nobinder;
-    dst.row_titles_stack = src.row_titles_stack;
-    dst.row_delimiter = src.row_delimiter.clone();
-    dst.row_binder = src.row_binder.clone();
-    dst.table_dimdelimiter = src.table_dimdelimiter.clone();
-    dst.showbase = src.showbase;
-    dst.showempty = src.showempty;
-    dst.showomit = src.showomit;
-    dst.cons_first = src.cons_first;
-    dst.col_dups = src.col_dups.clone();
-    dst.col_delimiter = src.col_delimiter.clone();
-    dst.col_binder = src.col_binder.clone();
-    dst.col_extraspace = src.col_extraspace;
-    dst.html_useth = src.html_useth;
-    dst.html_bcollapse = src.html_bcollapse;
-    dst.tex_centering = src.tex_centering;
-    dst.tex_begintable = src.tex_begintable;
-    dst.smcl_wrapnotes = src.smcl_wrapnotes;
-    dst.txt_wrapnotes = src.txt_wrapnotes;
-    dst.putdocx_width = src.putdocx_width.clone();
-    dst.putdocx_halign = src.putdocx_halign.clone();
-    dst.putdocx_layout = src.putdocx_layout.clone();
-    dst.putpdf_width = src.putpdf_width.clone();
-    dst.putpdf_halign = src.putpdf_halign.clone();
-    dst.notes_bold = src.notes_bold;
-    dst.notes_latex = src.notes_latex.clone();
-    dst.title_bold = src.title_bold;
-    dst.title_latex = src.title_latex.clone();
     if include_layout {
         if !src.raw_rowspec.is_empty() {
             dst.raw_rowspec = src.raw_rowspec.clone();

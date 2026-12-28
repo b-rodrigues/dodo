@@ -4,8 +4,8 @@
 # Example 6: Table comparing regression results.
 # Uses nhanes2l with two regressions, testparm, collect model tags, and styling.
 
-test_that("tablesexample6: comparing two regressions with testparm results", {
-  res <- run_manual_example(
+run_ex6_reg <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect create ex6",
@@ -36,6 +36,10 @@ test_that("tablesexample6: comparing two regressions with testparm results", {
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesexample6: comparing two regressions with testparm results", {
+  res <- run_ex6_reg()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -80,6 +84,8 @@ test_that("tablesexample6: comparing two regressions with testparm results", {
 
 test_that("tablesexample6: known gap - exact result level count", {
   skip("Known Dodo gap: exact result level count (e() scalar parity with Stata 19 regress)")
+  res <- run_ex6_reg()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "result\\s+37")
 })
 

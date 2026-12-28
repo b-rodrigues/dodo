@@ -524,10 +524,30 @@ impl Interpreter {
                 | "ranksum"
                 | "logit"
                 | "probit"
+                | "logistic"
+                | "poisson"
+                | "nbreg"
+                | "glm"
+                | "ologit"
+                | "oprobit"
+                | "mlogit"
+                | "tobit"
+                | "anova"
+                | "oneway"
+                | "prtest"
+                | "sdtest"
+                | "signrank"
+                | "signtest"
+                | "kwallis"
+                | "spearman"
+                | "ktau"
+                | "ratio"
+                | "total"
         );
-        if !direct_mutating && !direct_reporting && !iter_group_aware && !force_per_group {
-            return Err(format!(
-                "by prefix is not implemented for command '{command_name}'"
+        if !direct_mutating && !direct_reporting && !iter_group_aware {
+            return Err(crate::errors::rc_err(
+                190,
+                format!("command '{command_name}' may not be combined with by"),
             ));
         }
         let previous = self.active_groups.replace(grouping.clone());

@@ -90,6 +90,8 @@ test_that("collectstyleautolevels: manual remarks collect-prefix and collect get
   expect_manual_output_match(res, "Coefficient\\s+95% CI")
   expect_manual_output_match(res, "Weight \\(kg\\)\\s+\\.4069041\\s+\\.3824435\\s+\\.4313646")
   expect_manual_output_match(res, "Intercept\\s+71\\.27096\\s+69\\.22894\\s+73\\.31297")
+  # Exact nhanes2 regression 95% CI bounds for age (matches tablesintro2 and R's confint()),
+  # rather than the .6156088 / .6603697 figures from the earlier test draft.
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6161692\\s+\\.6598091")
 })
 

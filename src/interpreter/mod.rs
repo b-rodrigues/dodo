@@ -20,7 +20,7 @@ use crate::mi::{
     vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
-    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg,
+    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, expand_rhs_design_with_cons, f_sf, fit_areg,
     fit_fractional_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,

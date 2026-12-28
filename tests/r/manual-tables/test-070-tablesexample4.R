@@ -4,8 +4,8 @@
 # Example 4: Table of t test results.
 # Uses nhanes2l with collect prefix, by race ttest, collect remap/label/style.
 
-test_that("tablesexample4: t test results are remapped, labelled, and styled", {
-  res <- run_manual_example(
+run_ex4_ttest <- function() {
+  run_manual_example(
     c(
       'use "nhanes2l.dta", clear',
       "collect create ex4",
@@ -30,6 +30,10 @@ test_that("tablesexample4: t test results are remapped, labelled, and styled", {
     ),
     data = "nhanes2l"
   )
+}
+
+test_that("tablesexample4: t test results are remapped, labelled, and styled", {
+  res <- run_ex4_ttest()
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
@@ -53,6 +57,8 @@ test_that("tablesexample4: t test results are remapped, labelled, and styled", {
 
 test_that("tablesexample4: known gap - remapped ttest column header shows label 'p-value' instead of level 'p'", {
   skip("Known Dodo gap: remapped ttest column header shows label 'p-value' instead of level 'p'")
+  res <- run_ex4_ttest()
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_manual_output_match(res, "N_1\\s+mu_1\\s+N_2\\s+mu_2\\s+p")
 })
 
