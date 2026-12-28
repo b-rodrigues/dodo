@@ -6607,3 +6607,85 @@ fn batch3_string_unicode_regex_functions() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn fn_pr_review_regressions() {
+    let base = std::env::temp_dir().join(format!(
+        "dodo_fn_review_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let work = base.join("work");
+    let outside = base.join("outside.txt");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(&outside, "secret").unwrap();
+
+    let mut it = Interpreter::new(RunOptions {
+        workdir: work.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 50,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+
+    it.exec_snippet(
+        r#"
+        * 1. ustrcompareex alt index (8), ustrsortkeyex fr index (8), locale-aware ustrcompare
+        assert ustrcompareex("a-b", "ab", "en", 1, -1, -1, -1, -1, 1, -1) == 0
+        assert ustrcompareex("a-b", "ab", "en", 1, -1, -1, -1, -1, 0, -1) != 0
+        assert ustrsortkeyex("cote", "fr", 2, -1, -1, -1, -1, -1, 1) != ustrsortkeyex("cote", "fr", 2, -1, -1, -1, -1, -1, 0)
+        assert ustrcompare("z", "ö", "sv") == -1
+        assert ustrcompare("z", "ö", "de") == 1
+
+        * 2. Byte-based substr() vs Unicode char-based usubstr()
+        assert strlen(substr("médiane", 1, 2)) == 2
+        assert usubstr("médiane", 1, 2) == "mé"
+
+        * 3. Lossless raw byte round-trip for filewrite/fileread
+        assert filewrite("raw.bin", char(200), 1) == 1
+        assert fileread("raw.bin") == char(200)
+        assert strlen(fileread("raw.bin")) == 1
+
+        * 4. sweep() propagates missing values on off-pivot entries
+        matrix A = (2, 1 \ ., 3)
+        matrix B = sweep(A, 1)
+        assert missing(B[2, 1]) == 1
+        assert missing(B[2, 2]) == 1
+        assert abs(B[1, 1] - 0.5) < 1e-12
+
+        * 5. Row-level sandbox enforcement inside generate
+        clear
+        set obs 1
+        gen double e = filereaderror(fileread("../outside.txt"))
+        assert e[1] == 603
+        "#,
+    )
+    .unwrap();
+
+    // 6. filewrite rejects invalid replace modes (-1, 3, 99) with r(198)
+    for bad in ["-1", "3", "99"] {
+        let err = it
+            .exec_snippet(&format!(r#"scalar n = filewrite("bad.txt", "x", {bad})"#))
+            .unwrap_err();
+        assert_eq!(crate::errors::split_rc(&err).1, Some(198), "mode={bad}: {err}");
+    }
+
+    // 7. Parse-time EvalEnv::scalar fails closed on file I/O (default allow_file_io=false, sandbox=true)
+    let parse_env = crate::expression::EvalEnv::scalar("", &work);
+    assert!(!parse_env.allow_file_io && parse_env.sandbox);
+    let err_parse = crate::expression::evaluate(r#"filewrite("evil.txt", "x", 1)"#, &parse_env)
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_parse).1, Some(603), "{err_parse}");
+    assert!(!work.join("evil.txt").exists());
+
+    let _ = fs::remove_dir_all(&base);
+}
+

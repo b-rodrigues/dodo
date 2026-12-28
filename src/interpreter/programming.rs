@@ -2763,18 +2763,39 @@ impl Interpreter {
                         if crate::matrix::is_mat_missing(d) || d == 0.0 {
                             return Err(rc_err(506, "sweep(): zero or missing pivot"));
                         }
-                        let mut data = vec![0.0_f64; n * n];
+                        let mut data = Vec::with_capacity(n * n);
                         for i in 0..n {
                             for j in 0..n {
-                                data[i * n + j] = if i == p && j == p {
+                                let val = if i == p && j == p {
                                     1.0 / d
                                 } else if i == p {
-                                    m.get(p, j) / d
+                                    let mpj = m.get(p, j);
+                                    if crate::matrix::is_mat_missing(mpj) {
+                                        crate::mata::MISSING
+                                    } else {
+                                        mpj / d
+                                    }
                                 } else if j == p {
-                                    -m.get(i, p) / d
+                                    let mip = m.get(i, p);
+                                    if crate::matrix::is_mat_missing(mip) {
+                                        crate::mata::MISSING
+                                    } else {
+                                        -mip / d
+                                    }
                                 } else {
-                                    m.get(i, j) - m.get(i, p) * m.get(p, j) / d
+                                    let mij = m.get(i, j);
+                                    let mip = m.get(i, p);
+                                    let mpj = m.get(p, j);
+                                    if crate::matrix::is_mat_missing(mij)
+                                        || crate::matrix::is_mat_missing(mip)
+                                        || crate::matrix::is_mat_missing(mpj)
+                                    {
+                                        crate::mata::MISSING
+                                    } else {
+                                        mij - mip * mpj / d
+                                    }
                                 };
+                                data.push(val);
                             }
                         }
                         let mut out = StataMatrix::new(n, n, data);

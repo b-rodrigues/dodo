@@ -4995,6 +4995,7 @@ impl Interpreter {
         env.collect_settings = Some(&self.collect_settings);
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
+        env.allow_file_io = true;
         env
     }
 
@@ -5103,6 +5104,7 @@ impl Interpreter {
         env.collect_settings = Some(&self.collect_settings);
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
+        env.allow_file_io = true;
         env
     }
 

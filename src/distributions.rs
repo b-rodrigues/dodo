@@ -104,21 +104,33 @@ const GL16_W: [f64; 16] = [
     0.027_152_459_411_754_1,
 ];
 
-fn gl16_integrate<F>(a: f64, b: f64, panels: usize, f: F) -> f64
+fn gl16_eval<F>(a: f64, b: f64, f: &F) -> f64
 where
     F: Fn(f64) -> f64,
 {
-    let h = (b - a) / panels as f64;
+    let mid = 0.5 * (a + b);
+    let half = 0.5 * (b - a);
     let mut sum = 0.0_f64;
-    for p in 0..panels {
-        let p0 = a + p as f64 * h;
-        let mid = p0 + 0.5 * h;
-        let half = 0.5 * h;
-        for (&xi, &wi) in GL16_X.iter().zip(GL16_W.iter()) {
-            sum += wi * f(mid + half * xi);
-        }
+    for (&xi, &wi) in GL16_X.iter().zip(GL16_W.iter()) {
+        sum += wi * f(mid + half * xi);
     }
-    sum * 0.5 * h
+    sum * half
+}
+
+fn adaptive_gl16<F>(a: f64, b: f64, f: &F, tol: f64, depth: usize) -> f64
+where
+    F: Fn(f64) -> f64,
+{
+    let whole = gl16_eval(a, b, f);
+    let mid = 0.5 * (a + b);
+    let left = gl16_eval(a, mid, f);
+    let right = gl16_eval(mid, b, f);
+    let refined = left + right;
+    if depth == 0 || (refined - whole).abs() <= tol * (refined.abs() + 1e-15) {
+        refined
+    } else {
+        adaptive_gl16(a, mid, f, tol, depth - 1) + adaptive_gl16(mid, b, f, tol, depth - 1)
+    }
 }
 
 // ---------- Normal ----------
@@ -356,7 +368,13 @@ pub fn weibullden(a: f64, b: f64, g: f64, x: f64) -> Option<f64> {
         return Some(0.0);
     }
     if d == 0.0 {
-        return Some(if a < 1.0 { f64::INFINITY } else if a == 1.0 { 1.0 / b } else { 0.0 });
+        return if a < 1.0 {
+            None
+        } else if a == 1.0 {
+            opt_finite(1.0 / b)
+        } else {
+            Some(0.0)
+        };
     }
     let r = d / b;
     opt_finite((a / b) * r.powf(a - 1.0) * (-r.powf(a)).exp())
@@ -430,7 +448,13 @@ pub fn weibullphden(a: f64, b: f64, g: f64, x: f64) -> Option<f64> {
         return Some(0.0);
     }
     if d == 0.0 {
-        return Some(if a < 1.0 { f64::INFINITY } else if a == 1.0 { b } else { 0.0 });
+        return if a < 1.0 {
+            None
+        } else if a == 1.0 {
+            opt_finite(b)
+        } else {
+            Some(0.0)
+        };
     }
     opt_finite(b * a * d.powf(a - 1.0) * (-b * d.powf(a)).exp())
 }
@@ -532,7 +556,11 @@ pub fn igaussiantail(m: f64, a: f64, x: f64) -> Option<f64> {
     if x <= 0.0 {
         return Some(1.0);
     }
-    opt_finite((1.0 - igaussian(m, a, x)?).clamp(0.0, 1.0))
+    // Direct upper tail avoids 1.0 - igaussian() cancellation for tiny tail probabilities.
+    let s = (a / x).sqrt();
+    let t1 = normal_cdf(-s * (x / m - 1.0));
+    let t2 = (2.0 * a / m + ln_normal_cdf(-s * (x / m + 1.0))).exp();
+    opt_finite((t1 - t2).clamp(0.0, 1.0))
 }
 
 pub fn invigaussian(m: f64, a: f64, p: f64) -> Option<f64> {
@@ -551,13 +579,17 @@ pub fn invigaussian(m: f64, a: f64, p: f64) -> Option<f64> {
 }
 
 pub fn invigaussiantail(m: f64, a: f64, p: f64) -> Option<f64> {
-    if p <= 0.0 || p > 1.0 {
+    if !m.is_finite() || !a.is_finite() || !p.is_finite() || m <= 0.0 || a <= 0.0 || p <= 0.0 || p > 1.0 {
         return None;
     }
     if p == 1.0 {
         return Some(0.0);
     }
-    invigaussian(m, a, 1.0 - p)
+    let mut hi = m.max(1.0);
+    while igaussiantail(m, a, hi)? > p && hi < 1e150 {
+        hi *= 2.0;
+    }
+    bisect_decreasing(|x| igaussiantail(m, a, x).unwrap_or(f64::NAN), 0.0, hi, p, 120)
 }
 
 // ---------- Central Chi2, t, F, Gamma, Beta ----------
@@ -570,7 +602,13 @@ pub fn chi2den(df: f64, x: f64) -> Option<f64> {
         return Some(0.0);
     }
     if x == 0.0 {
-        return Some(if df < 2.0 { f64::INFINITY } else if df == 2.0 { 0.5 } else { 0.0 });
+        return if df < 2.0 {
+            None
+        } else if df == 2.0 {
+            Some(0.5)
+        } else {
+            Some(0.0)
+        };
     }
     let a = 0.5 * df;
     opt_finite(((a - 1.0) * x.ln() - 0.5 * x - a * 2.0_f64.ln() - ln_gamma(a)).exp())
@@ -595,7 +633,13 @@ pub fn f_den(df1: f64, df2: f64, f: f64) -> Option<f64> {
         return Some(0.0);
     }
     if f == 0.0 {
-        return Some(if df1 < 2.0 { f64::INFINITY } else if df1 == 2.0 { 1.0 } else { 0.0 });
+        return if df1 < 2.0 {
+            None
+        } else if df1 == 2.0 {
+            Some(1.0)
+        } else {
+            Some(0.0)
+        };
     }
     let a = 0.5 * df1;
     let b = 0.5 * df2;
@@ -630,7 +674,15 @@ pub fn inv_ftail(df1: f64, df2: f64, p: f64) -> Option<f64> {
     {
         return None;
     }
-    opt_finite(f_inv(df1, df2, 1.0 - p))
+    if p == 1.0 {
+        return Some(0.0);
+    }
+    // Invert upper tail f_sf() directly so tiny p avoids 1.0 - p rounding to 1.0.
+    let mut hi = 2.0_f64;
+    while f_sf(hi, df1, df2) > p && hi < 1e150 {
+        hi *= 2.0;
+    }
+    bisect_decreasing(|f| f_sf(f, df1, df2), 0.0, hi, p, 140)
 }
 
 pub fn gammaden(a: f64, b: f64, g: f64, x: f64) -> Option<f64> {
@@ -643,7 +695,13 @@ pub fn gammaden(a: f64, b: f64, g: f64, x: f64) -> Option<f64> {
         return Some(0.0);
     }
     if d == 0.0 {
-        return Some(if a < 1.0 { f64::INFINITY } else if a == 1.0 { 1.0 / b } else { 0.0 });
+        return if a < 1.0 {
+            None
+        } else if a == 1.0 {
+            opt_finite(1.0 / b)
+        } else {
+            Some(0.0)
+        };
     }
     opt_finite(((a - 1.0) * d.ln() - d / b - a * b.ln() - ln_gamma(a)).exp())
 }
@@ -768,7 +826,7 @@ pub fn dgammapda(a: f64, x: f64) -> Option<f64> {
     let lg_a = ln_gamma(a);
     // Substitute t = x * u^pow to cluster nodes near t = 0 where ln(t) * t^(a-1) varies fastest.
     let pow = (2.5 / a).max(2.0);
-    let val = gl16_integrate(0.0, 1.0, 8, |u| {
+    let integrand = |u: f64| {
         if u <= 0.0 {
             return 0.0;
         }
@@ -776,7 +834,14 @@ pub fn dgammapda(a: f64, x: f64) -> Option<f64> {
         let dt_du = pow * x * u.powf(pow - 1.0);
         let lp = (a - 1.0) * t.ln() - t - lg_a;
         lp.exp() * (t.ln() - psi) * dt_du
-    });
+    };
+    let u_peak = (a / x).clamp(0.0, 1.0).powf(1.0 / pow);
+    let val = if u_peak > 1e-6 && u_peak < 1.0 - 1e-6 {
+        adaptive_gl16(0.0, u_peak, &integrand, 1e-11, 10)
+            + adaptive_gl16(u_peak, 1.0, &integrand, 1e-11, 10)
+    } else {
+        adaptive_gl16(0.0, 1.0, &integrand, 1e-11, 10)
+    };
     opt_finite(val)
 }
 
@@ -791,7 +856,7 @@ pub fn dgammapdada(a: f64, x: f64) -> Option<f64> {
     let tri = stata_trigamma(a);
     let lg_a = ln_gamma(a);
     let pow = (2.5 / a).max(2.0);
-    let val = gl16_integrate(0.0, 1.0, 8, |u| {
+    let integrand = |u: f64| {
         if u <= 0.0 {
             return 0.0;
         }
@@ -800,7 +865,14 @@ pub fn dgammapdada(a: f64, x: f64) -> Option<f64> {
         let lp = (a - 1.0) * t.ln() - t - lg_a;
         let diff = t.ln() - psi;
         lp.exp() * (diff * diff - tri) * dt_du
-    });
+    };
+    let u_peak = (a / x).clamp(0.0, 1.0).powf(1.0 / pow);
+    let val = if u_peak > 1e-6 && u_peak < 1.0 - 1e-6 {
+        adaptive_gl16(0.0, u_peak, &integrand, 1e-11, 10)
+            + adaptive_gl16(u_peak, 1.0, &integrand, 1e-11, 10)
+    } else {
+        adaptive_gl16(0.0, 1.0, &integrand, 1e-11, 10)
+    };
     opt_finite(val)
 }
 
@@ -821,7 +893,8 @@ pub fn nchi2den(df: f64, np: f64, x: f64) -> Option<f64> {
     let w0 = ((k0 as f64) * lam.ln() - lam - ln_gamma(k0 as f64 + 1.0)).exp();
     let mut sum = w0 * chi2den(df + 2.0 * k0 as f64, x).unwrap_or(0.0);
     let mut w = w0;
-    for j in 1..=500 {
+    let max_up = (10.0 * lam.sqrt()).ceil().clamp(500.0, 100_000.0) as usize;
+    for j in 1..=max_up {
         let k = k0 + j;
         w *= lam / k as f64;
         let term = w * chi2den(df + 2.0 * k as f64, x).unwrap_or(0.0);
@@ -887,7 +960,8 @@ pub fn nbetaden(a: f64, b: f64, np: f64, x: f64) -> Option<f64> {
     let w0 = ((k0 as f64) * lam.ln() - lam - ln_gamma(k0 as f64 + 1.0)).exp();
     let mut sum = w0 * beta_pdf(x, a + k0 as f64, b);
     let mut w = w0;
-    for j in 1..=500 {
+    let max_up = (10.0 * lam.sqrt()).ceil().clamp(500.0, 100_000.0) as usize;
+    for j in 1..=max_up {
         let k = k0 + j;
         w *= lam / k as f64;
         let term = w * beta_pdf(x, a + k as f64, b);
@@ -927,7 +1001,8 @@ pub fn nibeta(a: f64, b: f64, np: f64, x: f64) -> Option<f64> {
     let w0 = ((k0 as f64) * lam.ln() - lam - ln_gamma(k0 as f64 + 1.0)).exp();
     let mut sum = w0 * reg_incomplete_beta(x, a + k0 as f64, b);
     let mut w = w0;
-    for j in 1..=500 {
+    let max_up = (10.0 * lam.sqrt()).ceil().clamp(500.0, 100_000.0) as usize;
+    for j in 1..=max_up {
         let k = k0 + j;
         w *= lam / k as f64;
         let term = w * reg_incomplete_beta(x, a + k as f64, b);
@@ -982,7 +1057,38 @@ pub fn nf_tail(d1: f64, d2: f64, np: f64, f: f64) -> Option<f64> {
     if f <= 0.0 {
         return Some(1.0);
     }
-    opt_finite((1.0 - ncf_cdf(d1, d2, np, f)).clamp(0.0, 1.0))
+    // Direct upper-tail Poisson mixture using 1 - I_y(a, b) = I_{1-y}(b, a).
+    let q = d2 / (d1 * f + d2);
+    let a = 0.5 * d1;
+    let b = 0.5 * d2;
+    let lam = 0.5 * np;
+    if lam == 0.0 {
+        return opt_finite(reg_incomplete_beta(q, b, a).clamp(0.0, 1.0));
+    }
+    let k0 = lam.floor() as usize;
+    let w0 = ((k0 as f64) * lam.ln() - lam - ln_gamma(k0 as f64 + 1.0)).exp();
+    let mut sum = w0 * reg_incomplete_beta(q, b, a + k0 as f64);
+    let mut w = w0;
+    let max_up = (10.0 * lam.sqrt()).ceil().clamp(500.0, 100_000.0) as usize;
+    for j in 1..=max_up {
+        let k = k0 + j;
+        w *= lam / k as f64;
+        let term = w * reg_incomplete_beta(q, b, a + k as f64);
+        sum += term;
+        if w < 1e-16 && term <= 1e-16 * sum.max(1e-300) {
+            break;
+        }
+    }
+    let mut w_dn = w0;
+    for k in (1..=k0).rev() {
+        w_dn *= k as f64 / lam;
+        let term = w_dn * reg_incomplete_beta(q, b, a + (k - 1) as f64);
+        sum += term;
+        if w_dn < 1e-16 && term <= 1e-16 * sum.max(1e-300) {
+            break;
+        }
+    }
+    opt_finite(sum.clamp(0.0, 1.0))
 }
 
 pub fn nf_den(d1: f64, d2: f64, np: f64, f: f64) -> Option<f64> {
@@ -1023,13 +1129,26 @@ pub fn inv_nf(d1: f64, d2: f64, np: f64, p: f64) -> Option<f64> {
 }
 
 pub fn inv_nftail(d1: f64, d2: f64, np: f64, p: f64) -> Option<f64> {
-    if p <= 0.0 || p > 1.0 {
+    if !d1.is_finite()
+        || !d2.is_finite()
+        || !np.is_finite()
+        || !p.is_finite()
+        || d1 <= 0.0
+        || d2 <= 0.0
+        || np < 0.0
+        || p <= 0.0
+        || p > 1.0
+    {
         return None;
     }
     if p == 1.0 {
         return Some(0.0);
     }
-    inv_nf(d1, d2, np, 1.0 - p)
+    let mut hi = (1.0 + np / d1).max(2.0);
+    while nf_tail(d1, d2, np, hi)? > p && hi < 1e150 {
+        hi *= 2.0;
+    }
+    bisect_decreasing(|f| nf_tail(d1, d2, np, f).unwrap_or(f64::NAN), 0.0, hi, p, 140)
 }
 
 pub fn npn_f(d1: f64, d2: f64, f: f64, p: f64) -> Option<f64> {
@@ -1041,7 +1160,8 @@ pub fn nt_cdf(df: f64, np: f64, t: f64) -> Option<f64> {
 }
 
 pub fn nt_tail(df: f64, np: f64, t: f64) -> Option<f64> {
-    opt_finite((1.0 - nct_cdf(df, np, t)).clamp(0.0, 1.0))
+    // Exact symmetry: P(T(df, np) > t) = P(T(df, -np) <= -t).
+    opt_finite(nct_cdf(df, -np, -t).clamp(0.0, 1.0))
 }
 
 pub fn nt_den(df: f64, np: f64, t: f64) -> Option<f64> {
@@ -1085,7 +1205,8 @@ pub fn inv_nttail(df: f64, np: f64, p: f64) -> Option<f64> {
     if p <= 0.0 || p >= 1.0 {
         return None;
     }
-    inv_nt(df, np, 1.0 - p)
+    // Exact symmetry: invnttail(df, np, p) = -invnt(df, -np, p).
+    opt_finite(-inv_nt(df, -np, p)?)
 }
 
 pub fn npn_t(df: f64, t: f64, p: f64) -> Option<f64> {
@@ -1373,13 +1494,53 @@ pub fn hypergeometric(big_n: f64, big_k: f64, n: f64, k: f64) -> Option<f64> {
     if x >= hi {
         return Some(1.0);
     }
-    let mut sum = 0.0_f64;
-    let mut cur = lo;
-    while cur <= x {
-        sum += hypergeometricp(nn, kk, draw, cur)?;
-        cur += 1.0;
+    // Walk outward from x away from the mode using the exact hypergeometric recurrence,
+    // stopping early when terms fall below machine precision.
+    let mode = ((draw + 1.0) * (kk + 1.0) / (nn + 2.0)).floor();
+    let max_iters = 1_000_000usize;
+    if x < mode {
+        let mut term = hypergeometricp(nn, kk, draw, x)?;
+        let mut sum = term;
+        let mut j = x;
+        for _ in 0..max_iters {
+            if j <= lo {
+                break;
+            }
+            let num = j * (nn - kk - draw + j);
+            let den = (kk - j + 1.0) * (draw - j + 1.0);
+            if den <= 0.0 {
+                break;
+            }
+            term *= num / den;
+            sum += term;
+            if term <= 1e-16 * sum.max(1e-300) {
+                break;
+            }
+            j -= 1.0;
+        }
+        opt_finite(sum.clamp(0.0, 1.0))
+    } else {
+        let mut j = x + 1.0;
+        let mut term = hypergeometricp(nn, kk, draw, j)?;
+        let mut tail = term;
+        for _ in 0..max_iters {
+            if j >= hi {
+                break;
+            }
+            let num = (kk - j) * (draw - j);
+            let den = (j + 1.0) * (nn - kk - draw + j + 1.0);
+            if den <= 0.0 {
+                break;
+            }
+            term *= num / den;
+            tail += term;
+            if term <= 1e-16 * tail.max(1e-300) {
+                break;
+            }
+            j += 1.0;
+        }
+        opt_finite((1.0 - tail).clamp(0.0, 1.0))
     }
-    opt_finite(sum.clamp(0.0, 1.0))
 }
 
 #[cfg(test)]
@@ -1398,5 +1559,45 @@ mod tests {
         assert!((invpoissontail(5.0, poissontail(3.0, 5.0).unwrap()).unwrap() - 3.0).abs() < 1e-9);
         assert!((invbinomial(10.0, 3.0, 0.25).unwrap() + invbinomialtail(10.0, 7.0, 0.25).unwrap() - 1.0).abs() < 1e-9);
         assert!((hypergeometric(50.0, 10.0, 5.0, 5.0).unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn distributions_review_regressions() {
+        // Density singularities return None (Stata missing `.`), never f64::INFINITY.
+        assert_eq!(weibullden(0.5, 1.0, 0.0, 0.0), None);
+        assert_eq!(weibullphden(0.5, 1.0, 0.0, 0.0), None);
+        assert_eq!(chi2den(1.0, 0.0), None);
+        assert_eq!(f_den(1.0, 5.0, 0.0), None);
+        assert_eq!(gammaden(0.5, 1.0, 0.0, 0.0), None);
+
+        // Direct upper-tail inversion stays finite for tiny p < 1e-16.
+        let p_tiny = 1e-20;
+        let xf = inv_ftail(5.0, 10.0, p_tiny).expect("inv_ftail tiny p");
+        assert!(xf.is_finite() && xf > 100.0);
+        assert!((f_sf(xf, 5.0, 10.0) - p_tiny).abs() / p_tiny < 1e-6);
+
+        let xig = invigaussiantail(2.0, 3.0, p_tiny).expect("invigaussiantail tiny p");
+        assert!(xig.is_finite() && xig > 10.0);
+        assert!((igaussiantail(2.0, 3.0, xig).unwrap() - p_tiny).abs() / p_tiny < 1e-5);
+
+        let xnf = inv_nftail(5.0, 10.0, 1.0, p_tiny).expect("inv_nftail tiny p");
+        assert!(xnf.is_finite() && xnf > 100.0);
+        assert!((nf_tail(5.0, 10.0, 1.0, xnf).unwrap() - p_tiny).abs() / p_tiny < 1e-5);
+
+        let xnt = inv_nttail(5.0, 1.0, p_tiny).expect("inv_nttail tiny p");
+        assert!(xnt.is_finite() && xnt > 10.0);
+
+        // Large-N hypergeometric terminates instantaneously via mode-outward recurrence.
+        let h = hypergeometric(1e9, 5e8, 5e8, 2e8).unwrap();
+        assert!((0.0..=1e-12).contains(&h), "got {h}");
+        assert!((hypergeometric(50.0, 10.0, 5.0, 2.0).unwrap() - 0.951_739_696_803_791).abs() < 1e-10);
+
+        // Adaptive GL16 quadrature for small shape a and large x.
+        let d1 = dgammapda(0.05, 50.0).unwrap();
+        let d2 = dgammapdada(0.05, 50.0).unwrap();
+        assert!(d1.is_finite() && d2.is_finite());
+        let eps = 1e-6;
+        let fd = (reg_lower_gamma(0.05 + eps, 50.0) - reg_lower_gamma(0.05 - eps, 50.0)) / (2.0 * eps);
+        assert!((d1 - fd).abs() < 1e-5, "d1={d1} fd={fd}");
     }
 }

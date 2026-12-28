@@ -536,7 +536,8 @@ pub fn nchi2_cdf(df: f64, np: f64, x: f64) -> f64 {
 
     // Sum upward from mode k0.
     let mut w = w0;
-    for j in 1..=1000 {
+    let max_up = (10.0 * lambda.sqrt()).ceil().clamp(1000.0, 100_000.0) as usize;
+    for j in 1..=max_up {
         let k = k0 + j;
         w *= lambda / (k as f64);
         let term = w * (1.0 - chi2_sf(x, df + 2.0 * (k as f64))).clamp(0.0, 1.0);
@@ -714,7 +715,8 @@ pub fn ncf_cdf(d1: f64, d2: f64, ncp: f64, f: f64) -> f64 {
     let w_mode = log_w0.exp();
     let mut sum = 0.0;
     let mut w = w_mode;
-    for j in mode..mode + 500 {
+    let max_up = (10.0 * half_lam.sqrt()).ceil().clamp(500.0, 100_000.0) as usize;
+    for j in mode..mode + max_up {
         let term = w * reg_incomplete_beta(y, 0.5 * d1 + j as f64, 0.5 * d2);
         sum += term;
         if j > mode && term < 1e-15 * (sum + 1e-15) {

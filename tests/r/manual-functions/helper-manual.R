@@ -1,9 +1,9 @@
-# Shared helpers for Data Management Reference Manual example tests.
+# Shared helpers for Functions Reference Manual example tests.
 #
 # Tests in this directory are intentionally independent from the main oracle
 # suite in tests/r/testthat/: they encode the examples printed in the Stata 19
-# Data Management Reference Manual and are expected to fail while Dodo lacks the
-# command or disagrees with the manual. Nothing here should be weakened to make
+# Functions Reference Manual and are expected to fail while Dodo lacks the
+# function or disagrees with the manual. Nothing here should be weakened to make
 # Dodo pass.
 
 suppressPackageStartupMessages(library(rhea))

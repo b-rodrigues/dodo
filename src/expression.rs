@@ -22,6 +22,7 @@ pub struct EvalEnv<'a> {
     pub cwd: &'a Path,
     pub workdir: &'a Path,
     pub sandbox: bool,
+    pub allow_file_io: bool,
     pub group_rows: Option<&'a [usize]>,
     pub group_position: Option<usize>,
     pub group_size: Option<usize>,
@@ -80,7 +81,8 @@ impl<'a> EvalEnv<'a> {
             username,
             cwd,
             workdir: cwd,
-            sandbox: false,
+            sandbox: true,
+            allow_file_io: false,
             group_rows: None,
             group_position: None,
             group_size: None,
@@ -128,7 +130,8 @@ impl<'a> EvalEnv<'a> {
             username,
             cwd,
             workdir: cwd,
-            sandbox: false,
+            sandbox: true,
+            allow_file_io: false,
             group_rows: None,
             group_position: None,
             group_size: None,
@@ -184,7 +187,8 @@ impl<'a> EvalEnv<'a> {
             username,
             cwd,
             workdir: cwd,
-            sandbox: false,
+            sandbox: true,
+            allow_file_io: false,
             group_rows,
             group_position,
             group_size,
@@ -2940,22 +2944,37 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "ustrcompare" => {
             let s1 = string_arg(&values, 0)?;
             let s2 = string_arg(&values, 1)?;
-            let ord = match s1.cmp(s2) {
-                std::cmp::Ordering::Less => -1.0,
-                std::cmp::Ordering::Equal => 0.0,
-                std::cmp::Ordering::Greater => 1.0,
+            let loc = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let ord = ustr_compare_ex(s1, s2, loc, 3, -1, -1, -1);
+            let val = match ord {
+                Ordering::Less => -1.0,
+                Ordering::Equal => 0.0,
+                Ordering::Greater => 1.0,
             };
-            Ok(Cell::Number(ord))
+            Ok(Cell::Number(val))
         }
         "ustrcompareex" => {
             let s1 = string_arg(&values, 0)?;
             let s2 = string_arg(&values, 1)?;
+            let loc = values
+                .get(2)
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
             let st_raw = numeric_arg(&values, 3).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
             let st = if st_raw <= 0 { 3 } else { st_raw };
             let case_opt = numeric_arg(&values, 4).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
-            let alt_opt = numeric_arg(&values, 7).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
+            let alt_opt = numeric_arg(&values, 8).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
             let fr_opt = numeric_arg(&values, 9).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1);
-            let ord = ustr_compare_ex(s1, s2, st, case_opt, alt_opt, fr_opt);
+            let ord = ustr_compare_ex(s1, s2, loc, st, case_opt, alt_opt, fr_opt);
             let val = match ord {
                 Ordering::Less => -1.0,
                 Ordering::Equal => 0.0,
@@ -3914,7 +3933,34 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 Err(_) => Ok(Cell::Number(0.0)),
             }
         }
-        "substr" | "usubstr" => {
+        "substr" => {
+            // Stata substr() operates on raw bytes (with PUA U+E080..=U+E0FF sentinels for 0x80..=0xFF).
+            let s = string_arg(&values, 0)?;
+            let bytes = str_to_stata_bytes(s);
+            let len = bytes.len() as i64;
+            let Some(n1_f) = numeric_arg(&values, 1)? else {
+                return Ok(Cell::String(String::new()));
+            };
+            let n1 = n1_f.trunc() as i64;
+            let start = if n1 > 0 {
+                (n1 - 1).clamp(0, len) as usize
+            } else if n1 < 0 {
+                (len + n1).clamp(0, len) as usize
+            } else {
+                0
+            };
+            let count = if values.len() > 2 {
+                match numeric_arg(&values, 2)? {
+                    Some(n2_f) => (n2_f.trunc().max(0.0)) as usize,
+                    None => bytes.len().saturating_sub(start),
+                }
+            } else {
+                bytes.len().saturating_sub(start)
+            };
+            let end = (start + count).min(bytes.len());
+            Ok(Cell::String(stata_bytes_to_str(&bytes[start..end])))
+        }
+        "usubstr" => {
             let s = string_arg(&values, 0)?;
             let chars: Vec<char> = s.chars().collect();
             let len = chars.len() as i64;
@@ -4620,7 +4666,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 Err(rc) => return Ok(Cell::String(format!("{FILEREAD_ERR_PREFIX}{rc}"))),
             };
             match std::fs::read(&path) {
-                Ok(bytes) => Ok(Cell::String(String::from_utf8_lossy(&bytes).into_owned())),
+                Ok(bytes) => Ok(Cell::String(stata_bytes_to_str(&bytes))),
                 Err(e) => {
                     let rc = match e.kind() {
                         std::io::ErrorKind::NotFound => 601,
@@ -4651,8 +4697,15 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let content = string_arg(&values, 1)?;
             let mode = if values.len() == 3 {
                 match numeric_arg(&values, 2)? {
-                    Some(v) => v.trunc() as i32,
-                    None => 0,
+                    Some(v) if v.is_finite() && v.fract() == 0.0 && (0.0..=2.0).contains(&v) => {
+                        v as i32
+                    }
+                    _ => {
+                        return Err(crate::errors::rc_err(
+                            198,
+                            "filewrite(): replace argument must be 0, 1, or 2",
+                        ))
+                    }
                 }
             } else {
                 0
@@ -4666,6 +4719,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     format!("file {raw} already exists"),
                 ));
             }
+            let raw_bytes = str_to_stata_bytes(content);
             if mode == 2 {
                 use std::io::Write;
                 let mut f = std::fs::OpenOptions::new()
@@ -4673,13 +4727,13 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     .append(true)
                     .open(&path)
                     .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
-                f.write_all(content.as_bytes())
+                f.write_all(&raw_bytes)
                     .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
             } else {
-                std::fs::write(&path, content.as_bytes())
+                std::fs::write(&path, &raw_bytes)
                     .map_err(|e| crate::errors::rc_err(603, format!("filewrite(): {e}")))?;
             }
-            Ok(Cell::Number(content.len() as f64))
+            Ok(Cell::Number(raw_bytes.len() as f64))
         }
 
         // --- Batch 2: Date & Time Functions ---
@@ -4871,6 +4925,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             None => Ok(Cell::Missing),
         },
         "today" => {
+            // Note: uses UTC SystemTime::now() for deterministic cross-platform behavior.
             let secs = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -5624,7 +5679,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 -1
             };
             let fr = if lower == "ustrsortkeyex" {
-                numeric_arg(&values, 9).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
+                numeric_arg(&values, 8).ok().flatten().map(|v| v.trunc() as i32).unwrap_or(-1)
             } else {
                 -1
             };
@@ -6287,7 +6342,17 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
-fn ustr_compare_ex(s1: &str, s2: &str, st: i32, case_opt: i32, alt_opt: i32, fr_opt: i32) -> Ordering {
+fn ustr_compare_ex(
+    s1: &str,
+    s2: &str,
+    loc: &str,
+    st: i32,
+    case_opt: i32,
+    alt_opt: i32,
+    fr_opt: i32,
+) -> Ordering {
+    let loc_low = loc.trim().to_ascii_lowercase();
+    let is_sv = loc_low == "sv" || loc_low.starts_with("sv_") || loc_low.starts_with("sv-");
     let nfd1 = stata_ustrnormalize(s1, "nfd").unwrap_or_else(|_| s1.to_string());
     let nfd2 = stata_ustrnormalize(s2, "nfd").unwrap_or_else(|_| s2.to_string());
     let filter_alt = |s: &str| -> String {
@@ -6299,14 +6364,41 @@ fn ustr_compare_ex(s1: &str, s2: &str, st: i32, case_opt: i32, alt_opt: i32, fr_
             s.to_string()
         }
     };
-    let primary_key = |nfd: &str| -> String {
-        filter_alt(nfd)
-            .chars()
-            .filter(|&c| !is_combining_mark(c))
-            .flat_map(|c| c.to_lowercase())
-            .collect()
+    let primary_key = |raw: &str, nfd: &str| -> Vec<u32> {
+        let mut out = Vec::new();
+        if is_sv {
+            // In Swedish collation, å, ä, ö are primary letters sorted after z.
+            for c in filter_alt(raw).chars() {
+                for lc in c.to_lowercase() {
+                    let cp = match lc {
+                        'å' => 0x0100_0001,
+                        'ä' => 0x0100_0002,
+                        'ö' => 0x0100_0003,
+                        _ => {
+                            let n = stata_ustrnormalize(&lc.to_string(), "nfd")
+                                .unwrap_or_else(|_| lc.to_string());
+                            if let Some(base) = n.chars().find(|&ch| !is_combining_mark(ch)) {
+                                base as u32
+                            } else {
+                                continue;
+                            }
+                        }
+                    };
+                    out.push(cp);
+                }
+            }
+            return out;
+        }
+        for c in filter_alt(nfd).chars() {
+            if !is_combining_mark(c) {
+                for lc in c.to_lowercase() {
+                    out.push(lc as u32);
+                }
+            }
+        }
+        out
     };
-    let p_ord = primary_key(&nfd1).cmp(&primary_key(&nfd2));
+    let p_ord = primary_key(s1, &nfd1).cmp(&primary_key(s2, &nfd2));
     if p_ord != Ordering::Equal || st == 1 {
         return p_ord;
     }
@@ -6504,6 +6596,9 @@ pub(crate) fn stata_trigamma(mut x: f64) -> f64 {
 }
 
 fn resolve_expr_path(raw: &str, env: &EvalEnv<'_>, check_write: bool) -> Result<std::path::PathBuf, i32> {
+    if !env.allow_file_io {
+        return Err(603);
+    }
     let p = Path::new(raw);
     if env.sandbox {
         if p.is_absolute()
@@ -6599,6 +6694,36 @@ fn clock_unit_ms(su: &str) -> Option<f64> {
         "d" | "day" | "days" => Some(86_400_000.0),
         _ => None,
     }
+}
+
+fn stata_bytes_to_str(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match std::str::from_utf8(&bytes[i..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                break;
+            }
+            Err(e) => {
+                let good = e.valid_up_to();
+                if good > 0 {
+                    out.push_str(std::str::from_utf8(&bytes[i..i + good]).unwrap());
+                }
+                i += good;
+                let b = bytes[i];
+                if b >= 0x80 {
+                    if let Some(pua) = char::from_u32(0xE000 + b as u32) {
+                        out.push(pua);
+                    }
+                } else {
+                    out.push(b as char);
+                }
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 fn str_to_stata_bytes(s: &str) -> Vec<u8> {
