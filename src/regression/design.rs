@@ -280,7 +280,7 @@ pub(super) fn expand_rhs_token(
         if let Some(rp_rel) = token[dot_lp + 2..].find(')') {
             let rp = dot_lp + 2 + rp_rel;
             let op_start = token[..dot_lp]
-                .rfind(|c: char| c == '#')
+                .rfind('#')
                 .map(|i| i + 1)
                 .unwrap_or(0);
             let prefix = &token[..op_start];
@@ -407,6 +407,56 @@ pub(super) fn expand_rhs_token(
     expand_single_factor(dataset, token, est_rows)
 }
 
+fn resolve_factor_base_level(
+    dataset: &Dataset,
+    var_name: &str,
+    raw_base_spec: FactorBase,
+    est_rows: &[usize],
+) -> Result<Option<f64>, String> {
+    let col = dataset.column_index(var_name)?;
+    let canon = &dataset.variables[col].name;
+    let base_spec = if raw_base_spec == FactorBase::DefaultFirst {
+        lookup_fvset_base(dataset, canon).unwrap_or(FactorBase::DefaultFirst)
+    } else {
+        raw_base_spec
+    };
+    let mut level_counts: BTreeMap<u64, (f64, usize)> = BTreeMap::new();
+    for &row_idx in est_rows {
+        if let Some(val) = dataset.rows[row_idx][col].as_number() {
+            let norm = if val == 0.0 { 0.0 } else { val };
+            level_counts
+                .entry(norm.to_bits())
+                .and_modify(|e| e.1 += 1)
+                .or_insert((norm, 1));
+        }
+    }
+    let mut levels: Vec<f64> = level_counts.values().map(|(v, _)| *v).collect();
+    levels.sort_by(|a, b| a.total_cmp(b));
+    let omit_level = match base_spec {
+        FactorBase::None => None,
+        FactorBase::DefaultFirst => levels.first().copied(),
+        FactorBase::Last => levels.last().copied(),
+        FactorBase::Specific(v) => Some(v),
+        FactorBase::Freq => levels
+            .iter()
+            .copied()
+            .max_by(|a, b| {
+                let ca = level_counts.get(&a.to_bits()).map_or(0, |e| e.1);
+                let cb = level_counts.get(&b.to_bits()).map_or(0, |e| e.1);
+                ca.cmp(&cb).then_with(|| b.total_cmp(a))
+            }),
+    };
+    Ok(omit_level)
+}
+
+fn format_factor_level_label(level: f64, canon: &str) -> String {
+    if level.fract() == 0.0 {
+        format!("{level:.0}.{canon}")
+    } else {
+        format!("{level}.{canon}")
+    }
+}
+
 fn expand_hash_token(
     dataset: &Dataset,
     parts: &[&str],
@@ -414,21 +464,33 @@ fn expand_hash_token(
     all_factor_levels: bool,
 ) -> Result<Vec<(String, DesignTerm)>, String> {
     let as_interaction_part = |part: &str| -> String {
-        if let Some(rest) = part.strip_prefix("i.").or_else(|| part.strip_prefix("I.")) {
-            if all_factor_levels {
-                return format!("ibn.{rest}");
-            }
+        if !all_factor_levels {
+            return if part.contains('.') {
+                part.to_string()
+            } else {
+                format!("i.{part}")
+            };
+        }
+        let low = part.to_ascii_lowercase();
+        if low.starts_with("c.") || low.starts_with("i(") || low.starts_with("ibn(") {
             return part.to_string();
         }
-        if part.contains('.') {
-            if all_factor_levels && part.to_ascii_lowercase().starts_with("i(") {
+        // Keep explicit single-level indicators (`2.x`, `0b.x`, `1bn.x`, `o.x`) intact.
+        if let Some((prefix, _)) = part.split_once('.') {
+            let pl = prefix.to_ascii_lowercase();
+            let stripped = pl
+                .trim_end_matches("bn")
+                .trim_end_matches('b')
+                .trim_end_matches('o');
+            if pl == "o" || stripped.parse::<f64>().is_ok() {
                 return part.to_string();
             }
-            part.to_string()
-        } else if all_factor_levels {
-            format!("ibn.{part}")
+        }
+        let (is_fac, _, var_name) = strip_factor_prefix(part);
+        if is_fac || !part.contains('.') {
+            format!("ibn.{var_name}")
         } else {
-            format!("i.{part}")
+            part.to_string()
         }
     };
     let mut acc: Vec<Vec<(String, DesignTerm)>> = vec![Vec::new()];
@@ -482,6 +544,15 @@ pub fn expand_rhs_design(
     rhs_tokens: &[String],
     est_rows: &[usize],
 ) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
+    expand_rhs_design_with_cons(dataset, rhs_tokens, est_rows, true)
+}
+
+pub fn expand_rhs_design_with_cons(
+    dataset: &Dataset,
+    rhs_tokens: &[String],
+    est_rows: &[usize],
+    has_constant: bool,
+) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
     // Collect continuous and factor variables that appear as main effects (standalone or via `##`).
     let mut main_cont_vars: Vec<String> = Vec::new();
     let mut main_factor_vars: Vec<String> = Vec::new();
@@ -533,7 +604,57 @@ pub fn expand_rhs_design(
                     !main_cont_vars.contains(&bl) && !main_factor_vars.contains(&bl)
                 })
             };
-            expand_hash_token(dataset, &parts, est_rows, all_levels)?
+            let mut expanded = expand_hash_token(dataset, &parts, est_rows, all_levels)?;
+            if has_constant
+                && cont_parts.is_empty()
+                && all_levels
+                && expanded.len() > 1
+            {
+                let has_explicit_none = parts.iter().any(|p| {
+                    let (_, base, _) = strip_factor_prefix(p);
+                    base == FactorBase::None
+                });
+                if !has_explicit_none {
+                    let mut base_parts: Vec<String> = Vec::with_capacity(parts.len());
+                    let mut all_resolved = true;
+                    for p in &parts {
+                        let (_, raw_base, var_name) = strip_factor_prefix(p);
+                        if let Ok(col) = dataset.column_index(var_name) {
+                            let canon = dataset.variables[col].name.clone();
+                            if let Ok(Some(lvl)) =
+                                resolve_factor_base_level(dataset, &canon, raw_base, est_rows)
+                            {
+                                base_parts.push(format_factor_level_label(lvl, &canon));
+                                continue;
+                            }
+                        }
+                        all_resolved = false;
+                        break;
+                    }
+                    let requested_pos = if all_resolved && base_parts.len() == parts.len() {
+                        let target_name = base_parts.join("#");
+                        expanded.iter().position(|(name, term)| {
+                            name == &target_name
+                                && est_rows
+                                    .iter()
+                                    .any(|&r| term.eval(&dataset.rows[r]).unwrap_or(0.0) != 0.0)
+                        })
+                    } else {
+                        None
+                    };
+                    let drop_pos = requested_pos.or_else(|| {
+                        expanded.iter().position(|(_, term)| {
+                            est_rows
+                                .iter()
+                                .any(|&r| term.eval(&dataset.rows[r]).unwrap_or(0.0) != 0.0)
+                        })
+                    });
+                    if let Some(pos) = drop_pos {
+                        expanded.remove(pos);
+                    }
+                }
+            }
+            expanded
         } else {
             expand_rhs_token(dataset, token, est_rows)?
         };

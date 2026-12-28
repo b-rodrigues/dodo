@@ -14,6 +14,7 @@
 /tests/r/manual-base/data/*.dta
 /tests/r/manual-data/data/*
 !/tests/r/manual-data/data/README.md
+/tests/r/manual-tables/data/*.dta
 
 # Local downloaded community packages (synced on demand via `dodo pkg sync`)
 /.dodo/

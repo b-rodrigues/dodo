@@ -9,6 +9,9 @@ use crate::matrix::StataMatrix;
 use crate::regression::FittedRegression;
 use dta::stata::dta::variable_type::VariableType;
 
+type ForecastEquations = Vec<(String, Vec<(String, f64)>)>;
+type ForecastEquationsResult = Result<ForecastEquations, String>;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct ForecastState {
     pub(super) models: HashMap<String, ForecastModel>,
@@ -514,7 +517,7 @@ fn binom_coeff(n: usize, k: usize) -> f64 {
 fn equations_from_regression(
     reg: &FittedRegression,
     name_overrides: Option<&[String]>,
-) -> Result<Vec<(String, Vec<(String, f64)>)>, String> {
+) -> ForecastEquationsResult {
     let pnames = reg.param_names();
     if pnames.len() != reg.coefs.len() {
         return Err(rc_err(
@@ -581,7 +584,7 @@ fn equations_from_eb(
     b: &StataMatrix,
     e_results: &HashMap<String, Cell>,
     name_overrides: Option<&[String]>,
-) -> Result<Vec<(String, Vec<(String, f64)>)>, String> {
+) -> ForecastEquationsResult {
     if b.cols == 0 || b.data.len() < b.cols {
         return Err(rc_err(301, "stored estimation matrix e(b) is empty"));
     }
@@ -1030,9 +1033,9 @@ impl Interpreter {
             let mut sim_vals: Vec<Vec<f64>> = vec![vec![f64::NAN; nrows]; n_endog];
             for ei in 0..n_endog {
                 if let Some(col) = endog_cols[ei] {
-                    for r in 0..nrows {
+                    for (r, slot) in sim_vals[ei].iter_mut().enumerate() {
                         if let Some(v) = ds.rows[r][col].as_number() {
-                            sim_vals[ei][r] = v;
+                            *slot = v;
                         }
                     }
                 }
@@ -1110,13 +1113,13 @@ impl Interpreter {
             // Solve period-by-period in ascending time order using Gauss-Seidel.
             for &(t_val, row) in &solve_rows {
                 // Ensure starting guesses for endogenous vars in this row are finite.
-                for ei in 0..n_endog {
-                    if !sim_vals[ei][row].is_finite() {
+                for vals in &mut sim_vals {
+                    if !vals[row].is_finite() {
                         let prev = lookup_time_row(row, -1.0)
-                            .map(|pr| sim_vals[ei][pr])
+                            .map(|pr| vals[pr])
                             .filter(|v| v.is_finite())
                             .unwrap_or(0.0);
-                        sim_vals[ei][row] = prev;
+                        vals[row] = prev;
                     }
                 }
 
@@ -1227,10 +1230,9 @@ impl Interpreter {
             for (ei, ename) in model.endog.iter().enumerate() {
                 let out_name = format!("{prefix}{ename}");
                 let mut cells = Vec::with_capacity(nrows);
-                for r in 0..nrows {
+                for (r, &v) in sim_vals[ei].iter().enumerate() {
                     let t_opt = ds.rows[r][t_col].as_number();
                     let in_range = t_opt.map(|tv| tv <= end_t + 1e-9).unwrap_or(false);
-                    let v = sim_vals[ei][r];
                     if in_range && v.is_finite() {
                         cells.push(Cell::Number(v));
                     } else {

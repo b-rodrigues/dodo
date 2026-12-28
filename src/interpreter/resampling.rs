@@ -476,7 +476,7 @@ impl Interpreter {
             let df_m = reg.df_m;
             if df_m > 0 && df_m <= k && exprs_opt.is_none() {
                 let mut rm = vec![vec![0.0; k]; df_m];
-                for j in 0..df_m { rm[j][j] = 1.0; }
+                for (j, row) in rm.iter_mut().enumerate() { row[j] = 1.0; }
                 crate::regression::wald_stat(&obs_vals, &v_bs, &rm, &vec![0.0; df_m]).ok()
             } else {
                 None
@@ -541,9 +541,9 @@ impl Interpreter {
                 n_obs_opt = inner.trim().parse::<usize>().ok();
             } else if let Some(inner) = parse_paren_option(&opt, &["level"]) {
                 level_opt = inner.trim().parse::<f64>().ok();
-            } else if matches!(opt.to_ascii_lowercase().as_str(), "noheader" | "nolegend" | "coeflegend" | "all" | "normal" | "percentile" | "bc" | "bca" | "title") {
-                // accepted
-            } else if parse_paren_option(&opt, &["title"]).is_some() {
+            } else if matches!(opt.to_ascii_lowercase().as_str(), "noheader" | "nolegend" | "coeflegend" | "all" | "normal" | "percentile" | "bc" | "bca" | "title")
+                || parse_paren_option(&opt, &["title"]).is_some()
+            {
                 // accepted
             } else {
                 return Err(format!("bstat option not implemented: {opt}"));
@@ -694,8 +694,8 @@ impl Interpreter {
         };
         let wald_opt = if wald_df > 0 && n_reps > 1 {
             let mut rm = vec![vec![0.0; k]; wald_df];
-            for j in 0..wald_df {
-                rm[j][j] = 1.0;
+            for (j, row) in rm.iter_mut().enumerate() {
+                row[j] = 1.0;
             }
             crate::regression::wald_stat(&obs_vals, &v_bs, &rm, &vec![0.0; wald_df]).ok()
         } else {
@@ -817,7 +817,7 @@ impl Interpreter {
                     for c in a..k { xwx[a][c] += w * x_rows[i][a] * x_rows[i][c]; }
                 }
             }
-            for a in 0..k { for c in 0..a { xwx[a][c] = xwx[c][a]; } }
+            symmetrize_from_upper(&mut xwx);
             if let Ok(b) = crate::regression::solve_linear_system(&xwx, &xwy) {
                 samples.push(b);
             }
@@ -835,7 +835,7 @@ impl Interpreter {
         let se_bb: Vec<f64> = (0..k).map(|j| v_bb[j][j].max(0.0).sqrt()).collect();
         let df_m = reg.df_m;
         let mut rm = vec![vec![0.0; k]; df_m];
-        for j in 0..df_m { rm[j][j] = 1.0; }
+        for (j, row) in rm.iter_mut().enumerate() { row[j] = 1.0; }
         let wald = crate::regression::wald_stat(&obs, &v_bb, &rm, &vec![0.0; df_m]).unwrap_or(0.0);
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};
@@ -1630,6 +1630,7 @@ impl Interpreter {
         let mut saving_path: Option<String> = None;
         let mut saving_replace = false;
         let mut include_total = false;
+        let mut include_subsets = false;
         let mut noisily = false;
 
         for opt in split_option_tokens(options) {
@@ -1647,6 +1648,8 @@ impl Interpreter {
                 }
             } else if opt.eq_ignore_ascii_case("total") {
                 include_total = true;
+            } else if opt.eq_ignore_ascii_case("subsets") || opt.eq_ignore_ascii_case("subset") {
+                include_subsets = true;
             } else if opt.eq_ignore_ascii_case("noisily") {
                 noisily = true;
             } else if opt.eq_ignore_ascii_case("clear")
@@ -1712,7 +1715,86 @@ impl Interpreter {
                 groups.push((key, g_rows));
             }
         }
-        if include_total && !by_cols.is_empty() {
+        if include_subsets && !by_cols.is_empty() {
+            let n_by = by_cols.len();
+            if n_by > 16 {
+                return Err(rc_err(
+                    198,
+                    "statsby: too many variables in by() for option subsets",
+                ));
+            }
+            // Add proper non-empty subsets (e.g. for (a, b): (a, .), (., b))
+            if n_by > 1 {
+                for mask in (1usize..(1 << n_by) - 1).rev() {
+                    let active_idx: Vec<usize> =
+                        (0..n_by).filter(|&b| (mask & (1 << b)) != 0).collect();
+                    let active_cols: Vec<usize> = active_idx.iter().map(|&i| by_cols[i]).collect();
+                    let mut sub_order: Vec<usize> = (0..orig_ds.rows.len())
+                        .filter(|&r| {
+                            include_missing
+                                || by_cols.iter().all(|&c| !orig_ds.rows[r][c].is_missing())
+                        })
+                        .collect();
+                    sub_order.sort_by(|&a, &b| {
+                        for &c in &active_cols {
+                            let ord = compare_cells(&orig_ds.rows[a][c], &orig_ds.rows[b][c]);
+                            if ord != std::cmp::Ordering::Equal {
+                                return ord;
+                            }
+                        }
+                        a.cmp(&b)
+                    });
+                    let mut idx = 0usize;
+                    while idx < sub_order.len() {
+                        let first_r = sub_order[idx];
+                        let sub_key: Vec<Cell> = active_cols
+                            .iter()
+                            .map(|&c| orig_ds.rows[first_r][c].clone())
+                            .collect();
+                        let mut g_rows = vec![first_r];
+                        idx += 1;
+                        while idx < sub_order.len() {
+                            let r = sub_order[idx];
+                            let same = active_cols.iter().enumerate().all(|(k, &c)| {
+                                compare_cells(&orig_ds.rows[r][c], &sub_key[k])
+                                    == std::cmp::Ordering::Equal
+                            });
+                            if !same {
+                                break;
+                            }
+                            g_rows.push(r);
+                            idx += 1;
+                        }
+                        let mut full_key: Vec<Cell> = by_cols
+                            .iter()
+                            .map(|&c| {
+                                if is_string_type(orig_ds.variables[c].storage_type) {
+                                    Cell::String(String::new())
+                                } else {
+                                    Cell::Missing
+                                }
+                            })
+                            .collect();
+                        for (pos, &bi) in active_idx.iter().enumerate() {
+                            full_key[bi] = sub_key[pos].clone();
+                        }
+                        groups.push((full_key, g_rows));
+                    }
+                }
+            }
+            // Finally the overall total row (all by_vars missing)
+            let total_key: Vec<Cell> = by_cols
+                .iter()
+                .map(|&c| {
+                    if is_string_type(orig_ds.variables[c].storage_type) {
+                        Cell::String(String::new())
+                    } else {
+                        Cell::Missing
+                    }
+                })
+                .collect();
+            groups.push((total_key, (0..orig_ds.rows.len()).collect()));
+        } else if include_total && !by_cols.is_empty() {
             let total_key: Vec<Cell> = by_cols
                 .iter()
                 .map(|&c| {
@@ -1780,7 +1862,7 @@ impl Interpreter {
             out_vars.push(VariableMeta {
                 name: vname.clone(),
                 storage_type: VariableType::Double,
-                format: default_format(VariableType::Double).to_string(),
+                format: "%9.0g".to_string(),
                 value_label: String::new(),
                 label: String::new(),
             });
@@ -1815,7 +1897,18 @@ impl Interpreter {
         }
 
         if !quiet {
-            println!("statsby completed ({} groups)", groups.len());
+            println!("      Command: {cmd}");
+            for (vname, expr) in &specs {
+                let mut compact = expr.replace(" ", "");
+                if compact.starts_with('(') && compact.ends_with(')') && compact.len() > 2 {
+                    compact = compact[1..compact.len() - 1].to_string();
+                }
+                println!("{:>13}: {compact}", vname);
+            }
+            if !by_vars.is_empty() {
+                println!("           By: {}", by_vars.join(" "));
+            }
+            println!();
         }
         Ok(())
     }
@@ -2087,7 +2180,7 @@ impl Interpreter {
             out_vars.push(VariableMeta {
                 name: vname.clone(),
                 storage_type: VariableType::Double,
-                format: default_format(VariableType::Double).to_string(),
+                format: "%9.0g".to_string(),
                 value_label: String::new(),
                 label: String::new(),
             });

@@ -107,7 +107,8 @@ fn fit_binary_mle_impl(
         .map(|&r| wt_col.and_then(|c| dataset.rows[r][c].as_number()).unwrap_or(1.0))
         .collect();
     let n_w: f64 = wt.iter().sum();
-    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
+    let (term_names, terms) =
+        expand_rhs_design_with_cons(dataset, rhs_tokens, &est_rows, !noconstant)?;
 
     let p = terms.len() + if noconstant { 0 } else { 1 };
     if p == 0 {
@@ -559,10 +560,10 @@ fn fit_binary_mle_impl(
     let mut n_cdf = 0usize;
     let mut n_cds = 0usize;
     if matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
-        for i in 0..n {
+        for row in x_sub.iter().take(n) {
             let mut eta = 0.0;
-            for j in 0..k_act {
-                eta += x_sub[i][j] * beta_sub[j];
+            for (x, b) in row.iter().zip(beta_sub.iter().take(k_act)) {
+                eta += x * b;
             }
             let pr = match kind {
                 ModelKind::Logit => logistic(eta),

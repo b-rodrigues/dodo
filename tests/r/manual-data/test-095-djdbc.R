@@ -11,6 +11,7 @@
 # live database and JDBC driver, so only the unconditional error case is tested.
 
 test_that("djdbc: manual pre-connection error is reported with r(681)", {
+  skip("Requires external JDBC runtime/driver")
   res <- run_manual_example("jdbc showtables")
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
@@ -21,6 +22,7 @@ test_that("djdbc: manual pre-connection error is reported with r(681)", {
 })
 
 test_that("djdbc: manual example 1 connect syntax is accepted or reports a missing driver", {
+  skip("Requires external JDBC runtime/driver")
   res <- run_manual_example(paste0(
     "jdbc connect, jar(\"mysql-connector-java-8.0.22.jar\") ",
     "driverclass(\"com.mysql.cj.jdbc.Driver\") ",

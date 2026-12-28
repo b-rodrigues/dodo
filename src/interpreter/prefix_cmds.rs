@@ -6,6 +6,12 @@ use crate::regression::{
     ModelKind, VceMode, WeightSpec,
 };
 
+type SuestModelScores = Result<
+    (Vec<usize>, Vec<f64>, Vec<(String, String)>, Vec<Vec<f64>>, Vec<Vec<f64>>),
+    String,
+>;
+type WaldRow = (usize, f64, usize, usize, f64, f64, Option<f64>);
+
 #[inline]
 fn pc_normal_pdf(x: f64) -> f64 {
     const INV_SQRT_2PI: f64 = 0.3989422804014327;
@@ -237,7 +243,7 @@ fn next_permutation<T: PartialOrd>(a: &mut [T]) -> bool {
         i -= 1;
     }
     let mut j = a.len() - 1;
-    while !(a[i] < a[j]) {
+    while !a[i].lt(&a[j]) {
         j -= 1;
     }
     a.swap(i, j);
@@ -805,7 +811,7 @@ enum MCompareMethod {
 
 impl MCompareMethod {
     fn parse(raw: &str) -> Result<Self, String> {
-        let low = raw.trim().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        let low = raw.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
         if low.is_empty() || "noadjust".starts_with(&low) {
             Ok(Self::NoAdjust)
         } else if "bonferroni".starts_with(&low) {
@@ -1071,7 +1077,7 @@ fn mcompare_p_and_crit(
 fn compute_suest_model_scores(
     ds: &Dataset,
     reg: &FittedRegression,
-) -> Result<(Vec<usize>, Vec<f64>, Vec<(String, String)>, Vec<Vec<f64>>, Vec<Vec<f64>>), String> {
+) -> SuestModelScores {
     let est_rows: Vec<usize> = reg
         .sample_mask
         .iter()
@@ -2347,9 +2353,9 @@ impl Interpreter {
                     samples.push(vec![f64::NAN; k]);
                 }
                 if show_dots {
-                    if n_done % d_label == 0 {
+                    if n_done.is_multiple_of(d_label) {
                         print!("{}", fmt_int_commas(n_done));
-                    } else if n_done % d_step == 0 {
+                    } else if n_done.is_multiple_of(d_step) {
                         print!("{}", if iter_ok { "." } else { "x" });
                     }
                 }
@@ -2423,9 +2429,9 @@ impl Interpreter {
                     samples.push(rv);
                 }
                 if show_dots {
-                    if n_done % d_label == 0 {
+                    if n_done.is_multiple_of(d_label) {
                         print!("{}", fmt_int_commas(n_done));
-                    } else if n_done % d_step == 0 {
+                    } else if n_done.is_multiple_of(d_step) {
                         print!("{}", if iter_ok { "." } else { "x" });
                     }
                 }
@@ -2754,7 +2760,7 @@ impl Interpreter {
             .unwrap_or_default();
         let n_strata = ds_char("N_strata")
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .or_else(|| if strata_vars.is_empty() { None } else { Some(0) });
+            .or(if strata_vars.is_empty() { None } else { Some(0) });
         let rngstate_str = ds_char("rngstate").unwrap_or_default();
         let default_title = if enumerate {
             "Enumeration permutation results"
@@ -3455,8 +3461,8 @@ impl Interpreter {
                     const WEBB: [f64; 6] = [
                         -1.224744871391589,
                         -1.0,
-                        -0.7071067811865476,
-                        0.7071067811865476,
+                        -std::f64::consts::FRAC_1_SQRT_2,
+                        std::f64::consts::FRAC_1_SQRT_2,
                         1.0,
                         1.224744871391589,
                     ];
@@ -4259,7 +4265,7 @@ impl Interpreter {
         let mut prev_r2 = 0.0_f64;
         let mut prev_ll = f64::NAN;
         let mut prev_df_m = 0usize;
-        let mut wald_rows: Vec<(usize, f64, usize, usize, f64, f64, Option<f64>)> = Vec::new();
+        let mut wald_rows: Vec<WaldRow> = Vec::new();
         let mut lr_rows: Vec<(usize, f64, f64, usize, f64, f64, f64)> = Vec::new();
 
         for (bi, blk) in blocks.iter().enumerate() {
@@ -4726,7 +4732,7 @@ impl Interpreter {
             let (tail_no_w, weight_raw) = split_weight_clause(&tail)?;
             let (_, qualifiers) = split_qualifiers(&tail_no_w)?;
             let mut m = self.selected_mask(&orig_ds, &qualifiers)?;
-            let dep_col = orig_ds.column_index(&depvar)?;
+            let dep_col = orig_ds.column_index(depvar)?;
             let w_col = match &weight_raw {
                 Some((_, wvar)) => Some(orig_ds.column_index(wvar)?),
                 None => None,
@@ -5270,7 +5276,7 @@ impl Interpreter {
                 } else {
                     crate::regression::normal_inv_cdf(0.5 + self.level / 200.0)
                 };
-                for j in 0..reg.coefs.len().min(pnames.len()) {
+                for (j, pname) in pnames.iter().enumerate().take(reg.coefs.len()) {
                     let b = reg.coefs[j];
                     let se = reg.ses[j];
                     let stat = if se > 0.0 { b / se } else { 0.0 };
@@ -5287,7 +5293,7 @@ impl Interpreter {
                     };
                     let mut line = format!(
                         "{:>12} {:>12} {:>10} {:>8.2}",
-                        pnames[j],
+                        pname,
                         format_with_stata_fmt(cb, cformat_opt.as_deref(), false),
                         format_with_stata_fmt(cse, cformat_opt.as_deref(), false),
                         stat
@@ -6707,7 +6713,7 @@ impl Interpreter {
         }
         let se_m: Vec<f64> = (0..k).map(|i| v_m[i][i].max(0.0).sqrt()).collect();
 
-        let df = df_opt.or_else(|| if reg.df_r > 0 { Some(reg.df_r as f64) } else { None });
+        let df = df_opt.or(if reg.df_r > 0 { Some(reg.df_r as f64) } else { None });
         let alpha = 1.0 - level / 100.0;
         let crit_unadj = match df {
             Some(d) => t_inv_two_sided(alpha, d),
@@ -6946,7 +6952,7 @@ impl Interpreter {
         self.r_matrices.insert("L".to_string(), l_mat.clone());
         self.r_matrices.insert(
             "k_groups".to_string(),
-            vec_to_row_matrix(&[k_groups as f64], &[term_header.clone()]),
+            vec_to_row_matrix(&[k_groups as f64], std::slice::from_ref(&term_header)),
         );
 
         // Post e(b) and e(V) if requested (always for pwmean)

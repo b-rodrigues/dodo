@@ -154,7 +154,7 @@ impl Dataset {
                     },
                     Value::String(value) => Cell::String(value.to_string()),
                     Value::LongStringRef(lref) => {
-                        strl_refs.push((rows.len(), row.len(), lref.clone()));
+                        strl_refs.push((rows.len(), row.len(), *lref));
                         Cell::String(String::new())
                     }
                 };
@@ -177,7 +177,11 @@ impl Dataset {
                     let text = ls
                         .data_str(encoding)
                         .map(|c| c.into_owned())
-                        .unwrap_or_else(|| String::from_utf8_lossy(ls.data()).into_owned());
+                        .unwrap_or_else(|| {
+                            String::from_utf8_lossy(ls.data())
+                                .trim_end_matches('\0')
+                                .to_string()
+                        });
                     rows[row_idx][col_idx] = Cell::String(text);
                 }
             }

@@ -33,28 +33,28 @@ pub struct ReplOptions {
 /// Canonical implemented Stata commands used for completion & syntax highlighting.
 pub const STATA_COMMANDS: &[&str] = &[
     "about", "acprplot", "adopath", "alpha", "ameans", "anova", "append", "areg", "args",
-    "assert", "assertnested", "avplot", "avplots", "bayesboot", "bcskew0", "betareg", "binreg", "biprobit",
+    "assert", "assertnested", "avplot", "avplots", "bayesboot", "bcal", "bcskew0", "betareg", "binreg", "biprobit",
     "bitest", "bitesti", "bootstrap", "boxcox", "break", "brier", "browse", "bsample", "bsqreg",
     "bstat", "by", "bysort", "capture", "cat", "cc", "cchart", "cci", "cd", "centile", "cf",
-    "cfprobit", "cfregress", "char", "churdle", "ci", "cii", "clear", "c_local", "clogit",
+    "cfprobit", "cfregress", "changeeol", "char", "checksum", "churdle", "ci", "cii", "clear", "c_local", "clogit",
     "cloglog", "clonevar", "cls", "cluster", "cnsreg", "codebook", "collapse", "collect",
     "compare", "compress", "confirm", "constraint", "continue", "contract", "contrast", "copy",
-    "correlate", "count", "cpoisson", "cprplot", "cs", "cscript", "csi", "cumul", "cusum", "cwf",
+    "corr2data", "correlate", "count", "cpoisson", "cprplot", "cross", "cs", "cscript", "csi", "cumul", "cusum", "cwf",
     "datasignature", "decode", "demandsys", "describe", "destring", "dfbeta", "dfuller",
-    "didregress", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
-    "dtable", "duplicates", "dydx", "egen", "eivreg", "else", "encode", "end", "erase", "ereturn",
+    "didregress", "dir", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
+    "dtable", "duplicates", "dydx", "dyngen", "egen", "eivreg", "else", "encode", "end", "erase", "ereturn",
     "error", "esize", "esizei", "estat", "est_expand", "estimates", "etable", "exit", "exlogistic",
     "expand", "expandcl", "expoisson", "export", "factor", "file", "filefilter", "fillin",
     "findfile", "foreach", "forecast", "format", "forvalues", "fp", "fracplot", "fracpred",
-    "fracreg", "frame", "frames", "frget", "frlink", "frontier", "fvexpand", "fvrevar", "fvset",
+    "fracreg", "frame", "frames", "fralias", "frget", "frlink", "frunalias", "frontier", "fvexpand", "fvrevar", "fvset",
     "generate", "getmata", "gettoken", "gladder", "glm", "global", "gmm", "gnbreg", "graph",
     "gsort", "hausman", "heckman", "heckoprobit", "heckpoisson", "heckprobit", "help",
-    "hetoprobit", "hetprobit", "hetregress", "histogram", "icc", "if", "import", "include",
-    "infile", "input", "insheet", "inspect", "integ", "intreg", "ipolate", "iqreg", "ir", "iri",
+    "hetoprobit", "hetprobit", "hetregress", "hexdump", "histogram", "icc", "if", "import", "include",
+    "infile", "infix", "input", "insheet", "insobs", "inspect", "integ", "intreg", "ipolate", "iqreg", "ir", "iri",
     "isid", "istdize", "ivfprobit", "ivpoisson", "ivprobit", "ivqregress", "ivregress", "ivtobit",
     "jackknife", "joinby", "kappa", "kapwgt", "kdensity", "keep", "ksmirnov", "ktau", "kwallis",
-    "label", "ladder", "levelsof", "lincom", "line", "linktest", "list", "lmbuild", "lnskew0",
-    "local", "log", "logistic", "logit", "loneway", "lowess", "lpoly", "lroc", "lrtest", "lsens",
+    "label", "labelbook", "ladder", "levelsof", "lincom", "line", "linktest", "list", "lmbuild", "lnskew0",
+    "local", "log", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "ls", "lsens",
     "lv", "lvr2plot", "macro", "makespline", "margins", "marginsplot", "mark", "markout",
     "marksample", "mata", "mat_capp", "matlist", "matrix", "mcc", "mcci", "mean", "median",
     "melogit", "mepoisson", "merge", "mfp", "mhodds", "mi", "misstable", "mkdir", "mkf", "mkmat",
@@ -62,28 +62,28 @@ pub const STATA_COMMANDS: &[&str] = &[
     "move", "mprobit", "mvdecode", "mvencode", "mvreg", "nbreg", "nestreg", "newey", "nl", "nlcom",
     "nlsur", "noisily", "notes", "npgraph", "npregress", "nptrend", "numlist", "ologit", "oneway",
     "oprobit", "opts_exclusive", "order", "orthog", "orthpoly", "outfile", "outsheet", "parse",
-    "pause", "pchart", "pcorr", "permute", "pkcollapse", "pkcross", "pkequiv", "pkexamine",
+    "pause", "pchart", "pcorr", "pctile", "permute", "pkcollapse", "pkcross", "pkequiv", "pkexamine",
     "pkshape", "pksumm", "pnorm", "post", "postclose", "postfile", "power", "pperron", "prais",
     "predict", "predictnl", "preserve", "print", "printer", "program", "proportion", "prtest",
     "prtesti", "putexcel", "putmata", "pwcompare", "pwcorr", "pwd", "pwf", "pwmean", "qladder",
-    "qreg", "query", "quietly", "quit", "range", "ranksum", "ratio", "rchart", "rcof", "recast",
+    "qreg", "qqplot", "query", "quietly", "quit", "range", "ranksum", "ratio", "rchart", "rcof", "recast",
     "recode", "reg3", "regress", "rename", "replace", "reri", "reshape", "restore", "return",
     "rmdir", "robvar", "roccomp", "rocfit", "rocgold", "rocreg", "rocregplot", "roctab", "rolling",
-    "rreg", "run", "runtest", "rvfplot", "rvpplot", "rwgen", "save", "scalar", "scatter", "scobit",
-    "sdtest", "sdtesti", "separate", "serrbar", "set", "set_defaults", "sfrancia", "shewhart",
-    "signrank", "signtest", "simulate", "sktest", "slogit", "smooth", "sort", "spearman",
-    "spikeplot", "split", "sqreg", "sreturn", "stack", "statsby", "stcox", "stdescribe", "stem",
+    "rreg", "run", "runtest", "rvfplot", "rvpplot", "rwgen", "sample", "save", "scalar", "scatter", "scobit",
+    "sdtest", "sdtesti", "separate", "serrbar", "set", "set_defaults", "sfrancia", "shell", "shewhart",
+    "signrank", "signtest", "simulate", "sktest", "slogit", "smooth", "snapshot", "sort", "spearman",
+    "spikeplot", "split", "splitsample", "sqreg", "sreturn", "stack", "statsby", "stcox", "stdescribe", "stem",
     "stepwise", "stmh", "stphplot", "strate", "sts", "stset", "stsplit", "stsum", "suest",
     "summarize", "sunflower", "sureg", "svmat", "svy", "svyset", "swilk", "symmetry", "symmi",
     "syntax", "sysdir", "sysuse", "tab1", "tab2", "tabdisp", "tabi", "table", "tabodds", "tabstat",
     "tabulate", "teffects", "tempfile", "tempname", "tempvar", "test", "testnl", "testparm",
     "tetrachoric", "timer", "tnbreg", "tobit", "tokenize", "tostring", "total", "tpoisson",
     "translate", "translator", "transmap", "truncreg", "tsappend", "tsfill", "tsline", "tsreport",
-    "tsset", "tsunab", "ttest", "ttesti", "twoway", "type", "unopvarlist", "update", "use", "var",
-    "varsoc", "version", "view", "vwls", "webuse", "which", "while", "wildbootstrap", "xchart",
+    "tsset", "tsunab", "ttest", "ttesti", "twoway", "type", "unopvarlist", "unzipfile", "update", "use", "var",
+    "varsoc", "varmanage", "version", "view", "vl", "vwls", "webuse", "which", "while", "wildbootstrap", "xchart",
     "xi", "xpose", "xtcloglog", "xtdescribe", "xtdidregress", "xtgee", "xtgls", "xtile",
     "xtivreg", "xtlogit", "xtmixed", "xtpoisson", "xtreg", "xtregar", "xtset", "zinb", "ziologit",
-    "zioprobit", "zip", "ztest", "ztesti",
+    "zioprobit", "zip", "zipfile", "ztest", "ztesti",
 ];
 
 const DOT_COMMANDS: &[(&str, &str)] = &[
@@ -1025,6 +1025,17 @@ impl MultilineState {
         let trimmed = line.trim();
         let lower = trimmed.to_ascii_lowercase();
 
+        // Full-line `*` comments cannot open braces, block comments, or continuations.
+        // Skip only at the start of a logical line (not on a `///` continuation where `*` is multiplication).
+        if !self.line_cont
+            && !self.in_block_comment
+            && !self.in_input
+            && !self.in_mata
+            && trimmed.starts_with('*')
+        {
+            return;
+        }
+
         // Check `///` continuation outside block comments & input data
         if !self.in_block_comment && !self.in_input {
             let mut in_dq = false;
@@ -1040,7 +1051,11 @@ impl MultilineState {
                 {
                     has_triple = true;
                     break;
-                } else if !in_dq && idx + 1 < bytes.len() && &bytes[idx..idx + 2] == b"//" {
+                } else if !in_dq
+                    && idx + 1 < bytes.len()
+                    && &bytes[idx..idx + 2] == b"//"
+                    && (idx == 0 || bytes[idx - 1].is_ascii_whitespace())
+                {
                     break;
                 }
                 idx += 1;
@@ -1050,31 +1065,61 @@ impl MultilineState {
             self.line_cont = false;
         }
 
+        let lower_nocomment = {
+            let mut in_dq = false;
+            let mut cut = lower.len();
+            let bytes = lower.as_bytes();
+            let mut idx = 0usize;
+            while idx < bytes.len() {
+                if bytes[idx] == b'"' {
+                    in_dq = !in_dq;
+                } else if !in_dq
+                    && idx + 1 < bytes.len()
+                    && &bytes[idx..idx + 2] == b"//"
+                    && (idx == 0 || bytes[idx - 1].is_ascii_whitespace())
+                {
+                    cut = idx;
+                    break;
+                }
+                idx += 1;
+            }
+            lower[..cut].trim()
+        };
+
         if self.in_input {
-            if lower == "end" {
+            if lower_nocomment == "end" {
                 self.in_input = false;
             }
             return;
         }
         if self.in_mata {
-            if lower == "end" {
+            if lower_nocomment == "end" || lower_nocomment == "end mata" {
                 self.in_mata = false;
             }
             return;
         }
         if !self.in_block_comment {
-            if lower.starts_with("program define ")
-                || lower.starts_with("prog def ")
-                || lower.starts_with("prog define ")
-            {
+            let is_prog_def = {
+                let mut parts = lower_nocomment.split_whitespace();
+                match (parts.next(), parts.next()) {
+                    (Some("program" | "prog" | "progr" | "progra" | "pr"), Some(second)) => {
+                        !matches!(second, "dir" | "drop" | "list" | "l")
+                    }
+                    _ => false,
+                }
+            };
+            if is_prog_def {
                 self.in_program = true;
-            } else if lower == "mata" {
+            } else if lower_nocomment == "mata" || lower_nocomment == "mata:" {
                 self.in_mata = true;
                 return;
-            } else if lower == "input" || lower.starts_with("input ") {
+            } else if lower_nocomment == "input"
+                || lower_nocomment.starts_with("input ")
+                || lower_nocomment.starts_with("input,")
+            {
                 self.in_input = true;
                 return;
-            } else if self.in_program && lower == "end" {
+            } else if self.in_program && lower_nocomment == "end" {
                 self.in_program = false;
                 return;
             }
@@ -1100,7 +1145,10 @@ impl MultilineState {
                 continue;
             }
             if !in_dq {
-                if i + 1 < bytes.len() && &bytes[i..i + 2] == b"//" {
+                if i + 1 < bytes.len()
+                    && &bytes[i..i + 2] == b"//"
+                    && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+                {
                     break;
                 }
                 if i + 1 < bytes.len() && &bytes[i..i + 2] == b"/*" {
@@ -1186,7 +1234,7 @@ fn handle_dot_command(
                 println!("(no variables matched '{arg}')");
                 return false;
             }
-            println!("{:<20} {:<8} {:<12} {}", "Variable", "Type", "Format", "Label");
+            println!("{:<20} {:<8} {:<12} Label", "Variable", "Type", "Format");
             println!("{}", "-".repeat(64));
             for v in &shown {
                 println!("{:<20} {:<8} {:<12} {}", v.name, v.storage_type, v.format, v.label);
@@ -1292,17 +1340,8 @@ fn handle_dot_command(
                 eprintln!("Usage: .run <file.do>");
                 return false;
             }
-            let unquoted = arg.trim_matches('"');
-            let path = {
-                let p = PathBuf::from(unquoted);
-                if p.is_absolute() {
-                    p
-                } else {
-                    interp.repl_snapshot().cwd.join(p)
-                }
-            };
             let t0 = Instant::now();
-            if let Err(err) = interp.run_file(&path) {
+            if let Err(err) = interp.run_repl_do(arg) {
                 print_repl_error(&err, opts.color);
             } else if opts.timing {
                 print_timing(t0.elapsed().as_secs_f64(), opts.color);
@@ -1713,6 +1752,50 @@ mod tests {
         st.feed_line("foreach v of varlist a b {");
         assert!(st.is_continuation());
         st.feed_line(r#"  display "{not a brace""#);
+        assert!(st.is_continuation());
+        st.feed_line("}");
+        assert!(!st.is_continuation());
+
+        st.feed_line("input, automatic");
+        assert!(st.is_continuation());
+        assert_eq!(st.prompt_tag(), "data> ");
+        st.feed_line("end");
+        assert!(!st.is_continuation());
+
+        st.feed_line("copy https://example.com/a.dta . ///");
+        assert!(st.is_continuation());
+        st.feed_line("  , replace");
+        assert!(!st.is_continuation());
+
+        st.feed_line("mata:");
+        assert!(st.is_continuation());
+        st.feed_line("end // leave mata");
+        assert!(!st.is_continuation());
+
+        st.feed_line("program myprog");
+        assert!(st.is_continuation());
+        st.feed_line("end // end myprog");
+        assert!(!st.is_continuation());
+
+        st.feed_line("program dir");
+        assert!(!st.is_continuation());
+
+        st.feed_line("* note {");
+        assert!(!st.is_continuation());
+
+        st.feed_line("* /* comment opener in star comment");
+        assert!(!st.is_continuation());
+
+        st.feed_line("gen y = a ///");
+        assert!(st.is_continuation());
+        st.feed_line("    * b ///");
+        assert!(st.is_continuation());
+        st.feed_line("    + c");
+        assert!(!st.is_continuation());
+
+        st.feed_line("if a ///");
+        assert!(st.is_continuation());
+        st.feed_line("    * b > 0 {");
         assert!(st.is_continuation());
         st.feed_line("}");
         assert!(!st.is_continuation());

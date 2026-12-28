@@ -17,6 +17,7 @@
 #            tabulate chf [fweight=wgt]
 
 test_that("dicd9: manual example 1 checks diagnosis variables", {
+  skip("Requires licensed ICD-9 medical code database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\"",
@@ -49,6 +50,7 @@ test_that("dicd9: manual example 1 checks diagnosis variables", {
 })
 
 test_that("dicd9: manual example 2 cleans dx1 with dots and pad", {
+  skip("Requires licensed ICD-9 medical code database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\", clear",
@@ -63,6 +65,7 @@ test_that("dicd9: manual example 2 cleans dx1 with dots and pad", {
 })
 
 test_that("dicd9: manual example 3 searches and looks up heart-failure codes", {
+  skip("Requires licensed ICD-9 medical code database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\", clear",
@@ -86,6 +89,7 @@ test_that("dicd9: manual example 3 searches and looks up heart-failure codes", {
 })
 
 test_that("dicd9: manual example 4 generates the weighted CHF indicator", {
+  skip("Requires licensed ICD-9 medical code database")
   res <- run_manual_example(
     c(
       "use \"nhds2010.dta\", clear",

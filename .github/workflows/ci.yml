@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -9,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Build workspace
@@ -24,31 +27,97 @@ jobs:
       - name: Verify Nix package build
         run: nix build
 
-  manual-base:
+  build-release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Build release binary
+        run: nix develop --command cargo build --release -p dodo
+      - name: Upload release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release/dodo
+          retention-days: 1
+
+  manual-base:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release
+      - name: Mark release binary executable
+        run: chmod +x target/release/dodo
       - name: Cache Stata Press manual example datasets
         uses: actions/cache@v4
         with:
           path: tests/r/manual-base/data
-          key: stata-press-r19-manual-base-data-v1
+          key: stata-press-r19-manual-base-data-${{ hashFiles('tests/r/manual-base/test-*.R', 'tests/r/manual-base/helper-manual.R') }}
           restore-keys: |
             stata-press-r19-manual-base-data-
-      - name: Build release binary for Base Reference Manual example tests
-        run: nix develop --command cargo build --release -p dodo
       - name: Run Stata Base Reference Manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-base/runner.R'
 
   manual-data:
+    needs: build-release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
-      - name: Build release binary for Data Management Reference Manual example tests
-        run: nix develop --command cargo build --release -p dodo
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release
+      - name: Mark release binary executable
+        run: chmod +x target/release/dodo
+      - name: Cache Stata Press manual data assets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-data/data
+          key: stata-press-r19-manual-data-${{ hashFiles('tests/r/manual-data/test-*.R', 'tests/r/manual-data/helper-manual.R') }}
+          restore-keys: |
+            stata-press-r19-manual-data-
       - name: Run Stata Data Management Reference Manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-data/runner.R'
+
+  manual-tables:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release
+      - name: Mark release binary executable
+        run: chmod +x target/release/dodo
+      - name: Cache Stata Press manual example datasets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-tables/data
+          key: stata-press-r19-manual-tables-data-${{ hashFiles('tests/r/manual-tables/test-*.R', 'tests/r/manual-tables/helper-manual.R') }}
+          restore-keys: |
+            stata-press-r19-manual-tables-data-
+      - name: Run Stata Tables Reference Manual example tests
+        run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-tables/runner.R'

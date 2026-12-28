@@ -43,8 +43,11 @@ test_that("dipolate: manual example 2 interpolates within magazine groups", {
   res <- run_manual_example(
     c(
       "use \"ipolxmpl2.dta\", clear",
+      "count if missing(circ)",
+      "display \"NBEFORE=\" r(N)",
       "by magazine: ipolate circ year, gen(icirc)",
-      "display \"NMISS=\" missing(icirc)",
+      "count if missing(icirc)",
+      "display \"NMISS=\" r(N)",
       "sort magazine year"
     ),
     data = c("ipolxmpl2")
@@ -52,6 +55,7 @@ test_that("dipolate: manual example 2 interpolates within magazine groups", {
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
+  expect_identical(manual_num(res, "NBEFORE"), 30)
   expect_identical(manual_num(res, "NMISS"), 0)
 })
 

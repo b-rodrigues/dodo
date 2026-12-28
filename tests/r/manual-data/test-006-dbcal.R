@@ -22,7 +22,19 @@ test_that("dbcal: manual example 1 checks, describes, and creates business calen
       "use \"sp500.dta\", clear",
       "bcal create sp500, from(date) purpose(S&P 500 for 2001) generate(bizdate)"
     ),
-    data = c("sp500")
+    data = c("sp500"),
+    files = list("simple.stbcal" = c(
+      "*! version 1.0.0",
+      "* simple.stbcal",
+      "version 19.5",
+      "purpose \"Example for manual\"",
+      "dateformat dmy",
+      "range 01nov2011 30nov2011",
+      "centerdate 01nov2011",
+      "omit dayofweek (Sa Su)",
+      "omit date 24nov2011",
+      "omit date 25nov2011"
+    ))
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 

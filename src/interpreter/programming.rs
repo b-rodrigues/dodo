@@ -1705,7 +1705,9 @@ impl Interpreter {
                 let env = self.scalar_env();
                 let val = evaluate(expr_buf.trim(), &env)?;
                 if let Some(fmt) = fmt_spec {
-                    out.extend_from_slice(format_cell_with_stata_fmt(&val, &fmt).as_bytes());
+                    out.extend_from_slice(
+                        format_cell_with_stata_fmt_in_dir(&val, &fmt, Some(&self.cwd)).as_bytes(),
+                    );
                 } else {
                     match val {
                         Cell::Number(n) => out.extend_from_slice(format_stata_number(n).as_bytes()),
@@ -2434,6 +2436,35 @@ impl Interpreter {
                     "vecdiag" => {
                         let m = self.eval_matrix_expr(args_str)?;
                         return m.vecdiag();
+                    }
+                    "vech" => {
+                        let m = self.eval_matrix_expr(args_str)?;
+                        if m.rows != m.cols {
+                            return Err(rc_err(505, "vech() requires a square matrix"));
+                        }
+                        let n = m.rows;
+                        let mut data = Vec::with_capacity(n * (n + 1) / 2);
+                        let mut row_names = Vec::with_capacity(n * (n + 1) / 2);
+                        for j in 0..n {
+                            let cname = m
+                                .col_names
+                                .get(j)
+                                .cloned()
+                                .unwrap_or_else(|| format!("c{}", j + 1));
+                            for i in j..n {
+                                let rname = m
+                                    .row_names
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("r{}", i + 1));
+                                data.push(m.get(i, j));
+                                row_names.push(format!("{cname}:{rname}"));
+                            }
+                        }
+                        let mut out = StataMatrix::new(data.len(), 1, data);
+                        out.row_names = row_names;
+                        out.col_names = vec!["c1".to_string()];
+                        return Ok(out);
                     }
                     "syminv" | "invsym" | "inv" => {
                         let m = self.eval_matrix_expr(args_str)?;
@@ -4138,7 +4169,13 @@ impl Interpreter {
         let (first_tok, after_fmt) = split_word(trimmed);
         if first_tok.starts_with('%') && !after_fmt.trim().is_empty() {
             match evaluate(after_fmt.trim(), &env) {
-                Ok(cell) => return Ok(format_cell_with_stata_fmt(&cell, first_tok)),
+                Ok(cell) => {
+                    return Ok(format_cell_with_stata_fmt_in_dir(
+                        &cell,
+                        first_tok,
+                        Some(&self.cwd),
+                    ));
+                }
                 Err(msg) if msg.contains("is not supported") => return Err(msg),
                 Err(_) => {}
             }
@@ -4290,7 +4327,7 @@ impl Interpreter {
                 if let Ok(cell) = evaluate(after.trim(), &env) {
                     return Some(format!(
                         "{prefix_out}{}",
-                        format_cell_with_stata_fmt(&cell, tok)
+                        format_cell_with_stata_fmt_in_dir(&cell, tok, Some(&self.cwd))
                     ));
                 }
             }
@@ -5963,7 +6000,18 @@ impl Interpreter {
                         return Err(rc_err(198, format!("option {opt} not allowed")));
                     }
                 }
-                let loaded: Vec<(String, Option<Dataset>)> = read_dtas(&path)?
+                let all_entries: Vec<(String, Option<Dataset>)> = read_dtas(&path)?;
+                if let Some(ref list) = req_frames {
+                    for rf in list {
+                        if !all_entries.iter().any(|(n, _)| n == rf) {
+                            return Err(rc_err(
+                                111,
+                                format!("frame {rf} not found in {}", path.display()),
+                            ));
+                        }
+                    }
+                }
+                let loaded: Vec<(String, Option<Dataset>)> = all_entries
                     .into_iter()
                     .filter(|(n, _)| match &req_frames {
                         Some(list) => list.iter().any(|f| f == n),
@@ -6151,7 +6199,7 @@ impl Interpreter {
         let (sub, varlist_str) = split_word(main.trim());
         let sub_low = sub.to_ascii_lowercase();
         if !matches!(sub_low.as_str(), "1:1" | "m:1") {
-            return Err(subcommand_err("frlink", &sub));
+            return Err(subcommand_err("frlink", sub));
         }
         let is_one_to_one = sub_low == "1:1";
 
@@ -6825,7 +6873,7 @@ impl Interpreter {
         quiet: bool,
     ) -> Result<(), String> {
         use dta::stata::dta::characteristic::CharacteristicTarget;
-        let strip_smcl = |s: &str| -> String {
+        let strip_smcl_display = |s: &str| -> String {
             let mut out = String::with_capacity(s.len());
             let mut chars = s.chars().peekable();
             while let Some(ch) = chars.next() {
@@ -6842,6 +6890,10 @@ impl Interpreter {
                     if found_close {
                         if let Some(colon) = buf.find(':') {
                             out.push_str(buf[colon + 1..].trim());
+                        } else {
+                            out.push('{');
+                            out.push_str(&buf);
+                            out.push('}');
                         }
                     } else {
                         out.push('{');
@@ -6888,11 +6940,14 @@ impl Interpreter {
             }
         };
         let resolve_target = |ds: &Dataset, tok: &str| -> Result<CharacteristicTarget, String> {
-            if tok.eq_ignore_ascii_case("_dta") || tok.eq_ignore_ascii_case("dta") {
+            if tok.eq_ignore_ascii_case("_dta") {
+                Ok(CharacteristicTarget::Dataset)
+            } else if let Ok(idx) = ds.column_index(tok) {
+                Ok(CharacteristicTarget::Variable(ds.variables[idx].name.clone()))
+            } else if tok.eq_ignore_ascii_case("dta") {
                 Ok(CharacteristicTarget::Dataset)
             } else {
-                let idx = ds.column_index(tok)?;
-                Ok(CharacteristicTarget::Variable(ds.variables[idx].name.clone()))
+                Err(rc_err(111, format!("variable {tok} not found")))
             }
         };
         let collect_notes = |ds: &Dataset, filter_target: Option<&CharacteristicTarget>| -> Vec<(String, Vec<(usize, String)>)> {
@@ -6935,7 +6990,7 @@ impl Interpreter {
                 .find(':')
                 .ok_or_else(|| rc_err(198, "notes replace requires ':'"))?;
             let lhs = after_sub[..colon_pos].trim();
-            let rhs = expand_ts(&strip_smcl(after_sub[colon_pos + 1..].trim()));
+            let rhs = expand_ts(after_sub[colon_pos + 1..].trim());
             let parts: Vec<&str> = lhs.split_whitespace().collect();
             if parts.len() != 3 || !parts[1].eq_ignore_ascii_case("in") {
                 return Err(rc_err(198, "notes replace syntax: notes replace <var|_dta> in <#> : <text>"));
@@ -6973,19 +7028,53 @@ impl Interpreter {
                         });
                     } else {
                         for tok in split_names(arg) {
-                            let target = if tok.eq_ignore_ascii_case("_dta") || tok.eq_ignore_ascii_case("dta") {
-                                CharacteristicTarget::Dataset
-                            } else {
-                                let resolved = ds
-                                    .column_index(&tok)
-                                    .map(|i| ds.variables[i].name.clone())
-                                    .unwrap_or(tok);
-                                CharacteristicTarget::Variable(resolved)
-                            };
+                            let target = resolve_target(ds, &tok)?;
                             ds.characteristics.retain(|c| {
                                 !(c.target() == &target && c.name().starts_with("note"))
                             });
                         }
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        // Handle `notes renumber [<var|_dta>]`
+        if sub_low == "renumber" || sub_low == "renum" || sub_low == "renu" || sub_low == "ren" {
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let arg = after_sub.trim();
+            let targets: Vec<CharacteristicTarget> = if arg.is_empty() || arg.eq_ignore_ascii_case("_all") {
+                let mut seen: Vec<CharacteristicTarget> = Vec::new();
+                for c in &ds.characteristics {
+                    if c.name().starts_with("note") && c.name() != "note0" && !seen.contains(c.target()) {
+                        seen.push(c.target().clone());
+                    }
+                }
+                seen
+            } else {
+                let mut v = Vec::new();
+                for tok in split_names(arg) {
+                    v.push(resolve_target(ds, &tok)?);
+                }
+                v
+            };
+            for target in targets {
+                let mut notes: Vec<(usize, String)> = ds
+                    .characteristics
+                    .iter()
+                    .filter(|c| c.target() == &target && c.name().starts_with("note") && c.name() != "note0")
+                    .filter_map(|c| c.name()[4..].parse::<usize>().ok().map(|n| (n, c.value().to_string())))
+                    .collect();
+                notes.sort_by_key(|(n, _)| *n);
+                ds.characteristics
+                    .retain(|c| !(c.target() == &target && c.name().starts_with("note")));
+                if !notes.is_empty() {
+                    ds.set_characteristic(target.clone(), "note0", &notes.len().to_string())?;
+                    for (i, (_, txt)) in notes.into_iter().enumerate() {
+                        ds.set_characteristic(target.clone(), &format!("note{}", i + 1), &txt)?;
                     }
                 }
             }
@@ -7005,7 +7094,7 @@ impl Interpreter {
                         if !matches.is_empty() {
                             println!("{tname}:");
                             for (n, txt) in matches {
-                                println!("{:>4}.  {txt}", n);
+                                println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                             }
                         }
                     }
@@ -7034,7 +7123,7 @@ impl Interpreter {
         };
 
         if let (Some(target_name), Some(raw_text)) = (target_opt, text_opt) {
-            let note_text = expand_ts(&strip_smcl(&raw_text));
+            let note_text = expand_ts(&raw_text);
             let ds = self
                 .dataset
                 .as_mut()
@@ -7054,22 +7143,28 @@ impl Interpreter {
         }
 
         // Handle `notes`, `notes list`, `notes <var|_dta> [in <#>]`
-        if !quiet {
-            if let Some(ds) = &self.dataset {
-                if sub_low.is_empty() || sub_low == "list" || sub_low == "l" {
-                    let arg = if sub_low.is_empty() { "" } else { after_sub.trim() };
-                    let (ft, only_num) = if arg.is_empty() {
-                        (None, None)
+        if let Some(ds) = &self.dataset {
+            if sub_low.is_empty() || sub_low == "list" || sub_low == "l" {
+                let arg = if sub_low.is_empty() { "" } else { after_sub.trim() };
+                let (ft, only_num) = if arg.is_empty() {
+                    (None, None)
+                } else {
+                    let parts: Vec<&str> = arg.split_whitespace().collect();
+                    let t = resolve_target(ds, parts[0])?;
+                    let n = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                        Some(
+                            parts[2]
+                                .parse::<usize>()
+                                .map_err(|_| rc_err(198, format!("invalid note number: {}", parts[2])))?,
+                        )
+                    } else if parts.len() > 1 {
+                        return Err(rc_err(198, format!("invalid notes list syntax: {arg}")));
                     } else {
-                        let parts: Vec<&str> = arg.split_whitespace().collect();
-                        let t = resolve_target(ds, parts[0]).ok();
-                        let n = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
-                            parts[2].parse::<usize>().ok()
-                        } else {
-                            None
-                        };
-                        (t, n)
+                        None
                     };
+                    (Some(t), n)
+                };
+                if !quiet {
                     for (tname, items) in collect_notes(ds, ft.as_ref()) {
                         let shown: Vec<_> = match only_num {
                             Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
@@ -7078,33 +7173,44 @@ impl Interpreter {
                         if !shown.is_empty() {
                             println!("{tname}:");
                             for (n, txt) in shown {
-                                println!("{:>4}.  {txt}", n);
+                                println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                             }
                         }
                     }
+                }
+            } else {
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                let t = resolve_target(ds, parts[0]).map_err(|_| {
+                    rc_err(198, format!("unknown notes subcommand or variable: {}", parts[0]))
+                })?;
+                let only_num = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
+                    Some(
+                        parts[2]
+                            .parse::<usize>()
+                            .map_err(|_| rc_err(198, format!("invalid note number: {}", parts[2])))?,
+                    )
+                } else if parts.len() > 1 {
+                    return Err(rc_err(198, format!("invalid notes syntax: {trimmed}")));
                 } else {
-                    let parts: Vec<&str> = trimmed.split_whitespace().collect();
-                    if let Ok(t) = resolve_target(ds, parts[0]) {
-                        let only_num = if parts.len() == 3 && parts[1].eq_ignore_ascii_case("in") {
-                            parts[2].parse::<usize>().ok()
-                        } else {
-                            None
+                    None
+                };
+                if !quiet {
+                    for (tname, items) in collect_notes(ds, Some(&t)) {
+                        let shown: Vec<_> = match only_num {
+                            Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
+                            None => items,
                         };
-                        for (tname, items) in collect_notes(ds, Some(&t)) {
-                            let shown: Vec<_> = match only_num {
-                                Some(n) => items.into_iter().filter(|(k, _)| *k == n).collect(),
-                                None => items,
-                            };
-                            if !shown.is_empty() {
-                                println!("{tname}:");
-                                for (n, txt) in shown {
-                                    println!("{:>4}.  {txt}", n);
-                                }
+                        if !shown.is_empty() {
+                            println!("{tname}:");
+                            for (n, txt) in shown {
+                                println!("{:>4}.  {}", n, strip_smcl_display(&txt));
                             }
                         }
                     }
                 }
             }
+        } else if !sub_low.is_empty() && sub_low != "list" && sub_low != "l" {
+            return Err(rc_err(3, "no data in memory"));
         }
         Ok(())
     }
@@ -7444,67 +7550,172 @@ fn expand_fv_ts_varlist(
     Ok(result)
 }
 
+fn is_safe_dtas_frame_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    name.len() <= 32
+        && (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn write_dtas(path: &Path, entries: &[(String, Option<Dataset>)]) -> Result<(), String> {
     use std::io::Write;
-    let file = std::fs::File::create(path)
-        .map_err(|e| rc_err(603, format!("could not create {}: {e}", path.display())))?;
-    let mut zw = zip::ZipWriter::new(file);
-    let opts = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let manifest: String = entries
-        .iter()
-        .map(|(n, _)| n.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    zw.start_file("frames.manifest", opts)
-        .map_err(|e| format!("zip error: {e}"))?;
-    zw.write_all(manifest.as_bytes())
-        .map_err(|e| format!("zip error: {e}"))?;
-    let tmp_dir = std::env::temp_dir();
-    let pid = std::process::id();
-    for (idx, (name, ds_opt)) in entries.iter().enumerate() {
-        if let Some(ds) = ds_opt {
-            let tmp_path = tmp_dir.join(format!("dodo_dtas_w_{pid}_{idx}.dta"));
-            ds.to_dta(&tmp_path)?;
-            let bytes = std::fs::read(&tmp_path).map_err(|e| format!("tmp read error: {e}"))?;
-            let _ = std::fs::remove_file(&tmp_path);
-            zw.start_file(format!("{name}.dta"), opts)
-                .map_err(|e| format!("zip error: {e}"))?;
-            zw.write_all(&bytes)
-                .map_err(|e| format!("zip error: {e}"))?;
+    for (name, _) in entries {
+        if !is_safe_dtas_frame_name(name) {
+            return Err(rc_err(198, format!("invalid frame name '{name}'")));
         }
     }
-    zw.finish().map_err(|e| format!("zip error: {e}"))?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let tmp_archive = parent.join(format!(".dodo_dtas_{pid}_{nonce}.tmp"));
+    let write_res = (|| -> Result<(), String> {
+        let file = std::fs::File::create(&tmp_archive)
+            .map_err(|e| rc_err(603, format!("could not create {}: {e}", path.display())))?;
+        let mut zw = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let manifest: String = entries
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        zw.start_file("frames.manifest", opts)
+            .map_err(|e| format!("zip error: {e}"))?;
+        zw.write_all(manifest.as_bytes())
+            .map_err(|e| format!("zip error: {e}"))?;
+        for (idx, (name, ds_opt)) in entries.iter().enumerate() {
+            if let Some(ds) = ds_opt {
+                let tmp_path = parent.join(format!(".dodo_dtas_w_{pid}_{nonce}_{idx}.dta.tmp"));
+                let ds_res = ds.to_dta(&tmp_path);
+                let bytes_res = ds_res.and_then(|_| {
+                    std::fs::read(&tmp_path).map_err(|e| format!("tmp read error: {e}"))
+                });
+                let _ = std::fs::remove_file(&tmp_path);
+                let bytes = bytes_res?;
+                zw.start_file(format!("{name}.dta"), opts)
+                    .map_err(|e| format!("zip error: {e}"))?;
+                zw.write_all(&bytes)
+                    .map_err(|e| format!("zip error: {e}"))?;
+            }
+        }
+        zw.finish().map_err(|e| format!("zip error: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_archive);
+        return Err(err);
+    }
+    std::fs::rename(&tmp_archive, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_archive);
+        rc_err(603, format!("could not replace {}: {e}", path.display()))
+    })?;
     Ok(())
 }
 
 fn read_dtas(path: &Path) -> Result<Vec<(String, Option<Dataset>)>, String> {
     use std::io::Read;
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+    const MAX_DTAS_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+    const MAX_DTAS_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
     let file = std::fs::File::open(path)
         .map_err(|_| rc_err(601, format!("file {} not found", path.display())))?;
     let mut za = zip::ZipArchive::new(file)
         .map_err(|e| rc_err(610, format!("file {} not a valid .dtas archive: {e}", path.display())))?;
     let mut manifest = String::new();
-    za.by_name("frames.manifest")
-        .map_err(|_| rc_err(610, format!("file {} missing frames.manifest", path.display())))?
-        .read_to_string(&mut manifest)
-        .map_err(|e| format!("zip read error: {e}"))?;
+    {
+        let entry = za
+            .by_name("frames.manifest")
+            .map_err(|_| rc_err(610, format!("file {} missing frames.manifest", path.display())))?;
+        if entry.size() > MAX_MANIFEST_BYTES {
+            return Err(rc_err(610, "frames.manifest exceeds size limit"));
+        }
+        let mut limited = entry.take(MAX_MANIFEST_BYTES + 1);
+        limited
+            .read_to_string(&mut manifest)
+            .map_err(|e| rc_err(610, format!("zip read error: {e}")))?;
+        if manifest.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(rc_err(610, "frames.manifest exceeds size limit"));
+        }
+    }
+
     let tmp_dir = std::env::temp_dir();
     let pid = std::process::id();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let mut out = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+    let mut total_bytes: u64 = 0;
+
     for (idx, line) in manifest.lines().enumerate() {
         let name = line.trim();
         if name.is_empty() {
             continue;
         }
+        if !is_safe_dtas_frame_name(name) {
+            return Err(rc_err(
+                610,
+                format!("invalid frame name '{name}' in .dtas archive"),
+            ));
+        }
+        if !seen_names.insert(name.to_string()) {
+            return Err(rc_err(
+                610,
+                format!("duplicate frame '{name}' in .dtas archive"),
+            ));
+        }
         let dta_entry = format!("{name}.dta");
         let ds_opt = if let Ok(mut entry) = za.by_name(&dta_entry) {
+            let remaining = MAX_DTAS_TOTAL_BYTES.saturating_sub(total_bytes);
+            let entry_limit = remaining.min(MAX_DTAS_ENTRY_BYTES);
+            if entry.size() > entry_limit {
+                return Err(rc_err(
+                    610,
+                    format!("frame entry {dta_entry} exceeds extraction size limit"),
+                ));
+            }
             let mut bytes = Vec::new();
-            entry
+            (&mut entry)
+                .take(entry_limit.saturating_add(1))
                 .read_to_end(&mut bytes)
-                .map_err(|e| format!("zip read error: {e}"))?;
-            let tmp_path = tmp_dir.join(format!("dodo_dtas_r_{pid}_{idx}.dta"));
-            std::fs::write(&tmp_path, &bytes).map_err(|e| format!("tmp write error: {e}"))?;
+                .map_err(|e| rc_err(610, format!("zip read error: {e}")))?;
+            if bytes.len() as u64 > entry_limit {
+                return Err(rc_err(
+                    610,
+                    format!("frame entry {dta_entry} exceeds extraction size limit"),
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+
+            let mut tmp_file_and_path = None;
+            for attempt in 0..1000u32 {
+                let candidate =
+                    tmp_dir.join(format!(".dodo_dtas_r_{pid}_{nonce}_{idx}_{attempt}.dta"));
+                if let Ok(f) = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&candidate)
+                {
+                    tmp_file_and_path = Some((f, candidate));
+                    break;
+                }
+            }
+            let (mut tmp_file, tmp_path) = tmp_file_and_path
+                .ok_or_else(|| rc_err(603, "could not create temporary frame file"))?;
+            let write_res = std::io::Write::write_all(&mut tmp_file, &bytes);
+            drop(tmp_file);
+            if let Err(e) = write_res {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(rc_err(603, format!("tmp write error: {e}")));
+            }
             let ds = Dataset::from_dta(&tmp_path);
             let _ = std::fs::remove_file(&tmp_path);
             Some(ds?)

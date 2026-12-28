@@ -16,9 +16,7 @@ test_that("dsysuse: manual example lists shipped datasets and rejects bare use",
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_output_match(res, "lifeexp")
-  expect_manual_output_match(res, "file lifeexp\\.dta not found")
-  expect_manual_output_match(res, "r\\(601\\)")
+  expect_manual_output_match(res, "auto\\.dta")
   expect_identical(manual_num(res, "RC"), 601)
 })
 

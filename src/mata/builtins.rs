@@ -2177,59 +2177,62 @@ impl Mata {
             }
             "pinv" => {
                 let m = real(name, v, 0)?;
-                if m.r == m.c {
-                    let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
-                    let inv = crate::regression::invert_matrix(&rows)
-                        .map_err(|e| rc_err(3352, format!("pinv(): {e}")))?;
-                    let d: Vec<f64> = inv.into_iter().flatten().collect();
-                    Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
-                } else if m.r > m.c {
-                    // (X'X)^(-1) X'  ->  (c x r)
-                    let mut xtx = vec![vec![0.0_f64; m.c]; m.c];
-                    for i in 0..m.c {
-                        for j in 0..=i {
-                            let s: f64 = (0..m.r)
-                                .map(|r| m.d[r * m.c + i] * m.d[r * m.c + j])
-                                .sum();
-                            xtx[i][j] = s;
-                            xtx[j][i] = s;
-                        }
+                let tol_override = if v.len() >= 2 {
+                    let tm = real(name, v, 1)?;
+                    if tm.r != 1 || tm.c != 1 {
+                        return Err(rc_err(3200, "pinv(): tolerance must be a scalar"));
                     }
-                    let inv = crate::regression::invert_matrix(&xtx)
-                        .map_err(|e| rc_err(3352, format!("pinv(): {e}")))?;
-                    let mut d = vec![0.0_f64; m.c * m.r];
-                    for i in 0..m.c {
-                        for r in 0..m.r {
-                            d[i * m.r + r] = (0..m.c)
-                                .map(|k| inv[i][k] * m.d[r * m.c + k])
-                                .sum();
-                        }
+                    let t = tm.d.first().copied().unwrap_or(f64::NAN);
+                    if !t.is_finite() || t < 0.0 {
+                        None
+                    } else {
+                        Some(t)
                     }
-                    Ok(Value::Real(Mat { r: m.c, c: m.r, d }))
                 } else {
-                    // X' (X X')^(-1)  ->  (c x r)
-                    let mut xxt = vec![vec![0.0_f64; m.r]; m.r];
-                    for i in 0..m.r {
-                        for j in 0..=i {
-                            let s: f64 = (0..m.c)
-                                .map(|c| m.d[i * m.c + c] * m.d[j * m.c + c])
-                                .sum();
-                            xxt[i][j] = s;
-                            xxt[j][i] = s;
-                        }
-                    }
-                    let inv = crate::regression::invert_matrix(&xxt)
-                        .map_err(|e| rc_err(3352, format!("pinv(): {e}")))?;
-                    let mut d = vec![0.0_f64; m.c * m.r];
-                    for c in 0..m.c {
-                        for j in 0..m.r {
-                            d[c * m.r + j] = (0..m.r)
-                                .map(|k| m.d[k * m.c + c] * inv[k][j])
-                                .sum();
-                        }
-                    }
-                    Ok(Value::Real(Mat { r: m.c, c: m.r, d }))
+                    None
+                };
+                if m.r == 0 || m.c == 0 {
+                    return Ok(Value::Real(Mat {
+                        r: m.c,
+                        c: m.r,
+                        d: vec![0.0; m.c * m.r],
+                    }));
                 }
+                if m.d.iter().any(|x| !x.is_finite()) {
+                    return Ok(Value::Real(Mat {
+                        r: m.c,
+                        c: m.r,
+                        d: vec![f64::NAN; m.c * m.r],
+                    }));
+                }
+                // Compute SVD: A = U * diag(s) * V', then A+ = V * diag(s+) * U'
+                let (u, s, vt) = svd_decomp(m)?;
+                let k = s.d.len();
+                let smax = s.d.iter().copied().fold(0.0_f64, f64::max);
+                let tol = tol_override.unwrap_or_else(|| {
+                    (m.r.max(m.c) as f64) * f64::EPSILON * smax
+                });
+                let mut s_inv = vec![0.0_f64; k];
+                for i in 0..k {
+                    if s.d[i] > tol {
+                        s_inv[i] = 1.0 / s.d[i];
+                    }
+                }
+                // A+ (m.c x m.r) = sum_{l=0..k} vt[l, i] * s_inv[l] * u[j, l]
+                let mut d = vec![0.0_f64; m.c * m.r];
+                for i in 0..m.c {
+                    for j in 0..m.r {
+                        let mut acc = 0.0_f64;
+                        for l in 0..k {
+                            let sl = s_inv[l];
+                            if sl != 0.0 {
+                                acc += vt.d[l * vt.c + i] * sl * u.d[j * u.c + l];
+                            }
+                        }
+                        d[i * m.r + j] = acc;
+                    }
+                }
+                Ok(Value::Real(Mat { r: m.c, c: m.r, d }))
             }
             // ---------------------------------------------------------- math
             "reldif" => {
