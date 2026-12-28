@@ -950,8 +950,7 @@ struct BeStats {
     sd_d: f64,
     se: f64,
     mu_r: f64,
-    #[allow(dead_code)]
-    mu_t: f64,
+
     diff: f64,
 }
 
@@ -1011,7 +1010,6 @@ fn compute_be_stats(pairs: &[BePair], use_log: bool) -> Result<BeStats, String> 
         sd_d,
         se,
         mu_r,
-        mu_t,
         diff,
     })
 }

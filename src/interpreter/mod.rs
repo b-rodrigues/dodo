@@ -22,7 +22,7 @@ use crate::mi::{
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg,
     fit_fractional_mle,
-    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
+    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
     fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
     fit_xtpoisson_re, fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
@@ -62,6 +62,30 @@ mod tests;
 
 use self::options::*;
 use self::parser::*;
+
+/// Copy the upper triangle of a square matrix into its lower triangle.
+pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
+    for i in 1..m.len() {
+        let (upper, lower) = m.split_at_mut(i);
+        let row_i = &mut lower[0];
+        for (j, upper_row) in upper.iter().enumerate() {
+            row_i[j] = upper_row[i];
+        }
+    }
+}
+
+/// Replace both triangles of a square matrix with their element-wise average.
+pub(super) fn symmetrize_average(m: &mut [Vec<f64>]) {
+    for i in 1..m.len() {
+        let (upper, lower) = m.split_at_mut(i);
+        let row_i = &mut lower[0];
+        for (j, upper_row) in upper.iter_mut().enumerate() {
+            let avg = 0.5 * (row_i[j] + upper_row[i]);
+            row_i[j] = avg;
+            upper_row[i] = avg;
+        }
+    }
+}
 pub(crate) use self::parser::render_smcl as render_smcl_pub;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -817,12 +817,7 @@ impl Interpreter {
                     for c in a..k { xwx[a][c] += w * x_rows[i][a] * x_rows[i][c]; }
                 }
             }
-            let lower_vals: Vec<Vec<f64>> = (0..k)
-                .map(|a| (0..a).map(|c| xwx[c][a]).collect())
-                .collect();
-            for (row, vals) in xwx.iter_mut().zip(lower_vals) {
-                row[..vals.len()].copy_from_slice(&vals);
-            }
+            symmetrize_from_upper(&mut xwx);
             if let Ok(b) = crate::regression::solve_linear_system(&xwx, &xwy) {
                 samples.push(b);
             }

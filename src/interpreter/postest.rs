@@ -7211,14 +7211,7 @@ impl Interpreter {
             }
         }
         // Symmetrize V_diff and compute eigendecomposition for PD check, rank, and Moore-Penrose quadratic form.
-        let vdiff_ref = &vdiff;
-        let sym_pairs: Vec<(usize, usize, f64)> = (0..k)
-            .flat_map(|a| ((a + 1)..k).map(move |b| (a, b, 0.5 * (vdiff_ref[a][b] + vdiff_ref[b][a]))))
-            .collect();
-        for (a, b, avg) in sym_pairs {
-            vdiff[a][b] = avg;
-            vdiff[b][a] = avg;
-        }
+        symmetrize_average(&mut vdiff);
         let (eigvals, eigvecs) = crate::regression::jacobi_eigen_symmetric(&vdiff);
         let max_abs_eig = eigvals.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
         let tol = (k as f64) * 1e-12 * max_abs_eig;
@@ -8481,18 +8474,13 @@ impl Interpreter {
             }
 
             let cell_count = |conditions: &[(usize, usize)]| -> usize {
-                let mut ok = vec![true; n_est];
-                for &(fi, li) in conditions {
-                    if model_factors[fi].1 == usize::MAX {
-                        continue;
-                    }
-                    for (i, level) in obs_level_idx[fi].iter().take(n_est).enumerate() {
-                        if *level != Some(li) {
-                            ok[i] = false;
-                        }
-                    }
-                }
-                ok.iter().filter(|&&keep| keep).count()
+                (0..n_est)
+                    .filter(|&i| {
+                        conditions.iter().all(|&(fi, li)| {
+                            model_factors[fi].1 == usize::MAX || obs_level_idx[fi][i] == Some(li)
+                        })
+                    })
+                    .count()
             };
 
             // Helper: design row vector x(overrides) averaged according to `asobserved` and `emptycells_reweight`,
@@ -11037,7 +11025,7 @@ impl Interpreter {
                 println!("{}", "-".repeat(line_w));
                 for (w_idx, wr) in wald_rows.iter().enumerate() {
                     if let Some(ref sh) = wr.section_hdr {
-                        if w_idx > 0 {
+                        if !vsquish && w_idx > 0 {
                             println!();
                         }
                         println!("{sh}");
@@ -14111,14 +14099,6 @@ impl Interpreter {
         let nf = n as f64;
         let t_exog = {
             let mut mx = 0.0f64;
-            let symmetrize = |m: &mut Vec<Vec<f64>>| {
-                let lower_vals: Vec<Vec<f64>> = (0..p)
-                    .map(|a| (0..a).map(|c| m[c][a]).collect())
-                    .collect();
-                for (row, vals) in m.iter_mut().zip(lower_vals) {
-                    row[..vals.len()].copy_from_slice(&vals);
-                }
-            };
             for (qi, &tau) in st.quantiles.iter().enumerate() {
                 let mut xtx = vec![vec![0.0; p]; p];
                 let mut xty = vec![0.0; p];
@@ -14130,7 +14110,7 @@ impl Interpreter {
                         }
                     }
                 }
-                symmetrize(&mut xtx);
+                symmetrize_from_upper(&mut xtx);
                 let mut b = crate::regression::solve_linear_system(&xtx, &xty).unwrap_or_else(|_| vec![0.0; p]);
                 let mut r: Vec<f64> = (0..n).map(|i| st.y[i] - st.w_mat[i].iter().zip(&b).map(|(w, bj)| w * bj).sum::<f64>()).collect();
                 let eps = (1e-8 * (r.iter().map(|e| e.abs()).sum::<f64>() / nf)).max(1e-10);
@@ -14148,7 +14128,7 @@ impl Interpreter {
                             }
                         }
                     }
-                    symmetrize(&mut xtx);
+                    symmetrize_from_upper(&mut xtx);
                     if let Ok(nb) = crate::regression::solve_linear_system(&xtx, &xty) {
                         b = nb;
                         for (i, ri) in r.iter_mut().enumerate().take(n) {

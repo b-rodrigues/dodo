@@ -3970,20 +3970,6 @@ pub(super) fn parse_linear_combination(
     Ok((weights, constant))
 }
 
-#[allow(dead_code)]
-pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(Vec<f64>, f64), String> {
-    let normalized = eq.replace("==", "=");
-    let parts: Vec<&str> = normalized.split('=').collect();
-    if parts.len() != 2 {
-        return Err(format!("test constraint must have one '=': {eq}"));
-    }
-    let (lhs_w, lhs_c) = parse_linear_combination(parts[0].trim(), param_names)?;
-    let (rhs_w, rhs_c) = parse_linear_combination(parts[1].trim(), param_names)?;
-    let row: Vec<f64> = lhs_w.iter().zip(&rhs_w).map(|(a, b)| a - b).collect();
-    let q = rhs_c - lhs_c;
-    Ok((row, q))
-}
-
 /// Parse single or chained linear equality constraints (e.g. `a=b=c=0` or `a=b=c`).
 pub(super) fn parse_test_equations(eq: &str, param_names: &[String]) -> Result<Vec<(Vec<f64>, f64)>, String> {
     let normalized = eq.replace("==", "=");

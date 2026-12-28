@@ -13,15 +13,6 @@ type GmmFitResult = Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64, bool, usize), Str
 type GmmNlFitResult = Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64), String>;
 type TsExpansion = Result<(Vec<String>, Vec<Vec<Option<f64>>>), String>;
 
-pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
-    let lower_vals: Vec<Vec<f64>> = (0..m.len())
-        .map(|a| (0..a).map(|c| m[c][a]).collect())
-        .collect();
-    for (row, vals) in m.iter_mut().zip(lower_vals) {
-        row[..vals.len()].copy_from_slice(&vals);
-    }
-}
-
 /// Parse demandsys `labels(...)`: handles unquoted `labels(a b c)`,
 /// quoted `labels("a b c")`, and individually quoted `labels("a" "b" "c")`.
 pub(super) fn split_demandsys_labels(labels_s: &str) -> Vec<String> {
@@ -2735,75 +2726,6 @@ impl Interpreter {
                 None,
                 self.level,
                 &[],
-            );
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn exec_ivregress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (est_word, after_est) = split_word(rest.trim());
-        if !est_word.eq_ignore_ascii_case("2sls") {
-            return Err(format!("ivregress estimator '{est_word}' is not implemented (use 2sls)"));
-        }
-        let (main, options) = split_comma(after_est.trim());
-        let mut opts = ParsedOptions::parse("ivregress", options);
-        let noconstant = opts.flag(NOCONSTANT_ALIASES);
-        let small = opts.flag(&["small"]);
-        let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
-        opts.accept_value(&["level", "l"]);
-        opts.finish()?;
-        let (main_spec, qualifiers) = split_qualifiers(main)?;
-        let open = main_spec
-            .find('(')
-            .ok_or_else(|| "ivregress requires (endog = instruments)".to_string())?;
-        let close = main_spec
-            .rfind(')')
-            .ok_or_else(|| "ivregress missing ')' in (endog = instruments)".to_string())?;
-        let before_paren = main_spec[..open].trim();
-        let after_paren = main_spec[close + 1..].trim();
-        let inside_paren = main_spec[open + 1..close].trim();
-        let eq_pos = inside_paren
-            .find('=')
-            .ok_or_else(|| "ivregress (endog = instruments) requires '='".to_string())?;
-        let endog_tokens = split_names(inside_paren[..eq_pos].trim());
-        let instr_tokens = split_names(inside_paren[eq_pos + 1..].trim());
-        let mut head_tokens = split_names(before_paren);
-        head_tokens.extend(split_names(after_paren));
-        let Some((depvar, exog_tokens)) = head_tokens.split_first() else {
-            return Err("ivregress requires a dependent variable".to_string());
-        };
-        let fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            fit_ivregress_2sls(
-                dataset,
-                depvar,
-                exog_tokens,
-                &endog_tokens,
-                &instr_tokens,
-                &mask,
-                noconstant,
-                vce,
-                small,
-            )?
-        };
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        self.r_matrices.insert("table".to_string(), build_r_table(&fitted));
-        if !quiet {
-            println!("Instrumental variables 2SLS regression (N = {})", fitted.n_obs);
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
-                None,
-                self.level,
             );
         }
         self.store_fitted_regression(fitted);
@@ -10832,6 +10754,7 @@ impl Interpreter {
                     }
                 }
             }
+            symmetrize_from_upper(&mut wtw);
             let wtw_inv =
                 invert_matrix(&wtw).map_err(|_| "reg3: collinear instruments".to_string())?;
             let project_col = |col: &[f64]| -> Vec<f64> {

@@ -104,12 +104,7 @@ fn iv_xtx(x: &[Vec<f64>]) -> Vec<Vec<f64>> {
             }
         }
     }
-    let lower_vals: Vec<Vec<f64>> = (0..k)
-        .map(|i| (0..i).map(|j| out[j][i]).collect())
-        .collect();
-    for (row, vals) in out.iter_mut().zip(lower_vals) {
-        row[..vals.len()].copy_from_slice(&vals);
-    }
+    symmetrize_from_upper(&mut out);
     out
 }
 
@@ -156,24 +151,15 @@ fn iv_weighted_xtx(x: &[Vec<f64>], w: &[f64]) -> Vec<Vec<f64>> {
             }
         }
     }
-    let lower_vals: Vec<Vec<f64>> = (0..k)
-        .map(|i| (0..i).map(|j| out[j][i]).collect())
-        .collect();
-    for (row, vals) in out.iter_mut().zip(lower_vals) {
-        row[..vals.len()].copy_from_slice(&vals);
-    }
+    symmetrize_from_upper(&mut out);
     out
 }
 
 fn iv_sym_inv_sqrt(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     let p = a.len();
     // Symmetrize first to avoid floating-point asymmetry.
-    let mut sym = vec![vec![0.0; p]; p];
-    for i in 0..p {
-        for j in 0..p {
-            sym[i][j] = 0.5 * (a[i][j] + a[j][i]);
-        }
-    }
+    let mut sym = a.to_vec();
+    symmetrize_average(&mut sym);
     let (evals, evecs) = jacobi_eigen_symmetric(&sym);
     for &ev in &evals {
         if !ev.is_finite() || ev <= 1e-15 {
@@ -198,13 +184,8 @@ fn iv_sym_inv_sqrt(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
 fn iv_gen_min_eig(b: &[Vec<f64>], a: &[Vec<f64>]) -> Result<f64, String> {
     let a_inv_sqrt = iv_sym_inv_sqrt(a)?;
     let mid = iv_matmul(&a_inv_sqrt, &iv_matmul(b, &a_inv_sqrt));
-    let p = mid.len();
-    let mut sym = vec![vec![0.0; p]; p];
-    for i in 0..p {
-        for j in 0..p {
-            sym[i][j] = 0.5 * (mid[i][j] + mid[j][i]);
-        }
-    }
+    let mut sym = mid.clone();
+    symmetrize_average(&mut sym);
     let (evals, _) = jacobi_eigen_symmetric(&sym);
     evals
         .last()
@@ -327,12 +308,7 @@ fn iv_cluster_meat(x: &[Vec<f64>], resid: &[f64], clusters: &[String]) -> (Vec<V
             }
         }
     }
-    let lower_vals: Vec<Vec<f64>> = (0..k)
-        .map(|i| (0..i).map(|j| meat[j][i]).collect())
-        .collect();
-    for (row, vals) in meat.iter_mut().zip(lower_vals) {
-        row[..vals.len()].copy_from_slice(&vals);
-    }
+    symmetrize_from_upper(&mut meat);
     (meat, n_clust)
 }
 
@@ -494,8 +470,7 @@ struct IvDesign {
     exog_names: Vec<String>,
     exog_terms: Vec<DesignTerm>,
     excl_names: Vec<String>,
-    #[allow(dead_code)]
-    excl_terms: Vec<DesignTerm>,
+
     /// `n x p` matrix of endogenous regressors.
     y_endog: Vec<Vec<f64>>,
     /// `n x k1` matrix of included exogenous regressors (WITHOUT constant).
@@ -650,7 +625,6 @@ impl IvDesign {
             exog_names,
             exog_terms,
             excl_names,
-            excl_terms,
             y_endog,
             x1_nc,
             x2,
@@ -978,12 +952,7 @@ fn iv_moment_cov(
                     }
                 }
             }
-            let lower_vals: Vec<Vec<f64>> = (0..kz)
-                .map(|i| (0..i).map(|j| s[j][i]).collect())
-                .collect();
-            for (row, vals) in s.iter_mut().zip(lower_vals) {
-                row[..vals.len()].copy_from_slice(&vals);
-            }
+            symmetrize_from_upper(&mut s);
             for row in &mut s {
                 for cell in row {
                     *cell /= nf;
@@ -1215,14 +1184,7 @@ fn ivtobit_hessian_p1(d: &IvtobitData<'_>, th: &[f64]) -> Vec<Vec<f64>> {
         }
     }
     // Symmetrize
-    let h_ref = &h;
-    let sym_pairs: Vec<(usize, usize, f64)> = (0..p)
-        .flat_map(|i| ((i + 1)..p).map(move |j| (i, j, 0.5 * (h_ref[i][j] + h_ref[j][i]))))
-        .collect();
-    for (i, j, avg) in sym_pairs {
-        h[i][j] = avg;
-        h[j][i] = avg;
-    }
+    symmetrize_average(&mut h);
     h
 }
 

@@ -6,7 +6,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
-use super::estimation::symmetrize_from_upper;
 use crate::regression::{
     ln_gamma, ln_normal_cdf, reg_incomplete_beta, sandwich_matrix, solve_linear_system,
     t_inv_two_sided, t_two_sided_p, DesignTerm,
@@ -59,13 +58,6 @@ fn ee_softplus(x: f64) -> f64 {
     } else {
         x.max(0.0) + (-x.abs()).exp().ln_1p()
     }
-}
-
-/// Numerically stable `ln(logistic(x)) = -ln(1 + exp(-x))`.
-#[inline]
-#[allow(dead_code)]
-fn ee_ln_logistic(x: f64) -> f64 {
-    -ee_softplus(-x)
 }
 
 /// Numerically stable `ln(exp(a) + exp(b))`.
@@ -752,14 +744,7 @@ fn ee_num_hess_from_grad<G: Fn(&[f64]) -> Vec<f64>>(grad: &G, x: &[f64]) -> Vec<
             }
         }
     }
-    let hess_ref = &hess;
-    let sym_pairs: Vec<(usize, usize, f64)> = (0..p)
-        .flat_map(|i| ((i + 1)..p).map(move |j| (i, j, 0.5 * (hess_ref[i][j] + hess_ref[j][i]))))
-        .collect();
-    for (i, j, avg) in sym_pairs {
-        hess[i][j] = avg;
-        hess[j][i] = avg;
-    }
+    symmetrize_average(&mut hess);
     hess
 }
 
@@ -2365,12 +2350,7 @@ impl Interpreter {
                     }
                 }
             }
-            let lower_vals: Vec<Vec<f64>> = (0..p)
-                .map(|a| (0..a).map(|b| vcov[b][a]).collect())
-                .collect();
-            for (row, vals) in vcov.iter_mut().zip(lower_vals) {
-                row[..vals.len()].copy_from_slice(&vals);
-            }
+            symmetrize_from_upper(&mut vcov);
         }
 
         let n_obs_eff = if matches!(wspec.map(|w| w.kind), Some(WeightKind::FWeight)) {
@@ -4593,12 +4573,7 @@ impl Interpreter {
                 }
                 h[k_beta][k_beta] += h_gg;
             }
-            let lower_vals: Vec<Vec<f64>> = (0..p)
-                .map(|a| (0..a).map(|b| h[b][a]).collect())
-                .collect();
-            for (row, vals) in h.iter_mut().zip(lower_vals) {
-                row[..vals.len()].copy_from_slice(&vals);
-            }
+            symmetrize_from_upper(&mut h);
             h
         };
 
@@ -8428,10 +8403,10 @@ impl Interpreter {
                 for (ci, cls_name) in cls_names.iter().enumerate().take(n_cls) {
                     let poff = ci * p_roc_cls;
                     println!("{}", cls_name);
-                    for (j, roc_name) in roc_names.iter().enumerate().take(p_roc_cls) {
+                    for j in 0..p_roc_cls {
                         let idx = poff + j;
                         let bare = if j < k_rc {
-                            roc_name.as_str()
+                            roc_names.get(j).map_or("", String::as_str)
                         } else if j == k_rc {
                             "i_cons"
                         } else if j == k_rc + 1 {
@@ -14610,13 +14585,11 @@ impl Interpreter {
                 set_or_add(ds_mut, rname, format!("{x_name} rescaled to [0,1]"), col_vals);
             }
             if let Some(bpref) = b_stub {
-                let z_cols: Vec<Vec<f64>> = (0..nb)
-                    .map(|j| z_mat.iter().map(|row| row[j]).collect())
-                    .collect();
-                for (j, col) in z_cols.iter().enumerate() {
+                #[allow(clippy::needless_range_loop)]
+                for j in 0..nb {
                     let mut col_vals = vec![Cell::Missing; nr];
-                    for (i, &r) in rows_idx.iter().enumerate() {
-                        col_vals[r] = Cell::Number(col[i]);
+                    for (&r, z_row) in rows_idx.iter().zip(&z_mat) {
+                        col_vals[r] = Cell::Number(z_row[j]);
                     }
                     set_or_add(
                         ds_mut,
