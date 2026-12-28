@@ -2914,14 +2914,13 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "tc" => {
             let is_leap_tc = name == "tC";
             let s = string_arg(&values, 0)?.trim().to_string();
-            if !is_leap_tc && s.contains(":60") {
-                return Ok(Cell::Missing);
-            }
-            let val = parse_stata_clock_mask(&s, "DMYhms", None)
-                .or_else(|| parse_stata_clock_mask(&s, "DMYhm", None))
-                .or_else(|| parse_stata_clock_mask(&s, "DMYh", None))
-                .or_else(|| parse_stata_td(&s.to_ascii_lowercase()).map(|d| d * 86_400_000.0));
-            let out = val.map(|ms| {
+            let val = parse_stata_clock_mask(&s, "DMYhms", None, is_leap_tc)
+                .or_else(|| parse_stata_clock_mask(&s, "DMYhm", None, is_leap_tc))
+                .or_else(|| parse_stata_clock_mask(&s, "DMYh", None, is_leap_tc))
+                .or_else(|| {
+                    parse_stata_td(&s.to_ascii_lowercase()).map(|d| (d * 86_400_000.0, false))
+                });
+            let out = val.map(|(ms, was_leap_sec)| {
                 if is_leap_tc {
                     // Add cumulative UTC leap seconds (1972-06-30 .. 2016-12-31)
                     let mut adj = ms;
@@ -2932,8 +2931,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                             n_prior += 1000.0;
                         }
                     }
-                    // If the input explicitly had :60.xxx, place it right inside the leap second
-                    if s.contains(":60") {
+                    if was_leap_sec {
                         adj += n_prior - 1000.0;
                     } else {
                         adj += n_prior;
@@ -2992,11 +2990,8 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             } else {
                 None
             };
-            if !is_leap_tc && s.contains(":60") {
-                return Ok(Cell::Missing);
-            }
-            let val = parse_stata_clock_mask(s, mask, topyear);
-            let out = val.map(|ms| {
+            let val = parse_stata_clock_mask(s, mask, topyear, is_leap_tc);
+            let out = val.map(|(ms, was_leap_sec)| {
                 if is_leap_tc {
                     let mut adj = ms;
                     let mut n_prior = 0.0_f64;
@@ -3006,7 +3001,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                             n_prior += 1000.0;
                         }
                     }
-                    if s.contains(":60") {
+                    if was_leap_sec {
                         adj += n_prior - 1000.0;
                     } else {
                         adj += n_prior;
@@ -4592,7 +4587,12 @@ fn stata_ustrnormalize(s: &str, form: &str) -> Result<String, String> {
 /// Stata `[D] Datetime` `clock(s1, s2 [, Y])`: parses date and/or time-of-day string
 /// according to mask `s2` (`MDYhms`, `DMYhms`, `YMDhms`, `#MDhms#Y`, `hms#MDY`, `hms`, `hm`, etc.)
 /// and returns milliseconds since 01jan1960 00:00:00.000.
-pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) -> Option<f64> {
+pub(crate) fn parse_stata_clock_mask(
+    s: &str,
+    mask: &str,
+    topyear: Option<i32>,
+    allow_leap_sec: bool,
+) -> Option<(f64, bool)> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -4866,7 +4866,8 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
             hours = 0.0;
         }
     }
-    let valid_leap_sec = (secs - 60.0 >= 0.0 && secs < 61.0)
+    let valid_leap_sec = allow_leap_sec
+        && (secs - 60.0 >= 0.0 && secs < 61.0)
         && (hours - 23.0).abs() < 1e-9
         && (mins - 59.0).abs() < 1e-9
         && UTC_LEAP_SECOND_DAYS.iter().any(|&ld| (ld - days).abs() < 1e-9);
@@ -4876,7 +4877,10 @@ pub(crate) fn parse_stata_clock_mask(s: &str, mask: &str, topyear: Option<i32>) 
     {
         return None;
     }
-    Some(days * 86_400_000.0 + ((hours * 60.0 + mins) * 60.0 + secs) * 1000.0)
+    Some((
+        days * 86_400_000.0 + ((hours * 60.0 + mins) * 60.0 + secs) * 1000.0,
+        valid_leap_sec,
+    ))
 }
 
 pub(crate) fn stata_mdy(m: i32, d: i32, y: i32) -> Option<f64> {

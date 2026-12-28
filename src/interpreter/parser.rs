@@ -5106,6 +5106,14 @@ pub(super) fn tokenize_with_parse(source: &str, pchars: &str) -> Vec<String> {
 }
 
 pub(super) fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
+    format_cell_with_stata_fmt_in_dir(cell, fmt, None)
+}
+
+pub(super) fn format_cell_with_stata_fmt_in_dir(
+    cell: &Cell,
+    fmt: &str,
+    dir: Option<&Path>,
+) -> String {
     match cell {
         Cell::Number(val) => {
             if !val.is_finite() {
@@ -5126,7 +5134,7 @@ pub(super) fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
                 || low_fmt.starts_with("%-tc")
                 || low_fmt.starts_with("%-tb")
             {
-                let s = crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
+                let s = crate::expression::format_with_stata_fmt_in_dir(*val, trimmed_fmt, dir);
                 if !s.is_empty() {
                     return s;
                 }

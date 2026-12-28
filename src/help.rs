@@ -570,9 +570,10 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "fvset" => Some(&["base", "clear", "design", "report"]),
         "npregress" => Some(&["kernel", "series"]),
         "collect" => Some(&[
-            "clear", "combine", "composite", "copy", "create", "dims", "dir", "drop", "export",
-            "fromframe", "get", "keep", "label", "layout", "levelsof", "notes", "preview", "query",
-            "recode", "remap", "rename", "save", "set", "stars", "style", "title", "unget", "use",
+            "addtags", "clear", "combine", "composite", "copy", "create", "dims", "dir", "drop",
+            "export", "fromframe", "get", "keep", "label", "layout", "levelsof", "notes",
+            "preview", "query", "recode", "remap", "rename", "save", "set", "stars", "style",
+            "title", "unget", "use",
         ]),
         "import" => Some(&["dbase", "delimited", "excel", "sasxport5"]),
         "export" => Some(&["delimited", "excel"]),
