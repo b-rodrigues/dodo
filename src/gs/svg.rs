@@ -1,5 +1,20 @@
 use crate::gs::solver::{Direction, SolvedBounds};
 
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Generates a self-contained headless SVG boundary plot for `graphbounds` + `graph export`.
 pub fn render_bounds_svg(bounds: &SolvedBounds, title: &str, xtitle: &str, xdim_looks: bool) -> String {
     let (w, h, pad) = (640.0, 420.0, 60.0);
@@ -10,8 +25,19 @@ pub fn render_bounds_svg(bounds: &SolvedBounds, title: &str, xtitle: &str, xdim_
     } else {
         bounds.t.clone()
     };
-    let x_min = xs_raw.first().copied().unwrap_or(0.0).min(0.0);
-    let x_max = xs_raw.last().copied().unwrap_or(1.0).max(1.0);
+    let (x_min, x_max) = if xdim_looks || bounds.info_levels.is_some() {
+        let lo = xs_raw.first().copied().unwrap_or(0.0);
+        let hi = xs_raw.last().copied().unwrap_or(1.0);
+        let span = (hi - lo).max(1.0);
+        (lo - 0.05 * span, hi + 0.05 * span)
+    } else {
+        (
+            xs_raw.first().copied().unwrap_or(0.0).min(0.0),
+            xs_raw.last().copied().unwrap_or(1.0).max(1.0),
+        )
+    };
+    let title = xml_escape(title);
+    let xtitle = xml_escape(xtitle);
 
     let mut y_vals = vec![bounds.z_fixed, -bounds.z_fixed, 0.0];
     for (&e, &f) in bounds.eff_upper.iter().zip(&bounds.fut_upper) {

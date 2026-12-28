@@ -1,3 +1,4 @@
+use crate::errors::rc_err;
 use crate::gs::math::{brent_root, central_t_inv, invnormal, noncentral_t_cdf, norm_cdf, norm_sf};
 use crate::gs::solver::{gs_probs, Direction, SolvedBounds};
 
@@ -38,7 +39,13 @@ pub fn eval_onemean(
     direction: Direction,
     nfractional: bool,
 ) -> Result<FixedStudyResult, String> {
+    if !(sd.is_finite() && sd > 0.0) {
+        return Err(rc_err(411, "sd() must be positive"));
+    }
     let diff = ma - m0;
+    if !(m0.is_finite() && ma.is_finite() && diff.abs() > 0.0) {
+        return Err(rc_err(198, "alternative mean must differ from null mean"));
+    }
     let delta = diff / sd;
     let two = direction.is_two_sided();
     let z_a = invnormal(if two { 1.0 - alpha / 2.0 } else { 1.0 - alpha });
@@ -124,7 +131,16 @@ pub fn eval_twomeans(
         Some(s) => (s, s),
         None => (sd1_in.unwrap_or(1.0), sd2_in.unwrap_or(1.0)),
     };
+    if !(sd1.is_finite() && sd1 > 0.0 && sd2.is_finite() && sd2 > 0.0) {
+        return Err(rc_err(411, "standard deviation must be positive"));
+    }
+    if !(nratio.is_finite() && nratio > 0.0) {
+        return Err(rc_err(198, "nratio() must be positive"));
+    }
     let diff = m2 - m1;
+    if !(m1.is_finite() && m2.is_finite() && diff.abs() > 0.0) {
+        return Err(rc_err(198, "m2 must differ from m1"));
+    }
     let two = direction.is_two_sided();
     let z_a = invnormal(if two { 1.0 - alpha / 2.0 } else { 1.0 - alpha });
     let z_b = invnormal(power);
@@ -243,8 +259,14 @@ pub fn eval_oneproportion(
     power: f64,
     direction: Direction,
     nfractional: bool,
-) -> FixedStudyResult {
+) -> Result<FixedStudyResult, String> {
+    if !(p0.is_finite() && p0 > 0.0 && p0 < 1.0 && pa.is_finite() && pa > 0.0 && pa < 1.0) {
+        return Err(rc_err(198, "proportions must be strictly between 0 and 1"));
+    }
     let diff = pa - p0;
+    if diff.abs() == 0.0 {
+        return Err(rc_err(198, "alternative proportion must differ from null proportion"));
+    }
     let two = direction.is_two_sided();
     let z_a = invnormal(if two { 1.0 - alpha / 2.0 } else { 1.0 - alpha });
     let z_b = invnormal(power);
@@ -258,7 +280,7 @@ pub fn eval_oneproportion(
         Direction::Upper => "H0: p = p0 versus Ha: p > p0",
         Direction::Lower => "H0: p = p0 versus Ha: p < p0",
     };
-    FixedStudyResult {
+    Ok(FixedStudyResult {
         method: "oneproportion".into(),
         title_suffix: "for a one-sample proportion test".into(),
         subtitle: "Score z test".into(),
@@ -283,7 +305,7 @@ pub fn eval_oneproportion(
         ],
         extra_locals: vec![("test".into(), "score".into())],
         printed_params: vec![("delta".into(), diff, None), ("p0".into(), p0, None), ("pa".into(), pa, None)],
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -297,8 +319,17 @@ pub fn eval_twoproportions(
     power: f64,
     direction: Direction,
     nfractional: bool,
-) -> FixedStudyResult {
+) -> Result<FixedStudyResult, String> {
+    if !(nratio.is_finite() && nratio > 0.0) {
+        return Err(rc_err(198, "nratio() must be positive"));
+    }
+    if !(p1.is_finite() && p1 > 0.0 && p1 < 1.0 && p2.is_finite() && p2 > 0.0 && p2 < 1.0) {
+        return Err(rc_err(198, "proportions must be strictly between 0 and 1"));
+    }
     let diff = p2 - p1;
+    if diff.abs() == 0.0 {
+        return Err(rc_err(198, "p2 must differ from p1"));
+    }
     let two = direction.is_two_sided();
     let z_a = invnormal(if two { 1.0 - alpha / 2.0 } else { 1.0 - alpha });
     let z_b = invnormal(power);
@@ -331,7 +362,7 @@ pub fn eval_twoproportions(
         params.push(("rrisk".into(), rr, None));
         scalars.push(("rrisk".into(), rr));
     }
-    FixedStudyResult {
+    Ok(FixedStudyResult {
         method: "twoproportions".into(),
         title_suffix: "for a two-sample proportions test".into(),
         subtitle: "Pearson's chi-squared test".into(),
@@ -353,7 +384,7 @@ pub fn eval_twoproportions(
         extra_scalars: scalars,
         extra_locals: vec![("test".into(), "chi2".into()), ("effect".into(), effect.into())],
         printed_params: params,
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -369,12 +400,33 @@ pub fn eval_logrank(
     power: f64,
     direction: Direction,
     nfractional: bool,
-) -> FixedStudyResult {
+) -> Result<FixedStudyResult, String> {
+    if !(nratio.is_finite() && nratio > 0.0) {
+        return Err(rc_err(198, "nratio() must be positive"));
+    }
+    if !(wdprob.is_finite() && (0.0..1.0).contains(&wdprob)) {
+        return Err(rc_err(198, "wdprob() must be in [0, 1)"));
+    }
+    for s in [s1_opt, s2_opt].into_iter().flatten() {
+        if !(s.is_finite() && s > 0.0 && s < 1.0) {
+            return Err(rc_err(198, "survival probabilities must be strictly between 0 and 1"));
+        }
+    }
+    if let Some(arr) = simpson_opt {
+        for s in arr {
+            if !(s.is_finite() && s > 0.0 && s < 1.0) {
+                return Err(rc_err(198, "survival probabilities must be strictly between 0 and 1"));
+            }
+        }
+    }
     let hratio = match (s1_opt, s2_opt, hratio_opt) {
         (Some(s1), Some(s2), _) => s2.ln() / s1.ln(),
         (_, _, Some(hr)) => hr,
         _ => 0.5,
     };
+    if !(hratio.is_finite() && hratio > 0.0 && (hratio - 1.0).abs() >= 1e-12) {
+        return Err(rc_err(198, "hazard ratio must be positive and not equal to 1"));
+    }
     let two = direction.is_two_sided();
     let z_a = invnormal(if two { 1.0 - alpha / 2.0 } else { 1.0 - alpha });
     let z_b = invnormal(power);
@@ -419,7 +471,7 @@ pub fn eval_logrank(
         scalars.push(("s1".into(), s1));
         scalars.push(("s2".into(), s2));
     }
-    FixedStudyResult {
+    Ok(FixedStudyResult {
         method: "logrank".into(),
         title_suffix: "for two-sample comparison of survivor functions".into(),
         subtitle: format!("Log-rank test, {test_name} method"),
@@ -441,7 +493,7 @@ pub fn eval_logrank(
         extra_scalars: scalars,
         extra_locals: vec![("test".into(), test_name.into()), ("effect".into(), "hratio".into())],
         printed_params: vec![("delta".into(), hratio, Some("(hazard ratio)")), ("hratio".into(), hratio, None)],
-    }
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -552,6 +604,12 @@ pub fn compute_look_sizes_and_ess(
         stop[k_len - 1] = (1.0 - pre_sum).max(0.0);
         info_units.iter().zip(stop).map(|(u, p)| u * p).sum()
     };
+    // For nonbinding futility, Stata 19 intentionally combines p_nof_eff[k]
+    // (efficacy stopping without futility stopping) with p_f_fut[k] (futility
+    // stopping with both bounds active). This empirically matches Stata 19
+    // across all 8 nonbinding manual examples (e.g., 124.55 / 132.66 in
+    // [ADAPT] gsdesign Example 2a, vs. 122.83 / 117.95 from the joint stopping
+    // distribution). Do not replace this with expected(&p0.eff, &p0.fut).
     let (ess0, ess1) = if bounds.fut_spec.is_some() && !bounds.binding {
         let (p0_nof_eff, p1_nof_eff) = if bounds.eff_spec.is_none() {
             let two = bounds.direction.is_two_sided();

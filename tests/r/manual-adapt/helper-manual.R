@@ -2,9 +2,9 @@
 #
 # Tests in this directory are intentionally independent from the main oracle
 # suite in tests/r/testthat/: they encode the examples printed in the Stata 19
-# Adaptive Designs Reference Manual and are expected to fail while Dodo lacks
-# the gs commands or disagrees with the manual. Nothing here should be weakened
-# to make Dodo pass.
+# Adaptive Designs Reference Manual and run as a blocking CI check against
+# Dodo (`MANUAL_ADAPT_ORACLE_ONLY=1` is available for fast local oracle-only
+# runs). Nothing here should be weakened to make Dodo pass.
 
 suppressPackageStartupMessages({
   library(testthat)

@@ -98,7 +98,15 @@ pub fn norm_sf(x: f64) -> f64 {
 
 /// Inverse standard normal CDF (Acklam's initialization + Halley polish to ~1e-16).
 pub fn invnormal(p: f64) -> f64 {
-    assert!(p > 0.0 && p < 1.0, "invnormal requires p in (0, 1)");
+    if !p.is_finite() {
+        return f64::NAN;
+    }
+    if p <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if p >= 1.0 {
+        return f64::INFINITY;
+    }
     const A: [f64; 6] = [
         -3.969683028665376e1, 2.209460984245205e2, -2.759285104469687e2,
         1.383577518672690e2, -3.066479806614716e1, 2.506628277459239,

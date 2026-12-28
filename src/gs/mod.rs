@@ -23,6 +23,9 @@ pub fn parse_boundary_spec(raw: &str) -> Result<BoundarySpec, String> {
         let inner = s[open + 1..close].trim();
         let param_str = inner.split(',').next().unwrap_or("").trim();
         let v: f64 = param_str.parse().map_err(|_| format!("Invalid parameter in {s}"))?;
+        if !v.is_finite() {
+            return Err(format!("Invalid parameter in {s}"));
+        }
         (s[..open].trim().to_ascii_lowercase(), Some(v))
     } else {
         (s.to_ascii_lowercase(), None)
@@ -30,11 +33,26 @@ pub fn parse_boundary_spec(raw: &str) -> Result<BoundarySpec, String> {
     match (name.as_str(), arg_opt) {
         (n, None) if "pocock".starts_with(n) && n.len() >= 3 => Ok(BoundarySpec::Pocock),
         (n, None) if "obfleming".starts_with(n) && n.len() >= 3 => Ok(BoundarySpec::ObFleming),
-        (n, Some(d)) if n == "wt" || ("wtsiatis".starts_with(n) && n.len() >= 2) => Ok(BoundarySpec::WTsiatis(d)),
+        (n, Some(d)) if n == "wt" || ("wtsiatis".starts_with(n) && n.len() >= 2) => {
+            if !(-10.0..=0.7).contains(&d) {
+                return Err("wtsiatis() parameter must be in [-10, 0.7]".to_string());
+            }
+            Ok(BoundarySpec::WTsiatis(d))
+        }
         (n, None) if "errobfleming".starts_with(n) && n.len() >= 5 => Ok(BoundarySpec::ErrObFleming),
         (n, None) if "errpocock".starts_with(n) && n.len() >= 6 => Ok(BoundarySpec::ErrPocock),
-        (n, Some(r)) if "kdemets".starts_with(n) && n.len() >= 2 => Ok(BoundarySpec::KDeMets(r)),
-        (n, Some(g)) if "hsdecani".starts_with(n) && n.len() >= 3 => Ok(BoundarySpec::HsDeCani(g)),
+        (n, Some(r)) if "kdemets".starts_with(n) && n.len() >= 2 => {
+            if !(r > 0.0 && r <= 10.0) {
+                return Err("kdemets() parameter must be in (0, 10]".to_string());
+            }
+            Ok(BoundarySpec::KDeMets(r))
+        }
+        (n, Some(g)) if "hsdecani".starts_with(n) && n.len() >= 3 => {
+            if !(-30.0..=3.0).contains(&g) {
+                return Err("hsdecani() parameter must be in [-30, 3]".to_string());
+            }
+            Ok(BoundarySpec::HsDeCani(g))
+        }
         _ => Err(format!("Unknown boundary specification: {s}")),
     }
 }
