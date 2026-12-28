@@ -2164,13 +2164,75 @@ impl Mata {
                 }
                 Ok(Value::Real(Mat { r: n, c: n, d: out }))
             }
-            "luinv" | "pinv" | "inv" => {
+            "luinv" | "inv" => {
                 let m = real(name, v, 0)?;
+                if m.r != m.c {
+                    return Err(rc_err(3200, format!("{name}(): matrix not square")));
+                }
                 let rows: Vec<Vec<f64>> = (0..m.r).map(|i| m.row_vec(i).to_vec()).collect();
                 let inv = crate::regression::invert_matrix(&rows)
                     .map_err(|e| rc_err(3352, format!("{name}(): {e}")))?;
                 let d: Vec<f64> = inv.into_iter().flatten().collect();
                 Ok(Value::Real(Mat { r: m.r, c: m.c, d }))
+            }
+            "pinv" => {
+                let m = real(name, v, 0)?;
+                let tol_override = if v.len() >= 2 {
+                    let tm = real(name, v, 1)?;
+                    if tm.r != 1 || tm.c != 1 {
+                        return Err(rc_err(3200, "pinv(): tolerance must be a scalar"));
+                    }
+                    let t = tm.d.first().copied().unwrap_or(f64::NAN);
+                    if !t.is_finite() || t < 0.0 {
+                        None
+                    } else {
+                        Some(t)
+                    }
+                } else {
+                    None
+                };
+                if m.r == 0 || m.c == 0 {
+                    return Ok(Value::Real(Mat {
+                        r: m.c,
+                        c: m.r,
+                        d: vec![0.0; m.c * m.r],
+                    }));
+                }
+                if m.d.iter().any(|x| !x.is_finite()) {
+                    return Ok(Value::Real(Mat {
+                        r: m.c,
+                        c: m.r,
+                        d: vec![f64::NAN; m.c * m.r],
+                    }));
+                }
+                // Compute SVD: A = U * diag(s) * V', then A+ = V * diag(s+) * U'
+                let (u, s, vt) = svd_decomp(m)?;
+                let k = s.d.len();
+                let smax = s.d.iter().copied().fold(0.0_f64, f64::max);
+                let tol = tol_override.unwrap_or_else(|| {
+                    (m.r.max(m.c) as f64) * f64::EPSILON * smax
+                });
+                let mut s_inv = vec![0.0_f64; k];
+                for i in 0..k {
+                    if s.d[i] > tol {
+                        s_inv[i] = 1.0 / s.d[i];
+                    }
+                }
+                // A+ (m.c x m.r) = sum_{l=0..k} vt[l, i] * s_inv[l] * u[j, l]
+                let mut d = vec![0.0_f64; m.c * m.r];
+                for i in 0..m.c {
+                    for j in 0..m.r {
+                        let mut acc = 0.0_f64;
+                        for l in 0..k {
+                            let sl = s_inv[l];
+                            if sl != 0.0 {
+                                acc += vt.d[l * vt.c + i] * sl * u.d[j * u.c + l];
+                            }
+                        }
+                        d[i * m.r + j] = acc;
+                    }
+                }
+                Ok(Value::Real(Mat { r: m.c, c: m.r, d }))
             }
             // ---------------------------------------------------------- math
             "reldif" => {
@@ -3530,13 +3592,26 @@ impl Mata {
             "plural" => {
                 nargs(name, v, 2, 3)?;
                 let n = v[0].num()?;
-                let is_one = !is_miss(n) && n == 1.0;
+                let is_singular = !is_miss(n) && (n == 1.0 || n == -1.0);
                 let s1 = v[1].text()?;
                 if v.len() >= 3 {
                     let s2 = v[2].text()?;
-                    Ok(Value::string(if is_one { s1 } else { s2 }))
+                    let out = if is_singular {
+                        s1
+                    } else if let Some(suffix) = s2.strip_prefix('+') {
+                        format!("{s1}{suffix}")
+                    } else if let Some(strip) = s2.strip_prefix('-') {
+                        s1.strip_suffix(strip).unwrap_or(&s1).to_string()
+                    } else {
+                        s2
+                    };
+                    Ok(Value::string(out))
                 } else {
-                    Ok(Value::string(if is_one { String::new() } else { s1 }))
+                    Ok(Value::string(if is_singular {
+                        s1
+                    } else {
+                        format!("{s1}s")
+                    }))
                 }
             }
             "strproper" | "ustrtitle" => {
@@ -4103,7 +4178,7 @@ impl Mata {
             }
             "mindouble" => {
                 nargs(name, v, 0, 0)?;
-                Ok(Value::scalar(-8.988465674311579e307))
+                Ok(Value::scalar(-f64::MAX))
             }
             "smallestdouble" => {
                 nargs(name, v, 0, 0)?;

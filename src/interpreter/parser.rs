@@ -253,12 +253,22 @@ pub(super) fn parse_statements(
             }
         }
         let lower_line = line.to_ascii_lowercase();
-        if lower_line == "input" || lower_line.starts_with("input ") {
+        if lower_line == "input"
+            || lower_line.starts_with("input ")
+            || lower_line.starts_with("input,")
+        {
             let header = line[5..].trim().to_string();
             *index += 1;
             let mut data_lines = Vec::new();
             while *index < lines.len() {
                 let current = lines[*index].trim();
+                let cur_low = current.to_ascii_lowercase();
+                if cur_low == "input"
+                    || cur_low.starts_with("input ")
+                    || cur_low.starts_with("input,")
+                {
+                    break;
+                }
                 *index += 1;
                 let mut words = current.split_whitespace();
                 let is_end_mata = words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
@@ -403,6 +413,33 @@ pub(super) fn parse_statements(
                 }
             }
         }
+        if let Some(by_prefix) = parse_dyngen_opener(&line) {
+            *index += 1;
+            let mut body = Vec::new();
+            let mut qualifiers = String::new();
+            let mut found_close = false;
+            while *index < lines.len() {
+                let current = lines[*index].trim();
+                *index += 1;
+                if let Some(after_brace) = current.strip_prefix('}') {
+                    qualifiers = after_brace.trim().to_string();
+                    found_close = true;
+                    break;
+                }
+                if !current.is_empty() {
+                    body.push(Stmt::Command(current.to_string()));
+                }
+            }
+            if !found_close {
+                return Err("dyngen block is missing closing '}'".to_string());
+            }
+            statements.push(Stmt::DyngenBlock {
+                body,
+                qualifiers,
+                by_prefix,
+            });
+            continue;
+        }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`
         if line.ends_with('{') {
             if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
@@ -446,6 +483,31 @@ pub(super) fn parse_statements(
                     *index = saved_idx;
                     let body = parse_statements(lines, index, true, depth + 1)?;
                     inner_stmt_opt = Some(Stmt::While { condition, body });
+                } else if let Some(by_prefix) = parse_dyngen_opener(il) {
+                    *index = saved_idx;
+                    let mut body = Vec::new();
+                    let mut qualifiers = String::new();
+                    let mut found_close = false;
+                    while *index < lines.len() {
+                        let current = lines[*index].trim();
+                        *index += 1;
+                        if let Some(after_brace) = current.strip_prefix('}') {
+                            qualifiers = after_brace.trim().to_string();
+                            found_close = true;
+                            break;
+                        }
+                        if !current.is_empty() {
+                            body.push(Stmt::Command(current.to_string()));
+                        }
+                    }
+                    if !found_close {
+                        return Err("dyngen block is missing closing '}'".to_string());
+                    }
+                    inner_stmt_opt = Some(Stmt::DyngenBlock {
+                        body,
+                        qualifiers,
+                        by_prefix,
+                    });
                 }
                 let _ = &mut tmp_lines;
                 if let Some(inner_stmt) = inner_stmt_opt {
@@ -1059,6 +1121,7 @@ pub(super) fn find_top_level_char(text: &str, target: char) -> Option<usize> {
     None
 }
 
+#[allow(dead_code)]
 pub(super) fn command_word(line: &str) -> String {
     let mut rest = line.trim();
     loop {
@@ -1711,7 +1774,37 @@ pub(super) fn collect_rename_pairs(
     new_pattern: &str,
     pairs: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
-    if old_pattern.contains('*') || old_pattern.contains('?') {
+    if old_pattern.contains('#') {
+        // Stata rule 12: `#` matches one or more ASCII digits.
+        let hash_pos = old_pattern.find('#').unwrap();
+        let prefix = &old_pattern[..hash_pos];
+        let suffix = &old_pattern[hash_pos + 1..];
+        let mut matched = false;
+        for variable in &dataset.variables {
+            let vn = &variable.name;
+            if vn.len() > prefix.len() + suffix.len()
+                && vn.starts_with(prefix)
+                && vn.ends_with(suffix)
+            {
+                let digits = &vn[prefix.len()..vn.len() - suffix.len()];
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    let new_name = if new_pattern.contains('#') {
+                        new_pattern.replacen('#', digits, 1)
+                    } else if new_pattern.contains('=') {
+                        new_pattern.replacen('=', vn, 1)
+                    } else {
+                        new_pattern.to_string()
+                    };
+                    pairs.push((vn.clone(), new_name));
+                    matched = true;
+                }
+            }
+        }
+        if !matched {
+            return Err(format!("no variables match rename pattern '{old_pattern}'"));
+        }
+        Ok(())
+    } else if old_pattern.contains('*') || old_pattern.contains('?') {
         let mut matched = false;
         for variable in &dataset.variables {
             if wildcard_match(old_pattern, &variable.name) {
@@ -2930,6 +3023,12 @@ pub(super) fn parse_single_recode_rule(rule: &str) -> Result<RecodeRule, String>
     let (rhs_tok, _) = split_word(rhs_raw);
     let target = if rhs_tok == "." {
         Cell::Missing
+    } else if rhs_tok.len() == 2
+        && rhs_tok.starts_with('.')
+        && rhs_tok.as_bytes()[1].is_ascii_lowercase()
+    {
+        evaluate(rhs_tok, &EvalEnv::scalar("", Path::new(".")))
+            .map_err(|_| format!("invalid recode target '{rhs_tok}'"))?
     } else {
         let num = rhs_tok
             .parse::<f64>()
@@ -3339,6 +3438,29 @@ pub(super) fn parse_prefix_block_opener(line: &str) -> Option<(bool, Option<bool
     Some((capture, quiet))
 }
 
+fn parse_dyngen_opener(line: &str) -> Option<Option<String>> {
+    let t = line.trim();
+    if !t.ends_with('{') {
+        return None;
+    }
+    if t.eq_ignore_ascii_case("dyngen {") || strip_prefix_word(t, "dyngen").is_some() {
+        return Some(None);
+    }
+    if let Some(colon) = find_top_level_char(t, ':') {
+        let lhs = t[..colon].trim();
+        let rhs = t[colon + 1..].trim();
+        let (first, _) = split_word(lhs);
+        if matches!(
+            first.to_ascii_lowercase().as_str(),
+            "by" | "bys" | "byso" | "bysor" | "bysort"
+        ) && (rhs.eq_ignore_ascii_case("dyngen {") || strip_prefix_word(rhs, "dyngen").is_some())
+        {
+            return Some(Some(lhs.to_string()));
+        }
+    }
+    None
+}
+
 pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool>, String)> {
     let mut capture = false;
     let mut quiet: Option<bool> = None;
@@ -3374,7 +3496,8 @@ pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool
         && (strip_if_prefix(rest).is_some()
             || rest.starts_with("foreach ")
             || strip_forvalues_prefix(rest).is_some()
-            || rest.starts_with("while "))
+            || rest.starts_with("while ")
+            || parse_dyngen_opener(rest).is_some())
     {
         Some((capture, quiet, rest.to_string()))
     } else {
@@ -3899,19 +4022,6 @@ pub(super) fn parse_linear_combination(
     Ok((weights, constant))
 }
 
-pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(Vec<f64>, f64), String> {
-    let normalized = eq.replace("==", "=");
-    let parts: Vec<&str> = normalized.split('=').collect();
-    if parts.len() != 2 {
-        return Err(format!("test constraint must have one '=': {eq}"));
-    }
-    let (lhs_w, lhs_c) = parse_linear_combination(parts[0].trim(), param_names)?;
-    let (rhs_w, rhs_c) = parse_linear_combination(parts[1].trim(), param_names)?;
-    let row: Vec<f64> = lhs_w.iter().zip(&rhs_w).map(|(a, b)| a - b).collect();
-    let q = rhs_c - lhs_c;
-    Ok((row, q))
-}
-
 /// Parse single or chained linear equality constraints (e.g. `a=b=c=0` or `a=b=c`).
 pub(super) fn parse_test_equations(eq: &str, param_names: &[String]) -> Result<Vec<(Vec<f64>, f64)>, String> {
     let normalized = eq.replace("==", "=");
@@ -4042,6 +4152,14 @@ pub(super) fn stata_percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<String>> {
+    parse_delimited_records_opts(content, sep, false)
+}
+
+pub(super) fn parse_delimited_records_opts(
+    content: &str,
+    sep: char,
+    collapse: bool,
+) -> Vec<Vec<String>> {
     // RFC-4180 stream parser: supports quoted fields containing embedded newlines and `""` escapes.
     let chars: Vec<char> = content.chars().collect();
     let n = chars.len();
@@ -4077,8 +4195,17 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
             in_quotes = true;
             i += 1;
         } else if ch == sep {
-            fields.push(std::mem::take(&mut current));
-            i += 1;
+            if collapse {
+                if !current.is_empty() {
+                    fields.push(std::mem::take(&mut current));
+                }
+                while chars.get(i) == Some(&sep) {
+                    i += 1;
+                }
+            } else {
+                fields.push(std::mem::take(&mut current));
+                i += 1;
+            }
         } else if ch == '\r' || ch == '\n' {
             if ch == '\r' && chars.get(i + 1) == Some(&'\n') {
                 i += 2;
@@ -4086,7 +4213,9 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
                 i += 1;
             }
             if !fields.is_empty() || !current.is_empty() {
-                fields.push(std::mem::take(&mut current));
+                if !collapse || !current.is_empty() {
+                    fields.push(std::mem::take(&mut current));
+                }
                 rows.push(std::mem::take(&mut fields));
             }
         } else {
@@ -4095,7 +4224,9 @@ pub(super) fn parse_delimited_records(content: &str, sep: char) -> Vec<Vec<Strin
         }
     }
     if !fields.is_empty() || !current.is_empty() {
-        fields.push(current);
+        if !collapse || !current.is_empty() {
+            fields.push(current);
+        }
         rows.push(fields);
     }
     rows
@@ -4975,15 +5106,38 @@ pub(super) fn tokenize_with_parse(source: &str, pchars: &str) -> Vec<String> {
 }
 
 pub(super) fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
+    format_cell_with_stata_fmt_in_dir(cell, fmt, None)
+}
+
+pub(super) fn format_cell_with_stata_fmt_in_dir(
+    cell: &Cell,
+    fmt: &str,
+    dir: Option<&Path>,
+) -> String {
     match cell {
         Cell::Number(val) => {
             if !val.is_finite() {
                 return ".".to_string();
             }
             let trimmed_fmt = fmt.trim();
-            if trimmed_fmt.ends_with('c') || trimmed_fmt.ends_with('C') {
-                // %9.2fc / %12.0gc: thousands separators
-                return crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
+            let low_fmt = trimmed_fmt.to_ascii_lowercase();
+            if low_fmt.ends_with('c')
+                || low_fmt.starts_with("%td")
+                || low_fmt.starts_with("%tc")
+                || low_fmt.starts_with("%tb")
+                || low_fmt.starts_with("%tm")
+                || low_fmt.starts_with("%tq")
+                || low_fmt.starts_with("%th")
+                || low_fmt.starts_with("%tw")
+                || low_fmt.starts_with("%ty")
+                || low_fmt.starts_with("%-td")
+                || low_fmt.starts_with("%-tc")
+                || low_fmt.starts_with("%-tb")
+            {
+                let s = crate::expression::format_with_stata_fmt_in_dir(*val, trimmed_fmt, dir);
+                if !s.is_empty() {
+                    return s;
+                }
             }
             let spec = fmt.trim_start_matches('%').trim_start_matches('-');
             let lower = spec.to_ascii_lowercase();

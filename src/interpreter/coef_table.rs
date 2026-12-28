@@ -178,7 +178,7 @@ pub(super) fn fmt_int_commas(x: usize) -> String {
     let s = x.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (idx, b) in s.bytes().enumerate() {
-        if idx > 0 && (s.len() - idx) % 3 == 0 {
+        if idx > 0 && (s.len() - idx).is_multiple_of(3) {
             out.push(',');
         }
         out.push(b as char);
@@ -289,7 +289,7 @@ pub(super) fn print_stata_coef_table_opts(
                         format!("{lvl_part}.")
                     }
                 } else {
-                    lvl_part.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o').to_string()
+                    lvl_part.trim_end_matches(['b', 'n', 'o']).to_string()
                 };
                 if vname != last_factor_var {
                     println!("{vname:>12}");
@@ -324,7 +324,7 @@ pub(super) fn print_stata_coef_table_opts(
                         if ls.eq_ignore_ascii_case("c") {
                             part.to_string()
                         } else {
-                            let code = ls.trim_end_matches(|c: char| c == 'b' || c == 'n' || c == 'o');
+                            let code = ls.trim_end_matches(['b', 'n', 'o']);
                             let lbl_opt = if use_fvlabel {
                                 lookup_value_label(dataset, vn, code)
                             } else {
@@ -453,7 +453,8 @@ pub(super) fn fmt_g(x: f64, width: usize) -> String {
     let max_fixed = 10f64.powi(width as i32 - 2);
     let use_exp = !(1e-5..max_fixed).contains(&ax);
     let body = if use_exp {
-        let digits = width.saturating_sub(7).max(1);
+        let exp_width = if ax < 1e-99 || ax >= 1e100 { 8 } else { 7 };
+        let digits = width.saturating_sub(exp_width).max(1);
         let s = format!("{:.*e}", digits, ax);
         let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
         let exp: i32 = e.parse().unwrap_or(0);

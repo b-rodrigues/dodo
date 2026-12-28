@@ -1,0 +1,10 @@
+# Stata 19 Functions Reference Manual - td(l)
+test_that("fn td: date literal", {
+  res <- run_manual_example(c(
+    "display \"RESULT=\" + strofreal(td(01jan2020), \"%21.17g\")"
+  ))
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+  expect_identical(res$status, 0L, info = res$output)
+  expect_fn_number(res, stata_td('2020-01-01'))
+})
+

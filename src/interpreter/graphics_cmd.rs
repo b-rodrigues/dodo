@@ -1,5 +1,11 @@
 use super::*;
 
+type KdensityResult = Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String>;
+type ChartResult = Result<(String, usize, f64, f64, f64, usize, usize, usize), String>;
+type MarginBounds = (Vec<String>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+type PanelSeries = Vec<(usize, Vec<(f64, f64, f64, f64, bool)>)>;
+type RocAtTag<'a> = Option<(usize, &'a [(String, f64)], &'a [f64])>;
+
 // Fan & Gijbels (1996) rule-of-thumb bandwidth per [R] lpoly eq. (3):
 // fit global polynomial of degree p_eff + 3 (using p_eff = p+1 when p is even)
 // with trimming indicator w0 on [min + 0.05*range, max - 0.05*range].
@@ -13,7 +19,7 @@ fn lpoly_rot_bandwidth(
     rng: f64,
 ) -> f64 {
     let n = xs.len();
-    let p_eff = if degree % 2 == 0 { degree + 1 } else { degree };
+    let p_eff = if degree.is_multiple_of(2) { degree + 1 } else { degree };
     let q = (p_eff + 3).min(n.saturating_sub(2)).max(p_eff + 1);
     let cols = q + 1;
     let mut xtx = vec![vec![0.0_f64; cols]; cols];
@@ -53,8 +59,8 @@ fn lpoly_rot_bandwidth(
         let z = (xs[i] - xmean) / xsd;
         let mut pred = 0.0;
         let mut zp = 1.0;
-        for j in 0..cols {
-            pred += beta[j] * zp;
+        for &bj in beta.iter().take(cols) {
+            pred += bj * zp;
             zp *= z;
         }
         rss += (ys[i] - pred).powi(2);
@@ -68,12 +74,16 @@ fn lpoly_rot_bandwidth(
         let xq = w0_lo + (m as f64 + 0.5) * dx;
         let z = (xq - xmean) / xsd;
         let mut d = 0.0;
-        for j in deriv_order..cols {
-            let mut fac = 1.0;
-            for k in 0..deriv_order {
-                fac *= (j - k) as f64;
+        let beta_end = cols.min(beta.len());
+        if deriv_order < beta_end {
+            for (offset, &bj) in beta[deriv_order..beta_end].iter().enumerate() {
+                let j = deriv_order + offset;
+                let mut fac = 1.0;
+                for k in 0..deriv_order {
+                    fac *= (j - k) as f64;
+                }
+                d += bj * fac * z.powi((j - deriv_order) as i32);
             }
-            d += beta[j] * fac * z.powi((j - deriv_order) as i32);
         }
         let d_orig = d / sd_pow;
         sum_d2 += d_orig * d_orig;
@@ -161,7 +171,7 @@ fn compute_kdensity(
     n_grid: usize,
     range_opt: Option<(f64, f64)>,
     at_vals: Option<&[Option<f64>]>,
-) -> Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String> {
+) -> KdensityResult {
     if vals.len() < 2 {
         return Err("kdensity: insufficient observations".to_string());
     }
@@ -273,19 +283,19 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["xlabel", "xlab", "xla"]) {
                 let (vals_part, _) = split_comma(&inner);
-                let parsed = Self::parse_graph_numlist(&vals_part);
+                let parsed = Self::parse_graph_numlist(vals_part);
                 if !parsed.is_empty() {
                     gopts.xticks = Some(parsed);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["xmtick", "xmti"]) {
                 let (vals_part, _) = split_comma(&inner);
-                let parsed = Self::parse_graph_numlist(&vals_part);
+                let parsed = Self::parse_graph_numlist(vals_part);
                 if !parsed.is_empty() {
                     gopts.xmticks = Some(parsed);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["ylabel", "ylab", "yla"]) {
                 let (vals_part, _) = split_comma(&inner);
-                let parsed = Self::parse_graph_numlist(&vals_part);
+                let parsed = Self::parse_graph_numlist(vals_part);
                 if !parsed.is_empty() {
                     gopts.yticks = Some(parsed);
                 }
@@ -644,7 +654,7 @@ impl Interpreter {
                     let bw = bw_opt.unwrap_or_else(|| {
                         lpoly_rot_bandwidth(&xs, &ys, deg, &kern, xmin, xmax, rng)
                     });
-                    let ng = xs.len().min(50).max(2);
+                    let ng = xs.len().clamp(2, 50);
                     let step = rng / ((ng - 1) as f64);
                     let gxs: Vec<f64> = (0..ng).map(|i| xmin + i as f64 * step).collect();
                     let p1 = deg + 1;
@@ -1613,13 +1623,13 @@ impl Interpreter {
         } else {
             let mut xtx = vec![vec![0.0_f64; q]; q];
             let mut xty = vec![0.0_f64; q];
-            for i in 0..n {
-                let yj = x_mat[i][j];
+            for row in x_mat.iter().take(n) {
+                let yj = row[j];
                 for a in 0..q {
-                    let xa = x_mat[i][other_cols[a]];
+                    let xa = row[other_cols[a]];
                     xty[a] += xa * yj;
                     for b in 0..q {
-                        xtx[a][b] += xa * x_mat[i][other_cols[b]];
+                        xtx[a][b] += xa * row[other_cols[b]];
                     }
                 }
             }
@@ -1731,7 +1741,7 @@ impl Interpreter {
             body.strip_suffix("</svg>\n").or_else(|| body.strip_suffix("</svg>")).unwrap_or(body).to_string()
         };
         let cols = 2usize;
-        let n_rows = (indices.len() + cols - 1) / cols;
+        let n_rows = indices.len().div_ceil(cols);
         let total_w = (cols as f64) * 720.0;
         let total_h = (n_rows as f64) * 550.0;
         let mut combined = format!(
@@ -1843,7 +1853,7 @@ impl Interpreter {
             for a in 0..q {
                 let xa = get(a);
                 xty[a] += xa * y_vec[i];
-                for b in 0..q { xtx[a][b] += xa * get(b); }
+                for (b, cell) in xtx[a].iter_mut().enumerate().take(q) { *cell += xa * get(b); }
             }
         }
         let ys: Vec<f64> = if let Ok(beta) = crate::regression::solve_linear_system(&xtx, &xty) {
@@ -2399,7 +2409,7 @@ impl Interpreter {
         var_str: &str,
         qualifiers: &Qualifiers,
         opts_str: &str,
-    ) -> Result<(String, usize, f64, f64, f64, usize, usize, usize), String> {
+    ) -> ChartResult {
         let mut std_opt: Option<f64> = None;
         for opt in split_option_tokens(opts_str) {
             if let Some(inner) = parse_paren_option(&opt, &["std", "stddev"]) {
@@ -2473,7 +2483,7 @@ impl Interpreter {
         var_str: &str,
         qualifiers: &Qualifiers,
         opts_str: &str,
-    ) -> Result<(String, usize, f64, f64, f64, usize, usize, usize), String> {
+    ) -> ChartResult {
         let mut mean_opt: Option<f64> = None;
         let mut std_opt: Option<f64> = None;
         let mut lower_opt: Option<f64> = None;
@@ -2786,15 +2796,14 @@ impl Interpreter {
                             x = out;
                         }
                     }
-                    'h' => {
-                        if x.len() >= 3 {
+                    'h'
+                        if x.len() >= 3 => {
                             let mut out = x.clone();
                             for i in 1..x.len() - 1 {
                                 out[i] = 0.25 * x[i - 1] + 0.5 * x[i] + 0.25 * x[i + 1];
                             }
                             x = out;
                         }
-                    }
                     _ => {}
                 }
             }
@@ -2972,7 +2981,7 @@ impl Interpreter {
             let mut s = vals.to_vec();
             s.sort_by(f64::total_cmp);
             let m = s.len() / 2;
-            if s.len() % 2 == 0 { 0.5 * (s[m - 1] + s[m]) } else { s[m] }
+            if s.len().is_multiple_of(2) { 0.5 * (s[m - 1] + s[m]) } else { s[m] }
         };
         let xcenter = median_of(&xs);
         let ycenter = median_of(&ys);
@@ -3293,13 +3302,13 @@ impl Interpreter {
                 };
             } else if let Some(inner) = parse_paren_option(&opt, &["xdimension", "xdim"]) {
                 let (vars_part, _) = split_comma(&inner);
-                xdim_req.extend(split_names(&vars_part));
+                xdim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim"]) {
                 let (vars_part, _) = split_comma(&inner);
-                plotdim_req.extend(split_names(&vars_part));
+                plotdim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["bydimension", "bydim", "by"]) {
                 let (vars_part, _) = split_comma(&inner);
-                bydim_req.extend(split_names(&vars_part));
+                bydim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["yscale", "ysc"]) {
                 if inner.to_ascii_lowercase().contains("reverse") || inner.to_ascii_lowercase().contains("rev") {
                     yscale_reverse = true;
@@ -3347,7 +3356,7 @@ impl Interpreter {
             .unwrap_or_default();
         let is_after_proportion = !is_margins_r && e_cmd.eq_ignore_ascii_case("proportion");
 
-        let (raw_labels, estimates, ses, lls, uls): (Vec<String>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) =
+        let (raw_labels, estimates, ses, lls, uls): MarginBounds =
             if let Some(b) = self.r_matrices.get("b") {
                 let m = b.cols;
                 let lbls: Vec<String> = if b.col_names.len() == m {
@@ -3569,7 +3578,7 @@ impl Interpreter {
                 r_margins_raw.as_str()
             };
             for tok in split_names(src) {
-                for part in tok.split(|c| c == '#' || c == '@') {
+                for part in tok.split(['#', '@']) {
                     let v = mp_strip_fv_prefix(part).to_string();
                     if !v.is_empty() && !parsed_main_vars.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
                         parsed_main_vars.push(v);
@@ -3808,7 +3817,7 @@ impl Interpreter {
             let n_dims = split_rows.iter().map(|r| r.len()).max().unwrap_or(1);
             let mut used_mv: Vec<String> = Vec::new();
             let mut kv_cols: Vec<Option<String>> = vec![None; n_dims];
-            for d in 0..n_dims {
+            for (d, slot) in kv_cols.iter_mut().enumerate().take(n_dims) {
                 let mut var_opt: Option<String> = None;
                 let mut all_kv = true;
                 for r in &split_rows {
@@ -3840,7 +3849,7 @@ impl Interpreter {
                 if all_kv {
                     if let Some(vname) = var_opt {
                         used_mv.push(vname.clone());
-                        kv_cols[d] = Some(vname);
+                        *slot = Some(vname);
                     }
                 }
             }
@@ -3921,8 +3930,8 @@ impl Interpreter {
                 let n_at = av_vals.len();
                 dim_names.push(mv_name);
                 dim_names.push(av_name);
-                for d in 1..n_dims {
-                    if let Some(ref kv) = kv_cols[d] {
+                for (d, kv) in kv_cols.iter().enumerate().skip(1).take(n_dims.saturating_sub(1)) {
+                    if let Some(ref kv) = kv {
                         dim_names.push(kv.clone());
                     } else if let Some(ov) = over_vars.get(d - 1).cloned() {
                         dim_names.push(ov);
@@ -3968,8 +3977,8 @@ impl Interpreter {
                     });
                 }
             } else {
-                for d in 0..n_dims {
-                    if let Some(ref kv) = kv_cols[d] {
+                for (d, kv) in kv_cols.iter().enumerate().take(n_dims) {
+                    if let Some(ref kv) = kv {
                         dim_names.push(kv.clone());
                     } else {
                         // Check if looks like `_at` index (1, 2, ... when there is a main var and k_at > 1)
@@ -4514,7 +4523,7 @@ impl Interpreter {
         } else {
             3
         };
-        let rows = (n_panels + cols - 1) / cols;
+        let rows = n_panels.div_ceil(cols);
 
         let ml = if horizontal { 120.0 } else { 72.0 };
         let mr = 28.0;
@@ -4800,7 +4809,7 @@ impl Interpreter {
             }
 
             // Collect per-series points inside this panel
-            let mut panel_series: Vec<(usize, Vec<(f64, f64, f64, f64, bool)>)> = Vec::new();
+            let mut panel_series: PanelSeries = Vec::new();
             for (sidx, skey) in series_keys.iter().enumerate() {
                 let mut spts: Vec<(f64, f64, f64, f64, bool)> = Vec::new();
                 for p in &points {
@@ -5224,16 +5233,16 @@ impl Interpreter {
             // Normalize spaces around '=' so `var = 1` and `var=1` both parse cleanly
             let mut norm = String::with_capacity(s.len());
             let chars: Vec<char> = s.chars().collect();
-            for i in 0..chars.len() {
-                if chars[i] == '=' {
+            for &ch in &chars {
+                if ch == '=' {
                     while norm.ends_with(' ') {
                         norm.pop();
                     }
                     norm.push('=');
-                } else if chars[i] == ' ' && norm.ends_with('=') {
+                } else if ch == ' ' && norm.ends_with('=') {
                     continue;
                 } else {
-                    norm.push(chars[i]);
+                    norm.push(ch);
                 }
             }
             let mut out = Vec::new();
@@ -5682,8 +5691,8 @@ impl Interpreter {
             }
             let phi = normal_pdf(eta);
             let mut g = Vec::with_capacity(p_cls);
-            for j in 0..k_rc {
-                g.push(phi * x_rc[j]);
+            for &x in x_rc.iter().take(k_rc) {
+                g.push(phi * x);
             }
             g.push(phi);
             g.push(phi * zu);
@@ -5705,8 +5714,8 @@ impl Interpreter {
             let eta = (zr - a) / s;
             let fac = -normal_pdf(eta) / s;
             let mut g = Vec::with_capacity(p_cls);
-            for j in 0..k_rc {
-                g.push(fac * x_rc[j]);
+            for &x in x_rc.iter().take(k_rc) {
+                g.push(fac * x);
             }
             g.push(fac);
             g.push(fac * eta);
@@ -5740,7 +5749,7 @@ impl Interpreter {
         };
 
         let print_stat_tables = |cls_name: &str,
-                                 at_tag: Option<(usize, &[(String, f64)], &[f64])>,
+                                 at_tag: RocAtTag<'_>,
                                  theta: &[f64],
                                  v_sub: &[Vec<f64>],
                                  x_rc: &[f64],

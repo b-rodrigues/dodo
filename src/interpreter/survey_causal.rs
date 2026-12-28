@@ -71,13 +71,12 @@ impl Interpreter {
                     self.r_results.insert("dof".to_string(), Cell::Number(dof));
                 }
                 if !quiet {
-                    println!(
-                        "Survey design: psu = {}, strata = {}, {} = {}",
-                        su1,
-                        d.strata.as_deref().unwrap_or("<one>"),
-                        d.wtype.as_deref().unwrap_or("weight"),
-                        d.pweight.as_deref().unwrap_or("<none>")
-                    );
+                    println!("Sampling weights: {}", d.pweight.as_deref().unwrap_or("<none>"));
+                    println!("             VCE: linearized");
+                    println!("     Single unit: missing");
+                    println!("        Strata 1: {}", d.strata.as_deref().unwrap_or("<one>"));
+                    println!(" Sampling unit 1: {su1}");
+                    println!("           FPC 1: {}", d.fpc.as_deref().unwrap_or("<zero>"));
                 }
             } else {
                 self.r_results
@@ -350,7 +349,12 @@ impl Interpreter {
             }
         }
         // Parse specs: either `M=(varlist)` / `M = (varlist)` or bare `varname` / `varlist`.
-        let mut specs: Vec<(String, Vec<usize>)> = Vec::new();
+        // Inside `(...)`, numeric literals like `1` produce a constant column.
+        enum PutCol {
+            Col(usize),
+            Const(f64),
+        }
+        let mut specs: Vec<(String, Vec<PutCol>)> = Vec::new();
         let ds = self
             .dataset
             .as_ref()
@@ -397,7 +401,18 @@ impl Interpreter {
                     if i < bytes.len() && bytes[i] == b')' {
                         i += 1;
                     }
-                    let cols = expand_varlist_columns(ds, inner.trim())?;
+                    let mut cols: Vec<PutCol> = Vec::new();
+                    for part in inner.split_whitespace() {
+                        if let Ok(num) = part.parse::<f64>() {
+                            if num.is_finite() {
+                                cols.push(PutCol::Const(num));
+                                continue;
+                            }
+                        }
+                        for c in expand_varlist_columns(ds, part)? {
+                            cols.push(PutCol::Col(c));
+                        }
+                    }
                     specs.push((tok.to_string(), cols));
                 } else {
                     let rhs_start = i;
@@ -405,14 +420,17 @@ impl Interpreter {
                         i += 1;
                     }
                     let rhs = s[rhs_start..i].trim();
-                    let cols = expand_varlist_columns(ds, rhs)?;
+                    let cols = expand_varlist_columns(ds, rhs)?
+                        .into_iter()
+                        .map(PutCol::Col)
+                        .collect();
                     specs.push((tok.to_string(), cols));
                 }
             } else if !tok.is_empty() {
                 let cols = expand_varlist_columns(ds, tok)?;
                 for c in cols {
                     let vname = ds.variables[c].name.clone();
-                    specs.push((vname, vec![c]));
+                    specs.push((vname, vec![PutCol::Col(c)]));
                 }
             }
         }
@@ -430,15 +448,20 @@ impl Interpreter {
         }
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut all_cols: Vec<usize> = Vec::new();
-        let mut resolved: Vec<(String, Vec<usize>, bool)> = Vec::new();
+        let mut resolved: Vec<(String, Vec<PutCol>, bool)> = Vec::new();
         for (mname, cols) in specs {
-            let is_str = cols.iter().any(|&ci| {
-                matches!(
-                    ds.variables[ci].storage_type,
+            let is_str = cols.iter().any(|pc| match pc {
+                PutCol::Col(ci) => matches!(
+                    ds.variables[*ci].storage_type,
                     VariableType::FixedString(_) | VariableType::LongString
-                )
+                ),
+                PutCol::Const(_) => false,
             });
-            all_cols.extend(&cols);
+            for pc in &cols {
+                if let PutCol::Col(ci) = pc {
+                    all_cols.push(*ci);
+                }
+            }
             resolved.push((mname, cols, is_str));
         }
         let mut kept_rows = Vec::new();
@@ -464,10 +487,13 @@ impl Interpreter {
             let val = if is_str {
                 let mut d = Vec::with_capacity(nr * nc);
                 for &r in &kept_rows {
-                    for &c in &cols {
-                        d.push(match &ds.rows[r][c] {
-                            Cell::String(st) => st.clone(),
-                            other => format_cell_for_display(other),
+                    for pc in &cols {
+                        d.push(match pc {
+                            PutCol::Col(c) => match &ds.rows[r][*c] {
+                                Cell::String(st) => st.clone(),
+                                other => format_cell_for_display(other),
+                            },
+                            PutCol::Const(v) => format_stata_number(*v),
                         });
                     }
                 }
@@ -475,8 +501,11 @@ impl Interpreter {
             } else {
                 let mut d = Vec::with_capacity(nr * nc);
                 for &r in &kept_rows {
-                    for &c in &cols {
-                        d.push(ds.rows[r][c].as_number().unwrap_or(crate::mata::MISSING));
+                    for pc in &cols {
+                        d.push(match pc {
+                            PutCol::Col(c) => ds.rows[r][*c].as_number().unwrap_or(crate::mata::MISSING),
+                            PutCol::Const(v) => *v,
+                        });
                     }
                 }
                 crate::mata::Value::Real(crate::mata::Mat { r: nr, c: nc, d })
@@ -907,12 +936,69 @@ impl Interpreter {
                 let ci = fitted.coefs.len() - 1;
                 println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
             }
+            let mut pnames = fitted.term_names.clone();
+            pnames.push("_cons".to_string());
+            let k = fitted.coefs.len();
+            let df_r = (n_psu.saturating_sub(n_strata)).max(1) as f64;
+            let tcrit = crate::regression::t_inv_cdf(0.975, df_r);
+            let mut b_mat = crate::matrix::StataMatrix::new(1, k, fitted.coefs.clone());
+            b_mat.row_names = vec!["y1".to_string()];
+            b_mat.col_names = pnames.clone();
+            let mut v_data = vec![0.0_f64; k * k];
+            let mut rt_data = vec![f64::NAN; 6 * k];
+            for j in 0..k {
+                let b = fitted.coefs[j];
+                let se = fitted.ses[j];
+                if j < fitted.vcov.len() {
+                    for c in 0..k.min(fitted.vcov[j].len()) {
+                        v_data[j * k + c] = fitted.vcov[j][c];
+                    }
+                } else if se.is_finite() {
+                    v_data[j * k + j] = se * se;
+                }
+                let t = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
+                let p = if t.is_finite() {
+                    crate::regression::t_two_sided_p(t.abs(), df_r)
+                } else {
+                    f64::NAN
+                };
+                let lb = if se.is_finite() { b - tcrit * se } else { f64::NAN };
+                let ub = if se.is_finite() { b + tcrit * se } else { f64::NAN };
+                rt_data[j] = b;
+                rt_data[k + j] = se;
+                rt_data[2 * k + j] = t;
+                rt_data[3 * k + j] = p;
+                rt_data[4 * k + j] = lb;
+                rt_data[5 * k + j] = ub;
+            }
+            let mut v_mat = crate::matrix::StataMatrix::new(k, k, v_data);
+            v_mat.row_names = pnames.clone();
+            v_mat.col_names = pnames.clone();
+            let mut r_table = crate::matrix::StataMatrix::new(6, k, rt_data);
+            r_table.row_names = vec![
+                "b".to_string(),
+                "se".to_string(),
+                "t".to_string(),
+                "pvalue".to_string(),
+                "ll".to_string(),
+                "ul".to_string(),
+            ];
+            r_table.col_names = pnames;
             self.e_results = fitted.to_e_results();
             self.e_results
                 .insert("prefix".to_string(), Cell::String("svy".to_string()));
+            self.e_results
+                .insert("N_strata".to_string(), Cell::Number(n_strata as f64));
+            self.e_results
+                .insert("N_psu".to_string(), Cell::Number(n_psu as f64));
+            self.e_results
+                .insert("N_pop".to_string(), Cell::Number(pop_size));
             self.b_coefs = Some(fitted.coef_map());
             self.se_coefs = Some(fitted.se_map());
             self.store_fitted_regression(fitted);
+            self.e_matrices.insert("b".to_string(), b_mat);
+            self.e_matrices.insert("V".to_string(), v_mat);
+            self.r_matrices.insert("table".to_string(), r_table);
             Ok(())
         } else if matches!(
             low.as_str(),

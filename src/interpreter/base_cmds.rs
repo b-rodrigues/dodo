@@ -7,6 +7,22 @@ use crate::regression::{
     ln_gamma, ncf_cdf, normal_cdf, normal_inv_cdf, npnf, npnt, reg_incomplete_beta, t_inv_two_sided,
 };
 
+type StdRow<K> = (usize, Vec<K>, Vec<String>, Vec<K>, Vec<String>, f64, f64);
+type StdGroups<K> = std::collections::BTreeMap<
+    Vec<K>,
+    (Vec<String>, std::collections::BTreeMap<Vec<String>, (Vec<K>, f64, f64)>),
+>;
+type StandardizedRow = (String, Vec<String>, f64, f64, f64, f64, f64, f64);
+type StdPopGroups<K> = std::collections::BTreeMap<
+    Vec<K>,
+    (Vec<String>, Option<f64>, std::collections::BTreeMap<Vec<K>, f64>),
+>;
+type StratumStats = std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)>;
+type MhGroups = std::collections::BTreeMap<
+    Vec<u64>,
+    (String, std::collections::BTreeMap<Vec<u64>, Vec<(f64, f64, f64)>>),
+>;
+
 fn binom_pmf(k: usize, n: usize, p: f64) -> f64 {
     if k > n {
         return 0.0;
@@ -391,6 +407,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_binomial_test(
         &mut self,
         label: &str,
@@ -1277,8 +1294,7 @@ impl Interpreter {
 
         // Collect complete-case observations from master dataset (non-missing in
         // charvar, popvar, all stratavars, and all by_vars).
-        let mut valid_rows: Vec<(usize, Vec<StdKey>, Vec<String>, Vec<StdKey>, Vec<String>, f64, f64)> =
-            Vec::new();
+        let mut valid_rows: Vec<StdRow<StdKey>> = Vec::new();
         let mut excluded: usize = 0;
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
@@ -1468,10 +1484,7 @@ impl Interpreter {
         }
 
         // Group valid rows by sorted tuple of by-variable keys.
-        let mut groups: std::collections::BTreeMap<
-            Vec<StdKey>,
-            (Vec<String>, std::collections::BTreeMap<Vec<String>, (Vec<StdKey>, f64, f64)>),
-        > = std::collections::BTreeMap::new();
+        let mut groups: StdGroups<StdKey> = std::collections::BTreeMap::new();
         for (_, gk, glabels, sk, slabels, cv, pv) in &valid_rows {
             let g_entry = groups
                 .entry(gk.clone())
@@ -1487,13 +1500,12 @@ impl Interpreter {
         let z_crit = normal_inv_cdf(1.0 - (100.0 - level) / 200.0);
         let lvl_str = fmt_level(level);
         // (gname, gparts, pop, crude_store, adj_store, se, lb, ub)
-        let mut summary_rows: Vec<(String, Vec<String>, f64, f64, f64, f64, f64, f64)> =
-            Vec::new();
+        let mut summary_rows: Vec<StandardizedRow> = Vec::new();
 
         if !quiet {
             println!("Direct standardization");
         }
-        for (_, (glabels, strata_agg)) in &groups {
+        for (glabels, strata_agg) in groups.values() {
             let gname = glabels.join(" ");
             let mut total_pop = 0.0_f64;
             let mut total_cases = 0.0_f64;
@@ -2123,10 +2135,7 @@ impl Interpreter {
 
         // Group study population rows by by_vars (or single group if no by()).
         // Group entry: (group labels, observed_cases, strata pop map).
-        let mut groups: std::collections::BTreeMap<
-            Vec<StdKey>,
-            (Vec<String>, Option<f64>, std::collections::BTreeMap<Vec<StdKey>, f64>),
-        > = std::collections::BTreeMap::new();
+        let mut groups: StdPopGroups<StdKey> = std::collections::BTreeMap::new();
 
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
@@ -2204,7 +2213,7 @@ impl Interpreter {
         if !quiet {
             println!("Indirect standardization");
         }
-        for (_, (glabels, obs_opt, strata_pop)) in &groups {
+        for (glabels, obs_opt, strata_pop) in groups.values() {
             let gname = glabels.join(" ");
             let obs = obs_opt.ok_or_else(|| {
                 rc_err(2000, format!("no non-missing observed cases in group {gname}"))
@@ -2424,6 +2433,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_esize_twosample(
         &mut self,
         n1: f64,
@@ -3013,6 +3023,7 @@ impl Interpreter {
         ((or.ln() - z * se).exp(), (or.ln() + z * se).exp())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_iri_core(&mut self, a: f64, b: f64, t1: f64, t0: f64, exact: bool, level: f64, quiet: bool) -> Result<(), String> {
         let cases_tot = a + b;
         let t_tot = t1 + t0;
@@ -3196,8 +3207,7 @@ impl Interpreter {
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
             let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut strata_map: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
-                std::collections::BTreeMap::new();
+            let mut strata_map: StratumStats = std::collections::BTreeMap::new();
             let (mut at, mut bt, mut t1t, mut t0t) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
@@ -3249,7 +3259,7 @@ impl Interpreter {
             }
             let (mut sw_sum, mut srd_num, mut srd_var) = (0.0, 0.0, 0.0);
             let (mut wp_sum, mut wpd_sum) = (0.0, 0.0);
-            for (_, (lbl, a, b, t1, t0, sw_opt)) in &strata {
+            for (lbl, a, b, t1, t0, sw_opt) in strata.values() {
                 let r1 = a / t1;
                 let r0 = b / t0;
                 let rd_s = r1 - r0;
@@ -3296,7 +3306,7 @@ impl Interpreter {
             let ub_p = pooled + z * se_p;
             let mut chi2_p = 0.0;
             if wp_sum > 0.0 {
-                for (_, (_, a, b, t1, t0, _)) in &strata {
+                for (_, a, b, t1, t0, _) in strata.values() {
                     let rd_s = a / t1 - b / t0;
                     let var_s = a / (t1 * t1) + b / (t0 * t0);
                     if var_s > 0.0 {
@@ -3363,7 +3373,7 @@ impl Interpreter {
             let wt_hdr = if has_std { "Weight" } else { "M-H weight" };
             println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "IRR", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
         }
-        for (_, (lbl, a, b, t1, t0, sw_opt)) in &strata {
+        for (lbl, a, b, t1, t0, sw_opt) in strata.values() {
             let irr_s = (a / t1) / (b / t0);
             let (pl, ph) = Self::exact_binom_ci(*a, a + b, level);
             let ratio_t = t1 / t0;
@@ -3417,7 +3427,7 @@ impl Interpreter {
         let ub_mh = (irr_mh.ln() + z * se_log_mh).exp();
         // Wald homogeneity chi2 on log scale: sum((log(irr_i) - log(irr_mh))^2 / (1/a_i + 1/b_i))
         let mut chi2_mh_hom = 0.0;
-        for (_, (_, a, b, t1, t0, _)) in &strata {
+        for (_, a, b, t1, t0, _) in strata.values() {
             if *a > 0.0 && *b > 0.0 && *t1 > 0.0 && *t0 > 0.0 {
                 let irr_s = (a / t1) / (b / t0);
                 let var_s = 1.0 / a + 1.0 / b;
@@ -3430,7 +3440,7 @@ impl Interpreter {
             let p_val = lp.exp();
             let se_p = (1.0 / wp_sum).sqrt();
             let mut c2 = 0.0;
-            for (_, (_, a, b, t1, t0, _)) in &strata {
+            for (_, a, b, t1, t0, _) in strata.values() {
                 if *a > 0.0 && *b > 0.0 && *t1 > 0.0 && *t0 > 0.0 {
                     let irr_s = (a / t1) / (b / t0);
                     c2 += (irr_s.ln() - lp).powi(2) / (1.0 / a + 1.0 / b);
@@ -3515,6 +3525,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_csi_core(&mut self, a: f64, b: f64, c: f64, d: f64, show_or: bool, woolf: bool, exact: bool, level: f64, quiet: bool) -> Result<(), String> {
         let m1 = a + b;
         let m0 = c + d;
@@ -3711,8 +3722,7 @@ impl Interpreter {
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
             let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
-                std::collections::BTreeMap::new();
+            let mut smap: StratumStats = std::collections::BTreeMap::new();
             let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
@@ -3772,7 +3782,7 @@ impl Interpreter {
             if !quiet {
                 println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Odds ratio", &format!("[{level:.0}% conf."), "interval]", "M- H weight");
             }
-            for (_, (lbl, a, b, c, d, _)) in &strata {
+            for (lbl, a, b, c, d, _) in strata.values() {
                 let n = a + b + c + d;
                 let or_s = (a * d) / (b * c);
                 let (lb, ub) = if woolf {
@@ -3823,7 +3833,7 @@ impl Interpreter {
             let chi2_1 = (mh_chi_num * mh_chi_num) / mh_chi_den;
             let p_1 = chi2_sf(chi2_1, 1.0);
             let mut chi2_mh_hom = 0.0;
-            for (_, (_, a, b, c, d, _)) in &strata {
+            for (_, a, b, c, d, _) in strata.values() {
                 if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
                     let or_s = (a * d) / (b * c);
                     let var_s = 1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d;
@@ -3835,7 +3845,7 @@ impl Interpreter {
                 let lp = wpl_sum / wp_sum;
                 let se_p = (1.0 / wp_sum).sqrt();
                 let mut c2 = 0.0;
-                for (_, (_, a, b, c, d, _)) in &strata {
+                for (_, a, b, c, d, _) in strata.values() {
                     if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
                         let or_s = (a * d) / (b * c);
                         c2 += (or_s.ln() - lp).powi(2) / (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
@@ -3903,7 +3913,7 @@ impl Interpreter {
                 println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Risk diff.", &format!("[{level:.0}% conf."), "interval]", "Weight");
             }
             let (mut sw_sum, mut srd_num, mut srd_var) = (0.0, 0.0, 0.0);
-            for (_, (lbl, a, b, c, d, sw_opt)) in &strata {
+            for (lbl, a, b, c, d, sw_opt) in strata.values() {
                 let n1 = a + c; let n0 = b + d;
                 let r1 = a / n1; let r0 = b / n0;
                 let rd_s = r1 - r0;
@@ -3960,7 +3970,7 @@ impl Interpreter {
             let wt_hdr = if has_std { "Weight" } else { "M- H weight" };
             println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Risk ratio", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
         }
-        for (_, (lbl, a, b, c, d, sw_opt)) in &strata {
+        for (lbl, a, b, c, d, sw_opt) in strata.values() {
             let n1 = a + c; let n0 = b + d; let n = n1 + n0; let m1 = a + b;
             let r1 = a / n1; let r0 = b / n0;
             let rr_s = r1 / r0;
@@ -3996,7 +4006,7 @@ impl Interpreter {
         let lb_mh = (rr_mh.ln() - z * se_mh).exp();
         let ub_mh = (rr_mh.ln() + z * se_mh).exp();
         let mut chi2_mh_hom = 0.0;
-        for (_, (_, a, b, c, d, _)) in &strata {
+        for (_, a, b, c, d, _) in strata.values() {
             let n1 = a + c; let n0 = b + d;
             if *a > 0.0 && *b > 0.0 {
                 let rr_s = (a / n1) / (b / n0);
@@ -4055,6 +4065,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_cci_core(&mut self, a: f64, b: f64, c: f64, d: f64, cornfield: bool, woolf: bool, exact: bool, level: f64, quiet: bool) -> Result<(), String> {
         let m1 = a + b;
         let m0 = c + d;
@@ -4207,8 +4218,7 @@ impl Interpreter {
             let c_by = match &by_var { Some(bv) => Some(ds.column_index(bv)?), None => None };
             let c_std = match &std_var { Some(sv) => Some(ds.column_index(sv)?), None => None };
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut smap: std::collections::BTreeMap<i64, (String, f64, f64, f64, f64, Option<f64>)> =
-                std::collections::BTreeMap::new();
+            let mut smap: StratumStats = std::collections::BTreeMap::new();
             let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
@@ -4267,7 +4277,7 @@ impl Interpreter {
             let wt_hdr = if has_std { "Weight" } else { "M- H weight" };
             println!("{:>12}   {:>11} {:>11} {:>11} {:>11}", by_var.as_deref().unwrap_or(""), "Odds ratio", &format!("[{level:.0}% conf."), "interval]", wt_hdr);
         }
-        for (_, (lbl, a, b, c, d, sw_opt)) in &strata {
+        for (lbl, a, b, c, d, sw_opt) in strata.values() {
             let n = a + b + c + d;
             let or_s = (a * d) / (b * c);
             let (lb, ub) = if woolf {
@@ -4330,7 +4340,7 @@ impl Interpreter {
         let p_mh = chi2_sf(chi2_mh, 1.0);
         // M-H homogeneity chi2 (Wald on log scale)
         let mut chi2_mh_hom = 0.0;
-        for (_, (_, a, b, c, d, _)) in &strata {
+        for (_, a, b, c, d, _) in strata.values() {
             if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
                 let or_s = (a * d) / (b * c);
                 let var_s = 1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d;
@@ -4343,7 +4353,7 @@ impl Interpreter {
             let mut bd_sum = 0.0;
             let mut a_diff_sum = 0.0;
             let mut var_sum = 0.0;
-            for (_, (_, a, b, c, d, _)) in &strata {
+            for (_, a, b, c, d, _) in strata.values() {
                 let m1 = a + b; let m0 = c + d; let n1 = a + c;
                 let lo = (n1 - m0).max(0.0);
                 let hi = m1.min(n1);
@@ -4378,7 +4388,7 @@ impl Interpreter {
             let lp = wpl_sum / wp_sum;
             let se_p = (1.0 / wp_sum).sqrt();
             let mut c2 = 0.0;
-            for (_, (_, a, b, c, d, _)) in &strata {
+            for (_, a, b, c, d, _) in strata.values() {
                 if *a > 0.0 && *b > 0.0 && *c > 0.0 && *d > 0.0 {
                     let or_s = (a * d) / (b * c);
                     c2 += (or_s.ln() - lp).powi(2) / (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d);
@@ -4910,7 +4920,7 @@ impl Interpreter {
                 );
                 println!("{}", "-".repeat(74));
             }
-            for (i, &(_, _, ref lbl)) in levels.iter().enumerate() {
+            for (i, (_, _, lbl)) in levels.iter().enumerate() {
                 let (a, c) = totals_by_level[i];
                 let odds = if c > 0.0 { a / c } else { f64::NAN };
                 let (lb, ub) = if a > 0.0 && c > 0.0 {
@@ -5223,10 +5233,7 @@ impl Interpreter {
         let has_by = !by_names.is_empty();
 
         // Group observations by (by_key) -> (adj_key) -> Vec<&MhRow>
-        let mut by_groups: std::collections::BTreeMap<
-            Vec<u64>,
-            (String, std::collections::BTreeMap<Vec<u64>, Vec<(f64, f64, f64)>>),
-        > = std::collections::BTreeMap::new();
+        let mut by_groups: MhGroups = std::collections::BTreeMap::new();
         for row in &rows {
             if let Some((v1, v2)) = active_compare {
                 if (row.x - v1).abs() > 0.0 && (row.x - v2).abs() > 0.0 {
@@ -5266,7 +5273,7 @@ impl Interpreter {
         let mut informative_strata = 0usize;
         let (mut r_tot, mut s_tot, mut u_tot, mut v_tot) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
 
-        for (_, (lbl, strata_map)) in &by_groups {
+        for (lbl, strata_map) in by_groups.values() {
             let (mut r_g, mut s_g, mut u_g, mut v_g) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
             for pts in strata_map.values() {
                 total_strata += 1;
@@ -6077,7 +6084,7 @@ impl Interpreter {
                     entries.push((v.name.clone(), base_s, des_s));
                 }
                 if !quiet {
-                    println!("{:>12}   {:>8}   {}", "Variable", "Base", "Design");
+                    println!("{:>12}   {:>8}   Design", "Variable", "Base");
                     println!("{}", "-".repeat(36));
                     for (vn, b, d) in entries {
                         println!("{vn:>12}   {b:>8}   {d}");
@@ -6314,17 +6321,59 @@ impl Interpreter {
     /// Stata `[D] range`: generate numerical range `varname` from `#first` to `#last`
     /// with optional `#obs` (defaulting to current `_N`).
     pub(super) fn exec_range(&mut self, rest: &str) -> Result<(), String> {
-        let tokens: Vec<&str> = rest.trim().split_whitespace().collect();
+        let mut tokens: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut paren_depth = 0usize;
+        let mut in_quote = false;
+        for ch in rest.chars() {
+            if in_quote {
+                cur.push(ch);
+                if ch == '"' {
+                    in_quote = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => {
+                    in_quote = true;
+                    cur.push(ch);
+                }
+                '(' => {
+                    paren_depth += 1;
+                    cur.push(ch);
+                }
+                ')' => {
+                    paren_depth = paren_depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                c if c.is_whitespace() && paren_depth == 0 => {
+                    if !cur.is_empty() {
+                        tokens.push(std::mem::take(&mut cur));
+                    }
+                }
+                _ => cur.push(ch),
+            }
+        }
+        if !cur.is_empty() {
+            tokens.push(cur);
+        }
         if tokens.len() < 3 || tokens.len() > 4 {
             return Err(rc_err(198, "range syntax: range varname #first #last [#obs]"));
         }
-        let vname = tokens[0].to_string();
+        let vname = tokens[0].clone();
+        let env = self.scalar_env();
         let first: f64 = tokens[1]
-            .parse()
-            .map_err(|_| rc_err(198, format!("invalid range start: {}", tokens[1])))?;
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .or_else(|| evaluate(&tokens[1], &env).ok()?.as_number().filter(|v| v.is_finite()))
+            .ok_or_else(|| rc_err(198, format!("invalid range start: {}", tokens[1])))?;
         let last: f64 = tokens[2]
-            .parse()
-            .map_err(|_| rc_err(198, format!("invalid range end: {}", tokens[2])))?;
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .or_else(|| evaluate(&tokens[2], &env).ok()?.as_number().filter(|v| v.is_finite()))
+            .ok_or_else(|| rc_err(198, format!("invalid range end: {}", tokens[2])))?;
         let cur_n = self.dataset.as_ref().map(|d| d.row_count()).unwrap_or(0);
         let n_obs: usize = if let Some(n_tok) = tokens.get(3) {
             n_tok
@@ -6335,6 +6384,12 @@ impl Interpreter {
         };
         if n_obs == 0 {
             return Err(rc_err(198, "range #obs must be positive"));
+        }
+        if n_obs > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!("range ({n_obs} obs) exceeds max_obs ({})", self.options.max_obs),
+            ));
         }
         if self.dataset.is_none() {
             self.dataset = Some(Dataset {
@@ -6356,11 +6411,17 @@ impl Interpreter {
         }
         // Extend dataset rows if n_obs > cur_n
         if n_obs > ds.row_count() {
-            let need = n_obs - ds.row_count();
+            let old_n = ds.row_count();
+            let need = n_obs - old_n;
             let col_types: Vec<VariableType> = ds.variables.iter().map(|v| v.storage_type).collect();
             for _ in 0..need {
                 let empty_row: Vec<Cell> = col_types.iter().map(|&t| default_missing_cell(t)).collect();
                 ds.rows.push(empty_row);
+            }
+            ds.sort_order.clear();
+            ds.sort_preserve_tags.clear();
+            if !self.options.quiet {
+                println!("Number of observations (_N) was {old_n}, now {n_obs}.");
             }
         }
         let total_rows = ds.row_count();
@@ -6392,6 +6453,7 @@ impl Interpreter {
             };
             ds.rows[r].push(cell);
         }
+        self.data_changed = true;
         Ok(())
     }
 

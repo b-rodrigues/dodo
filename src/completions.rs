@@ -13,7 +13,7 @@ pub enum Shell {
 
 const SUBCOMMANDS: &[&str] = &["init", "run", "repl", "pkg", "help", "completions"];
 
-const INIT_FLAGS: &[&str] = &["--project", "--name", "--force", "--help"];
+const INIT_FLAGS: &[&str] = &["--project", "--name", "--force", "--no-color", "--help"];
 const RUN_FLAGS: &[&str] = &[
     "--execute",
     "-e",
@@ -48,8 +48,8 @@ const REPL_FLAGS: &[&str] = &[
     "--history",
     "--help",
 ];
-const PKG_FLAGS: &[&str] = &["--config", "--force", "--help"];
-const HELP_FLAGS: &[&str] = &["--open", "--list", "--search", "--help"];
+const PKG_FLAGS: &[&str] = &["--config", "--force", "--no-color", "--help"];
+const HELP_FLAGS: &[&str] = &["--open", "--list", "-l", "--search", "-s", "--no-color", "--help"];
 
 pub fn generate(shell: Shell) -> String {
     let topics = all_topic_names().join(" ");
@@ -81,16 +81,18 @@ fn generate_bash(topics: &str) -> String {
     fi
 
     local subcmd=""
+    local subcmd_idx=0
     local i
     for ((i=1; i<cword; i++)); do
         case "${{words[i]}}" in
-            -e|--execute|--config|--workdir|--username|--stata-version|--max-obs|--max-loop-iters|--timeout-secs|--name|--history|--search)
+            -e|--execute|--config|--workdir|--username|--stata-version|--max-obs|--max-loop-iters|--timeout-secs|--name|--history|--search|-s)
                 ((i++))
                 ;;
             -*)
                 ;;
             *)
                 subcmd="${{words[i]}}"
+                subcmd_idx=$i
                 break
                 ;;
         esac
@@ -139,7 +141,14 @@ fn generate_bash(topics: &str) -> String {
             COMPREPLY=( $(compgen -W "{repl_flags}" -- "$cur") )
             ;;
         pkg)
-            if [[ "$cword" -eq 2 ]]; then
+            local pkg_sub=""
+            for ((i=subcmd_idx+1; i<cword; i++)); do
+                if [[ "${{words[i]}}" == "list" || "${{words[i]}}" == "sync" ]]; then
+                    pkg_sub="${{words[i]}}"
+                    break
+                fi
+            done
+            if [[ -z "$pkg_sub" && "$cur" != -* ]]; then
                 COMPREPLY=( $(compgen -W "list sync" -- "$cur") )
             else
                 COMPREPLY=( $(compgen -W "{pkg_flags}" -- "$cur") )
@@ -199,6 +208,7 @@ _dodo() {{
                         '--project[Initialize a project directory]' \
                         '--name[Project name]:name:' \
                         '--force[Overwrite existing files]' \
+                        '--no-color[Disable ANSI colors]' \
                         '*:directory:_files -/'
                     ;;
                 run)
@@ -249,15 +259,17 @@ _dodo() {{
                         pkg_args)
                             _arguments \
                                 '--config[Explicit path to dodo-config.toml]:file:_files -g "*.toml"' \
-                                '--force[Re-download cached packages]'
+                                '--force[Re-download cached packages]' \
+                                '--no-color[Disable ANSI colors]'
                             ;;
                     esac
                     ;;
                 help)
                     _arguments \
                         '--open[Open official Stata manual page in browser]' \
-                        '--list[List all built-in help topics]' \
-                        '--search[Search built-in help entries]:query:' \
+                        '(-l --list)'{{-l,--list}}'[List all built-in help topics]' \
+                        '(-s --search)'{{-s,--search}}'[Search built-in help entries]:query:' \
+                        '--no-color[Disable ANSI colors]' \
                         '1:topic:compadd -a topics'
                     ;;
                 completions)
@@ -292,6 +304,7 @@ complete -c dodo -n __fish_use_subcommand -a completions -d 'Generate shell comp
 complete -c dodo -n '__fish_seen_subcommand_from init' -l project -d 'Initialize a project directory'
 complete -c dodo -n '__fish_seen_subcommand_from init' -l name -x -d 'Project name'
 complete -c dodo -n '__fish_seen_subcommand_from init' -l force -d 'Overwrite existing files'
+complete -c dodo -n '__fish_seen_subcommand_from init' -l no-color -d 'Disable ANSI colors'
 
 # run
 complete -c dodo -n '__fish_seen_subcommand_from run' -s e -l execute -x -d 'Execute inline Stata code'
@@ -326,14 +339,16 @@ complete -c dodo -n '__fish_seen_subcommand_from repl' -l history -r -d 'Custom 
 complete -c dodo -n '__fish_seen_subcommand_from pkg; and not __fish_seen_subcommand_from list sync' -a 'list sync'
 complete -c dodo -n '__fish_seen_subcommand_from pkg' -l config -r -d 'Path to dodo-config.toml'
 complete -c dodo -n '__fish_seen_subcommand_from pkg' -l force -d 'Re-download cached packages'
+complete -c dodo -n '__fish_seen_subcommand_from pkg' -l no-color -d 'Disable ANSI colors'
 
 # completions
 complete -c dodo -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 
 # help
 complete -c dodo -n '__fish_seen_subcommand_from help' -l open -d 'Open manual page in browser'
-complete -c dodo -n '__fish_seen_subcommand_from help' -l list -d 'List all built-in help topics'
-complete -c dodo -n '__fish_seen_subcommand_from help' -l search -x -d 'Search built-in help entries'
+complete -c dodo -n '__fish_seen_subcommand_from help' -s l -l list -d 'List all built-in help topics'
+complete -c dodo -n '__fish_seen_subcommand_from help' -s s -l search -x -d 'Search built-in help entries'
+complete -c dodo -n '__fish_seen_subcommand_from help' -l no-color -d 'Disable ANSI colors'
 "#,
     );
 

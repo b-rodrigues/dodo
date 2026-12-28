@@ -536,7 +536,8 @@ pub fn nchi2_cdf(df: f64, np: f64, x: f64) -> f64 {
 
     // Sum upward from mode k0.
     let mut w = w0;
-    for j in 1..=1000 {
+    let max_up = (10.0 * lambda.sqrt()).ceil().clamp(1000.0, 100_000.0) as usize;
+    for j in 1..=max_up {
         let k = k0 + j;
         w *= lambda / (k as f64);
         let term = w * (1.0 - chi2_sf(x, df + 2.0 * (k as f64))).clamp(0.0, 1.0);
@@ -714,7 +715,8 @@ pub fn ncf_cdf(d1: f64, d2: f64, ncp: f64, f: f64) -> f64 {
     let w_mode = log_w0.exp();
     let mut sum = 0.0;
     let mut w = w_mode;
-    for j in mode..mode + 500 {
+    let max_up = (10.0 * half_lam.sqrt()).ceil().clamp(500.0, 100_000.0) as usize;
+    for j in mode..mode + max_up {
         let term = w * reg_incomplete_beta(y, 0.5 * d1 + j as f64, 0.5 * d2);
         sum += term;
         if j > mode && term < 1e-15 * (sum + 1e-15) {
@@ -1074,8 +1076,8 @@ fn normal_range_cdf(k: f64, w: f64) -> f64 {
     // Center around z = -w/2 where the integrand peaks: let u = z + w/2, z = u - w/2.
     let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
     let half_w = 0.5 * w;
-    let bound = (half_w + 8.5).min(18.0);
-    let n_steps = 96usize;
+    let bound = (half_w + 9.5).min(20.0);
+    let n_steps = 256usize;
     let h = (2.0 * bound) / (n_steps as f64);
     let mut sum = 0.0_f64;
     for i in 0..n_steps {
@@ -1113,16 +1115,16 @@ pub fn tukeyprob(k: f64, df: Option<f64>, q: f64) -> Option<f64> {
     let half_nu = 0.5 * nu;
     let log_c = 2.0_f64.ln() + half_nu * half_nu.ln() - ln_gamma(half_nu);
     let sigma_t = 1.0 / (2.0 * nu).sqrt();
-    let t_lo = -(8.5 * sigma_t).max(16.0 / nu).min(20.0);
-    let t_hi = (7.5 * sigma_t).min(3.5);
-    let n_steps = 128usize;
+    let t_lo = -(10.0 * sigma_t).max(18.0 / nu).min(22.0);
+    let t_hi = (9.0 * sigma_t).min(4.0);
+    let n_steps = 256usize;
     let h = (t_hi - t_lo) / (n_steps as f64);
     let mut sum = 0.0_f64;
     for i in 0..n_steps {
         let t = t_lo + (i as f64 + 0.5) * h;
         let s = t.exp();
         let log_wt = log_c + nu * t - half_nu * s * s;
-        if log_wt > -60.0 {
+        if log_wt > -80.0 {
             sum += log_wt.exp() * normal_range_cdf(k, q * s);
         }
     }
@@ -1150,14 +1152,14 @@ pub fn invtukeyprob(k: f64, df: Option<f64>, p: f64) -> Option<f64> {
             return None;
         }
     }
-    for _ in 0..64 {
+    for _ in 0..80 {
         let mid = 0.5 * (lo + hi);
         if tukeyprob(k, df, mid)? < p {
             lo = mid;
         } else {
             hi = mid;
         }
-        if (hi - lo) <= 1e-11 * hi.max(1.0) {
+        if (hi - lo) <= 1e-13 * hi.max(1.0) {
             break;
         }
     }

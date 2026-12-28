@@ -20,9 +20,9 @@ use crate::mi::{
     vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
-    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg,
+    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, expand_rhs_design_with_cons, f_sf, fit_areg,
     fit_fractional_mle,
-    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
+    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
     fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
     fit_xtpoisson_re, fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
@@ -53,14 +53,43 @@ mod prefix_cmds;
 mod diag_cmds;
 mod extra_est;
 mod iv_cmds;
-mod table_collect;
+pub(crate) mod table_collect;
 mod forecast;
+mod dm_utils;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
 
 use self::options::*;
 use self::parser::*;
+
+/// Copy the upper triangle of a square matrix into its lower triangle.
+pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
+    let n = m.len();
+    debug_assert!(m.iter().all(|r| r.len() == n));
+    for i in 1..n {
+        let (upper, lower) = m.split_at_mut(i);
+        let row_i = &mut lower[0];
+        for (j, upper_row) in upper.iter().enumerate() {
+            row_i[j] = upper_row[i];
+        }
+    }
+}
+
+/// Replace both triangles of a square matrix with their element-wise average.
+pub(super) fn symmetrize_average(m: &mut [Vec<f64>]) {
+    let n = m.len();
+    debug_assert!(m.iter().all(|r| r.len() == n));
+    for i in 1..n {
+        let (upper, lower) = m.split_at_mut(i);
+        let row_i = &mut lower[0];
+        for (j, upper_row) in upper.iter_mut().enumerate() {
+            let avg = 0.5 * (row_i[j] + upper_row[i]);
+            row_i[j] = avg;
+            upper_row[i] = avg;
+        }
+    }
+}
 pub(crate) use self::parser::render_smcl as render_smcl_pub;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +227,11 @@ enum Stmt {
     FrameBlock {
         frame_name: String,
         body: Vec<Stmt>,
+    },
+    DyngenBlock {
+        body: Vec<Stmt>,
+        qualifiers: String,
+        by_prefix: Option<String>,
     },
 }
 
@@ -342,6 +376,8 @@ struct BoxCoxState {
     y_vals: Vec<Option<f64>>,
 }
 
+type InterpreterSnapshot = (usize, String, String, Option<Dataset>, Option<SvyDesign>);
+
 pub struct Interpreter {
     dataset: Option<Dataset>,
     cwd: PathBuf,
@@ -415,6 +451,7 @@ pub struct Interpreter {
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
     preserves: Vec<(Option<Dataset>, Option<SvyDesign>)>,
+    snapshots: Vec<InterpreterSnapshot>,
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
@@ -441,6 +478,8 @@ pub struct Interpreter {
     command_history: Vec<String>,
     results_buffer: Vec<String>,
     forecast_models: forecast::ForecastState,
+    collections: table_collect::CollectionStore,
+    collect_settings: table_collect::CollectSettings,
 }
 
 impl Drop for Interpreter {
@@ -532,6 +571,7 @@ impl Interpreter {
             active_groups: None,
             active_by_rows: None,
             preserves: Vec::new(),
+            snapshots: Vec::new(),
             mi: MiState::default(),
             frames: HashMap::new(),
             current_frame: "default".to_string(),
@@ -558,6 +598,8 @@ impl Interpreter {
             command_history: Vec::new(),
             results_buffer: Vec::new(),
             forecast_models: forecast::ForecastState::default(),
+            collections: table_collect::CollectionStore::default(),
+            collect_settings: table_collect::CollectSettings::default(),
         }
     }
 
@@ -620,6 +662,23 @@ impl Interpreter {
             return Err(format!("{}: {error}", path.display()));
         }
         Ok(true)
+    }
+
+    /// Resolve and run a `.do` file from the interactive REPL, enforcing `--sandbox`
+    /// and `.do` extension fallback identically to `do <filename>`.
+    pub fn run_repl_do(&mut self, raw: &str) -> Result<(), String> {
+        let clean = raw.trim().trim_matches('"');
+        if clean.is_empty() {
+            return Err(rc_err(198, ".run requires a filename"));
+        }
+        let mut path = self.resolve_path(clean)?;
+        if !path.is_file() && path.extension().is_none() {
+            let with_do = self.resolve_path(&format!("{clean}.do"))?;
+            if with_do.is_file() {
+                path = with_do;
+            }
+        }
+        self.run_file(&path)
     }
 
     /// Read-only snapshot of live interpreter state for the interactive REPL
@@ -995,6 +1054,13 @@ impl Interpreter {
                         return Ok(flow);
                     }
                 }
+                Stmt::DyngenBlock {
+                    body,
+                    qualifiers,
+                    by_prefix,
+                } => {
+                    self.exec_dyngen(body, qualifiers, by_prefix.as_deref())?;
+                }
             }
         }
         Ok(Flow::Normal)
@@ -1048,24 +1114,10 @@ impl Interpreter {
                             .dataset
                             .as_ref()
                             .ok_or_else(|| "no data in memory".to_string())?;
-                        let mut values = Vec::new();
-                        for name in split_names(list_arg.trim()) {
-                            if name == "_all" || name == "*" {
-                                values.extend(dataset.variables.iter().map(|v| v.name.clone()));
-                            } else if name.contains('*') || name.contains('?') {
-                                values.extend(
-                                    dataset
-                                        .variables
-                                        .iter()
-                                        .filter(|v| wildcard_match(&name, &v.name))
-                                        .map(|v| v.name.clone()),
-                                );
-                            } else {
-                                dataset.column_index(&name)?;
-                                values.push(name);
-                            }
-                        }
-                        values
+                        expand_varlist_columns(dataset, list_arg.trim())?
+                            .into_iter()
+                            .map(|c| dataset.variables[c].name.clone())
+                            .collect()
                     }
                     "num" | "numl" | "numli" | "numlis" | "numlist" => parse_numlist(list_arg.trim())?,
                     "new" | "newl" | "newli" | "newlis" | "newlist" => split_names(list_arg.trim()),
@@ -1295,7 +1347,9 @@ impl Interpreter {
                 .get(..8)
                 .is_some_and(|head| head.eq_ignore_ascii_case("_assert("));
         let mata_colon = line.len() > 5 && line.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("mata:"));
-        let (command, rest) = if assert_paren {
+        let (command, rest) = if let Some(shell_rest) = line.strip_prefix('!') {
+            ("shell", shell_rest)
+        } else if assert_paren {
             ("assert", &line[6..])
         } else if uassert_paren {
             ("_assert", &line[7..])
@@ -1337,9 +1391,9 @@ impl Interpreter {
             if raw.is_empty() {
                 return Err(format!("{command} requires a filename"));
             }
-            let use_adopath = split_option_tokens(opts_part)
-                .iter()
-                .any(|o| o.eq_ignore_ascii_case("adopath"));
+            let opts = split_option_tokens(opts_part);
+            let use_adopath = opts.iter().any(|o| o.eq_ignore_ascii_case("adopath"));
+            let nostop = opts.iter().any(|o| o.eq_ignore_ascii_case("nostop"));
             let mut path = self.resolve_path(raw)?;
             if !path.is_file() && path.extension().is_none() {
                 let with_do = self.resolve_path(&format!("{raw}.do"))?;
@@ -1367,15 +1421,14 @@ impl Interpreter {
                     }
                 }
             }
-            self.run_nested(&path, quiet || command == "run", command == "include")?;
+            self.run_nested(&path, quiet || command == "run", command == "include", nostop)?;
             return Ok(Flow::Normal);
         }
 
         let outcome = self.dispatch_command(&command, &raw_command, rest, quiet);
         if outcome.is_ok() {
             match command.as_str() {
-                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav"
-                | "import" | "infile" => {
+                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav" => {
                     self.data_changed = false;
                 }
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
@@ -1384,7 +1437,7 @@ impl Interpreter {
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
-                | "separate" | "xtset" | "tsset" | "svyset" => {
+                | "separate" | "xtset" | "tsset" | "svyset" | "range" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -1426,7 +1479,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtile" => {
-                self.exec_xtile(rest)?;
+                self.exec_xtile_dm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "levelsof" | "levels" => {
@@ -1457,6 +1510,10 @@ impl Interpreter {
                 self.exec_drawnorm(rest)?;
                 Ok(Flow::Normal)
             }
+            "corr2data" => {
+                self.exec_corr2data(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "recast" => {
                 self.exec_recast(rest)?;
                 Ok(Flow::Normal)
@@ -1467,6 +1524,74 @@ impl Interpreter {
             }
             "assert" | "_assert" => {
                 self.exec_assert(rest)?;
+                Ok(Flow::Normal)
+            }
+            "assertnested" => {
+                self.exec_assertnested(rest)?;
+                Ok(Flow::Normal)
+            }
+            "bcal" => {
+                self.exec_bcal(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "labelbook" => {
+                self.exec_labelbook(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pctile" => {
+                self.exec_pctile_dm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "infix" => {
+                self.exec_infix(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "vl" => {
+                self.exec_vl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hexdump" => {
+                self.exec_hexdump(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "changeeol" => {
+                self.exec_changeeol(rest)?;
+                Ok(Flow::Normal)
+            }
+            "checksum" => {
+                self.exec_checksum(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dir" | "ls" => {
+                self.exec_dir(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "insobs" => {
+                self.exec_insobs(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "zipfile" => {
+                self.exec_zipfile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "unzipfile" => {
+                self.exec_unzipfile(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "shell" | "!" => {
+                self.exec_shell(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "splitsample" => {
+                self.exec_splitsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cross" => {
+                self.exec_cross(rest)?;
+                Ok(Flow::Normal)
+            }
+            "snapshot" => {
+                self.exec_snapshot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "cap" | "capt" | "captu" | "captur" | "capture" => {
@@ -1569,6 +1694,11 @@ impl Interpreter {
                     "matrix" => {
                         self.matrices.clear();
                     }
+                    "frames" => {
+                        self.frames.clear();
+                        self.current_frame = "default".to_string();
+                        self.dataset = None;
+                    }
                     "programs" => {
                         self.programs.clear();
                         self.mixed_case_programs.clear();
@@ -1577,6 +1707,8 @@ impl Interpreter {
                     }
                     "all" | "*" => {
                         self.dataset = None;
+                        self.frames.clear();
+                        self.current_frame = "default".to_string();
                         self.r_results.clear();
                         self.r_matrices.clear();
                         self.e_results.clear();
@@ -1591,6 +1723,7 @@ impl Interpreter {
                         self.mixed_case_programs.clear();
                         self.ado_loaded_programs.clear();
                         self.ado_subroutines.clear();
+                        self.clear_all_collections();
                         if let Some(m) = self.mata.as_mut() {
                             m.clear_globals();
                         }
@@ -1600,6 +1733,9 @@ impl Interpreter {
                         self.rngstream = 1;
                         self.rng_kind = "mt64".to_string();
                         self.rngseed_mt64s.clear();
+                    }
+                    "collect" => {
+                        self.clear_all_collections();
                     }
                     other => {
                         return Err(rc_err(198, format!("clear {other} not allowed")));
@@ -1734,8 +1870,26 @@ impl Interpreter {
                 }
                 let joined = selected.join(" ");
                 self.r_results.insert("varlist".to_string(), Cell::String(joined.clone()));
-                if !quiet && !joined.is_empty() {
-                    println!("{joined}");
+                if !quiet && !selected.is_empty() {
+                    let max_w = selected.iter().map(|s| s.len()).max().unwrap_or(1);
+                    let col_w = max_w + 2;
+                    let ncols = (80 / col_w).max(1);
+                    let nrows = selected.len().div_ceil(ncols);
+                    for r in 0..nrows {
+                        let mut line = String::new();
+                        for c in 0..ncols {
+                            let idx = c * nrows + r;
+                            if idx >= selected.len() {
+                                break;
+                            }
+                            if c + 1 == ncols || (c + 1) * nrows + r >= selected.len() {
+                                line.push_str(&selected[idx]);
+                            } else {
+                                line.push_str(&format!("{:<width$}", selected[idx], width = col_w));
+                            }
+                        }
+                        println!("{line}");
+                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -1777,6 +1931,7 @@ impl Interpreter {
                             println!("    SITE:  {}", self.cwd.display());
                             println!("    PLUS:  {}", self.cwd.display());
                             println!("PERSONAL:  {}", self.cwd.display());
+                            println!("OLDPLACE:  {}", self.cwd.display());
                         }
                     }
                     "set" => {
@@ -1837,8 +1992,12 @@ impl Interpreter {
                         return Err(format!("use option is not implemented: {option}"));
                     }
                 }
-                if self.dataset.is_some() && self.data_changed && !clear {
-                    return Err("data already in memory; specify , clear".to_string());
+                let has_data = self
+                    .dataset
+                    .as_ref()
+                    .is_some_and(|d| !d.variables.is_empty() || !d.rows.is_empty());
+                if has_data && self.data_changed && !clear {
+                    return Err(rc_err(4, "no; dataset in memory has changed since last saved"));
                 }
                 let mut path = self.resolve_path(&raw_path)?;
                 if path.extension().is_none() {
@@ -1866,6 +2025,9 @@ impl Interpreter {
                     }
                 }
                 if !quiet {
+                    if !dataset.dataset_label.is_empty() {
+                        println!("({})", dataset.dataset_label);
+                    }
                     println!("({} observations, {} variables)", dataset.row_count(), dataset.variables.len());
                 }
                 self.globals
@@ -1923,7 +2085,14 @@ impl Interpreter {
                     path.set_extension("dta");
                 }
                 if path.exists() && !replace {
-                    return Err(format!("file already exists: {} (specify , replace)", path.display()));
+                    let shown = if path.extension().is_some() && !raw_path.contains('.') {
+                        format!("{raw_path}.dta")
+                    } else {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| raw_path.to_string())
+                    };
+                    return Err(rc_err(602, format!("file {shown} already exists")));
                 }
                 if let Some(parent) = path.parent() {
                     if !parent.exists() {
@@ -1962,17 +2131,24 @@ impl Interpreter {
                     let _ = fs::remove_file(&temp_path);
                     return Err(format!("{}: {error}", path.display()));
                 }
+                self.globals
+                    .insert("S_FN".to_string(), path.display().to_string());
+                self.data_changed = false;
                 if !quiet {
-                    println!(
-                        "Saved {} ({} observations, {} variables)",
-                        path.display(),
-                        dataset.row_count(),
-                        dataset.variables.len()
-                    );
+                    let shown = if main.trim().is_empty() {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| raw_path.to_string())
+                    } else if path.extension().is_some() && !raw_path.contains('.') {
+                        format!("{raw_path}.dta")
+                    } else {
+                        raw_path.to_string()
+                    };
+                    println!("file {shown} saved");
                 }
                 Ok(Flow::Normal)
             }
-            "gen" | "generate" | "g" | "ge" => {
+            "g" | "ge" | "gen" | "gene" | "gener" | "genera" | "generat" | "generate" => {
                 self.exec_generate(rest)?;
                 Ok(Flow::Normal)
             }
@@ -2118,11 +2294,17 @@ impl Interpreter {
                 let (main, _options) = split_comma(rest);
                 let raw = strip_quotes(main.trim());
                 if raw.is_empty() {
-                    return Err("mkdir requires a directory name".to_string());
+                    return Err(rc_err(198, "mkdir requires a directory name"));
                 }
                 let path = self.resolve_path(raw)?;
+                if path.exists() {
+                    return Err(rc_err(
+                        693,
+                        format!("could not create directory {raw}; already exists"),
+                    ));
+                }
                 fs::create_dir(&path)
-                    .map_err(|err| format!("could not create directory {}: {err}", path.display()))?;
+                    .map_err(|err| rc_err(693, format!("could not create directory {raw}: {err}")))?;
                 Ok(Flow::Normal)
             }
             "rmdir" => {
@@ -2133,7 +2315,7 @@ impl Interpreter {
                 }
                 let path = self.resolve_path(raw)?;
                 fs::remove_dir(&path)
-                    .map_err(|err| rc_err(693, format!("could not remove directory {}: {err}", path.display())))?;
+                    .map_err(|err| rc_err(693, format!("could not remove directory {raw}: {err}")))?;
                 Ok(Flow::Normal)
             }
             "copy" => {
@@ -2146,9 +2328,26 @@ impl Interpreter {
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
                 let src = self.resolve_path(&args[0])?;
-                let dst = self.resolve_path(&args[1])?;
+                let mut dst = self.resolve_path(&args[1])?;
+                if dst.is_dir() {
+                    let fname = src
+                        .file_name()
+                        .ok_or_else(|| rc_err(601, format!("invalid source path: {}", src.display())))?;
+                    dst = dst.join(fname);
+                }
                 if dst.exists() && !replace {
                     return Err(rc_err(602, format!("file {} already exists", dst.display())));
+                }
+                let same_file = src == dst
+                    || matches!(
+                        (fs::canonicalize(&src), fs::canonicalize(&dst)),
+                        (Ok(sc), Ok(dc)) if sc == dc
+                    );
+                if same_file {
+                    return Err(rc_err(
+                        602,
+                        format!("cannot copy file {} onto itself", src.display()),
+                    ));
                 }
                 fs::copy(&src, &dst)
                     .map_err(|err| rc_err(601, format!("copy {} {}: {err}", src.display(), dst.display())))?;
@@ -2160,7 +2359,7 @@ impl Interpreter {
                     return Err("erase requires a filename".to_string());
                 }
                 let path = self.resolve_path(raw)?;
-                fs::remove_file(&path).map_err(|err| format!("file not found: {}: {err}", path.display()))?;
+                fs::remove_file(&path).map_err(|_| rc_err(601, format!("file {raw} not found")))?;
                 Ok(Flow::Normal)
             }
             "type" | "ty" | "typ" | "cat" => {
@@ -3736,8 +3935,14 @@ impl Interpreter {
                 self.exec_table_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "collect" => {
-                self.exec_collect(rest, quiet)?;
+            "collect" | "collect:" | "collect," => {
+                if command == "collect:" {
+                    self.exec_collect_prefix("", rest, quiet)?;
+                } else if command == "collect," {
+                    self.exec_collect(&format!(",{rest}"), quiet)?;
+                } else {
+                    self.exec_collect(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "label" | "lab" | "la" => {
@@ -4036,11 +4241,55 @@ impl Interpreter {
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                if main.trim().is_empty() {
-                    dataset.compress();
+                let cols: Vec<usize> = if main.trim().is_empty() {
+                    (0..dataset.variables.len()).collect()
                 } else {
-                    let cols = expand_varlist_columns(dataset, main.trim())?;
-                    dataset.compress_columns(&cols);
+                    expand_varlist_columns(dataset, main.trim())?
+                };
+                let type_bytes = |t: VariableType| -> usize {
+                    match t {
+                        VariableType::Byte => 1,
+                        VariableType::Int => 2,
+                        VariableType::Long | VariableType::Float => 4,
+                        VariableType::Double => 8,
+                        VariableType::FixedString(w) => w as usize,
+                        VariableType::LongString => 8,
+                    }
+                };
+                let before_types: Vec<(String, VariableType)> = cols
+                    .iter()
+                    .map(|&c| (dataset.variables[c].name.clone(), dataset.variables[c].storage_type))
+                    .collect();
+                let n_rows = dataset.row_count();
+                dataset.compress_columns(&cols);
+                let mut bytes_saved: usize = 0;
+                let mut any_changed = false;
+                for (&c, (vname, old_t)) in cols.iter().zip(before_types.iter()) {
+                    let new_t = dataset.variables[c].storage_type;
+                    if new_t != *old_t {
+                        any_changed = true;
+                        let old_b = type_bytes(*old_t);
+                        let new_b = type_bytes(new_t);
+                        if old_b > new_b {
+                            bytes_saved += (old_b - new_b) * n_rows;
+                        }
+                        if !quiet {
+                            println!(
+                                "  variable {vname} was {} now {}",
+                                storage_type_label(*old_t),
+                                storage_type_label(new_t)
+                            );
+                        }
+                    }
+                }
+                if any_changed {
+                    self.data_changed = true;
+                }
+                if !quiet {
+                    println!(
+                        "  ({} bytes saved)",
+                        coef_table::fmt_int_commas(bytes_saved)
+                    );
                 }
                 Ok(Flow::Normal)
             }
@@ -4050,6 +4299,22 @@ impl Interpreter {
             }
             "frget" => {
                 self.exec_frget(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fralias" => {
+                self.exec_fralias(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "frunalias" => {
+                self.exec_frunalias(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lookfor" | "lookfo" | "lookf" | "look" => {
+                self.exec_lookfor(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sample" => {
+                self.exec_sample(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "log" => {
@@ -4503,7 +4768,7 @@ impl Interpreter {
                 self.exec_rocplot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "browse" | "br" | "edit" | "ed" => {
+            "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
@@ -4574,7 +4839,7 @@ impl Interpreter {
         };
         let saved_loading_ado = self.loading_ado.replace(command.to_string());
         self.active_ado_ns.push(Some(command.to_string()));
-        let run_res = self.run_nested(&ado_path, true, false);
+        let run_res = self.run_nested(&ado_path, true, false, false);
         self.active_ado_ns.pop();
         self.loading_ado = saved_loading_ado;
         run_res?;
@@ -4609,7 +4874,13 @@ impl Interpreter {
         None
     }
 
-    fn run_nested(&mut self, path: &Path, quiet: bool, share_locals: bool) -> Result<(), String> {
+    fn run_nested(
+        &mut self,
+        path: &Path,
+        quiet: bool,
+        share_locals: bool,
+        nostop: bool,
+    ) -> Result<(), String> {
         if self.depth >= MAX_NESTING_DEPTH {
             return Err(format!(
                 "do-file nesting limit ({MAX_NESTING_DEPTH}) exceeded while running {}",
@@ -4630,7 +4901,30 @@ impl Interpreter {
             };
             let saved_quiet = self.options.quiet;
             self.options.quiet = quiet || self.options.quiet;
-            let outcome = self.exec_block(&statements);
+            let outcome = if nostop {
+                let mut flow = Flow::Normal;
+                for stmt in &statements {
+                    match self.exec_block(std::slice::from_ref(stmt)) {
+                        Ok(Flow::Normal) => {}
+                        Ok(other) => {
+                            flow = other;
+                            break;
+                        }
+                        Err(err) => {
+                            let rc = error_to_rc(&err);
+                            let msg = crate::errors::strip_rc(&err);
+                            if !self.options.quiet {
+                                println!("{msg}");
+                                println!("r({rc});");
+                            }
+                            self.last_rc = rc;
+                        }
+                    }
+                }
+                Ok(flow)
+            } else {
+                self.exec_block(&statements)
+            };
             self.options.quiet = saved_quiet;
             if let Some(prev) = saved_locals {
                 self.locals = prev;
@@ -4677,6 +4971,7 @@ impl Interpreter {
         env.rng_kind = &self.rng_kind;
         env.rngstream = self.rngstream;
         env.rngseed_mt64s = &self.rngseed_mt64s;
+        env.frames = Some(&self.frames);
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -4697,6 +4992,10 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.collect_settings = Some(&self.collect_settings);
+        env.sandbox = self.options.sandbox;
+        env.workdir = &self.options.workdir;
+        env.allow_file_io = true;
         env
     }
 
@@ -4781,6 +5080,7 @@ impl Interpreter {
         env.rng_kind = &self.rng_kind;
         env.rngstream = self.rngstream;
         env.rngseed_mt64s = &self.rngseed_mt64s;
+        env.frames = Some(&self.frames);
         env.staged_return = self.staged_return.as_ref();
         env.staged_ereturn = self.staged_ereturn.as_ref();
         env.staged_sreturn = self.staged_sreturn.as_ref();
@@ -4801,6 +5101,10 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.collect_settings = Some(&self.collect_settings);
+        env.sandbox = self.options.sandbox;
+        env.workdir = &self.options.workdir;
+        env.allow_file_io = true;
         env
     }
 
@@ -5358,8 +5662,8 @@ impl Interpreter {
                 forced_translator = Some(inner.trim().to_string());
             }
         }
-        let src_ext = if src_raw.starts_with('@') {
-            src_raw[1..].to_string()
+        let src_ext = if let Some(rest) = src_raw.strip_prefix('@') {
+            rest.to_string()
         } else {
             let raw_ext = std::path::Path::new(src_raw)
                 .extension()
@@ -5615,6 +5919,38 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "collect_double" | "collect_warn" | "collect_label" | "collect_style"
+            | "dtable_style" | "etable_style" | "table_style" | "tabulate_style" => {
+                let (val, _) = split_comma(value);
+                self.collect_settings.set(&setting, strip_quotes(val.trim()))
+            }
+            "tabulate" => {
+                let (val, _) = split_comma(value);
+                let (sub, rest_v) = split_word(val.trim());
+                if sub.eq_ignore_ascii_case("comps") {
+                    self.collect_settings.set("tabulate_comps", strip_quotes(rest_v.trim()))
+                } else {
+                    Err(rc_err(198, format!("invalid set tabulate subcommand '{sub}'")))
+                }
+            }
+            "svy" => {
+                let (val, _) = split_comma(value);
+                let trimmed = val.trim();
+                let low = trimmed.to_ascii_lowercase();
+                if low.starts_with("tab comps ") {
+                    self.collect_settings.set(
+                        "svy_tab_comps",
+                        strip_quotes(trimmed["tab comps ".len()..].trim()),
+                    )
+                } else if low.starts_with("tabulate comps ") {
+                    self.collect_settings.set(
+                        "svy_tab_comps",
+                        strip_quotes(trimmed["tabulate comps ".len()..].trim()),
+                    )
+                } else {
+                    Err(rc_err(198, format!("invalid set svy subcommand '{trimmed}'")))
+                }
+            }
             "emptycells" => {
                 let (val, opts) = split_comma(value);
                 validate_permanently_opt(opts)?;
@@ -5744,8 +6080,12 @@ impl Interpreter {
                         _ => Cell::Missing,
                     })
                     .collect();
+                let old_n = dataset.rows.len();
                 while dataset.rows.len() < target {
                     dataset.rows.push(blank_row.clone());
+                }
+                if !self.options.quiet && target != old_n {
+                    println!("Number of observations (_N) was {old_n}, now {target}.");
                 }
                 Ok(())
             }

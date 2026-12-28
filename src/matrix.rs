@@ -161,6 +161,18 @@ impl StataMatrix {
         }
     }
 
+    fn has_default_col_names(&self) -> bool {
+        self.col_names.len() == self.cols
+            && (1..=self.cols)
+                .all(|j| self.col_names.get(j - 1).is_some_and(|s| s == &format!("c{j}")))
+    }
+
+    fn has_default_row_names(&self) -> bool {
+        self.row_names.len() == self.rows
+            && (1..=self.rows)
+                .all(|i| self.row_names.get(i - 1).is_some_and(|s| s == &format!("r{i}")))
+    }
+
     pub fn hcat(a: &Self, b: &Self) -> Result<Self, String> {
         if a.is_empty() {
             return Ok(b.clone());
@@ -187,7 +199,7 @@ impl StataMatrix {
         }
         let mut col_names = a.col_names.clone();
         col_names.extend(b.col_names.iter().cloned());
-        if col_names.iter().all(|s| s == "c1") && cols > 1 {
+        if a.has_default_col_names() && b.has_default_col_names() && cols > 1 {
             col_names = (1..=cols).map(|j| format!("c{j}")).collect();
         }
         let mut col_eqs = a.col_eqs.clone();
@@ -222,7 +234,7 @@ impl StataMatrix {
         data.extend_from_slice(&b.data);
         let mut row_names = a.row_names.clone();
         row_names.extend(b.row_names.iter().cloned());
-        if row_names.iter().all(|s| s == "r1") && rows > 1 {
+        if a.has_default_row_names() && b.has_default_row_names() && rows > 1 {
             row_names = (1..=rows).map(|i| format!("r{i}")).collect();
         }
         let mut row_eqs = a.row_eqs.clone();
@@ -538,7 +550,7 @@ impl StataMatrix {
         }
         let mut col_names = a.col_names.clone();
         col_names.extend(b.col_names.iter().cloned());
-        if col_names.iter().all(|s| s == "c1") && cols > 1 {
+        if a.has_default_col_names() && b.has_default_col_names() && cols > 1 {
             col_names = (1..=cols).map(|j| format!("c{j}")).collect();
         }
         let mut col_eqs = a.col_eqs.clone();
