@@ -8,7 +8,7 @@
 //! - `[D] shell` / `!`
 //! - `[D] splitsample`
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -528,12 +528,12 @@ impl Interpreter {
             })
             .collect();
         let insert_idx = if let Some(b) = before {
-            if b < 1 || b > cur_n.max(1) {
+            if b < 1 || b > cur_n {
                 return Err(rc_err(198, format!("observation {b} out of range")));
             }
             b - 1
         } else if let Some(a) = after {
-            if a > cur_n {
+            if a < 1 || a > cur_n {
                 return Err(rc_err(198, format!("observation {a} out of range")));
             }
             a
@@ -1028,30 +1028,35 @@ impl Interpreter {
 
             if let Some(ref cvar) = cluster_var {
                 let ccol = ds.column_index(cvar)?;
-                let mut cmap: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+                let mut cgroups: Vec<(Cell, Vec<usize>)> = Vec::new();
+                let mut key_to_idx: HashMap<KeyVal, usize> = HashMap::new();
                 for r in 0..nrows {
                     if !mask[r] || ds.rows[r][ccol].is_missing() {
                         continue;
                     }
-                    let key = format_cell_for_display(&ds.rows[r][ccol]);
-                    cmap.entry(key).or_default().push(r);
+                    let kv = KeyVal::from_cell(&ds.rows[r][ccol]);
+                    if let Some(&gi) = key_to_idx.get(&kv) {
+                        cgroups[gi].1.push(r);
+                    } else {
+                        let gi = cgroups.len();
+                        key_to_idx.insert(kv, gi);
+                        cgroups.push((ds.rows[r][ccol].clone(), vec![r]));
+                    }
                 }
-                let keys: Vec<String> = cmap.keys().cloned().collect();
-                let mut idxs: Vec<usize> = (0..keys.len()).collect();
-                let counts = allocate_counts(keys.len(), &mut rng);
-                let mut pairs = Vec::with_capacity(keys.len());
+                cgroups.sort_by(|a, b| compare_cells(&a.0, &b.0));
+                let mut idxs: Vec<usize> = (0..cgroups.len()).collect();
+                let counts = allocate_counts(cgroups.len(), &mut rng);
+                let mut pairs = Vec::with_capacity(cgroups.len());
                 shuffle_and_assign(&mut idxs, &counts, &mut rng, &mut pairs);
                 let mut cluster_counts = vec![0usize; k];
                 for (ki, val) in pairs {
                     cluster_counts[val - 1] += 1;
-                    if let Some(rows) = cmap.get(&keys[ki]) {
-                        for &r in rows {
-                            out[r] = Cell::Number(val as f64);
-                        }
+                    for &r in &cgroups[ki].1 {
+                        out[r] = Cell::Number(val as f64);
                     }
                 }
                 if show {
-                    let total = keys.len();
+                    let total = cgroups.len();
                     lines.push(format!("{target_name:>12}        Freq.     Percent        Cum."));
                     lines.push("-------------------------------------------------".to_string());
                     let mut cum = 0usize;
@@ -1070,7 +1075,8 @@ impl Interpreter {
                     .iter()
                     .map(|v| ds.column_index(v))
                     .collect::<Result<Vec<_>, _>>()?;
-                let mut bmap: BTreeMap<Vec<String>, Vec<usize>> = BTreeMap::new();
+                let mut bgroups: Vec<(Vec<Cell>, Vec<usize>)> = Vec::new();
+                let mut key_to_idx: HashMap<Vec<KeyVal>, usize> = HashMap::new();
                 for r in 0..nrows {
                     if !mask[r] {
                         continue;
@@ -1078,12 +1084,28 @@ impl Interpreter {
                     if bcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
                         continue;
                     }
-                    let key: Vec<String> = bcols
+                    let kv: Vec<KeyVal> = bcols
                         .iter()
-                        .map(|&c| format_cell_for_display(&ds.rows[r][c]))
+                        .map(|&c| KeyVal::from_cell(&ds.rows[r][c]))
                         .collect();
-                    bmap.entry(key).or_default().push(r);
+                    if let Some(&gi) = key_to_idx.get(&kv) {
+                        bgroups[gi].1.push(r);
+                    } else {
+                        let gi = bgroups.len();
+                        key_to_idx.insert(kv, gi);
+                        let cells = bcols.iter().map(|&c| ds.rows[r][c].clone()).collect();
+                        bgroups.push((cells, vec![r]));
+                    }
                 }
+                bgroups.sort_by(|a, b| {
+                    for (ca, cb) in a.0.iter().zip(&b.0) {
+                        let ord = compare_cells(ca, cb);
+                        if ord != std::cmp::Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                    std::cmp::Ordering::Equal
+                });
                 let mut header = balance_vars
                     .iter()
                     .map(|v| format!("{v:>10}"))
@@ -1094,7 +1116,7 @@ impl Interpreter {
                 }
                 header.push_str(&format!(" {:>8}", "Total"));
                 lines.push(header);
-                for (key, mut rows) in bmap {
+                for (key_cells, mut rows) in bgroups {
                     let counts = allocate_counts(rows.len(), &mut rng);
                     if counts.contains(&0) {
                         missing_balance_note = true;
@@ -1106,9 +1128,9 @@ impl Interpreter {
                         out[r] = Cell::Number(val as f64);
                     }
                     if show {
-                        let mut line = key
+                        let mut line = key_cells
                             .iter()
-                            .map(|v| format!("{v:>10}"))
+                            .map(|c| format!("{:>10}", format_cell_for_display(c)))
                             .collect::<Vec<_>>()
                             .join(" ");
                         for &c in &counts {
@@ -3061,14 +3083,26 @@ impl Interpreter {
             col_end: usize,   // 1-based inclusive
         }
 
-        let parse_col_spec = |tok: &str| -> Option<(usize, usize)> {
+        let parse_col_spec = |tok: &str| -> Result<Option<(usize, usize)>, String> {
             if let Some((a, b)) = tok.split_once('-') {
-                let s = a.trim().parse::<usize>().ok()?;
-                let e = b.trim().parse::<usize>().ok()?;
-                Some((s, e))
+                let (Ok(s), Ok(e)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) else {
+                    return Ok(None);
+                };
+                if s == 0 || e < s {
+                    return Err(rc_err(
+                        198,
+                        format!("infix: invalid column range '{tok}'"),
+                    ));
+                }
+                Ok(Some((s, e)))
             } else {
-                let s = tok.trim().parse::<usize>().ok()?;
-                Some((s, s))
+                let Ok(s) = tok.trim().parse::<usize>() else {
+                    return Ok(None);
+                };
+                if s == 0 {
+                    return Err(rc_err(198, "infix: column number must be >= 1"));
+                }
+                Ok(Some((s, s)))
             }
         };
 
@@ -3165,7 +3199,7 @@ impl Interpreter {
                 if i + 2 < tokens.len() {
                     if let Some(num_s) = tokens[i + 1].strip_suffix(':') {
                         if let Ok(ln) = num_s.parse::<usize>() {
-                            if let Some((cs, ce)) = parse_col_spec(tokens[i + 2]) {
+                            if let Some((cs, ce)) = parse_col_spec(tokens[i + 2])? {
                                 let line_num = ln.max(1);
                                 if line_num > lines_per_obs {
                                     lines_per_obs = line_num;
@@ -3177,7 +3211,14 @@ impl Interpreter {
                                     {
                                         if p1 == p2 && n2 >= n1 {
                                             let count = n2 - n1 + 1;
-                                            let w = ((ce - cs + 1) / count).max(1);
+                                            let total_w = ce - cs + 1;
+                                            if total_w < count || total_w % count != 0 {
+                                                return Err(rc_err(
+                                                    198,
+                                                    format!("infix: column range {cs}-{ce} is not evenly divisible by {count} variables"),
+                                                ));
+                                            }
+                                            let w = total_w / count;
                                             for k in 0..count {
                                                 let fc = cs + k * w;
                                                 let fe = fc + w - 1;
@@ -3222,7 +3263,7 @@ impl Interpreter {
                     }
                 }
                 if i + 1 < tokens.len() {
-                    if let Some((cs, ce)) = parse_col_spec(tokens[i + 1]) {
+                    if let Some((cs, ce)) = parse_col_spec(tokens[i + 1])? {
                         let base_ty = cur_ty.take();
                         if let Some((start_name, end_name)) = tok.split_once('-') {
                             // Expand numbered range like `q1-q5 7-16` into equal-width fields.
@@ -3232,7 +3273,13 @@ impl Interpreter {
                                 if p1 == p2 && n2 >= n1 {
                                     let count = n2 - n1 + 1;
                                     let total_w = ce - cs + 1;
-                                    let w = (total_w / count).max(1);
+                                    if total_w < count || total_w % count != 0 {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("infix: column range {cs}-{ce} is not evenly divisible by {count} variables"),
+                                        ));
+                                    }
+                                    let w = total_w / count;
                                     for k in 0..count {
                                         let fc = cs + k * w;
                                         let fe = fc + w - 1;
@@ -3354,6 +3401,15 @@ impl Interpreter {
             if lines_per_obs == 1 && data_lines[r_idx].trim().is_empty() {
                 r_idx += 1;
                 continue;
+            }
+            if rows.len() >= self.options.max_obs {
+                return Err(rc_err(
+                    901,
+                    format!(
+                        "infix exceeds max_obs ({})",
+                        self.options.max_obs
+                    ),
+                ));
             }
             let obs_lines = &data_lines[r_idx..r_idx + lines_per_obs];
             let mut row = Vec::with_capacity(fields.len());
@@ -3813,7 +3869,18 @@ impl Interpreter {
             println!("(analytic weights assumed)");
         }
         let ds = self.dataset.as_mut().unwrap();
-        ds.add_variable(newvar, VariableType::Int, out_cells)?;
+        let max_bin = out_cells
+            .iter()
+            .filter_map(Cell::as_number)
+            .fold(0.0_f64, f64::max);
+        let stype = if max_bin <= 100.0 {
+            VariableType::Byte
+        } else if max_bin <= 32_740.0 {
+            VariableType::Int
+        } else {
+            VariableType::Long
+        };
+        ds.add_variable(newvar, stype, out_cells)?;
         self.data_changed = true;
         Ok(())
     }
@@ -3830,7 +3897,11 @@ impl Interpreter {
                     .as_ref()
                     .ok_or_else(|| rc_err(3, "no data in memory"))?;
                 for v in &ds.variables {
-                    if let Some(cal_name) = v.format.strip_prefix("%tb") {
+                    if let Some(cal_name) = v
+                        .format
+                        .strip_prefix("%tb")
+                        .or_else(|| v.format.strip_prefix("%-tb"))
+                    {
                         let cname = cal_name.split(':').next().unwrap_or(cal_name).trim();
                         if !cname.is_empty() {
                             let ok = crate::expression::load_stbcal_from_dir(cname, &self.cwd).is_some();
@@ -4063,7 +4134,12 @@ impl Interpreter {
                 crate::expression::cache_business_calendar(&canon_path, std::sync::Arc::clone(&cal));
                 if let (Some(ref gv), Some(cells)) = (&gen_var, prebuilt_gen_cells) {
                     let ds = self.dataset.as_mut().unwrap();
-                    ds.add_variable(gv.clone(), VariableType::Int, cells)?;
+                    let stype = if cal.included_days.len() <= 32_740 {
+                        VariableType::Int
+                    } else {
+                        VariableType::Long
+                    };
+                    ds.add_variable(gv.clone(), stype, cells)?;
                     if let Some(v) = ds.variables.last_mut() {
                         v.format = format!("%tb{cname}");
                     }

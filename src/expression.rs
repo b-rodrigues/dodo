@@ -2036,7 +2036,18 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             .ok_or_else(|| "frval(): requires an observation context".to_string())?;
         // Form 1: `frval(linkvar, var [, unmatched_val])`
         // Form 2: `frval(framename, var, obs_index)` when `first_name` is not a link var in `ds`
-        if let Ok(link_col) = ds.column_index(first_name) {
+        let link_col_opt = ds.column_index(first_name).ok().filter(|&col| {
+            let canonical_link = &ds.variables[col].name;
+            let is_link_var = ds.characteristics.iter().any(|c| {
+                matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v)
+                        if v == canonical_link
+                ) && c.name() == "_frlink_frame"
+            });
+            is_link_var || args.len() == 2
+        });
+        if let Some(link_col) = link_col_opt {
             let canonical_link = &ds.variables[link_col].name;
             let frame_name = ds
                 .characteristics
@@ -2895,6 +2906,9 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "tc" => {
             let is_leap_tc = name == "tC";
             let s = string_arg(&values, 0)?.trim().to_string();
+            if !is_leap_tc && s.contains(":60") {
+                return Ok(Cell::Missing);
+            }
             let val = parse_stata_clock_mask(&s, "DMYhms", None)
                 .or_else(|| parse_stata_clock_mask(&s, "DMYhm", None))
                 .or_else(|| parse_stata_clock_mask(&s, "DMYh", None))

@@ -3248,6 +3248,9 @@ fn render_collection_html(coll: &Collection, tableonly: bool) -> String {
         }
         html.push_str("</tbody>\n</table>\n");
         for n in &coll.notes {
+            if !note_matches_tags(n, tab_tags) {
+                continue;
+            }
             if coll.notes_bold {
                 html.push_str(&format!("<p style=\"font-weight:bold\">{}</p>\n", escape_html(&n.text)));
             } else {
@@ -6149,8 +6152,7 @@ impl Interpreter {
                     if path.exists() && !replace {
                         return Err(rc_err(602, format!("file {fname} already exists")));
                     }
-                    std::fs::write(&path, json_text.as_bytes())
-                        .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
+                    write_stjson_atomic(&path, &fname, &json_text)?;
                     if !quiet {
                         println!("(labels from {cname} saved to file {fname})");
                     }
@@ -6319,11 +6321,7 @@ impl Interpreter {
                     if path.exists() && !replace {
                         return Err(rc_err(602, format!("file {fname} already exists")));
                     }
-                    let tmp = path.with_extension("stjson.tmp");
-                    std::fs::write(&tmp, json_text.as_bytes())
-                        .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
-                    std::fs::rename(&tmp, &path)
-                        .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
+                    write_stjson_atomic(&path, &fname, &json_text)?;
                     if !quiet {
                         println!("(style from {cname} saved to file {fname})");
                     }
@@ -7623,7 +7621,12 @@ impl Interpreter {
                                     .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
                                 if !row.is_header {
                                     for (j, cell) in body_cells[i].iter().enumerate() {
-                                        if let Ok(v) = cell.trim().parse::<f64>() {
+                                        if let Some(v) = cell
+                                            .trim()
+                                            .parse::<f64>()
+                                            .ok()
+                                            .filter(|v| v.is_finite())
+                                        {
                                             ws.write_number(r_idx, (j + 1) as u16, v).map_err(
                                                 |e| rc_err(603, format!("xlsx error: {e}")),
                                             )?;
@@ -7635,6 +7638,13 @@ impl Interpreter {
                                     }
                                 }
                                 r_idx += 1;
+                            }
+                            for n in &coll.notes {
+                                if note_matches_tags(n, tab_tags) {
+                                    ws.write_string(r_idx, 0, &n.text)
+                                        .map_err(|e| rc_err(603, format!("xlsx error: {e}")))?;
+                                    r_idx += 1;
+                                }
                             }
                         }
                         wb.save(&path)
@@ -7735,6 +7745,13 @@ impl Interpreter {
                                         cells.extend(body_cells[i].iter().map(|c| escape_md_cell(c)));
                                     }
                                     md.push_str(&format!("| {} |\n", cells.join(" | ")));
+                                }
+                                for n in &coll.notes {
+                                    if note_matches_tags(n, tab_tags) {
+                                        md.push('\n');
+                                        md.push_str(&n.text);
+                                        md.push('\n');
+                                    }
                                 }
                             }
                             md
@@ -8610,11 +8627,7 @@ impl Interpreter {
                 if path.exists() && !replace {
                     return Err(rc_err(602, format!("file {fname} already exists")));
                 }
-                let tmp = path.with_extension("stjson.tmp");
-                std::fs::write(&tmp, json_text.as_bytes())
-                    .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
-                std::fs::rename(&tmp, &path)
-                    .map_err(|e| rc_err(603, format!("could not write {fname}: {e}")))?;
+                write_stjson_atomic(&path, &fname, &json_text)?;
                 if !quiet {
                     println!("(collection {cname} saved to file {fname})");
                 }
@@ -8978,6 +8991,54 @@ fn escape_md_cell(s: &str) -> String {
         .replace('|', "\\|")
         .replace('\r', "")
         .replace('\n', " ")
+}
+
+fn write_stjson_atomic(path: &Path, fname: &str, json_text: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(rc_err(603, format!("refusing to write through symlink: {fname}")));
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut tmp_file_and_path = None;
+    for attempt in 0..1000u32 {
+        let candidate = parent.join(format!(".dodo_stjson_{pid}_{stamp}_{attempt}.tmp"));
+        if let Ok(f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            tmp_file_and_path = Some((f, candidate));
+            break;
+        }
+    }
+    let (mut f, tmp) = tmp_file_and_path
+        .ok_or_else(|| rc_err(603, format!("could not create temporary file for {fname}")))?;
+    if let Err(e) = f.write_all(json_text.as_bytes()).and_then(|_| f.sync_all()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(rc_err(603, format!("could not write {fname}: {e}")));
+    }
+    drop(f);
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(rc_err(603, format!("refusing to write through symlink: {fname}")));
+        }
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        rc_err(603, format!("could not write {fname}: {e}"))
+    })
 }
 
 fn apply_loaded_style(

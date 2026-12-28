@@ -138,10 +138,15 @@ manual_asset_path <- function(name) {
     old_timeout <- getOption("timeout")
     options(timeout = max(old_timeout, 120))
     on.exit(options(timeout = old_timeout), add = TRUE)
-    ok <- tryCatch({
-      utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
-      TRUE
-    }, error = function(e) FALSE, warning = function(w) FALSE)
+    ok <- FALSE
+    for (attempt in 1:3) {
+      ok <- tryCatch({
+        utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
+        file.exists(tmp) && file.info(tmp)$size > 0
+      }, error = function(e) FALSE, warning = function(w) FALSE)
+      if (ok) break
+      Sys.sleep(attempt)
+    }
     if (!ok || !file.exists(tmp) || file.info(tmp)$size == 0) {
       unlink(tmp)
       stop("Failed to download manual example asset ", name, " from ", url,
@@ -167,10 +172,15 @@ manual_cached_url <- function(url, name = basename(url)) {
     old_timeout <- getOption("timeout")
     options(timeout = max(old_timeout, 120))
     on.exit(options(timeout = old_timeout), add = TRUE)
-    ok <- tryCatch({
-      utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
-      TRUE
-    }, error = function(e) FALSE, warning = function(w) FALSE)
+    ok <- FALSE
+    for (attempt in 1:3) {
+      ok <- tryCatch({
+        utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
+        file.exists(tmp) && file.info(tmp)$size > 0
+      }, error = function(e) FALSE, warning = function(w) FALSE)
+      if (ok) break
+      Sys.sleep(attempt)
+    }
     if (!ok || !file.exists(tmp) || file.info(tmp)$size == 0) {
       unlink(tmp)
       stop("Failed to download manual asset ", url, call. = FALSE)

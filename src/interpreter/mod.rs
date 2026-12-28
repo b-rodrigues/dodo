@@ -1390,8 +1390,7 @@ impl Interpreter {
         let outcome = self.dispatch_command(&command, &raw_command, rest, quiet);
         if outcome.is_ok() {
             match command.as_str() {
-                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav"
-                | "import" | "infile" => {
+                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav" => {
                     self.data_changed = false;
                 }
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
@@ -4226,9 +4225,11 @@ impl Interpreter {
                 let n_rows = dataset.row_count();
                 dataset.compress_columns(&cols);
                 let mut bytes_saved: usize = 0;
+                let mut any_changed = false;
                 for (&c, (vname, old_t)) in cols.iter().zip(before_types.iter()) {
                     let new_t = dataset.variables[c].storage_type;
                     if new_t != *old_t {
+                        any_changed = true;
                         let old_b = type_bytes(*old_t);
                         let new_b = type_bytes(new_t);
                         if old_b > new_b {
@@ -4242,6 +4243,9 @@ impl Interpreter {
                             );
                         }
                     }
+                }
+                if any_changed {
+                    self.data_changed = true;
                 }
                 if !quiet {
                     println!(

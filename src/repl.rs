@@ -1040,7 +1040,11 @@ impl MultilineState {
                 {
                     has_triple = true;
                     break;
-                } else if !in_dq && idx + 1 < bytes.len() && &bytes[idx..idx + 2] == b"//" {
+                } else if !in_dq
+                    && idx + 1 < bytes.len()
+                    && &bytes[idx..idx + 2] == b"//"
+                    && (idx == 0 || bytes[idx - 1].is_ascii_whitespace())
+                {
                     break;
                 }
                 idx += 1;
@@ -1064,6 +1068,7 @@ impl MultilineState {
         }
         if !self.in_block_comment {
             if lower.starts_with("program define ")
+                || lower.starts_with("program def ")
                 || lower.starts_with("prog def ")
                 || lower.starts_with("prog define ")
             {
@@ -1103,7 +1108,10 @@ impl MultilineState {
                 continue;
             }
             if !in_dq {
-                if i + 1 < bytes.len() && &bytes[i..i + 2] == b"//" {
+                if i + 1 < bytes.len()
+                    && &bytes[i..i + 2] == b"//"
+                    && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+                {
                     break;
                 }
                 if i + 1 < bytes.len() && &bytes[i..i + 2] == b"/*" {
@@ -1715,6 +1723,11 @@ mod tests {
         assert!(st.is_continuation());
         assert_eq!(st.prompt_tag(), "data> ");
         st.feed_line("end");
+        assert!(!st.is_continuation());
+
+        st.feed_line("copy https://example.com/a.dta . ///");
+        assert!(st.is_continuation());
+        st.feed_line("  , replace");
         assert!(!st.is_continuation());
     }
 }

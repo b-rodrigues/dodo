@@ -1877,6 +1877,7 @@ impl Interpreter {
                 };
             }
         }
+        self.data_changed = true;
         Ok(())
     }
 
@@ -1902,6 +1903,10 @@ impl Interpreter {
                 keep
             });
             let deleted = before - dataset.rows.len();
+            if deleted > 0 {
+                dataset.sort_preserve_tags.clear();
+                self.data_changed = true;
+            }
             if !self.options.quiet {
                 let noun = if deleted == 1 {
                     "observation"
@@ -2789,6 +2794,17 @@ impl Interpreter {
             new_rows.push(out_row);
             row_codes.push(2);
             counts[2] += 1;
+        }
+
+        if new_rows.len() > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!(
+                    "merge result ({} obs) exceeds max_obs ({})",
+                    new_rows.len(),
+                    self.options.max_obs
+                ),
+            ));
         }
 
         let mut merged = Dataset {
@@ -5513,6 +5529,7 @@ impl Interpreter {
             sort_order,
             sort_preserve_tags: Vec::new(),
         });
+        self.data_changed = true;
         if !self.options.quiet {
             println!("(j = {})", j_vals_str.join(" "));
             println!("Data                               Long   ->   Wide");
@@ -5762,6 +5779,7 @@ impl Interpreter {
             }
             println!("{}", "-".repeat(60));
         }
+        self.data_changed = true;
         Ok(())
     }
 
@@ -6001,11 +6019,30 @@ impl Interpreter {
             .collect();
 
         let mut new_variables = Vec::with_capacity(n_obs + usize::from(add_varname));
+        let mut seen_names = std::collections::HashSet::with_capacity(n_obs + 1);
+        if add_varname {
+            seen_names.insert("_varname".to_string());
+        }
         for i in 1..=n_obs {
             let vname = custom_names
                 .as_ref()
                 .map(|ns| ns[i - 1].clone())
                 .unwrap_or_else(|| format!("v{i}"));
+            let mut chars = vname.chars();
+            let valid_ident = vname.len() <= 32
+                && chars
+                    .next()
+                    .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid_ident {
+                return Err(rc_err(
+                    198,
+                    format!("{vname} invalid variable name in _varname"),
+                ));
+            }
+            if !seen_names.insert(vname.clone()) {
+                return Err(rc_err(110, format!("variable {vname} already defined")));
+            }
             new_variables.push(VariableMeta {
                 name: vname,
                 storage_type,
@@ -7472,7 +7509,9 @@ impl Interpreter {
                 };
                 pairs.push((name, new_name));
             }
-            return dataset.rename_variables(&pairs);
+            dataset.rename_variables(&pairs)?;
+            self.data_changed = true;
+            return Ok(());
         }
 
         let mut pairs = Vec::new();
@@ -7533,7 +7572,9 @@ impl Interpreter {
                 collect_rename_pairs(dataset, &names[0], &names[1], &mut pairs)?;
             }
         }
-        dataset.rename_variables(&pairs)
+        dataset.rename_variables(&pairs)?;
+        self.data_changed = true;
+        Ok(())
     }
 
     /// `[P] tabdisp rowvar [colvar [supercolvar]] [if] [in], cellvar(varlist) [format(%fmt) ...]`

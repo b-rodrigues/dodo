@@ -6019,3 +6019,91 @@ assert "`cn'" == "c1 c5 c9"
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn review_round_deep_pass_fixes() {
+    let dir = temp_dir("review-deep-pass");
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. `infile` dictionary `using` path enforces `--sandbox`.
+    let outside_raw = std::env::temp_dir().join(format!("dodo_outside_{}.raw", std::process::id()));
+    fs::write(&outside_raw, "1 2\n").unwrap();
+    fs::write(
+        dir.join("escape.dct"),
+        format!("infile dictionary using \"{}\" {{\n  a b\n}}\n", outside_raw.display()),
+    )
+    .unwrap();
+    let mut sandboxed = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 1000,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    let err_dct = sandboxed.exec_snippet("infile using escape.dct, clear\n").unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_dct).1, Some(603));
+    let _ = fs::remove_file(&outside_raw);
+
+    // 2. `import excel <name>` probes `.xlsx` when extension is omitted, and sets `data_changed`.
+    sandboxed
+        .exec_snippet(
+            "clear\ninput a b\n1 10\n2 20\nend\nexport excel mybook.xlsx, firstrow(variables) replace\n\
+             clear\nimport excel mybook, firstrow clear\nassert a == 1 & b == 10 in 1\n",
+        )
+        .unwrap();
+    assert!(sandboxed.data_changed);
+
+    // 3. `infix` reversed and zero column ranges return r(198) without underflow panic.
+    fs::write(dir.join("sample.raw"), "1234567890\n").unwrap();
+    let err_rev = sandboxed
+        .exec_snippet("infix x 10-5 using sample.raw, clear\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_rev).1, Some(198));
+    let err_zero = sandboxed
+        .exec_snippet("infix x 0 using sample.raw, clear\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_zero).1, Some(198));
+
+    // 4. `insobs` rejects `after(0)` and `before(1)` on 0-obs datasets.
+    let err_b0 = sandboxed
+        .exec_snippet("clear\ninsobs 2, before(1)\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_b0).1, Some(198));
+    let err_a0 = sandboxed
+        .exec_snippet("clear\nset obs 3\ninsobs 2, after(0)\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_a0).1, Some(198));
+
+    // 5. `splitsample` preserves exact double precision in `cluster()` and `xpose` rejects invalid `_varname`.
+    sandboxed
+        .exec_snippet(
+            "clear\ninput double cid\n1000000000001\n1000000000002\n1000000000003\n1000000000004\nend\n\
+             splitsample, gen(s) cluster(cid) nsplit(2) rseed(42)\n\
+             tabulate s\nassert r(r) == 2\n",
+        )
+        .unwrap();
+    let err_xp = sandboxed
+        .exec_snippet("clear\ninput x str10 _varname\n1 \"bad name\"\nend\nxpose, clear\n")
+        .unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_xp).1, Some(198));
+
+    // 6. `frval(frame, var, obs)` Form 2 works even when active frame has a non-link variable named `frame`,
+    //    and unadjusted `tc()` returns `.` on `:60` leap seconds while `tC()` parses it.
+    sandboxed
+        .exec_snippet(
+            "clear\nframes reset\nframe create other\nframe other {\n  input z\n  77\n  88\n  end\n}\n\
+             input other\n1\nend\n\
+             gen got = frval(other, z, 2)\nassert got == 88 in 1\n\
+             assert missing(tc(31dec2016 23:59:60))\n\
+             assert !missing(tC(31dec2016 23:59:60))\n",
+        )
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
