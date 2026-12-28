@@ -76,6 +76,9 @@ test_that("tablesexample6: comparing two regressions with testparm results", {
   expect_manual_output_match(res, "R-squared\\s+0\\.10\\s+0\\.10")
   expect_manual_output_match(res, "Diabetes p-value\\s+<0\\.001\\s+<0\\.001")
   expect_manual_output_match(res, "\\*\\*\\* p<\\.01, \\*\\* p<\\.05, \\* p<\\.1")
+})
+
+test_that("tablesexample6: known gap - exact result level count", {
   skip("Known Dodo gap: exact result level count (e() scalar parity with Stata 19 regress)")
   expect_manual_output_match(res, "result\\s+37")
 })

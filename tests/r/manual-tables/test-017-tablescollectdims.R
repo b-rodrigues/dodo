@@ -55,6 +55,9 @@ test_that("collectdims: manual example lists dimensions and level counts", {
   expect_manual_output_match(res, "Female\\s+\\.8293424\\s+\\.4141099")
   expect_manual_output_match(res, "Intercept\\s+70\\.57774\\s+1\\.243023")
   expect_true(file.exists(file.path(res$workdir, "file1.pdf")))
+})
+
+test_that("collectdims: known gap - exact result level count", {
   skip("Known Dodo gap: exact result level count (e() scalar parity with Stata 19 regress)")
   expect_manual_output_match(res, "result\\s+33")
 })

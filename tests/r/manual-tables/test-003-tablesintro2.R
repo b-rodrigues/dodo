@@ -144,6 +144,9 @@ test_that("tablesintro2: regressions, model statistics, and multiple-equation mo
   expect_manual_output_match(res, "Dimension: coleq")
   expect_manual_output_match(res, "Systolic blood pressure")
   expect_manual_output_match(res, "Diastolic blood pressure")
+})
+
+test_that("tablesintro2: known gap - mean over() label format and mvreg multi-equation coleq layout", {
   skip("Known Dodo gap: mean over() label format and mvreg multi-equation coleq layout")
   expect_manual_output_match(res, "Weight \\(kg\\) @ Male\\s+\\.1945289")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6161692")
@@ -185,6 +188,9 @@ test_that("tablesintro2: cmdset, dims, and factor-variable dimensions", {
   expect_manual_output_match(res, "Base\\s+Partial\\s+Full")
   expect_manual_output_match(res, "colname_remainder")
   expect_manual_output_match(res, "eclass")
+})
+
+test_that("tablesintro2: known gap - cmdset column alignment, result_type/cell_type label lists, and i(2 4).var expansion", {
   skip("Known Dodo gap: cmdset column alignment, result_type/cell_type label lists, and i(2 4).var expansion")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6071483")
   expect_manual_output_match(res, "Weight \\(kg\\)\\s+\\.4069041\\s+\\.4039598")
@@ -235,6 +241,9 @@ test_that("tablesintro2: special dimensions created by table", {
   expect_manual_output_match(res, "regress bpsystol age lead\\s+regress bpsystol age lead weight")
   expect_manual_output_match(res, "Dimension: command")
   expect_manual_output_match(res, "Dimension: statcmd")
+})
+
+test_that("tablesintro2: known gap - table default colspec result#var and mixed statcmd#result#colname layout", {
   skip("Known Dodo gap: table default colspec result#var and mixed statcmd#result#colname layout")
   expect_manual_output_match(res, "Columns: result#var")
   expect_manual_output_match(res, "Age \\(years\\)\\s+47\\.81584\\s+14\\.83784")
@@ -283,6 +292,9 @@ test_that("tablesintro2: styles, targeting, and header cell contents", {
   expect_manual_output_match(res, "Age \\(years\\)\\s+0\\.64\\s+0\\.6058\\s+0\\.6689")
   expect_manual_output_match(res, "Male\\s+Female\\s+Total")
   expect_manual_output_match(res, "\\(\\.0221995\\)\\s+\\(\\.023314\\)\\s+\\(\\.0160998\\)")
+})
+
+test_that("tablesintro2: known gap - colname#result cell override precedence for _r_ci and stacked row alignment", {
   skip("Known Dodo gap: colname#result cell override precedence for _r_ci and stacked row alignment")
   expect_manual_output_match(res, "Lead \\(mcg/dL\\)\\s+0\\.11834\\s+0\\.02967\\s+0\\.20700")
   expect_manual_output_match(res, "Age \\(years\\)\\s+\\.4756206\\s+\\.783255\\s+\\.6373174")

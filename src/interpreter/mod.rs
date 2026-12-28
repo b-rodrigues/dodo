@@ -2094,7 +2094,7 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "gen" | "generate" | "g" | "ge" => {
+            "g" | "ge" | "gen" | "gene" | "gener" | "genera" | "generat" | "generate" => {
                 self.exec_generate(rest)?;
                 Ok(Flow::Normal)
             }

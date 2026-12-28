@@ -71,6 +71,9 @@ test_that("tablesexample1: table combines means, standard deviations, and correl
   expect_manual_output_match(res, "pwcorr age weight bpsystol, sig\\s+1\\s+\\.0388132\\s+\\.4811028")
   expect_manual_output_match(res, "Descriptive statistics and correlations")
   expect_manual_output_match(res, "\\*\\*\\* p<\\.01, \\*\\* p<\\.05, \\* p<\\.1")
+})
+
+test_that("tablesexample1: known gap - aligning vech(r(C))' colname with table statistic() mean/sd rows", {
   skip("Known Dodo gap: aligning vech(r(C))' colname with table statistic() mean/sd rows")
   expect_manual_output_match(res, "Mean\\s+Mean\\s+47\\.58\\s+71\\.90\\s+130\\.88")
   expect_manual_output_match(res, "Standard deviation\\s+Standard deviation\\s+17\\.21\\s+15\\.36\\s+23\\.33")

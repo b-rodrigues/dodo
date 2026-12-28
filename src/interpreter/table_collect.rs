@@ -645,7 +645,7 @@ fn is_meta_dim(dim: &str) -> bool {
     )
 }
 
-fn normalize_dashes(s: &str) -> String {
+pub(super) fn normalize_dashes(s: &str) -> String {
     s.replace(['\u{2013}', '\u{2014}', '\u{2212}'], "-")
 }
 
@@ -1216,7 +1216,7 @@ fn format_collection_cell(
 // Dataset cell key / label helpers
 // ---------------------------------------------------------------------------
 
-fn cell_key_string(cell: &Cell) -> String {
+pub(super) fn cell_key_string(cell: &Cell) -> String {
     match cell {
         Cell::Number(v) => format_stata_number(*v),
         Cell::Missing => ".".to_string(),
@@ -4060,7 +4060,7 @@ impl Interpreter {
                 if let Some(path) = self.resolve_path(&fname).ok().filter(|p| p.is_file()) {
                     if let Ok(content) = std::fs::read_to_string(&path) {
                         if let Ok(loaded) = deserialize_collection_json(&content) {
-                            apply_loaded_style(&mut coll, &loaded, false);
+                            apply_loaded_style(&mut coll, &loaded, false, false);
                         }
                     }
                 }
@@ -4937,198 +4937,51 @@ impl Interpreter {
             if let Some(colon_pos) = find_top_level_char(after_first, ':') {
                 let by_prefix_raw = after_first[..colon_pos].trim();
                 let inner_cmd = after_first[colon_pos + 1..].trim();
-                let (by_vars_part, by_opts) = split_comma(by_prefix_raw);
-                let mut sort_flag = do_sort;
-                for o in split_option_tokens(by_opts) {
-                    if matches!(o.to_ascii_lowercase().as_str(), "s" | "so" | "sor" | "sort") {
-                        sort_flag = true;
-                    }
-                }
-                let (group_part, within_part) = if let Some(open) = find_top_level_char(by_vars_part, '(') {
-                    let close = by_vars_part
-                        .rfind(')')
-                        .ok_or_else(|| rc_err(198, format!("unclosed '(' in by prefix: {by_vars_part}")))?;
-                    if !by_vars_part[close + 1..].trim().is_empty() {
-                        return Err(rc_err(198, format!("unexpected text after by sort list: {by_vars_part}")));
-                    }
-                    (&by_vars_part[..open], &by_vars_part[open + 1..close])
-                } else {
-                    (by_vars_part, "")
-                };
-                let by_var_names: Vec<String> = group_part
-                    .split_whitespace()
-                    .map(|s| s.to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                let within_var_names: Vec<String> = within_part
-                    .split_whitespace()
-                    .map(|s| s.to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-
-                let eff_quiet = quiet || opt_quietly;
-                let inner_word = command_word(inner_cmd).trim_end_matches(',').to_ascii_lowercase();
-                let direct_group_aware = matches!(
-                    inner_word.as_str(),
-                    "gen"
-                        | "generate"
-                        | "g"
-                        | "ge"
-                        | "replace"
-                        | "rep"
-                        | "egen"
-                        | "drop"
-                        | "keep"
-                        | "assert"
-                        | "ipolate"
-                );
-                const E_SENTINEL: &str = "__dodo_e_stale_sentinel__";
-                if direct_group_aware && !by_var_names.is_empty() && !inner_cmd.is_empty() {
-                    let prev_e = self.e_results.clone();
-                    let prev_em = self.e_matrices.clone();
-                    self.e_results.insert(E_SENTINEL.to_string(), Cell::Number(0.0));
-                    self.r_results.clear();
-                    self.r_matrices.clear();
-                    let cmd_res = self.exec_by(after_first, do_sort, eff_quiet);
-                    let sentinel_cleared = self.e_results.remove(E_SENTINEL).is_none();
-                    cmd_res?;
-                    let include_e = sentinel_cleared
-                        || self.e_results != prev_e
-                        || !matrices_map_eq(&self.e_matrices, &prev_em)
-                        || self.r_matrices.contains_key("table");
-                    self.ingest_command_results(
-                        &target_name,
-                        explist_str,
-                        &user_tags,
-                        inner_cmd,
+                if !by_prefix_raw.is_empty() && !inner_cmd.is_empty() {
+                    const E_SENTINEL: &str = "__dodo_e_stale_sentinel__";
+                    let eff_quiet = quiet || opt_quietly;
+                    let group_meta = self.exec_by_with_hook(
+                        after_first,
+                        do_sort,
+                        eff_quiet,
                         true,
-                        include_e,
-                    );
-                    self.set_s_results_pairs(&[("collection", target_name)]);
-                    return Ok(());
-                }
-
-                if !by_var_names.is_empty() && !inner_cmd.is_empty() {
-                    let mut group_cols = Vec::new();
-                    let mut sort_cols = Vec::new();
-                    let mut group_var_labels = Vec::new();
-                    let mut group_val_labels: Vec<HashMap<String, String>> = Vec::new();
-                    let groups: Vec<Vec<Cell>> = {
-                        let ds = self
-                            .dataset
-                            .as_mut()
-                            .ok_or_else(|| rc_err(2000, "no dataset in memory"))?;
-                        for name in &by_var_names {
-                            let col = ds.column_index(name)?;
-                            group_cols.push(col);
-                            sort_cols.push(col);
-                            let var = &ds.variables[col];
-                            let vlbl = if var.label.is_empty() {
-                                var.name.clone()
-                            } else {
-                                var.label.clone()
-                            };
-                            group_var_labels.push((var.name.clone(), vlbl));
-                            let mut vlmap = HashMap::new();
-                            if !var.value_label.is_empty() {
-                                if let Some(set) = ds
-                                    .value_labels
-                                    .iter()
-                                    .find(|s| s.name() == var.value_label)
-                                {
-                                    for entry in set.entries() {
-                                        vlmap.insert(
-                                            entry.value().to_string(),
-                                            normalize_dashes(entry.label()),
-                                        );
-                                    }
-                                }
-                            }
-                            group_val_labels.push(vlmap);
-                        }
-                        for name in &within_var_names {
-                            let col = ds.column_index(name)?;
-                            sort_cols.push(col);
-                        }
-                        if sort_flag {
-                            let keys: Vec<(usize, bool)> =
-                                sort_cols.iter().map(|&c| (c, true)).collect();
-                            ds.sort_rows(&keys);
-                        } else {
-                            for pair in ds.rows.windows(2) {
-                                for &col in &group_cols {
-                                    match crate::dataset::compare_cells(&pair[0][col], &pair[1][col]) {
-                                        std::cmp::Ordering::Greater => {
-                                            return Err(rc_err(5, "not sorted"));
-                                        }
-                                        std::cmp::Ordering::Equal => {}
-                                        std::cmp::Ordering::Less => break,
-                                    }
-                                }
-                            }
-                        }
-                        let mut seen: Vec<Vec<Cell>> = Vec::new();
-                        for row in &ds.rows {
-                            let key: Vec<Cell> =
-                                group_cols.iter().map(|&c| row[c].clone()).collect();
-                            if !seen.contains(&key) {
-                                seen.push(key);
-                            }
-                        }
-                        seen
-                    };
-
-                    for (g_idx, key) in groups.iter().enumerate() {
-                        let mut cond_parts = Vec::new();
-                        let mut g_tags = user_tags.clone();
-                        for (j, cell) in key.iter().enumerate() {
-                            let vname = &group_var_labels[j].0;
-                            let kstr = cell_key_string(cell);
-                            g_tags.push((vname.clone(), kstr.clone()));
-                            let cond = match cell {
-                                Cell::Number(v) => format!("{vname} == {v}"),
-                                Cell::String(s) => {
-                                    let esc = s.replace('"', "\"\"");
-                                    format!("{vname} == \"{esc}\"")
-                                }
-                                Cell::Missing => format!("missing({vname})"),
-                                Cell::ExtendedMissing(c) => format!("{vname} == {c}"),
-                            };
-                            cond_parts.push(cond);
-                        }
-                        let eff_cmd = inject_if_qualifier(inner_cmd, &cond_parts.join(" & "));
-                        let prev_e = self.e_results.clone();
-                        let prev_em = self.e_matrices.clone();
-                        self.e_results.insert(E_SENTINEL.to_string(), Cell::Number(0.0));
-                        self.r_results.clear();
-                        self.r_matrices.clear();
-                        let cmd_res = self.exec_command_line(&eff_cmd, eff_quiet);
-                        let sentinel_cleared = self.e_results.remove(E_SENTINEL).is_none();
-                        cmd_res?;
-                        let include_e = sentinel_cleared
-                            || self.e_results != prev_e
-                            || !matrices_map_eq(&self.e_matrices, &prev_em)
-                            || self.r_matrices.contains_key("table");
-                        self.ingest_command_results(
-                            &target_name,
-                            explist_str,
-                            &g_tags,
-                            inner_cmd,
-                            g_idx == 0,
-                            include_e,
-                        );
-                    }
-
-                    // Populate dim_labels & value labels for grouping variables
+                        |interp, cmd, q, group_tags, g_idx| {
+                            let mut g_tags = user_tags.clone();
+                            g_tags.extend(group_tags.iter().cloned());
+                            let prev_e = interp.e_results.clone();
+                            let prev_em = interp.e_matrices.clone();
+                            interp
+                                .e_results
+                                .insert(E_SENTINEL.to_string(), Cell::Number(0.0));
+                            interp.r_results.clear();
+                            interp.r_matrices.clear();
+                            let cmd_res = interp.exec_command_line(cmd, q);
+                            let sentinel_cleared = interp.e_results.remove(E_SENTINEL).is_none();
+                            cmd_res?;
+                            let include_e = sentinel_cleared
+                                || interp.e_results != prev_e
+                                || !matrices_map_eq(&interp.e_matrices, &prev_em);
+                            interp.ingest_command_results(
+                                &target_name,
+                                explist_str,
+                                &g_tags,
+                                inner_cmd,
+                                g_idx == 0,
+                                include_e,
+                            );
+                            Ok(())
+                        },
+                    )?;
                     COLLECTIONS.with(|store| {
                         let mut st = store.borrow_mut();
                         if let Some(coll) = st.collections.get_mut(&target_name) {
-                            for (j, (vname, vlbl)) in group_var_labels.iter().enumerate() {
-                                coll.dim_labels.insert(vname.clone(), vlbl.clone());
-                                if let Some(levels) = coll.dim_order.get(vname).cloned() {
+                            for meta in &group_meta {
+                                coll.dim_labels
+                                    .insert(meta.name.clone(), meta.label.clone());
+                                if let Some(levels) = coll.dim_order.get(&meta.name).cloned() {
                                     for lv in levels {
-                                        if let Some(lbl) = group_val_labels[j].get(&lv) {
-                                            coll.set_level_label(vname, &lv, lbl.clone());
+                                        if let Some(lbl) = meta.value_labels.get(&lv) {
+                                            coll.set_level_label(&meta.name, &lv, lbl.clone());
                                         }
                                     }
                                 }
@@ -5153,8 +5006,7 @@ impl Interpreter {
         cmd_res?;
         let include_e = sentinel_cleared
             || self.e_results != prev_e
-            || !matrices_map_eq(&self.e_matrices, &prev_em)
-            || self.r_matrices.contains_key("table");
+            || !matrices_map_eq(&self.e_matrices, &prev_em);
         self.ingest_command_results(
             &target_name,
             explist_str,
@@ -5177,8 +5029,8 @@ impl Interpreter {
         include_e: bool,
     ) {
         let is_collect_get = command_str.trim().is_empty();
-        let cmd_word = split_word(command_str.trim()).0.to_ascii_lowercase();
-        let has_e = include_e && (!self.e_results.is_empty() || self.r_matrices.contains_key("table"));
+        let cmd_word = data::underlying_command_word(command_str);
+        let has_e = include_e && !self.e_results.is_empty();
         let prog_class = if has_e {
             "eclass"
         } else if !self.r_results.is_empty() {
@@ -5317,10 +5169,13 @@ impl Interpreter {
             }
         }
 
-        let rtab_opt = if selective_get || !include_e {
+        let rtab_opt = if selective_get {
             None
         } else {
             self.r_matrices.get("table").cloned().or_else(|| {
+                if !include_e {
+                    return None;
+                }
                 let b_mat = self.e_matrices.get("b")?;
                 let v_mat = self.e_matrices.get("V");
                 let k = b_mat.cols;
@@ -5816,7 +5671,7 @@ impl Interpreter {
             }
 
             // 3c. Extract ANOVA `term` table rows (`Model`, terms, `Residual`, `Total`).
-            if cmd_word == "anova" {
+            if include_e && cmd_word == "anova" {
                 let mss = self.e_results.get("mss").and_then(Cell::as_number);
                 let df_m = self.e_results.get("df_m").and_then(Cell::as_number);
                 let rss = self.e_results.get("rss").and_then(Cell::as_number);
@@ -6500,7 +6355,7 @@ impl Interpreter {
                         COLLECTIONS.with(|store| {
                             let mut st = store.borrow_mut();
                             if let Some(coll) = st.collections.get_mut(&target_name) {
-                                apply_loaded_style(coll, &loaded, layout_opt || replace);
+                                apply_loaded_style(coll, &loaded, layout_opt || replace, replace);
                             }
                         });
                     } else {
@@ -7638,14 +7493,20 @@ impl Interpreter {
                 });
                 if !matches!(
                     ext.as_str(),
-                    "xlsx" | "xls" | "docx" | "pdf" | "html" | "htm" | "tex" | "txt" | "smcl" | "md"
+                    "xlsx" | "docx" | "pdf" | "html" | "htm" | "tex" | "txt" | "smcl" | "md"
                 ) {
+                    if ext == "xls" {
+                        return Err(rc_err(
+                            198,
+                            "collect export: legacy .xls format is not supported; use .xlsx",
+                        ));
+                    }
                     return Err(rc_err(
                         198,
                         format!("collect export: unsupported file format '{ext}'"),
                     ));
                 }
-                if append && matches!(ext.as_str(), "xlsx" | "xls" | "docx" | "pdf") {
+                if append && matches!(ext.as_str(), "xlsx" | "docx" | "pdf") {
                     return Err(rc_err(
                         198,
                         format!("collect export: append is not supported for '{ext}'"),
@@ -7671,7 +7532,7 @@ impl Interpreter {
                     }
                 }
                 match ext.as_str() {
-                    "xlsx" | "xls" => {
+                    "xlsx" => {
                         let has_subset = term_has_subset_filter(&coll.layout_rows)
                             || term_has_subset_filter(&coll.layout_cols);
                         let (cols, rows, body_cells, row_labels, _, _) =
@@ -7767,22 +7628,28 @@ impl Interpreter {
                                 }
                             }
                             let hdr: Vec<String> = std::iter::once(String::new())
-                                .chain(cols.iter().map(|c| c.headers.last().cloned().unwrap_or_default()))
+                                .chain(cols.iter().map(|c| {
+                                    escape_md_cell(
+                                        c.headers.last().map(String::as_str).unwrap_or_default(),
+                                    )
+                                }))
                                 .collect();
                             md.push_str(&format!("| {} |\n", hdr.join(" | ")));
                             md.push_str(&format!(
                                 "| {} |\n",
-                                std::iter::repeat_n("---", hdr.len()).collect::<Vec<_>>().join(" | ")
+                                std::iter::repeat_n("---", hdr.len())
+                                    .collect::<Vec<_>>()
+                                    .join(" | ")
                             ));
                             for (i, row) in rows.iter().enumerate() {
                                 if row.is_header && row.label.is_empty() && row.tags.is_empty() {
                                     continue;
                                 }
-                                let mut cells = vec![row_labels[i].clone()];
+                                let mut cells = vec![escape_md_cell(&row_labels[i])];
                                 if row.is_header {
                                     cells.extend(vec![String::new(); cols.len()]);
                                 } else {
-                                    cells.extend(body_cells[i].clone());
+                                    cells.extend(body_cells[i].iter().map(|c| escape_md_cell(c)));
                                 }
                                 md.push_str(&format!("| {} |\n", cells.join(" | ")));
                             }
@@ -8671,7 +8538,15 @@ impl Interpreter {
                 Ok(())
             }
             "use" => {
-                let (main, _opts) = split_comma(after_sub);
+                let (main, opts) = split_comma(after_sub);
+                let mut replace = false;
+                for opt in split_option_tokens(opts) {
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if !opt.trim().is_empty() {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
                 let toks = split_quoted_tokens(main);
                 if toks.is_empty() {
                     return Err(rc_err(198, "collect use requires a filename"));
@@ -8698,9 +8573,13 @@ impl Interpreter {
                 let cname = coll.name.clone();
                 COLLECTIONS.with(|store| {
                     let mut st = store.borrow_mut();
+                    if st.collections.contains_key(&cname) && !replace {
+                        return Err(rc_err(110, format!("collection {cname} already exists")));
+                    }
                     st.collections.insert(cname.clone(), coll);
                     st.current = cname.clone();
-                });
+                    Ok(())
+                })?;
                 if !quiet {
                     println!("(collection {cname} read from file {fname})");
                 }
@@ -9005,27 +8884,77 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn apply_loaded_style(dst: &mut Collection, src: &Collection, include_layout: bool) {
+fn escape_md_cell(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('\r', "")
+        .replace('\n', " ")
+}
+
+fn apply_loaded_style(
+    dst: &mut Collection,
+    src: &Collection,
+    include_layout: bool,
+    replace_styles: bool,
+) {
     dst.style_name = src.style_name.clone();
-    dst.has_collect_cell_style = src.has_collect_cell_style || src.global_nformat.is_some() || !src.dim_level_nformat.is_empty() || !src.cell_rules.is_empty();
-    dst.global_nformat = src.global_nformat.clone();
-    dst.global_sformat = src.global_sformat.clone();
-    dst.global_cidelimiter = src.global_cidelimiter.clone();
-    dst.global_minimum = src.global_minimum;
-    dst.dim_level_nformat = src.dim_level_nformat.clone();
-    dst.dim_level_sformat = src.dim_level_sformat.clone();
-    dst.dim_level_cidelimiter = src.dim_level_cidelimiter.clone();
-    dst.dim_level_minimum = src.dim_level_minimum.clone();
-    dst.dim_level_halign = src.dim_level_halign.clone();
-    dst.cell_rules = src.cell_rules.clone();
-    dst.header_styles = src.header_styles.clone();
-    dst.dim_level_header_hide = src.dim_level_header_hide.clone();
-    dst.dim_level_header_show = src.dim_level_header_show.clone();
-    dst.header_title_mode = src.header_title_mode.clone();
+    let src_has_cell_style = src.has_collect_cell_style
+        || src.global_nformat.is_some()
+        || !src.dim_level_nformat.is_empty()
+        || !src.cell_rules.is_empty();
+    if replace_styles {
+        dst.has_collect_cell_style = src_has_cell_style;
+        dst.global_nformat = src.global_nformat.clone();
+        dst.global_sformat = src.global_sformat.clone();
+        dst.global_cidelimiter = src.global_cidelimiter.clone();
+        dst.global_minimum = src.global_minimum;
+        dst.dim_level_nformat = src.dim_level_nformat.clone();
+        dst.dim_level_sformat = src.dim_level_sformat.clone();
+        dst.dim_level_cidelimiter = src.dim_level_cidelimiter.clone();
+        dst.dim_level_minimum = src.dim_level_minimum.clone();
+        dst.dim_level_halign = src.dim_level_halign.clone();
+        dst.cell_rules = src.cell_rules.clone();
+        dst.header_styles = src.header_styles.clone();
+        dst.dim_level_header_hide = src.dim_level_header_hide.clone();
+        dst.dim_level_header_show = src.dim_level_header_show.clone();
+        dst.header_title_mode = src.header_title_mode.clone();
+    } else {
+        dst.has_collect_cell_style = dst.has_collect_cell_style || src_has_cell_style;
+        if let Some(ref v) = src.global_nformat {
+            dst.global_nformat = Some(v.clone());
+        }
+        if let Some(ref v) = src.global_sformat {
+            dst.global_sformat = Some(v.clone());
+        }
+        if let Some(ref v) = src.global_cidelimiter {
+            dst.global_cidelimiter = Some(v.clone());
+        }
+        if let Some(v) = src.global_minimum {
+            dst.global_minimum = Some(v);
+        }
+        dst.dim_level_nformat.extend(src.dim_level_nformat.clone());
+        dst.dim_level_sformat.extend(src.dim_level_sformat.clone());
+        dst.dim_level_cidelimiter
+            .extend(src.dim_level_cidelimiter.clone());
+        dst.dim_level_minimum.extend(src.dim_level_minimum.clone());
+        dst.dim_level_halign.extend(src.dim_level_halign.clone());
+        dst.cell_rules.extend(src.cell_rules.clone());
+        dst.header_styles.extend(src.header_styles.clone());
+        dst.dim_level_header_hide
+            .extend(src.dim_level_header_hide.clone());
+        dst.dim_level_header_show
+            .extend(src.dim_level_header_show.clone());
+        dst.header_title_mode.extend(src.header_title_mode.clone());
+    }
     dst.fvlevels_hide = src.fvlevels_hide;
-    dst.composites = src.composites.clone();
-    dst.stars_spec = src.stars_spec.clone();
-    dst.autolevels = src.autolevels.clone();
+    // Never wipe existing composites or stars_spec when the style file lacks them,
+    // and never overwrite data-derived autolevels from a style file.
+    for (k, v) in &src.composites {
+        dst.composites.insert(k.clone(), v.clone());
+    }
+    if let Some(ref sp) = src.stars_spec {
+        dst.stars_spec = Some(sp.clone());
+    }
     dst.row_stack = src.row_stack;
     dst.row_split = src.row_split;
     dst.row_nobinder = src.row_nobinder;
@@ -9143,8 +9072,33 @@ fn serialize_collection_json(coll: &Collection) -> String {
     out.push_str(&format!("  \"style_name\": {},\n", json_opt_str(coll.style_name.as_deref())));
     out.push_str(&format!("  \"has_collect_cell_style\": {},\n", coll.has_collect_cell_style));
     out.push_str(&format!("  \"is_from_collect\": {},\n", coll.is_from_collect));
+    out.push_str(&format!("  \"is_from_append\": {},\n", coll.is_from_append));
+    out.push_str(&format!("  \"cmdset_counter\": {},\n", coll.cmdset_counter));
     out.push_str(&format!("  \"nototals\": {},\n", coll.nototals));
     out.push_str(&format!("  \"zerocounts\": {},\n", coll.zerocounts));
+    let td_json = match &coll.totals_dims {
+        Some(groups) => {
+            let inner = groups
+                .iter()
+                .map(|g| {
+                    let s = g.iter().map(|v| json_escape(v)).collect::<Vec<_>>().join(", ");
+                    format!("[{s}]")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{inner}]")
+        }
+        None => "null".to_string(),
+    };
+    out.push_str(&format!("  \"totals_dims\": {td_json},\n"));
+    out.push_str(&format!("  \"var_labels\": {{{}}},\n", json_str_map(&coll.var_labels)));
+    let etr_json = coll
+        .extra_table_rows
+        .iter()
+        .map(|s| json_escape(s))
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("  \"extra_table_rows\": [{etr_json}],\n"));
     out.push_str(&format!("  \"global_nformat\": {},\n", json_opt_str(coll.global_nformat.as_deref())));
     out.push_str(&format!("  \"global_sformat\": {},\n", json_opt_str(coll.global_sformat.as_deref())));
     out.push_str(&format!("  \"global_cidelimiter\": {},\n", json_opt_str(coll.global_cidelimiter.as_deref())));
@@ -9366,7 +9320,8 @@ fn serialize_collection_json(coll: &Collection) -> String {
             .map(json_escape)
             .unwrap_or_else(|| "null".to_string());
         out.push_str(&format!(
-            "    {{\"tags\": {{{tags_json}}}, \"value\": {val_json}, \"str_value\": {str_json}, \"result_kind\": {}}}{comma}\n",
+            "    {{\"tags\": {{{tags_json}}}, \"value\": {val_json}, \"str_value\": {str_json}, \"is_zero_count\": {}, \"result_kind\": {}}}{comma}\n",
+            it.is_zero_count,
             json_escape(&it.result_kind)
         ));
     }
@@ -9715,8 +9670,38 @@ pub(super) fn deserialize_collection_json(text: &str) -> Result<Collection, Stri
     }
     coll.style_name = root.get("style_name").and_then(SimpleJson::as_str).map(String::from);
     coll.is_from_collect = root.get("is_from_collect").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.is_from_append = root.get("is_from_append").and_then(SimpleJson::as_bool).unwrap_or(false);
+    let saved_cmdset_counter = root
+        .get("cmdset_counter")
+        .and_then(SimpleJson::as_f64)
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| n as usize)
+        .unwrap_or(0);
     coll.nototals = root.get("nototals").and_then(SimpleJson::as_bool).unwrap_or(false);
     coll.zerocounts = root.get("zerocounts").and_then(SimpleJson::as_bool).unwrap_or(false);
+    if let Some(SimpleJson::Arr(arr)) = root.get("totals_dims") {
+        let mut groups = Vec::new();
+        for g in arr {
+            if let SimpleJson::Arr(items) = g {
+                groups.push(items.iter().filter_map(SimpleJson::as_str).map(String::from).collect());
+            }
+        }
+        coll.totals_dims = Some(groups);
+    }
+    if let Some(SimpleJson::Obj(entries)) = root.get("var_labels") {
+        for (k, v) in entries {
+            if let Some(s) = v.as_str() {
+                coll.var_labels.insert(k.clone(), s.to_string());
+            }
+        }
+    }
+    if let Some(SimpleJson::Arr(arr)) = root.get("extra_table_rows") {
+        coll.extra_table_rows = arr
+            .iter()
+            .filter_map(SimpleJson::as_str)
+            .map(String::from)
+            .collect();
+    }
     coll.global_nformat = root.get("global_nformat").and_then(SimpleJson::as_str).map(String::from);
     coll.global_sformat = root.get("global_sformat").and_then(SimpleJson::as_str).map(String::from);
     coll.global_cidelimiter = root.get("global_cidelimiter").and_then(SimpleJson::as_str).map(String::from);
@@ -9961,15 +9946,26 @@ pub(super) fn deserialize_collection_json(text: &str) -> Result<Collection, Stri
                 .and_then(SimpleJson::as_str)
                 .unwrap_or("")
                 .to_string();
+            let is_zero_count = obj
+                .get("is_zero_count")
+                .and_then(SimpleJson::as_bool)
+                .unwrap_or(false);
             coll.items.push(CollectionItem {
                 tags,
                 value,
                 str_value,
-                is_zero_count: false,
+                is_zero_count,
                 result_kind,
             });
         }
     }
+    let max_item_cmdset = coll
+        .items
+        .iter()
+        .filter_map(|it| it.tags.get("cmdset").and_then(|s| s.parse::<usize>().ok()))
+        .max()
+        .unwrap_or(0);
+    coll.cmdset_counter = saved_cmdset_counter.max(max_item_cmdset);
     if let Some(SimpleJson::Arr(arr)) = root.get("notes") {
         for n in arr {
             if let Some(s) = n.as_str() {

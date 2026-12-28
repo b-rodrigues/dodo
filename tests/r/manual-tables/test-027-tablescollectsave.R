@@ -19,7 +19,7 @@ test_that("collectsave: save current collection with default and custom filename
       'display "FILE=" s(filename)',
       "collect save means",
       'display "FILE2=" s(filename)',
-      "collect use means",
+      "collect use means, replace",
       'display "CUR3=" s(current)',
       'display "FILE3=" s(filename)'
     )

@@ -90,15 +90,19 @@ test_that("collectstyleautolevels: manual remarks collect-prefix and collect get
   expect_manual_output_match(res, "Coefficient\\s+95% CI")
   expect_manual_output_match(res, "Weight \\(kg\\)\\s+\\.4069041\\s+\\.3824435\\s+\\.4313646")
   expect_manual_output_match(res, "Intercept\\s+71\\.27096\\s+69\\.22894\\s+73\\.31297")
-  skip("Known Dodo gap: age CI upper bound rounding parity (.6598091 vs Stata manual .6603697)")
-  expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6156088\\s+\\.6603697")
+  expect_manual_output_match(res, "Age \\(years\\)\\s+\\.6379892\\s+\\.6161692\\s+\\.6598091")
 })
 
 test_that("collectstyleautolevels: R oracle confirms the regression statistics", {
   d <- manual_read_df("nhanes2")
-  fit <- summary(lm(bpsystol ~ age + weight, data = d))
+  fit_lm <- lm(bpsystol ~ age + weight, data = d)
+  fit <- summary(fit_lm)
   expect_equal(unname(fit$coefficients[c("age", "weight", "(Intercept)"), 1]),
                c(0.6379892, 0.4069041, 71.27096), tolerance = 1e-6)
   expect_equal(unname(fit$coefficients[c("age", "weight", "(Intercept)"), 2]),
                c(0.0111315, 0.0124786, 1.041742), tolerance = 1e-6)
+  ci <- confint(fit_lm)
+  expect_equal(unname(ci["age", ]), c(0.6161692, 0.6598091), tolerance = 1e-6)
+  expect_equal(unname(ci["weight", ]), c(0.3824435, 0.4313646), tolerance = 1e-6)
+  expect_equal(unname(ci["(Intercept)", ]), c(69.22894, 73.31297), tolerance = 1e-5)
 })

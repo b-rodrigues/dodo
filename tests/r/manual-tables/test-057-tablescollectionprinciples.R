@@ -36,6 +36,9 @@ test_that("collectionprinciples: basic concepts with echo and tags", {
   expect_manual_output_match(res, "Rows: myrow")
   expect_manual_output_match(res, "Columns: mycol")
   expect_manual_output_match(res, "2\\s+21\\s+22")
+})
+
+test_that("collectionprinciples: known gap - return list formatting and custom myrow/mycol stub header layout", {
   skip("Known Dodo gap: return list formatting and custom myrow/mycol stub header layout")
   expect_manual_output_match(res, "r\\(value\\)\\s+11")
   expect_manual_output_match(res, "mycol\\s+1\\s+2")
@@ -136,6 +139,9 @@ test_that("collectionprinciples: process in practice with two regressions", {
   expect_manual_output_match(res, "F statistic\\s+35\\.56533\\s+45\\.88031")
   expect_manual_output_match(res, "R-squared\\s+\\.5004596\\s+\\.6628796")
   expect_manual_output_match(res, "Log likelihood\\s+-208\\.7139\\s+-194\\.1637")
+})
+
+test_that("collectionprinciples: known gap - exact Table 1 row counts for mixed colname#result layouts", {
   skip("Known Dodo gap: exact Table 1 row counts for mixed colname#result layouts")
   expect_manual_output_match(res, "Table 1: 1 x 4")
   expect_manual_output_match(res, "Table 1: 48 x 2")

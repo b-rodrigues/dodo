@@ -5590,6 +5590,177 @@ collect use roundtrip.stjson
         "expected unknown command error for echo, got: {err_echo}"
     );
 
+    // 11. collect: margins (without post) collects r(table) without leaking stale e() scalars.
+    interp
+        .exec_snippet(
+            r#"
+clear
+input y x a
+1 2 0
+3 4 0
+2 3 1
+5 6 1
+4 5 1
+6 7 0
+end
+regress y x i.a
+collect create marg_clean
+collect: margins a
+collect levelsof result
+local mlvs = s(levels)
+assert strpos("`mlvs'", "_r_b") > 0
+assert strpos("`mlvs'", "r2") == 0
+assert strpos("`mlvs'", "rmse") == 0
+collect levelsof program_class
+assert s(levels) == "rclass"
+"#,
+        )
+        .unwrap();
+
+    // 12. collect: bysort evaluates _n within each group and supports quietly/abbreviated generate.
+    interp
+        .exec_snippet(
+            r#"
+clear
+input id t x
+1 20 100
+1 10 10
+2 30 200
+2 5  20
+end
+collect create by_n
+collect: bysort id: summarize x if _n == 1
+collect layout (id) (result[N mean])
+collect query row
+collect: bysort id (t): quietly generate f1 = t[1]
+collect: bysort id (t): gene f2 = t[1]
+assert f1[1] == 10 & f1[2] == 10 & f1[3] == 5 & f1[4] == 5
+assert f2[1] == 10 & f2[2] == 10 & f2[3] == 5 & f2[4] == 5
+"#,
+        )
+        .unwrap();
+
+    // 13. collect style use does not wipe existing composites, stars_spec, or autolevels.
+    let style_only = dir.join("minimal_style.stjson");
+    fs::write(&style_only, r#"{"name":"s","global_nformat":"%9.3f","autolevels":{"result":["N"]}}"#).unwrap();
+    interp
+        .exec_snippet(
+            r#"
+clear
+input y x
+1 2
+2 5
+3 7
+4 10
+end
+collect create su_keep
+collect: regress y x
+collect style autolevels result _r_b _r_se
+collect composite define mybse = _r_b _r_se, delimiter(±) trim
+collect stars _r_p 0.05 "**" 0.1 "*", attach(_r_b)
+collect style use minimal_style.stjson
+"#,
+        )
+        .unwrap();
+    let kept_json = {
+        interp.exec_snippet("collect save su_kept.stjson, replace\n").unwrap();
+        fs::read_to_string(dir.join("su_kept.stjson")).unwrap()
+    };
+    let kept_coll = table_collect::deserialize_collection_json(&kept_json).unwrap();
+    assert!(kept_coll.composites.contains_key("mybse"));
+    assert!(kept_coll.stars_spec.is_some());
+    assert!(kept_json.contains("\"_r_b\", \"_r_se\""));
+
+    // 14. collect save/use restores cmdset_counter, is_zero_count, var_labels, extra_table_rows,
+    //     and collect use without replace errors with r(110) if collection already exists.
+    let rich_json = r#"{
+  "name": "rich",
+  "cmdset_counter": 3,
+  "var_labels": {"x": "My X"},
+  "extra_table_rows": ["Pearson chi2 = 1.23"],
+  "items": [
+    {"tags": {"cmdset": "1", "result": "mean"}, "value": 42.0, "str_value": null, "is_zero_count": true, "result_kind": "mean"}
+  ]
+}"#;
+    fs::write(dir.join("rich.stjson"), rich_json).unwrap();
+    interp
+        .exec_snippet("collect clear\ncollect use rich.stjson\n")
+        .unwrap();
+    let err_dup = interp
+        .exec_snippet("collect use rich.stjson\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_dup).1,
+        Some(110),
+        "expected r(110) when overwriting in-memory collection without replace, got: {err_dup}"
+    );
+    interp
+        .exec_snippet(
+            r#"
+collect: summarize x
+collect save rich_after.stjson, replace
+"#,
+        )
+        .unwrap();
+    let rich_after_json = fs::read_to_string(dir.join("rich_after.stjson")).unwrap();
+    assert!(rich_after_json.contains("\"cmdset_counter\": 4"));
+    assert!(rich_after_json.contains("\"is_zero_count\": true"));
+    assert!(rich_after_json.contains("\"My X\""));
+    assert!(rich_after_json.contains("\"Pearson chi2 = 1.23\""));
+    assert!(rich_after_json.contains("\"cmdset\": \"1\""));
+    assert!(rich_after_json.contains("\"cmdset\": \"4\""));
+
+    // 15. ib2.a#ib2.b omits 2.a#2.b rather than 1.a#1.b.
+    interp
+        .exec_snippet(
+            r#"
+clear
+input y a b
+10 1 1
+12 1 2
+14 2 1
+20 2 2
+11 1 1
+13 1 2
+15 2 1
+21 2 2
+end
+regress y ib2.a#ib2.b
+matrix bb = e(b)
+local cols : colnames bb
+assert strpos("`cols'", "1.a#1.b") > 0
+assert strpos("`cols'", "2.a#2.b") == 0
+"#,
+        )
+        .unwrap();
+
+    // 16. collect export rejects .xls (r(198)) and escapes '|' in Markdown export.
+    let err_xls = interp
+        .exec_snippet("collect export bad.xls, replace\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_xls).1,
+        Some(198),
+        "expected r(198) for unsupported .xls export, got: {err_xls}"
+    );
+    assert!(!dir.join("bad.xls").exists());
+    interp
+        .exec_snippet(
+            r#"
+collect clear
+collect: regress y a
+collect label levels colname a "Pipe | Label", modify
+collect layout (colname) (result[_r_b])
+collect export pipe.md, replace
+"#,
+        )
+        .unwrap();
+    let md_out = fs::read_to_string(dir.join("pipe.md")).unwrap();
+    assert!(
+        md_out.contains(r"Pipe \| Label"),
+        "expected escaped pipe in markdown export, got:\n{md_out}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 

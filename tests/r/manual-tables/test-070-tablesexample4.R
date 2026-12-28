@@ -49,6 +49,9 @@ test_that("tablesexample4: t test results are remapped, labelled, and styled", {
   expect_manual_output_match(res, "White\\s+4312\\s+132\\.85\\s+4753\\s+128\\.53\\s+0\\.00")
   expect_manual_output_match(res, "Black\\s+500\\s+133\\.69\\s+586\\s+133\\.85\\s+0\\.92")
   expect_manual_output_match(res, "Other\\s+103\\s+130\\.67\\s+97\\s+126\\.72\\s+0\\.31")
+})
+
+test_that("tablesexample4: known gap - remapped ttest column header shows label 'p-value' instead of level 'p'", {
   skip("Known Dodo gap: remapped ttest column header shows label 'p-value' instead of level 'p'")
   expect_manual_output_match(res, "N_1\\s+mu_1\\s+N_2\\s+mu_2\\s+p")
 })

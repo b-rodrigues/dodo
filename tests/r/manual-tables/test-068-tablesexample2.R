@@ -60,6 +60,9 @@ test_that("tablesexample2: medians and rank-sum p-values are laid out and displa
   expect_manual_output_match(res, "Systolic blood pressure\\s+128\\s+142\\s+<0\\.001")
   expect_manual_output_match(res, "Serum cholesterol \\(mg/dL\\)\\s+212\\s+223\\s+<0\\.001")
   expect_manual_output_match(res, "Serum iron \\(mcg/dL\\)\\s+96\\s+88\\s+<0\\.001")
+})
+
+test_that("tablesexample2: known gap - top-row alignment of single-level result header beside titled dim", {
   skip("Known Dodo gap: top-row alignment of single-level result header beside titled dim")
   expect_manual_output_match(res, "Diabetes status\\s+p-value")
 })
