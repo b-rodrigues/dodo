@@ -3169,6 +3169,7 @@ fn read_xlsx_col_formats(
     if let Ok(mut entry) = archive.by_name(&sheet_xml_name) {
         let mut raw = Vec::new();
         let mut buf = [0u8; CHUNK_BYTES];
+        let mut scanned_up_to = 0usize;
         while raw.len() < MAX_SHEET_BYTES {
             let max_read = (MAX_SHEET_BYTES - raw.len()).min(buf.len());
             let Ok(n) = entry.read(&mut buf[..max_read]) else {
@@ -3178,7 +3179,8 @@ fn read_xlsx_col_formats(
                 break;
             }
             raw.extend_from_slice(&buf[..n]);
-            let text = String::from_utf8_lossy(&raw);
+            let window_start = scanned_up_to.saturating_sub(256);
+            let text = String::from_utf8_lossy(&raw[window_start..]);
             if text.contains("</sheetData>") {
                 break;
             }
@@ -3201,6 +3203,7 @@ fn read_xlsx_col_formats(
             if saw_past_target {
                 break;
             }
+            scanned_up_to = raw.len();
         }
         sheet_xml = String::from_utf8_lossy(&raw).into_owned();
     }

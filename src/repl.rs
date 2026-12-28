@@ -1026,8 +1026,13 @@ impl MultilineState {
         let lower = trimmed.to_ascii_lowercase();
 
         // Full-line `*` comments cannot open braces, block comments, or continuations.
-        if !self.in_block_comment && !self.in_input && !self.in_mata && trimmed.starts_with('*') {
-            self.line_cont = false;
+        // Skip only at the start of a logical line (not on a `///` continuation where `*` is multiplication).
+        if !self.line_cont
+            && !self.in_block_comment
+            && !self.in_input
+            && !self.in_mata
+            && trimmed.starts_with('*')
+        {
             return;
         }
 
@@ -1779,6 +1784,20 @@ mod tests {
         assert!(!st.is_continuation());
 
         st.feed_line("* /* comment opener in star comment");
+        assert!(!st.is_continuation());
+
+        st.feed_line("gen y = a ///");
+        assert!(st.is_continuation());
+        st.feed_line("    * b ///");
+        assert!(st.is_continuation());
+        st.feed_line("    + c");
+        assert!(!st.is_continuation());
+
+        st.feed_line("if a ///");
+        assert!(st.is_continuation());
+        st.feed_line("    * b > 0 {");
+        assert!(st.is_continuation());
+        st.feed_line("}");
         assert!(!st.is_continuation());
     }
 }
