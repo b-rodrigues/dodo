@@ -7488,8 +7488,23 @@ fn expand_fv_ts_varlist(
     Ok(result)
 }
 
+fn is_safe_dtas_frame_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    name.len() <= 32
+        && (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn write_dtas(path: &Path, entries: &[(String, Option<Dataset>)]) -> Result<(), String> {
     use std::io::Write;
+    for (name, _) in entries {
+        if !is_safe_dtas_frame_name(name) {
+            return Err(rc_err(198, format!("invalid frame name '{name}'")));
+        }
+    }
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -7543,15 +7558,31 @@ fn write_dtas(path: &Path, entries: &[(String, Option<Dataset>)]) -> Result<(), 
 
 fn read_dtas(path: &Path) -> Result<Vec<(String, Option<Dataset>)>, String> {
     use std::io::Read;
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+    const MAX_DTAS_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+    const MAX_DTAS_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
     let file = std::fs::File::open(path)
         .map_err(|_| rc_err(601, format!("file {} not found", path.display())))?;
     let mut za = zip::ZipArchive::new(file)
         .map_err(|e| rc_err(610, format!("file {} not a valid .dtas archive: {e}", path.display())))?;
     let mut manifest = String::new();
-    za.by_name("frames.manifest")
-        .map_err(|_| rc_err(610, format!("file {} missing frames.manifest", path.display())))?
-        .read_to_string(&mut manifest)
-        .map_err(|e| format!("zip read error: {e}"))?;
+    {
+        let entry = za
+            .by_name("frames.manifest")
+            .map_err(|_| rc_err(610, format!("file {} missing frames.manifest", path.display())))?;
+        if entry.size() > MAX_MANIFEST_BYTES {
+            return Err(rc_err(610, "frames.manifest exceeds size limit"));
+        }
+        let mut limited = entry.take(MAX_MANIFEST_BYTES + 1);
+        limited
+            .read_to_string(&mut manifest)
+            .map_err(|e| rc_err(610, format!("zip read error: {e}")))?;
+        if manifest.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(rc_err(610, "frames.manifest exceeds size limit"));
+        }
+    }
+
     let tmp_dir = std::env::temp_dir();
     let pid = std::process::id();
     let nonce = std::time::SystemTime::now()
@@ -7559,19 +7590,70 @@ fn read_dtas(path: &Path) -> Result<Vec<(String, Option<Dataset>)>, String> {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let mut out = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+    let mut total_bytes: u64 = 0;
+
     for (idx, line) in manifest.lines().enumerate() {
         let name = line.trim();
         if name.is_empty() {
             continue;
         }
+        if !is_safe_dtas_frame_name(name) {
+            return Err(rc_err(
+                610,
+                format!("invalid frame name '{name}' in .dtas archive"),
+            ));
+        }
+        if !seen_names.insert(name.to_string()) {
+            return Err(rc_err(
+                610,
+                format!("duplicate frame '{name}' in .dtas archive"),
+            ));
+        }
         let dta_entry = format!("{name}.dta");
         let ds_opt = if let Ok(mut entry) = za.by_name(&dta_entry) {
+            let remaining = MAX_DTAS_TOTAL_BYTES.saturating_sub(total_bytes);
+            let entry_limit = remaining.min(MAX_DTAS_ENTRY_BYTES);
+            if entry.size() > entry_limit {
+                return Err(rc_err(
+                    610,
+                    format!("frame entry {dta_entry} exceeds extraction size limit"),
+                ));
+            }
             let mut bytes = Vec::new();
-            entry
+            (&mut entry)
+                .take(entry_limit.saturating_add(1))
                 .read_to_end(&mut bytes)
-                .map_err(|e| format!("zip read error: {e}"))?;
-            let tmp_path = tmp_dir.join(format!("dodo_dtas_r_{pid}_{nonce}_{idx}.dta"));
-            std::fs::write(&tmp_path, &bytes).map_err(|e| format!("tmp write error: {e}"))?;
+                .map_err(|e| rc_err(610, format!("zip read error: {e}")))?;
+            if bytes.len() as u64 > entry_limit {
+                return Err(rc_err(
+                    610,
+                    format!("frame entry {dta_entry} exceeds extraction size limit"),
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+
+            let mut tmp_file_and_path = None;
+            for attempt in 0..1000u32 {
+                let candidate =
+                    tmp_dir.join(format!(".dodo_dtas_r_{pid}_{nonce}_{idx}_{attempt}.dta"));
+                if let Ok(f) = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&candidate)
+                {
+                    tmp_file_and_path = Some((f, candidate));
+                    break;
+                }
+            }
+            let (mut tmp_file, tmp_path) = tmp_file_and_path
+                .ok_or_else(|| rc_err(603, "could not create temporary frame file"))?;
+            let write_res = std::io::Write::write_all(&mut tmp_file, &bytes);
+            drop(tmp_file);
+            if let Err(e) = write_res {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(rc_err(603, format!("tmp write error: {e}")));
+            }
             let ds = Dataset::from_dta(&tmp_path);
             let _ = std::fs::remove_file(&tmp_path);
             Some(ds?)

@@ -1071,7 +1071,10 @@ impl MultilineState {
             } else if lower == "mata" {
                 self.in_mata = true;
                 return;
-            } else if lower == "input" || lower.starts_with("input ") {
+            } else if lower == "input"
+                || lower.starts_with("input ")
+                || lower.starts_with("input,")
+            {
                 self.in_input = true;
                 return;
             } else if self.in_program && lower == "end" {
@@ -1292,17 +1295,8 @@ fn handle_dot_command(
                 eprintln!("Usage: .run <file.do>");
                 return false;
             }
-            let unquoted = arg.trim_matches('"');
-            let path = {
-                let p = PathBuf::from(unquoted);
-                if p.is_absolute() {
-                    p
-                } else {
-                    interp.repl_snapshot().cwd.join(p)
-                }
-            };
             let t0 = Instant::now();
-            if let Err(err) = interp.run_file(&path) {
+            if let Err(err) = interp.run_repl_do(arg) {
                 print_repl_error(&err, opts.color);
             } else if opts.timing {
                 print_timing(t0.elapsed().as_secs_f64(), opts.color);
@@ -1715,6 +1709,12 @@ mod tests {
         st.feed_line(r#"  display "{not a brace""#);
         assert!(st.is_continuation());
         st.feed_line("}");
+        assert!(!st.is_continuation());
+
+        st.feed_line("input, automatic");
+        assert!(st.is_continuation());
+        assert_eq!(st.prompt_tag(), "data> ");
+        st.feed_line("end");
         assert!(!st.is_continuation());
     }
 }

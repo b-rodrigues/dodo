@@ -3068,6 +3068,15 @@ impl Interpreter {
         };
 
         let parse_fields = |text: &str| -> Result<(Vec<InfixField>, usize, usize), String> {
+            fn split_num(s: &str) -> Option<(&str, usize)> {
+                let digit_bytes = s.bytes().rev().take_while(|b| b.is_ascii_digit()).count();
+                if digit_bytes == 0 {
+                    return None;
+                }
+                let pos = s.len() - digit_bytes;
+                let num = s[pos..].parse::<usize>().ok()?;
+                Some((&s[..pos], num))
+            }
             let mut fields: Vec<InfixField> = Vec::new();
             let mut first_line = 1usize;
             let mut lines_per_obs = 1usize;
@@ -3158,11 +3167,6 @@ impl Interpreter {
                                 }
                                 let base_ty = cur_ty.take();
                                 if let Some((start_name, end_name)) = tok.split_once('-') {
-                                    fn split_num(s: &str) -> Option<(&str, usize)> {
-                                        let pos = s.rfind(|c: char| !c.is_ascii_digit()).map(|p| p + 1).unwrap_or(0);
-                                        let num = s[pos..].parse::<usize>().ok()?;
-                                        Some((&s[..pos], num))
-                                    }
                                     if let (Some((p1, n1)), Some((p2, n2))) =
                                         (split_num(start_name), split_num(end_name))
                                     {
@@ -3217,11 +3221,6 @@ impl Interpreter {
                         let base_ty = cur_ty.take();
                         if let Some((start_name, end_name)) = tok.split_once('-') {
                             // Expand numbered range like `q1-q5 7-16` into equal-width fields.
-                            fn split_num(s: &str) -> Option<(&str, usize)> {
-                                let pos = s.rfind(|c: char| !c.is_ascii_digit()).map(|p| p + 1).unwrap_or(0);
-                                let num = s[pos..].parse::<usize>().ok()?;
-                                Some((&s[..pos], num))
-                            }
                             if let (Some((p1, n1)), Some((p2, n2))) =
                                 (split_num(start_name), split_num(end_name))
                             {

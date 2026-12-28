@@ -5851,3 +5851,66 @@ collect save merged_style.stjson, replace
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn review_round_premerge_fixes() {
+    let dir = temp_dir("review-premerge-fixes");
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. REPL `.run` enforces `--sandbox` and `.do` fallback.
+    let outside = std::env::temp_dir().join(format!("dodo_outside_{}.do", std::process::id()));
+    fs::write(&outside, "scalar leaked = 1\n").unwrap();
+    fs::write(dir.join("inside.do"), "scalar ok_inside = 42\n").unwrap();
+    let mut sandboxed = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "dodo".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 1000,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    assert!(sandboxed.run_repl_do(outside.to_str().unwrap()).is_err());
+    assert!(!sandboxed.scalars.contains_key("leaked"));
+    sandboxed.run_repl_do("inside").unwrap();
+    assert_eq!(sandboxed.scalars.get("ok_inside").and_then(Cell::as_number), Some(42.0));
+    let _ = fs::remove_file(&outside);
+
+    // 2. Multi-line `/* ... */` directly after a token still works.
+    sandboxed
+        .exec_snippet("clear\nset obs 1\ngen x = 1/*\ndisplay \"must not run\"\nerror 999\n*/ + 2\nassert x == 3\n")
+        .unwrap();
+
+    // 3. `Cofc()` (%tc -> %tC) and `cofC()` (%tC -> %tc) are inverses across leap seconds.
+    sandboxed
+        .exec_snippet(
+            "scalar tc0 = tc(01jan2017 00:00:00)\n\
+             scalar tC0 = Cofc(scalar(tc0))\n\
+             assert scalar(tC0) - scalar(tc0) == 27000\n\
+             assert cofC(scalar(tC0)) == scalar(tc0)\n",
+        )
+        .unwrap();
+
+    // 4. `.dtas` rejects unsafe manifest frame names.
+    let bad_dtas = dir.join("bad.dtas");
+    {
+        let f = fs::File::create(&bad_dtas).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("frames.manifest", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"../escape\n").unwrap();
+        zw.finish().unwrap();
+    }
+    let err_dtas = sandboxed.exec_snippet("frames use bad.dtas, clear\n").unwrap_err();
+    assert_eq!(crate::errors::split_rc(&err_dtas).1, Some(610));
+
+    // 5. `infix` range parser does not panic on multi-byte UTF-8 before digits.
+    fs::write(dir.join("utf8_infix.raw"), "1234\n").unwrap();
+    let _ = sandboxed.exec_snippet("infix é1-é2 1-4 using utf8_infix.raw, clear\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

@@ -630,6 +630,23 @@ impl Interpreter {
         Ok(true)
     }
 
+    /// Resolve and run a `.do` file from the interactive REPL, enforcing `--sandbox`
+    /// and `.do` extension fallback identically to `do <filename>`.
+    pub fn run_repl_do(&mut self, raw: &str) -> Result<(), String> {
+        let clean = raw.trim().trim_matches('"');
+        if clean.is_empty() {
+            return Err(rc_err(198, ".run requires a filename"));
+        }
+        let mut path = self.resolve_path(clean)?;
+        if !path.is_file() && path.extension().is_none() {
+            let with_do = self.resolve_path(&format!("{clean}.do"))?;
+            if with_do.is_file() {
+                path = with_do;
+            }
+        }
+        self.run_file(&path)
+    }
+
     /// Read-only snapshot of live interpreter state for the interactive REPL
     /// (prompt, tab completion, and dot-commands).
     pub fn repl_snapshot(&self) -> ReplSnapshot {

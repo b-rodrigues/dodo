@@ -2885,7 +2885,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             Ok(parse_stata_td(&s).map(Cell::Number).unwrap_or(Cell::Missing))
         }
-        "tc" | "tC" => {
+        "tc" => {
             let is_leap_tc = name == "tC";
             let s = string_arg(&values, 0)?.trim().to_string();
             let val = parse_stata_clock_mask(&s, "DMYhms", None)
@@ -2992,9 +2992,20 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
             None => Ok(Cell::Missing),
         },
-        "cofc" | "cofC" | "Cofc" => match numeric_arg(&values, 0)? {
+        "cofc" => match numeric_arg(&values, 0)? {
+            Some(tc_unadj) if name == "Cofc" => {
+                // Add cumulative UTC leap seconds to convert %tc -> %tC
+                let mut offset = 0.0_f64;
+                for &ls_day in UTC_LEAP_SECOND_DAYS {
+                    let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+                    if tc_unadj >= ls_ms {
+                        offset += 1000.0;
+                    }
+                }
+                Ok(Cell::Number(tc_unadj + offset))
+            }
             Some(tc) => {
-                // Subtract cumulative UTC leap seconds to convert tC -> tc
+                // Subtract cumulative UTC leap seconds to convert %tC -> %tc (cofC)
                 let mut offset = 0.0_f64;
                 for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
                     let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
