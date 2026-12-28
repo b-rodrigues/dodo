@@ -2784,6 +2784,34 @@ impl Interpreter {
                         out.col_eqs = m.col_eqs;
                         return Ok(out);
                     }
+                    "matuniform" => {
+                        let parts = split_top_level_op(args_str, ',');
+                        if parts.len() != 2 {
+                            return Err(rc_err(198, format!("matuniform() requires 2 arguments: {trimmed}")));
+                        }
+                        let env = self.scalar_env();
+                        let r_f = evaluate(parts[0].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| rc_err(198, "matuniform() rows must be numeric"))?;
+                        let c_f = evaluate(parts[1].trim(), &env)?
+                            .as_number()
+                            .ok_or_else(|| rc_err(198, "matuniform() cols must be numeric"))?;
+                        let r = r_f.trunc() as isize;
+                        let c = c_f.trunc() as isize;
+                        if r < 1 || c < 1 {
+                            return Err(rc_err(198, "matuniform() dimensions must be positive"));
+                        }
+                        let total = (r as usize).saturating_mul(c as usize);
+                        if total > 1_000_000 {
+                            return Err(rc_err(915, "matuniform() matrix too large"));
+                        }
+                        let mut data = Vec::with_capacity(total);
+                        for _ in 0..total {
+                            let bits = self.rng_state.borrow_mut().next_u64();
+                            data.push((bits >> 11) as f64 / ((1u64 << 53) as f64));
+                        }
+                        return Ok(StataMatrix::new(r as usize, c as usize, data));
+                    }
                     _ => {}
                 }
             }

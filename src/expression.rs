@@ -5680,6 +5680,560 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             let ty = numeric_arg(&values, 1)?.map(|v| v.trunc() as i32).unwrap_or(0);
             Ok(Cell::String(stata_wordbreak_locale(loc, ty)))
         }
+        // --- Batch 4: Statistical Distributions, Densities, Tails, Inverses & RNG ---
+        "lnnormal" => {
+            if values.len() != 1 {
+                return Err("lnnormal() expects 1 argument".to_string());
+            }
+            Ok(numeric_arg(&values, 0)?
+                .and_then(crate::distributions::lnnormal)
+                .map(Cell::Number)
+                .unwrap_or(Cell::Missing))
+        }
+        "lnnormalden" => {
+            if values.is_empty() || values.len() > 3 {
+                return Err("lnnormalden() expects 1, 2, or 3 arguments".to_string());
+            }
+            let x = numeric_arg(&values, 0)?;
+            let (m, s) = match values.len() {
+                1 => (Some(0.0), Some(1.0)),
+                2 => (Some(0.0), numeric_arg(&values, 1)?),
+                _ => (numeric_arg(&values, 1)?, numeric_arg(&values, 2)?),
+            };
+            Ok(match (x, m, s) {
+                (Some(x), Some(m), Some(s)) => crate::distributions::lnnormalden(x, m, s)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing),
+                _ => Cell::Missing,
+            })
+        }
+        "cauchyden" | "lncauchyden" | "cauchy" | "cauchytail" | "invcauchy" | "invcauchytail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(a), Some(b), Some(x)) => match lower.as_str() {
+                    "cauchyden" => crate::distributions::cauchyden(a, b, x),
+                    "lncauchyden" => crate::distributions::lncauchyden(a, b, x),
+                    "cauchy" => crate::distributions::cauchy(a, b, x),
+                    "cauchytail" => crate::distributions::cauchytail(a, b, x),
+                    "invcauchy" => crate::distributions::invcauchy(a, b, x),
+                    _ => crate::distributions::invcauchytail(a, b, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "exponentialden" | "exponential" | "exponentialtail" | "invexponential" | "invexponentialtail" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(b), Some(x)) => match lower.as_str() {
+                    "exponentialden" => crate::distributions::exponentialden(b, x),
+                    "exponential" => crate::distributions::exponential(b, x),
+                    "exponentialtail" => crate::distributions::exponentialtail(b, x),
+                    "invexponential" => crate::distributions::invexponential(b, x),
+                    _ => crate::distributions::invexponentialtail(b, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "laplaceden" | "lnlaplaceden" | "laplace" | "laplacetail" | "invlaplace" | "invlaplacetail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(m), Some(b), Some(x)) => match lower.as_str() {
+                    "laplaceden" => crate::distributions::laplaceden(m, b, x),
+                    "lnlaplaceden" => crate::distributions::lnlaplaceden(m, b, x),
+                    "laplace" => crate::distributions::laplace(m, b, x),
+                    "laplacetail" => crate::distributions::laplacetail(m, b, x),
+                    "invlaplace" => crate::distributions::invlaplace(m, b, x),
+                    _ => crate::distributions::invlaplacetail(m, b, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "logisticden" | "logistic" | "logistictail" | "invlogistic" | "invlogistictail" => {
+            if values.is_empty() || values.len() > 3 {
+                return Err(format!("{name}() expects 1, 2, or 3 arguments"));
+            }
+            let (m, s, x) = match values.len() {
+                1 => (Some(0.0), Some(1.0), numeric_arg(&values, 0)?),
+                2 => (Some(0.0), numeric_arg(&values, 0)?, numeric_arg(&values, 1)?),
+                _ => (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?),
+            };
+            let out = match (m, s, x) {
+                (Some(m), Some(s), Some(x)) => match lower.as_str() {
+                    "logisticden" => crate::distributions::logisticden(m, s, x),
+                    "logistic" => crate::distributions::logistic(m, s, x),
+                    "logistictail" => crate::distributions::logistictail(m, s, x),
+                    "invlogistic" => crate::distributions::invlogistic(m, s, x),
+                    _ => crate::distributions::invlogistictail(m, s, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "weibullden" | "weibull" | "weibulltail" | "invweibull" | "invweibulltail"
+        | "weibullphden" | "weibullph" | "weibullphtail" | "invweibullph" | "invweibullphtail" => {
+            if values.len() != 3 && values.len() != 4 {
+                return Err(format!("{name}() expects 3 or 4 arguments"));
+            }
+            let (a, b, g, x) = if values.len() == 3 {
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, Some(0.0), numeric_arg(&values, 2)?)
+            } else {
+                (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?, numeric_arg(&values, 3)?)
+            };
+            let out = match (a, b, g, x) {
+                (Some(a), Some(b), Some(g), Some(x)) => match lower.as_str() {
+                    "weibullden" => crate::distributions::weibullden(a, b, g, x),
+                    "weibull" => crate::distributions::weibull(a, b, g, x),
+                    "weibulltail" => crate::distributions::weibulltail(a, b, g, x),
+                    "invweibull" => crate::distributions::invweibull(a, b, g, x),
+                    "invweibulltail" => crate::distributions::invweibulltail(a, b, g, x),
+                    "weibullphden" => crate::distributions::weibullphden(a, b, g, x),
+                    "weibullph" => crate::distributions::weibullph(a, b, g, x),
+                    "weibullphtail" => crate::distributions::weibullphtail(a, b, g, x),
+                    "invweibullph" => crate::distributions::invweibullph(a, b, g, x),
+                    _ => crate::distributions::invweibullphtail(a, b, g, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "igaussianden" | "lnigaussianden" | "igaussian" | "igaussiantail" | "invigaussian" | "invigaussiantail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(m), Some(a), Some(x)) => match lower.as_str() {
+                    "igaussianden" => crate::distributions::igaussianden(m, a, x),
+                    "lnigaussianden" => crate::distributions::lnigaussianden(m, a, x),
+                    "igaussian" => crate::distributions::igaussian(m, a, x),
+                    "igaussiantail" => crate::distributions::igaussiantail(m, a, x),
+                    "invigaussian" => crate::distributions::invigaussian(m, a, x),
+                    _ => crate::distributions::invigaussiantail(m, a, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "chi2den" => {
+            if values.len() != 2 {
+                return Err("chi2den() expects 2 arguments".to_string());
+            }
+            Ok(match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(df), Some(x)) => crate::distributions::chi2den(df, x)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing),
+                _ => Cell::Missing,
+            })
+        }
+        "tden" => {
+            if values.len() != 2 {
+                return Err("tden() expects 2 arguments".to_string());
+            }
+            Ok(match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(df), Some(t)) => crate::distributions::tden(df, t)
+                    .map(Cell::Number)
+                    .unwrap_or(Cell::Missing),
+                _ => Cell::Missing,
+            })
+        }
+        "f" | "fden" | "invf" | "invftail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(d1), Some(d2), Some(x)) => match lower.as_str() {
+                    "f" => crate::distributions::f_cdf(d1, d2, x),
+                    "fden" => crate::distributions::f_den(d1, d2, x),
+                    "invf" => crate::distributions::inv_f(d1, d2, x),
+                    _ => crate::distributions::inv_ftail(d1, d2, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "gammaden" => {
+            if values.len() != 4 {
+                return Err("gammaden() expects 4 arguments".to_string());
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(a), Some(b), Some(g), Some(x)) => crate::distributions::gammaden(a, b, g, x),
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "lnigammaden" => {
+            if values.len() != 3 {
+                return Err("lnigammaden() expects 3 arguments".to_string());
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(a), Some(b), Some(x)) => crate::distributions::lnigammaden(a, b, x),
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "gammaptail" | "invgammaptail" | "dgammapda" | "dgammapdada" | "dgammapdadx" | "dgammapdx" | "dgammapdxdx" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(x)) => match lower.as_str() {
+                    "gammaptail" => crate::distributions::gammaptail(a, x),
+                    "invgammaptail" => crate::distributions::inv_gammaptail(a, x),
+                    "dgammapda" => crate::distributions::dgammapda(a, x),
+                    "dgammapdada" => crate::distributions::dgammapdada(a, x),
+                    "dgammapdadx" => crate::distributions::dgammapdadx(a, x),
+                    "dgammapdx" => crate::distributions::dgammapdx(a, x),
+                    _ => crate::distributions::dgammapdxdx(a, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "ibetatail" | "invibetatail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(a), Some(b), Some(x)) => {
+                    if lower == "ibetatail" {
+                        crate::distributions::ibetatail(a, b, x)
+                    } else {
+                        crate::distributions::inv_ibetatail(a, b, x)
+                    }
+                }
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nchi2den" | "npnchi2" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(df), Some(a), Some(b)) => {
+                    if lower == "nchi2den" {
+                        crate::distributions::nchi2den(df, a, b)
+                    } else {
+                        crate::distributions::npnchi2(df, a, b)
+                    }
+                }
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nbetaden" | "nibeta" | "invnibeta" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(a), Some(b), Some(np), Some(x)) => match lower.as_str() {
+                    "nbetaden" => crate::distributions::nbetaden(a, b, np, x),
+                    "nibeta" => crate::distributions::nibeta(a, b, np, x),
+                    _ => crate::distributions::inv_nibeta(a, b, np, x),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nf" | "nfden" | "nftail" | "invnf" | "invnftail" | "npnf" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(d1), Some(d2), Some(a), Some(b)) => match lower.as_str() {
+                    "nf" => crate::distributions::nf_cdf(d1, d2, a, b),
+                    "nfden" => crate::distributions::nf_den(d1, d2, a, b),
+                    "nftail" => crate::distributions::nf_tail(d1, d2, a, b),
+                    "invnf" => crate::distributions::inv_nf(d1, d2, a, b),
+                    "invnftail" => crate::distributions::inv_nftail(d1, d2, a, b),
+                    _ => crate::distributions::npn_f(d1, d2, a, b),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "nt" | "ntden" | "nttail" | "invnt" | "invnttail" | "npnt" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(df), Some(a), Some(b)) => match lower.as_str() {
+                    "nt" => crate::distributions::nt_cdf(df, a, b),
+                    "ntden" => crate::distributions::nt_den(df, a, b),
+                    "nttail" => crate::distributions::nt_tail(df, a, b),
+                    "invnt" => crate::distributions::inv_nt(df, a, b),
+                    "invnttail" => crate::distributions::inv_nttail(df, a, b),
+                    _ => crate::distributions::npn_t(df, a, b),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "dunnettprob" | "invdunnettprob" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let Some(k) = numeric_arg(&values, 0)? else {
+                return Ok(Cell::Missing);
+            };
+            let df = numeric_arg(&values, 1)?;
+            let Some(xp) = numeric_arg(&values, 2)? else {
+                return Ok(Cell::Missing);
+            };
+            let out = if lower == "dunnettprob" {
+                crate::distributions::dunnettprob(k, df, xp)
+            } else {
+                crate::distributions::invdunnettprob(k, df, xp)
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "invbinomial" | "invbinomialtail" | "nbinomial" | "nbinomialp" | "nbinomialtail"
+        | "invnbinomial" | "invnbinomialtail" => {
+            if values.len() != 3 {
+                return Err(format!("{name}() expects 3 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, numeric_arg(&values, 2)?) {
+                (Some(n), Some(k), Some(p)) => match lower.as_str() {
+                    "invbinomial" => crate::distributions::invbinomial(n, k, p),
+                    "invbinomialtail" => crate::distributions::invbinomialtail(n, k, p),
+                    "nbinomial" => crate::distributions::nbinomial(n, k, p),
+                    "nbinomialp" => crate::distributions::nbinomialp(n, k, p),
+                    "nbinomialtail" => crate::distributions::nbinomialtail(n, k, p),
+                    "invnbinomial" => crate::distributions::invnbinomial(n, k, p),
+                    _ => crate::distributions::invnbinomialtail(n, k, p),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "poisson" | "poissonp" | "poissontail" | "invpoisson" | "invpoissontail" => {
+            if values.len() != 2 {
+                return Err(format!("{name}() expects 2 arguments"));
+            }
+            let out = match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) => match lower.as_str() {
+                    "poisson" => crate::distributions::poisson(a, b),
+                    "poissonp" => crate::distributions::poissonp(a, b),
+                    "poissontail" => crate::distributions::poissontail(a, b),
+                    "invpoisson" => crate::distributions::invpoisson(a, b),
+                    _ => crate::distributions::invpoissontail(a, b),
+                },
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "hypergeometric" | "hypergeometricp" => {
+            if values.len() != 4 {
+                return Err(format!("{name}() expects 4 arguments"));
+            }
+            let out = match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+                numeric_arg(&values, 3)?,
+            ) {
+                (Some(big_n), Some(big_k), Some(n), Some(k)) => {
+                    if lower == "hypergeometric" {
+                        crate::distributions::hypergeometric(big_n, big_k, n, k)
+                    } else {
+                        crate::distributions::hypergeometricp(big_n, big_k, n, k)
+                    }
+                }
+                _ => None,
+            };
+            Ok(out.map(Cell::Number).unwrap_or(Cell::Missing))
+        }
+        "rcauchy" => {
+            if values.len() != 2 {
+                return Err("rcauchy() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(a), Some(b)) if b > 0.0 => {
+                    let u = next_uniform(env.rng_state).clamp(1e-15, 1.0 - 1e-15);
+                    Ok(Cell::Number(a + b * (std::f64::consts::PI * (u - 0.5)).tan()))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rexponential" => {
+            if values.len() != 1 {
+                return Err("rexponential() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(b) if b > 0.0 => {
+                    let u = next_uniform(env.rng_state).max(1e-300);
+                    Ok(Cell::Number(-b * u.ln()))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rlaplace" => {
+            if values.len() != 2 {
+                return Err("rlaplace() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(m), Some(b)) if b > 0.0 => {
+                    let u = next_uniform(env.rng_state).clamp(1e-300, 1.0 - 1e-16);
+                    let x = if u <= 0.5 {
+                        m + b * (2.0 * u).ln()
+                    } else {
+                        m - b * (2.0 * (1.0 - u)).ln()
+                    };
+                    Ok(Cell::Number(x))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rt" => {
+            if values.len() != 1 {
+                return Err("rt() expects 1 argument".to_string());
+            }
+            match numeric_arg(&values, 0)? {
+                Some(df) if df > 0.0 => {
+                    let u1 = next_uniform(env.rng_state).max(1e-300);
+                    let u2 = next_uniform(env.rng_state);
+                    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                    let w = sample_gamma(env.rng_state, 0.5 * df) * 2.0;
+                    Ok(Cell::Number(z / (w / df).sqrt()))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rweibull" | "rweibullph" => {
+            if values.len() != 2 && values.len() != 3 {
+                return Err(format!("{name}() expects 2 or 3 arguments"));
+            }
+            let g = if values.len() == 3 {
+                numeric_arg(&values, 2)?
+            } else {
+                Some(0.0)
+            };
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?, g) {
+                (Some(a), Some(b), Some(g)) if a > 0.0 && b > 0.0 => {
+                    let u = next_uniform(env.rng_state).max(1e-300);
+                    let x = if lower == "rweibull" {
+                        g + b * (-u.ln()).powf(1.0 / a)
+                    } else {
+                        g + (-u.ln() / b).powf(1.0 / a)
+                    };
+                    Ok(Cell::Number(x))
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rigaussian" => {
+            if values.len() != 2 {
+                return Err("rigaussian() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(m), Some(a)) if m > 0.0 && a > 0.0 => {
+                    // Michael-Schucany-Haas exact algorithm
+                    let u1 = next_uniform(env.rng_state).max(1e-300);
+                    let u2 = next_uniform(env.rng_state);
+                    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                    let y = z * z;
+                    let x = m + (m * m * y) / (2.0 * a)
+                        - (m / (2.0 * a)) * (4.0 * m * a * y + m * m * y * y).sqrt();
+                    let u = next_uniform(env.rng_state);
+                    if u <= m / (m + x) {
+                        Ok(Cell::Number(x))
+                    } else {
+                        Ok(Cell::Number((m * m) / x))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rnbinomial" => {
+            if values.len() != 2 {
+                return Err("rnbinomial() expects 2 arguments".to_string());
+            }
+            match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                (Some(n), Some(p)) if n > 0.0 && p > 0.0 && p <= 1.0 => {
+                    if p == 1.0 {
+                        Ok(Cell::Number(0.0))
+                    } else {
+                        let scale = (1.0 - p) / p;
+                        let lam = sample_gamma(env.rng_state, n) * scale;
+                        Ok(Cell::Number(sample_poisson(env.rng_state, lam) as f64))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
+        "rhypergeometric" => {
+            if values.len() != 3 {
+                return Err("rhypergeometric() expects 3 arguments".to_string());
+            }
+            match (
+                numeric_arg(&values, 0)?,
+                numeric_arg(&values, 1)?,
+                numeric_arg(&values, 2)?,
+            ) {
+                (Some(big_n), Some(big_k), Some(n))
+                    if big_n >= 0.0 && big_k >= 0.0 && n >= 0.0 && big_k <= big_n && n <= big_n =>
+                {
+                    let mut rem_n = big_n.floor();
+                    let mut rem_k = big_k.floor();
+                    let draw = n.floor() as u64;
+                    let mut successes = 0u64;
+                    if draw <= 10_000 {
+                        for _ in 0..draw {
+                            if rem_k <= 0.0 || rem_n <= 0.0 {
+                                break;
+                            }
+                            if next_uniform(env.rng_state) < rem_k / rem_n {
+                                successes += 1;
+                                rem_k -= 1.0;
+                            }
+                            rem_n -= 1.0;
+                        }
+                        Ok(Cell::Number(successes as f64))
+                    } else {
+                        let u = next_uniform(env.rng_state);
+                        let nn = big_n.floor();
+                        let kk = big_k.floor();
+                        let d = n.floor();
+                        let lo = (d - (nn - kk)).max(0.0);
+                        let hi = d.min(kk);
+                        let mut cdf = 0.0;
+                        let mut k = lo;
+                        while k < hi {
+                            cdf += crate::distributions::hypergeometricp(nn, kk, d, k).unwrap_or(0.0);
+                            if cdf >= u {
+                                break;
+                            }
+                            k += 1.0;
+                        }
+                        Ok(Cell::Number(k))
+                    }
+                }
+                _ => Ok(Cell::Missing),
+            }
+        }
         _ => Err(format!("function '{name}()' is not supported")),
     }
 }
@@ -5900,7 +6454,7 @@ fn tc_leap_to_dhms(etc: f64) -> (f64, i64, i64, f64) {
     (ed, h, m, s)
 }
 
-fn stata_digamma(mut x: f64) -> f64 {
+pub(crate) fn stata_digamma(mut x: f64) -> f64 {
     if !x.is_finite() {
         return f64::NAN;
     }
@@ -5924,7 +6478,7 @@ fn stata_digamma(mut x: f64) -> f64 {
                 - inv2 * (1.0 / 120.0 - inv2 * (1.0 / 252.0 - inv2 * (1.0 / 240.0 - inv2 / 132.0))))
 }
 
-fn stata_trigamma(mut x: f64) -> f64 {
+pub(crate) fn stata_trigamma(mut x: f64) -> f64 {
     if !x.is_finite() {
         return f64::NAN;
     }
@@ -6479,7 +7033,7 @@ pub(crate) fn comb_fn(n: f64, k: f64) -> Option<f64> {
 }
 
 /// Regularized lower incomplete gamma P(a, x) (series for x < a+1, Lentz CF otherwise).
-fn reg_lower_gamma(a: f64, x: f64) -> f64 {
+pub(crate) fn reg_lower_gamma(a: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
