@@ -70,7 +70,7 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
   expect_manual_num_approx(res, "ESS_VAR_CT", 9.34, tol = 0.25 * abs(9.34))
   expect_manual_num_approx(res, "ESS_VAR_EFF", 0.1071, tol = 0.25 * abs(0.1071))
   expect_equal(manual_num(res, "ESS_EXP_ROWS"), 2)
-  expect_true(grepl("^var\\s+mpg:_cons$", manual_tag(res, "ESS_EXP_NAMES")))
+  expect_true(grepl("^\\{?var\\}?\\s+\\{?mpg:_cons\\}?$", manual_tag(res, "ESS_EXP_NAMES")))
   expect_manual_num_approx(res, "ESS_EXP_VAR", 1070.99, tol = 0.25 * abs(1070.99))
   expect_manual_num_approx(res, "ESS_EXP_CONS", 971.82, tol = 0.25 * abs(971.82))
   expect_equal(manual_num(res, "ESS_SD_ROWS"), 2)

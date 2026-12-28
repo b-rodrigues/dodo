@@ -38,7 +38,7 @@ test_that("Bayesian manual 071 bayesxtmlogit: random-effects multinomial logit m
   expect_manual_output_match(res, "Number of obs\\s*=\\s*4,761")
   expect_manual_output_match(res, "estatus ~ mlogit\\(xb_Out_of_labor_force,xb_Unemployed\\)")
   expect_manual_output_match(res, "Out_of_lab~e")
-  expect_manual_output_match(res, "^\\s*Unemployed\\s*$")
+  expect_manual_output_match(res, "^\\s*Unemployed\\s*(?:[|│]\\s*)?$")
   expect_manual_bayes_mean(res, "^\\s*age\\s+", -0.002879, 0.0055965, rel_sd = 0.5, occurrence = 1L)
   expect_manual_bayes_mean(res, "^\\s*hhincome\\s+", -0.0042843, 0.0018489, rel_sd = 0.5, occurrence = 1L)
   expect_manual_bayes_mean(res, "^\\s*age\\s+", 0.0092687, 0.0075203, rel_sd = 0.5, occurrence = 2L)

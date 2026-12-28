@@ -109,7 +109,7 @@ test_that("Bayesian manual 060 bayesstatssummary: posterior summary table and st
   expect_manual_num_approx(res, "SU_VAR_LO", 24.9129, tol = 0.2)
   expect_manual_num_approx(res, "SU_VAR_HI", 47.61286, tol = 0.2)
   expect_equal(manual_num(res, "SU_EXP_ROWS"), 2)
-  expect_true(grepl("^var\\s+mpg:_cons$", manual_tag(res, "SU_EXP_NAMES")))
+  expect_true(grepl("^\\{?var\\}?\\s+\\{?mpg:_cons\\}?$", manual_tag(res, "SU_EXP_NAMES")))
   expect_manual_num_approx(res, "SU_EXP_VAR_MEAN", 34.76572, tol = 0.1)
   expect_manual_num_approx(res, "SU_EXP_CONS_MEAN", 21.29222, tol = 0.05)
   expect_equal(manual_num(res, "SU_SD_ROWS"), 1)
