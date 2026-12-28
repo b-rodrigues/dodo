@@ -5,6 +5,7 @@ test_that("fn abbrev: abbreviates a string", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_string(res, "abcd~")
+  # Stata's abbrev() preserves the final character and places `~` before it.
+  expect_fn_string(res, "abc~h")
 })
 

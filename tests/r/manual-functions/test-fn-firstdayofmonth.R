@@ -5,6 +5,7 @@ test_that("fn firstdayofmonth: first day of month", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, 0)
+  # ed=40 is 10feb1960; first day of February 1960 is 01feb1960 (ed=31).
+  expect_fn_number(res, 31)
 })
 

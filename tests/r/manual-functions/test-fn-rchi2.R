@@ -2,7 +2,8 @@
 test_that("fn rchi2: chi-squared variate positive", {
   res <- run_manual_example(c(
     "set seed 12345",
-    "display \"RESULT=\" + strofreal(cond(rchi2(5) > 0 & rchi2(5) < 8e307, 1, 0), \"%21.17g\")"
+    "scalar u = rchi2(5)",
+    "display \"RESULT=\" + strofreal(cond(u > 0 & u < 8e307, 1, 0), \"%21.17g\")"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)

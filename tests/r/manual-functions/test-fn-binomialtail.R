@@ -5,6 +5,6 @@ test_that("fn binomialtail: upper tail probability", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, stata_binomial_tail(3, 10, 0.4))
+  expect_fn_number(res, stata_binomial_tail(10, 3, 0.4))
 })
 

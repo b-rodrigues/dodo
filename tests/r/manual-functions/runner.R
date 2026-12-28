@@ -10,7 +10,7 @@ file_arg <- grep("^--file=", args, value = TRUE)
 script_path <- if (length(file_arg) > 0) {
   normalizePath(sub("^--file=", "", file_arg[1]), mustWork = TRUE)
 } else {
-  normalizePath("tests/r/manual-data/runner.R", mustWork = TRUE)
+  normalizePath("tests/r/manual-functions/runner.R", mustWork = TRUE)
 }
 
 test_dir_path <- dirname(script_path)

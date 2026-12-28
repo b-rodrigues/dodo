@@ -4,7 +4,7 @@ test_that("fn get: copy system matrix", {
     "sysuse auto, clear",
     "regress price mpg",
     "matrix B = get(_b)",
-    "display \"RESULT=\" + strofreal(colsof(B), \"%21.17g\")"  ))
+    "display \"RESULT=\" + strofreal(colsof(B), \"%21.17g\")"  ), data = "auto")
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
   expect_fn_number(res, 2)

@@ -5,5 +5,6 @@ test_that("fn strcat: strcat does not exist in Stata", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_true(res$status != 0L, info = res$output)
+  expect_match(res$output, "unknown function|133", ignore.case = TRUE)
 })
 

@@ -1,5 +1,5 @@
 # Stata 19 Functions Reference Manual - binomialp(n,k,p)
-test_that("fn binomialp: binomial probability alias", {
+test_that("fn binomialp: binomial probability mass", {
   res <- run_manual_example(c(
     "display \"RESULT=\" + strofreal(binomialp(10, 3, 0.4), \"%21.17g\")"
   ))

@@ -2,7 +2,8 @@
 test_that("fn rnormal: normal variate finite", {
   res <- run_manual_example(c(
     "set seed 12345",
-    "display \"RESULT=\" + strofreal(cond(rnormal() > -8e307 & rnormal() < 8e307, 1, 0), \"%21.17g\")"
+    "scalar u = rnormal()",
+    "display \"RESULT=\" + strofreal(cond(u > -8e307 & u < 8e307, 1, 0), \"%21.17g\")"
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)

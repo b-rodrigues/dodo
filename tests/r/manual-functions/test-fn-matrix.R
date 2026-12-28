@@ -4,7 +4,7 @@ test_that("fn matrix: explicit matrix name interpretation", {
     "clear",
     "set obs 1",
     "generate x = 5",
-    "matrix x = (10)",
+    "scalar x = 10",
     "display \"RESULT=\" + strofreal(matrix(x), \"%21.17g\")"  ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)

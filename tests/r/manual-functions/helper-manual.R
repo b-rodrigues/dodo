@@ -181,14 +181,17 @@ run_manual_example <- function(code, data = character(), files = list(),
                                ignore_cd = TRUE) {
   wd <- tempfile("dodo-manual-")
   dir.create(wd, recursive = TRUE)
-  # The in-repo auto.dta fixture is used by many manual examples.
-  auto_path <- file.path(
-    rhea::repo_root(),
-    "corpus", "projects", "intro-stata-econ", "files",
-    "stata_tutorial_files", "auto.dta"
-  )
-  if (file.exists(auto_path)) {
-    file.copy(auto_path, file.path(wd, "auto.dta"))
+  # Copy the in-repo auto.dta fixture only when requested via data = "auto".
+  if ("auto" %in% data || "auto.dta" %in% data) {
+    auto_path <- file.path(
+      rhea::repo_root(),
+      "corpus", "projects", "intro-stata-econ", "files",
+      "stata_tutorial_files", "auto.dta"
+    )
+    if (file.exists(auto_path)) {
+      file.copy(auto_path, file.path(wd, "auto.dta"))
+    }
+    data <- setdiff(data, c("auto", "auto.dta"))
   }
   for (name in data) {
     src <- if (grepl("\\.[A-Za-z0-9]+$", name) && !grepl("\\.dta$", name)) {
@@ -219,12 +222,18 @@ run_manual_example <- function(code, data = character(), files = list(),
   }
   script_path <- file.path(wd, "test.do")
   writeLines(code, script_path)
-  res <- rhea::run_dodo(
-    script = script_path,
-    workdir = wd,
-    ignore_cd = ignore_cd,
-    quiet = quiet,
-    extra_args = "--allow-gui-noop"
+  res <- tryCatch(
+    rhea::run_dodo(
+      script = script_path,
+      workdir = wd,
+      ignore_cd = ignore_cd,
+      quiet = quiet,
+      extra_args = "--allow-gui-noop"
+    ),
+    error = function(e) {
+      unlink(wd, recursive = TRUE)
+      stop(e)
+    }
   )
   res$workdir <- wd
   res
@@ -250,15 +259,16 @@ manual_string_tag <- function(res, tag) {
     return(NA_character_)
   }
   if (!startsWith(raw, "[") || !endsWith(raw, "]")) {
-    return(raw)
+    return(NA_character_)
   }
   substr(raw, 2L, nchar(raw) - 1L)
 }
 
 expect_fn_number <- function(res, expected, tag = "RESULT", tol = 1e-8) {
   got <- manual_num(res, tag)
+  scale <- if (expected == 0) 1 else abs(expected)
   ok <- length(got) == 1L && !is.na(got) && is.finite(got) &&
-    abs(got - expected) <= tol * max(1, abs(expected))
+    abs(got - expected) <= tol * scale
   expect_true(
     ok,
     info = paste0(
@@ -502,20 +512,16 @@ stata_invigaussian <- function(p, m, a, tail = FALSE) {
   uniroot(f, c(1e-12, max(10, 20 * m * sqrt(a))), tol = 1e-12)$root
 }
 
-stata_nbinomial_p <- function(k, n, p) {
+stata_nbinomial_p <- function(n, k, p) {
   dnbinom(floor(k), size = n, prob = p)
 }
 
-stata_nbinomial_cdf <- function(k, n, p) {
-  pnbinom(floor(k), size = n, prob = p)
-}
-
-stata_nbinomial_tail <- function(k, n, p) {
+stata_nbinomial_tail <- function(n, k, p) {
   k <- floor(k)
   ifelse(k <= 0, 1, pnbinom(k - 1, size = n, prob = p, lower.tail = FALSE))
 }
 
-stata_binomial_tail <- function(k, n, p) {
+stata_binomial_tail <- function(n, k, p) {
   k <- floor(k); n <- floor(n)
   ifelse(k <= 0, 1, ifelse(k > n, 0, pbinom(k - 1, size = n, prob = p, lower.tail = FALSE)))
 }
@@ -571,7 +577,7 @@ stata_lniwishartden <- function(df, V, X) {
   p <- nrow(V)
   if (df <= p - 1) return(NA_real_)
   -0.5 * (df + p + 1) * stata_lndet(X) -
-    0.5 * sum(diag(X %*% solve(V))) +
+    0.5 * sum(diag(solve(X, V))) +
     0.5 * df * stata_lndet(V) -
     0.5 * df * p * log(2) - stata_log_multigamma(df / 2, p)
 }
@@ -606,7 +612,7 @@ stata_abbrev <- function(s, n) {
   if (n < 5) n <- 5
   w <- nchar(s, type = "chars")
   if (w <= n) return(s)
-  paste0(substr(s, 1, n - 1), "~")
+  paste0(substr(s, 1L, n - 2L), "~", substr(s, w, w))
 }
 
 stata_word <- function(s, n) {
@@ -623,12 +629,19 @@ stata_wordcount <- function(s) {
   sum(nzchar(strsplit(s, " ", fixed = TRUE)[[1]]))
 }
 
+# Per Stata 19 [FN] String functions, wordbreaklocale() only accepts type 1 or 2
+# and returns "" for any other type (including 0).
 stata_wordbreaklocale <- function(loc, type) {
   if (!(type %in% c(1, 2))) return("")
-  if (type == 2) return("root")
   parts <- strsplit(trimws(loc), "[ _]+")[[1]]
-  if (length(parts) < 2) return(tolower(parts[1]))
-  paste0(tolower(parts[1]), "_", toupper(parts[2]))
+  norm <- if (length(parts) < 2) tolower(parts[1]) else paste0(tolower(parts[1]), "_", toupper(parts[2]))
+  if (type == 2) {
+    # ICU dictionary-based word-break locales report their own language; others use "root".
+    lang <- tolower(parts[1])
+    if (lang %in% c("th", "lo", "my", "km", "ja", "zh")) return(lang)
+    return("root")
+  }
+  norm
 }
 
 stata_year <- function(ed) {
@@ -887,6 +900,9 @@ stata_previousweekday <- function(ed, d) {
 }
 
 stata_datediff <- function(ed1, ed2, su, frac = FALSE) {
+  if (ed2 < ed1) {
+    return(-stata_datediff(ed2, ed1, su, frac = frac))
+  }
   su <- tolower(su)
   if (su == "day") {
     d <- ed2 - ed1
@@ -992,12 +1008,11 @@ stata_invexponential <- function(b, p, tail = FALSE) {
 }
 
 stata_tukeyprob <- function(k, df, x) {
-  # Tukey studentized range CDF for k=2 has the closed form below.
-  2 * pt(x / sqrt(2), df) - 1
+  stats::ptukey(x, nmeans = k, df = df)
 }
 
 stata_invtukeyprob <- function(k, df, p) {
-  sqrt(2) * qt((p + 1) / 2, df)
+  stats::qtukey(p, nmeans = k, df = df)
 }
 
 stata_invnormal <- function(p) qnorm(p)
@@ -1009,7 +1024,7 @@ stata_digamma <- function(x) digamma(x)
 stata_trigamma <- function(x) trigamma(x)
 
 stata_mat_diag <- function(M) diag(as.numeric(M))
-stata_vec <- function(M) as.numeric(t(M))
+stata_vec <- function(M) as.numeric(as.matrix(M))
 stata_vech <- function(M) {
   M <- as.matrix(M); p <- nrow(M)
   as.numeric(M[lower.tri(M, diag = TRUE)])
@@ -1020,8 +1035,10 @@ stata_vecp <- function(M) {
 }
 stata_mreldif <- function(X, Y) {
   X <- as.matrix(X); Y <- as.matrix(Y)
-  ifelse(is.na(X) & is.na(Y), 0, ifelse(is.na(X) | is.na(Y), NA_real_,
-                                         abs(X - Y) / (abs(Y) + 1)))
+  if (any(is.na(X) != is.na(Y))) return(NA_real_)
+  fin <- !is.na(X) & !is.na(Y)
+  if (!any(fin)) return(0)
+  max(abs(X[fin] - Y[fin]) / (abs(Y[fin]) + 1))
 }
 
 stata_gammaden <- function(a, b, g, x) {

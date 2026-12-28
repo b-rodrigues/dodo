@@ -4,7 +4,7 @@ test_that("fn r: stored r(N) after summarize", {
     "sysuse auto, clear",
     "summarize price",
     "display \"RESULT=\" + strofreal(r(N), \"%21.17g\")"
-  ))
+  ), data = "auto")
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
   expect_fn_number(res, 74)

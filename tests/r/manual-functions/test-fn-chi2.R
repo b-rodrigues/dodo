@@ -1,5 +1,5 @@
 # Stata 19 Functions Reference Manual - chi2(df,x)
-test_that("fn chi2: chi-squared upper tail", {
+test_that("fn chi2: chi-squared lower-tail CDF", {
   res <- run_manual_example(c(
     "display \"RESULT=\" + strofreal(chi2(5, 2.5), \"%21.17g\")"
   ))

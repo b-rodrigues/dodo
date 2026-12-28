@@ -5,6 +5,7 @@ test_that("fn ustrwordcount: number of Unicode words", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, 3)
+  # Official Stata 19 manual example: ICU French word-break counts hyphen separately -> 4.
+  expect_fn_number(res, 4)
 })
 
