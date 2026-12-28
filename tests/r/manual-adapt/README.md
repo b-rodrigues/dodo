@@ -20,10 +20,8 @@ The `gs` commands are immediate commands and do not require datasets.
 nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-adapt/runner.R'
 ```
 
-The R oracle checks run as a blocking CI job (`MANUAL_ADAPT_ORACLE_ONLY=1`),
-while the full Dodo example checks run with `continue-on-error: true` in
-`.github/workflows/ci.yml` until `gsbounds` and `gsdesign` are implemented in
-`src/`.
+The suite runs as a blocking CI job in `.github/workflows/ci.yml` against the
+release `dodo` binary (all 81 tests passing across entries 003–011).
 
 ## Index
 

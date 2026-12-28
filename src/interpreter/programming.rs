@@ -7592,10 +7592,16 @@ impl Interpreter {
 
     /// `[P] matlist matexp [, options]` — formatted display of a Stata matrix.
     pub(super) fn exec_matlist(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
+        let (main, options) = split_comma(rest);
         let expr = main.trim();
         if expr.is_empty() {
             return Err(rc_err(198, "matlist requires a matrix expression"));
+        }
+        let mut fmt_opt: Option<String> = None;
+        for opt in options.split_whitespace() {
+            if let Some(val) = parse_paren_option(opt, &["format", "form", "for"]) {
+                fmt_opt = Some(val.trim().to_string());
+            }
         }
         let mat = if let Some(m) = resolve_matrix(
             expr,
@@ -7624,6 +7630,21 @@ impl Interpreter {
                     let v = mat.data[r * mat.cols + c];
                     if crate::matrix::is_mat_missing(v) {
                         line.push_str(&format!(" {:>11}", crate::mata::miss_str(v)));
+                    } else if let Some(ref fmt) = fmt_opt {
+                        let s = crate::expression::format_with_stata_fmt(v, fmt);
+                        let trimmed = s.trim();
+                        let stripped = if fmt.ends_with('g') || fmt.ends_with('G') {
+                            if let Some(rest_s) = trimmed.strip_prefix("0.") {
+                                format!(".{rest_s}")
+                            } else if let Some(rest_s) = trimmed.strip_prefix("-0.") {
+                                format!("-.{rest_s}")
+                            } else {
+                                trimmed.to_string()
+                            }
+                        } else {
+                            trimmed.to_string()
+                        };
+                        line.push_str(&format!(" {:>11}", stripped));
                     } else {
                         line.push_str(&format!(" {:>11.6}", v));
                     }

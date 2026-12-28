@@ -1,4 +1,4 @@
-use crate::gs::math::{brent_root, central_t_inv, invnormal, noncentral_t_cdf};
+use crate::gs::math::{brent_root, central_t_inv, invnormal, noncentral_t_cdf, norm_cdf, norm_sf};
 use crate::gs::solver::{gs_probs, Direction, SolvedBounds};
 
 #[derive(Clone, Debug)]
@@ -391,7 +391,12 @@ pub fn eval_logrank(
         (None, None, 1.0 - (avg1 + nratio * avg2) / (1.0 + nratio), true)
     } else if let Some(s1) = s1_opt {
         let s2 = s2_opt.unwrap_or_else(|| s1.powf(hratio));
-        (Some(s1), Some(s2), 1.0 - (s1 + nratio * s2) / (1.0 + nratio), true)
+        (
+            Some(s1),
+            Some(s2),
+            ((1.0 - s1) + nratio * (1.0 - s2)) / (1.0 + nratio),
+            true,
+        )
     } else {
         (None, None, 1.0, wdprob > 0.0)
     };
@@ -547,8 +552,39 @@ pub fn compute_look_sizes_and_ess(
         stop[k_len - 1] = (1.0 - pre_sum).max(0.0);
         info_units.iter().zip(stop).map(|(u, p)| u * p).sum()
     };
-    let ess0 = expected(&p0.eff, &p0.fut);
-    let ess1 = expected(&p1.eff, &p1.fut);
+    let (ess0, ess1) = if bounds.fut_spec.is_some() && !bounds.binding {
+        let (p0_nof_eff, p1_nof_eff) = if bounds.eff_spec.is_none() {
+            let two = bounds.direction.is_two_sided();
+            let z_alpha = invnormal(if two {
+                1.0 - bounds.alpha / 2.0
+            } else {
+                1.0 - bounds.alpha
+            });
+            let mut e0 = vec![0.0; k_len];
+            let mut e1 = vec![0.0; k_len];
+            e0[k_len - 1] = bounds.alpha;
+            let mu = m_att.sqrt();
+            e1[k_len - 1] = norm_sf(z_alpha - mu) + if two { norm_cdf(-z_alpha - mu) } else { 0.0 };
+            (e0, e1)
+        } else {
+            let p0_nof = gs_probs(&t_att, &elo, &ehi, &flo, &fhi, 0.0, true);
+            let p1_nof = gs_probs(&t_att, &elo, &ehi, &flo, &fhi, m_att.sqrt(), true);
+            (p0_nof.eff, p1_nof.eff)
+        };
+        let e0: f64 = info_units
+            .iter()
+            .zip(p0_nof_eff.iter().zip(&p0.fut))
+            .map(|(u, (pe, pf))| u * (pe + pf))
+            .sum();
+        let e1: f64 = info_units
+            .iter()
+            .zip(p1_nof_eff.iter().zip(&p1.fut))
+            .map(|(u, (pe, pf))| u * (pe + pf))
+            .sum();
+        (e0, e1)
+    } else {
+        (expected(&p0.eff, &p0.fut), expected(&p1.eff, &p1.fut))
+    };
 
     DesignLookSizes {
         n_max,

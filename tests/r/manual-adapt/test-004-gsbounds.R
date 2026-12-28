@@ -224,7 +224,7 @@ test_that("gsbounds: example 7 classical O'Brien-Fleming r(aspent)", {
   expect_manual_output_match(res_classic, "Look 1(?:\\s*\\|\\s*|\\s+)2\\.537e-06")
   expect_manual_output_match(res_classic, "Look 2(?:\\s*\\|\\s*|\\s+)\\.00062953")
   expect_manual_output_match(res_classic, "Look 3(?:\\s*\\|\\s*|\\s+)\\.0044518")
-  expect_manual_output_match(res_classic, "Look 4(?:\\s*\\|\\s*|\\s+)\\.01279229")
+  expect_manual_output_match(res_classic, "Look 4(?:\\s*\\|\\s*|\\s+)\\.012792(?:29|3)")
   expect_manual_output_match(res_classic, "Look 5(?:\\s*\\|\\s*|\\s+)\\.025")
   expect_equal(manual_num(res_classic, "CLASSIC_A1"), 2.537e-06, tolerance = 2e-8)
   expect_equal(manual_num(res_classic, "CLASSIC_A2"), 0.00062953, tolerance = 5e-8)

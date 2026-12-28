@@ -69,8 +69,11 @@ impl BoundarySpec {
 #[derive(Clone, Debug)]
 pub struct StageProbs {
     pub eff: Vec<f64>,
+    #[allow(dead_code)]
+    pub eff_upper: Vec<f64>,
     pub fut: Vec<f64>,
     pub total_eff: f64,
+    pub total_eff_upper: f64,
     #[allow(dead_code)]
     pub total_fut: f64,
 }
@@ -101,6 +104,7 @@ pub fn gs_probs(
 ) -> StageProbs {
     let k_len = t.len();
     let mut ceff = vec![0.0; k_len];
+    let mut ceff_hi = vec![0.0; k_len];
     let mut cfut = vec![0.0; k_len];
     let mut prev_x: Vec<f64> = Vec::new();
     let mut prev_h: Vec<f64> = Vec::new();
@@ -128,6 +132,7 @@ pub fn gs_probs(
             let p_lo = if e_lo.is_finite() { norm_cdf(e_lo - mk) } else { 0.0 };
             let p_hi = if e_hi.is_finite() { norm_sf(e_hi - mk) } else { 0.0 };
             ceff[0] = p_lo + p_hi;
+            ceff_hi[0] = p_hi;
             cfut[0] = match clamped_fut {
                 None => 0.0,
                 Some((f_lo, f_hi)) => {
@@ -158,12 +163,14 @@ pub fn gs_probs(
             let s = (1.0 - ratio).sqrt();
             let drift = mu * (t[k] - t[k - 1]) / t[k].sqrt();
             let mut eff_acc = 0.0;
+            let mut eff_hi_acc = 0.0;
             let mut fut_acc = 0.0;
             let cond_ms: Vec<f64> = prev_x.iter().map(|&x| c_fac * x + drift).collect();
             for (&cm, &h) in cond_ms.iter().zip(&prev_h) {
                 let p_lo = if e_lo.is_finite() { norm_cdf((e_lo - cm) / s) } else { 0.0 };
                 let p_hi = if e_hi.is_finite() { norm_sf((e_hi - cm) / s) } else { 0.0 };
                 eff_acc += h * (p_lo + p_hi);
+                eff_hi_acc += h * p_hi;
                 if let Some((f_lo, f_hi)) = clamped_fut {
                     let hi = if f_hi.is_finite() { norm_cdf((f_hi - cm) / s) } else { 1.0 };
                     let lo = if f_lo.is_finite() { norm_cdf((f_lo - cm) / s) } else { 0.0 };
@@ -171,6 +178,7 @@ pub fn gs_probs(
                 }
             }
             ceff[k] = eff_acc;
+            ceff_hi[k] = eff_hi_acc;
             cfut[k] = fut_acc;
 
             if k + 1 < k_len {
@@ -199,8 +207,16 @@ pub fn gs_probs(
     }
 
     let total_eff = ceff.iter().sum();
+    let total_eff_upper = ceff_hi.iter().sum();
     let total_fut = cfut.iter().sum();
-    StageProbs { eff: ceff, fut: cfut, total_eff, total_fut }
+    StageProbs {
+        eff: ceff,
+        eff_upper: ceff_hi,
+        fut: cfut,
+        total_eff,
+        total_eff_upper,
+        total_fut,
+    }
 }
 
 pub fn classical_futility_mag(t: f64, c_val: f64, max_info: f64, delta_f: f64) -> f64 {
@@ -474,7 +490,7 @@ pub fn solve_bounds(
                 1e-11,
             )?;
             let m = brent_root(
-                |m_try| build_for_m(Some(c), m_try).unwrap().2.total_eff - power,
+                |m_try| build_for_m(Some(c), m_try).unwrap().2.total_eff_upper - power,
                 f_info * 0.7,
                 f_info * 5.0,
                 1e-10,
@@ -500,7 +516,7 @@ pub fn solve_bounds(
             let m = brent_root(
                 |m_try| {
                     let c = solve_c_given_m(m_try);
-                    build_for_m(Some(c), m_try).unwrap().2.total_eff - power
+                    build_for_m(Some(c), m_try).unwrap().2.total_eff_upper - power
                 },
                 f_info * 0.7,
                 f_info * 5.0,
@@ -510,7 +526,7 @@ pub fn solve_bounds(
         }
     } else {
         let m = brent_root(
-            |m_try| build_for_m(None, m_try).unwrap().2.total_eff - power,
+            |m_try| build_for_m(None, m_try).unwrap().2.total_eff_upper - power,
             f_info * 0.7,
             f_info * 5.0,
             1e-9,
