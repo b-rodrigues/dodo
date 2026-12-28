@@ -74,17 +74,16 @@ fn lpoly_rot_bandwidth(
         let xq = w0_lo + (m as f64 + 0.5) * dx;
         let z = (xq - xmean) / xsd;
         let mut d = 0.0;
-        for (j, &bj) in beta
-            .iter()
-            .enumerate()
-            .skip(deriv_order)
-            .take(cols.saturating_sub(deriv_order))
-        {
-            let mut fac = 1.0;
-            for k in 0..deriv_order {
-                fac *= (j - k) as f64;
+        let beta_end = cols.min(beta.len());
+        if deriv_order < beta_end {
+            for (offset, &bj) in beta[deriv_order..beta_end].iter().enumerate() {
+                let j = deriv_order + offset;
+                let mut fac = 1.0;
+                for k in 0..deriv_order {
+                    fac *= (j - k) as f64;
+                }
+                d += bj * fac * z.powi((j - deriv_order) as i32);
             }
-            d += bj * fac * z.powi((j - deriv_order) as i32);
         }
         let d_orig = d / sd_pow;
         sum_d2 += d_orig * d_orig;

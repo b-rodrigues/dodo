@@ -2689,8 +2689,9 @@ impl Interpreter {
         let mut chi2_sym = 0.0;
         let mut df_sym = 0usize;
         let mut contribs: Vec<(usize, usize, f64)> = Vec::new();
-        for (i, row) in counts.iter().enumerate() {
-            for (j, &cij) in row.iter().enumerate().skip(i + 1).take(k.saturating_sub(i + 1)) {
+        for (i, row) in counts.iter().enumerate().take(k) {
+            for (offset, &cij) in row[i + 1..k].iter().enumerate() {
+                let j = i + 1 + offset;
                 let n1 = cij as f64;
                 let n2 = counts[j][i] as f64;
                 let s = n1 + n2;
@@ -2806,8 +2807,9 @@ impl Interpreter {
             let mut pair_ns: Vec<i64> = Vec::new();
             let mut pair_obs: Vec<i64> = Vec::new();
             let mut total_states: u128 = 1;
-            for (i, row) in counts.iter().enumerate() {
-                for (j, &cij) in row.iter().enumerate().skip(i + 1).take(k.saturating_sub(i + 1)) {
+            for (i, row) in counts.iter().enumerate().take(k) {
+                for (offset, &cij) in row[i + 1..k].iter().enumerate() {
+                    let j = i + 1 + offset;
                     let nij = (cij + counts[j][i]) as i64;
                     if nij > 0 {
                         pair_ns.push(nij);
@@ -3600,8 +3602,8 @@ impl Interpreter {
                         blk_cnt.fill(0);
                         for &g in &perm_g[start..end] {
                             blk_cnt[g] += 1;
-                            let less: i64 = seen.iter().take(g).sum();
-                            let greater: i64 = seen.iter().skip(g + 1).take(k_grp.saturating_sub(g + 1)).sum();
+                            let less: i64 = seen[..g].iter().sum();
+                            let greater: i64 = seen[g + 1..k_grp].iter().sum();
                             cd += less - greater;
                         }
                         for h in 0..k_grp {

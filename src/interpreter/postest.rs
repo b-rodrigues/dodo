@@ -6728,17 +6728,21 @@ impl Interpreter {
         // Skewness (Cameron-Trivedi): uncentered R^2 * n of m2 = e^3 - 3*s2*e regressed on X (with intercept)
         let m2: Vec<f64> = e.iter().map(|&ei| ei * ei * ei - 3.0 * s2 * ei).collect();
         let mut x_scaled: Vec<Vec<f64>> = vec![vec![1.0]; n_usize];
-        let x_cols: Vec<Vec<f64>> = (0..p_rhs)
-            .map(|a| (0..n_usize).map(|i| x_mat[i][a]).collect())
-            .collect();
-        for col in x_cols {
-            let mean = col.iter().sum::<f64>() / n;
-            let sd = (col.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+        #[allow(clippy::needless_range_loop)]
+        for a in 0..p_rhs {
+            let mean = x_mat.iter().take(n_usize).map(|row| row[a]).sum::<f64>() / n;
+            let sd = (x_mat
+                .iter()
+                .take(n_usize)
+                .map(|row| (row[a] - mean).powi(2))
+                .sum::<f64>()
+                / n)
+                .sqrt();
             if sd <= 1e-18 {
                 continue;
             }
-            for (row, &v) in x_scaled.iter_mut().zip(&col) {
-                row.push((v - mean) / sd);
+            for (row, xrow) in x_scaled.iter_mut().zip(x_mat.iter().take(n_usize)) {
+                row.push((xrow[a] - mean) / sd);
             }
         }
         let (beta_s, _, rank_s) = crate::regression::solve_ols_qr(x_scaled.clone(), m2.clone());
@@ -14460,15 +14464,15 @@ impl Interpreter {
             if let Some(ref stub) = gen_stub {
                 if !atmeans && e_rows.len() == valid_rows.len() {
                     let ds_mut = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
-                    let mut cols: Vec<Vec<Cell>> = (0..g).map(|_| vec![Cell::Missing; total_rows]).collect();
-                    for (obs, &r) in valid_rows.iter().enumerate() {
-                        for (j, &v) in e_rows[obs].iter().enumerate().take(g) {
+                    #[allow(clippy::needless_range_loop)]
+                    for j in 0..g {
+                        let mut col = vec![Cell::Missing; total_rows];
+                        for (obs, &r) in valid_rows.iter().enumerate() {
+                            let v = e_rows[obs][j];
                             if v.is_finite() {
-                                cols[j][r] = Cell::Number(v);
+                                col[r] = Cell::Number(v);
                             }
                         }
-                    }
-                    for (j, col) in cols.into_iter().enumerate() {
                         ds_mut.add_variable(format!("{stub}_{}", j + 1), VariableType::Double, col)?;
                     }
                 }
@@ -15982,7 +15986,9 @@ impl Interpreter {
                     let f_hi = f_hi_cdf * (1.0 - f_hi_cdf);
                     let f_lo = f_lo_cdf * (1.0 - f_lo_cdf);
                     cols[0][r] = Cell::Number((f_lo - f_hi) / p_i);
-                    for (k, col) in cols.iter_mut().enumerate().skip(1).take(n_cats.saturating_sub(1)) {
+                    let col_end = n_cats.min(cols.len());
+                    for (offset, col) in cols[1..col_end].iter_mut().enumerate() {
+                        let k = 1 + offset;
                         let s_k = if m + 1 == k {
                             f_hi / p_i
                         } else if m == k {

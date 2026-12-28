@@ -65,7 +65,9 @@ use self::parser::*;
 
 /// Copy the upper triangle of a square matrix into its lower triangle.
 pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
-    for i in 1..m.len() {
+    let n = m.len();
+    debug_assert!(m.iter().all(|r| r.len() == n));
+    for i in 1..n {
         let (upper, lower) = m.split_at_mut(i);
         let row_i = &mut lower[0];
         for (j, upper_row) in upper.iter().enumerate() {
@@ -76,7 +78,9 @@ pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
 
 /// Replace both triangles of a square matrix with their element-wise average.
 pub(super) fn symmetrize_average(m: &mut [Vec<f64>]) {
-    for i in 1..m.len() {
+    let n = m.len();
+    debug_assert!(m.iter().all(|r| r.len() == n));
+    for i in 1..n {
         let (upper, lower) = m.split_at_mut(i);
         let row_i = &mut lower[0];
         for (j, upper_row) in upper.iter_mut().enumerate() {

@@ -5638,12 +5638,9 @@ impl Interpreter {
                 *cell /= scale;
             }
         }
-        let col_scales: Vec<f64> = (0..p)
-            .map(|c| if c < n_beta_scale { x_scale[c % k_x] } else { 1.0 })
-            .collect();
         for row in vcov.iter_mut().take(p) {
             for (c, cell) in row.iter_mut().enumerate().take(n_beta_scale) {
-                *cell /= col_scales[c];
+                *cell /= x_scale[c % k_x];
             }
         }
         let ses = ee_diag_sqrt(&vcov);

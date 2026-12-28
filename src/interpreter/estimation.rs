@@ -9221,10 +9221,9 @@ impl Interpreter {
         let want_rr = opts.flag(&["rr"]);
         let want_rd = opts.flag(&["rd"]);
         let want_hr = opts.flag(&["hr"]);
-        let _ = opts.flag(&["or"]);
         let want_coefs = opts.flag(&["coefficients", "coef"]);
         let n_var = opts.value(&["n"]);
-        opts.accept_flag(&["nolog", "log", "nocnsreport"]);
+        opts.accept_flag(&["nolog", "log", "nocnsreport", "or"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_value(&["level", "l", "iterate", "iter"]);
         opts.finish()?;
@@ -19717,7 +19716,7 @@ impl Interpreter {
                 for row in z_r.iter().take(n) {
                     for (a, &za0) in row.iter().enumerate().take(pz) {
                         let za = c * za0;
-                        for (b, &zb) in row.iter().enumerate().take(pz) {
+                        for (b, &zb) in row.iter().enumerate().take(pz).skip(a) {
                             s[a][b] += za * zb;
                         }
                     }
@@ -19726,10 +19725,10 @@ impl Interpreter {
             GmmWType::Robust => {
                 for i in 0..n {
                     let e2 = u[i] * u[i] / nf;
-                    for a in 0..pz {
-                        let eza = e2 * z_r[i][a];
-                        for b in 0..pz {
-                            s[a][b] += eza * z_r[i][b];
+                    for (a, &za) in z_r[i].iter().enumerate().take(pz) {
+                        let eza = e2 * za;
+                        for (b, &zb) in z_r[i].iter().enumerate().take(pz).skip(a) {
+                            s[a][b] += eza * zb;
                         }
                     }
                 }
@@ -19738,10 +19737,10 @@ impl Interpreter {
                 // Newey-West Bartlett-kernel HAC: S = Gamma_0 + sum_{l=1}^{L} (1 - l/(L+1)) (Gamma_l + Gamma_l')
                 for i in 0..n {
                     let e2 = u[i] * u[i] / nf;
-                    for a in 0..pz {
-                        let eza = e2 * z_r[i][a];
-                        for b in 0..pz {
-                            s[a][b] += eza * z_r[i][b];
+                    for (a, &za) in z_r[i].iter().enumerate().take(pz) {
+                        let eza = e2 * za;
+                        for (b, &zb) in z_r[i].iter().enumerate().take(pz).skip(a) {
+                            s[a][b] += eza * zb;
                         }
                     }
                 }
@@ -19751,12 +19750,12 @@ impl Interpreter {
                     for t in l..n {
                         let ut = u[t];
                         let utl = u[t - l];
-                        for a in 0..pz {
-                            let mta = ut * z_r[t][a];
-                            let mtla = utl * z_r[t - l][a];
-                            for b in 0..pz {
-                                let mtb = ut * z_r[t][b];
-                                let mtlb = utl * z_r[t - l][b];
+                        for (a, (&za, &zla)) in z_r[t].iter().zip(&z_r[t - l]).enumerate().take(pz) {
+                            let mta = ut * za;
+                            let mtla = utl * zla;
+                            for (b, (&zb, &zlb)) in z_r[t].iter().zip(&z_r[t - l]).enumerate().take(pz).skip(a) {
+                                let mtb = ut * zb;
+                                let mtlb = utl * zlb;
                                 s[a][b] += wl * (mta * mtlb + mtla * mtb);
                             }
                         }
@@ -19775,16 +19774,17 @@ impl Interpreter {
                         }
                     }
                     for q in &sums {
-                        for a in 0..pz {
-                            let qa = q[a] / nf;
-                            for b in 0..pz {
-                                s[a][b] += qa * q[b];
+                        for (a, &qa) in q.iter().enumerate().take(pz) {
+                            let qa = qa / nf;
+                            for (b, &qb) in q.iter().enumerate().take(pz).skip(a) {
+                                s[a][b] += qa * qb;
                             }
                         }
                     }
                 }
             }
         }
+        symmetrize_from_upper(&mut s);
         s
     }
 
@@ -19803,11 +19803,12 @@ impl Interpreter {
         for row in z_r.iter().take(n) {
             for (a, &za0) in row.iter().enumerate().take(pz) {
                 let za = za0 / nf;
-                for (b, &zb) in row.iter().enumerate().take(pz) {
+                for (b, &zb) in row.iter().enumerate().take(pz).skip(a) {
                     ztz[a][b] += za * zb;
                 }
             }
         }
+        symmetrize_from_upper(&mut ztz);
         crate::regression::invert_matrix(&ztz)
     }
 
@@ -20527,7 +20528,9 @@ impl Interpreter {
                     mi[px_y] = v_hat[i] * uy;
                     for a in 0..pz { mi[px_y + 1 + a] = z_r[i][a] * uen; }
                     for (a, ma) in mi.iter().enumerate() {
-                        for (c, mc) in mi.iter().enumerate() { s_mat[a][c] += ma * mc / nf; }
+                        for (c, mc) in mi.iter().enumerate().skip(a) {
+                            s_mat[a][c] += ma * mc / nf;
+                        }
                     }
                     // Jacobian rows for outcome moments (0..=px_y)
                     let row_w = |a: usize| if a < px_y { w_r[i][a] } else { v_hat[i] };
@@ -20543,6 +20546,7 @@ impl Interpreter {
                         for j in 0..pz { jac[px_y + 1 + a][px_y + j] += -z_r[i][a] * z_r[i][j] / nf; }
                     }
                 }
+                symmetrize_from_upper(&mut s_mat);
                 let g_inv = crate::regression::invert_matrix(&jac)?;
                 // V = (1/N) * G^-1 S G^-T
                 let mut vcov = vec![vec![0.0; d]; d];
