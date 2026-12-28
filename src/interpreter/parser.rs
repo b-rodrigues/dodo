@@ -413,9 +413,7 @@ pub(super) fn parse_statements(
                 }
             }
         }
-        if line.eq_ignore_ascii_case("dyngen {")
-            || (line.ends_with('{') && strip_prefix_word(&line, "dyngen").is_some())
-        {
+        if let Some(by_prefix) = parse_dyngen_opener(&line) {
             *index += 1;
             let mut body = Vec::new();
             let mut qualifiers = String::new();
@@ -435,7 +433,11 @@ pub(super) fn parse_statements(
             if !found_close {
                 return Err("dyngen block is missing closing '}'".to_string());
             }
-            statements.push(Stmt::DyngenBlock { body, qualifiers });
+            statements.push(Stmt::DyngenBlock {
+                body,
+                qualifiers,
+                by_prefix,
+            });
             continue;
         }
         // Handle prefixed compound block openers like `quietly if ... {`, `qui foreach ... {`, `cap forvalues ... {`, `qui frame <name> {`
@@ -481,6 +483,31 @@ pub(super) fn parse_statements(
                     *index = saved_idx;
                     let body = parse_statements(lines, index, true, depth + 1)?;
                     inner_stmt_opt = Some(Stmt::While { condition, body });
+                } else if let Some(by_prefix) = parse_dyngen_opener(il) {
+                    *index = saved_idx;
+                    let mut body = Vec::new();
+                    let mut qualifiers = String::new();
+                    let mut found_close = false;
+                    while *index < lines.len() {
+                        let current = lines[*index].trim();
+                        *index += 1;
+                        if let Some(after_brace) = current.strip_prefix('}') {
+                            qualifiers = after_brace.trim().to_string();
+                            found_close = true;
+                            break;
+                        }
+                        if !current.is_empty() {
+                            body.push(Stmt::Command(current.to_string()));
+                        }
+                    }
+                    if !found_close {
+                        return Err("dyngen block is missing closing '}'".to_string());
+                    }
+                    inner_stmt_opt = Some(Stmt::DyngenBlock {
+                        body,
+                        qualifiers,
+                        by_prefix,
+                    });
                 }
                 let _ = &mut tmp_lines;
                 if let Some(inner_stmt) = inner_stmt_opt {
@@ -1094,6 +1121,7 @@ pub(super) fn find_top_level_char(text: &str, target: char) -> Option<usize> {
     None
 }
 
+#[allow(dead_code)]
 pub(super) fn command_word(line: &str) -> String {
     let mut rest = line.trim();
     loop {
@@ -3410,6 +3438,29 @@ pub(super) fn parse_prefix_block_opener(line: &str) -> Option<(bool, Option<bool
     Some((capture, quiet))
 }
 
+fn parse_dyngen_opener(line: &str) -> Option<Option<String>> {
+    let t = line.trim();
+    if !t.ends_with('{') {
+        return None;
+    }
+    if t.eq_ignore_ascii_case("dyngen {") || strip_prefix_word(t, "dyngen").is_some() {
+        return Some(None);
+    }
+    if let Some(colon) = find_top_level_char(t, ':') {
+        let lhs = t[..colon].trim();
+        let rhs = t[colon + 1..].trim();
+        let (first, _) = split_word(lhs);
+        if matches!(
+            first.to_ascii_lowercase().as_str(),
+            "by" | "bys" | "byso" | "bysor" | "bysort"
+        ) && (rhs.eq_ignore_ascii_case("dyngen {") || strip_prefix_word(rhs, "dyngen").is_some())
+        {
+            return Some(Some(lhs.to_string()));
+        }
+    }
+    None
+}
+
 pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool>, String)> {
     let mut capture = false;
     let mut quiet: Option<bool> = None;
@@ -3445,7 +3496,8 @@ pub(super) fn strip_prefix_before_block(line: &str) -> Option<(bool, Option<bool
         && (strip_if_prefix(rest).is_some()
             || rest.starts_with("foreach ")
             || strip_forvalues_prefix(rest).is_some()
-            || rest.starts_with("while "))
+            || rest.starts_with("while ")
+            || parse_dyngen_opener(rest).is_some())
     {
         Some((capture, quiet, rest.to_string()))
     } else {
@@ -3968,19 +4020,6 @@ pub(super) fn parse_linear_combination(
         weights[idx] += sgn;
     }
     Ok((weights, constant))
-}
-
-pub(super) fn parse_test_equation(eq: &str, param_names: &[String]) -> Result<(Vec<f64>, f64), String> {
-    let normalized = eq.replace("==", "=");
-    let parts: Vec<&str> = normalized.split('=').collect();
-    if parts.len() != 2 {
-        return Err(format!("test constraint must have one '=': {eq}"));
-    }
-    let (lhs_w, lhs_c) = parse_linear_combination(parts[0].trim(), param_names)?;
-    let (rhs_w, rhs_c) = parse_linear_combination(parts[1].trim(), param_names)?;
-    let row: Vec<f64> = lhs_w.iter().zip(&rhs_w).map(|(a, b)| a - b).collect();
-    let q = rhs_c - lhs_c;
-    Ok((row, q))
 }
 
 /// Parse single or chained linear equality constraints (e.g. `a=b=c=0` or `a=b=c`).
@@ -5073,17 +5112,19 @@ pub(super) fn format_cell_with_stata_fmt(cell: &Cell, fmt: &str) -> String {
                 return ".".to_string();
             }
             let trimmed_fmt = fmt.trim();
-            if trimmed_fmt.ends_with('c')
-                || trimmed_fmt.ends_with('C')
-                || trimmed_fmt.starts_with("%td")
-                || trimmed_fmt.starts_with("%tc")
-                || trimmed_fmt.starts_with("%tm")
-                || trimmed_fmt.starts_with("%tq")
-                || trimmed_fmt.starts_with("%th")
-                || trimmed_fmt.starts_with("%tw")
-                || trimmed_fmt.starts_with("%ty")
-                || trimmed_fmt.starts_with("%-td")
-                || trimmed_fmt.starts_with("%-tc")
+            let low_fmt = trimmed_fmt.to_ascii_lowercase();
+            if low_fmt.ends_with('c')
+                || low_fmt.starts_with("%td")
+                || low_fmt.starts_with("%tc")
+                || low_fmt.starts_with("%tb")
+                || low_fmt.starts_with("%tm")
+                || low_fmt.starts_with("%tq")
+                || low_fmt.starts_with("%th")
+                || low_fmt.starts_with("%tw")
+                || low_fmt.starts_with("%ty")
+                || low_fmt.starts_with("%-td")
+                || low_fmt.starts_with("%-tc")
+                || low_fmt.starts_with("%-tb")
             {
                 let s = crate::expression::format_with_stata_fmt(*val, trimmed_fmt);
                 if !s.is_empty() {

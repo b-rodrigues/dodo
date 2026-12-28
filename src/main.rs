@@ -17,7 +17,7 @@ mod rng;
 
 use std::env;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{CommandFactory, Parser, Subcommand};
@@ -214,16 +214,13 @@ fn color_enabled(no_color_flag: bool, stream_is_tty: bool) -> bool {
     if no_color_flag || !stream_is_tty {
         return false;
     }
-    match env::var_os("NO_COLOR") {
-        Some(v) if !v.is_empty() => false,
-        _ => true,
-    }
+    !matches!(env::var_os("NO_COLOR"), Some(v) if !v.is_empty())
 }
 
 fn load_config(
     explicit_config: Option<PathBuf>,
-    workdir: Option<&PathBuf>,
-    invocation_dir: &PathBuf,
+    workdir: Option<&Path>,
+    invocation_dir: &Path,
 ) -> Result<Option<(PathBuf, DodoConfig)>, String> {
     if let Some(cfg_path) = explicit_config {
         let full_cfg = if cfg_path.is_absolute() {
@@ -235,18 +232,18 @@ fn load_config(
         let root = full_cfg
             .parent()
             .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| invocation_dir.clone());
+            .unwrap_or_else(|| invocation_dir.to_path_buf());
         Ok(Some((root, cfg)))
     } else {
         let search_start = workdir
             .map(|w| {
                 if w.is_absolute() {
-                    w.clone()
+                    w.to_path_buf()
                 } else {
                     invocation_dir.join(w)
                 }
             })
-            .unwrap_or_else(|| invocation_dir.clone());
+            .unwrap_or_else(|| invocation_dir.to_path_buf());
         DodoConfig::discover(&search_start)
     }
 }
@@ -284,7 +281,7 @@ struct RunArgs {
 
 fn execute_run(args: RunArgs) -> Result<(), String> {
     let invocation_dir = env::current_dir().map_err(|err| format!("current directory: {err}"))?;
-    let loaded_cfg = load_config(args.config, args.workdir.as_ref(), &invocation_dir)?;
+    let loaded_cfg = load_config(args.config, args.workdir.as_deref(), &invocation_dir)?;
 
     let (project_root, cfg) = match loaded_cfg {
         Some((root, cfg)) => (Some(root), cfg),
@@ -387,7 +384,7 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
     res
 }
 
-fn start_repl(
+struct ReplLaunchOptions {
     config: Option<PathBuf>,
     workdir: Option<PathBuf>,
     stata_version: Option<String>,
@@ -399,9 +396,24 @@ fn start_repl(
     timing: bool,
     execute: Option<String>,
     history: Option<PathBuf>,
-) -> Result<(), String> {
+}
+
+fn start_repl(opts: ReplLaunchOptions) -> Result<(), String> {
+    let ReplLaunchOptions {
+        config,
+        workdir,
+        stata_version,
+        allow_gui_noop,
+        sandbox,
+        framed,
+        no_banner,
+        no_color,
+        timing,
+        execute,
+        history,
+    } = opts;
     let invocation_dir = env::current_dir().map_err(|err| format!("current directory: {err}"))?;
-    let loaded_cfg = load_config(config, workdir.as_ref(), &invocation_dir)?;
+    let loaded_cfg = load_config(config, workdir.as_deref(), &invocation_dir)?;
     let (project_root, cfg) = match loaded_cfg {
         Some((root, cfg)) => (Some(root), cfg),
         None => (None, DodoConfig::default()),
@@ -527,8 +539,20 @@ fn run_cli() -> Result<(), (String, i32)> {
 
     let Some(command) = cli.command else {
         if io::stdin().is_terminal() {
-            return start_repl(None, None, None, false, false, false, false, no_color, false, None, None)
-                .map_err(|e| (e, 1));
+            return start_repl(ReplLaunchOptions {
+                config: None,
+                workdir: None,
+                stata_version: None,
+                allow_gui_noop: false,
+                sandbox: false,
+                framed: false,
+                no_banner: false,
+                no_color,
+                timing: false,
+                execute: None,
+                history: None,
+            })
+            .map_err(|e| (e, 1));
         }
         let _ = Cli::command().print_help();
         println!();
@@ -634,7 +658,7 @@ fn run_cli() -> Result<(), (String, i32)> {
             execute,
             history,
         } => {
-            start_repl(
+            start_repl(ReplLaunchOptions {
                 config,
                 workdir,
                 stata_version,
@@ -646,7 +670,7 @@ fn run_cli() -> Result<(), (String, i32)> {
                 timing,
                 execute,
                 history,
-            )
+            })
             .map_err(|e| (e, 1))?;
         }
         Commands::Pkg { action } => {

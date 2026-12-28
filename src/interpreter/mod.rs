@@ -20,9 +20,9 @@ use crate::mi::{
     vec_to_row_matrix, MiRng, MiState, MiStyle,
 };
 use crate::regression::{
-    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, f_sf, fit_areg,
+    chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, expand_rhs_design_with_cons, f_sf, fit_areg,
     fit_fractional_mle,
-    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_ivregress_2sls, fit_mixed, fit_mlogit_mle,
+    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
     fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
     fit_xtpoisson_re, fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
@@ -53,7 +53,7 @@ mod prefix_cmds;
 mod diag_cmds;
 mod extra_est;
 mod iv_cmds;
-mod table_collect;
+pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
 pub(crate) use parser::parse_stata_hex_float;
@@ -62,6 +62,34 @@ mod tests;
 
 use self::options::*;
 use self::parser::*;
+
+/// Copy the upper triangle of a square matrix into its lower triangle.
+pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
+    let n = m.len();
+    debug_assert!(m.iter().all(|r| r.len() == n));
+    for i in 1..n {
+        let (upper, lower) = m.split_at_mut(i);
+        let row_i = &mut lower[0];
+        for (j, upper_row) in upper.iter().enumerate() {
+            row_i[j] = upper_row[i];
+        }
+    }
+}
+
+/// Replace both triangles of a square matrix with their element-wise average.
+pub(super) fn symmetrize_average(m: &mut [Vec<f64>]) {
+    let n = m.len();
+    debug_assert!(m.iter().all(|r| r.len() == n));
+    for i in 1..n {
+        let (upper, lower) = m.split_at_mut(i);
+        let row_i = &mut lower[0];
+        for (j, upper_row) in upper.iter_mut().enumerate() {
+            let avg = 0.5 * (row_i[j] + upper_row[i]);
+            row_i[j] = avg;
+            upper_row[i] = avg;
+        }
+    }
+}
 pub(crate) use self::parser::render_smcl as render_smcl_pub;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +231,7 @@ enum Stmt {
     DyngenBlock {
         body: Vec<Stmt>,
         qualifiers: String,
+        by_prefix: Option<String>,
     },
 }
 
@@ -347,6 +376,8 @@ struct BoxCoxState {
     y_vals: Vec<Option<f64>>,
 }
 
+type InterpreterSnapshot = (usize, String, String, Option<Dataset>, Option<SvyDesign>);
+
 pub struct Interpreter {
     dataset: Option<Dataset>,
     cwd: PathBuf,
@@ -420,7 +451,7 @@ pub struct Interpreter {
     active_groups: Option<Grouping>,
     active_by_rows: Option<Vec<bool>>,
     preserves: Vec<(Option<Dataset>, Option<SvyDesign>)>,
-    snapshots: Vec<(usize, String, String, Option<Dataset>, Option<SvyDesign>)>,
+    snapshots: Vec<InterpreterSnapshot>,
     mi: MiState,
     frames: HashMap<String, Option<Dataset>>,
     current_frame: String,
@@ -447,6 +478,8 @@ pub struct Interpreter {
     command_history: Vec<String>,
     results_buffer: Vec<String>,
     forecast_models: forecast::ForecastState,
+    collections: table_collect::CollectionStore,
+    collect_settings: table_collect::CollectSettings,
 }
 
 impl Drop for Interpreter {
@@ -565,6 +598,8 @@ impl Interpreter {
             command_history: Vec::new(),
             results_buffer: Vec::new(),
             forecast_models: forecast::ForecastState::default(),
+            collections: table_collect::CollectionStore::default(),
+            collect_settings: table_collect::CollectSettings::default(),
         }
     }
 
@@ -627,6 +662,23 @@ impl Interpreter {
             return Err(format!("{}: {error}", path.display()));
         }
         Ok(true)
+    }
+
+    /// Resolve and run a `.do` file from the interactive REPL, enforcing `--sandbox`
+    /// and `.do` extension fallback identically to `do <filename>`.
+    pub fn run_repl_do(&mut self, raw: &str) -> Result<(), String> {
+        let clean = raw.trim().trim_matches('"');
+        if clean.is_empty() {
+            return Err(rc_err(198, ".run requires a filename"));
+        }
+        let mut path = self.resolve_path(clean)?;
+        if !path.is_file() && path.extension().is_none() {
+            let with_do = self.resolve_path(&format!("{clean}.do"))?;
+            if with_do.is_file() {
+                path = with_do;
+            }
+        }
+        self.run_file(&path)
     }
 
     /// Read-only snapshot of live interpreter state for the interactive REPL
@@ -1002,8 +1054,12 @@ impl Interpreter {
                         return Ok(flow);
                     }
                 }
-                Stmt::DyngenBlock { body, qualifiers } => {
-                    self.exec_dyngen(body, qualifiers)?;
+                Stmt::DyngenBlock {
+                    body,
+                    qualifiers,
+                    by_prefix,
+                } => {
+                    self.exec_dyngen(body, qualifiers, by_prefix.as_deref())?;
                 }
             }
         }
@@ -1372,8 +1428,7 @@ impl Interpreter {
         let outcome = self.dispatch_command(&command, &raw_command, rest, quiet);
         if outcome.is_ok() {
             match command.as_str() {
-                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav"
-                | "import" | "infile" => {
+                "clear" | "use" | "u" | "us" | "sysuse" | "webuse" | "save" | "sa" | "sav" => {
                     self.data_changed = false;
                 }
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
@@ -1382,7 +1437,7 @@ impl Interpreter {
                 | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
-                | "separate" | "xtset" | "tsset" | "svyset" => {
+                | "separate" | "xtset" | "tsset" | "svyset" | "range" => {
                     self.data_changed = true;
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
@@ -1668,6 +1723,7 @@ impl Interpreter {
                         self.mixed_case_programs.clear();
                         self.ado_loaded_programs.clear();
                         self.ado_subroutines.clear();
+                        self.clear_all_collections();
                         if let Some(m) = self.mata.as_mut() {
                             m.clear_globals();
                         }
@@ -1677,6 +1733,9 @@ impl Interpreter {
                         self.rngstream = 1;
                         self.rng_kind = "mt64".to_string();
                         self.rngseed_mt64s.clear();
+                    }
+                    "collect" => {
+                        self.clear_all_collections();
                     }
                     other => {
                         return Err(rc_err(198, format!("clear {other} not allowed")));
@@ -2089,7 +2148,7 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "gen" | "generate" | "g" | "ge" => {
+            "g" | "ge" | "gen" | "gene" | "gener" | "genera" | "generat" | "generate" => {
                 self.exec_generate(rest)?;
                 Ok(Flow::Normal)
             }
@@ -3876,8 +3935,14 @@ impl Interpreter {
                 self.exec_table_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "collect" => {
-                self.exec_collect(rest, quiet)?;
+            "collect" | "collect:" | "collect," => {
+                if command == "collect:" {
+                    self.exec_collect_prefix("", rest, quiet)?;
+                } else if command == "collect," {
+                    self.exec_collect(&format!(",{rest}"), quiet)?;
+                } else {
+                    self.exec_collect(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "label" | "lab" | "la" => {
@@ -4198,9 +4263,11 @@ impl Interpreter {
                 let n_rows = dataset.row_count();
                 dataset.compress_columns(&cols);
                 let mut bytes_saved: usize = 0;
+                let mut any_changed = false;
                 for (&c, (vname, old_t)) in cols.iter().zip(before_types.iter()) {
                     let new_t = dataset.variables[c].storage_type;
                     if new_t != *old_t {
+                        any_changed = true;
                         let old_b = type_bytes(*old_t);
                         let new_b = type_bytes(new_t);
                         if old_b > new_b {
@@ -4214,6 +4281,9 @@ impl Interpreter {
                             );
                         }
                     }
+                }
+                if any_changed {
+                    self.data_changed = true;
                 }
                 if !quiet {
                     println!(
@@ -4922,6 +4992,7 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.collect_settings = Some(&self.collect_settings);
         env
     }
 
@@ -5027,6 +5098,7 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.collect_settings = Some(&self.collect_settings);
         env
     }
 
@@ -5584,8 +5656,8 @@ impl Interpreter {
                 forced_translator = Some(inner.trim().to_string());
             }
         }
-        let src_ext = if src_raw.starts_with('@') {
-            src_raw[1..].to_string()
+        let src_ext = if let Some(rest) = src_raw.strip_prefix('@') {
+            rest.to_string()
         } else {
             let raw_ext = std::path::Path::new(src_raw)
                 .extension()
@@ -5840,6 +5912,38 @@ impl Interpreter {
                     coef_table::set_cformat(Some(v.to_string()));
                 }
                 Ok(())
+            }
+            "collect_double" | "collect_warn" | "collect_label" | "collect_style"
+            | "dtable_style" | "etable_style" | "table_style" | "tabulate_style" => {
+                let (val, _) = split_comma(value);
+                self.collect_settings.set(&setting, strip_quotes(val.trim()))
+            }
+            "tabulate" => {
+                let (val, _) = split_comma(value);
+                let (sub, rest_v) = split_word(val.trim());
+                if sub.eq_ignore_ascii_case("comps") {
+                    self.collect_settings.set("tabulate_comps", strip_quotes(rest_v.trim()))
+                } else {
+                    Err(rc_err(198, format!("invalid set tabulate subcommand '{sub}'")))
+                }
+            }
+            "svy" => {
+                let (val, _) = split_comma(value);
+                let trimmed = val.trim();
+                let low = trimmed.to_ascii_lowercase();
+                if low.starts_with("tab comps ") {
+                    self.collect_settings.set(
+                        "svy_tab_comps",
+                        strip_quotes(trimmed["tab comps ".len()..].trim()),
+                    )
+                } else if low.starts_with("tabulate comps ") {
+                    self.collect_settings.set(
+                        "svy_tab_comps",
+                        strip_quotes(trimmed["tabulate comps ".len()..].trim()),
+                    )
+                } else {
+                    Err(rc_err(198, format!("invalid set svy subcommand '{trimmed}'")))
+                }
             }
             "emptycells" => {
                 let (val, opts) = split_comma(value);

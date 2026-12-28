@@ -1,5 +1,30 @@
 use super::*;
 
+pub(super) struct ByVarMeta {
+    pub(super) name: String,
+    pub(super) label: String,
+    pub(super) value_labels: HashMap<String, String>,
+}
+
+pub(super) fn underlying_command_word(cmd: &str) -> String {
+    let mut s = cmd.trim();
+    loop {
+        let (first, rest) = split_word(s);
+        let first_clean = first.trim_end_matches(':');
+        let low = first_clean.to_ascii_lowercase();
+        let is_prefix = matches!(
+            low.as_str(),
+            "qui" | "quie" | "quiet" | "quietl" | "quietly" | "noi" | "nois" | "noisi" | "noisil"
+                | "noisily" | "cap" | "capt" | "captu" | "captur" | "capture"
+        );
+        if is_prefix && !rest.trim().is_empty() {
+            s = rest.trim().strip_prefix(':').map(str::trim).unwrap_or(rest.trim());
+            continue;
+        }
+        return first_clean.trim_end_matches(',').to_ascii_lowercase();
+    }
+}
+
 pub(super) fn abbrev_name(name: &str, max_w: usize) -> String {
     let char_count = name.chars().count();
     if char_count <= max_w {
@@ -320,6 +345,23 @@ impl Interpreter {
     }
 
     pub(super) fn exec_by(&mut self, rest: &str, sort: bool, quiet: bool) -> Result<(), String> {
+        self.exec_by_with_hook(rest, sort, quiet, false, |interp, cmd, q, _, _| {
+            interp.exec_command_line(cmd, q).map(|_| ())
+        })
+        .map(|_| ())
+    }
+
+    pub(super) fn exec_by_with_hook<F>(
+        &mut self,
+        rest: &str,
+        sort: bool,
+        quiet: bool,
+        force_per_group: bool,
+        mut run_step: F,
+    ) -> Result<Vec<ByVarMeta>, String>
+    where
+        F: FnMut(&mut Interpreter, &str, bool, &[(String, String)], usize) -> Result<(), String>,
+    {
         let colon = find_top_level_char(rest, ':')
             .ok_or_else(|| "by/bysort requires ':' before the command".to_string())?;
         let prefix_raw = rest[..colon].trim();
@@ -353,15 +395,42 @@ impl Interpreter {
         }
         let mut group_columns = Vec::new();
         let mut sort_columns = Vec::new();
+        let mut group_meta = Vec::new();
         {
             let dataset = self
                 .dataset
                 .as_mut()
-                .ok_or_else(|| "no data in memory".to_string())?;
+                .ok_or_else(|| crate::errors::rc_err(2000, "no data in memory"))?;
             for name in group_names {
                 let column = dataset.column_index(&name)?;
                 group_columns.push(column);
                 sort_columns.push(column);
+                let var = &dataset.variables[column];
+                let label = if var.label.is_empty() {
+                    var.name.clone()
+                } else {
+                    var.label.clone()
+                };
+                let mut value_labels = HashMap::new();
+                if !var.value_label.is_empty() {
+                    if let Some(set) = dataset
+                        .value_labels
+                        .iter()
+                        .find(|s| s.name() == var.value_label)
+                    {
+                        for entry in set.entries() {
+                            value_labels.insert(
+                                entry.value().to_string(),
+                                table_collect::normalize_dashes(entry.label()),
+                            );
+                        }
+                    }
+                }
+                group_meta.push(ByVarMeta {
+                    name: var.name.clone(),
+                    label,
+                    value_labels,
+                });
             }
             for name in split_names(within_part) {
                 let column = dataset.column_index(&name)?;
@@ -375,7 +444,7 @@ impl Interpreter {
                     for &column in &group_columns {
                         match crate::dataset::compare_cells(&pair[0][column], &pair[1][column]) {
                             std::cmp::Ordering::Greater => {
-                                return Err("data are not sorted for by; use bysort".to_string())
+                                return Err(crate::errors::rc_err(5, "not sorted"));
                             }
                             std::cmp::Ordering::Equal => {}
                             std::cmp::Ordering::Less => break,
@@ -388,27 +457,44 @@ impl Interpreter {
             let dataset = self.dataset.as_ref().unwrap();
             compute_grouping(dataset, &group_columns, false)
         };
-        let command_name = command_word(command).trim_end_matches(',').to_string();
-        let direct_group_aware = matches!(
+        let command_name = underlying_command_word(command);
+        let direct_mutating = matches!(
             command_name.as_str(),
-            "gen"
+            "g" | "ge"
+                | "gen"
+                | "gene"
+                | "gener"
+                | "genera"
+                | "generat"
                 | "generate"
-                | "g"
-                | "ge"
-                | "replace"
                 | "rep"
+                | "repl"
+                | "repla"
+                | "replac"
+                | "replace"
                 | "egen"
-                | "summarize"
-                | "sum"
-                | "su"
-                | "summ"
-                | "tabulate"
-                | "tab"
-                | "ta"
                 | "drop"
                 | "keep"
                 | "assert"
                 | "ipolate"
+                | "dyngen"
+        );
+        let direct_reporting = matches!(
+            command_name.as_str(),
+            "su" | "sum"
+                | "summ"
+                | "summa"
+                | "summar"
+                | "summari"
+                | "summariz"
+                | "summarize"
+                | "ta"
+                | "tab"
+                | "tabu"
+                | "tabul"
+                | "tabula"
+                | "tabulat"
+                | "tabulate"
         );
         let iter_group_aware = matches!(
             command_name.as_str(),
@@ -434,57 +520,101 @@ impl Interpreter {
                 | "brier"
                 | "centile"
                 | "icc"
+                | "mean"
+                | "proportion"
+                | "ranksum"
+                | "logit"
+                | "probit"
+                | "logistic"
+                | "poisson"
+                | "nbreg"
+                | "glm"
+                | "ologit"
+                | "oprobit"
+                | "mlogit"
+                | "tobit"
+                | "anova"
+                | "oneway"
+                | "prtest"
+                | "sdtest"
+                | "signrank"
+                | "signtest"
+                | "kwallis"
+                | "spearman"
+                | "ktau"
+                | "ratio"
+                | "total"
         );
-        if !direct_group_aware && !iter_group_aware {
-            return Err(format!(
-                "by prefix is not implemented for command '{command_name}'"
+        if !direct_mutating && !direct_reporting && !iter_group_aware {
+            return Err(crate::errors::rc_err(
+                190,
+                format!("command '{command_name}' may not be combined with by"),
             ));
         }
         let previous = self.active_groups.replace(grouping.clone());
-        let result = if direct_group_aware {
-            self.exec_command_line(command, quiet).map(|_| ())
+        let result = if direct_mutating || (direct_reporting && !force_per_group) {
+            run_step(self, command, quiet, &[], 0)
         } else {
             let row_count = self.dataset.as_ref().unwrap().row_count();
             let mut outcome = Ok(());
-            for group in &grouping.groups {
-                if !quiet && !group.is_empty() {
+            for (g_idx, group) in grouping.groups.iter().enumerate() {
+                let mut group_tags: Vec<(String, String)> = Vec::with_capacity(group_columns.len());
+                if !group.is_empty() {
                     let ds = self.dataset.as_ref().unwrap();
                     let row0 = group[0];
-                    let parts: Vec<String> = group_columns
-                        .iter()
-                        .map(|&c| {
-                            let vname = &ds.variables[c].name;
-                            let val_str = match &ds.rows[row0][c] {
-                                Cell::String(s) => s.clone(),
-                                Cell::Number(v) => {
-                                    let lname = ds.variables[c].value_label.as_str();
-                                    if !lname.is_empty() && v.is_finite() && v.fract() == 0.0 {
-                                        let code = *v as i32;
-                                        ds.value_labels
-                                            .iter()
-                                            .find(|s| s.name() == lname)
-                                            .and_then(|s| s.entries().iter().find(|e| e.value() == code))
-                                            .map(|e| e.label().to_string())
-                                            .unwrap_or_else(|| coef_table::fmt_g(*v, 10))
-                                    } else {
-                                        coef_table::fmt_g(*v, 10)
+                    for (j, &c) in group_columns.iter().enumerate() {
+                        group_tags.push((
+                            group_meta[j].name.clone(),
+                            table_collect::cell_key_string(&ds.rows[row0][c]),
+                        ));
+                    }
+                    if !quiet {
+                        let parts: Vec<String> = group_columns
+                            .iter()
+                            .map(|&c| {
+                                let vname = &ds.variables[c].name;
+                                let val_str = match &ds.rows[row0][c] {
+                                    Cell::String(s) => s.clone(),
+                                    Cell::Number(v) => {
+                                        let lname = ds.variables[c].value_label.as_str();
+                                        if !lname.is_empty() && v.is_finite() && v.fract() == 0.0 {
+                                            let code = *v as i32;
+                                            ds.value_labels
+                                                .iter()
+                                                .find(|s| s.name() == lname)
+                                                .and_then(|s| {
+                                                    s.entries().iter().find(|e| e.value() == code)
+                                                })
+                                                .map(|e| e.label().to_string())
+                                                .unwrap_or_else(|| coef_table::fmt_g(*v, 10))
+                                        } else {
+                                            coef_table::fmt_g(*v, 10)
+                                        }
                                     }
-                                }
-                                Cell::Missing => ".".to_string(),
-                                Cell::ExtendedMissing(c) => c.to_string(),
-                            };
-                            format!("{vname} = {val_str}")
-                        })
-                        .collect();
-                    println!("\n-> {}", parts.join(", "));
+                                    Cell::Missing => ".".to_string(),
+                                    Cell::ExtendedMissing(c) => c.to_string(),
+                                };
+                                format!("{vname} = {val_str}")
+                            })
+                            .collect();
+                        println!("\n-> {}", parts.join(", "));
+                    }
                 }
                 let mut mask = vec![false; row_count];
                 for &r in group {
                     mask[r] = true;
                 }
+                let single_group = Grouping {
+                    key_columns: Vec::new(),
+                    group_of_row: vec![0; row_count],
+                    groups: vec![group.clone()],
+                    position: grouping.position.clone(),
+                };
+                let prev_grp = self.active_groups.replace(single_group);
                 let prev_by = self.active_by_rows.replace(mask);
-                let step = self.exec_command_line(command, quiet);
+                let step = run_step(self, command, quiet, &group_tags, g_idx);
                 self.active_by_rows = prev_by;
+                self.active_groups = prev_grp;
                 if let Err(err) = step {
                     outcome = Err(err);
                     break;
@@ -494,7 +624,7 @@ impl Interpreter {
         };
         self.active_groups = previous;
         result?;
-        Ok(())
+        Ok(group_meta)
     }
 
     pub(super) fn exec_egen(&mut self, rest: &str) -> Result<(), String> {
@@ -624,6 +754,9 @@ impl Interpreter {
         }
 
         if function == "ends" {
+            if self.active_groups.is_some() {
+                return Err(rc_err(190, "egen ends() may not be combined with by"));
+            }
             let mut mode = "head";
             let mut punct = " ".to_string();
             let mut do_trim = false;
@@ -660,6 +793,7 @@ impl Interpreter {
                 let mask = self.selected_mask(ds, &qualifiers)?;
                 let mut out = Vec::with_capacity(ds.row_count());
                 let mut mlen = 1usize;
+                let delim_chars: Vec<char> = punct.chars().collect();
                 for (r, &sel) in mask.iter().enumerate() {
                     if !sel {
                         out.push(Cell::String(String::new()));
@@ -669,20 +803,33 @@ impl Interpreter {
                         Cell::String(v) => v.as_str(),
                         _ => "",
                     };
-                    let mut res = match mode {
-                        "head" => match s.find(&punct) {
-                            Some(pos) => &s[..pos],
-                            None => s,
-                        },
-                        "tail" => match s.find(&punct) {
-                            Some(pos) => &s[pos + punct.len()..],
-                            None => "",
-                        },
-                        "last" => match s.rfind(&punct) {
-                            Some(pos) => &s[pos + punct.len()..],
-                            None => s,
-                        },
-                        _ => s,
+                    let mut res = if delim_chars.is_empty() {
+                        match mode {
+                            "tail" => "",
+                            _ => s,
+                        }
+                    } else {
+                        match mode {
+                            "head" => match s.find(|c| delim_chars.contains(&c)) {
+                                Some(pos) => &s[..pos],
+                                None => s,
+                            },
+                            "tail" => match s.find(|c| delim_chars.contains(&c)) {
+                                Some(pos) => {
+                                    let ch_len = s[pos..].chars().next().map_or(1, char::len_utf8);
+                                    &s[pos + ch_len..]
+                                }
+                                None => "",
+                            },
+                            "last" => match s.rfind(|c| delim_chars.contains(&c)) {
+                                Some(pos) => {
+                                    let ch_len = s[pos..].chars().next().map_or(1, char::len_utf8);
+                                    &s[pos + ch_len..]
+                                }
+                                None => s,
+                            },
+                            _ => s,
+                        }
                     };
                     if do_trim {
                         res = res.trim();
@@ -1731,6 +1878,7 @@ impl Interpreter {
                 };
             }
         }
+        self.data_changed = true;
         Ok(())
     }
 
@@ -1756,6 +1904,10 @@ impl Interpreter {
                 keep
             });
             let deleted = before - dataset.rows.len();
+            if deleted > 0 {
+                dataset.sort_preserve_tags.clear();
+                self.data_changed = true;
+            }
             if !self.options.quiet {
                 let noun = if deleted == 1 {
                     "observation"
@@ -2645,6 +2797,17 @@ impl Interpreter {
             counts[2] += 1;
         }
 
+        if new_rows.len() > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!(
+                    "merge result ({} obs) exceeds max_obs ({})",
+                    new_rows.len(),
+                    self.options.max_obs
+                ),
+            ));
+        }
+
         let mut merged = Dataset {
             release: master.release,
             byte_order: master.byte_order,
@@ -3412,9 +3575,22 @@ impl Interpreter {
                 new_rows.push(row);
             }
             if let Some(ds) = self.dataset.as_mut() {
+                let total_obs = ds.rows.len().checked_add(new_rows.len()).ok_or_else(|| {
+                    rc_err(901, "input exceeds maximum observation limit")
+                })?;
+                if total_obs > self.options.max_obs {
+                    return Err(rc_err(
+                        901,
+                        format!(
+                            "input ({total_obs} obs) exceeds max_obs ({})",
+                            self.options.max_obs
+                        ),
+                    ));
+                }
                 if !new_rows.is_empty() {
                     ds.sort_order.clear();
                     ds.sort_preserve_tags.clear();
+                    self.data_changed = true;
                 }
                 ds.rows.extend(new_rows);
             }
@@ -3442,10 +3618,16 @@ impl Interpreter {
                     continue;
                 }
                 if !in_paren
-                    && matches!(
+                    && (matches!(
                         tok.to_ascii_lowercase().as_str(),
                         "byte" | "int" | "long" | "float" | "double"
-                    )
+                    ) || {
+                        let low = tok.to_ascii_lowercase();
+                        low == "strl"
+                            || low.strip_prefix("str").is_some_and(|n| {
+                                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                            })
+                    })
                 {
                     cur_type = Some(tok.to_string());
                     continue;
@@ -3563,6 +3745,16 @@ impl Interpreter {
             }
             rows.push(row);
         }
+        if rows.len() > self.options.max_obs {
+            return Err(rc_err(
+                901,
+                format!(
+                    "input ({} obs) exceeds max_obs ({})",
+                    rows.len(),
+                    self.options.max_obs
+                ),
+            ));
+        }
         // If dataset already has variables, never silently overwrite it:
         // error with r(110) if any requested variable already exists.
         if let Some(ds) = self.dataset.as_mut() {
@@ -3622,6 +3814,7 @@ impl Interpreter {
                 for (lname, entries) in auto_labels {
                     ds.define_value_label(&lname, &entries, true);
                 }
+                self.data_changed = true;
                 return Ok(());
             }
         }
@@ -3641,6 +3834,7 @@ impl Interpreter {
             ds.define_value_label(&lname, &entries, true);
         }
         self.dataset = Some(ds);
+        self.data_changed = true;
         Ok(())
     }
 
@@ -4763,9 +4957,7 @@ impl Interpreter {
                         }
                     }
                 }
-                if !has_num {
-                    VariableType::Byte
-                } else if all_int && min_v >= -127.0 && max_v <= 100.0 {
+                if !has_num || (all_int && min_v >= -127.0 && max_v <= 100.0) {
                     VariableType::Byte
                 } else if all_int && min_v >= -32767.0 && max_v <= 32740.0 {
                     VariableType::Int
@@ -4791,6 +4983,11 @@ impl Interpreter {
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
+                if dataset.sort_order.contains(&(col as u32)) {
+                    dataset.sort_order.clear();
+                }
+                dataset.sort_preserve_tags.clear();
+                self.data_changed = true;
             }
         }
         Ok(())
@@ -4878,6 +5075,11 @@ impl Interpreter {
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
+                if dataset.sort_order.contains(&(col as u32)) {
+                    dataset.sort_order.clear();
+                }
+                dataset.sort_preserve_tags.clear();
+                self.data_changed = true;
             }
         }
         Ok(())
@@ -5126,6 +5328,13 @@ impl Interpreter {
                 for (row, val) in dataset.rows.iter_mut().zip(vals) {
                     row[col] = val;
                 }
+                if diffs > 0 {
+                    if dataset.sort_order.contains(&(col as u32)) {
+                        dataset.sort_order.clear();
+                    }
+                    dataset.sort_preserve_tags.clear();
+                    self.data_changed = true;
+                }
             }
         }
         Ok(())
@@ -5336,6 +5545,7 @@ impl Interpreter {
             sort_order,
             sort_preserve_tags: Vec::new(),
         });
+        self.data_changed = true;
         if !self.options.quiet {
             println!("(j = {})", j_vals_str.join(" "));
             println!("Data                               Long   ->   Wide");
@@ -5488,23 +5698,6 @@ impl Interpreter {
             new_variables.push(dataset.variables[c].clone());
         }
 
-        // Verify i_vars uniquely identify observations in wide data.
-        {
-            let mut seen_i = std::collections::HashSet::<Vec<KeyVal>>::new();
-            for row in &dataset.rows {
-                let key: Vec<KeyVal> = i_cols.iter().map(|&c| KeyVal::from_cell(&row[c])).collect();
-                if !seen_i.insert(key) {
-                    return Err(rc_err(
-                        9,
-                        format!(
-                            "variable {} does not uniquely identify the observations",
-                            i_vars.join(" ")
-                        ),
-                    ));
-                }
-            }
-        }
-
         let mut row_indices: Vec<usize> = (0..dataset.row_count()).collect();
         row_indices.sort_by(|&a, &b| {
             for &c in &i_cols {
@@ -5585,6 +5778,7 @@ impl Interpreter {
             }
             println!("{}", "-".repeat(60));
         }
+        self.data_changed = true;
         Ok(())
     }
 
@@ -5824,11 +6018,30 @@ impl Interpreter {
             .collect();
 
         let mut new_variables = Vec::with_capacity(n_obs + usize::from(add_varname));
+        let mut seen_names = std::collections::HashSet::with_capacity(n_obs + 1);
+        if add_varname {
+            seen_names.insert("_varname".to_string());
+        }
         for i in 1..=n_obs {
             let vname = custom_names
                 .as_ref()
                 .map(|ns| ns[i - 1].clone())
                 .unwrap_or_else(|| format!("v{i}"));
+            let mut chars = vname.chars();
+            let valid_ident = vname.len() <= 32
+                && chars
+                    .next()
+                    .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid_ident {
+                return Err(rc_err(
+                    198,
+                    format!("{vname} invalid variable name in _varname"),
+                ));
+            }
+            if !seen_names.insert(vname.clone()) {
+                return Err(rc_err(110, format!("variable {vname} already defined")));
+            }
             new_variables.push(VariableMeta {
                 name: vname,
                 storage_type,
@@ -5993,75 +6206,6 @@ impl Interpreter {
             dataset.sort_rows(&keys);
         }
         Ok(())
-    }
-
-    pub(super) fn exec_xtile(&mut self, rest: &str) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut nq: usize = 2;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(
-                &opt,
-                &["nq", "nquantiles", "nquantile", "nquant", "nquan", "nqu", "n"],
-            ) {
-                nq = inner
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid nquantiles({inner})"))?;
-                if nq < 2 {
-                    return Err("xtile nquantiles() must be at least 2".to_string());
-                }
-            } else {
-                return Err(format!("xtile option is not implemented: {opt}"));
-            }
-        }
-        let (_, newvar, expr, qualifiers) = parse_assignment(main)?;
-        let values = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            if dataset.variable_index(&newvar).is_some() {
-                return Err(format!("variable '{newvar}' already defined"));
-            }
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let row_count = dataset.row_count();
-            let mut row_vals: Vec<Option<f64>> = vec![None; row_count];
-            let mut nonmissing: Vec<f64> = Vec::new();
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel {
-                    continue;
-                }
-                let env = self.row_env(dataset, r);
-                if let Some(v) = evaluate(&expr, &env)?.as_number() {
-                    row_vals[r] = Some(v);
-                    nonmissing.push(v);
-                }
-            }
-            nonmissing.sort_by(|a, b| a.total_cmp(b));
-            let mut cuts = Vec::with_capacity(nq - 1);
-            if !nonmissing.is_empty() {
-                for j in 1..nq {
-                    let p = (100.0 * j as f64) / (nq as f64);
-                    cuts.push(stata_percentile(&nonmissing, p));
-                }
-            }
-            let mut out = vec![Cell::Missing; row_count];
-            for (r, val_opt) in row_vals.into_iter().enumerate() {
-                if let Some(v) = val_opt {
-                    let mut bin = 1usize;
-                    for &cut in &cuts {
-                        if v > cut {
-                            bin += 1;
-                        }
-                    }
-                    out[r] = Cell::Number(bin as f64);
-                }
-            }
-            out
-        };
-        self.dataset
-            .as_mut()
-            .unwrap()
-            .add_variable(newvar, VariableType::Int, values)
     }
 
     pub(super) fn exec_levelsof(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -7137,6 +7281,11 @@ impl Interpreter {
                     for (code, target_mv) in &rules {
                         if (num - *code).abs() == 0.0 {
                             dataset.rows[r][col] = target_mv.clone();
+                            if dataset.sort_order.contains(&(col as u32)) {
+                                dataset.sort_order.clear();
+                            }
+                            dataset.sort_preserve_tags.clear();
+                            self.data_changed = true;
                             break;
                         }
                     }
@@ -7233,6 +7382,10 @@ impl Interpreter {
                     if matches {
                         dataset.rows[r][col] = Cell::Number(*target);
                         encoded += 1;
+                        if dataset.sort_order.contains(&(col as u32)) {
+                            dataset.sort_order.clear();
+                        }
+                        dataset.sort_preserve_tags.clear();
                         break;
                     }
                 }
@@ -7295,7 +7448,9 @@ impl Interpreter {
                 };
                 pairs.push((name, new_name));
             }
-            return dataset.rename_variables(&pairs);
+            dataset.rename_variables(&pairs)?;
+            self.data_changed = true;
+            return Ok(());
         }
 
         let mut pairs = Vec::new();
@@ -7330,8 +7485,8 @@ impl Interpreter {
                         rhs.replacen('#', &(i + 1).to_string(), 1)
                     } else if rhs.contains('=') {
                         rhs.replacen('=', old_name, 1)
-                    } else if rhs.ends_with('*') {
-                        format!("{}{}", &rhs[..rhs.len() - 1], old_name)
+                    } else if let Some(prefix) = rhs.strip_suffix('*') {
+                        format!("{prefix}{old_name}")
                     } else {
                         return Err("rename requires (old names) (new names)".to_string());
                     };
@@ -7356,7 +7511,9 @@ impl Interpreter {
                 collect_rename_pairs(dataset, &names[0], &names[1], &mut pairs)?;
             }
         }
-        dataset.rename_variables(&pairs)
+        dataset.rename_variables(&pairs)?;
+        self.data_changed = true;
+        Ok(())
     }
 
     /// `[P] tabdisp rowvar [colvar [supercolvar]] [if] [in], cellvar(varlist) [format(%fmt) ...]`

@@ -171,19 +171,8 @@ impl FittedRegression {
                 ModelKind::Ologit
                     | ModelKind::Oprobit
                     | ModelKind::Mlogit
-                    | ModelKind::Nbreg
-                    | ModelKind::Tobit
-                    | ModelKind::Heckman
                     | ModelKind::Stcox
-                    | ModelKind::Mixed
                     | ModelKind::Clogit
-            )
-        {
-            pred += *self.coefs.get(self.terms.len()).unwrap_or(&0.0);
-        } else if !self.noconstant
-            && matches!(
-                self.kind,
-                ModelKind::Nbreg | ModelKind::Tobit | ModelKind::Heckman | ModelKind::Mixed
             )
         {
             pred += *self.coefs.get(self.terms.len()).unwrap_or(&0.0);

@@ -8,7 +8,7 @@
 //! - `[D] shell` / `!`
 //! - `[D] splitsample`
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ fn collect_glob_files(root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {
     let norm = pattern.replace('\\', "/");
     let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
     let mut out = Vec::new();
-    if parts.is_empty() || parts.iter().any(|p| *p == "..") {
+    if parts.is_empty() || parts.contains(&"..") {
         return out;
     }
     let Ok(root_canon) = fs::canonicalize(root) else {
@@ -238,7 +238,7 @@ impl Interpreter {
             let parent_name = &ds.variables[parent_col].name;
             let child_name = &ds.variables[child_col].name;
             for group in &row_groups {
-                let mut map: HashMap<String, String> = HashMap::new();
+                let mut map: HashMap<KeyVal, KeyVal> = HashMap::new();
                 for &r in group {
                     if !mask[r] {
                         continue;
@@ -248,8 +248,8 @@ impl Interpreter {
                     if !include_missing && (pc.is_missing() || cc.is_missing()) {
                         continue;
                     }
-                    let ckey = format_cell_for_display(cc);
-                    let pkey = format_cell_for_display(pc);
+                    let ckey = KeyVal::from_cell(cc);
+                    let pkey = KeyVal::from_cell(pc);
                     if let Some(prev) = map.get(&ckey) {
                         if prev != &pkey {
                             return Err(rc_err(
@@ -413,15 +413,21 @@ impl Interpreter {
             }
         }
         let pat = strip_quotes(main.trim());
-        let ok_pat = if pat.is_empty() { "*" } else { pat };
-        let Ok(entries) = fs::read_dir(&self.cwd) else {
-            return Err(rc_err(601, format!("cannot read directory {}", self.cwd.display())));
+        let (dir_path, file_pat) = if let Some((dir_part, base_pat)) = pat.rsplit_once('/') {
+            let dir_str = if dir_part.is_empty() { "/" } else { dir_part };
+            (self.resolve_path(dir_str)?, base_pat)
+        } else {
+            (self.cwd.clone(), pat)
+        };
+        let ok_pat = if file_pat.is_empty() { "*" } else { file_pat };
+        let Ok(entries) = fs::read_dir(&dir_path) else {
+            return Err(rc_err(601, format!("cannot read directory {}", dir_path.display())));
         };
         let mut matched: Vec<(String, u64, bool)> = entries
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                if pat.is_empty() && name.starts_with('.') {
+                if file_pat.is_empty() && name.starts_with('.') {
                     return None;
                 }
                 if !glob_match(ok_pat, &name) {
@@ -528,12 +534,12 @@ impl Interpreter {
             })
             .collect();
         let insert_idx = if let Some(b) = before {
-            if b < 1 || b > cur_n.max(1) {
+            if b < 1 || b > cur_n {
                 return Err(rc_err(198, format!("observation {b} out of range")));
             }
             b - 1
         } else if let Some(a) = after {
-            if a > cur_n {
+            if a < 1 || a > cur_n {
                 return Err(rc_err(198, format!("observation {a} out of range")));
             }
             a
@@ -992,9 +998,9 @@ impl Interpreter {
             let nrows = ds.row_count();
             if !varlist_str.trim().is_empty() {
                 let vcols = expand_varlist_columns(ds, varlist_str.trim())?;
-                for r in 0..nrows {
-                    if mask[r] && vcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
-                        mask[r] = false;
+                for (r, flag) in mask.iter_mut().enumerate() {
+                    if *flag && vcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
+                        *flag = false;
                     }
                 }
             }
@@ -1028,30 +1034,35 @@ impl Interpreter {
 
             if let Some(ref cvar) = cluster_var {
                 let ccol = ds.column_index(cvar)?;
-                let mut cmap: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-                for r in 0..nrows {
-                    if !mask[r] || ds.rows[r][ccol].is_missing() {
+                let mut cgroups: Vec<(Cell, Vec<usize>)> = Vec::new();
+                let mut key_to_idx: HashMap<KeyVal, usize> = HashMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel || ds.rows[r][ccol].is_missing() {
                         continue;
                     }
-                    let key = format_cell_for_display(&ds.rows[r][ccol]);
-                    cmap.entry(key).or_default().push(r);
+                    let kv = KeyVal::from_cell(&ds.rows[r][ccol]);
+                    if let Some(&gi) = key_to_idx.get(&kv) {
+                        cgroups[gi].1.push(r);
+                    } else {
+                        let gi = cgroups.len();
+                        key_to_idx.insert(kv, gi);
+                        cgroups.push((ds.rows[r][ccol].clone(), vec![r]));
+                    }
                 }
-                let keys: Vec<String> = cmap.keys().cloned().collect();
-                let mut idxs: Vec<usize> = (0..keys.len()).collect();
-                let counts = allocate_counts(keys.len(), &mut rng);
-                let mut pairs = Vec::with_capacity(keys.len());
+                cgroups.sort_by(|a, b| compare_cells(&a.0, &b.0));
+                let mut idxs: Vec<usize> = (0..cgroups.len()).collect();
+                let counts = allocate_counts(cgroups.len(), &mut rng);
+                let mut pairs = Vec::with_capacity(cgroups.len());
                 shuffle_and_assign(&mut idxs, &counts, &mut rng, &mut pairs);
                 let mut cluster_counts = vec![0usize; k];
                 for (ki, val) in pairs {
                     cluster_counts[val - 1] += 1;
-                    if let Some(rows) = cmap.get(&keys[ki]) {
-                        for &r in rows {
-                            out[r] = Cell::Number(val as f64);
-                        }
+                    for &r in &cgroups[ki].1 {
+                        out[r] = Cell::Number(val as f64);
                     }
                 }
                 if show {
-                    let total = keys.len();
+                    let total = cgroups.len();
                     lines.push(format!("{target_name:>12}        Freq.     Percent        Cum."));
                     lines.push("-------------------------------------------------".to_string());
                     let mut cum = 0usize;
@@ -1070,20 +1081,37 @@ impl Interpreter {
                     .iter()
                     .map(|v| ds.column_index(v))
                     .collect::<Result<Vec<_>, _>>()?;
-                let mut bmap: BTreeMap<Vec<String>, Vec<usize>> = BTreeMap::new();
-                for r in 0..nrows {
-                    if !mask[r] {
+                let mut bgroups: Vec<(Vec<Cell>, Vec<usize>)> = Vec::new();
+                let mut key_to_idx: HashMap<Vec<KeyVal>, usize> = HashMap::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
                         continue;
                     }
                     if bcols.iter().any(|&c| ds.rows[r][c].is_missing()) {
                         continue;
                     }
-                    let key: Vec<String> = bcols
+                    let kv: Vec<KeyVal> = bcols
                         .iter()
-                        .map(|&c| format_cell_for_display(&ds.rows[r][c]))
+                        .map(|&c| KeyVal::from_cell(&ds.rows[r][c]))
                         .collect();
-                    bmap.entry(key).or_default().push(r);
+                    if let Some(&gi) = key_to_idx.get(&kv) {
+                        bgroups[gi].1.push(r);
+                    } else {
+                        let gi = bgroups.len();
+                        key_to_idx.insert(kv, gi);
+                        let cells = bcols.iter().map(|&c| ds.rows[r][c].clone()).collect();
+                        bgroups.push((cells, vec![r]));
+                    }
                 }
+                bgroups.sort_by(|a, b| {
+                    for (ca, cb) in a.0.iter().zip(&b.0) {
+                        let ord = compare_cells(ca, cb);
+                        if ord != std::cmp::Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                    std::cmp::Ordering::Equal
+                });
                 let mut header = balance_vars
                     .iter()
                     .map(|v| format!("{v:>10}"))
@@ -1094,7 +1122,7 @@ impl Interpreter {
                 }
                 header.push_str(&format!(" {:>8}", "Total"));
                 lines.push(header);
-                for (key, mut rows) in bmap {
+                for (key_cells, mut rows) in bgroups {
                     let counts = allocate_counts(rows.len(), &mut rng);
                     if counts.contains(&0) {
                         missing_balance_note = true;
@@ -1106,9 +1134,9 @@ impl Interpreter {
                         out[r] = Cell::Number(val as f64);
                     }
                     if show {
-                        let mut line = key
+                        let mut line = key_cells
                             .iter()
-                            .map(|v| format!("{v:>10}"))
+                            .map(|c| format!("{:>10}", format_cell_for_display(c)))
                             .collect::<Vec<_>>()
                             .join(" ");
                         for &c in &counts {
@@ -1169,6 +1197,10 @@ impl Interpreter {
             for (r, val) in assignments.into_iter().enumerate() {
                 ds.rows[r][col] = val;
             }
+            if ds.sort_order.contains(&(col as u32)) {
+                ds.sort_order.clear();
+            }
+            ds.sort_preserve_tags.clear();
         } else {
             let stype = if k <= 100 {
                 VariableType::Byte
@@ -1423,9 +1455,7 @@ impl Interpreter {
                     if m.rows * m.cols != p {
                         return Err(rc_err(503, format!("means({inner_t}) must have {p} elements")));
                     }
-                    for i in 0..p {
-                        means[i] = m.data[i];
-                    }
+                    means[..p].copy_from_slice(&m.data[..p]);
                 } else {
                     let vals: Vec<&str> = inner_t.split_whitespace().collect();
                     if vals.len() != p {
@@ -1444,9 +1474,7 @@ impl Interpreter {
                     if m.rows * m.cols != p {
                         return Err(rc_err(503, format!("sds({inner_t}) must have {p} elements")));
                     }
-                    for i in 0..p {
-                        sds[i] = m.data[i];
-                    }
+                    sds[..p].copy_from_slice(&m.data[..p]);
                 } else {
                     let vals: Vec<&str> = inner_t.split_whitespace().collect();
                     if vals.len() != p {
@@ -1652,7 +1680,79 @@ impl Interpreter {
 
     /// `[D] dyngen { update var = exp [, missval(#)] ... }`
     /// Evaluates coupled updates observation by observation in row order.
-    pub(super) fn exec_dyngen(&mut self, body: &[Stmt], block_qual_str: &str) -> Result<(), String> {
+    pub(super) fn exec_dyngen(
+        &mut self,
+        body: &[Stmt],
+        block_qual_str: &str,
+        by_prefix: Option<&str>,
+    ) -> Result<(), String> {
+        let prev_groups = if let Some(bp) = by_prefix {
+            let (first_word, after_by) = split_word(bp.trim());
+            let low_first = first_word.to_ascii_lowercase();
+            let mut do_sort = matches!(low_first.as_str(), "bys" | "byso" | "bysor" | "bysort");
+            let (prefix, by_opts) = split_comma(after_by.trim());
+            let prefix = prefix.trim();
+            for opt in split_option_tokens(by_opts) {
+                if matches!(opt.to_ascii_lowercase().as_str(), "s" | "so" | "sor" | "sort") {
+                    do_sort = true;
+                }
+            }
+            let (group_part, within_part) = if let Some(open) = find_top_level_char(prefix, '(') {
+                let close = prefix
+                    .rfind(')')
+                    .ok_or_else(|| rc_err(198, format!("unclosed '(' in by prefix: {prefix}")))?;
+                (&prefix[..open], &prefix[open + 1..close])
+            } else {
+                (prefix, "")
+            };
+            let group_names = split_names(group_part);
+            if group_names.is_empty() {
+                return Err(rc_err(198, "by/bysort requires at least one grouping variable"));
+            }
+            let ds = self
+                .dataset
+                .as_mut()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mut group_columns = Vec::new();
+            let mut sort_columns = Vec::new();
+            for name in group_names {
+                let col = ds.column_index(&name)?;
+                group_columns.push(col);
+                sort_columns.push(col);
+            }
+            for name in split_names(within_part) {
+                let col = ds.column_index(&name)?;
+                sort_columns.push(col);
+            }
+            if do_sort {
+                let keys: Vec<(usize, bool)> = sort_columns.iter().map(|&c| (c, true)).collect();
+                ds.sort_rows(&keys);
+            } else {
+                for pair in ds.rows.windows(2) {
+                    for &column in &group_columns {
+                        match crate::dataset::compare_cells(&pair[0][column], &pair[1][column]) {
+                            std::cmp::Ordering::Greater => {
+                                return Err(rc_err(5, "not sorted"));
+                            }
+                            std::cmp::Ordering::Equal => {}
+                            std::cmp::Ordering::Less => break,
+                        }
+                    }
+                }
+            }
+            let grouping = compute_grouping(ds, &group_columns, false);
+            Some(self.active_groups.replace(grouping))
+        } else {
+            None
+        };
+        let res = self.exec_dyngen_inner(body, block_qual_str);
+        if let Some(prev) = prev_groups {
+            self.active_groups = prev;
+        }
+        res
+    }
+
+    fn exec_dyngen_inner(&mut self, body: &[Stmt], block_qual_str: &str) -> Result<(), String> {
         let (_, block_quals) = split_qualifiers(block_qual_str.trim())?;
         // Parse each `update var = exp [if] [in] [, missval(val)]` line
         let mut updates: Vec<(usize, String, Qualifiers, Option<String>)> = Vec::new();
@@ -1762,6 +1862,10 @@ impl Interpreter {
                 let ds = self.dataset.as_mut().unwrap();
                 let stype = ds.variables[*col].storage_type;
                 ds.rows[r][*col] = crate::dataset::coerce_cell(evaluated, stype);
+                if ds.sort_order.contains(&(*col as u32)) {
+                    ds.sort_order.clear();
+                }
+                ds.sort_preserve_tags.clear();
             }
         }
         self.data_changed = true;
@@ -2019,6 +2123,9 @@ impl Interpreter {
             k
         });
         let deleted = before - ds.rows.len();
+        if deleted > 0 {
+            ds.sort_preserve_tags.clear();
+        }
         self.data_changed = true;
         if !quiet && !self.options.quiet {
             let noun = if deleted == 1 {
@@ -2063,6 +2170,7 @@ impl Interpreter {
             let mut n_crlf = 0usize;
             let mut n_cr = 0usize;
             let mut n_blank = 0usize;
+            let mut n_tab = 0usize;
             let mut n_upper = 0usize;
             let mut n_lower = 0usize;
             let mut n_digit = 0usize;
@@ -2099,6 +2207,7 @@ impl Interpreter {
                 cur_len += 1;
                 match b {
                     b' ' => n_blank += 1,
+                    b'\t' => n_tab += 1,
                     b'A'..=b'Z' => n_upper += 1,
                     b'a'..=b'z' => n_lower += 1,
                     b'0'..=b'9' => n_digit += 1,
@@ -2138,6 +2247,9 @@ impl Interpreter {
                 n_blank,
                 if eol_at_eof { "yes" } else { "no" }
             );
+            if n_tab > 0 {
+                println!("    \\t (tab)                    {:>10}", n_tab);
+            }
             println!("  Control characters");
             println!("    \\0                          {:>10}", bytes.iter().filter(|&&b| b == 0).count());
             println!("    binary 0                    {:>10}", bytes.iter().filter(|&&b| b == 0).count());
@@ -3056,18 +3168,39 @@ impl Interpreter {
             col_end: usize,   // 1-based inclusive
         }
 
-        let parse_col_spec = |tok: &str| -> Option<(usize, usize)> {
+        let parse_col_spec = |tok: &str| -> Result<Option<(usize, usize)>, String> {
             if let Some((a, b)) = tok.split_once('-') {
-                let s = a.trim().parse::<usize>().ok()?;
-                let e = b.trim().parse::<usize>().ok()?;
-                Some((s, e))
+                let (Ok(s), Ok(e)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) else {
+                    return Ok(None);
+                };
+                if s == 0 || e < s {
+                    return Err(rc_err(
+                        198,
+                        format!("infix: invalid column range '{tok}'"),
+                    ));
+                }
+                Ok(Some((s, e)))
             } else {
-                let s = tok.trim().parse::<usize>().ok()?;
-                Some((s, s))
+                let Ok(s) = tok.trim().parse::<usize>() else {
+                    return Ok(None);
+                };
+                if s == 0 {
+                    return Err(rc_err(198, "infix: column number must be >= 1"));
+                }
+                Ok(Some((s, s)))
             }
         };
 
         let parse_fields = |text: &str| -> Result<(Vec<InfixField>, usize, usize), String> {
+            fn split_num(s: &str) -> Option<(&str, usize)> {
+                let digit_bytes = s.bytes().rev().take_while(|b| b.is_ascii_digit()).count();
+                if digit_bytes == 0 {
+                    return None;
+                }
+                let pos = s.len() - digit_bytes;
+                let num = s[pos..].parse::<usize>().ok()?;
+                Some((&s[..pos], num))
+            }
             let mut fields: Vec<InfixField> = Vec::new();
             let mut first_line = 1usize;
             let mut lines_per_obs = 1usize;
@@ -3151,24 +3284,26 @@ impl Interpreter {
                 if i + 2 < tokens.len() {
                     if let Some(num_s) = tokens[i + 1].strip_suffix(':') {
                         if let Ok(ln) = num_s.parse::<usize>() {
-                            if let Some((cs, ce)) = parse_col_spec(tokens[i + 2]) {
+                            if let Some((cs, ce)) = parse_col_spec(tokens[i + 2])? {
                                 let line_num = ln.max(1);
                                 if line_num > lines_per_obs {
                                     lines_per_obs = line_num;
                                 }
                                 let base_ty = cur_ty.take();
                                 if let Some((start_name, end_name)) = tok.split_once('-') {
-                                    fn split_num(s: &str) -> Option<(&str, usize)> {
-                                        let pos = s.rfind(|c: char| !c.is_ascii_digit()).map(|p| p + 1).unwrap_or(0);
-                                        let num = s[pos..].parse::<usize>().ok()?;
-                                        Some((&s[..pos], num))
-                                    }
                                     if let (Some((p1, n1)), Some((p2, n2))) =
                                         (split_num(start_name), split_num(end_name))
                                     {
                                         if p1 == p2 && n2 >= n1 {
                                             let count = n2 - n1 + 1;
-                                            let w = ((ce - cs + 1) / count).max(1);
+                                            let total_w = ce - cs + 1;
+                                            if total_w < count || total_w % count != 0 {
+                                                return Err(rc_err(
+                                                    198,
+                                                    format!("infix: column range {cs}-{ce} is not evenly divisible by {count} variables"),
+                                                ));
+                                            }
+                                            let w = total_w / count;
                                             for k in 0..count {
                                                 let fc = cs + k * w;
                                                 let fe = fc + w - 1;
@@ -3213,22 +3348,23 @@ impl Interpreter {
                     }
                 }
                 if i + 1 < tokens.len() {
-                    if let Some((cs, ce)) = parse_col_spec(tokens[i + 1]) {
+                    if let Some((cs, ce)) = parse_col_spec(tokens[i + 1])? {
                         let base_ty = cur_ty.take();
                         if let Some((start_name, end_name)) = tok.split_once('-') {
                             // Expand numbered range like `q1-q5 7-16` into equal-width fields.
-                            fn split_num(s: &str) -> Option<(&str, usize)> {
-                                let pos = s.rfind(|c: char| !c.is_ascii_digit()).map(|p| p + 1).unwrap_or(0);
-                                let num = s[pos..].parse::<usize>().ok()?;
-                                Some((&s[..pos], num))
-                            }
                             if let (Some((p1, n1)), Some((p2, n2))) =
                                 (split_num(start_name), split_num(end_name))
                             {
                                 if p1 == p2 && n2 >= n1 {
                                     let count = n2 - n1 + 1;
                                     let total_w = ce - cs + 1;
-                                    let w = (total_w / count).max(1);
+                                    if total_w < count || total_w % count != 0 {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("infix: column range {cs}-{ce} is not evenly divisible by {count} variables"),
+                                        ));
+                                    }
+                                    let w = total_w / count;
                                     for k in 0..count {
                                         let fc = cs + k * w;
                                         let fe = fc + w - 1;
@@ -3350,6 +3486,15 @@ impl Interpreter {
             if lines_per_obs == 1 && data_lines[r_idx].trim().is_empty() {
                 r_idx += 1;
                 continue;
+            }
+            if rows.len() >= self.options.max_obs {
+                return Err(rc_err(
+                    901,
+                    format!(
+                        "infix exceeds max_obs ({})",
+                        self.options.max_obs
+                    ),
+                ));
             }
             let obs_lines = &data_lines[r_idx..r_idx + lines_per_obs];
             let mut row = Vec::with_capacity(fields.len());
@@ -3809,7 +3954,18 @@ impl Interpreter {
             println!("(analytic weights assumed)");
         }
         let ds = self.dataset.as_mut().unwrap();
-        ds.add_variable(newvar, VariableType::Int, out_cells)?;
+        let max_bin = out_cells
+            .iter()
+            .filter_map(Cell::as_number)
+            .fold(0.0_f64, f64::max);
+        let stype = if max_bin <= 100.0 {
+            VariableType::Byte
+        } else if max_bin <= 32_740.0 {
+            VariableType::Int
+        } else {
+            VariableType::Long
+        };
+        ds.add_variable(newvar, stype, out_cells)?;
         self.data_changed = true;
         Ok(())
     }
@@ -3826,7 +3982,11 @@ impl Interpreter {
                     .as_ref()
                     .ok_or_else(|| rc_err(3, "no data in memory"))?;
                 for v in &ds.variables {
-                    if let Some(cal_name) = v.format.strip_prefix("%tb") {
+                    if let Some(cal_name) = v
+                        .format
+                        .strip_prefix("%tb")
+                        .or_else(|| v.format.strip_prefix("%-tb"))
+                    {
                         let cname = cal_name.split(':').next().unwrap_or(cal_name).trim();
                         if !cname.is_empty() {
                             let ok = crate::expression::load_stbcal_from_dir(cname, &self.cwd).is_some();
@@ -4059,7 +4219,12 @@ impl Interpreter {
                 crate::expression::cache_business_calendar(&canon_path, std::sync::Arc::clone(&cal));
                 if let (Some(ref gv), Some(cells)) = (&gen_var, prebuilt_gen_cells) {
                     let ds = self.dataset.as_mut().unwrap();
-                    ds.add_variable(gv.clone(), VariableType::Int, cells)?;
+                    let stype = if cal.included_days.len() <= 32_740 {
+                        VariableType::Int
+                    } else {
+                        VariableType::Long
+                    };
+                    ds.add_variable(gv.clone(), stype, cells)?;
                     if let Some(v) = ds.variables.last_mut() {
                         v.format = format!("%tb{cname}");
                     }

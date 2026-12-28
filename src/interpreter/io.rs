@@ -915,6 +915,7 @@ impl Interpreter {
             let vw = if ncols == 1 { "var" } else { "vars" };
             println!("({ncols} {vw}, {nrows} obs)");
         }
+        self.data_changed = true;
         self.dataset = Some(Dataset {
             release: Release::V118,
             byte_order: ByteOrder::LittleEndian,
@@ -1117,6 +1118,29 @@ impl Interpreter {
                 };
                 if !data_path.exists() && data_path.extension().is_none() {
                     data_path.set_extension("raw");
+                }
+                if self.options.sandbox {
+                    let raw_p = Path::new(&data_file_raw);
+                    if raw_p.is_absolute()
+                        || raw_p
+                            .components()
+                            .any(|c| matches!(c, std::path::Component::ParentDir))
+                    {
+                        return Err(rc_err(
+                            603,
+                            format!("sandbox: access to '{data_file_raw}' denied"),
+                        ));
+                    }
+                    let root_canon = fs::canonicalize(&self.options.workdir)
+                        .map_err(|e| rc_err(603, format!("sandbox workdir error: {e}")))?;
+                    if let Ok(canon) = fs::canonicalize(&data_path) {
+                        if !canon.starts_with(&root_canon) {
+                            return Err(rc_err(
+                                603,
+                                format!("sandbox: '{data_file_raw}' escapes working directory"),
+                            ));
+                        }
+                    }
                 }
                 fs::read_to_string(&data_path).map_err(|e| {
                     rc_err(601, format!("file {} not found: {e}", data_path.display()))
@@ -1452,6 +1476,7 @@ impl Interpreter {
             println!("({} observations read)", ds.rows.len());
         }
         self.dataset = Some(ds);
+        self.data_changed = true;
         Ok(())
     }
 
@@ -1886,9 +1911,12 @@ impl Interpreter {
         }
         let mut path = self.resolve_path(raw_file)?;
         if !path.exists() && path.extension().is_none() {
-            let csv_cand = path.with_extension("csv");
-            if csv_cand.exists() {
-                path = csv_cand;
+            for ext in ["xlsx", "xls", "ods"] {
+                let cand = path.with_extension(ext);
+                if cand.exists() {
+                    path = cand;
+                    break;
+                }
             }
         }
         let mut workbook = open_excel_workbook(&path)?;
@@ -1971,6 +1999,7 @@ impl Interpreter {
                 if cellrange_opt.is_some() {
                     return Err(rc_err(198, format!("worksheet '{target_sheet}' is empty")));
                 }
+                self.data_changed = true;
                 self.dataset = Some(Dataset {
                     release: Release::V118,
                     byte_order: ByteOrder::LittleEndian,
@@ -2280,6 +2309,7 @@ impl Interpreter {
             sort_order: Vec::new(),
             sort_preserve_tags: Vec::new(),
         });
+        self.data_changed = true;
         if !quiet {
             let vw = if ncols == 1 { "var" } else { "vars" };
             println!("({ncols} {vw}, {nrows} obs)");
@@ -3161,8 +3191,13 @@ fn read_xlsx_col_formats(
             .unwrap_or(styles_xml.len());
         let xfs = &styles_xml[xf_start..xf_end];
         let mut p = 0usize;
-        while let Some(idx) = xfs[p..].find("<xf ") {
+        while let Some(idx) = xfs[p..].find("<xf") {
             let abs = p + idx;
+            let after_xf = xfs.as_bytes().get(abs + 3).copied();
+            if !matches!(after_xf, Some(b' ' | b'>' | b'/' | b'\t' | b'\r' | b'\n')) {
+                p = abs + 3;
+                continue;
+            }
             let end = xfs[abs..].find('>').map(|e| abs + e).unwrap_or(xfs.len());
             let tag = &xfs[abs..end];
             let id = extract_xml_attr(tag, "numFmtId")
@@ -3183,6 +3218,9 @@ fn read_xlsx_col_formats(
         if let Some(cell_ref) = extract_xml_attr(tag, "r") {
             let letters: String = cell_ref.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
             let row_num = cell_ref[letters.len()..].parse::<u32>().unwrap_or(0);
+            if row_num > target_r {
+                break;
+            }
             if row_num == target_r {
                 let mut col_idx = 0u32;
                 for ch in letters.bytes() {
