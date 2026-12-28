@@ -922,15 +922,14 @@ stata_datediff <- function(ed1, ed2, su, frac = FALSE) {
   }
   if (su == "month") {
     m <- (p2[["year"]] - p1[["year"]]) * 12L + p2[["month"]] - p1[["month"]]
-    if (p2[["day"]] < p1[["day"]]) m <- m - 1L
+    if (ed2 < add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], m)) m <- m - 1L
     if (!frac) return(as.numeric(m))
     anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], m)
     next_anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], m + 1L)
     return(as.numeric(m) + (ed2 - anchor) / (next_anchor - anchor))
   }
   y <- p2[["year"]] - p1[["year"]]
-  if (p2[["month"]] < p1[["month"]] ||
-      (p2[["month"]] == p1[["month"]] && p2[["day"]] < p1[["day"]])) y <- y - 1L
+  if (ed2 < add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], y * 12L)) y <- y - 1L
   if (!frac) return(as.numeric(y))
   anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], y * 12L)
   next_anchor <- add_months_ed(p1[["year"]], p1[["month"]], p1[["day"]], (y + 1L) * 12L)

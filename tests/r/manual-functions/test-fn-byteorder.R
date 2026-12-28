@@ -5,6 +5,6 @@ test_that("fn byteorder: byte order of machine", {
   ))
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
-  expect_fn_number(res, 2)
+  expect_fn_number(res, if (.Platform$endian == "little") 2 else 1)
 })
 
