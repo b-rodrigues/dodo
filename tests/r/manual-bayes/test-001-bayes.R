@@ -36,7 +36,7 @@ test_that("Bayesian manual 001 bayes: prefix fit and stored results match manual
   expect_manual_output_match(res, "Bayesian linear regression")
   expect_manual_output_match(res, "wage ~ regress\\(xb_wage,\\{sigma2\\}\\)")
   expect_manual_output_match(res, "\\{wage:age _cons\\} ~ normal\\(0,10000\\)")
-  expect_manual_output_match(res, "\\{sigma2\\} ~ igamma\\(\\.01,\\.01\\)")
+  expect_manual_output_match(res, "\\{sigma2\\} ~ igamma\\((?:0?\\.01),\\s*(?:0?\\.01)\\)")
   expect_manual_output_match(res, "Note: Default priors are used for model parameters\\.")
   expect_manual_bayes_mean(res, "^\\s*age\\s+", 0.4008591, 0.0595579)
   expect_manual_bayes_mean(res, "^\\s*_cons\\s+", 5.969069, 1.737247)

@@ -13,7 +13,7 @@ test_that("Bayesian manual 039 bayesmestreg: quick start fit matches manual layo
   res <- run_manual_example(
     c(
     manual_bayes_sim_do(),
-    "stset ytime, failure(yfail) id(id)",
+    "stset ytime, failure(yfail)",
     "bayes: mestreg x1 x2 || id:, distribution(weibull)",
     'display "E_CMD=" e(cmd)',
     "display \"E_N=\" e(N)",

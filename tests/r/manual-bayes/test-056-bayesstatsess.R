@@ -40,7 +40,8 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
       'display "ESS_SD_CT=" r(ess)[1,2]',
       'display "ESS_SD_EFF=" r(ess)[1,3]',
       'display "ESS_SD_VAR=" r(ess)[2,1]'
-    )
+    ),
+    data = "auto"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
@@ -49,8 +50,8 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
   expect_manual_output_match(res, "Efficiency summaries")
   expect_manual_output_match(res, "MCMC sample size =\\s+10,000")
   expect_manual_output_match(res, "ESS\\s+Corr\\. time\\s+Efficiency")
-  expect_manual_output_match(res, "^\\s*_cons\\s+[0-9]")
-  expect_manual_output_match(res, "^\\s*var\\s+[0-9]")
+  expect_manual_output_match(res, "^\\s*_cons\\s*(?:[|│]\\s*)?[0-9]")
+  expect_manual_output_match(res, "^\\s*var\\s*(?:[|│]\\s*)?[0-9]")
   expect_manual_output_match(res, "sd\\s*:\\s*sqrt\\(\\{var\\}\\)")
   expect_equal(manual_num(res, "ESS_MCMCSIZE"), 10000)
   expect_equal(manual_num(res, "ESS_NCHAINS"), 1)
@@ -58,16 +59,16 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
   expect_true(grepl("var", manual_tag(res, "ESS_NAMES")))
   expect_equal(manual_num(res, "ESS_ROWS"), 2)
   expect_equal(manual_num(res, "ESS_COLS"), 3)
-  expect_equal(manual_num(res, "ESS_CONS"), 971.82, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_CONS_CT"), 10.29, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_CONS_EFF"), 0.0972, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_VAR"), 1070.99, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_VAR_CT"), 9.34, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_VAR_EFF"), 0.1071, tolerance = 0.25)
+  expect_manual_num_approx(res, "ESS_CONS", 971.82, tol = 0.25 * abs(971.82))
+  expect_manual_num_approx(res, "ESS_CONS_CT", 10.29, tol = 0.25 * abs(10.29))
+  expect_manual_num_approx(res, "ESS_CONS_EFF", 0.0972, tol = 0.25 * abs(0.0972))
+  expect_manual_num_approx(res, "ESS_VAR", 1070.99, tol = 0.25 * abs(1070.99))
+  expect_manual_num_approx(res, "ESS_VAR_CT", 9.34, tol = 0.25 * abs(9.34))
+  expect_manual_num_approx(res, "ESS_VAR_EFF", 0.1071, tol = 0.25 * abs(0.1071))
   expect_equal(manual_num(res, "ESS_SD_ROWS"), 2)
   expect_true(grepl("sd", manual_tag(res, "ESS_SD_NAMES")))
-  expect_equal(manual_num(res, "ESS_SD"), 1093.85, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_SD_CT"), 9.14, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_SD_EFF"), 0.1094, tolerance = 0.25)
-  expect_equal(manual_num(res, "ESS_SD_VAR"), 1070.99, tolerance = 0.25)
+  expect_manual_num_approx(res, "ESS_SD", 1093.85, tol = 0.25 * abs(1093.85))
+  expect_manual_num_approx(res, "ESS_SD_CT", 9.14, tol = 0.25 * abs(9.14))
+  expect_manual_num_approx(res, "ESS_SD_EFF", 0.1094, tol = 0.25 * abs(0.1094))
+  expect_manual_num_approx(res, "ESS_SD_VAR", 1070.99, tol = 0.25 * abs(1070.99))
 })

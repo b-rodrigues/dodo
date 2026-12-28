@@ -24,7 +24,7 @@ test_that("Bayesian manual 069 bayesvarstable: eigenvalue stability diagnostics 
       "bayesvarstable",
       'display "VS_COMP=" r(compsize)',
       'display "VS_MCMCSIZE=" r(mcmcsize)',
-      'display "VS_PROB=" r(prob incl)',
+      'display "VS_PROB=" r(prob_incl)',
       'display "VS_ROWS=" rowsof(r(summary))',
       'display "VS_COLS=" colsof(r(summary))',
       'display "VS_MEAN1=" r(summary)[1,1]',
@@ -54,21 +54,21 @@ test_that("Bayesian manual 069 bayesvarstable: eigenvalue stability diagnostics 
   expect_manual_output_match(res, "Pr\\(eigenvalues lie inside the unit circle\\) =")
   expect_manual_output_match(res, "HPD")
   expect_manual_output_match(res, "\\[80% cred\\. interval\\]")
-  expect_manual_output_match(res, "^\\s*1\\s+[.0-9]+")
-  expect_manual_output_match(res, "^\\s*6\\s+[.0-9]+")
+  expect_manual_output_match(res, "^\\s*1\\s*(?:[|│]\\s*)?[.0-9]+")
+  expect_manual_output_match(res, "^\\s*6\\s*(?:[|│]\\s*)?[.0-9]+")
   expect_equal(manual_num(res, "VS_COMP"), 6)
   expect_equal(manual_num(res, "VS_MCMCSIZE"), 10000)
-  expect_equal(manual_num(res, "VS_PROB"), 0.9966, tolerance = 0.01)
+  expect_manual_num_approx(res, "VS_PROB", 0.9966, tol = 0.01)
   expect_equal(manual_num(res, "VS_ROWS"), 6)
   expect_equal(manual_num(res, "VS_COLS"), 6)
-  expect_equal(manual_num(res, "VS_MEAN1"), 0.7295294, tolerance = 0.05)
-  expect_equal(manual_num(res, "VS_SD1"), 0.0952871, tolerance = 0.03)
-  expect_equal(manual_num(res, "VS_MCSE1"), 0.000953, tolerance = 0.01)
-  expect_equal(manual_num(res, "VS_MED1"), 0.7272906, tolerance = 0.05)
-  expect_equal(manual_num(res, "VS_LO1"), 0.547312, tolerance = 0.05)
-  expect_equal(manual_num(res, "VS_HI1"), 0.9209245, tolerance = 0.05)
-  expect_equal(manual_num(res, "VS_MEAN6"), 0.0759403, tolerance = 0.03)
+  expect_manual_num_approx(res, "VS_MEAN1", 0.7295294, tol = 0.05)
+  expect_manual_num_approx(res, "VS_SD1", 0.0952871, tol = 0.03)
+  expect_manual_num_approx(res, "VS_MCSE1", 0.000953, tol = 0.01)
+  expect_manual_num_approx(res, "VS_MED1", 0.7272906, tol = 0.05)
+  expect_manual_num_approx(res, "VS_LO1", 0.547312, tol = 0.05)
+  expect_manual_num_approx(res, "VS_HI1", 0.9209245, tol = 0.05)
+  expect_manual_num_approx(res, "VS_MEAN6", 0.0759403, tol = 0.03)
   expect_equal(manual_num(res, "VS_HPD_ROWS"), 6)
-  expect_equal(manual_num(res, "VS_HPD_LO1"), 0.6066106, tolerance = 0.05)
-  expect_equal(manual_num(res, "VS_HPD_HI1"), 0.8490679, tolerance = 0.05)
+  expect_manual_num_approx(res, "VS_HPD_LO1", 0.6066106, tol = 0.05)
+  expect_manual_num_approx(res, "VS_HPD_HI1", 0.8490679, tol = 0.05)
 })

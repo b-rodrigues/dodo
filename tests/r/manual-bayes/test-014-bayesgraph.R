@@ -23,14 +23,15 @@ test_that("Bayesian manual 014 bayesgraph: diagnostics graph is produced and exp
       "graph export bayesgraph_trace.svg, replace",
       "bayesgraph ac _all, byparm",
       "graph export bayesgraph_ac.svg, replace"
-    )
+    ),
+    data = "auto"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74)
   expect_manual_output_match(res, "Bayesian normal regression")
-  expect_manual_output_match(res, "Metropolis- Hastings and Gibbs sampling")
+  expect_manual_output_match(res, "Metropolis(?:--|–|-\\s*)Hastings and Gibbs sampling")
   expect_manual_output_match(res, "\\{mpg:_cons\\} ~ normal\\(0,1000\\)")
   expect_manual_output_match(res, "\\{var\\} ~ igamma\\(0\\.1,0\\.1\\)")
   expect_manual_bayes_mean(res, "^\\s*_cons\\s+", 21.29231, 0.6648867)

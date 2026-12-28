@@ -64,7 +64,7 @@ test_that("Bayesian manual 051 bayespredict: beta-binomial posterior predictions
   expect_manual_output_match(res, "MCMC sample size =\\s+10,000")
   expect_manual_bayes_mean(res, "^\\s*_ysim1_1\\s+", 0.9526, 1.145899)
 
-  expect_manual_output_match(res, "^\\s*pmean\\s+1\\s+\\.?[0-9]")
+  expect_manual_output_match(res, "^\\s*pmean\\s*(?:[|│]\\s*)?1\\s+\\.?[0-9]")
   expect_equal(manual_num(res, "BP_PMEAN_N"), 1)
-  expect_equal(manual_num(res, "BP_PMEAN"), 0.9526, tolerance = 0.05)
+  expect_manual_num_approx(res, "BP_PMEAN", 0.9526, tol = 0.05)
 })

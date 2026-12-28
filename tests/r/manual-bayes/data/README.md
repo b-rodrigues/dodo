@@ -8,7 +8,7 @@ this gitignored directory.
 - Source: <https://www.stata-press.com/data/r19/r.html> (Stata Press, Stata 19
   documentation datasets; direct files are served from
   `https://www.stata-press.com/data/r19/<name>.dta`).
-- Datasets downloaded on demand: `oxygen`, `womenwage`, `bmaintro`, `coutput`,
+- Datasets downloaded on demand: `auto`, `womenwage`, `bmaintro`, `coutput`,
   `lutkepohl2`, `engel1857`, `ships`, `estatus`.
 - No StataCorp PDF/manual text is stored here; see the repository rules in
   `AGENTS.md` for the clean-room manual policy.

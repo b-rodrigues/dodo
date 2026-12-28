@@ -28,12 +28,13 @@ test_that("Bayesian manual 042 bayesmhevaluators: user log-posterior evaluator f
       'display "BE_K=" e(k)',
       'display "BE_MCMCSIZE=" e(mcmcsize)',
       'display "BE_BURNIN=" e(burnin)'
-    )
+    ),
+    data = "auto"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_manual_bayes_fit_header(res, n_obs = 74)
+  expect_manual_bayes_fit_header(res, n_obs = 74, summary_heading = "Posterior:")
   expect_manual_output_match(res, "Posterior:")
   expect_manual_output_match(res, "mpg ~ normaljeffreys\\(xb_mpg,\\{var\\}\\)")
   expect_manual_output_match(res, "Bayesian regression")

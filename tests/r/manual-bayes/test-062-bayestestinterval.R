@@ -41,7 +41,8 @@ test_that("Bayesian manual 062 bayestestinterval: interval probabilities and sto
       'display "IT_MULTI_MEAN2=" r(summary)[2,1]',
       "bayestest interval {mpg:_cons}, lower(19.992) upper(22.619) skip(5)",
       'display "IT_SKIP5=" r(skip)'
-    )
+    ),
+    data = "auto"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
@@ -50,7 +51,7 @@ test_that("Bayesian manual 062 bayestestinterval: interval probabilities and sto
   expect_manual_output_match(res, "Interval tests")
   expect_manual_output_match(res, "MCMC sample size =\\s+10,000")
   expect_manual_output_match(res, "prob1 : 19\\.992 < \\{mpg:_cons\\} < 22\\.619")
-  expect_manual_output_match(res, "^\\s*prob1\\s+[-.0-9]+")
+  expect_manual_output_match(res, "^\\s*prob1\\s*(?:[|│]\\s*)?[-.0-9]+")
   expect_manual_output_match(res, "mean : 19\\.992 < \\{mpg:_cons\\} < 22\\.619")
   expect_manual_output_match(res, "24\\.913 < \\{var\\} < 47\\.613")
   expect_equal(manual_num(res, "IT_MCMCSIZE"), 10000)
@@ -60,15 +61,15 @@ test_that("Bayesian manual 062 bayestestinterval: interval probabilities and sto
   expect_equal(manual_tag(res, "IT_NAMES"), "prob1")
   expect_equal(manual_num(res, "IT_ROWS"), 1)
   expect_equal(manual_num(res, "IT_COLS"), 3)
-  expect_equal(manual_num(res, "IT_MEAN"), 0.9496, tolerance = 0.03)
-  expect_equal(manual_num(res, "IT_SD"), 0.21878, tolerance = 0.03)
+  expect_manual_num_approx(res, "IT_MEAN", 0.9496, tol = 0.03)
+  expect_manual_num_approx(res, "IT_SD", 0.21878, tol = 0.03)
   expect_true(is.finite(manual_num(res, "IT_MCSE")) && manual_num(res, "IT_MCSE") > 0)
   expect_equal(manual_tag(res, "IT2_NAMES"), "mean")
   expect_equal(manual_tag(res, "IT3_NAMES"), "prob1")
-  expect_equal(manual_num(res, "IT3_MEAN"), 0.9034, tolerance = 0.05)
-  expect_equal(manual_num(res, "IT3_SD"), 0.29543, tolerance = 0.05)
+  expect_manual_num_approx(res, "IT3_MEAN", 0.9034, tol = 0.05)
+  expect_manual_num_approx(res, "IT3_SD", 0.29543, tol = 0.05)
   expect_equal(manual_num(res, "IT_MULTI_ROWS"), 2)
   expect_true(grepl("prob1", manual_tag(res, "IT_MULTI_NAMES")))
   expect_true(grepl("prob2", manual_tag(res, "IT_MULTI_NAMES")))
-  expect_equal(manual_num(res, "IT_MULTI_MEAN2"), 0.9502, tolerance = 0.03)
+  expect_manual_num_approx(res, "IT_MULTI_MEAN2", 0.9502, tol = 0.03)
 })

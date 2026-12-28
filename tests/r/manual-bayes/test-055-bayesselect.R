@@ -34,6 +34,18 @@ test_that("Bayesian manual 055 bayesselect: default horseshoe variable selection
   expect_manual_output_match(res, "Inclusion")
   expect_manual_bayes_mean(res, "^\\s*x10\\s+", 5.118244, 0.0870914)
   expect_manual_bayes_mean(res, "^\\s*x2\\s+", 1.18836, 0.0717654)
+  expect_manual_row_approx(
+    res, "^\\s*x10\\s+",
+    c(5.118244, 0.0870914, 0.0008709, 4.950923, 5.29129, 1.00),
+    tol = c(0.05, 0.02, 0.005, 0.05, 0.05, 0.05),
+    label = "bayesselect x10 coefficient/inclusion row"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*x2\\s+",
+    c(1.18836, 0.0717654, 0.0007421, 1.048757, 1.328171, 0.95),
+    tol = c(0.05, 0.02, 0.005, 0.05, 0.05, 0.05),
+    label = "bayesselect x2 coefficient/inclusion row"
+  )
   expect_manual_bayes_mean(res, "^\\s*_cons\\s+", 0.603351, 0.0788468)
   expect_manual_bayes_mean(res, "^\\s*sigma2\\s+", 1.16503, 0.1206306)
   expect_equal(manual_num(res, "BS_N"), 200)

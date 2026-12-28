@@ -30,7 +30,7 @@ test_that("Bayesian manual 007 bayesdsge: linear AR(1) DSGE model fits with unif
   expect_manual_bayes_fit_header(res, n_obs = 120)
   expect_equal(manual_tag(res, "DSGE_CMD"), "dsge")
   expect_manual_output_match(res, "uniform\\(0,\\s*1\\)")
-  expect_manual_output_match(res, "^\\s*rho\\s+[-.0-9]+")
+  expect_manual_output_match(res, "^\\s*rho\\s*(?:[|│]\\s*)?[-.0-9]+")
   expect_equal(manual_num(res, "DSGE_N"), 120)
   expect_equal(manual_num(res, "DSGE_MCMCSIZE"), 10000)
   expect_equal(manual_num(res, "DSGE_BURNIN"), 2500)

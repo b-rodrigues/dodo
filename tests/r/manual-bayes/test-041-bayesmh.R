@@ -20,7 +20,8 @@ test_that("Bayesian manual 041 bayesmh: normal model with fixed variance matches
       'display "BM_K=" e(k)',
       'display "BM_CLEVEL=" e(clevel)',
       'display "BM_HPD=" e(hpd)'
-    )
+    ),
+    data = "auto"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 

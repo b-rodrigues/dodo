@@ -20,7 +20,7 @@ test_that("Bayesian manual 068 bayesvar: default conjugate Minnesota-prior VAR m
       'display "VAR_BURNIN=" e(burnin)',
       'display "VAR_NCHAINS=" e(nchains)',
       'display "VAR_CLEVEL=" e(clevel)',
-      'display "VAR_NEQ=" e(n eq)'
+      'display "VAR_MLAG=" e(mlag)'
     ),
     data = "lutkepohl2"
   )
@@ -49,5 +49,5 @@ test_that("Bayesian manual 068 bayesvar: default conjugate Minnesota-prior VAR m
   expect_equal(manual_num(res, "VAR_CLEVEL"), 95)
   expect_manual_row_approx(res, "^\\s*L1\\.\\s+", c(0.4808475, 0.103581), tol = 0.02, label = "VAR dln_inv L1")
   expect_manual_row_approx(res, "^\\s*Sigma_1_1\\s+", c(0.0039149, 0.0006512), tol = 0.0003, label = "VAR Sigma_1_1")
-  expect_equal(manual_num(res, "VAR_NEQ"), 3)
+  expect_equal(manual_num(res, "VAR_MLAG"), 2)
 })

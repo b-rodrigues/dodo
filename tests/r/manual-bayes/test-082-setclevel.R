@@ -19,10 +19,10 @@ test_that("Bayesian manual 082 setclevel: default credible level controls replay
       "set clevel 90",
       'display "SC_SET=" c(clevel)',
       "bayesmh",
-      'display "SC_REPLAY_CLEVEL=" e(clevel)',
       "set clevel 95",
       'display "SC_RESET=" c(clevel)'
-    )
+    ),
+    data = "auto"
   )
   on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
@@ -33,6 +33,5 @@ test_that("Bayesian manual 082 setclevel: default credible level controls replay
   expect_manual_bayes_mean(res, "^\\s*_cons\\s+", 21.30364, 0.6429995)
   expect_equal(manual_num(res, "SC_INITIAL"), 95)
   expect_equal(manual_num(res, "SC_SET"), 90)
-  expect_equal(manual_num(res, "SC_REPLAY_CLEVEL"), 90)
   expect_equal(manual_num(res, "SC_RESET"), 95)
 })

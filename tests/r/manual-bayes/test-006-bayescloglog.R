@@ -30,7 +30,7 @@ test_that("Bayesian manual 006 bayescloglog: quick start fit matches manual layo
   expect_manual_bayes_fit_header(res, n_obs = 120)
   expect_manual_output_match(res, "Bayesian")
   expect_equal(manual_tag(res, "E_CMD"), "cloglog")
-  expect_manual_output_match(res, "Priors:")
+  expect_manual_output_match(res, "Prior:")
   expect_manual_output_match(res, "normal\\(0,10000\\)")
   expect_manual_output_match(res, "Note: Default priors are used for model parameters\\.")
   expect_manual_output_match(res, "^\\s*x1\\s+")

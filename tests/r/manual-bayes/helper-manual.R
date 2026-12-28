@@ -33,6 +33,18 @@ expect_manual_output_match <- function(res, pattern) {
   )
 }
 
+# Assert a displayed scalar is within an absolute tolerance of the manual value.
+expect_manual_num_approx <- function(res, tag, expected, tol, label = tag) {
+  got <- manual_num(res, tag)
+  expect_true(
+    is.finite(got) && abs(got - expected) <= tol,
+    info = sprintf(
+      "%s mismatch: got %s, expected %s (absolute tolerance %s)\n--- Dodo output ---\n%s",
+      label, format(got), format(expected), format(tol), res$output
+    )
+  )
+}
+
 # Assert that at least one line matching `row_pattern` contains numeric tokens
 # matching `expected` within absolute tolerance `tol` (or relative tolerance `rel_tol`).
 expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel_tol = 0, label = NULL) {
@@ -79,8 +91,9 @@ expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel
   expect_true(best_ok, info = best_msg)
 }
 
-# Extract numeric tokens from the first line matching `row_pattern`.
-manual_row_numbers <- function(res, row_pattern) {
+# Extract numeric tokens from the first line matching `row_pattern` with at
+# least `min_cols` numeric tokens.
+manual_row_numbers <- function(res, row_pattern, min_cols = 2L) {
   hits <- grep(row_pattern, res$lines, value = TRUE, perl = TRUE)
   if (length(hits) == 0L) return(numeric())
   num_re <- "-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
@@ -89,19 +102,21 @@ manual_row_numbers <- function(res, row_pattern) {
     rhs <- gsub("(?<=\\d),(?=\\d{3}\\b)", "", rhs, perl = TRUE)
     m <- gregexpr(num_re, rhs, perl = TRUE)
     vals <- as.numeric(regmatches(rhs, m)[[1]])
-    if (length(vals) >= 2L) return(vals)
+    if (length(vals) >= min_cols) return(vals)
   }
   numeric()
 }
 
-# Check that a posterior-summary row exists with at least the six reported
-# columns (mean, sd, MCSE, median, lower CrI, upper CrI) and that the posterior
-# mean is close to the manual value relative to its posterior standard
-# deviation. MCMC output is stochastic, so the mean is checked on a scale tied
-# to the reported posterior spread rather than bit-for-bit.
+# Check that a posterior-summary row exists with at least six numeric columns
+# and that the posterior mean (the first numeric column) is close to the manual
+# value relative to its posterior standard deviation. MCMC output is
+# stochastic, so the mean is checked on an absolute scale tied to the reported
+# posterior spread rather than bit-for-bit. The sixth numeric column differs
+# for bayesselect's predictor table (inclusion coefficient vs. median), so only
+# the first column is interpreted here.
 expect_manual_bayes_mean <- function(res, row_pattern, expected_mean, expected_sd,
                                      rel_sd = 0.25, label = NULL) {
-  vals <- manual_row_numbers(res, row_pattern)
+  vals <- manual_row_numbers(res, row_pattern, min_cols = 6L)
   expect_true(
     length(vals) >= 6L,
     info = paste(
@@ -113,10 +128,13 @@ expect_manual_bayes_mean <- function(res, row_pattern, expected_mean, expected_s
   if (length(vals) < 6L) return(invisible(NULL))
   expect_true(all(is.finite(vals[1:6])),
               info = paste("Non-finite posterior summary for", row_pattern))
-  expect_equal(
-    vals[[1]], expected_mean,
-    tolerance = max(rel_sd * expected_sd, 1e-6),
-    info = paste("Posterior mean mismatch for", row_pattern, "got", vals[[1]], "expected", expected_mean)
+  tol <- max(rel_sd * expected_sd, 1e-6)
+  expect_true(
+    is.finite(vals[[1]]) && abs(vals[[1]] - expected_mean) <= tol,
+    info = paste(
+      "Posterior mean mismatch for", row_pattern,
+      "got", vals[[1]], "expected", expected_mean, "(absolute tolerance", tol, ")"
+    )
   )
 }
 
@@ -124,9 +142,10 @@ expect_manual_bayes_mean <- function(res, row_pattern, expected_mean, expected_s
 expect_manual_bayes_fit_header <- function(res, n_obs = 120,
                                           iterations = "12,500",
                                           burnin = "2,500",
-                                          sample = "10,000") {
+                                          sample = "10,000",
+                                          summary_heading = "Likelihood:") {
   expect_manual_output_match(res, "Model summary")
-  expect_manual_output_match(res, "Likelihood:")
+  expect_manual_output_match(res, summary_heading)
   expect_manual_output_match(res, paste0("MCMC iterations\\s*=\\s*", iterations))
   expect_manual_output_match(res, paste0("Burn-in\\s*=\\s*", burnin))
   expect_manual_output_match(res, paste0("MCMC sample size\\s*=\\s*", sample))
@@ -143,19 +162,6 @@ expect_manual_plot_saved <- function(res, filename) {
   if (file.exists(path)) {
     expect_gt(file.info(path)$size, 0)
   }
-}
-
-# Load one of the small datasets bundled with the repository.
-manual_auto_df <- function() {
-  auto_path <- file.path(
-    rhea::repo_root(),
-    "corpus", "projects", "intro-stata-econ", "files",
-    "stata_tutorial_files", "auto.dta"
-  )
-  if (!file.exists(auto_path)) {
-    stop("Required in-repo auto.dta fixture not found: ", auto_path)
-  }
-  haven::read_dta(auto_path)
 }
 
 # Path to a Stata Press Stata 19 documentation dataset. Datasets are not
@@ -208,18 +214,11 @@ manual_data_path <- function(name) {
 run_manual_example <- function(code, data = character(), quiet = FALSE) {
   wd <- tempfile("dodo-manual-")
   dir.create(wd, recursive = TRUE)
-  # The in-repo auto.dta fixture is used by many manual examples.
-  auto_path <- file.path(
-    rhea::repo_root(),
-    "corpus", "projects", "intro-stata-econ", "files",
-    "stata_tutorial_files", "auto.dta"
-  )
-  if (file.exists(auto_path)) {
-    file.copy(auto_path, file.path(wd, "auto.dta"))
-  }
+  ok <- FALSE
+  on.exit(if (!ok) unlink(wd, recursive = TRUE), add = TRUE)
   for (name in data) {
     src <- manual_data_path(name)
-    file.copy(src, file.path(wd, basename(src)))
+    file.copy(src, file.path(wd, basename(src)), overwrite = TRUE)
   }
   script_path <- file.path(wd, "test.do")
   writeLines(code, script_path)
@@ -230,12 +229,13 @@ run_manual_example <- function(code, data = character(), quiet = FALSE) {
     extra_args = "--allow-gui-noop"
   )
   res$workdir <- wd
+  ok <- TRUE
   res
 }
 
 # Deterministic synthetic data for manual entries whose Quick start uses
 # generic variable names (y, x1, x2, ...) and has no worked example. Formulas
-# avoid random-number draws so the R oracle can reconstruct the same data.
+# avoid random-number draws so the fixture is reproducible across runs.
 manual_bayes_sim_do <- function() {
   c(
     "clear",
@@ -252,69 +252,17 @@ manual_bayes_sim_do <- function() {
     "generate ybin = mod(_n, 3) == 0",
     "generate ybin2 = mod(_n, 4) == 0",
     "generate yord = 1 + mod(_n, 4)",
-    "generate yzio = cond(mod(_n, 3) == 0, 0, mod(_n, 3))",
-    "generate ycnt = 1 + mod(_n, 5)",
-    "generate yzip = cond(mod(_n, 3) == 0, 0, 1 + mod(_n, 4))",
+    "generate yzio = cond(mod(_n, 2) == 0, 0, 1 + mod(_n, 3))",
+    "generate ycnt = 1 + mod(_n, 5) + 8*(mod(_n, 11) == 0)",
+    "generate yzip = cond(mod(_n, 3) == 0, 0, 1 + mod(_n, 4) + 8*(mod(_n, 11) == 0))",
     "generate ybeta = 0.2 + 0.6*(mod(_n, 9) + 0.5)/10",
     "generate ylow = y - 1",
     "generate yhigh = y + 1",
-    "generate ytcnt = 10 + mod(_n, 4)",
+    "generate ytcnt = 10 + mod(_n, 4) + 8*(mod(_n, 11) == 0)",
     "generate ytime = mod(_n - 1, 12) + 1",
     "generate yfail = mod(_n, 4) == 0",
     "generate yheck = y if mod(_n, 4) != 0",
     "generate yheckbin = ybin if mod(_n, 4) != 0",
     "generate yheckord = yord if mod(_n, 5) != 0"
   )
-}
-
-# R reconstruction of manual_bayes_sim_do().
-manual_bayes_sim_df <- function() {
-  n <- seq_len(120)
-  x1 <- n %% 5 - 2
-  x2 <- (n %% 7) / 7
-  y <- 20 + 2 * x1 - 1.5 * x2 + sin(n)
-  y2 <- 30 - 1.5 * x1 + 0.5 * x2 + cos(n)
-  ybin <- as.numeric(n %% 3 == 0)
-  yord <- 1 + n %% 4
-  data.frame(
-    id = ceiling(n / 6),
-    t = (n - 1) %% 6 + 1,
-    x1 = x1,
-    x2 = x2,
-    z = n %% 4,
-    z1 = ((n * 7) %% 11) / 11,
-    z2 = ((n * 13) %% 17) / 17,
-    y = y,
-    y2 = y2,
-    ybin = ybin,
-    ybin2 = as.numeric(n %% 4 == 0),
-    yord = yord,
-    yzio = ifelse(n %% 3 == 0, 0, n %% 3),
-    ycnt = 1 + n %% 5,
-    yzip = ifelse(n %% 3 == 0, 0, 1 + n %% 4),
-    ybeta = 0.2 + 0.6 * (n %% 9 + 0.5) / 10,
-    ylow = y - 1,
-    yhigh = y + 1,
-    ytcnt = 10 + n %% 4,
-    ytime = (n - 1) %% 12 + 1,
-    yfail = as.numeric(n %% 4 == 0),
-    yheck = ifelse(n %% 4 == 0, NA_real_, y),
-    yheckbin = ifelse(n %% 4 == 0, NA_real_, ybin),
-    yheckord = ifelse(n %% 5 == 0, NA_real_, yord)
-  )
-}
-
-# Basic oracle checks for the synthetic fixture.
-manual_bayes_expect_sim_data <- function(d = manual_bayes_sim_df()) {
-  expect_equal(nrow(d), 120)
-  expect_equal(length(unique(d$id)), 20)
-  expect_equal(sum(d$ybin), 40)
-  expect_equal(sum(d$yfail), 30)
-  expect_equal(sort(unique(stats::na.omit(d$yheckord))), 1:4)
-  expect_equal(length(unique(d$yord)), 4)
-  expect_true(all(d$ybeta > 0 & d$ybeta < 1))
-  expect_true(all(d$ytcnt > 5))
-  idx <- seq_len(120)
-  expect_true(all(is.na(d$yheck[idx %% 4 == 0])))
-  expect_true(all(!is.na(d$yheck[idx %% 4 != 0])))
 }
