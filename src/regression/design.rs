@@ -482,6 +482,15 @@ pub fn expand_rhs_design(
     rhs_tokens: &[String],
     est_rows: &[usize],
 ) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
+    expand_rhs_design_with_cons(dataset, rhs_tokens, est_rows, false)
+}
+
+pub fn expand_rhs_design_with_cons(
+    dataset: &Dataset,
+    rhs_tokens: &[String],
+    est_rows: &[usize],
+    has_constant: bool,
+) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
     // Collect continuous and factor variables that appear as main effects (standalone or via `##`).
     let mut main_cont_vars: Vec<String> = Vec::new();
     let mut main_factor_vars: Vec<String> = Vec::new();
@@ -534,7 +543,8 @@ pub fn expand_rhs_design(
                 })
             };
             let mut expanded = expand_hash_token(dataset, &parts, est_rows, all_levels)?;
-            if cont_parts.is_empty()
+            if has_constant
+                && cont_parts.is_empty()
                 && all_levels
                 && !token.to_ascii_lowercase().contains("bn.")
                 && expanded.len() > 1

@@ -3891,22 +3891,6 @@ impl Interpreter {
                 }
                 Ok(Flow::Normal)
             }
-            "echo" => {
-                let raw = rest.trim();
-                if raw.is_empty() {
-                    return Err(rc_err(198, "echo requires an argument"));
-                }
-                let env = self.scalar_env();
-                let cell = match evaluate(raw, &env) {
-                    Ok(c) => c,
-                    Err(_) => Cell::String(strip_quotes(raw).to_string()),
-                };
-                if !quiet {
-                    println!("value = {}", format_cell_for_display(&cell));
-                }
-                self.r_results.insert("value".to_string(), cell);
-                Ok(Flow::Normal)
-            }
             "label" | "lab" | "la" => {
                 self.exec_label(rest)?;
                 Ok(Flow::Normal)

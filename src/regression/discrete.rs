@@ -107,7 +107,8 @@ fn fit_binary_mle_impl(
         .map(|&r| wt_col.and_then(|c| dataset.rows[r][c].as_number()).unwrap_or(1.0))
         .collect();
     let n_w: f64 = wt.iter().sum();
-    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
+    let (term_names, terms) =
+        expand_rhs_design_with_cons(dataset, rhs_tokens, &est_rows, !noconstant)?;
 
     let p = terms.len() + if noconstant { 0 } else { 1 };
     if p == 0 {

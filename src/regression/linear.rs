@@ -88,7 +88,8 @@ pub fn fit_ols_with_hascons(
         return Err("no observations".to_string());
     }
 
-    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &est_rows)?;
+    let (term_names, terms) =
+        expand_rhs_design_with_cons(dataset, rhs_tokens, &est_rows, !noconstant && !hascons)?;
 
     // Normalize weights according to weight kind.
     let (eff_n, norm_w): (usize, Vec<f64>) = match weight.map(|w| w.kind) {

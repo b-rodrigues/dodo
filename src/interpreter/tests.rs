@@ -5376,6 +5376,220 @@ assert v_direct == 200 in 1
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn pr12_review_regressions() {
+    let dir = temp_dir("pr12-review");
+    let _ = fs::create_dir_all(&dir);
+    let mut interp = classroom_interpreter(dir.clone());
 
+    // 1. regress y i.a#i.b, noconstant keeps all 6 cells and matches saturated fit.
+    interp
+        .exec_snippet(
+            r#"
+clear
+input a b y
+0 0 1
+0 0 2
+0 1 3
+0 1 4
+0 2 5
+0 2 6
+1 0 7
+1 0 8
+1 1 9
+1 1 10
+1 2 11
+1 2 12
+end
+regress y i.a#i.b, noconstant
+assert colsof(e(b)) == 6
+assert e(r2) > 0.99
+regress y i.a#i.b
+assert colsof(e(b)) == 6
+"#,
+        )
+        .unwrap();
 
+    // 2. collect: by / bysort fixes (existing if, within-group sort list + gen, unsorted r(5)).
+    interp
+        .exec_snippet(
+            r#"
+clear
+input id t x
+2 20 1
+2 10 5
+1 20 3
+1 10 4
+end
+collect clear
+collect: bysort id: summarize x if x > 2
+collect: bysort id (t): generate f = t[1]
+assert f[1] == 10 & f[2] == 10 & f[3] == 10 & f[4] == 10
+"#,
+        )
+        .unwrap();
+
+    interp
+        .exec_snippet(
+            r#"
+clear
+input id x
+2 1
+1 2
+end
+"#,
+        )
+        .unwrap();
+    let err_unsorted = interp
+        .exec_snippet("collect: by id: summarize x\n")
+        .unwrap_err();
+    assert!(
+        err_unsorted.contains("not sorted") || crate::errors::split_rc(&err_unsorted).1 == Some(5),
+        "expected r(5) for unsorted collect: by, got: {err_unsorted}"
+    );
+
+    // 3. collect export overwrite protection & format validation.
+    let precious = dir.join("precious.csv");
+    fs::write(&precious, "keep,me\n1,2\n").unwrap();
+    let err_csv = interp
+        .exec_snippet("collect export precious.csv\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_csv).1,
+        Some(198),
+        "expected r(198) for unsupported csv export, got: {err_csv}"
+    );
+    assert_eq!(fs::read_to_string(&precious).unwrap(), "keep,me\n1,2\n");
+
+    let existing_txt = dir.join("existing.txt");
+    fs::write(&existing_txt, "do not overwrite").unwrap();
+    let err_exists = interp
+        .exec_snippet("collect export existing.txt\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_exists).1,
+        Some(602),
+        "expected r(602) without replace, got: {err_exists}"
+    );
+    assert_eq!(fs::read_to_string(&existing_txt).unwrap(), "do not overwrite");
+
+    // 4. Stale e() results must not leak into collect: summarize / display.
+    interp
+        .exec_snippet(
+            r#"
+clear
+input x y
+1 2
+2 5
+3 7
+4 10
+end
+regress y x
+scalar orig_r2 = e(r2)
+collect create clean_sum
+collect: summarize x
+collect levelsof result
+local lvs = s(levels)
+assert strpos("`lvs'", "_r_b") == 0
+assert strpos("`lvs'", "rmse") == 0
+assert strpos("`lvs'", "mean") > 0
+assert abs(e(r2) - scalar(orig_r2)) < 1e-12
+collect create clean_disp
+collect: display 1
+collect levelsof result
+local lvs2 = s(levels)
+assert strpos("`lvs2'", "_r_b") == 0
+assert strpos("`lvs2'", "rmse") == 0
+"#,
+        )
+        .unwrap();
+
+    // 5. Misspelled collect subcommands return r(198).
+    for bad in [
+        "collect stlye row stack\n",
+        "collect bogus\n",
+        "collect style bogus\n",
+        "collect label bogus\n",
+        "collect composite bogus\n",
+        "collect query bogus\n",
+    ] {
+        let err = interp.exec_snippet(bad).unwrap_err();
+        assert_eq!(
+            crate::errors::split_rc(&err).1,
+            Some(198),
+            "expected r(198) for `{bad}`, got: {err}"
+        );
+    }
+
+    // 6. collect save / use round-trip preserves cell nformat, composites, stars, header styles.
+    interp
+        .exec_snippet(
+            r#"
+collect clear
+collect: regress y x
+collect style cell result[_r_b], nformat(%9.4f)
+collect composite define bse = _r_b _r_se, delimiter(±) trim
+collect stars _r_p 0.05 "**" 0.1 "*", attach(_r_b)
+collect save roundtrip.stjson, replace
+collect clear
+collect use roundtrip.stjson
+"#,
+        )
+        .unwrap();
+    let rt_json = fs::read_to_string(dir.join("roundtrip.stjson")).unwrap();
+    assert!(rt_json.contains("\"%9.4f\""));
+    assert!(rt_json.contains("\"bse\""));
+    assert!(rt_json.contains("\"stars_spec\""));
+    let rt_coll = table_collect::deserialize_collection_json(&rt_json).unwrap();
+    assert_eq!(
+        rt_coll.dim_level_nformat.get(&("result".to_string(), "_r_b".to_string())).map(String::as_str),
+        Some("%9.4f")
+    );
+    assert!(rt_coll.composites.contains_key("bse"));
+    assert!(rt_coll.stars_spec.is_some());
+
+    // 7. UTF-8 invalid format returns r(120) without panic; %9.2e prints Stata exponent.
+    let err_fmt = interp
+        .exec_snippet("collect style cell, nformat(%9.2é)\n")
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_fmt).1,
+        Some(120),
+        "expected r(120) for invalid UTF-8 format, got: {err_fmt}"
+    );
+    assert_eq!(table_collect::apply_nformat("%9.2e", 7.5), "7.50e+00");
+    assert_eq!(table_collect::apply_nformat("%9.2e", -0.0), "0.00e+00");
+
+    // 8. Deeply nested .stjson returns r(610) instead of overflowing the stack.
+    let deep = format!("{}{}", "[".repeat(500), "]".repeat(500));
+    let err_deep = table_collect::deserialize_collection_json(&deep).unwrap_err();
+    assert_eq!(
+        crate::errors::split_rc(&err_deep).1,
+        Some(610),
+        "expected r(610) for deep JSON, got: {err_deep}"
+    );
+
+    // 9. PDF export uses WinAnsiEncoding, octal escapes, and multi-page pagination.
+    let mut big_text = String::from("Résumé ± 1–2\n");
+    for i in 1..=65 {
+        big_text.push_str(&format!("line {i}\n"));
+    }
+    let pdf = String::from_utf8_lossy(&table_collect::render_collection_pdf(&big_text)).into_owned();
+    assert!(pdf.contains("/Encoding /WinAnsiEncoding"));
+    assert!(pdf.contains("/Count 2"));
+    assert!(pdf.contains("\\351")); // é
+    assert!(pdf.contains("\\261")); // ±
+    assert!(pdf.contains("\\226")); // –
+
+    // 10. echo is no longer a built-in command.
+    let err_echo = interp.exec_snippet("echo 11\n").unwrap_err();
+    assert!(
+        err_echo.to_ascii_lowercase().contains("unknown")
+            || err_echo.to_ascii_lowercase().contains("not implemented")
+            || crate::errors::split_rc(&err_echo).1 == Some(199),
+        "expected unknown command error for echo, got: {err_echo}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
 

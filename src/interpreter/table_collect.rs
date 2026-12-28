@@ -191,7 +191,7 @@ enum ShowBaseMode {
 }
 
 #[derive(Debug, Clone)]
-struct CompositeDef {
+pub(super) struct CompositeDef {
     elements: Vec<String>,
     delimiter: String,
     trim: bool,
@@ -229,7 +229,7 @@ fn rule_matches_item(rule: &CellStyleRule, tags: &BTreeMap<String, String>) -> b
 }
 
 #[derive(Debug, Clone)]
-struct StarsSpec {
+pub(super) struct StarsSpec {
     p_results: Vec<String>,
     thresholds: Vec<(f64, String)>,
     attach: Vec<String>,
@@ -278,7 +278,7 @@ struct LayoutTerm {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Collection {
+pub(super) struct Collection {
     name: String,
     items: Vec<CollectionItem>,
     dim_order: HashMap<String, Vec<String>>,
@@ -286,7 +286,7 @@ struct Collection {
     level_labels: HashMap<(String, String), String>,
     header_styles: HashMap<String, HeaderStyle>,
     global_nformat: Option<String>,
-    dim_level_nformat: HashMap<(String, String), String>,
+    pub(super) dim_level_nformat: HashMap<(String, String), String>,
     global_sformat: Option<String>,
     dim_level_sformat: HashMap<(String, String), String>,
     style_name: Option<String>,
@@ -321,9 +321,9 @@ struct Collection {
     /// `collect style showbase` mode (`all`, `factor`, `off`).
     showbase: ShowBaseMode,
     /// Composite results defined via `collect composite define`.
-    composites: HashMap<String, CompositeDef>,
+    pub(super) composites: HashMap<String, CompositeDef>,
     /// Star rule defined via `collect stars`.
-    stars_spec: Option<StarsSpec>,
+    pub(super) stars_spec: Option<StarsSpec>,
     /// CI delimiter overrides (`global` and `(dim, level)`).
     global_cidelimiter: Option<String>,
     dim_level_cidelimiter: HashMap<(String, String), String>,
@@ -923,25 +923,60 @@ fn fmt_commas_fixed_f64(x: f64, decimals: usize) -> String {
     out
 }
 
-fn apply_nformat(fmt: &str, val: f64) -> String {
+fn validate_stata_nformat(fmt: &str) -> Result<(), String> {
+    let t = fmt.trim();
+    if t.is_empty() {
+        return Ok(());
+    }
+    let body = t
+        .strip_prefix('%')
+        .ok_or_else(|| rc_err(120, format!("invalid %format: {fmt}")))?;
+    if !body.is_ascii() {
+        return Err(rc_err(120, format!("invalid %format: {fmt}")));
+    }
+    let body = body.strip_prefix('-').unwrap_or(body);
+    let body_low = body.to_ascii_lowercase();
+    if body_low.starts_with('t') || body_low.ends_with('s') {
+        return Ok(());
+    }
+    let body_no_c = body_low.strip_suffix('c').unwrap_or(&body_low);
+    let (spec, conv) = match body_no_c.chars().next_back() {
+        Some(ch) => (&body_no_c[..body_no_c.len() - ch.len_utf8()], ch),
+        None => return Err(rc_err(120, format!("invalid %format: {fmt}"))),
+    };
+    if !matches!(conv, 'f' | 'g' | 'e') {
+        return Err(rc_err(120, format!("invalid %format: {fmt}")));
+    }
+    let (w_str, d_str) = match spec.split_once('.') {
+        Some((w, d)) => (w, Some(d)),
+        None => (spec, None),
+    };
+    if !w_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(rc_err(120, format!("invalid %format: {fmt}")));
+    }
+    if let Some(d) = d_str {
+        if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(rc_err(120, format!("invalid %format: {fmt}")));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn apply_nformat(fmt: &str, val: f64) -> String {
     if !val.is_finite() || val >= 8.98e307 {
         return ".".to_string();
     }
     let trimmed = fmt.trim();
     let body = trimmed.strip_prefix('%').unwrap_or(trimmed);
     let body = body.strip_prefix('-').unwrap_or(body);
-    let with_commas = body.ends_with('c') || body.ends_with('C');
-    let body = if with_commas {
-        &body[..body.len() - 1]
-    } else {
-        body
+    let (body, with_commas) = match body.chars().next_back() {
+        Some('c' | 'C') => (&body[..body.len() - 1], true),
+        _ => (body, false),
     };
-    let conv = body
-        .chars()
-        .last()
-        .unwrap_or('g')
-        .to_ascii_lowercase();
-    let spec = &body[..body.len().saturating_sub(1)];
+    let (spec, conv) = match body.chars().next_back() {
+        Some(ch) => (&body[..body.len() - ch.len_utf8()], ch.to_ascii_lowercase()),
+        None => ("", 'g'),
+    };
     let zero_pad = spec.starts_with('0');
     let (w_str, d_str) = spec.split_once('.').unwrap_or((spec, ""));
     let width: usize = w_str.parse().unwrap_or(0);
@@ -969,7 +1004,16 @@ fn apply_nformat(fmt: &str, val: f64) -> String {
                 }
             }
         }
-        'e' => format!("{val:.prec$e}"),
+        'e' => {
+            let v = if val == 0.0 { 0.0 } else { val };
+            let raw = format!("{v:.prec$e}");
+            if let Some((m, e)) = raw.split_once('e') {
+                let exp: i32 = e.parse().unwrap_or(0);
+                format!("{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+            } else {
+                raw
+            }
+        }
         _ => {
             if prec == 0 {
                 if with_commas && val >= 0.0 && val.fract() == 0.0 && val < 1e15 {
@@ -1572,12 +1616,60 @@ fn parse_format_opt_args(inner: &str) -> (String, Vec<String>) {
 fn inject_if_qualifier(cmd: &str, cond: &str) -> String {
     let (main, opts) = split_comma(cmd);
     let main_t = main.trim();
-    let with_if = format!("{main_t} if ({cond})");
+    let (cmd_word, rest) = split_word(main_t);
+    let with_if = if let Ok((body, quals)) = split_qualifiers(rest) {
+        let mut out = cmd_word.to_string();
+        if !body.trim().is_empty() {
+            out.push(' ');
+            out.push_str(body.trim());
+        }
+        if let Some(old_cond) = quals.condition {
+            out.push_str(&format!(" if ({old_cond}) & ({cond})"));
+        } else {
+            out.push_str(&format!(" if ({cond})"));
+        }
+        if let Some(in_r) = quals.in_range {
+            out.push_str(&format!(" in {in_r}"));
+        }
+        out
+    } else {
+        format!("{main_t} if ({cond})")
+    };
     if opts.trim().is_empty() {
         with_if
     } else {
         format!("{with_if}, {}", opts.trim())
     }
+}
+
+fn matrices_map_eq(
+    a: &HashMap<String, crate::matrix::StataMatrix>,
+    b: &HashMap<String, crate::matrix::StataMatrix>,
+) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (k, ma) in a {
+        let Some(mb) = b.get(k) else {
+            return false;
+        };
+        if ma.rows != mb.rows
+            || ma.cols != mb.cols
+            || ma.row_names != mb.row_names
+            || ma.col_names != mb.col_names
+            || ma.row_eqs != mb.row_eqs
+            || ma.col_eqs != mb.col_eqs
+            || ma.data.len() != mb.data.len()
+            || ma
+                .data
+                .iter()
+                .zip(mb.data.iter())
+                .any(|(x, y)| x.to_bits() != y.to_bits())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -3264,32 +3356,102 @@ fn render_collection_tex(coll: &Collection, tableonly: bool) -> String {
     out
 }
 
-fn render_collection_pdf(text: &str) -> Vec<u8> {
-    let mut stream = String::from("BT\n/F1 10 Tf\n36 756 Td\n12 TL\n");
-    for line in text.lines() {
-        let esc = line
-            .replace('\\', "\\\\")
-            .replace('(', "\\(")
-            .replace(')', "\\)");
-        stream.push_str(&format!("({esc}) Tj T*\n"));
+fn pdf_escape_winansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for ch in line.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '(' => out.push_str("\\("),
+            ')' => out.push_str("\\)"),
+            ' '..='~' => out.push(ch),
+            '€' => out.push_str("\\200"),
+            '‚' => out.push_str("\\202"),
+            'ƒ' => out.push_str("\\203"),
+            '„' => out.push_str("\\204"),
+            '…' => out.push_str("\\205"),
+            '†' => out.push_str("\\206"),
+            '‡' => out.push_str("\\207"),
+            'ˆ' => out.push_str("\\210"),
+            '‰' => out.push_str("\\211"),
+            'Š' => out.push_str("\\212"),
+            '‹' => out.push_str("\\213"),
+            'Œ' => out.push_str("\\214"),
+            'Ž' => out.push_str("\\216"),
+            '‘' => out.push_str("\\221"),
+            '’' => out.push_str("\\222"),
+            '“' => out.push_str("\\223"),
+            '”' => out.push_str("\\224"),
+            '•' => out.push_str("\\225"),
+            '–' => out.push_str("\\226"),
+            '—' => out.push_str("\\227"),
+            '˜' => out.push_str("\\230"),
+            '™' => out.push_str("\\231"),
+            'š' => out.push_str("\\232"),
+            '›' => out.push_str("\\233"),
+            'œ' => out.push_str("\\234"),
+            'ž' => out.push_str("\\236"),
+            'Ÿ' => out.push_str("\\237"),
+            '\u{00A0}'..='\u{00FF}' => out.push_str(&format!("\\{:03o}", ch as u32)),
+            'χ' => out.push_str("chi"),
+            'γ' => out.push_str("gamma"),
+            'τ' => out.push_str("tau"),
+            _ => out.push('?'),
+        }
     }
-    stream.push_str("ET\n");
-    let sb = stream.as_bytes();
+    out
+}
+
+pub(super) fn render_collection_pdf(text: &str) -> Vec<u8> {
+    const LINES_PER_PAGE: usize = 60;
+    let all_lines: Vec<&str> = text.lines().collect();
+    let chunks: Vec<&[&str]> = if all_lines.is_empty() {
+        vec![&[]]
+    } else {
+        all_lines.chunks(LINES_PER_PAGE).collect()
+    };
+    let n_pages = chunks.len();
+
+    // Object numbering:
+    //   1 = Catalog, 2 = Pages, 3 = Font (/Courier /WinAnsiEncoding),
+    //   then for each page i in 0..n_pages:
+    //     page_obj = 4 + 2*i
+    //     content_obj = 5 + 2*i
+    let kids: String = (0..n_pages)
+        .map(|i| format!("{} 0 R", 4 + 2 * i))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut objs: Vec<Vec<u8>> = vec![
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
+        format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {n_pages} >>\nendobj\n")
+            .into_bytes(),
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n".to_vec(),
+    ];
+    for (i, chunk) in chunks.iter().enumerate() {
+        let mut stream = String::from("BT\n/F1 10 Tf\n36 756 Td\n12 TL\n");
+        for line in *chunk {
+            let esc = pdf_escape_winansi(line);
+            stream.push_str(&format!("({esc}) Tj T*\n"));
+        }
+        stream.push_str("ET\n");
+        let sb = stream.as_bytes();
+        let page_id = 4 + 2 * i;
+        let content_id = 5 + 2 * i;
+        objs.push(
+            format!(
+                "{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R >> >> >>\nendobj\n"
+            )
+            .into_bytes(),
+        );
+        let mut content_obj =
+            format!("{content_id} 0 obj\n<< /Length {} >>\nstream\n", sb.len()).into_bytes();
+        content_obj.extend_from_slice(sb);
+        content_obj.extend_from_slice(b"\nendstream\nendobj\n");
+        objs.push(content_obj);
+    }
+
     let mut pdf = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.4\n");
-    let mut offsets = Vec::new();
-    let objs: Vec<Vec<u8>> = vec![
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_vec(),
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n".to_vec(),
-        {
-            let mut v = format!("4 0 obj\n<< /Length {} >>\nstream\n", sb.len()).into_bytes();
-            v.extend_from_slice(sb);
-            v.extend_from_slice(b"\nendstream\nendobj\n");
-            v
-        },
-        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n".to_vec(),
-    ];
+    let mut offsets = Vec::with_capacity(objs.len());
     for o in &objs {
         offsets.push(pdf.len());
         pdf.extend_from_slice(o);
@@ -3582,6 +3744,7 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["nformat", "format"]) {
                 let (fmt, targets) = parse_format_opt_args(&inner);
                 if !fmt.is_empty() {
+                    validate_stata_nformat(&fmt)?;
                     if targets.is_empty() {
                         global_nformat = Some(fmt);
                     } else {
@@ -3897,14 +4060,7 @@ impl Interpreter {
                 if let Some(path) = self.resolve_path(&fname).ok().filter(|p| p.is_file()) {
                     if let Ok(content) = std::fs::read_to_string(&path) {
                         if let Ok(loaded) = deserialize_collection_json(&content) {
-                            coll.global_nformat = loaded.global_nformat;
-                            coll.global_sformat = loaded.global_sformat;
-                            if coll.global_nformat.is_some() {
-                                coll.has_collect_cell_style = true;
-                            }
-                            coll.row_stack = loaded.row_stack;
-                            coll.showbase = loaded.showbase;
-                            coll.cons_first = loaded.cons_first;
+                            apply_loaded_style(&mut coll, &loaded, false);
                         }
                     }
                 }
@@ -4788,19 +4944,73 @@ impl Interpreter {
                         sort_flag = true;
                     }
                 }
-                let group_part = if let Some(open) = find_top_level_char(by_vars_part, '(') {
-                    &by_vars_part[..open]
+                let (group_part, within_part) = if let Some(open) = find_top_level_char(by_vars_part, '(') {
+                    let close = by_vars_part
+                        .rfind(')')
+                        .ok_or_else(|| rc_err(198, format!("unclosed '(' in by prefix: {by_vars_part}")))?;
+                    if !by_vars_part[close + 1..].trim().is_empty() {
+                        return Err(rc_err(198, format!("unexpected text after by sort list: {by_vars_part}")));
+                    }
+                    (&by_vars_part[..open], &by_vars_part[open + 1..close])
                 } else {
-                    by_vars_part
+                    (by_vars_part, "")
                 };
                 let by_var_names: Vec<String> = group_part
                     .split_whitespace()
                     .map(|s| s.to_string())
                     .filter(|s| !s.is_empty())
                     .collect();
+                let within_var_names: Vec<String> = within_part
+                    .split_whitespace()
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+
+                let eff_quiet = quiet || opt_quietly;
+                let inner_word = command_word(inner_cmd).trim_end_matches(',').to_ascii_lowercase();
+                let direct_group_aware = matches!(
+                    inner_word.as_str(),
+                    "gen"
+                        | "generate"
+                        | "g"
+                        | "ge"
+                        | "replace"
+                        | "rep"
+                        | "egen"
+                        | "drop"
+                        | "keep"
+                        | "assert"
+                        | "ipolate"
+                );
+                const E_SENTINEL: &str = "__dodo_e_stale_sentinel__";
+                if direct_group_aware && !by_var_names.is_empty() && !inner_cmd.is_empty() {
+                    let prev_e = self.e_results.clone();
+                    let prev_em = self.e_matrices.clone();
+                    self.e_results.insert(E_SENTINEL.to_string(), Cell::Number(0.0));
+                    self.r_results.clear();
+                    self.r_matrices.clear();
+                    let cmd_res = self.exec_by(after_first, do_sort, eff_quiet);
+                    let sentinel_cleared = self.e_results.remove(E_SENTINEL).is_none();
+                    cmd_res?;
+                    let include_e = sentinel_cleared
+                        || self.e_results != prev_e
+                        || !matrices_map_eq(&self.e_matrices, &prev_em)
+                        || self.r_matrices.contains_key("table");
+                    self.ingest_command_results(
+                        &target_name,
+                        explist_str,
+                        &user_tags,
+                        inner_cmd,
+                        true,
+                        include_e,
+                    );
+                    self.set_s_results_pairs(&[("collection", target_name)]);
+                    return Ok(());
+                }
 
                 if !by_var_names.is_empty() && !inner_cmd.is_empty() {
                     let mut group_cols = Vec::new();
+                    let mut sort_cols = Vec::new();
                     let mut group_var_labels = Vec::new();
                     let mut group_val_labels: Vec<HashMap<String, String>> = Vec::new();
                     let groups: Vec<Vec<Cell>> = {
@@ -4811,6 +5021,7 @@ impl Interpreter {
                         for name in &by_var_names {
                             let col = ds.column_index(name)?;
                             group_cols.push(col);
+                            sort_cols.push(col);
                             let var = &ds.variables[col];
                             let vlbl = if var.label.is_empty() {
                                 var.name.clone()
@@ -4835,10 +5046,26 @@ impl Interpreter {
                             }
                             group_val_labels.push(vlmap);
                         }
+                        for name in &within_var_names {
+                            let col = ds.column_index(name)?;
+                            sort_cols.push(col);
+                        }
                         if sort_flag {
                             let keys: Vec<(usize, bool)> =
-                                group_cols.iter().map(|&c| (c, true)).collect();
+                                sort_cols.iter().map(|&c| (c, true)).collect();
                             ds.sort_rows(&keys);
+                        } else {
+                            for pair in ds.rows.windows(2) {
+                                for &col in &group_cols {
+                                    match crate::dataset::compare_cells(&pair[0][col], &pair[1][col]) {
+                                        std::cmp::Ordering::Greater => {
+                                            return Err(rc_err(5, "not sorted"));
+                                        }
+                                        std::cmp::Ordering::Equal => {}
+                                        std::cmp::Ordering::Less => break,
+                                    }
+                                }
+                            }
                         }
                         let mut seen: Vec<Vec<Cell>> = Vec::new();
                         for row in &ds.rows {
@@ -4851,7 +5078,6 @@ impl Interpreter {
                         seen
                     };
 
-                    let eff_quiet = quiet || opt_quietly;
                     for (g_idx, key) in groups.iter().enumerate() {
                         let mut cond_parts = Vec::new();
                         let mut g_tags = user_tags.clone();
@@ -4871,15 +5097,25 @@ impl Interpreter {
                             cond_parts.push(cond);
                         }
                         let eff_cmd = inject_if_qualifier(inner_cmd, &cond_parts.join(" & "));
+                        let prev_e = self.e_results.clone();
+                        let prev_em = self.e_matrices.clone();
+                        self.e_results.insert(E_SENTINEL.to_string(), Cell::Number(0.0));
                         self.r_results.clear();
                         self.r_matrices.clear();
-                        self.exec_command_line(&eff_cmd, eff_quiet)?;
+                        let cmd_res = self.exec_command_line(&eff_cmd, eff_quiet);
+                        let sentinel_cleared = self.e_results.remove(E_SENTINEL).is_none();
+                        cmd_res?;
+                        let include_e = sentinel_cleared
+                            || self.e_results != prev_e
+                            || !matrices_map_eq(&self.e_matrices, &prev_em)
+                            || self.r_matrices.contains_key("table");
                         self.ingest_command_results(
                             &target_name,
                             explist_str,
                             &g_tags,
                             inner_cmd,
                             g_idx == 0,
+                            include_e,
                         );
                     }
 
@@ -4906,10 +5142,27 @@ impl Interpreter {
         }
 
         // Standard (non-`by`) command execution
+        const E_SENTINEL: &str = "__dodo_e_stale_sentinel__";
+        let prev_e = self.e_results.clone();
+        let prev_em = self.e_matrices.clone();
+        self.e_results.insert(E_SENTINEL.to_string(), Cell::Number(0.0));
         self.r_results.clear();
         self.r_matrices.clear();
-        self.exec_command_line(target_cmd, quiet || opt_quietly)?;
-        self.ingest_command_results(&target_name, explist_str, &user_tags, target_cmd, true);
+        let cmd_res = self.exec_command_line(target_cmd, quiet || opt_quietly);
+        let sentinel_cleared = self.e_results.remove(E_SENTINEL).is_none();
+        cmd_res?;
+        let include_e = sentinel_cleared
+            || self.e_results != prev_e
+            || !matrices_map_eq(&self.e_matrices, &prev_em)
+            || self.r_matrices.contains_key("table");
+        self.ingest_command_results(
+            &target_name,
+            explist_str,
+            &user_tags,
+            target_cmd,
+            true,
+            include_e,
+        );
         self.set_s_results_pairs(&[("collection", target_name)]);
         Ok(())
     }
@@ -4921,10 +5174,11 @@ impl Interpreter {
         extra_tags: &[(String, String)],
         command_str: &str,
         record_autolevels: bool,
+        include_e: bool,
     ) {
         let is_collect_get = command_str.trim().is_empty();
         let cmd_word = split_word(command_str.trim()).0.to_ascii_lowercase();
-        let has_e = !self.e_results.is_empty() || self.r_matrices.contains_key("table");
+        let has_e = include_e && (!self.e_results.is_empty() || self.r_matrices.contains_key("table"));
         let prog_class = if has_e {
             "eclass"
         } else if !self.r_results.is_empty() {
@@ -5063,7 +5317,7 @@ impl Interpreter {
             }
         }
 
-        let rtab_opt = if selective_get {
+        let rtab_opt = if selective_get || !include_e {
             None
         } else {
             self.r_matrices.get("table").cloned().or_else(|| {
@@ -5110,7 +5364,7 @@ impl Interpreter {
                 Some(m)
             })
         };
-        let e_scalars: Vec<(String, f64)> = if selective_get {
+        let e_scalars: Vec<(String, f64)> = if selective_get || !include_e {
             Vec::new()
         } else {
             self.e_results
@@ -5118,7 +5372,7 @@ impl Interpreter {
                 .filter_map(|(k, v)| v.as_number().map(|n| (k.clone(), n)))
                 .collect()
         };
-        let e_strings: Vec<(String, String)> = if selective_get {
+        let e_strings: Vec<(String, String)> = if selective_get || !include_e {
             Vec::new()
         } else {
             self.e_results
@@ -6122,7 +6376,12 @@ impl Interpreter {
                             }
                             Some(out.trim_end_matches('\n').to_string())
                         }
-                        _ => None,
+                        _ => {
+                            return Err(rc_err(
+                                198,
+                                format!("unknown collect label subcommand '{kind}'"),
+                            ));
+                        }
                     };
                     Ok((cname, out))
                 })?;
@@ -6241,28 +6500,7 @@ impl Interpreter {
                         COLLECTIONS.with(|store| {
                             let mut st = store.borrow_mut();
                             if let Some(coll) = st.collections.get_mut(&target_name) {
-                                coll.global_nformat = loaded.global_nformat;
-                                coll.global_sformat = loaded.global_sformat;
-                                if coll.global_nformat.is_some() {
-                                    coll.has_collect_cell_style = true;
-                                }
-                                coll.row_stack = loaded.row_stack;
-                                coll.showbase = loaded.showbase;
-                                coll.cons_first = loaded.cons_first;
-                                if layout_opt || replace {
-                                    if !loaded.raw_rowspec.is_empty() {
-                                        coll.raw_rowspec = loaded.raw_rowspec.clone();
-                                        coll.layout_rows = parse_collect_layout_spec(&loaded.raw_rowspec);
-                                    }
-                                    if !loaded.raw_colspec.is_empty() {
-                                        coll.raw_colspec = loaded.raw_colspec.clone();
-                                        coll.layout_cols = parse_collect_layout_spec(&loaded.raw_colspec);
-                                    }
-                                    if !loaded.raw_tabspec.is_empty() {
-                                        coll.raw_tabspec = loaded.raw_tabspec.clone();
-                                        coll.layout_tabs = parse_collect_layout_spec(&loaded.raw_tabspec);
-                                    }
-                                }
+                                apply_loaded_style(coll, &loaded, layout_opt || replace);
                             }
                         });
                     } else {
@@ -6376,6 +6614,7 @@ impl Interpreter {
                                 if let Some(inner) = parse_paren_option(opt, &["nformat"]) {
                                     let f = strip_quotes(inner.trim()).to_string();
                                     if !f.is_empty() {
+                                        validate_stata_nformat(&f)?;
                                         nfmt = Some(f);
                                     }
                                 } else if let Some(inner) = parse_paren_option(opt, &["sformat"]) {
@@ -6831,7 +7070,12 @@ impl Interpreter {
                             }
                             Ok(cname)
                         }
-                        _ => Ok(cname),
+                        "docx" | "pdf" | "xlsx" | "md" => Ok(cname),
+                        "" => Err(rc_err(198, "collect style requires a subcommand")),
+                        other => Err(rc_err(
+                            198,
+                            format!("unknown collect style subcommand '{other}'"),
+                        )),
                     }
                 })?;
                 style_s_pairs.insert(0, ("collection", cname));
@@ -7121,7 +7365,7 @@ impl Interpreter {
                     }
                 }
                 let target_name = self.ensure_target_collection(name_override.as_deref(), false);
-                self.ingest_command_results(&target_name, explist_str, &user_tags, "", true);
+                self.ingest_command_results(&target_name, explist_str, &user_tags, "", true, true);
                 self.set_s_results_pairs(&[("collection", target_name)]);
                 Ok(())
             }
@@ -7321,8 +7565,15 @@ impl Interpreter {
                             ("halign", coll.putpdf_halign),
                         ]);
                     }
-                    _ => {
+                    "row" | "column" | "table" | "cons" | "_cons" | "composite" | "cell"
+                    | "header" => {
                         self.set_s_results_pairs(&[("collection", cname)]);
+                    }
+                    other => {
+                        return Err(rc_err(
+                            198,
+                            format!("unknown collect query subcommand '{other}'"),
+                        ));
                     }
                 }
                 Ok(())
@@ -7335,11 +7586,13 @@ impl Interpreter {
                 }
                 let mut name_override: Option<String> = None;
                 let mut append = false;
+                let mut replace = false;
                 let mut tableonly = false;
                 let mut noisily = false;
                 let mut as_fmt: Option<String> = None;
                 let mut sheet_name: Option<String> = None;
                 let mut dofile: Option<String> = None;
+                let mut dofile_replace = false;
                 for opt in split_option_tokens(opts) {
                     if let Some(n) = parse_paren_option(&opt, &["name"]) {
                         name_override = Some(strip_quotes(n.trim()).to_string());
@@ -7348,11 +7601,20 @@ impl Interpreter {
                     } else if let Some(s) = parse_paren_option(&opt, &["sheet"]) {
                         sheet_name = Some(strip_quotes(s.trim()).to_string());
                     } else if let Some(d) = parse_paren_option(&opt, &["dofile"]) {
-                        let mut df = strip_quotes(d.trim()).to_string();
+                        let (df_part, df_opts) = split_comma(&d);
+                        let mut df = strip_quotes(df_part.trim()).to_string();
                         if !df.to_ascii_lowercase().ends_with(".do") {
                             df.push_str(".do");
                         }
+                        if split_option_tokens(df_opts)
+                            .iter()
+                            .any(|o| o.eq_ignore_ascii_case("replace"))
+                        {
+                            dofile_replace = true;
+                        }
                         dofile = Some(df);
+                    } else if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
                     } else if opt.eq_ignore_ascii_case("append") {
                         append = true;
                     } else if opt.eq_ignore_ascii_case("tableonly") {
@@ -7374,6 +7636,21 @@ impl Interpreter {
                         .unwrap_or("txt")
                         .to_ascii_lowercase()
                 });
+                if !matches!(
+                    ext.as_str(),
+                    "xlsx" | "xls" | "docx" | "pdf" | "html" | "htm" | "tex" | "txt" | "smcl" | "md"
+                ) {
+                    return Err(rc_err(
+                        198,
+                        format!("collect export: unsupported file format '{ext}'"),
+                    ));
+                }
+                if append && matches!(ext.as_str(), "xlsx" | "xls" | "docx" | "pdf") {
+                    return Err(rc_err(
+                        198,
+                        format!("collect export: append is not supported for '{ext}'"),
+                    ));
+                }
                 let coll = COLLECTIONS.with(|store| {
                     let st = store.borrow();
                     let target = name_override.as_deref().unwrap_or(&st.current);
@@ -7384,8 +7661,17 @@ impl Interpreter {
                 })?;
                 let coll_name = coll.name.clone();
                 let path = self.resolve_path(&filename)?;
+                if path.exists() && !replace && !append {
+                    return Err(rc_err(602, format!("file {filename} already exists")));
+                }
+                if let Some(ref df) = dofile {
+                    let df_path = self.resolve_path(df)?;
+                    if df_path.exists() && !dofile_replace && !replace {
+                        return Err(rc_err(602, format!("file {df} already exists")));
+                    }
+                }
                 match ext.as_str() {
-                    "xlsx" => {
+                    "xlsx" | "xls" => {
                         let has_subset = term_has_subset_filter(&coll.layout_rows)
                             || term_has_subset_filter(&coll.layout_cols);
                         let (cols, rows, body_cells, row_labels, _, _) =
@@ -7469,6 +7755,38 @@ impl Interpreter {
                             render_collection_html(&coll, tableonly)
                         } else if ext == "tex" {
                             render_collection_tex(&coll, tableonly)
+                        } else if ext == "md" {
+                            let has_subset = term_has_subset_filter(&coll.layout_rows)
+                                || term_has_subset_filter(&coll.layout_cols);
+                            let (cols, rows, body_cells, row_labels, _, _) =
+                                build_panel_grid(&coll, false, &BTreeMap::new(), has_subset);
+                            let mut md = String::new();
+                            if let Some(ref t) = coll.title {
+                                if !t.is_empty() {
+                                    md.push_str(&format!("{t}\n\n"));
+                                }
+                            }
+                            let hdr: Vec<String> = std::iter::once(String::new())
+                                .chain(cols.iter().map(|c| c.headers.last().cloned().unwrap_or_default()))
+                                .collect();
+                            md.push_str(&format!("| {} |\n", hdr.join(" | ")));
+                            md.push_str(&format!(
+                                "| {} |\n",
+                                std::iter::repeat_n("---", hdr.len()).collect::<Vec<_>>().join(" | ")
+                            ));
+                            for (i, row) in rows.iter().enumerate() {
+                                if row.is_header && row.label.is_empty() && row.tags.is_empty() {
+                                    continue;
+                                }
+                                let mut cells = vec![row_labels[i].clone()];
+                                if row.is_header {
+                                    cells.extend(vec![String::new(); cols.len()]);
+                                } else {
+                                    cells.extend(body_cells[i].clone());
+                                }
+                                md.push_str(&format!("| {} |\n", cells.join(" | ")));
+                            }
+                            md
                         } else {
                             format!("{}\n", render_collection(&coll, false, false))
                         };
@@ -8045,7 +8363,13 @@ impl Interpreter {
                                 list.retain(|x| x != &comp_name);
                             }
                         }
-                        _ => {}
+                        "list" | "query" => {}
+                        other => {
+                            return Err(rc_err(
+                                198,
+                                format!("unknown collect composite subcommand '{other}'"),
+                            ));
+                        }
                     }
                     Ok(coll.name.clone())
                 })?;
@@ -8387,7 +8711,11 @@ impl Interpreter {
                 ]);
                 Ok(())
             }
-            _ => Ok(()),
+            "" => Err(rc_err(198, "collect requires a subcommand")),
+            other => Err(rc_err(
+                198,
+                format!("unknown collect subcommand '{other}'"),
+            )),
         }
     }
 }
@@ -8677,6 +9005,134 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+fn apply_loaded_style(dst: &mut Collection, src: &Collection, include_layout: bool) {
+    dst.style_name = src.style_name.clone();
+    dst.has_collect_cell_style = src.has_collect_cell_style || src.global_nformat.is_some() || !src.dim_level_nformat.is_empty() || !src.cell_rules.is_empty();
+    dst.global_nformat = src.global_nformat.clone();
+    dst.global_sformat = src.global_sformat.clone();
+    dst.global_cidelimiter = src.global_cidelimiter.clone();
+    dst.global_minimum = src.global_minimum;
+    dst.dim_level_nformat = src.dim_level_nformat.clone();
+    dst.dim_level_sformat = src.dim_level_sformat.clone();
+    dst.dim_level_cidelimiter = src.dim_level_cidelimiter.clone();
+    dst.dim_level_minimum = src.dim_level_minimum.clone();
+    dst.dim_level_halign = src.dim_level_halign.clone();
+    dst.cell_rules = src.cell_rules.clone();
+    dst.header_styles = src.header_styles.clone();
+    dst.dim_level_header_hide = src.dim_level_header_hide.clone();
+    dst.dim_level_header_show = src.dim_level_header_show.clone();
+    dst.header_title_mode = src.header_title_mode.clone();
+    dst.fvlevels_hide = src.fvlevels_hide;
+    dst.composites = src.composites.clone();
+    dst.stars_spec = src.stars_spec.clone();
+    dst.autolevels = src.autolevels.clone();
+    dst.row_stack = src.row_stack;
+    dst.row_split = src.row_split;
+    dst.row_nobinder = src.row_nobinder;
+    dst.row_titles_stack = src.row_titles_stack;
+    dst.row_delimiter = src.row_delimiter.clone();
+    dst.row_binder = src.row_binder.clone();
+    dst.table_dimdelimiter = src.table_dimdelimiter.clone();
+    dst.showbase = src.showbase;
+    dst.showempty = src.showempty;
+    dst.showomit = src.showomit;
+    dst.cons_first = src.cons_first;
+    dst.col_dups = src.col_dups.clone();
+    dst.col_delimiter = src.col_delimiter.clone();
+    dst.col_binder = src.col_binder.clone();
+    dst.col_extraspace = src.col_extraspace;
+    dst.html_useth = src.html_useth;
+    dst.html_bcollapse = src.html_bcollapse;
+    dst.tex_centering = src.tex_centering;
+    dst.tex_begintable = src.tex_begintable;
+    dst.smcl_wrapnotes = src.smcl_wrapnotes;
+    dst.txt_wrapnotes = src.txt_wrapnotes;
+    dst.putdocx_width = src.putdocx_width.clone();
+    dst.putdocx_halign = src.putdocx_halign.clone();
+    dst.putdocx_layout = src.putdocx_layout.clone();
+    dst.putpdf_width = src.putpdf_width.clone();
+    dst.putpdf_halign = src.putpdf_halign.clone();
+    dst.notes_bold = src.notes_bold;
+    dst.notes_latex = src.notes_latex.clone();
+    dst.title_bold = src.title_bold;
+    dst.title_latex = src.title_latex.clone();
+    if include_layout {
+        if !src.raw_rowspec.is_empty() {
+            dst.raw_rowspec = src.raw_rowspec.clone();
+            dst.layout_rows = parse_collect_layout_spec(&src.raw_rowspec);
+        }
+        if !src.raw_colspec.is_empty() {
+            dst.raw_colspec = src.raw_colspec.clone();
+            dst.layout_cols = parse_collect_layout_spec(&src.raw_colspec);
+        }
+        if !src.raw_tabspec.is_empty() {
+            dst.raw_tabspec = src.raw_tabspec.clone();
+            dst.layout_tabs = parse_collect_layout_spec(&src.raw_tabspec);
+        }
+    }
+}
+
+fn json_opt_str(v: Option<&str>) -> String {
+    v.map(json_escape).unwrap_or_else(|| "null".to_string())
+}
+
+fn json_opt_f64(v: Option<f64>) -> String {
+    v.filter(|x| x.is_finite())
+        .map(|x| format!("{x}"))
+        .unwrap_or_else(|| "null".to_string())
+}
+
+fn json_pair_map(map: &HashMap<(String, String), String>) -> String {
+    let mut entries: Vec<(&(String, String), &String)> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries
+        .into_iter()
+        .map(|((d, l), v)| format!("[{}, {}, {}]", json_escape(d), json_escape(l), json_escape(v)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn json_pair_f64_map(map: &HashMap<(String, String), f64>) -> String {
+    let mut entries: Vec<(&(String, String), &f64)> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries
+        .into_iter()
+        .filter(|(_, v)| v.is_finite())
+        .map(|((d, l), v)| format!("[{}, {}, {v}]", json_escape(d), json_escape(l)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn json_pair_set(set: &std::collections::HashSet<(String, String)>) -> String {
+    let mut entries: Vec<&(String, String)> = set.iter().collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|(d, l)| format!("[{}, {}]", json_escape(d), json_escape(l)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn json_str_set(set: &std::collections::HashSet<String>) -> String {
+    let mut entries: Vec<&String> = set.iter().collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|s| json_escape(s))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn json_str_map(map: &HashMap<String, String>) -> String {
+    let mut entries: Vec<(&String, &String)> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries
+        .into_iter()
+        .map(|(k, v)| format!("{}: {}", json_escape(k), json_escape(v)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn serialize_collection_json(coll: &Collection) -> String {
     let mut out = String::new();
     out.push_str("{\n");
@@ -8684,28 +9140,144 @@ fn serialize_collection_json(coll: &Collection) -> String {
     out.push_str(&format!("  \"raw_rowspec\": {},\n", json_escape(&coll.raw_rowspec)));
     out.push_str(&format!("  \"raw_colspec\": {},\n", json_escape(&coll.raw_colspec)));
     out.push_str(&format!("  \"raw_tabspec\": {},\n", json_escape(&coll.raw_tabspec)));
-    out.push_str(&format!(
-        "  \"global_nformat\": {},\n",
-        coll.global_nformat
-            .as_deref()
-            .map(json_escape)
-            .unwrap_or_else(|| "null".to_string())
-    ));
-    out.push_str(&format!(
-        "  \"global_sformat\": {},\n",
-        coll.global_sformat
-            .as_deref()
-            .map(json_escape)
-            .unwrap_or_else(|| "null".to_string())
-    ));
-    out.push_str(&format!(
-        "  \"title\": {},\n",
-        coll.title
-            .as_deref()
-            .map(json_escape)
-            .unwrap_or_else(|| "null".to_string())
-    ));
+    out.push_str(&format!("  \"style_name\": {},\n", json_opt_str(coll.style_name.as_deref())));
+    out.push_str(&format!("  \"has_collect_cell_style\": {},\n", coll.has_collect_cell_style));
+    out.push_str(&format!("  \"is_from_collect\": {},\n", coll.is_from_collect));
+    out.push_str(&format!("  \"nototals\": {},\n", coll.nototals));
+    out.push_str(&format!("  \"zerocounts\": {},\n", coll.zerocounts));
+    out.push_str(&format!("  \"global_nformat\": {},\n", json_opt_str(coll.global_nformat.as_deref())));
+    out.push_str(&format!("  \"global_sformat\": {},\n", json_opt_str(coll.global_sformat.as_deref())));
+    out.push_str(&format!("  \"global_cidelimiter\": {},\n", json_opt_str(coll.global_cidelimiter.as_deref())));
+    out.push_str(&format!("  \"global_minimum\": {},\n", json_opt_f64(coll.global_minimum)));
+    out.push_str(&format!("  \"dim_level_nformat\": [{}],\n", json_pair_map(&coll.dim_level_nformat)));
+    out.push_str(&format!("  \"dim_level_sformat\": [{}],\n", json_pair_map(&coll.dim_level_sformat)));
+    out.push_str(&format!("  \"dim_level_cidelimiter\": [{}],\n", json_pair_map(&coll.dim_level_cidelimiter)));
+    out.push_str(&format!("  \"dim_level_minimum\": [{}],\n", json_pair_f64_map(&coll.dim_level_minimum)));
+    out.push_str(&format!("  \"dim_level_halign\": [{}],\n", json_pair_map(&coll.dim_level_halign)));
+    let rules_json = coll
+        .cell_rules
+        .iter()
+        .map(|r| {
+            let factors = r
+                .factors
+                .iter()
+                .map(|(d, lvs)| {
+                    let lv_s = lvs.iter().map(|l| json_escape(l)).collect::<Vec<_>>().join(", ");
+                    format!("[{}, [{lv_s}]]", json_escape(d))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let max_json = match &r.maximum {
+                Some((mv, ml)) if mv.is_finite() => format!("[{mv}, {}]", json_escape(ml)),
+                _ => "null".to_string(),
+            };
+            format!(
+                "{{\"factors\": [{factors}], \"nformat\": {}, \"sformat\": {}, \"cidelimiter\": {}, \"minimum\": {}, \"maximum\": {max_json}}}",
+                json_opt_str(r.nformat.as_deref()),
+                json_opt_str(r.sformat.as_deref()),
+                json_opt_str(r.cidelimiter.as_deref()),
+                json_opt_f64(r.minimum),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("  \"cell_rules\": [{rules_json}],\n"));
+    let mut hs_entries: Vec<(&String, &HeaderStyle)> = coll.header_styles.iter().collect();
+    hs_entries.sort_by(|a, b| a.0.cmp(b.0));
+    let hs_json = hs_entries
+        .into_iter()
+        .map(|(d, hs)| {
+            let lm = match hs.level_mode {
+                LevelDisplayMode::Default => "default",
+                LevelDisplayMode::Label => "label",
+                LevelDisplayMode::Value => "value",
+                LevelDisplayMode::Hide => "hide",
+            };
+            let st = match hs.show_title {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "null",
+            };
+            format!("{}: {{\"level_mode\": {}, \"show_title\": {st}}}", json_escape(d), json_escape(lm))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("  \"header_styles\": {{{hs_json}}},\n"));
+    out.push_str(&format!("  \"dim_level_header_hide\": [{}],\n", json_pair_set(&coll.dim_level_header_hide)));
+    out.push_str(&format!("  \"dim_level_header_show\": [{}],\n", json_pair_set(&coll.dim_level_header_show)));
+    out.push_str(&format!("  \"header_title_mode\": {{{}}},\n", json_str_map(&coll.header_title_mode)));
+    out.push_str(&format!("  \"fvlevels_hide\": {},\n", coll.fvlevels_hide));
+    let mut comp_entries: Vec<(&String, &CompositeDef)> = coll.composites.iter().collect();
+    comp_entries.sort_by(|a, b| a.0.cmp(b.0));
+    let comp_json = comp_entries
+        .into_iter()
+        .map(|(k, c)| {
+            let els = c.elements.iter().map(|e| json_escape(e)).collect::<Vec<_>>().join(", ");
+            format!(
+                "{}: {{\"elements\": [{els}], \"delimiter\": {}, \"trim\": {}, \"override_style\": {}}}",
+                json_escape(k),
+                json_escape(&c.delimiter),
+                c.trim,
+                c.override_style
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("  \"composites\": {{{comp_json}}},\n"));
+    let stars_json = match &coll.stars_spec {
+        Some(sp) => {
+            let pr = sp.p_results.iter().map(|s| json_escape(s)).collect::<Vec<_>>().join(", ");
+            let th = sp
+                .thresholds
+                .iter()
+                .filter(|(v, _)| v.is_finite())
+                .map(|(v, l)| format!("[{v}, {}]", json_escape(l)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let at = sp.attach.iter().map(|s| json_escape(s)).collect::<Vec<_>>().join(", ");
+            format!(
+                "{{\"p_results\": [{pr}], \"thresholds\": [{th}], \"attach\": [{at}], \"dimension\": {}, \"shownote\": {}}}",
+                sp.dimension, sp.shownote
+            )
+        }
+        None => "null".to_string(),
+    };
+    out.push_str(&format!("  \"stars_spec\": {stars_json},\n"));
+    let mut auto_entries: Vec<(&String, &Vec<String>)> = coll.autolevels.iter().collect();
+    auto_entries.sort_by(|a, b| a.0.cmp(b.0));
+    let auto_json = auto_entries
+        .into_iter()
+        .map(|(k, lvs)| {
+            let vs = lvs.iter().map(|v| json_escape(v)).collect::<Vec<_>>().join(", ");
+            format!("{}: [{vs}]", json_escape(k))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("  \"autolevels\": {{{auto_json}}},\n"));
+    let mut base_entries: Vec<(&String, &BaseKind)> = coll.base_colnames.iter().collect();
+    base_entries.sort_by(|a, b| a.0.cmp(b.0));
+    let base_json = base_entries
+        .into_iter()
+        .map(|(k, bk)| {
+            let bks = match bk {
+                BaseKind::Factor => "factor",
+                BaseKind::Interaction => "interaction",
+            };
+            format!("{}: {}", json_escape(k), json_escape(bks))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("  \"base_colnames\": {{{base_json}}},\n"));
+    out.push_str(&format!("  \"empty_colnames\": [{}],\n", json_str_set(&coll.empty_colnames)));
+    out.push_str(&format!("  \"omit_colnames\": [{}],\n", json_str_set(&coll.omit_colnames)));
+    out.push_str(&format!("  \"title\": {},\n", json_opt_str(coll.title.as_deref())));
     out.push_str(&format!("  \"row_stack\": {},\n", coll.row_stack));
+    out.push_str(&format!("  \"row_split\": {},\n", coll.row_split));
+    out.push_str(&format!("  \"row_nobinder\": {},\n", coll.row_nobinder));
+    out.push_str(&format!("  \"row_titles_stack\": {},\n", coll.row_titles_stack));
+    out.push_str(&format!("  \"row_delimiter\": {},\n", json_opt_str(coll.row_delimiter.as_deref())));
+    out.push_str(&format!("  \"row_binder\": {},\n", json_opt_str(coll.row_binder.as_deref())));
+    out.push_str(&format!("  \"table_dimdelimiter\": {},\n", json_escape(&coll.table_dimdelimiter)));
     out.push_str(&format!(
         "  \"showbase\": {},\n",
         json_escape(match coll.showbase {
@@ -8714,6 +9286,28 @@ fn serialize_collection_json(coll: &Collection) -> String {
             ShowBaseMode::Off => "off",
         })
     ));
+    out.push_str(&format!("  \"showempty\": {},\n", coll.showempty));
+    out.push_str(&format!("  \"showomit\": {},\n", coll.showomit));
+    out.push_str(&format!("  \"cons_first\": {},\n", coll.cons_first));
+    out.push_str(&format!("  \"col_dups\": {},\n", json_escape(&coll.col_dups)));
+    out.push_str(&format!("  \"col_delimiter\": {},\n", json_opt_str(coll.col_delimiter.as_deref())));
+    out.push_str(&format!("  \"col_binder\": {},\n", json_opt_str(coll.col_binder.as_deref())));
+    out.push_str(&format!("  \"col_extraspace\": {},\n", coll.col_extraspace));
+    out.push_str(&format!("  \"html_useth\": {},\n", coll.html_useth));
+    out.push_str(&format!("  \"html_bcollapse\": {},\n", coll.html_bcollapse));
+    out.push_str(&format!("  \"tex_centering\": {},\n", coll.tex_centering));
+    out.push_str(&format!("  \"tex_begintable\": {},\n", coll.tex_begintable));
+    out.push_str(&format!("  \"smcl_wrapnotes\": {},\n", coll.smcl_wrapnotes));
+    out.push_str(&format!("  \"txt_wrapnotes\": {},\n", coll.txt_wrapnotes));
+    out.push_str(&format!("  \"putdocx_width\": {},\n", json_escape(&coll.putdocx_width)));
+    out.push_str(&format!("  \"putdocx_halign\": {},\n", json_escape(&coll.putdocx_halign)));
+    out.push_str(&format!("  \"putdocx_layout\": {},\n", json_escape(&coll.putdocx_layout)));
+    out.push_str(&format!("  \"putpdf_width\": {},\n", json_escape(&coll.putpdf_width)));
+    out.push_str(&format!("  \"putpdf_halign\": {},\n", json_escape(&coll.putpdf_halign)));
+    out.push_str(&format!("  \"notes_bold\": {},\n", coll.notes_bold));
+    out.push_str(&format!("  \"notes_latex\": {},\n", json_opt_str(coll.notes_latex.as_deref())));
+    out.push_str(&format!("  \"title_bold\": {},\n", coll.title_bold));
+    out.push_str(&format!("  \"title_latex\": {},\n", json_opt_str(coll.title_latex.as_deref())));
     out.push_str("  \"dim_order\": {\n");
     let mut dkeys: Vec<&String> = coll.dim_order.keys().collect();
     dkeys.sort();
@@ -8780,7 +9374,24 @@ fn serialize_collection_json(coll: &Collection) -> String {
     out.push_str("  \"notes\": [\n");
     for (i, n) in coll.notes.iter().enumerate() {
         let comma = if i + 1 < coll.notes.len() { "," } else { "" };
-        out.push_str(&format!("    {}{comma}\n", json_escape(&n.text)));
+        let ft_json = match &n.fortags {
+            Some(ft) => {
+                let inner = ft
+                    .iter()
+                    .map(|(d, lvs)| {
+                        let ls = lvs.iter().map(|l| json_escape(l)).collect::<Vec<_>>().join(", ");
+                        format!("[{}, [{ls}]]", json_escape(d))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("[{inner}]")
+            }
+            None => "null".to_string(),
+        };
+        out.push_str(&format!(
+            "    {{\"text\": {}, \"fortags\": {ft_json}}}{comma}\n",
+            json_escape(&n.text)
+        ));
     }
     out.push_str("  ]\n");
     out.push_str("}\n");
@@ -8828,9 +9439,12 @@ impl SimpleJson {
     }
 }
 
+const MAX_JSON_DEPTH: usize = 128;
+
 struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -8904,11 +9518,16 @@ impl<'a> JsonParser<'a> {
         match self.bytes.get(self.pos).copied() {
             Some(b'"') => Ok(SimpleJson::Str(self.parse_str()?)),
             Some(b'{') => {
+                self.depth += 1;
+                if self.depth > MAX_JSON_DEPTH {
+                    return Err("JSON nesting depth exceeded".to_string());
+                }
                 self.pos += 1;
                 let mut entries = Vec::new();
                 self.skip_ws();
                 if self.bytes.get(self.pos) == Some(&b'}') {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(SimpleJson::Obj(entries));
                 }
                 loop {
@@ -8930,14 +9549,20 @@ impl<'a> JsonParser<'a> {
                         _ => return Err("expected ',' or '}'".to_string()),
                     }
                 }
+                self.depth -= 1;
                 Ok(SimpleJson::Obj(entries))
             }
             Some(b'[') => {
+                self.depth += 1;
+                if self.depth > MAX_JSON_DEPTH {
+                    return Err("JSON nesting depth exceeded".to_string());
+                }
                 self.pos += 1;
                 let mut arr = Vec::new();
                 self.skip_ws();
                 if self.bytes.get(self.pos) == Some(&b']') {
                     self.pos += 1;
+                    self.depth -= 1;
                     return Ok(SimpleJson::Arr(arr));
                 }
                 loop {
@@ -8952,19 +9577,32 @@ impl<'a> JsonParser<'a> {
                         _ => return Err("expected ',' or ']'".to_string()),
                     }
                 }
+                self.depth -= 1;
                 Ok(SimpleJson::Arr(arr))
             }
             Some(b't') => {
-                self.pos += 4;
-                Ok(SimpleJson::Bool(true))
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"true") {
+                    self.pos += 4;
+                    Ok(SimpleJson::Bool(true))
+                } else {
+                    Err("invalid literal".to_string())
+                }
             }
             Some(b'f') => {
-                self.pos += 5;
-                Ok(SimpleJson::Bool(false))
+                if self.bytes.get(self.pos..self.pos + 5) == Some(b"false") {
+                    self.pos += 5;
+                    Ok(SimpleJson::Bool(false))
+                } else {
+                    Err("invalid literal".to_string())
+                }
             }
             Some(b'n') => {
-                self.pos += 4;
-                Ok(SimpleJson::Null)
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") {
+                    self.pos += 4;
+                    Ok(SimpleJson::Null)
+                } else {
+                    Err("invalid literal".to_string())
+                }
             }
             Some(_) => {
                 let start = self.pos;
@@ -8986,10 +9624,73 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-fn deserialize_collection_json(text: &str) -> Result<Collection, String> {
+fn parse_json_pair_map(v: Option<&SimpleJson>) -> HashMap<(String, String), String> {
+    let mut out = HashMap::new();
+    if let Some(SimpleJson::Arr(arr)) = v {
+        for entry in arr {
+            if let SimpleJson::Arr(triple) = entry {
+                if triple.len() == 3 {
+                    if let (Some(d), Some(l), Some(val)) =
+                        (triple[0].as_str(), triple[1].as_str(), triple[2].as_str())
+                    {
+                        out.insert((d.to_string(), l.to_string()), val.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_json_pair_f64_map(v: Option<&SimpleJson>) -> HashMap<(String, String), f64> {
+    let mut out = HashMap::new();
+    if let Some(SimpleJson::Arr(arr)) = v {
+        for entry in arr {
+            if let SimpleJson::Arr(triple) = entry {
+                if triple.len() == 3 {
+                    if let (Some(d), Some(l), Some(val)) =
+                        (triple[0].as_str(), triple[1].as_str(), triple[2].as_f64())
+                    {
+                        out.insert((d.to_string(), l.to_string()), val);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_json_pair_set(v: Option<&SimpleJson>) -> std::collections::HashSet<(String, String)> {
+    let mut out = std::collections::HashSet::new();
+    if let Some(SimpleJson::Arr(arr)) = v {
+        for entry in arr {
+            if let SimpleJson::Arr(pair) = entry {
+                if pair.len() == 2 {
+                    if let (Some(d), Some(l)) = (pair[0].as_str(), pair[1].as_str()) {
+                        out.insert((d.to_string(), l.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_json_str_set(v: Option<&SimpleJson>) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if let Some(SimpleJson::Arr(arr)) = v {
+        for s in arr.iter().filter_map(SimpleJson::as_str) {
+            out.insert(s.to_string());
+        }
+    }
+    out
+}
+
+pub(super) fn deserialize_collection_json(text: &str) -> Result<Collection, String> {
     let mut p = JsonParser {
         bytes: text.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     let root = p
         .parse_val()
@@ -9012,30 +9713,208 @@ fn deserialize_collection_json(text: &str) -> Result<Collection, String> {
         coll.raw_tabspec = s.to_string();
         coll.layout_tabs = parse_collect_layout_spec(s);
     }
-    coll.global_nformat = root
-        .get("global_nformat")
-        .and_then(SimpleJson::as_str)
-        .map(String::from);
-    if coll.global_nformat.is_some() {
-        coll.has_collect_cell_style = true;
+    coll.style_name = root.get("style_name").and_then(SimpleJson::as_str).map(String::from);
+    coll.is_from_collect = root.get("is_from_collect").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.nototals = root.get("nototals").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.zerocounts = root.get("zerocounts").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.global_nformat = root.get("global_nformat").and_then(SimpleJson::as_str).map(String::from);
+    coll.global_sformat = root.get("global_sformat").and_then(SimpleJson::as_str).map(String::from);
+    coll.global_cidelimiter = root.get("global_cidelimiter").and_then(SimpleJson::as_str).map(String::from);
+    coll.global_minimum = root.get("global_minimum").and_then(SimpleJson::as_f64);
+    coll.dim_level_nformat = parse_json_pair_map(root.get("dim_level_nformat"));
+    coll.dim_level_sformat = parse_json_pair_map(root.get("dim_level_sformat"));
+    coll.dim_level_cidelimiter = parse_json_pair_map(root.get("dim_level_cidelimiter"));
+    coll.dim_level_minimum = parse_json_pair_f64_map(root.get("dim_level_minimum"));
+    coll.dim_level_halign = parse_json_pair_map(root.get("dim_level_halign"));
+    if let Some(SimpleJson::Arr(arr)) = root.get("cell_rules") {
+        for obj in arr {
+            let mut factors = Vec::new();
+            if let Some(SimpleJson::Arr(farr)) = obj.get("factors") {
+                for fe in farr {
+                    if let SimpleJson::Arr(pair) = fe {
+                        if pair.len() == 2 {
+                            if let (Some(d), SimpleJson::Arr(larr)) = (pair[0].as_str(), &pair[1]) {
+                                let lvs = larr.iter().filter_map(SimpleJson::as_str).map(String::from).collect();
+                                factors.push((d.to_string(), lvs));
+                            }
+                        }
+                    }
+                }
+            }
+            let maximum = match obj.get("maximum") {
+                Some(SimpleJson::Arr(pair)) if pair.len() == 2 => {
+                    match (pair[0].as_f64(), pair[1].as_str()) {
+                        (Some(mv), Some(ml)) => Some((mv, ml.to_string())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            coll.cell_rules.push(CellStyleRule {
+                factors,
+                nformat: obj.get("nformat").and_then(SimpleJson::as_str).map(String::from),
+                sformat: obj.get("sformat").and_then(SimpleJson::as_str).map(String::from),
+                cidelimiter: obj.get("cidelimiter").and_then(SimpleJson::as_str).map(String::from),
+                minimum: obj.get("minimum").and_then(SimpleJson::as_f64),
+                maximum,
+            });
+        }
     }
-    coll.global_sformat = root
-        .get("global_sformat")
-        .and_then(SimpleJson::as_str)
-        .map(String::from);
-    coll.title = root
-        .get("title")
-        .and_then(SimpleJson::as_str)
-        .map(String::from);
-    coll.row_stack = root
-        .get("row_stack")
+    coll.has_collect_cell_style = root
+        .get("has_collect_cell_style")
         .and_then(SimpleJson::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(
+            coll.global_nformat.is_some()
+                || !coll.dim_level_nformat.is_empty()
+                || !coll.cell_rules.is_empty(),
+        );
+    if let Some(SimpleJson::Obj(entries)) = root.get("header_styles") {
+        for (dim, val) in entries {
+            let level_mode = match val.get("level_mode").and_then(SimpleJson::as_str) {
+                Some("label") => LevelDisplayMode::Label,
+                Some("value") => LevelDisplayMode::Value,
+                Some("hide") => LevelDisplayMode::Hide,
+                _ => LevelDisplayMode::Default,
+            };
+            let show_title = val.get("show_title").and_then(SimpleJson::as_bool);
+            coll.header_styles.insert(
+                dim.clone(),
+                HeaderStyle {
+                    level_mode,
+                    show_title,
+                },
+            );
+        }
+    }
+    coll.dim_level_header_hide = parse_json_pair_set(root.get("dim_level_header_hide"));
+    coll.dim_level_header_show = parse_json_pair_set(root.get("dim_level_header_show"));
+    if let Some(SimpleJson::Obj(entries)) = root.get("header_title_mode") {
+        for (k, v) in entries {
+            if let Some(s) = v.as_str() {
+                coll.header_title_mode.insert(k.clone(), s.to_string());
+            }
+        }
+    }
+    coll.fvlevels_hide = root.get("fvlevels_hide").and_then(SimpleJson::as_bool).unwrap_or(false);
+    if let Some(SimpleJson::Obj(entries)) = root.get("composites") {
+        for (k, v) in entries {
+            let elements = match v.get("elements") {
+                Some(SimpleJson::Arr(arr)) => arr.iter().filter_map(SimpleJson::as_str).map(String::from).collect(),
+                _ => Vec::new(),
+            };
+            let delimiter = v.get("delimiter").and_then(SimpleJson::as_str).unwrap_or(" ").to_string();
+            let trim = v.get("trim").and_then(SimpleJson::as_bool).unwrap_or(false);
+            let override_style = v.get("override_style").and_then(SimpleJson::as_bool).unwrap_or(false);
+            coll.composites.insert(
+                k.clone(),
+                CompositeDef {
+                    elements,
+                    delimiter,
+                    trim,
+                    override_style,
+                },
+            );
+        }
+    }
+    if let Some(sp) = root.get("stars_spec") {
+        if matches!(sp, SimpleJson::Obj(_)) {
+            let p_results = match sp.get("p_results") {
+                Some(SimpleJson::Arr(arr)) => arr.iter().filter_map(SimpleJson::as_str).map(String::from).collect(),
+                _ => Vec::new(),
+            };
+            let mut thresholds = Vec::new();
+            if let Some(SimpleJson::Arr(arr)) = sp.get("thresholds") {
+                for entry in arr {
+                    if let SimpleJson::Arr(pair) = entry {
+                        if pair.len() == 2 {
+                            if let (Some(v), Some(l)) = (pair[0].as_f64(), pair[1].as_str()) {
+                                thresholds.push((v, l.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+            let attach = match sp.get("attach") {
+                Some(SimpleJson::Arr(arr)) => arr.iter().filter_map(SimpleJson::as_str).map(String::from).collect(),
+                _ => Vec::new(),
+            };
+            coll.stars_spec = Some(StarsSpec {
+                p_results,
+                thresholds,
+                attach,
+                dimension: sp.get("dimension").and_then(SimpleJson::as_bool).unwrap_or(false),
+                shownote: sp.get("shownote").and_then(SimpleJson::as_bool).unwrap_or(false),
+            });
+        }
+    }
+    if let Some(SimpleJson::Obj(entries)) = root.get("autolevels") {
+        for (dim, val) in entries {
+            if let SimpleJson::Arr(arr) = val {
+                let lvs = arr.iter().filter_map(SimpleJson::as_str).map(String::from).collect();
+                coll.autolevels.insert(dim.clone(), lvs);
+            }
+        }
+    }
+    if let Some(SimpleJson::Obj(entries)) = root.get("base_colnames") {
+        for (k, v) in entries {
+            let bk = match v.as_str() {
+                Some("interaction") => BaseKind::Interaction,
+                _ => BaseKind::Factor,
+            };
+            coll.base_colnames.insert(k.clone(), bk);
+        }
+    }
+    coll.empty_colnames = parse_json_str_set(root.get("empty_colnames"));
+    coll.omit_colnames = parse_json_str_set(root.get("omit_colnames"));
+    coll.title = root.get("title").and_then(SimpleJson::as_str).map(String::from);
+    coll.row_stack = root.get("row_stack").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.row_split = root.get("row_split").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.row_nobinder = root.get("row_nobinder").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.row_titles_stack = root.get("row_titles_stack").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.row_delimiter = root.get("row_delimiter").and_then(SimpleJson::as_str).map(String::from);
+    coll.row_binder = root.get("row_binder").and_then(SimpleJson::as_str).map(String::from);
+    if let Some(s) = root.get("table_dimdelimiter").and_then(SimpleJson::as_str) {
+        coll.table_dimdelimiter = s.to_string();
+    }
     coll.showbase = match root.get("showbase").and_then(SimpleJson::as_str) {
         Some("factor") => ShowBaseMode::Factor,
         Some("off") => ShowBaseMode::Off,
         _ => ShowBaseMode::All,
     };
+    coll.showempty = root.get("showempty").and_then(SimpleJson::as_bool).unwrap_or(true);
+    coll.showomit = root.get("showomit").and_then(SimpleJson::as_bool).unwrap_or(true);
+    coll.cons_first = root.get("cons_first").and_then(SimpleJson::as_bool).unwrap_or(false);
+    if let Some(s) = root.get("col_dups").and_then(SimpleJson::as_str) {
+        coll.col_dups = s.to_string();
+    }
+    coll.col_delimiter = root.get("col_delimiter").and_then(SimpleJson::as_str).map(String::from);
+    coll.col_binder = root.get("col_binder").and_then(SimpleJson::as_str).map(String::from);
+    coll.col_extraspace = root.get("col_extraspace").and_then(SimpleJson::as_f64).map(|n| n.max(0.0) as usize).unwrap_or(0);
+    coll.html_useth = root.get("html_useth").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.html_bcollapse = root.get("html_bcollapse").and_then(SimpleJson::as_bool).unwrap_or(true);
+    coll.tex_centering = root.get("tex_centering").and_then(SimpleJson::as_bool).unwrap_or(true);
+    coll.tex_begintable = root.get("tex_begintable").and_then(SimpleJson::as_bool).unwrap_or(true);
+    coll.smcl_wrapnotes = root.get("smcl_wrapnotes").and_then(SimpleJson::as_bool).unwrap_or(true);
+    coll.txt_wrapnotes = root.get("txt_wrapnotes").and_then(SimpleJson::as_bool).unwrap_or(true);
+    if let Some(s) = root.get("putdocx_width").and_then(SimpleJson::as_str) {
+        coll.putdocx_width = s.to_string();
+    }
+    if let Some(s) = root.get("putdocx_halign").and_then(SimpleJson::as_str) {
+        coll.putdocx_halign = s.to_string();
+    }
+    if let Some(s) = root.get("putdocx_layout").and_then(SimpleJson::as_str) {
+        coll.putdocx_layout = s.to_string();
+    }
+    if let Some(s) = root.get("putpdf_width").and_then(SimpleJson::as_str) {
+        coll.putpdf_width = s.to_string();
+    }
+    if let Some(s) = root.get("putpdf_halign").and_then(SimpleJson::as_str) {
+        coll.putpdf_halign = s.to_string();
+    }
+    coll.notes_bold = root.get("notes_bold").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.notes_latex = root.get("notes_latex").and_then(SimpleJson::as_str).map(String::from);
+    coll.title_bold = root.get("title_bold").and_then(SimpleJson::as_bool).unwrap_or(false);
+    coll.title_latex = root.get("title_latex").and_then(SimpleJson::as_str).map(String::from);
     if let Some(SimpleJson::Obj(entries)) = root.get("dim_order") {
         for (dim, val) in entries {
             if let SimpleJson::Arr(arr) = val {
@@ -9092,11 +9971,35 @@ fn deserialize_collection_json(text: &str) -> Result<Collection, String> {
         }
     }
     if let Some(SimpleJson::Arr(arr)) = root.get("notes") {
-        for n in arr.iter().filter_map(SimpleJson::as_str) {
-            coll.notes.push(NoteEntry {
-                text: n.to_string(),
-                fortags: None,
-            });
+        for n in arr {
+            if let Some(s) = n.as_str() {
+                coll.notes.push(NoteEntry {
+                    text: s.to_string(),
+                    fortags: None,
+                });
+            } else if let Some(s) = n.get("text").and_then(SimpleJson::as_str) {
+                let fortags = match n.get("fortags") {
+                    Some(SimpleJson::Arr(farr)) => {
+                        let mut ft = Vec::new();
+                        for fe in farr {
+                            if let SimpleJson::Arr(pair) = fe {
+                                if pair.len() == 2 {
+                                    if let (Some(d), SimpleJson::Arr(larr)) = (pair[0].as_str(), &pair[1]) {
+                                        let lvs = larr.iter().filter_map(SimpleJson::as_str).map(String::from).collect();
+                                        ft.push((d.to_string(), lvs));
+                                    }
+                                }
+                            }
+                        }
+                        if ft.is_empty() { None } else { Some(ft) }
+                    }
+                    _ => None,
+                };
+                coll.notes.push(NoteEntry {
+                    text: s.to_string(),
+                    fortags,
+                });
+            }
         }
     }
     Ok(coll)
