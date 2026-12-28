@@ -32,7 +32,11 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
       'display "ESS_VAR=" r(ess)[2,1]',
       'display "ESS_VAR_CT=" r(ess)[2,2]',
       'display "ESS_VAR_EFF=" r(ess)[2,3]',
-      "bayesstats ess {mpg:_cons} {var}",
+      "bayesstats ess {var} {mpg:_cons}",
+      'display "ESS_EXP_NAMES=" r(names)',
+      'display "ESS_EXP_ROWS=" rowsof(r(ess))',
+      'display "ESS_EXP_VAR=" r(ess)[1,1]',
+      'display "ESS_EXP_CONS=" r(ess)[2,1]',
       "bayesstats ess (sd:sqrt({var})) {var}",
       'display "ESS_SD_ROWS=" rowsof(r(ess))',
       'display "ESS_SD_NAMES=" r(names)',
@@ -65,6 +69,10 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
   expect_manual_num_approx(res, "ESS_VAR", 1070.99, tol = 0.25 * abs(1070.99))
   expect_manual_num_approx(res, "ESS_VAR_CT", 9.34, tol = 0.25 * abs(9.34))
   expect_manual_num_approx(res, "ESS_VAR_EFF", 0.1071, tol = 0.25 * abs(0.1071))
+  expect_equal(manual_num(res, "ESS_EXP_ROWS"), 2)
+  expect_true(grepl("^var\\s+mpg:_cons$", manual_tag(res, "ESS_EXP_NAMES")))
+  expect_manual_num_approx(res, "ESS_EXP_VAR", 1070.99, tol = 0.25 * abs(1070.99))
+  expect_manual_num_approx(res, "ESS_EXP_CONS", 971.82, tol = 0.25 * abs(971.82))
   expect_equal(manual_num(res, "ESS_SD_ROWS"), 2)
   expect_true(grepl("sd", manual_tag(res, "ESS_SD_NAMES")))
   expect_manual_num_approx(res, "ESS_SD", 1093.85, tol = 0.25 * abs(1093.85))

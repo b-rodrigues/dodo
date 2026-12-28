@@ -31,4 +31,6 @@ test_that("Bayesian manual 024 bayesirfctable: combined IRF table reports oirf a
   expect_manual_output_match(res, "Posterior means reported")
   expect_manual_output_match(res, "95% equal-tailed credible lower and upper bounds reported")
   expect_manual_output_match(res, "80% equal-tailed credible lower and upper bounds reported")
+  expect_equal(length(manual_all_row_numbers(res, "^\\s*4\\s*(?:[|│]\\s*)?", min_cols = 6L)), 2L)
+  expect_equal(length(manual_all_row_numbers(res, "^\\s*8\\s*(?:[|│]\\s*)?", min_cols = 6L)), 1L)
 })

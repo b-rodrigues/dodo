@@ -20,7 +20,12 @@ test_that("Bayesian manual 068 bayesvar: default conjugate Minnesota-prior VAR m
       'display "VAR_BURNIN=" e(burnin)',
       'display "VAR_NCHAINS=" e(nchains)',
       'display "VAR_CLEVEL=" e(clevel)',
-      'display "VAR_MLAG=" e(mlag)'
+      'display "VAR_MLAG=" e(mlag)',
+      "local cnames : colfullnames e(mean)",
+      'display "VAR_CNAMES=" "`cnames\'"',
+      'display "VAR_L1_INV_MEAN=" e(mean)[1,1]',
+      'display "VAR_L1_INV_SD=" e(sd)[1,1]',
+      'display "VAR_L2_INV_MEAN=" e(mean)[1,2]'
     ),
     data = "lutkepohl2"
   )
@@ -47,7 +52,13 @@ test_that("Bayesian manual 068 bayesvar: default conjugate Minnesota-prior VAR m
   expect_equal(manual_num(res, "VAR_BURNIN"), 2500)
   expect_equal(manual_num(res, "VAR_NCHAINS"), 3)
   expect_equal(manual_num(res, "VAR_CLEVEL"), 95)
-  expect_manual_row_approx(res, "^\\s*L1\\.\\s+", c(0.4808475, 0.103581), tol = 0.02, label = "VAR dln_inv L1")
+  expect_true(grepl("^dln_inv:L1\\.dln_inv\\b", manual_tag(res, "VAR_CNAMES")))
+  expect_manual_num_approx(res, "VAR_L1_INV_MEAN", 0.4808475, tol = 0.02)
+  expect_manual_num_approx(res, "VAR_L1_INV_SD", 0.103581, tol = 0.02)
+  expect_manual_num_approx(res, "VAR_L2_INV_MEAN", 0.0068788, tol = 0.02)
+  expect_equal(length(manual_all_row_numbers(res, "^\\s*L1\\.\\s+", min_cols = 6L)), 9L)
+  expect_equal(length(manual_all_row_numbers(res, "^\\s*L2\\.\\s+", min_cols = 6L)), 9L)
+  expect_manual_bayes_mean(res, "^\\s*L1\\.\\s+", 0.4808475, 0.103581, occurrence = 1L)
   expect_manual_row_approx(res, "^\\s*Sigma_1_1\\s+", c(0.0039149, 0.0006512), tol = 0.0003, label = "VAR Sigma_1_1")
   expect_equal(manual_num(res, "VAR_MLAG"), 2)
 })

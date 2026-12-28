@@ -40,7 +40,8 @@ test_that("Bayesian manual 062 bayestestinterval: interval probabilities and sto
       'display "IT_MULTI_ROWS=" rowsof(r(summary))',
       'display "IT_MULTI_MEAN2=" r(summary)[2,1]',
       "bayestest interval {mpg:_cons}, lower(19.992) upper(22.619) skip(5)",
-      'display "IT_SKIP5=" r(skip)'
+      'display "IT_SKIP5=" r(skip)',
+      'display "IT_SKIP5_MCMCSIZE=" r(mcmcsize)'
     ),
     data = "auto"
   )
@@ -54,9 +55,11 @@ test_that("Bayesian manual 062 bayestestinterval: interval probabilities and sto
   expect_manual_output_match(res, "^\\s*prob1\\s*(?:[|│]\\s*)?[-.0-9]+")
   expect_manual_output_match(res, "mean : 19\\.992 < \\{mpg:_cons\\} < 22\\.619")
   expect_manual_output_match(res, "24\\.913 < \\{var\\} < 47\\.613")
+  expect_manual_output_match(res, "skipping every 5 sample observations")
   expect_equal(manual_num(res, "IT_MCMCSIZE"), 10000)
   expect_equal(manual_num(res, "IT_SKIP"), 0)
   expect_equal(manual_num(res, "IT_SKIP5"), 5)
+  expect_equal(manual_num(res, "IT_SKIP5_MCMCSIZE"), 1667)
   expect_equal(manual_num(res, "IT_NCHAINS"), 1)
   expect_equal(manual_tag(res, "IT_NAMES"), "prob1")
   expect_equal(manual_num(res, "IT_ROWS"), 1)

@@ -27,4 +27,5 @@ test_that("Bayesian manual 022 bayesirfcgraph: combined IRF graph is produced", 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_plot_saved(res, "bayesirf_cgraph.svg")
   expect_manual_plot_saved(res, "bayesirf_cgraph_80.svg")
+  expect_manual_plots_distinct(res, c("bayesirf_cgraph.svg", "bayesirf_cgraph_80.svg"))
 })

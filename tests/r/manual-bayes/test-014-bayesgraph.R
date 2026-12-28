@@ -39,4 +39,5 @@ test_that("Bayesian manual 014 bayesgraph: diagnostics graph is produced and exp
   expect_manual_plot_saved(res, "bayesgraph_diag.svg")
   expect_manual_plot_saved(res, "bayesgraph_trace.svg")
   expect_manual_plot_saved(res, "bayesgraph_ac.svg")
+  expect_manual_plots_distinct(res, c("bayesgraph_diag.svg", "bayesgraph_trace.svg", "bayesgraph_ac.svg"))
 })

@@ -21,6 +21,12 @@ test_that("Bayesian manual 009 bayesfcastcompute: dynamic VAR forecasts are comp
       'display "FC_N=" r(N)',
       "count if !missing(b1_dln_inv) & qtr>=tq(1978q4) & qtr<=tq(1980q4)",
       'display "FC_RANGE_N=" r(N)',
+      "count if b1_dln_inv_sd > 0 & b1_dln_inv_lb < b1_dln_inv & b1_dln_inv < b1_dln_inv_ub & qtr>=tq(1979q1) & qtr<=tq(1980q4)",
+      'display "FC_VALID_OOS=" r(N)',
+      "quietly summarize b1_dln_inv if qtr==tq(1978q4)",
+      "local fc_anchor = r(mean)",
+      "quietly summarize dln_inv if qtr==tq(1978q4)",
+      'display "FC_ANCHOR_DIFF=" abs(`fc_anchor\' - r(mean))',
       "describe b1_*",
       'display "FC_DTA=" fileexists("bfcastex1.dta")'
     ),
@@ -37,5 +43,7 @@ test_that("Bayesian manual 009 bayesfcastcompute: dynamic VAR forecasts are comp
   expect_manual_output_match(res, "b1_dln_inv_ub")
   expect_equal(manual_num(res, "FC_N"), 9)
   expect_equal(manual_num(res, "FC_RANGE_N"), 9)
+  expect_equal(manual_num(res, "FC_VALID_OOS"), 8)
+  expect_manual_num_approx(res, "FC_ANCHOR_DIFF", 0, tol = 1e-10)
   expect_equal(manual_num(res, "FC_DTA"), 1)
 })

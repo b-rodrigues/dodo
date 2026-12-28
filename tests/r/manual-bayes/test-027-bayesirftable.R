@@ -33,4 +33,7 @@ test_that("Bayesian manual 027 bayesirftable: IRF table reports posterior means 
   expect_manual_output_match(res, "impulse = dln_inv")
   expect_manual_output_match(res, "response = dln_inc")
   expect_manual_output_match(res, "Step\\s*(?:[|│])?\\s*oirf\\b")
+  expect_manual_row_approx(res, "^\\s*0\\s*(?:[|│]\\s*)?", c(0, 0, 0), tol = 1e-6, label = "step 0 non-orth irf")
+  expect_true(length(manual_all_row_numbers(res, "^\\s*3\\s*(?:[|│]\\s*)?", min_cols = 3L)) >= 3L)
+  expect_equal(length(manual_all_row_numbers(res, "^\\s*[4-8]\\s*(?:[|│]\\s*)?", min_cols = 3L)), 0L)
 })

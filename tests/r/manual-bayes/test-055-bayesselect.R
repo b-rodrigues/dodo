@@ -32,8 +32,8 @@ test_that("Bayesian manual 055 bayesselect: default horseshoe variable selection
   expect_manual_output_match(res, "\\{sigma2\\} ~ jeffreys")
   expect_manual_output_match(res, "Hyperprior:")
   expect_manual_output_match(res, "Inclusion")
-  expect_manual_bayes_mean(res, "^\\s*x10\\s+", 5.118244, 0.0870914)
-  expect_manual_bayes_mean(res, "^\\s*x2\\s+", 1.18836, 0.0717654)
+  expect_manual_bayes_mean(res, "^\\s*x10\\s+", 5.118244, 0.0870914, has_median = FALSE)
+  expect_manual_bayes_mean(res, "^\\s*x2\\s+", 1.18836, 0.0717654, has_median = FALSE)
   expect_manual_row_approx(
     res, "^\\s*x10\\s+",
     c(5.118244, 0.0870914, 0.0008709, 4.950923, 5.29129, 1.00),

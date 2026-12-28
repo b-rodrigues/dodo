@@ -27,4 +27,5 @@ test_that("Bayesian manual 010 bayesfcastgraph: forecast graphs include credible
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_plot_saved(res, "bayesfcast_graph.svg")
   expect_manual_plot_saved(res, "bayesfcast_graph_nocri.svg")
+  expect_manual_plots_distinct(res, c("bayesfcast_graph.svg", "bayesfcast_graph_nocri.svg"))
 })

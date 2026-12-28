@@ -44,10 +44,16 @@ test_that("Bayesian manual 060 bayesstatssummary: posterior summary table and st
       'display "SU_VAR_MED=" r(summary)[2,4]',
       'display "SU_VAR_LO=" r(summary)[2,5]',
       'display "SU_VAR_HI=" r(summary)[2,6]',
-      "bayesstats summary {mpg:_cons} {var}",
+      "bayesstats summary {var} {mpg:_cons}",
+      'display "SU_EXP_NAMES=" r(names)',
+      'display "SU_EXP_ROWS=" rowsof(r(summary))',
+      'display "SU_EXP_VAR_MEAN=" r(summary)[1,1]',
+      'display "SU_EXP_CONS_MEAN=" r(summary)[2,1]',
       "bayesstats summary (sd:sqrt({var}))",
       'display "SU_SD_ROWS=" rowsof(r(summary))',
       'display "SU_SD_NAMES=" r(names)',
+      'display "SU_SD_MEAN=" r(summary)[1,1]',
+      'display "SU_SD_SD=" r(summary)[1,2]',
       "bayesstats summary, clevel(90)",
       'display "SU_CLEVEL2=" r(clevel)',
       'display "SU2_CONS_LO=" r(summary)[1,5]',
@@ -102,8 +108,14 @@ test_that("Bayesian manual 060 bayesstatssummary: posterior summary table and st
   expect_manual_num_approx(res, "SU_VAR_MED", 34.18391, tol = 0.1)
   expect_manual_num_approx(res, "SU_VAR_LO", 24.9129, tol = 0.2)
   expect_manual_num_approx(res, "SU_VAR_HI", 47.61286, tol = 0.2)
+  expect_equal(manual_num(res, "SU_EXP_ROWS"), 2)
+  expect_true(grepl("^var\\s+mpg:_cons$", manual_tag(res, "SU_EXP_NAMES")))
+  expect_manual_num_approx(res, "SU_EXP_VAR_MEAN", 34.76572, tol = 0.1)
+  expect_manual_num_approx(res, "SU_EXP_CONS_MEAN", 21.29222, tol = 0.05)
   expect_equal(manual_num(res, "SU_SD_ROWS"), 1)
   expect_true(grepl("sd", manual_tag(res, "SU_SD_NAMES")))
+  expect_manual_num_approx(res, "SU_SD_MEAN", 5.875, tol = 0.15)
+  expect_manual_num_approx(res, "SU_SD_SD", 0.4951654, tol = 0.1)
   expect_equal(manual_num(res, "SU_CLEVEL2"), 90)
   expect_manual_num_approx(res, "SU2_CONS_LO", 20.18807, tol = 0.1)
   expect_manual_num_approx(res, "SU2_CONS_HI", 22.44172, tol = 0.1)

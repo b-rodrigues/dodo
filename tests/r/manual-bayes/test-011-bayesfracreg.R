@@ -33,7 +33,7 @@ test_that("Bayesian manual 011 bayesfracreg: quick start fit matches manual layo
   expect_manual_output_match(res, "Prior:")
   expect_manual_output_match(res, "normal\\(0,10000\\)")
   expect_manual_output_match(res, "Note: Default priors are used for model parameters\\.")
-  expect_manual_output_match(res, "^\\s*x1\\s+")
+  expect_manual_bayes_param_row(res, "^\\s*x1\\s+")
   expect_equal(manual_num(res, "E_N"), 120)
   expect_equal(manual_num(res, "E_MCMCSIZE"), 10000)
   expect_equal(manual_num(res, "E_BURNIN"), 2500)

@@ -24,4 +24,5 @@ test_that("Bayesian manual 026 bayesirfograph: overlaid IRF graph is produced", 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_plot_saved(res, "bayesirf_ograph.svg")
   expect_manual_plot_saved(res, "bayesirf_ograph_cri.svg")
+  expect_manual_plots_distinct(res, c("bayesirf_ograph.svg", "bayesirf_ograph_cri.svg"))
 })

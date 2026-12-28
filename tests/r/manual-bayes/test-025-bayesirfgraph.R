@@ -29,4 +29,5 @@ test_that("Bayesian manual 025 bayesirfgraph: IRF and orthogonalized IRF graphs 
   expect_manual_plot_saved(res, "bayesirf_graph.svg")
   expect_manual_plot_saved(res, "bayesirf_graph_oirf.svg")
   expect_manual_plot_saved(res, "bayesirf_graph_ind.svg")
+  expect_manual_plots_distinct(res, c("bayesirf_graph.svg", "bayesirf_graph_oirf.svg", "bayesirf_graph_ind.svg"))
 })

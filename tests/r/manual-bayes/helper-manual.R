@@ -91,43 +91,101 @@ expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel
   expect_true(best_ok, info = best_msg)
 }
 
-# Extract numeric tokens from the first line matching `row_pattern` with at
+# Extract numeric tokens from every line matching `row_pattern` with at
 # least `min_cols` numeric tokens.
-manual_row_numbers <- function(res, row_pattern, min_cols = 2L) {
+manual_all_row_numbers <- function(res, row_pattern, min_cols = 2L) {
   hits <- grep(row_pattern, res$lines, value = TRUE, perl = TRUE)
-  if (length(hits) == 0L) return(numeric())
+  if (length(hits) == 0L) return(list())
   num_re <- "-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
+  out <- list()
   for (ln in hits) {
     rhs <- sub(row_pattern, "", ln, perl = TRUE)
     rhs <- gsub("(?<=\\d),(?=\\d{3}\\b)", "", rhs, perl = TRUE)
     m <- gregexpr(num_re, rhs, perl = TRUE)
     vals <- as.numeric(regmatches(rhs, m)[[1]])
-    if (length(vals) >= min_cols) return(vals)
+    if (length(vals) >= min_cols) out[[length(out) + 1L]] <- vals
   }
-  numeric()
+  out
 }
 
-# Check that a posterior-summary row exists with at least six numeric columns
-# and that the posterior mean (the first numeric column) is close to the manual
-# value relative to its posterior standard deviation. MCMC output is
-# stochastic, so the mean is checked on an absolute scale tied to the reported
-# posterior spread rather than bit-for-bit. The sixth numeric column differs
-# for bayesselect's predictor table (inclusion coefficient vs. median), so only
-# the first column is interpreted here.
-expect_manual_bayes_mean <- function(res, row_pattern, expected_mean, expected_sd,
-                                     rel_sd = 0.25, label = NULL) {
-  vals <- manual_row_numbers(res, row_pattern, min_cols = 6L)
+# Extract numeric tokens from the `occurrence`-th line matching `row_pattern`.
+manual_row_numbers <- function(res, row_pattern, min_cols = 2L, occurrence = 1L) {
+  rows <- manual_all_row_numbers(res, row_pattern, min_cols = min_cols)
+  if (length(rows) < occurrence) return(numeric())
+  rows[[occurrence]]
+}
+
+# Assert that a posterior-summary parameter row has 6 well-formed numeric
+# columns (Mean, SD, MCSE, Median, Lower CrI, Upper CrI).
+expect_manual_bayes_param_row <- function(res, row_pattern, positive = FALSE,
+                                          occurrence = 1L, label = NULL) {
+  vals <- manual_row_numbers(res, row_pattern, min_cols = 6L, occurrence = occurrence)
+  tag_lbl <- if (!is.null(label)) paste0(" [", label, "]") else ""
   expect_true(
     length(vals) >= 6L,
     info = paste(
-      "Expected 6 posterior-summary columns in row matching", row_pattern,
-      if (!is.null(label)) paste0(" [", label, "]") else "",
+      "Expected 6 posterior-summary columns in row matching", row_pattern, tag_lbl,
       "\n--- Dodo output ---\n", res$output
     )
   )
   if (length(vals) < 6L) return(invisible(NULL))
   expect_true(all(is.finite(vals[1:6])),
-              info = paste("Non-finite posterior summary for", row_pattern))
+              info = paste("Non-finite posterior summary for", row_pattern, tag_lbl))
+  expect_true(vals[[2]] > 0,
+              info = paste("Expected positive posterior SD for", row_pattern, tag_lbl))
+  expect_true(vals[[3]] >= 0 && vals[[3]] <= vals[[2]],
+              info = paste("Expected 0 <= MCSE <= SD for", row_pattern, tag_lbl))
+  expect_true(
+    vals[[5]] < vals[[6]] &&
+      vals[[5]] <= vals[[1]] && vals[[1]] <= vals[[6]] &&
+      vals[[5]] <= vals[[4]] && vals[[4]] <= vals[[6]],
+    info = paste("Credible interval ordering mismatch for", row_pattern, tag_lbl)
+  )
+  if (positive) {
+    expect_true(vals[[1]] > 0 && vals[[5]] > 0,
+                info = paste("Expected positive eform row for", row_pattern, tag_lbl))
+  }
+  invisible(vals)
+}
+
+# Check that a posterior-summary row exists with six well-formed columns and
+# that the posterior mean and SD match the manual scale. Set has_median = FALSE
+# for bayesselect predictor rows (Mean, SD, MCSE, Lower CrI, Upper CrI, Incl.).
+expect_manual_bayes_mean <- function(res, row_pattern, expected_mean, expected_sd,
+                                     rel_sd = 0.25, occurrence = 1L,
+                                     has_median = TRUE, label = NULL) {
+  vals <- manual_row_numbers(res, row_pattern, min_cols = 6L, occurrence = occurrence)
+  tag_lbl <- if (!is.null(label)) paste0(" [", label, "]") else ""
+  expect_true(
+    length(vals) >= 6L,
+    info = paste(
+      "Expected 6 posterior-summary columns in row matching", row_pattern, tag_lbl,
+      "\n--- Dodo output ---\n", res$output
+    )
+  )
+  if (length(vals) < 6L) return(invisible(NULL))
+  expect_true(all(is.finite(vals[1:6])),
+              info = paste("Non-finite posterior summary for", row_pattern, tag_lbl))
+  sd_tol <- max(0.35 * expected_sd, 1e-4)
+  expect_true(
+    vals[[2]] > 0 && abs(vals[[2]] - expected_sd) <= sd_tol,
+    info = paste("Posterior SD mismatch for", row_pattern, "got", vals[[2]], "expected", expected_sd)
+  )
+  expect_true(vals[[3]] >= 0 && vals[[3]] <= vals[[2]],
+              info = paste("Expected 0 <= MCSE <= SD for", row_pattern, tag_lbl))
+  if (has_median) {
+    expect_true(
+      vals[[5]] < vals[[6]] &&
+        vals[[5]] <= vals[[1]] && vals[[1]] <= vals[[6]] &&
+        vals[[5]] <= vals[[4]] && vals[[4]] <= vals[[6]],
+      info = paste("Credible interval ordering mismatch for", row_pattern, tag_lbl)
+    )
+  } else {
+    expect_true(
+      vals[[4]] < vals[[5]] && vals[[4]] <= vals[[1]] && vals[[1]] <= vals[[5]],
+      info = paste("Credible interval ordering mismatch for", row_pattern, tag_lbl)
+    )
+  }
   tol <- max(rel_sd * expected_sd, 1e-6)
   expect_true(
     is.finite(vals[[1]]) && abs(vals[[1]] - expected_mean) <= tol,
@@ -154,14 +212,29 @@ expect_manual_bayes_fit_header <- function(res, n_obs = 120,
   expect_manual_output_match(res, "\\[95% cred\\. interval\\]")
 }
 
-# Assert that a graph-producing manual example actually wrote the expected
+# Assert that a graph-producing manual example actually wrote a valid non-empty
 # exported graph file.
 expect_manual_plot_saved <- function(res, filename) {
   path <- file.path(res$workdir, filename)
   expect_true(file.exists(path), info = paste("Expected graph not found:", path, "\n", res$output))
   if (file.exists(path)) {
     expect_gt(file.info(path)$size, 0)
+    if (grepl("\\.svg$", filename, ignore.case = TRUE)) {
+      txt <- paste(readLines(path, warn = FALSE), collapse = "\n")
+      expect_true(grepl("<svg\\b", txt, perl = TRUE),
+                  info = paste("Exported SVG lacks <svg> root element:", filename))
+    }
   }
+}
+
+# Assert that multiple exported graph files in the same test are not identical
+# placeholder files.
+expect_manual_plots_distinct <- function(res, filenames) {
+  paths <- file.path(res$workdir, filenames)
+  if (!all(file.exists(paths))) return(invisible(NULL))
+  contents <- vapply(paths, function(p) paste(readLines(p, warn = FALSE), collapse = "\n"), character(1))
+  expect_equal(length(unique(contents)), length(filenames),
+               info = paste("Expected distinct exported graphs for:", paste(filenames, collapse = ", ")))
 }
 
 # Path to a Stata Press Stata 19 documentation dataset. Datasets are not
