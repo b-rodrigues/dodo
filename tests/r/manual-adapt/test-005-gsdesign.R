@@ -454,5 +454,9 @@ test_that("gsdesign oracle: example 4 error-spending O'Brien-Fleming bounds and 
   expect_equal(es$bounds, c(4.5380, 3.7128, 3.2081, 2.7361, 2.4739, 2.2717, 2.0473), tolerance = 5e-4)
   expect_equal(es$info_ratio, 1.0280, tolerance = 5e-4)
   Efix <- 627.6352
+  prE <- 1 - (0.8254 + 0.8625) / 2
   expect_equal(Efix * es$info_ratio, 645.2, tolerance = 0.2)
+  # Stata scales fractional Efrac_fixed / Pr_E by info_ratio (4136) rather
+  # than dividing rounded E_max = 646 by Pr_E (which would give 4140).
+  expect_equal(2 * ceiling(Efix * es$info_ratio / prE / 2), 4136)
 })

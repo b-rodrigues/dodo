@@ -125,6 +125,7 @@ test_that("gsbounds: example 4 binding futility bounds and stored parameters", {
     'display "E4_FUTBND=" r(futbnd)',
     'display "E4_BSPENT_ROWS=" %16.12g rowsof(r(bspent))',
     'display "E4_ASPENT5=" %16.12g el(r(aspent),5,1)',
+    'display "E4_BND_COLS=" %16.12g colsof(r(bounds))',
     'display "E4_FUT1_MISS=" %16.12g missing(el(r(bounds),1,3))'
   ))
 
@@ -148,6 +149,7 @@ test_that("gsbounds: example 4 binding futility bounds and stored parameters", {
   expect_identical(manual_tag(res, "E4_DIRECTION"), "two-sided")
   expect_equal(manual_num(res, "E4_BSPENT_ROWS"), 5)
   expect_equal(manual_num(res, "E4_ASPENT5"), 0.05, tolerance = 1e-5)
+  expect_equal(manual_num(res, "E4_BND_COLS"), 4)
   expect_equal(manual_num(res, "E4_FUT1_MISS"), 1)
 })
 
@@ -219,11 +221,11 @@ test_that("gsbounds: example 7 classical O'Brien-Fleming r(aspent)", {
 
   expect_identical(res_classic$status, 0L, info = res_classic$output)
   expect_manual_output_match(res_classic, "r\\(aspent\\)\\[5,1\\]")
-  expect_manual_output_match(res_classic, "Look 1\\s+2\\.537e-06")
-  expect_manual_output_match(res_classic, "Look 2\\s+\\.00062953")
-  expect_manual_output_match(res_classic, "Look 3\\s+\\.0044518")
-  expect_manual_output_match(res_classic, "Look 4\\s+\\.01279229")
-  expect_manual_output_match(res_classic, "Look 5\\s+\\.025")
+  expect_manual_output_match(res_classic, "Look 1(?:\\s*\\|\\s*|\\s+)2\\.537e-06")
+  expect_manual_output_match(res_classic, "Look 2(?:\\s*\\|\\s*|\\s+)\\.00062953")
+  expect_manual_output_match(res_classic, "Look 3(?:\\s*\\|\\s*|\\s+)\\.0044518")
+  expect_manual_output_match(res_classic, "Look 4(?:\\s*\\|\\s*|\\s+)\\.01279229")
+  expect_manual_output_match(res_classic, "Look 5(?:\\s*\\|\\s*|\\s+)\\.025")
   expect_equal(manual_num(res_classic, "CLASSIC_A1"), 2.537e-06, tolerance = 2e-8)
   expect_equal(manual_num(res_classic, "CLASSIC_A2"), 0.00062953, tolerance = 5e-8)
   expect_equal(manual_num(res_classic, "CLASSIC_A3"), 0.0044518, tolerance = 5e-7)
@@ -250,11 +252,11 @@ test_that("gsbounds: example 7 error-spending O'Brien-Fleming r(aspent)", {
   expect_manual_output_match(res_espend, manual_gs_row_regex(4, c("0.80", "2.2898", "0.0110")))
   expect_manual_output_match(res_espend, manual_gs_row_regex(5, c("1.00", "2.0310", "0.0211")))
   expect_manual_output_match(res_espend, "r\\(aspent\\)\\[5,1\\]")
-  expect_manual_output_match(res_espend, "Look 1\\s+5\\.389e-07")
-  expect_manual_output_match(res_espend, "Look 2\\s+\\.00039415")
-  expect_manual_output_match(res_espend, "Look 3\\s+\\.00380806")
-  expect_manual_output_match(res_espend, "Look 4\\s+\\.01221179")
-  expect_manual_output_match(res_espend, "Look 5\\s+\\.025")
+  expect_manual_output_match(res_espend, "Look 1(?:\\s*\\|\\s*|\\s+)5\\.389e-07")
+  expect_manual_output_match(res_espend, "Look 2(?:\\s*\\|\\s*|\\s+)\\.00039415")
+  expect_manual_output_match(res_espend, "Look 3(?:\\s*\\|\\s*|\\s+)\\.00380806")
+  expect_manual_output_match(res_espend, "Look 4(?:\\s*\\|\\s*|\\s+)\\.01221179")
+  expect_manual_output_match(res_espend, "Look 5(?:\\s*\\|\\s*|\\s+)\\.025")
   expect_equal(manual_num(res_espend, "ESPEND_A1"), 5.389e-07, tolerance = 2e-9)
   expect_equal(manual_num(res_espend, "ESPEND_A2"), 0.00039415, tolerance = 5e-8)
   expect_equal(manual_num(res_espend, "ESPEND_A3"), 0.00380806, tolerance = 5e-7)
@@ -329,7 +331,9 @@ test_that("gsbounds: example 10 one-sided error-spending Pocock futility-only bo
     ),
     'display "E10_FUTBND=" r(futbnd)',
     gsbounds_aspent_tags("E10_ANF", matrix_name = "aspent_nofstop", nlooks = 5L),
-    'display "E10_EFF1_MISS=" %16.12g missing(el(r(bounds),1,2))'
+    'display "E10_BND_COLS=" %16.12g colsof(r(bounds))',
+    'display "E10_EFF1_IS_Z=" %16.12g (el(r(bounds),1,1) == .z)',
+    'display "E10_FUT1=" %16.12g el(r(bounds),1,2)'
   ))
 
   expect_identical(res$status, 0L, info = res$output)
@@ -355,7 +359,11 @@ test_that("gsbounds: example 10 one-sided error-spending Pocock futility-only bo
   expect_equal(manual_num(res, "E10_ANF_A3"), 0)
   expect_equal(manual_num(res, "E10_ANF_A4"), 0)
   expect_equal(manual_num(res, "E10_ANF_A5"), 0.025, tolerance = 1e-8)
-  expect_equal(manual_num(res, "E10_EFF1_MISS"), 1)
+  # One-sided futility-only r(bounds) has 2 columns [Eff:Upper, Fut:Upper]:
+  # interim efficacy critical values are stored as .z (Stata 19 manual p. 28).
+  expect_equal(manual_num(res, "E10_BND_COLS"), 2)
+  expect_equal(manual_num(res, "E10_EFF1_IS_Z"), 1)
+  expect_equal(manual_num(res, "E10_FUT1"), -0.1307, tolerance = 5e-4)
 })
 
 # ---------------------------------------------------------------------------

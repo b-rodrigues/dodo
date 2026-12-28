@@ -70,61 +70,18 @@ expect_manual_output_no_match <- function(res, pattern) {
 #     the 79-column batch `linesize`.
 #
 # All PCRE metacharacters are escaped literally; thousands commas like "1,106"
-# become optional (",?") so formatted or unformatted integers both match; the
-# end of line is anchored with "\\s*$" so "5" cannot match "50" and "12" cannot
-# match "120".
+# become optional (",?") so formatted or unformatted integers both match;
+# column separators allow either whitespace or Stata's CLI ASCII `|` rule
+# (`{c |}` rendered in batch mode); and the end of line is anchored with
+# "\\s*$" so "5" cannot match "50" and "12" cannot match "120".
 manual_gs_row_regex <- function(look, vals) {
   esc <- vapply(vals, function(v) {
     v <- gsub("([.\\\\|^$*+?()\\[\\]{}])", "\\\\\\1", v, perl = TRUE)
     v <- gsub("(?<=\\d),(?=\\d{3}\\b)", ",?", v, perl = TRUE)
     v
   }, character(1))
-  paste0("^\\s*", look, "\\s+", paste(esc, collapse = "\\s+"), "\\s*$")
-}
-
-# Assert that at least one line matching `row_pattern` contains numeric tokens
-# matching `expected` within absolute tolerance `tol` (or relative tolerance `rel_tol`).
-expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel_tol = 0, label = NULL) {
-  hits <- grep(row_pattern, res$lines, value = TRUE, perl = TRUE)
-  expect_true(
-    length(hits) > 0L,
-    info = paste(
-      "No line matched row pattern:", row_pattern,
-      if (!is.null(label)) paste0(" (", label, ")") else "",
-      "\n--- Dodo output ---\n", res$output
-    )
-  )
-  if (length(hits) == 0L) return(invisible(NULL))
-  num_re <- "-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
-  best_ok <- FALSE
-  best_msg <- ""
-  for (ln in hits) {
-    rhs <- sub(row_pattern, "", ln, perl = TRUE)
-    rhs <- gsub("(?<=\\d),(?=\\d{3}\\b)", "", rhs, perl = TRUE)
-    m <- gregexpr(num_re, rhs, perl = TRUE)
-    vals <- as.numeric(regmatches(rhs, m)[[1]])
-    if (length(vals) < length(expected)) {
-      best_msg <- paste("Expected", length(expected), "numbers after", row_pattern, "but got", length(vals), "in:", ln)
-      next
-    }
-    got <- vals[seq_along(expected)]
-    diffs <- abs(got - expected)
-    limits <- pmax(tol, rel_tol * abs(expected))
-    if (all(is.finite(got) & diffs <= limits)) {
-      best_ok <- TRUE
-      break
-    }
-    best_msg <- sprintf(
-      "Approx mismatch for %s%s\n  line: %s\n  got:  %s\n  exp:  %s\n  diff: %s (lim: %s)",
-      row_pattern, if (!is.null(label)) paste0(" [", label, "]") else "",
-      ln,
-      paste(format(got, digits = 8), collapse = ", "),
-      paste(format(expected, digits = 8), collapse = ", "),
-      paste(format(diffs, digits = 3), collapse = ", "),
-      paste(format(limits, digits = 3), collapse = ", ")
-    )
-  }
-  expect_true(best_ok, info = best_msg)
+  sep <- "(?:\\s*\\|\\s*|\\s+)"
+  paste0("^\\s*", look, sep, paste(esc, collapse = sep), "\\s*$")
 }
 
 # Assert that a graph-producing manual example actually wrote the expected
@@ -395,6 +352,9 @@ manual_es_design <- function(t, eff_kind = NULL, fut_kind = NULL, alpha, power,
     c(rep(0, K - 1), alpha)
   }
   bspent <- if (!is.null(fut_kind)) {
+    # Beta spending is always parameterized as one-sided lower tail; pocock,
+    # kdemets, and hsdecani ignore two_sided, while obfleming uses the
+    # one-sided Lan-DeMets formula.
     manual_alpha_spent(fut_kind, t, 1 - power, two_sided = FALSE,
                        rho = fut_rho, gamma = fut_gamma)
   } else {
@@ -419,8 +379,10 @@ manual_es_design <- function(t, eff_kind = NULL, fut_kind = NULL, alpha, power,
           manual_gs_probs(t[1:k], elo, ek, f_lo[1:k], f_hi[1:k],
                           mu = 0, ignore_futility = !binding, n = n)$total_eff - target_a
         }
-        lo_e <- if (two_sided) 0.05 else -8
-        if (fn_e(lo_e) <= 0) {
+        lo_e <- if (two_sided) 1e-6 else -8
+        # For one-sided binding designs, extreme trial M in the outer root
+        # search can leave less than target_a alpha available under H0.
+        if (!two_sided && binding && fn_e(lo_e) <= 0) {
           e[k] <- lo_e
         } else {
           e[k] <- uniroot(fn_e, c(lo_e, 12), tol = 1e-9)$root
@@ -508,10 +470,4 @@ manual_expected_sample_size <- function(sizes, eff_prob, fut_prob = rep(0, lengt
   stop_prob <- eff_prob + fut_prob
   stop_prob[K] <- 1 - sum(stop_prob[-K])
   sum(sizes * stop_prob)
-}
-
-# Expected information (events or sample units) for an efficacy-only design,
-# given stagewise efficacy-crossing probabilities and maximum information M.
-manual_expected_info <- function(t, eff_prob, M) {
-  manual_expected_sample_size(M * t, eff_prob)
 }

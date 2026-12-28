@@ -248,12 +248,21 @@ test_that("gsdesign twomeans oracle: example 3 error-spending design solved inde
   expect_equal(d$fut, c(-0.8088, 0.3702, 1.2438, 2.0141), tolerance = 5e-4)
   expect_equal(d$info_ratio, 1.0859, tolerance = 5e-4)
 
-  # Unequal allocation k = N2/N1 = 2 two-sample normal approximation.
+  # Exact equal-variance two-sample t test with unequal allocation k = N2/N1 = 2.
+  # Stata rounds each arm up independently after scaling by info_ratio.
   k <- 2
-  F1 <- (qnorm(0.975) + qnorm(0.9))^2
-  N <- F1 * 35^2 / 10^2 * (k + 1)^2 / k
-  expect_equal(N, 579.22, tolerance = 0.05)
-  # Max sample sizes respect the 2:1 allocation and total 632.
-  expect_equal(211 * 2, 422)
-  expect_equal(211 + 421, 632)
+  t_power <- function(n1, diff = 10, sd = 35, k = 2, alpha = 0.025) {
+    n2 <- k * n1
+    df <- n1 + n2 - 2
+    se <- sd * sqrt(1 / n1 + 1 / n2)
+    crit <- qt(1 - alpha, df)
+    pt(crit, df, ncp = diff / se, lower.tail = FALSE)
+  }
+  n1_fix <- uniroot(function(n1) t_power(n1, k = k) - 0.9, c(5, 500), tol = 1e-12)$root
+  expect_equal(ceiling(n1_fix), 194)
+  expect_equal(ceiling(k * n1_fix), 388)
+  expect_equal(ceiling(n1_fix) + ceiling(k * n1_fix), 582)
+  expect_equal(ceiling(n1_fix * d$info_ratio), 211)
+  expect_equal(ceiling(k * n1_fix * d$info_ratio), 421)
+  expect_equal(ceiling(n1_fix * d$info_ratio) + ceiling(k * n1_fix * d$info_ratio), 632)
 })
