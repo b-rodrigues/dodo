@@ -73,8 +73,9 @@ test_that("xtdpd postestimation: estat sargan and estat abond rules and artests(
   expect_manual_output_match(s_sys_ma1, "chi2\\(24\\)\\s*=\\s*27\\.22585")
   expect_manual_output_match(s_sys_ma1, "Prob > chi2\\s*=\\s*0\\.2940")
 
+  # Anchor at start of line so the estimation header's "Wald chi2(13) =" is not matched.
   s_rob <- manual_section(res, "SYS1_ROB_START", "SYS1_ROB_ABOND_START")
-  expect_manual_output_no_match(s_rob, "chi2\\(\\d+\\)\\s*=")
+  expect_manual_output_no_match(s_rob, "^\\s*chi2\\(\\d+\\)\\s*=")
 
   a_rob <- manual_section(res, "SYS1_ROB_ABOND_START", "POST_END")
   expect_manual_output_match(a_rob, "^\\s*1\\s*[|│]?\\s+-?\\d+\\.\\d+\\s+0?\\.\\d+")

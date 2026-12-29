@@ -449,6 +449,9 @@ pub struct Interpreter {
     default_clevel: f64,
     last_bayes: Option<crate::bayes::BayesResult>,
     last_quadchk: Option<crate::xt::QuadchkSpec>,
+    last_dpd: Option<crate::xt::dynamic::DpdResult>,
+    last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
+    xt_irf_sets: HashMap<String, crate::xt::dynamic::XtIrfSet>,
     active_irf_file: Option<PathBuf>,
     bayes_irf_sets: HashMap<String, bayes_cmds::BayesIrfSet>,
     active_version: f64,
@@ -579,6 +582,9 @@ impl Interpreter {
             default_clevel: 95.0,
             last_bayes: None,
             last_quadchk: None,
+            last_dpd: None,
+            last_xtvar: None,
+            xt_irf_sets: HashMap::new(),
             active_irf_file: None,
             bayes_irf_sets: HashMap::new(),
             active_version,
@@ -1276,6 +1282,10 @@ impl Interpreter {
                 | "xtivreg"
                 | "xthtaylor"
                 | "xtfrontier"
+                | "xtabond"
+                | "xtdpd"
+                | "xtdpdsys"
+                | "xtvar"
                 | "areg"
                 | "qreg"
                 | "bsqreg"
@@ -4095,6 +4105,42 @@ impl Interpreter {
             }
             "xtcointtest" => {
                 self.exec_xtcointtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtabond" => {
+                self.exec_xtabond(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtdpd" => {
+                self.exec_xtdpd(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtdpdsys" => {
+                self.exec_xtdpdsys(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtvar" => {
+                self.exec_xtvar(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtvarsoc" => {
+                self.exec_xtvarsoc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "varwle" => {
+                self.exec_varwle(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "vargranger" => {
+                self.exec_vargranger(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "varstable" => {
+                self.exec_varstable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irf" => {
+                self.exec_irf(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "tabstat" => {

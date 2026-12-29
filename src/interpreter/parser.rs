@@ -3703,7 +3703,12 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
-            let var = rest[close + 1..].trim();
+            let raw_var = rest[close + 1..].trim();
+            let var = raw_var
+                .strip_prefix("_b[")
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(raw_var)
+                .trim();
             if !eq.is_empty() && !var.is_empty() {
                 Some(format!("{eq}:{var}"))
             } else {
@@ -3727,7 +3732,12 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let canon_factor = |s: &str| -> String {
-        s.split('#')
+        let (eq_opt, body) = match s.split_once(':') {
+            Some((eq, b)) => (Some(eq.to_ascii_lowercase()), b),
+            None => (None, s),
+        };
+        let norm_body = body
+            .split('#')
             .map(|part| {
                 if let Some((op, v)) = part.split_once('.') {
                     let ol = op.to_ascii_lowercase();
@@ -3736,11 +3746,23 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                             return format!("{num}.{}", v.to_ascii_lowercase());
                         }
                     }
+                    // Normalize `l1.` <-> `l.`, `d1.` <-> `d.`, `f1.` <-> `f.`, `s1.` <-> `s.`.
+                    match ol.as_str() {
+                        "l1" => return format!("l.{}", v.to_ascii_lowercase()),
+                        "d1" => return format!("d.{}", v.to_ascii_lowercase()),
+                        "f1" => return format!("f.{}", v.to_ascii_lowercase()),
+                        "s1" => return format!("s.{}", v.to_ascii_lowercase()),
+                        _ => {}
+                    }
                 }
                 part.to_ascii_lowercase()
             })
             .collect::<Vec<_>>()
-            .join("#")
+            .join("#");
+        match eq_opt {
+            Some(eq) => format!("{eq}:{norm_body}"),
+            None => norm_body,
+        }
     };
     let target_canon = canon_factor(target);
     if let Some(pos) = param_names
@@ -5375,6 +5397,15 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "xtfrontier"
             | "xtunitroot"
             | "xtcointtest"
+            | "xtabond"
+            | "xtdpd"
+            | "xtdpdsys"
+            | "xtvar"
+            | "xtvarsoc"
+            | "varwle"
+            | "vargranger"
+            | "varstable"
+            | "irf"
             | "factor"
             | "alpha"
             | "varsoc"

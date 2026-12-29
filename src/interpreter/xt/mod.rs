@@ -1,5 +1,6 @@
 //! Interpreter handlers for Stata 19 `[XT]` panel-data commands.
 
+pub mod dynamic;
 pub mod explore;
 pub mod linear;
 pub mod tests_ur_coint;

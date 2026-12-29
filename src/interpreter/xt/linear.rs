@@ -3774,6 +3774,9 @@ impl Interpreter {
                 _ => None,
             })
             .unwrap_or_default();
+        if self.exec_xt_dynamic_predict(rest)? {
+            return Ok(true);
+        }
         if !matches!(
             cmd.as_str(),
             "xtreg" | "xtregar" | "xtgls" | "xtpcse" | "xtrc" | "xtivreg" | "xthtaylor" | "xtfrontier"
@@ -4181,7 +4184,8 @@ impl Interpreter {
                 _ => None,
             })
             .unwrap_or("");
-        if cmd != "xtivreg" || model != "fd" {
+        let is_dpd = matches!(cmd, "xtabond" | "xtdpd" | "xtdpdsys");
+        if !(cmd == "xtivreg" && model == "fd") && !is_dpd {
             return Ok(None);
         }
         let ivar = self
@@ -4275,7 +4279,17 @@ impl Interpreter {
         let pl = p.trim().to_ascii_lowercase();
         if matches!(
             cmd,
-            "xtreg" | "xtregar" | "xtgls" | "xtpcse" | "xtrc" | "xtivreg" | "xthtaylor" | "xtfrontier"
+            "xtreg"
+                | "xtregar"
+                | "xtgls"
+                | "xtpcse"
+                | "xtrc"
+                | "xtivreg"
+                | "xthtaylor"
+                | "xtfrontier"
+                | "xtabond"
+                | "xtdpd"
+                | "xtdpdsys"
         ) && (pl != "xb" && !pl.is_empty())
         {
             return Err(rc_err(

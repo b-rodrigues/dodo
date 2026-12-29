@@ -2,6 +2,7 @@
 //! analysis, Gauss-Hermite quadrature (nonadaptive and adaptive), MLE helpers,
 //! and `quadchk` refit specifications.
 
+pub mod dynamic;
 pub mod explore;
 pub mod linear;
 pub mod linear_iv_sf;

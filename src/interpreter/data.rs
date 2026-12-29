@@ -4486,20 +4486,34 @@ impl Interpreter {
         } else {
             for tok in split_names(varlist_str.trim()) {
                 if let Some((op_raw, base_name)) = tok.split_once('.') {
-                    let op_low = op_raw.to_ascii_lowercase();
-                    let is_ts = op_low.starts_with('l')
-                        || op_low.starts_with('f')
-                        || op_low.starts_with('d')
-                        || op_low.starts_with('s');
-                    if is_ts && dataset.variable_index(base_name).is_some() {
+                    let bytes = op_raw.as_bytes();
+                    let mut ops: Vec<(char, usize)> = Vec::new();
+                    let mut pos = 0usize;
+                    let mut valid_chain = !bytes.is_empty();
+                    while pos < bytes.len() {
+                        let ch = (bytes[pos] as char).to_ascii_lowercase();
+                        if !matches!(ch, 'l' | 'f' | 'd' | 's') {
+                            valid_chain = false;
+                            break;
+                        }
+                        pos += 1;
+                        let ds = pos;
+                        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                            pos += 1;
+                        }
+                        let ord = if pos == ds {
+                            1usize
+                        } else if let Ok(v) = op_raw[ds..pos].parse::<usize>() {
+                            v
+                        } else {
+                            valid_chain = false;
+                            break;
+                        };
+                        ops.push((ch, ord));
+                    }
+                    if valid_chain && !ops.is_empty() && dataset.variable_index(base_name).is_some() {
                         let base_col = dataset.column_index(base_name)?;
                         let fmt = dataset.variables[base_col].format.clone();
-                        let op_ch = op_low.chars().next().unwrap();
-                        let order: usize = if op_low.len() > 1 {
-                            op_low[1..].parse::<usize>().unwrap_or(1)
-                        } else {
-                            1
-                        };
                         let delta = self.resolve_xt_delta();
                         let pcol = self
                             .panel_var
@@ -4530,8 +4544,6 @@ impl Interpreter {
                                 });
                                 vec![rows]
                             };
-                            let step = (order as f64) * delta;
-                            let tol = 1e-6 * (1.0 + step.abs());
                             for grp in &groups {
                                 let mut by_t: Vec<(f64, usize)> = grp
                                     .iter()
@@ -4540,66 +4552,85 @@ impl Interpreter {
                                     })
                                     .collect();
                                 by_t.sort_by(|a, b| a.0.total_cmp(&b.0));
-                                let lookup = |target: f64| -> Option<f64> {
-                                    let idx = by_t
-                                        .binary_search_by(|probe| probe.0.total_cmp(&(target - tol)));
-                                    let start = match idx {
-                                        Ok(i) | Err(i) => i,
-                                    };
-                                    for &(tv, rr) in by_t.iter().skip(start).take(3) {
-                                        if (tv - target).abs() <= tol {
-                                            return dataset.rows[rr][base_col].as_number();
-                                        }
-                                        if tv > target + tol {
-                                            break;
-                                        }
-                                    }
-                                    None
-                                };
-                                for &(t_cur, r_cur) in &by_t {
-                                    let cur_v = dataset.rows[r_cur][base_col].as_number();
-                                    let res = match op_ch {
-                                        'l' => lookup(t_cur - step),
-                                        'f' => lookup(t_cur + step),
-                                        's' => match (cur_v, lookup(t_cur - step)) {
-                                            (Some(a), Some(b)) => Some(a - b),
-                                            _ => None,
-                                        },
-                                        'd' => {
-                                            if order == 1 {
-                                                match (cur_v, lookup(t_cur - delta)) {
-                                                    (Some(a), Some(b)) => Some(a - b),
-                                                    _ => None,
-                                                }
-                                            } else {
-                                                // higher-order difference via binomial weights
-                                                let mut sum = 0.0;
-                                                let mut ok = true;
-                                                let mut binom = 1.0_f64;
-                                                for k in 0..=order {
-                                                    let v_opt = if k == 0 {
-                                                        cur_v
-                                                    } else {
-                                                        lookup(t_cur - (k as f64) * delta)
-                                                    };
-                                                    match v_opt {
-                                                        Some(v) => {
-                                                            let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
-                                                            sum += sign * binom * v;
-                                                        }
-                                                        None => {
-                                                            ok = false;
-                                                            break;
-                                                        }
-                                                    }
-                                                    binom = binom * ((order - k) as f64) / ((k + 1) as f64);
-                                                }
-                                                if ok { Some(sum) } else { None }
+                                let mut cur_series: Vec<Option<f64>> = by_t
+                                    .iter()
+                                    .map(|&(_, r)| dataset.rows[r][base_col].as_number())
+                                    .collect();
+                                // Apply TS operators right-to-left (e.g., `dl2.n` applies `L2`, then `D`).
+                                for &(op_ch, order) in ops.iter().rev() {
+                                    let prev = cur_series.clone();
+                                    let step = (order as f64) * delta;
+                                    let tol = 1e-6 * (1.0 + step.abs() + delta.abs());
+                                    let lookup = |target: f64| -> Option<f64> {
+                                        let idx = by_t.binary_search_by(|probe| {
+                                            probe.0.total_cmp(&(target - tol))
+                                        });
+                                        let start = match idx {
+                                            Ok(i) | Err(i) => i,
+                                        };
+                                        for (pos_i, &(tv, _)) in
+                                            by_t.iter().enumerate().skip(start).take(3)
+                                        {
+                                            if (tv - target).abs() <= tol {
+                                                return prev[pos_i];
+                                            }
+                                            if tv > target + tol {
+                                                break;
                                             }
                                         }
-                                        _ => None,
+                                        None
                                     };
-                                    if let Some(v) = res {
+                                    for (i, &(t_cur, _)) in by_t.iter().enumerate() {
+                                        let cur_v = prev[i];
+                                        cur_series[i] = match op_ch {
+                                            'l' => lookup(t_cur - step),
+                                            'f' => lookup(t_cur + step),
+                                            's' => match (cur_v, lookup(t_cur - step)) {
+                                                (Some(a), Some(b)) => Some(a - b),
+                                                _ => None,
+                                            },
+                                            'd' => {
+                                                if order == 1 {
+                                                    match (cur_v, lookup(t_cur - delta)) {
+                                                        (Some(a), Some(b)) => Some(a - b),
+                                                        _ => None,
+                                                    }
+                                                } else {
+                                                    let mut sum = 0.0;
+                                                    let mut ok = true;
+                                                    let mut binom = 1.0_f64;
+                                                    for k in 0..=order {
+                                                        let v_opt = if k == 0 {
+                                                            cur_v
+                                                        } else {
+                                                            lookup(t_cur - (k as f64) * delta)
+                                                        };
+                                                        match v_opt {
+                                                            Some(v) => {
+                                                                let sign = if k % 2 == 0 {
+                                                                    1.0
+                                                                } else {
+                                                                    -1.0
+                                                                };
+                                                                sum += sign * binom * v;
+                                                            }
+                                                            None => {
+                                                                ok = false;
+                                                                break;
+                                                            }
+                                                        }
+                                                        binom = binom * ((order - k) as f64)
+                                                            / ((k + 1) as f64);
+                                                    }
+                                                    if ok { Some(sum) } else { None }
+                                                }
+                                            }
+                                            _ => None,
+                                        };
+                                    }
+                                }
+                                for (i, &(_, r_cur)) in by_t.iter().enumerate() {
+                                    if let Some(v) = cur_series[i] {
                                         vals[r_cur] = Cell::Number(v);
                                     }
                                 }

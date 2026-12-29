@@ -45,8 +45,9 @@ test_that("xtdpdsys postestimation: estat sargan example and estat abond rules",
   expect_true(is.finite(manual_num(res, "GMM_ABOND_RC")) && manual_num(res, "GMM_ABOND_RC") != 0)
 
   # estat sargan must not produce a test statistic after vce(robust).
+  # Anchor at start of line so the estimation header's "Wald chi2(13) =" is not matched.
   sr <- manual_section(res, "ROB_START", "ROB_ABOND2_START")
-  expect_manual_output_no_match(sr, "chi2\\(\\d+\\)\\s*=")
+  expect_manual_output_no_match(sr, "^\\s*chi2\\(\\d+\\)\\s*=")
 
   a2 <- manual_section(res, "ROB_ABOND2_START", "ROB_ABOND3_START")
   expect_manual_row_approx(a2, "^\\s*1\\s*[|│]?", c(-4.6414, 0.0000), tol = c(1e-3, 1e-4), label = "abond 1")

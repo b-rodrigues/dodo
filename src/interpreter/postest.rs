@@ -6019,7 +6019,16 @@ impl Interpreter {
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
-            if !cmd.is_empty() && !matches!(cmd.as_str(), "regress_estat") {
+            if !cmd.is_empty()
+                && !matches!(
+                    cmd.as_str(),
+                    "regress_estat"
+                        | "xtabond_estat"
+                        | "xtdpd_estat"
+                        | "xtdpdsys_estat"
+                        | "xtvar_estat"
+                )
+            {
                 let line = format!("{cmd} {}", rest.trim());
                 self.exec_command_line(&line, quiet)?;
                 return Ok(());
@@ -6078,6 +6087,8 @@ impl Interpreter {
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
             "nproc" => return self.exec_estat_nproc(&full_after, quiet),
             "mundlak" => return self.exec_estat_mundlak(&full_after, quiet),
+            "sargan" | "sarga" | "sarg" => return self.exec_estat_sargan(&full_after, quiet),
+            "abond" | "abon" | "abo" => return self.exec_estat_abond(&full_after, quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
