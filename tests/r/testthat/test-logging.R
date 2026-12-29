@@ -158,10 +158,6 @@ test_that("log lifecycle, append, error codes, pause/resume, queries, and named 
 })
 
 test_that("nomsg, set logmsg, set logtype text, suppression, errors, and @Results work", {
-  sub_do_dir <- tempfile("dodo-sub-do-")
-  dir.create(sub_do_dir, recursive = TRUE)
-  on.exit(unlink(sub_do_dir, recursive = TRUE), add = TRUE)
-
   res <- run_do_string(
     c(
       "set logtype text",
@@ -176,11 +172,16 @@ test_that("nomsg, set logmsg, set logtype text, suppression, errors, and @Result
       "log close",
       "set logmsg on",
       "log using withmsg, replace msg",
+      "quietly summarize x",
       "quietly {",
       '  display "QUIET_HIDDEN"',
       '  noisily display "NOISILY_SHOWN"',
       "}",
       "capture noisily nonesuchcmd",
+      "assert _rc == 199",
+      "capture noisily {",
+      "  nonesuchblockcmd",
+      "}",
       "assert _rc == 199",
       "log close",
       "log using nomsgfile.log, replace nomsg",
@@ -205,9 +206,14 @@ test_that("nomsg, set logmsg, set logtype text, suppression, errors, and @Result
   expect_true(grepl("BODY_ONLY", nm, fixed = TRUE))
 
   wm <- paste(readLines(file.path(res$workdir, "withmsg.log"), warn = FALSE), collapse = "\n")
+  expect_true(grepl(". quietly summarize x", wm, fixed = TRUE), info = wm)
+  expect_false(grepl("Variable\\s+Obs\\s+Mean", wm), info = wm)
   expect_false(grepl("QUIET_HIDDEN", wm, fixed = TRUE))
   expect_true(grepl("NOISILY_SHOWN", wm, fixed = TRUE))
-  expect_true(grepl("nonesuchcmd", wm, fixed = TRUE))
+  expect_false(grepl('. display "NOISILY_SHOWN"', wm, fixed = TRUE), info = wm)
+  expect_true(grepl("command nonesuchcmd is unrecognized", wm, fixed = TRUE), info = wm)
+  expect_true(grepl("command nonesuchblockcmd is unrecognized", wm, fixed = TRUE), info = wm)
+  expect_equal(length(gregexpr("r(199);", wm, fixed = TRUE)[[1]]), 2L, info = wm)
 
   rec <- paste(readLines(file.path(res$workdir, "recovered.txt"), warn = FALSE), collapse = "\n")
   expect_true(grepl("Variable\\s+Obs\\s+Mean", rec), info = rec)
@@ -413,53 +419,222 @@ test_that("profile.do auto-loads in run and repl, honors --no-profile, sandbox, 
     file.path(wd, "check.do")
   )
 
-  # run loads workdir/profile.do automatically
-  r_run <- run_dodo_logging(c("run", "check.do"), wd)
+  # run loads workdir/profile.do automatically when DODO_NO_PROFILE=0
+  r_run <- run_dodo_logging(c("run", "check.do"), wd, env = c("DODO_NO_PROFILE=0"))
   expect_identical(r_run$status, 0L, info = r_run$output)
   expect_true(grepl("TAG=LOCAL_PROFILE", r_run$stdout, fixed = TRUE))
   expect_true(grepl("TIME=[0-9]{2}:[0-9]{2}:[0-9]{2}", r_run$stdout))
 
   # --no-profile skips profile.do
-  r_skip <- run_dodo_logging(c("run", "--no-profile", "check.do"), wd)
+  r_skip <- run_dodo_logging(c("run", "--no-profile", "check.do"), wd, env = c("DODO_NO_PROFILE=0"))
   expect_identical(r_skip$status, 0L, info = r_skip$output)
   expect_true(grepl("TAG=\n|TAG=$", r_skip$stdout) || !grepl("LOCAL_PROFILE", r_skip$stdout, fixed = TRUE))
 
-  # DODO_PROFILE env var overrides workdir/profile.do
+  # DODO_PROFILE env var overrides workdir/profile.do (both absolute and relative to --workdir)
   ext_prof <- file.path(outside_dir, "custom_profile.do")
   writeLines('global PROF_TAG "ENV_PROFILE"', ext_prof)
   r_env <- run_dodo_logging(
     c("run", "check.do"),
     wd,
-    env = c(paste0("DODO_PROFILE=", ext_prof))
+    env = c("DODO_NO_PROFILE=0", paste0("DODO_PROFILE=", ext_prof))
   )
   expect_identical(r_env$status, 0L, info = r_env$output)
   expect_true(grepl("TAG=ENV_PROFILE", r_env$stdout, fixed = TRUE))
+
+  dir.create(file.path(wd, "sub"), recursive = TRUE)
+  writeLines('global PROF_TAG "REL_PROFILE"', file.path(wd, "sub", "rel_profile.do"))
+  r_rel <- run_dodo_logging(
+    c("run", "--workdir", wd, file.path(wd, "check.do")),
+    outside_dir,
+    env = c("DODO_NO_PROFILE=0", "DODO_PROFILE=sub/rel_profile.do")
+  )
+  expect_identical(r_rel$status, 0L, info = r_rel$output)
+  expect_true(grepl("TAG=REL_PROFILE", r_rel$stdout, fixed = TRUE))
 
   # --sandbox blocks outside DODO_PROFILE (falls back to workdir/profile.do)
   r_sb <- run_dodo_logging(
     c("run", "--sandbox", "check.do"),
     wd,
-    env = c(paste0("DODO_PROFILE=", ext_prof))
+    env = c("DODO_NO_PROFILE=0", paste0("DODO_PROFILE=", ext_prof))
   )
   expect_identical(r_sb$status, 0L, info = r_sb$output)
   expect_true(grepl("TAG=LOCAL_PROFILE", r_sb$stdout, fixed = TRUE))
 
-  # repl auto-loads profile.do
-  r_repl <- run_dodo_logging(
-    c("repl", "--no-banner", "--no-color"),
+  # --timeout-secs applies inside profile.do and -e snippets
+  writeLines("while 1 {\n  local a = 1\n}", file.path(wd, "spin_profile.do"))
+  r_to_prof <- run_dodo_logging(
+    c("run", "--timeout-secs", "1", "check.do"),
     wd,
-    input = c('display "REPL=$PROF_TAG"', ".quit")
+    env = c("DODO_NO_PROFILE=0", "DODO_PROFILE=spin_profile.do")
+  )
+  expect_true(r_to_prof$status != 0L)
+  expect_true(grepl("timed out", r_to_prof$output, fixed = TRUE), info = r_to_prof$output)
+
+  r_to_e <- run_dodo_logging(
+    c("run", "--no-profile", "--timeout-secs", "1", "-e", shQuote("while 1 {\n  local a = 1\n}")),
+    wd
+  )
+  expect_true(r_to_e$status != 0L)
+  expect_true(grepl("timed out", r_to_e$output, fixed = TRUE), info = r_to_e$output)
+
+  # repl auto-loads profile.do and prints `running ...` BEFORE profile output
+  r_repl <- run_dodo_logging(
+    c("repl", "--no-color"),
+    wd,
+    input = c('display "REPL=$PROF_TAG"', ".quit"),
+    env = c("DODO_NO_PROFILE=0")
   )
   expect_identical(r_repl$status, 0L, info = r_repl$output)
   expect_true(grepl("REPL=LOCAL_PROFILE", r_repl$stdout, fixed = TRUE))
+  pos_run <- regexpr("running ", r_repl$stdout, fixed = TRUE)[1]
+  pos_date <- regexpr("DATE=", r_repl$stdout, fixed = TRUE)[1]
+  expect_true(pos_run > 0L && pos_date > pos_run, info = r_repl$stdout)
 
   # --framed skips profile.do so __DODO_READY__ is the first line on stdout
   r_framed <- run_dodo_logging(
     c("repl", "--framed"),
     wd,
-    input = c("QUIT 1")
+    input = c("QUIT 1"),
+    env = c("DODO_NO_PROFILE=0")
   )
   expect_identical(r_framed$status, 0L, info = r_framed$output)
   first_line <- strsplit(r_framed$stdout, "\n", fixed = TRUE)[[1]][1]
   expect_true(grepl("^__DODO_READY__ v", first_line), info = r_framed$stdout)
+})
+
+test_that("review regressions: collisions, name(default), cmdlog blocks, abbreviations, r(603), framed, .run, macros, --log-append", {
+  wd <- tempfile("dodo-log-reg-")
+  dir.create(wd, recursive = TRUE)
+  on.exit(unlink(wd, recursive = TRUE), add = TRUE)
+
+  # 1. tee_log vs `log using` on same file returns r(604) without NUL corruption
+  writeLines(
+    c(
+      'display "BEFORE_COLLIDE"',
+      'capture log using "same.log", text replace',
+      'display "COLLIDE_RC=" _rc',
+      'display "AFTER_COLLIDE"'
+    ),
+    file.path(wd, "same.do")
+  )
+  r_same <- run_dodo_logging(c("run", "--no-profile", "--log", "same.do"), wd)
+  expect_identical(r_same$status, 0L, info = r_same$output)
+  expect_true(grepl("COLLIDE_RC=604", r_same$stdout, fixed = TRUE), info = r_same$output)
+  raw_bytes <- readBin(file.path(wd, "same.log"), what = "raw", n = file.info(file.path(wd, "same.log"))$size)
+  expect_false(as.raw(0x00) %in% raw_bytes)
+  same_txt <- rawToChar(raw_bytes)
+  expect_true(grepl("BEFORE_COLLIDE", same_txt, fixed = TRUE))
+  expect_true(grepl("AFTER_COLLIDE", same_txt, fixed = TRUE))
+
+  # 2. Same-file collision across named logs and cmdlog, name(default) vs unnamed, r(603), abbreviations, macro c()
+  writeLines(
+    c(
+      'log using "u.log", t replace',
+      'capture log using "u.log", t replace name(other)',
+      'assert _rc == 604',
+      'capture cmdlog using "u.log", replace',
+      'assert _rc == 604',
+      'log using "d.log", t replace name(default)',
+      'log q',
+      'assert r(name) == "<unnamed>"',
+      'log q default',
+      'assert r(name) == "default"',
+      'display "ONLY_BOTH"',
+      'log c',
+      'assert r(name) == "<unnamed>"',
+      'capture log c',
+      'assert _rc == 606',
+      'log c default',
+      'assert r(name) == "default"',
+      'capture log using "no_such_dir_xyz/bad.log", t',
+      'assert _rc == 603',
+      'set logtype te',
+      "assert \"`c(logtype)'\" == \"text\"",
+      "set logtype sm",
+      "assert \"`c(logtype)'\" == \"smcl\"",
+      "assert \"`c(logmsg)'\" == \"on\"",
+      "assert \"`c(linesize)'\" == \"80\"",
+      "assert strlen(\"`c(current_date)'\") >= 10",
+      "assert strlen(\"`c(current_time)'\") == 8",
+      'log using "ab.log", t replace',
+      'log c',
+      'log using "ab.log", t a',
+      'display "ABBREV_APPENDED"',
+      'log c'
+    ),
+    file.path(wd, "checks.do")
+  )
+  r_chk <- run_dodo_logging(c("run", "--no-profile", "checks.do"), wd)
+  expect_identical(r_chk$status, 0L, info = r_chk$output)
+  ab_txt <- paste(readLines(file.path(wd, "ab.log"), warn = FALSE), collapse = "\n")
+  expect_true(grepl("ABBREV_APPENDED", ab_txt, fixed = TRUE))
+
+  # 3. cmdlog captures compound blocks once verbatim, ignores colon-prefixed cmdlog controls, rejects bogus args
+  writeLines(
+    c(
+      'cmdlog using "blocks.txt", replace',
+      'foreach v in a b c {',
+      "  display \"LOOP_`v'\"",
+      '}',
+      'program define mylogprog',
+      '  display "IN_PROG"',
+      'end',
+      'quietly: cmdlog off',
+      'display "WHILE_PAUSED"',
+      'capture: cmdlog on',
+      'display "AFTER_RESUME"',
+      'capture cmdlog close bogus',
+      'assert _rc == 198',
+      'cmdlog q',
+      'cmdlog c'
+    ),
+    file.path(wd, "blk.do")
+  )
+  r_blk <- run_dodo_logging(c("run", "--no-profile", "blk.do"), wd)
+  expect_identical(r_blk$status, 0L, info = r_blk$output)
+  blk_lines <- readLines(file.path(wd, "blocks.txt"), warn = FALSE)
+  expect_equal(sum(grepl("^foreach v in a b c \\{", blk_lines)), 1L, info = paste(blk_lines, collapse = "\n"))
+  expect_equal(sum(grepl("LOOP_`v'", blk_lines, fixed = TRUE)), 1L, info = paste(blk_lines, collapse = "\n"))
+  expect_equal(sum(grepl("^program define mylogprog", blk_lines)), 1L, info = paste(blk_lines, collapse = "\n"))
+  expect_false(any(grepl("WHILE_PAUSED", blk_lines, fixed = TRUE)))
+  expect_false(any(grepl("cmdlog", blk_lines, fixed = TRUE)))
+  expect_true(any(grepl("AFTER_RESUME", blk_lines, fixed = TRUE)))
+
+  # 4. --framed logs uncaptured errors to open log
+  sn1 <- 'log using "framed.log", text replace'
+  sn2 <- "not_a_real_framed_cmd"
+  sn3 <- "log close"
+  framed_in <- paste0(
+    sprintf("RUN %d 1\n%s\n", nchar(sn1, type = "bytes"), sn1),
+    sprintf("RUN %d 2\n%s\n", nchar(sn2, type = "bytes"), sn2),
+    sprintf("RUN %d 3\n%s\n", nchar(sn3, type = "bytes"), sn3),
+    "QUIT 4\n"
+  )
+  r_fr <- run_dodo_logging(c("repl", "--framed", "--no-profile"), wd, input = framed_in)
+  expect_identical(r_fr$status, 0L, info = r_fr$output)
+  fr_log <- paste(readLines(file.path(wd, "framed.log"), warn = FALSE), collapse = "\n")
+  expect_true(grepl("not_a_real_framed_cmd", fr_log, fixed = TRUE), info = fr_log)
+  expect_true(grepl("r\\(199\\);", fr_log), info = fr_log)
+
+  # 5. REPL `.run` captures tables into open log
+  writeLines(c("set obs 3", "gen double z = _n", "summarize z"), file.path(wd, "sourced.do"))
+  r_dotrun <- run_dodo_logging(
+    c("repl", "--no-banner", "--no-color", "--no-profile"),
+    wd,
+    input = c('log using "dotrun.log", text replace', ".run sourced.do", "log close", ".quit")
+  )
+  expect_identical(r_dotrun$status, 0L, info = r_dotrun$output)
+  dot_log <- paste(readLines(file.path(wd, "dotrun.log"), warn = FALSE), collapse = "\n")
+  expect_true(grepl("Variable\\s+Obs\\s+Mean", dot_log), info = dot_log)
+
+  # 6. --log-append implies --log and conflicts with --no-log
+  writeLines('display "APPEND_STANDALONE"', file.path(wd, "app.do"))
+  r_app1 <- run_dodo_logging(c("run", "--no-profile", "--log", "app.do"), wd)
+  r_app2 <- run_dodo_logging(c("run", "--no-profile", "--log-append", "app.do"), wd)
+  expect_identical(r_app1$status, 0L)
+  expect_identical(r_app2$status, 0L)
+  app_log <- paste(readLines(file.path(wd, "app.log"), warn = FALSE), collapse = "\n")
+  expect_equal(length(gregexpr("opened on:", app_log, fixed = TRUE)[[1]]), 2L, info = app_log)
+  r_conf <- run_dodo_logging(c("run", "--no-profile", "--log-append", "--no-log", "app.do"), wd)
+  expect_true(r_conf$status != 0L)
 })

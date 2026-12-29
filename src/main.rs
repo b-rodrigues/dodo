@@ -138,8 +138,8 @@ enum Commands {
         /// Tee a plain-text transcript to an explicit file path
         #[arg(long, value_name = "FILE", conflicts_with = "no_log")]
         log_file: Option<PathBuf>,
-        /// Append to the CLI tee log instead of overwriting
-        #[arg(long)]
+        /// Append to the CLI tee log instead of overwriting (implies --log when no log file is configured)
+        #[arg(long, conflicts_with = "no_log")]
         log_append: bool,
         /// Disable CLI tee logging even if enabled in dodo-config.toml
         #[arg(long)]
@@ -425,7 +425,7 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
         None
     } else if let Some(p) = args.log_file {
         Some(p)
-    } else if args.log {
+    } else if args.log || args.log_append {
         Some(derive_default_log())
     } else if let Some(cfg_file) = cfg.runtime.log_file {
         Some(PathBuf::from(cfg_file))
@@ -976,6 +976,7 @@ fn run_framed_repl(interp: &mut Interpreter) -> Result<(), String> {
                         }
                     }
                     Err(err) => {
+                        interp.log_error(&err);
                         let rc = crate::errors::error_to_rc(&err);
                         let msg = escape_frame_field(&crate::errors::strip_rc(&err));
                         writeln!(stdout, "__DODO_END__ {token} err exit=0 rc={rc} msg={msg}")

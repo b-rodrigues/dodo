@@ -4746,17 +4746,17 @@ impl Interpreter {
                 let mut opt_smcl = false;
                 let mut opt_nomsg = false;
                 let mut opt_msg = false;
-                let mut log_key = "default".to_string();
+                let mut log_key: Option<String> = None;
                 let mut display_name = "<unnamed>".to_string();
                 for opt in split_option_tokens(options) {
                     let low = opt.to_ascii_lowercase();
                     if low == "replace" {
                         replace = true;
-                    } else if low == "append" {
+                    } else if !low.is_empty() && "append".starts_with(&low) {
                         append = true;
-                    } else if low == "text" || low == "t" || low == "te" || low == "tex" {
+                    } else if !low.is_empty() && "text".starts_with(&low) {
                         opt_text = true;
-                    } else if low == "smcl" {
+                    } else if !low.is_empty() && "smcl".starts_with(&low) {
                         opt_smcl = true;
                     } else if low == "nomsg" {
                         opt_nomsg = true;
@@ -4774,7 +4774,7 @@ impl Interpreter {
                         if !valid {
                             return Err(rc_err(198, format!("invalid log name '{nm}'")));
                         }
-                        log_key = nm.to_string();
+                        log_key = Some(nm.to_string());
                         display_name = nm.to_string();
                     } else {
                         return Err(rc_err(198, format!("log using option is not implemented: {opt}")));
@@ -4815,16 +4815,16 @@ impl Interpreter {
                         "smcl"
                     });
                 }
+                let canon_path = crate::output::canonical_target_path(&path);
+                if self.is_log_path_open(&canon_path) {
+                    return Err(rc_err(604, format!("log file {} already open", path.display())));
+                }
                 if path.exists() && !replace && !append {
                     return Err(rc_err(602, format!("file {} already exists", path.display())));
                 }
-                let mut file = fs::OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .append(append)
-                    .truncate(!append)
-                    .open(&path)
-                    .map_err(|err| format!("{}: {err}", path.display()))?;
+                let mut file = crate::output::open_log_file(&path, append).map_err(|err| {
+                    rc_err(603, format!("file {} could not be opened: {err}", path.display()))
+                })?;
                 let show_msg_opt = if opt_nomsg {
                     Some(false)
                 } else if opt_msg {
@@ -4858,10 +4858,12 @@ impl Interpreter {
                 };
                 if !header.is_empty() {
                     use std::io::Write;
-                    file.write_all(header.as_bytes())
-                        .map_err(|err| format!("{}: {err}", path.display()))?;
-                    file.flush()
-                        .map_err(|err| format!("{}: {err}", path.display()))?;
+                    file.write_all(header.as_bytes()).map_err(|err| {
+                        rc_err(603, format!("file {} could not be written: {err}", path.display()))
+                    })?;
+                    file.flush().map_err(|err| {
+                        rc_err(603, format!("file {} could not be flushed: {err}", path.display()))
+                    })?;
                 }
                 // Print before inserting so the newly opened log does not get a duplicate banner.
                 if show_banner {
@@ -4875,6 +4877,7 @@ impl Interpreter {
                     key: log_key,
                     display_name: display_name.clone(),
                     path,
+                    canon_path,
                     file,
                     format,
                     paused: false,
@@ -4887,10 +4890,15 @@ impl Interpreter {
                 self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
                 Ok(())
             }
-            "close" => {
+            s if !s.is_empty() && "close".starts_with(s) => {
                 let target = after_sub.trim();
                 let timestamp = crate::output::current_log_timestamp();
-                let has_literal_all = self.output.borrow().open_logs.iter().any(|l| l.key == "all");
+                let has_literal_all = self
+                    .output
+                    .borrow()
+                    .open_logs
+                    .iter()
+                    .any(|l| l.key.as_deref() == Some("all"));
                 if target == "_all" || (target == "all" && !has_literal_all) {
                     let entries: Vec<crate::output::OpenLog> =
                         std::mem::take(&mut self.output.borrow_mut().open_logs);
@@ -4936,12 +4944,12 @@ impl Interpreter {
                     return Ok(());
                 }
                 let is_default = target.is_empty();
-                let key = if is_default { "default" } else { target };
+                let key = if is_default { None } else { Some(target) };
                 let entry_opt = {
                     let mut out = self.output.borrow_mut();
                     out.open_logs
                         .iter()
-                        .position(|l| l.key == key)
+                        .position(|l| l.key.as_deref() == key)
                         .map(|idx| out.open_logs.remove(idx))
                 };
                 let Some(mut entry) = entry_opt else {
@@ -4996,11 +5004,11 @@ impl Interpreter {
             "off" => {
                 let target = after_sub.trim();
                 let is_default = target.is_empty();
-                let key = if is_default { "default" } else { target };
+                let key = if is_default { None } else { Some(target) };
                 let timestamp = crate::output::current_log_timestamp();
                 let info = {
                     let mut out = self.output.borrow_mut();
-                    let Some(entry) = out.open_logs.iter_mut().find(|l| l.key == key) else {
+                    let Some(entry) = out.open_logs.iter_mut().find(|l| l.key.as_deref() == key) else {
                         return if is_default {
                             Err(rc_err(606, "no log file open"))
                         } else {
@@ -5052,11 +5060,11 @@ impl Interpreter {
             "on" => {
                 let target = after_sub.trim();
                 let is_default = target.is_empty();
-                let key = if is_default { "default" } else { target };
+                let key = if is_default { None } else { Some(target) };
                 let timestamp = crate::output::current_log_timestamp();
                 let info = {
                     let mut out = self.output.borrow_mut();
-                    let Some(entry) = out.open_logs.iter_mut().find(|l| l.key == key) else {
+                    let Some(entry) = out.open_logs.iter_mut().find(|l| l.key.as_deref() == key) else {
                         return if is_default {
                             Err(rc_err(606, "no log file open"))
                         } else {
@@ -5098,7 +5106,13 @@ impl Interpreter {
                     println!("  log type:  {log_type}");
                     println!("resumed on:  {timestamp}");
                 }
-                if let Some(entry) = self.output.borrow_mut().open_logs.iter_mut().find(|l| l.key == key) {
+                if let Some(entry) = self
+                    .output
+                    .borrow_mut()
+                    .open_logs
+                    .iter_mut()
+                    .find(|l| l.key.as_deref() == key)
+                {
                     entry.paused = false;
                 }
                 self.r_results.clear();
@@ -5108,9 +5122,14 @@ impl Interpreter {
                 self.r_results.insert("type".to_string(), Cell::String(log_type.to_string()));
                 Ok(())
             }
-            "query" | "" => {
+            s if s.is_empty() || "query".starts_with(s) => {
                 let target = after_sub.trim();
-                let has_literal_all = self.output.borrow().open_logs.iter().any(|l| l.key == "all");
+                let has_literal_all = self
+                    .output
+                    .borrow()
+                    .open_logs
+                    .iter()
+                    .any(|l| l.key.as_deref() == Some("all"));
                 if target == "_all" || (target == "all" && !has_literal_all) {
                     let snapshot: Vec<(String, String, bool, &'static str)> = self
                         .output
@@ -5164,8 +5183,14 @@ impl Interpreter {
                     return Ok(());
                 }
                 let is_default = target.is_empty();
-                let key = if is_default { "default" } else { target };
-                let found = self.output.borrow().open_logs.iter().find(|l| l.key == key).map(|l| {
+                let key = if is_default { None } else { Some(target) };
+                let found = self
+                    .output
+                    .borrow()
+                    .open_logs
+                    .iter()
+                    .find(|l| l.key.as_deref() == key)
+                    .map(|l| {
                     (
                         l.display_name.clone(),
                         l.path.display().to_string(),
@@ -5203,7 +5228,16 @@ impl Interpreter {
 
     pub(super) fn exec_cmdlog(&mut self, rest: &str) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
-        match subcmd.to_ascii_lowercase().as_str() {
+        let sub_low = subcmd.to_ascii_lowercase();
+        let reject_trailing = |extra: &str| -> Result<(), String> {
+            let trimmed = extra.trim();
+            if trimmed.is_empty() {
+                Ok(())
+            } else {
+                Err(rc_err(198, format!("invalid syntax: unexpected '{trimmed}'")))
+            }
+        };
+        match sub_low.as_str() {
             "using" => {
                 let (file_part, options) = split_comma(after_sub.trim());
                 let raw = strip_quotes(file_part.trim());
@@ -5216,7 +5250,7 @@ impl Interpreter {
                     let low = opt.to_ascii_lowercase();
                     if low == "replace" {
                         replace = true;
-                    } else if low == "append" {
+                    } else if !low.is_empty() && "append".starts_with(&low) {
                         append = true;
                     } else {
                         return Err(rc_err(
@@ -5235,19 +5269,20 @@ impl Interpreter {
                 if path.extension().is_none() {
                     path.set_extension("txt");
                 }
+                let canon_path = crate::output::canonical_target_path(&path);
+                if self.is_log_path_open(&canon_path) {
+                    return Err(rc_err(604, format!("log file {} already open", path.display())));
+                }
                 if path.exists() && !replace && !append {
                     return Err(rc_err(602, format!("file {} already exists", path.display())));
                 }
-                let file = fs::OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .append(append)
-                    .truncate(!append)
-                    .open(&path)
-                    .map_err(|err| format!("{}: {err}", path.display()))?;
+                let file = crate::output::open_log_file(&path, append).map_err(|err| {
+                    rc_err(603, format!("file {} could not be opened: {err}", path.display()))
+                })?;
                 let path_str = path.display().to_string();
                 self.cmd_log = Some(CmdLog {
                     path,
+                    canon_path,
                     file,
                     paused: false,
                 });
@@ -5260,7 +5295,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "close" => {
+            s if !s.is_empty() && "close".starts_with(s) => {
+                reject_trailing(after_sub)?;
                 let Some(mut cl) = self.cmd_log.take() else {
                     return Err(rc_err(606, "no command log file open"));
                 };
@@ -5280,6 +5316,7 @@ impl Interpreter {
                 Ok(())
             }
             "off" => {
+                reject_trailing(after_sub)?;
                 let Some(ref mut cl) = self.cmd_log else {
                     return Err(rc_err(606, "no command log file open"));
                 };
@@ -5295,6 +5332,7 @@ impl Interpreter {
                 Ok(())
             }
             "on" => {
+                reject_trailing(after_sub)?;
                 let Some(ref mut cl) = self.cmd_log else {
                     return Err(rc_err(606, "no command log file open"));
                 };
@@ -5309,7 +5347,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "query" | "" => {
+            s if s.is_empty() || "query".starts_with(s) => {
+                reject_trailing(after_sub)?;
                 self.r_results.clear();
                 if let Some(ref cl) = self.cmd_log {
                     let status = if cl.paused { "off" } else { "on" };

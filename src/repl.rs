@@ -1456,14 +1456,11 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
     }
 
     // Automatically execute profile.do if present (matching Stata interactive startup)
-    match interp.run_profile() {
-        Ok(Some(path)) => {
-            if !opts.no_banner {
-                println!("running {}", path.display());
-            }
+    if let Some(profile_path) = interp.find_profile_do() {
+        if !opts.no_banner {
+            println!("running {}", profile_path.display());
         }
-        Ok(None) => {}
-        Err(err) => {
+        if let Err(err) = interp.run_profile_path(&profile_path) {
             interp.log_error(&err);
             print_repl_error(&err, opts.color);
         }

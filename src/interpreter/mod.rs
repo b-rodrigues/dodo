@@ -535,7 +535,8 @@ pub struct Interpreter {
 
 struct CmdLog {
     path: PathBuf,
-    file: fs::File,
+    canon_path: PathBuf,
+    file: std::io::LineWriter<fs::File>,
     paused: bool,
 }
 
@@ -550,6 +551,46 @@ impl Drop for Interpreter {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+fn is_cmdlog_statement(stmts: &[Stmt]) -> bool {
+    let [Stmt::Command(line)] = stmts else {
+        return false;
+    };
+    let mut rest = line.trim();
+    loop {
+        if let Some((_, after)) = strip_colon_prefix(rest) {
+            rest = after;
+            continue;
+        }
+        if let Some(after) = strip_prefix_word(rest, "capture")
+            .or_else(|| strip_prefix_word(rest, "captur"))
+            .or_else(|| strip_prefix_word(rest, "captu"))
+            .or_else(|| strip_prefix_word(rest, "capt"))
+            .or_else(|| strip_prefix_word(rest, "cap"))
+            .or_else(|| strip_prefix_word(rest, "quietly"))
+            .or_else(|| strip_prefix_word(rest, "quietl"))
+            .or_else(|| strip_prefix_word(rest, "quiet"))
+            .or_else(|| strip_prefix_word(rest, "quie"))
+            .or_else(|| strip_prefix_word(rest, "qui"))
+            .or_else(|| strip_prefix_word(rest, "noisily"))
+            .or_else(|| strip_prefix_word(rest, "noisil"))
+            .or_else(|| strip_prefix_word(rest, "noisi"))
+            .or_else(|| strip_prefix_word(rest, "nois"))
+            .or_else(|| strip_prefix_word(rest, "noi"))
+            .or_else(|| strip_prefix_word(rest, "no"))
+            .or_else(|| strip_prefix_word(rest, "n"))
+            .or_else(|| strip_prefix_word(rest, "novarabbrev"))
+            .or_else(|| strip_prefix_word(rest, "varabbrev"))
+            .or_else(|| strip_prefix_word(rest, "break").filter(|a| !a.trim().is_empty()))
+        {
+            rest = after.trim_start_matches(':').trim_start();
+            continue;
+        }
+        break;
+    }
+    let first = split_word(rest).0;
+    first.split(',').next().unwrap_or("").eq_ignore_ascii_case("cmdlog")
 }
 
 /// Recognized Stata command families that Dodo deliberately does not implement.
@@ -709,16 +750,48 @@ impl Interpreter {
             .record_logs_only(&format!("{msg}\nr({rc});\n"));
     }
 
+    /// Check whether `canon` is already open in `open_logs`, `tee_log`, or `cmd_log`.
+    pub(super) fn is_log_path_open(&self, canon: &Path) -> bool {
+        {
+            let out = self.output.borrow();
+            if out.open_logs.iter().any(|l| l.canon_path == canon) {
+                return true;
+            }
+            if out
+                .tee_log
+                .as_ref()
+                .is_some_and(|t| t.canon_path == canon)
+            {
+                return true;
+            }
+        }
+        self.cmd_log
+            .as_ref()
+            .is_some_and(|c| c.canon_path == canon)
+    }
+
+    fn arm_deadline(&mut self) -> bool {
+        if self.deadline.is_none() {
+            if let Some(secs) = self.options.timeout_secs {
+                self.deadline = Some(Instant::now() + Duration::from_secs(secs));
+                return true;
+            }
+        }
+        false
+    }
+
     /// Start a cross-platform plain-text CLI tee log (writes header to file only, not stdout).
     pub fn start_tee_log(&mut self, raw_path: &str, append: bool) -> Result<PathBuf, String> {
         let path = self.resolve_path(raw_path)?;
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(append)
-            .truncate(!append)
-            .open(&path)
-            .map_err(|err| format!("{}: {err}", path.display()))?;
+        let canon = crate::output::canonical_target_path(&path);
+        if self.is_log_path_open(&canon) {
+            return Err(rc_err(
+                604,
+                format!("log file {} already open", path.display()),
+            ));
+        }
+        let mut file = crate::output::open_log_file(&path, append)
+            .map_err(|err| rc_err(603, format!("file {} could not be opened: {err}", path.display())))?;
         let timestamp = crate::output::current_log_timestamp();
         let header = format!(
             "{}\n      name:  <session>\n       log:  {}\n  log type:  text\n opened on:  {timestamp}\n\n",
@@ -727,11 +800,12 @@ impl Interpreter {
         );
         use std::io::Write;
         file.write_all(header.as_bytes())
-            .map_err(|err| format!("{}: {err}", path.display()))?;
+            .map_err(|err| rc_err(603, format!("file {} could not be written: {err}", path.display())))?;
         file.flush()
-            .map_err(|err| format!("{}: {err}", path.display()))?;
+            .map_err(|err| rc_err(603, format!("file {} could not be flushed: {err}", path.display())))?;
         self.output.borrow_mut().tee_log = Some(TeeLog {
             path: path.clone(),
+            canon_path: canon,
             file,
         });
         Ok(path)
@@ -776,7 +850,12 @@ impl Interpreter {
         };
         if let Some(custom) = std::env::var_os("DODO_PROFILE") {
             if !custom.is_empty() {
-                let p = PathBuf::from(custom);
+                let raw = PathBuf::from(custom);
+                let p = if raw.is_absolute() {
+                    raw
+                } else {
+                    self.options.workdir.join(raw)
+                };
                 if p.is_file() && allowed_in_sandbox(&p) {
                     return Some(p);
                 }
@@ -812,42 +891,83 @@ impl Interpreter {
         let Some(path) = self.find_profile_do() else {
             return Ok(None);
         };
+        self.run_profile_path(&path)?;
+        Ok(Some(path))
+    }
+
+    /// Execute a specific `profile.do` path, preserving globals, settings, open logs, dataset, and programs.
+    pub fn run_profile_path(&mut self, path: &Path) -> Result<(), String> {
         let _out_guard = crate::output::activate(Rc::clone(&self.output));
-        let bytes = fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let lines = prepare_lines(&text);
-        let mut index = 0usize;
-        let statements = parse_statements(&lines, &mut index, false, 0)?;
-        let saved_locals = std::mem::take(&mut self.locals);
-        self.depth += 1;
-        let res = self.exec_block(&statements);
-        self.depth -= 1;
-        self.locals = saved_locals;
-        match res? {
-            Flow::Normal | Flow::Exit(0) => Ok(Some(path)),
-            Flow::Exit(code) => Err(rc_err(code, format!("profile.do exited with status {code}"))),
-            Flow::Break => Err("break is only allowed inside a loop".to_string()),
-            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+        let armed = self.arm_deadline();
+        let res = (|| {
+            let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+            let text = String::from_utf8_lossy(&bytes);
+            let lines = prepare_lines(&text);
+            let mut index = 0usize;
+            let statements = parse_statements(&lines, &mut index, false, 0)?;
+            let saved_locals = std::mem::take(&mut self.locals);
+            self.depth += 1;
+            let exec_res = self.exec_block(&statements);
+            self.depth -= 1;
+            self.locals = saved_locals;
+            match exec_res? {
+                Flow::Normal | Flow::Exit(0) => Ok(()),
+                Flow::Exit(code) => Err(rc_err(code, format!("profile.do exited with status {code}"))),
+                Flow::Break => Err("break is only allowed inside a loop".to_string()),
+                Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+            }
+        })();
+        if armed {
+            self.deadline = None;
         }
+        res
+    }
+
+    fn exec_top_level_with_cmdlog(
+        &mut self,
+        lines: &[String],
+        items: &[SpannedStmts],
+    ) -> Result<Flow, String> {
+        for (stmts, span) in items {
+            if self.depth == 0 && !is_cmdlog_statement(stmts) {
+                if let Some(ref mut cl) = self.cmd_log {
+                    if !cl.paused {
+                        use std::io::Write;
+                        for raw_line in &lines[span.clone()] {
+                            let _ = writeln!(cl.file, "{raw_line}");
+                        }
+                        let _ = cl.file.flush();
+                    }
+                }
+            }
+            let flow = self.exec_block(stmts)?;
+            if !matches!(flow, Flow::Normal) {
+                return Ok(flow);
+            }
+        }
+        Ok(Flow::Normal)
     }
 
     pub fn run_file(&mut self, path: &Path) -> Result<(), String> {
         let _out_guard = crate::output::activate(Rc::clone(&self.output));
-        if let Some(secs) = self.options.timeout_secs {
-            self.deadline = Some(Instant::now() + Duration::from_secs(secs));
+        let armed = self.arm_deadline();
+        let res = (|| {
+            let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+            let text = String::from_utf8_lossy(&bytes);
+            let lines = prepare_lines(&text);
+            let items = parse_top_level_with_spans(&lines)?;
+            self.locals.clear();
+            match self.exec_top_level_with_cmdlog(&lines, &items)? {
+                Flow::Normal | Flow::Exit(0) => Ok(()),
+                Flow::Exit(code) => Err(rc_err(code, format!("do-file exited with status {code}"))),
+                Flow::Break => Err("break is only allowed inside a loop".to_string()),
+                Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+            }
+        })();
+        if armed {
+            self.deadline = None;
         }
-        let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let lines = prepare_lines(&text);
-        let mut index = 0usize;
-        let statements = parse_statements(&lines, &mut index, false, 0)?;
-        self.locals.clear();
-        match self.exec_block(&statements)? {
-            Flow::Normal | Flow::Exit(0) => Ok(()),
-            Flow::Exit(code) => Err(rc_err(code, format!("do-file exited with status {code}"))),
-            Flow::Break => Err("break is only allowed inside a loop".to_string()),
-            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
-        }
+        res
     }
 
     /// Execute an interactive REPL snippet, keeping dataset, macros, scalars,
@@ -855,15 +975,21 @@ impl Interpreter {
     /// the user invoked `exit`.
     pub fn exec_snippet(&mut self, text: &str) -> Result<bool, String> {
         let _out_guard = crate::output::activate(Rc::clone(&self.output));
-        let lines = prepare_lines(text);
-        let mut index = 0usize;
-        let statements = parse_statements(&lines, &mut index, false, 0)?;
-        match self.exec_block(&statements)? {
-            Flow::Normal => Ok(false),
-            Flow::Exit(_) => Ok(true),
-            Flow::Break => Err("break is only allowed inside a loop".to_string()),
-            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+        let armed = self.arm_deadline();
+        let res = (|| {
+            let lines = prepare_lines(text);
+            let items = parse_top_level_with_spans(&lines)?;
+            match self.exec_top_level_with_cmdlog(&lines, &items)? {
+                Flow::Normal => Ok(false),
+                Flow::Exit(_) => Ok(true),
+                Flow::Break => Err("break is only allowed inside a loop".to_string()),
+                Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+            }
+        })();
+        if armed {
+            self.deadline = None;
         }
+        res
     }
 
     /// Atomically write the current in-memory dataset to a `.dta` file without
@@ -1058,7 +1184,7 @@ impl Interpreter {
             match statement {
                 Stmt::Command(line) => {
                     let flow = self
-                        .exec_command_line(line, self.options.quiet)
+                        .exec_command_line_impl(line, self.options.quiet, true)
                         .map_err(|err| {
                             if err.contains("unexpected end of expression") {
                                 format!("{err} (at: {line})")
@@ -1368,7 +1494,26 @@ impl Interpreter {
     }
 
     fn exec_command_line(&mut self, line: &str, inherited_quiet: bool) -> Result<Flow, String> {
+        self.exec_command_line_impl(line, inherited_quiet, false)
+    }
+
+    fn exec_command_line_impl(
+        &mut self,
+        line: &str,
+        inherited_quiet: bool,
+        echo_command: bool,
+    ) -> Result<Flow, String> {
         let expanded = self.expand_macros(line);
+        if echo_command
+            && !inherited_quiet
+            && self.active_ado_ns.is_empty()
+            && self.caller_locals_stack.is_empty()
+        {
+            let trimmed = expanded.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('*') && !trimmed.starts_with("//") {
+                self.output.borrow_mut().record_command_echo(trimmed);
+            }
+        }
         let mut rest = expanded.trim().to_string();
         let mut capture = false;
         let mut quiet = inherited_quiet;
@@ -1433,29 +1578,6 @@ impl Interpreter {
                 continue;
             }
             break;
-        }
-
-        let raw_trimmed = line.trim();
-        if !raw_trimmed.is_empty()
-            && self.depth == 0
-            && self.active_ado_ns.is_empty()
-            && self.caller_locals_stack.is_empty()
-        {
-            let raw_first = split_word(&rest).0;
-            let under_cmd = raw_first
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if under_cmd != "cmdlog" {
-                if let Some(ref mut cl) = self.cmd_log {
-                    if !cl.paused {
-                        use std::io::Write;
-                        let _ = writeln!(cl.file, "{raw_trimmed}");
-                        let _ = cl.file.flush();
-                    }
-                }
-            }
         }
 
         let result = self.exec_command(&rest, quiet);
@@ -1553,12 +1675,6 @@ impl Interpreter {
         let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
         self.options.quiet = quiet;
-        if !quiet && self.active_ado_ns.is_empty() && self.caller_locals_stack.is_empty() {
-            let trimmed_cmd = line.trim();
-            if !trimmed_cmd.is_empty() {
-                self.output.borrow_mut().record_command_echo(trimmed_cmd);
-            }
-        }
         let result = self.exec_command_inner(line, quiet);
         self.options.quiet = saved_quiet;
         self.level = saved;
@@ -6542,10 +6658,13 @@ impl Interpreter {
             "logtype" => {
                 let (val, opts) = split_comma(value);
                 validate_permanently_opt(opts)?;
-                match val.trim().to_ascii_lowercase().as_str() {
-                    "text" | "t" => self.default_logtype = LogFormat::Text,
-                    "smcl" | "s" => self.default_logtype = LogFormat::Smcl,
-                    _ => return Err(rc_err(198, format!("invalid set logtype value '{value}'"))),
+                let low = val.trim().to_ascii_lowercase();
+                if !low.is_empty() && "text".starts_with(&low) {
+                    self.default_logtype = LogFormat::Text;
+                } else if !low.is_empty() && "smcl".starts_with(&low) {
+                    self.default_logtype = LogFormat::Smcl;
+                } else {
+                    return Err(rc_err(198, format!("invalid set logtype value '{value}'")));
                 }
                 Ok(())
             }

@@ -16,7 +16,7 @@
 | Data effects | None |
 | Printed output | Open/pause/resume/close metadata banners (unless suppressed by `quietly`, `nomsg`, or `set logmsg off`), status blocks on `log query`, and plain-text stream of command outputs |
 | Returned results | `r(name)`, `r(filename)`, `r(status)`, `r(type)`; `log query _all\|all` stores `r(numlogs)` and `r(name#)`, `r(filename#)`, `r(status#)`, `r(type#)` |
-| Errors | `r(111)` named log not found; `r(198)` invalid/conflicting options or bad name/linesize; `r(602)` file already exists without `replace`/`append`; `r(604)` log handle already open; `r(606)` no unnamed log / command log open |
+| Errors | `r(111)` named log not found; `r(198)` invalid/conflicting options or bad name/linesize/trailing args; `r(602)` file already exists without `replace`/`append`; `r(603)` file could not be opened/written; `r(604)` log handle or target file path already open; `r(606)` no unnamed log / command log open |
 | Edge cases | `quietly`/`noisily`/`capture`/`run`/`do` suppression; uncaptured errors written to open logs; crash/exit flushing; concurrent named logs; `profile.do` startup; cross-platform CLI tee |
 
 ## Detailed semantics
@@ -36,8 +36,10 @@
   - A `.log` extension selects plain-text mode regardless of `set logtype`.
   - Any other path uses `set logtype` (default `smcl`, matching Stata 19), appending `.log` for `text` or `.smcl` for `smcl` when no extension is present.
 - `replace` and `append` are mutually exclusive (`r(198)`). `text` and `smcl` are mutually exclusive (`r(198)`). `nomsg` and `msg` are mutually exclusive (`r(198)`).
-- Opening an existing file without `replace` or `append` fails with `r(602)`. Opening an already-active handle name fails with `r(604)`.
-- Handle name `_all` is rejected (`r(198)`).
+- Opening an existing file without `replace` or `append` fails with `r(602)`. Opening an already-active handle name, or opening a file path already active in any `log`, `cmdlog`, or CLI tee handle (compared via canonical path), fails with `r(604)`. I/O errors opening or writing the log file fail with `r(603)`.
+- Handle name `_all` is rejected (`r(198)`). The unnamed log handle is stored distinctly (`None`) from `name(default)` (`Some("default")`), so `name(default)` does not collide with `<unnamed>`.
+- Subcommand and option abbreviations accepted: `log q[uery]`, `log c[lose]`, `cmdlog q[uery]`, `cmdlog c[lose]`, `log using ..., t[ext] s[mcl] a[ppend]`, `cmdlog using ..., a[ppend]`, and `set logtype t[ext] | s[mcl]`.
+- Truncated logs (`replace` or fresh create) are truncated first and then reopened in append mode (`O_APPEND` on POSIX) using `LineWriter<File>` to prevent offset-mismatch corruption and batch intra-line `print!` fragments.
 
 ### Banners, pausing, closing, and queries
 - Open/close/pause/resume metadata banners include `name:`, `log:`, `log type:`, and a real timestamp (`D Mon YYYY, HH:MM:SS` in UTC via `SystemTime`).
@@ -50,8 +52,8 @@
 ### Command logs (`cmdlog`)
 - At most one command log may be open at a time (`r(604)` if already open); it is independent of full `log` handles.
 - Command logs are always plain text, write no headers or footers, and default to `.txt` if no extension is given (explicit extensions such as `.do` are kept).
-- Top-level commands (including `quietly`-prefixed commands, excluding `cmdlog` control lines and commands inside nested do-files/ado-files/programs) are recorded verbatim as typed, without `. ` prompts or output tables.
-- `cmdlog off` / `cmdlog on` pause and resume recording; `cmdlog close` flushes and closes; missing open command log returns `r(606)`.
+- Top-level statements (including `quietly`-prefixed commands and full compound blocks such as `foreach`, `forvalues`, `while`, `if`/`else`, `program define ... end`, `mata ... end`, `input ... end`, and `quietly { ... }`, excluding `cmdlog` control lines and commands inside nested do-files/ado-files/programs) are recorded verbatim once as parsed lines, without `. ` prompts or output tables.
+- `cmdlog off` / `cmdlog on` pause and resume recording; `cmdlog close` flushes and closes; missing open command log returns `r(606)`. Trailing arguments to `cmdlog [query|close|off|on]` fail with `r(198)`.
 
 ### System settings and `c()` values
 - `set logtype {text | smcl} [, permanently]` updates the default format for extensionless `log using` calls (current session; `permanently` is accepted).
@@ -61,7 +63,7 @@
 
 ### Interactive vs. non-interactive behavior and `profile.do`
 - **Interactive (`dodo` / `dodo repl`):** logging is off by default; users start/stop `log` and `cmdlog` explicitly, or from `profile.do`.
-- **Non-interactive (`dodo run`):** streams output-only to `stdout` by default without creating stray `.log` files. Passing `--log` (writes `<script_stem>.log` or `dodo.log` for `-e`/`-`), `--log-file <FILE>`, or setting `[runtime] log = true` / `log_file` in `dodo-config.toml` tees a plain-text transcript (header, `. <cmd>` echoes, full output, errors, footer) to disk while keeping `stdout` output-only. `--log-append` appends instead of truncating, and `--no-log` overrides config-enabled logging. `--log-file` enforces `--sandbox`.
+- **Non-interactive (`dodo run`):** streams output-only to `stdout` by default without creating stray `.log` files. Passing `--log` (writes `<script_stem>.log` or `dodo.log` for `-e`/`-`), `--log-file <FILE>`, `--log-append` (implies `--log` when no other tee path is configured), or setting `[runtime] log = true` / `log_file` in `dodo-config.toml` tees a plain-text transcript (header, `. <cmd>` echoes, full output, errors, footer) to disk while keeping `stdout` output-only. `--log-append` appends instead of truncating, and `--no-log` overrides config-enabled logging (and conflicts with `--log`, `--log-file`, and `--log-append`). `--log-file` enforces `--sandbox`, and opening a `log`/`cmdlog` inside the script on the same path as the active tee log fails with `r(604)`.
 - **`profile.do`:** automatically executed once at startup in `dodo repl` (non-`--framed`) and `dodo run`, unless `--no-profile` or `DODO_NO_PROFILE` (non-empty and not `"0"`) is set. Search order (first match wins): `DODO_PROFILE` (sandbox-checked), `<workdir>/profile.do`, and (when not sandboxed) `<adopath>/profile.do`, `~/.dodo/profile.do`, `~/profile.do` (using `USERPROFILE` on Windows when `HOME` is unset). Framed REPL mode (`--framed`) skips `profile.do` so protocol framing stays clean.
 
 ## Returned results contract

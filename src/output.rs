@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::env;
 use std::fmt;
-use std::fs::File;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions};
+use std::io::{self, LineWriter, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -83,6 +83,37 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Canonical target path for collision detection across open log handles.
+/// Resolves existing files directly via `canonicalize()`, or canonicalizes the parent
+/// directory and appends `file_name()` when the file does not yet exist.
+pub fn canonical_target_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    if let (Some(parent), Some(fname)) = (path.parent(), path.file_name()) {
+        let base = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(canon_parent) = base.canonicalize() {
+            return canon_parent.join(fname);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Open a log file wrapped in a `LineWriter` so intra-line `print!` fragments batch in user
+/// space while every `\n` flushes promptly. When `!append`, truncates first and reopens in
+/// append mode (`O_APPEND` on POSIX) so descriptors never write past EOF or create NUL holes.
+pub fn open_log_file(path: &Path, append: bool) -> io::Result<LineWriter<File>> {
+    if !append {
+        File::create(path)?;
+    }
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    Ok(LineWriter::new(file))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
     Text,
@@ -99,10 +130,11 @@ impl LogFormat {
 }
 
 pub struct OpenLog {
-    pub key: String,
+    pub key: Option<String>,
     pub display_name: String,
     pub path: PathBuf,
-    pub file: File,
+    pub canon_path: PathBuf,
+    pub file: LineWriter<File>,
     pub format: LogFormat,
     pub paused: bool,
     pub show_msg: Option<bool>,
@@ -110,7 +142,8 @@ pub struct OpenLog {
 
 pub struct TeeLog {
     pub path: PathBuf,
-    pub file: File,
+    pub canon_path: PathBuf,
+    pub file: LineWriter<File>,
 }
 
 pub struct OutputHub {
@@ -143,16 +176,17 @@ impl OutputHub {
         for log in &mut self.open_logs {
             if !log.paused {
                 let _ = log.file.write_all(bytes);
-                let _ = log.file.flush();
             }
         }
         if let Some(ref mut tee) = self.tee_log {
             let _ = tee.file.write_all(bytes);
-            let _ = tee.file.flush();
         }
     }
 
-    fn push_results_line(&mut self, line: String) {
+    fn push_results_line(&mut self, mut line: String) {
+        if line.ends_with('\r') {
+            line.pop();
+        }
         let added = line.len() + 1;
         self.results_buffer.push_back(line);
         self.results_bytes += added;
@@ -170,18 +204,32 @@ impl OutputHub {
         if text.is_empty() {
             return;
         }
-        self.partial_line.push_str(text);
-        while let Some(nl_pos) = self.partial_line.find('\n') {
-            let mut line: String = self.partial_line.drain(..=nl_pos).collect();
-            line.pop(); // remove '\n'
-            if line.ends_with('\r') {
-                line.pop();
+        if !text.contains('\n') {
+            self.partial_line.push_str(text);
+            if self.partial_line.len() > RESULTS_BUFFER_MAX_BYTES {
+                let overflow = std::mem::take(&mut self.partial_line);
+                self.push_results_line(overflow);
             }
-            self.push_results_line(line);
+            return;
         }
-        if self.partial_line.len() > RESULTS_BUFFER_MAX_BYTES {
-            let overflow = std::mem::take(&mut self.partial_line);
-            self.push_results_line(overflow);
+        let mut parts = text.split('\n');
+        let first = parts.next().unwrap_or("");
+        let mut combined = std::mem::take(&mut self.partial_line);
+        combined.push_str(first);
+        self.push_results_line(combined);
+
+        let mut pending = parts.next();
+        for next in parts {
+            if let Some(line) = pending.replace(next) {
+                self.push_results_line(line.to_string());
+            }
+        }
+        if let Some(tail) = pending {
+            if tail.len() > RESULTS_BUFFER_MAX_BYTES {
+                self.push_results_line(tail.to_string());
+            } else {
+                self.partial_line.push_str(tail);
+            }
         }
     }
 
@@ -390,5 +438,44 @@ mod tests {
         assert_eq!(hub1.borrow().results_text(), "outer1\nouter2");
         assert_eq!(hub2.borrow().results_text(), "inner2");
         assert_eq!(join_res, "thread_msg");
+    }
+
+    #[test]
+    fn append_results_text_linear_multiline_and_open_log_file_truncate_append() {
+        let mut hub = OutputHub::new();
+        hub.record_output("lead ");
+        let mut big = String::new();
+        for i in 0..10_000 {
+            big.push_str(&format!("line_{i}\r\n"));
+        }
+        big.push_str("tail");
+        hub.record_output(&big);
+        let res = hub.results_text();
+        assert!(res.starts_with("lead line_0\nline_1\n"));
+        assert!(res.ends_with("line_9999\ntail"));
+
+        let tmp = std::env::temp_dir().join(format!(
+            "dodo-output-trunc-test-{}-{}.log",
+            std::process::id(),
+            unix_secs_now()
+        ));
+        {
+            let mut f = open_log_file(&tmp, false).unwrap();
+            f.write_all(b"first-longer-content\n").unwrap();
+            f.flush().unwrap();
+        }
+        {
+            let mut f = open_log_file(&tmp, false).unwrap();
+            f.write_all(b"short\n").unwrap();
+            f.flush().unwrap();
+        }
+        let body = std::fs::read_to_string(&tmp).unwrap();
+        assert_eq!(body, "short\n");
+        let canon1 = canonical_target_path(&tmp);
+        let non_exist = std::env::temp_dir().join("dodo-definitely-missing-log-987654.log");
+        let canon2 = canonical_target_path(&non_exist);
+        assert!(canon1.is_absolute());
+        assert!(canon2.is_absolute());
+        let _ = std::fs::remove_file(&tmp);
     }
 }
