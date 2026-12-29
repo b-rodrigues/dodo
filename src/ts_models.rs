@@ -733,8 +733,12 @@ pub fn predict_arima_series(
     for t in 0..n {
         let mut mean_t = fit.mu;
         for (j, &bj) in fit.exog_betas.iter().enumerate() {
-            if let Some(val) = exog_all.get(t).and_then(|row| row.get(j)) {
-                mean_t += val * bj;
+            match exog_all.get(t).and_then(|row| row.get(j)) {
+                Some(&val) if val.is_finite() => mean_t += val * bj,
+                _ => {
+                    mean_t = f64::NAN;
+                    break;
+                }
             }
         }
         let w_hat = if p == 0 && q == 0 { 0.0 } else { state[0] };
@@ -744,7 +748,7 @@ pub fn predict_arima_series(
         if p == 0 && q == 0 {
             continue;
         }
-        if y_all[t].is_finite() {
+        if y_all[t].is_finite() && mean_t.is_finite() {
             let wt = y_all[t] - mean_t;
             let vt = wt - w_hat;
             let p_col0: Vec<f64> = (0..r).map(|i| p_cov[i][0]).collect();
@@ -1423,20 +1427,24 @@ pub fn predict_arch_series_from(
     let mut has_seen_obs = false;
     let mut t_first = 0usize;
     for t in start_idx.min(n)..n {
+        let mut m = fit.mu;
+        for (j, &bj) in fit.exog_betas.iter().enumerate() {
+            match exog_all.get(t).and_then(|r| r.get(j)) {
+                Some(&val) if val.is_finite() => m += val * bj,
+                _ => {
+                    m = f64::NAN;
+                    break;
+                }
+            }
+        }
         if !has_seen_obs {
-            if !y_all[t].is_finite() {
+            if !y_all[t].is_finite() || !m.is_finite() {
                 continue;
             }
             has_seen_obs = true;
             t_first = t;
         }
         let rel_t = t - t_first;
-        let mut m = fit.mu;
-        for (j, &bj) in fit.exog_betas.iter().enumerate() {
-            if let Some(val) = exog_all.get(t).and_then(|r| r.get(j)) {
-                m += val * bj;
-            }
-        }
         let mut ar_part = 0.0;
         for (&lag, &phi) in fit.ar_lags.iter().zip(fit.ar_coefs.iter()) {
             if rel_t >= lag {
@@ -1462,7 +1470,7 @@ pub fn predict_arch_series_from(
         }
         let h_val = ht.max(0.0);
         h[t] = h_val;
-        if y_all[t].is_finite() {
+        if y_all[t].is_finite() && m.is_finite() {
             u[t] = y_all[t] - m;
             e[t] = y_all[t] - yh;
             resid[t] = e[t];
@@ -1695,5 +1703,52 @@ mod tests {
             "expected AR(2) near [1.3, -0.5], got {:?}",
             fit.ar_coefs
         );
+    }
+
+    #[test]
+    fn predict_arima_and_arch_ignore_missing_exog_without_nan_propagation() {
+        let n = 100;
+        let mut x = Vec::with_capacity(n);
+        let mut y = Vec::with_capacity(n);
+        let mut e_prev = 0.0_f64;
+        for t in 0..n {
+            let xt = (t as f64 * 0.25).sin();
+            let shock = ((t as f64 * 1.7).sin() + 0.4 * (t as f64 * 0.61).cos())
+                * if (30..50).contains(&t) { 2.0 } else { 0.7 };
+            let yt = 0.3 + 1.2 * xt + 0.2 * e_prev + shock;
+            e_prev = shock;
+            x.push(xt);
+            y.push(yt);
+        }
+        let exog_names = vec!["x".to_string()];
+        let exog: Vec<Vec<f64>> = x.iter().map(|&v| vec![v]).collect();
+        let mut exog_missing = exog.clone();
+        exog_missing[50][0] = f64::NAN;
+
+        // ARIMA(1,0,1) + exog: row 50 has NaN prediction (observed y), later rows stay finite.
+        let arima_fit = fit_arima("y", &y, &exog_names, &exog, 0, &[1], &[1], true, 300)
+            .expect("fit_arima succeeds");
+        let (ap, ase) = predict_arima_series(&arima_fit, &y, &exog_missing);
+        assert!(ap[50].is_nan());
+        assert!(ase[50].is_finite());
+        for t in 51..n {
+            assert!(ap[t].is_finite(), "arima pred NaN at t={t}");
+            assert!(ase[t].is_finite(), "arima se NaN at t={t}");
+        }
+
+        // ARCH(1,1) + exog: row 50 has NaN yhat/resid, finite h, and later rows stay finite.
+        let arch_fit = fit_arch(
+            "y", &y, &exog_names, &exog, true, &[1], &[], &[1], &[1], ArchDist::Normal, None, 400,
+        )
+        .expect("fit_arch succeeds");
+        let (yhat, h, resid) = predict_arch_series_from(&arch_fit, &y, &exog_missing, 0);
+        assert!(yhat[50].is_nan());
+        assert!(resid[50].is_nan());
+        assert!(h[50].is_finite());
+        for t in 51..n {
+            assert!(yhat[t].is_finite(), "arch yhat NaN at t={t}");
+            assert!(h[t].is_finite(), "arch h NaN at t={t}");
+            assert!(resid[t].is_finite(), "arch resid NaN at t={t}");
+        }
     }
 }

@@ -2465,6 +2465,10 @@ impl Interpreter {
         if let Some(gs) = gen_spec {
             let n_cols = indep_names.len() + 1;
             let gen_names: Vec<String> = if let Some(stub) = gs.trim().strip_suffix('*') {
+                let stub = stub.trim();
+                if stub.is_empty() {
+                    return Err(rc_err(198, "generate(): invalid stub name"));
+                }
                 (1..=n_cols).map(|j| format!("{stub}{j}")).collect()
             } else {
                 let toks: Vec<String> = gs.split_whitespace().map(|s| s.to_string()).collect();
@@ -2475,10 +2479,16 @@ impl Interpreter {
             };
             let n_all = self.dataset.as_ref().unwrap().row_count();
             let ds = self.dataset.as_mut().unwrap();
-            for (j, nm) in gen_names.iter().enumerate() {
+            let mut seen = std::collections::HashSet::new();
+            for nm in &gen_names {
+                if !seen.insert(nm.as_str()) {
+                    return Err(rc_err(110, format!("variable {nm} specified more than once")));
+                }
                 if ds.variable_index(nm).is_some() {
                     return Err(rc_err(110, format!("variable {nm} already defined")));
                 }
+            }
+            for (j, nm) in gen_names.iter().enumerate() {
                 let mut cells = vec![Cell::Missing; n_all];
                 for (ti, &r) in row_indices.iter().enumerate() {
                     cells[r] = Cell::Number(res.theta_t[ti][j]);

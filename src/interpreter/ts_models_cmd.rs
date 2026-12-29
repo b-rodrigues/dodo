@@ -956,6 +956,9 @@ impl Interpreter {
             .last_regression
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        if self.panel_var.is_some() {
+            return Err(rc_err(451, "sample may not include multiple panels"));
+        }
         let (_, opts_raw) = split_top_comma_pub(rest.trim());
         let mut lags = vec![1usize];
         for tok in split_top_opts_pub(opts_raw) {
@@ -979,7 +982,7 @@ impl Interpreter {
                 obs.push((tv, e));
             }
             obs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if self.time_var.is_some() && self.panel_var.is_none() {
+            if self.time_var.is_some() {
                 let grid_obs: Vec<(f64, usize, f64, Vec<f64>)> = obs
                     .iter()
                     .enumerate()

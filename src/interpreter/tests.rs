@@ -7446,3 +7446,56 @@ fn fin_review2_edge_cases() {
     assert_eq!(itp.e_results.get("vcetype"), None);
 }
 
+#[test]
+fn fin_review_3_safety_and_edge_cases() {
+    // 1. T = 2 with vce(hac nwest opt) must not panic on Ord::clamp(1, 0).
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 4\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double y = _n * 1.5 + sin(_n)\n\
+         finsummarize y in 1/2, detail vce(hac nwest opt)\n\
+         scalar H_LAG = r(hac_lag)\n\
+         finregress capm y = in 1/2, vce(hac nwest opt)\n",
+    )
+    .unwrap();
+    assert_eq!(it.scalars.get("H_LAG").and_then(Cell::as_number), Some(0.0));
+    assert_eq!(it.e_results.get("cmd"), Some(&Cell::String("finregress".into())));
+
+    // 2. estat archlm rejects panel-tsset data with r(451).
+    let mut ip = fuzz_interpreter();
+    ip.exec_snippet(
+        "clear\n\
+         set obs 12\n\
+         gen id = cond(_n <= 6, 1, 2)\n\
+         gen t = mod(_n - 1, 6) + 1\n\
+         tsset id t\n\
+         gen double x = cos(_n * 0.7)\n\
+         gen double y = 1 + 2 * x + sin(_n * 1.3)\n\
+         regress y x\n",
+    )
+    .unwrap();
+    assert!(ip.exec_snippet("estat archlm, lags(1)").unwrap_err().contains("451"));
+
+    // 3. finregress fmb generate() validates all target names and duplicates atomically.
+    let mut ifmb = fuzz_interpreter();
+    ifmb.exec_snippet(
+        "clear\n\
+         set obs 20\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double f1 = sin(_n * 0.5) + 0.05 * _n\n\
+         gen double y1 = 0.2 + 0.8 * f1 + 0.1 * cos(_n * 1.1)\n\
+         gen double y2 = 0.1 + 1.5 * f1 + 0.15 * sin(_n * 1.7)\n\
+         gen double y3 = -0.1 + 0.4 * f1 + 0.2 * cos(_n * 2.3)\n",
+    )
+    .unwrap();
+    assert!(ifmb.exec_snippet("finregress fmb y1 y2 y3 = f1, generate(fresh_col f1)").unwrap_err().contains("110"));
+    assert!(ifmb.dataset.as_ref().unwrap().variable_index("fresh_col").is_none());
+    assert!(ifmb.exec_snippet("finregress fmb y1 y2 y3 = f1, generate(dup dup)").unwrap_err().contains("110"));
+    assert!(ifmb.dataset.as_ref().unwrap().variable_index("dup").is_none());
+    assert!(ifmb.exec_snippet("finregress fmb y1 y2 y3 = f1, generate(*)").unwrap_err().contains("198"));
+}
+

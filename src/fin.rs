@@ -779,49 +779,56 @@ pub fn compute_hac_meat(
     opt_nw: bool,
     opt_tune: Option<f64>,
 ) -> (Vec<Vec<f64>>, usize) {
+    if scores.is_empty() {
+        return (Vec::new(), 0);
+    }
     let t = scores.len();
     let p = scores[0].len();
     let lag = if opt_nw {
-        let tune = opt_tune.unwrap_or(1.0);
-        let q = match kernel {
-            HacKernel::Bartlett => 1.0,
-            HacKernel::Parzen | HacKernel::QuadraticSpectral => 2.0,
-        };
-        let n_base = match kernel {
-            HacKernel::Bartlett => (4.0 * (t as f64 / 100.0).powf(2.0 / 9.0)).floor() as usize,
-            HacKernel::Parzen => (4.0 * (t as f64 / 100.0).powf(4.0 / 25.0)).floor() as usize,
-            HacKernel::QuadraticSpectral => (4.0 * (t as f64 / 100.0).powf(2.0 / 25.0)).floor() as usize,
-        }
-        .clamp(1, t.saturating_sub(2));
-        // Newey-West (1994) automatic lag selection using summed score vector h_t.
-        let h: Vec<f64> = scores.iter().map(|r| r.iter().sum()).collect();
-        let mut s_0 = 0.0;
-        let mut s_q = 0.0;
-        for l in 0..=n_base {
-            let mut g_l = 0.0;
-            for i in l..t {
-                g_l += h[i] * h[i - l];
-            }
-            g_l /= t as f64;
-            if l == 0 {
-                s_0 += g_l;
-            } else {
-                s_0 += 2.0 * g_l;
-                s_q += 2.0 * (l as f64).powf(q) * g_l;
-            }
-        }
-        let gamma_hat = if s_0.abs() > 1e-30 {
-            let c_k = match kernel {
-                HacKernel::Bartlett => 1.1447,
-                HacKernel::Parzen => 2.6614,
-                HacKernel::QuadraticSpectral => 1.3221,
-            };
-            c_k * ((s_q / s_0).powi(2)).powf(1.0 / (2.0 * q + 1.0))
+        if t <= 2 {
+            0
         } else {
-            0.0
-        };
-        let m_star = (tune * gamma_hat * (t as f64).powf(1.0 / (2.0 * q + 1.0))).floor() as usize;
-        m_star.min(t.saturating_sub(2))
+            let tune = opt_tune.unwrap_or(1.0);
+            let q = match kernel {
+                HacKernel::Bartlett => 1.0,
+                HacKernel::Parzen | HacKernel::QuadraticSpectral => 2.0,
+            };
+            let n_base = match kernel {
+                HacKernel::Bartlett => (4.0 * (t as f64 / 100.0).powf(2.0 / 9.0)).floor() as usize,
+                HacKernel::Parzen => (4.0 * (t as f64 / 100.0).powf(4.0 / 25.0)).floor() as usize,
+                HacKernel::QuadraticSpectral => (4.0 * (t as f64 / 100.0).powf(2.0 / 25.0)).floor() as usize,
+            }
+            .clamp(1, t - 2);
+            // Newey-West (1994) automatic lag selection using summed score vector h_t.
+            let h: Vec<f64> = scores.iter().map(|r| r.iter().sum()).collect();
+            let mut s_0 = 0.0;
+            let mut s_q = 0.0;
+            for l in 0..=n_base {
+                let mut g_l = 0.0;
+                for i in l..t {
+                    g_l += h[i] * h[i - l];
+                }
+                g_l /= t as f64;
+                if l == 0 {
+                    s_0 += g_l;
+                } else {
+                    s_0 += 2.0 * g_l;
+                    s_q += 2.0 * (l as f64).powf(q) * g_l;
+                }
+            }
+            let gamma_hat = if s_0.abs() > 1e-30 {
+                let c_k = match kernel {
+                    HacKernel::Bartlett => 1.1447,
+                    HacKernel::Parzen => 2.6614,
+                    HacKernel::QuadraticSpectral => 1.3221,
+                };
+                c_k * ((s_q / s_0).powi(2)).powf(1.0 / (2.0 * q + 1.0))
+            } else {
+                0.0
+            };
+            let m_star = (tune * gamma_hat * (t as f64).powf(1.0 / (2.0 * q + 1.0))).floor() as usize;
+            m_star.min(t - 2)
+        }
     } else {
         lag_opt.unwrap_or_else(|| t.saturating_sub(2)).min(t.saturating_sub(1))
     };
