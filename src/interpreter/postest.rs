@@ -6014,10 +6014,15 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let is_irt = matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "irt")
+            && self.last_irt.is_some();
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
-            if !cmd.is_empty() && !matches!(cmd.as_str(), "regress_estat") {
+            if !cmd.is_empty()
+                && !matches!(cmd.as_str(), "regress_estat")
+                && !(is_irt && cmd == "irt_estat")
+            {
                 let line = format!("{cmd} {}", rest.trim());
                 self.exec_command_line(&line, quiet)?;
                 return Ok(());
@@ -6075,6 +6080,12 @@ impl Interpreter {
             "waldplot" => return self.exec_estat_waldplot(&full_after, quiet),
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
             "nproc" => return self.exec_estat_nproc(&full_after, quiet),
+            "report" | "rep" | "repo" | "repor" => {
+                return self.exec_irt_estat_report(&full_after, quiet)
+            }
+            "greport" | "grep" | "grepo" | "grepor" => {
+                return self.exec_irt_estat_greport(&full_after, quiet)
+            }
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -15188,6 +15199,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "irt")
+            && self.last_irt.is_some()
+        {
+            return self.exec_irt_predict(rest);
+        }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "boxcox") {
             let bc = self.last_boxcox.clone().ok_or_else(|| "last estimates not found".to_string())?;
             let (main, options) = split_comma(rest);
@@ -17980,6 +17996,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            irt: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18791,6 +18808,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                irt: None,
                             })
                         })
                     };
@@ -19067,6 +19085,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            irt: self.last_irt.clone(),
         }
     }
 
@@ -19078,6 +19097,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_irt = snap.irt;
     }
 }
 
@@ -19187,6 +19207,7 @@ impl SterEntry {
             regression: None,
             e_sample: None,
             bayes: None,
+            irt: None,
         }
     }
 }

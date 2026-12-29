@@ -831,6 +831,8 @@ impl Interpreter {
             }
         } else if low == "twoway" || low == "tw" {
             return self.exec_twoway(subrest, quiet);
+        } else if low == "combine" || low == "comb" {
+            return self.exec_graph_combine(subrest, quiet);
         }
 
         if self.options.allow_gui_noop {

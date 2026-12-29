@@ -45,6 +45,7 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod irt_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -283,6 +284,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) irt: Option<crate::irt::IrtFittedModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -422,8 +424,11 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_irt: Option<crate::irt::IrtFittedModel>,
+    last_dif: Option<crate::irt::DifResult>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
+    named_graphs: HashMap<String, String>,
     transmap: std::collections::BTreeMap<String, String>,
     translator_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     printers: std::collections::BTreeMap<String, (String, String)>,
@@ -548,8 +553,11 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_irt: None,
+            last_dif: None,
             svy_design: None,
             last_graph_svg: None,
+            named_graphs: HashMap::new(),
             transmap: std::collections::BTreeMap::new(),
             translator_settings: Self::default_translator_settings(),
             printers: {
@@ -1620,6 +1628,34 @@ impl Interpreter {
                 self.exec_bmastats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "irt" => {
+                self.exec_irt(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irt," => {
+                self.exec_irt(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irtgraph" => {
+                self.exec_irtgraph(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "diflogistic" => {
+                self.exec_diflogistic(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "diflogistic," => {
+                self.exec_diflogistic(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "difmh" => {
+                self.exec_difmh(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "difmh," => {
+                self.exec_difmh(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
             "splitsample" => {
                 self.exec_splitsample(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1728,6 +1764,8 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_irt = None;
+                        self.last_dif = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1755,6 +1793,9 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_irt = None;
+                        self.last_dif = None;
+                        self.named_graphs.clear();
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();

@@ -159,3 +159,29 @@ jobs:
         run: chmod +x target/release/dodo
       - name: Run Stata Adaptive Designs manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-adapt/runner.R'
+
+  manual-irt:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release
+      - name: Mark release binary executable
+        run: chmod +x target/release/dodo
+      - name: Cache Stata Press manual example datasets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-irt/data
+          key: stata-press-r19-manual-irt-data-${{ hashFiles('tests/r/manual-irt/test-*.R', 'tests/r/manual-irt/helper-manual.R') }}
+          restore-keys: |
+            stata-press-r19-manual-irt-data-
+      - name: Run Stata IRT Reference Manual example tests
+        run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-irt/runner.R'

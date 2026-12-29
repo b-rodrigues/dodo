@@ -507,6 +507,38 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         syntax: "filefilter oldfile newfile, from(pat) to(rep) [replace]  |  file open|read|write|close ...",
         manual_slug: "dfilefilter",
     },
+    HelpEntry {
+        name: "irt",
+        aliases: &[],
+        section: "[IRT] irt",
+        summary: "Item response theory models (1pl, 2pl, 3pl, grm, nrm, pcm, gpcm, rsm, hybrid, group())",
+        syntax: "irt model varlist [if] [in] [weight] [, group(var) cns(...) intpoints(#) ...]",
+        manual_slug: "irtirt",
+    },
+    HelpEntry {
+        name: "irtgraph",
+        aliases: &[],
+        section: "[IRT] irtgraph",
+        summary: "IRT postestimation plots (icc, tcc, iif, tif) with SVG export",
+        syntax: "irtgraph icc|tcc|iif|tif [varlist] [, options]",
+        manual_slug: "irtirtgraphicc",
+    },
+    HelpEntry {
+        name: "diflogistic",
+        aliases: &[],
+        section: "[IRT] diflogistic",
+        summary: "Logistic regression test for uniform and nonuniform differential item functioning",
+        syntax: "diflogistic varlist [if] [in], group(varname) [maxp(#) items(varlist) ...]",
+        manual_slug: "irtdiflogistic",
+    },
+    HelpEntry {
+        name: "difmh",
+        aliases: &[],
+        section: "[IRT] difmh",
+        summary: "Mantel-Haenszel test for uniform differential item functioning",
+        syntax: "difmh varlist [if] [in], group(varname) [noyates maxp(#) items(varlist) level(#) ...]",
+        manual_slug: "irtdifmh",
+    },
 ];
 
 pub fn lookup(topic: &str) -> Option<&'static HelpEntry> {

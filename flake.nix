@@ -53,10 +53,12 @@
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
             did
+            difR
             dplyr
             haven
             jsonlite
             mice
+            mirt
             testthat
             tidyr
           ] ++ [ rheaR ];

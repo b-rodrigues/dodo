@@ -900,6 +900,24 @@ impl Interpreter {
 
         let (subcmd, subrest) = split_word(after_colon);
         let low = subcmd.to_ascii_lowercase();
+        if low == "irt" {
+            let sm = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut mask = vec![true; ds.row_count()];
+                compute_subpop(self, ds, &mut mask)?
+            };
+            return self.exec_irt_svy(
+                subrest,
+                design.psu.as_deref(),
+                design.strata.as_deref(),
+                design.pweight.as_deref(),
+                sm.as_deref(),
+                quiet,
+            );
+        }
         if matches!(low.as_str(), "regress" | "reg" | "regr" | "regre" | "regres") {
             let (main, _opts) = split_comma(subrest);
             let (varlist_str, qualifiers) = split_qualifiers(main)?;
