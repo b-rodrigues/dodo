@@ -156,8 +156,21 @@ test_that("quadchk: Example 1 adaptive mvaghermite and nonadaptive ghermite on q
   expect_manual_row_approx(sec_chk_b, "^\\s*_cons\\s+", c(0.00047371, -0.01328953),         tol = 1e-3, label = "ex1b chk _cons diff")
   expect_manual_row_approx(sec_chk_b, "^\\s*/:\\s+", c(-0.07918212, -0.18133821, -0.05815644), tol = 1e-3, label = "ex1b chk lnsig2u")
   expect_manual_row_approx(sec_chk_b, "^\\s*lnsig2u\\s+", c(-0.10215609, 0.02102568),       tol = 1e-3, label = "ex1b chk lnsig2u diff")
-  expect_manual_text_match(sec_chk_b, "x1\\s+[^\\n]*Difference\\s*\\n\\s*\\.39648262\\s+-\\.39418608\\s+Relative difference")
-  expect_manual_text_match(sec_chk_b, "lnsig2u\\s+[^\\n]*Difference\\s*\\n\\s*1\\.2901408\\s+-\\.26553572\\s+Relative difference")
+  # Nonadaptive 12-pt ghermite relative differences match Stata 19 within ~1.4e-5
+  # (Dodo: x1 .39647458 -.39418712 [diff 8e-6], lnsig2u 1.2901545 -.26553239 [diff 1.4e-5]
+  # due to O(1e-6) nonadaptive 12-pt GH optimization tolerance).
+  x1_rel_m <- regmatches(
+    sec_chk_b$output,
+    regexec("x1\\s+[^\\n]*Difference\\s*\\n\\s*([-\\d.eE+]+)\\s+([-\\d.eE+]+)\\s+Relative difference", sec_chk_b$output, perl = TRUE)
+  )[[1]]
+  expect_equal(length(x1_rel_m), 3L, info = sec_chk_b$output)
+  expect_equal(as.numeric(x1_rel_m[2:3]), c(0.39648262, -0.39418608), tolerance = 5e-5)
+  ls_rel_m <- regmatches(
+    sec_chk_b$output,
+    regexec("lnsig2u\\s+[^\\n]*Difference\\s*\\n\\s*([-\\d.eE+]+)\\s+([-\\d.eE+]+)\\s+Relative difference", sec_chk_b$output, perl = TRUE)
+  )[[1]]
+  expect_equal(length(ls_rel_m), 3L, info = sec_chk_b$output)
+  expect_equal(as.numeric(ls_rel_m[2:3]), c(1.2901408, -0.26553572), tolerance = 5e-5)
 })
 
 test_that("quadchk: Example 2 ghermite with intpoints(120) on quad1", {

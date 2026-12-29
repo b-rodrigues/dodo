@@ -302,15 +302,16 @@ impl Interpreter {
                 None => 1.0,
             };
 
-            // Sort dataset by (panel, time) matching Stata's xtset/tsset behavior
-            let mut keys = Vec::new();
-            if let Some(pc) = pcol {
-                keys.push((pc, true));
-            }
+            // In Stata, `xtset panelvar timevar` sorts by (panel, time), whereas
+            // `xtset panelvar` (without timevar) preserves observation order.
             if let Some(tc) = tcol {
+                let mut keys = Vec::new();
+                if let Some(pc) = pcol {
+                    keys.push((pc, true));
+                }
                 keys.push((tc, true));
+                ds.sort_rows(&keys);
             }
-            ds.sort_rows(&keys);
 
             // Check duplicate or sub-delta time values (r(451))
             if let Some(tc) = tcol {

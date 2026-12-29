@@ -449,6 +449,8 @@ pub struct Interpreter {
     default_clevel: f64,
     last_bayes: Option<crate::bayes::BayesResult>,
     last_quadchk: Option<crate::xt::QuadchkSpec>,
+    quadchk_init_override: Option<Vec<f64>>,
+    last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
     xt_irf_sets: HashMap<String, crate::xt::dynamic::XtIrfSet>,
@@ -582,6 +584,8 @@ impl Interpreter {
             default_clevel: 95.0,
             last_bayes: None,
             last_quadchk: None,
+            quadchk_init_override: None,
+            last_xt_nonlinear: None,
             last_dpd: None,
             last_xtvar: None,
             xt_irf_sets: HashMap::new(),
@@ -1302,7 +1306,10 @@ impl Interpreter {
                 | "tobit"
                 | "stcox"
                 | "xtlogit"
+                | "xtprobit"
                 | "xtcloglog"
+                | "xtologit"
+                | "xtoprobit"
                 | "xtpoisson"
                 | "truncreg"
                 | "clogit"
@@ -3134,11 +3141,23 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtlogit" => {
-                self.exec_xtlogit(rest, quiet)?;
+                self.exec_xtlogit_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtprobit" => {
+                self.exec_xtprobit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtcloglog" => {
-                self.exec_xtcloglog(rest, quiet)?;
+                self.exec_xtcloglog_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtologit" => {
+                self.exec_xtologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtoprobit" => {
+                self.exec_xtoprobit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtpoisson" => {
@@ -4860,7 +4879,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtgee" => {
-                self.exec_xtgee(rest, quiet)?;
+                self.exec_xtgee_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "reri" => {

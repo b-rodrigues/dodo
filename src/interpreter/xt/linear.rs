@@ -599,7 +599,7 @@ impl Interpreter {
             }
             opts_s.extend(pa_passthrough);
             let cmd = format!("xtgee {main}, {}", opts_s.join(" "));
-            self.exec_xtgee(&cmd["xtgee ".len()..], quiet)?;
+            self.exec_xtgee_v2(&cmd["xtgee ".len()..], quiet)?;
             self.e_results
                 .insert("cmd".to_string(), Cell::String("xtgee".to_string()));
             self.e_results
@@ -3775,6 +3775,9 @@ impl Interpreter {
             })
             .unwrap_or_default();
         if self.exec_xt_dynamic_predict(rest)? {
+            return Ok(true);
+        }
+        if self.exec_xt_nonlinear_predict(rest)? {
             return Ok(true);
         }
         if !matches!(

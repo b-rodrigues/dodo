@@ -28,6 +28,9 @@ impl Interpreter {
         if self.exec_extra_margins_postest(rest, quiet)? {
             return Ok(());
         }
+        if self.exec_xt_nonlinear_margins(rest, quiet)? {
+            return Ok(());
+        }
         let (main_with_qual, options) = split_comma(rest);
         let (main_owned, qualifiers) = split_qualifiers(main_with_qual)?;
         let main = main_owned.as_str();
@@ -6089,6 +6092,9 @@ impl Interpreter {
             "mundlak" => return self.exec_estat_mundlak(&full_after, quiet),
             "sargan" | "sarga" | "sarg" => return self.exec_estat_sargan(&full_after, quiet),
             "abond" | "abon" | "abo" => return self.exec_estat_abond(&full_after, quiet),
+            "wcorrelation" | "wcorr" | "wcor" => {
+                return self.exec_estat_wcorrelation(&full_after, quiet)
+            }
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -13529,6 +13535,9 @@ impl Interpreter {
         if cmd_name == "xtregar" && model_name == "re" {
             return Err(rc_err(321, "estat ic is not appropriate after xtregar, re"));
         }
+        if cmd_name == "xtgee" {
+            return Err(rc_err(321, "estat ic is not appropriate after xtgee"));
+        }
         let n_obs = n_override
             .or_else(|| get_e_num(&self.e_results, "N"))
             .or_else(|| self.last_regression.as_ref().map(|r| r.n_obs as f64))
@@ -13590,8 +13599,8 @@ impl Interpreter {
                 println!("Akaike's information criterion and Bayesian information criterion");
                 println!("       Model          N   ll(null)  ll(model)      df        AIC        BIC");
                 println!(
-                    "{model_lbl:>12}  {:>9.0}  {:>9}  {:>9}  {:>6.0}  {:>9}  {:>9}",
-                    n_obs,
+                    "{model_lbl:>12}  {:>9}  {:>9}  {:>9}  {:>6.0}  {:>9}  {:>9}",
+                    coef_table::fmt_int_commas(n_obs.round().max(0.0) as usize),
                     coef_table::fmt_g(ll_0, 9),
                     coef_table::fmt_g(ll, 9),
                     k,

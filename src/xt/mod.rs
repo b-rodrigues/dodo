@@ -4,6 +4,7 @@
 
 pub mod dynamic;
 pub mod explore;
+pub mod gee_binary;
 pub mod linear;
 pub mod linear_iv_sf;
 pub mod tests_ur_coint;
@@ -11,7 +12,7 @@ pub mod tests_ur_coint;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::dataset::{Cell, Dataset, VariableMeta};
-use crate::regression::{invert_matrix, jacobi_eigen_symmetric, VceMode};
+use crate::regression::{invert_matrix, VceMode};
 use dta::stata::dta::variable_type::VariableType;
 
 /// Returns true if a variable meta describes a string (`str#` or `strL`) variable.
@@ -432,35 +433,145 @@ pub struct GhRule {
     pub log_w: Vec<f64>,
 }
 
-/// Compute `n`-point Gauss-Hermite rule via symmetric tridiagonal Jacobi
-/// matrix (Golub-Welsch algorithm). Exact to machine precision for any `n >= 2`.
+/// Compute eigenvalues of a symmetric tridiagonal matrix with diagonal `d`
+/// and off-diagonal `e` (length `n`, with `e[0]` unused, `e[1..n]` subdiagonal)
+/// using the implicit QL algorithm with Wilkinson shifts (`tql1`).
+/// Returns eigenvalues sorted ascending.
+fn tql_eigenvalues(mut d: Vec<f64>, mut e: Vec<f64>) -> Vec<f64> {
+    let n = d.len();
+    if n <= 1 {
+        return d;
+    }
+    for i in 1..n {
+        e[i - 1] = e[i];
+    }
+    e[n - 1] = 0.0;
+    for l in 0..n {
+        let mut iter = 0usize;
+        loop {
+            let mut m = l;
+            while m + 1 < n {
+                let dd = d[m].abs() + d[m + 1].abs();
+                if e[m].abs() <= f64::EPSILON * dd {
+                    break;
+                }
+                m += 1;
+            }
+            if m == l {
+                break;
+            }
+            iter += 1;
+            if iter > 60 {
+                break;
+            }
+            let mut g = (d[l + 1] - d[l]) / (2.0 * e[l]);
+            let r = g.hypot(1.0);
+            g = d[m] - d[l] + e[l] / (g + r.copysign(g));
+            let mut s = 1.0_f64;
+            let mut c = 1.0_f64;
+            let mut p = 0.0_f64;
+            let mut i = m;
+            while i > l {
+                i -= 1;
+                let f = s * e[i];
+                let b = c * e[i];
+                let r_val = f.hypot(g);
+                e[i + 1] = r_val;
+                if r_val == 0.0 {
+                    d[i + 1] -= p;
+                    e[m] = 0.0;
+                    break;
+                }
+                s = f / r_val;
+                c = g / r_val;
+                g = d[i + 1] - p;
+                let r2 = (d[i] - g) * s + 2.0 * c * b;
+                p = s * r2;
+                d[i + 1] = g + p;
+                g = c * r2 - b;
+            }
+            if e[i + 1] != 0.0 || i == l {
+                d[l] -= p;
+                e[l] = g;
+                e[m] = 0.0;
+            }
+        }
+    }
+    d.sort_by(|a, b| a.total_cmp(b));
+    d
+}
+
+/// Evaluate log-scaled orthonormal physicists' Hermite polynomials `(h_prev, h_curr, lsc)`
+/// at `x` up to degree `deg`, where the true value is `h * exp(lsc)`.
+fn hermite_orthonormal_scaled(deg: usize, x: f64) -> (f64, f64, f64) {
+    let c0 = std::f64::consts::PI.powf(-0.25);
+    let mut h_prev = 0.0_f64;
+    let mut h_curr = c0;
+    let mut lsc = 0.0_f64;
+    const SCALE_HI: f64 = 1e50;
+    const SCALE_LO: f64 = 1e-50;
+    let log_scale = SCALE_HI.ln();
+    for k in 1..=deg {
+        let kf = k as f64;
+        let h_next = (2.0 / kf).sqrt() * x * h_curr - ((kf - 1.0) / kf).sqrt() * h_prev;
+        h_prev = h_curr;
+        h_curr = h_next;
+        let m = h_curr.abs().max(h_prev.abs());
+        if m > SCALE_HI {
+            h_curr *= SCALE_LO;
+            h_prev *= SCALE_LO;
+            lsc += log_scale;
+        } else if m > 0.0 && m < SCALE_LO {
+            h_curr *= SCALE_HI;
+            h_prev *= SCALE_HI;
+            lsc -= log_scale;
+        }
+    }
+    (h_prev, h_curr, lsc)
+}
+
+/// Compute `n`-point Gauss-Hermite rule via symmetric tridiagonal implicit QL
+/// eigenvalues followed by Newton polishing and log-scaled orthonormal Hermite
+/// recurrence. Accurate to full machine precision for arbitrary `n` (including
+/// `n = 80, 120, 160, 200+` where `log_w` reaches `-300` or lower).
 pub fn gh_rule(n: usize) -> GhRule {
     let n = n.max(2);
-    // Symmetric tridiagonal matrix J: diagonal = 0, off-diag b_k = sqrt(k/2)
-    let mut mat = vec![vec![0.0_f64; n]; n];
-    for k in 1..n {
-        let b = (0.5 * k as f64).sqrt();
-        mat[k - 1][k] = b;
-        mat[k][k - 1] = b;
+    let d = vec![0.0_f64; n];
+    let mut e = vec![0.0_f64; n];
+    for (k, ek) in e.iter_mut().enumerate().skip(1) {
+        *ek = (0.5 * k as f64).sqrt();
     }
-    let (evals, evecs) = jacobi_eigen_symmetric(&mat);
-    // Sort ascending by node value
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| evals[a].total_cmp(&evals[b]));
+    let mut x = tql_eigenvalues(d, e);
     let sqrt_pi = std::f64::consts::PI.sqrt();
+    let half_log_pi = 0.5 * std::f64::consts::PI.ln();
+    let log_n = (n as f64).ln();
+    let sqrt_2n = (2.0 * n as f64).sqrt();
     let sqrt2 = std::f64::consts::SQRT_2;
-    let mut x = Vec::with_capacity(n);
+
     let mut w = Vec::with_capacity(n);
     let mut z = Vec::with_capacity(n);
     let mut log_w = Vec::with_capacity(n);
-    for idx in order {
-        let xi = evals[idx];
-        let v0 = evecs[0][idx];
-        let wi = sqrt_pi * v0 * v0;
-        x.push(xi);
-        w.push(wi);
-        z.push(sqrt2 * xi);
-        log_w.push((v0 * v0).max(1e-300).ln());
+    for xi in &mut x {
+        let mut xv = *xi;
+        for _ in 0..4 {
+            let (h_prev, h_curr, _lsc) = hermite_orthonormal_scaled(n, xv);
+            let deriv = sqrt_2n * h_prev;
+            if deriv == 0.0 || !deriv.is_finite() {
+                break;
+            }
+            let dx = h_curr / deriv;
+            xv -= dx;
+            if dx.abs() < 1e-15 * (1.0 + xv.abs()) {
+                break;
+            }
+        }
+        *xi = xv;
+        let (_h_n2, h_nm1, lsc) = hermite_orthonormal_scaled(n - 1, xv);
+        let lw = -log_n - 2.0 * (h_nm1.abs().max(1e-300).ln() + lsc) - half_log_pi;
+        log_w.push(lw);
+        let raw_w = (lw + half_log_pi).exp();
+        w.push(if raw_w.is_finite() { raw_w } else { sqrt_pi * lw.exp() });
+        z.push(sqrt2 * xv);
     }
     GhRule { x, w, z, log_w }
 }
@@ -618,6 +729,7 @@ pub struct QuadchkSpec {
     pub orig_ll: f64,
     pub orig_param_names: Vec<String>,
     pub orig_coefs: Vec<f64>,
+    pub orig_raw_theta: Vec<f64>,
 }
 
 /// Helper: symmetric 4-point finite-difference Hessian of a scalar log-likelihood `f`

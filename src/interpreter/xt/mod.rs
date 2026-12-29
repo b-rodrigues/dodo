@@ -3,6 +3,7 @@
 pub mod dynamic;
 pub mod explore;
 pub mod linear;
+pub mod nonlinear;
 pub mod tests_ur_coint;
 
 use super::*;
@@ -151,8 +152,43 @@ impl Interpreter {
         (n_g, g_min, sum as f64 / n_g as f64, g_max)
     }
 
-    /// Placeholder `quadchk` command wired to `self.last_quadchk` (full refitting
-    /// completes once RE quadrature commands register their `QuadchkSpec` in Waves 5-6).
+    /// Format a `quadchk` Difference / Relative difference value in Stata `%10.0g` style
+    /// (no leading zero before `.` for `1e-5 <= |v| < 1`, scientific `e-06` for smaller values).
+    fn fmt_quadchk_g(v: f64) -> String {
+        if !v.is_finite() {
+            return ".".to_string();
+        }
+        if v == 0.0 {
+            return "0".to_string();
+        }
+        let av = v.abs();
+        if !(1e-5..1e8).contains(&av) {
+            let s = format!("{v:.3e}");
+            if let Some((mant, exp_s)) = s.split_once('e') {
+                let exp: i32 = exp_s.parse().unwrap_or(0);
+                format!("{mant}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+            } else {
+                s
+            }
+        } else if av < 1.0 {
+            let s = format!("{v:.8}");
+            let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+            if let Some(rest) = trimmed.strip_prefix("-0.") {
+                format!("-.{rest}")
+            } else if let Some(rest) = trimmed.strip_prefix("0.") {
+                format!(".{rest}")
+            } else {
+                trimmed.to_string()
+            }
+        } else {
+            let int_digits = (av.log10().floor() as i32 + 1).max(1) as usize;
+            let dec = 8usize.saturating_sub(int_digits);
+            let s = format!("{v:.dec$}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    }
+
+    /// `quadchk` sensitivity check for quadrature-based RE panel estimators.
     pub(super) fn exec_quadchk(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let Some(spec) = self.last_quadchk.clone() else {
             return Err(rc_err(
@@ -162,12 +198,12 @@ impl Interpreter {
         };
         let (main, options) = split_comma(rest);
         let mut nooutput = false;
-        let mut _nofrom = false;
+        let mut nofrom = false;
         for opt in split_option_tokens(options) {
             if opt.eq_ignore_ascii_case("nooutput") || opt.eq_ignore_ascii_case("noout") {
                 nooutput = true;
             } else if opt.eq_ignore_ascii_case("nofrom") {
-                _nofrom = true;
+                nofrom = true;
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -176,9 +212,11 @@ impl Interpreter {
             .into_iter()
             .filter_map(|s| s.parse::<usize>().ok())
             .collect();
+        let def_p1 = ((2 * spec.intpoints + 1) / 3).max(4);
+        let def_p2 = (4 * spec.intpoints + 1) / 3;
         let (p1, p2) = match pts_toks.as_slice() {
-            [] => (spec.intpoints.saturating_sub(4).max(4), spec.intpoints + 4),
-            [a] => (*a, spec.intpoints + 4),
+            [] => (def_p1, def_p2),
+            [a] => (*a, def_p2),
             [a, b, ..] => (*a, *b),
         };
         let saved_e = self.e_results.clone();
@@ -187,6 +225,7 @@ impl Interpreter {
         let saved_se = self.se_coefs.clone();
         let saved_reg = self.last_regression.clone();
         let saved_es = self.e_sample.clone();
+        let saved_nl = self.last_xt_nonlinear.clone();
 
         let refit = |interp: &mut Interpreter, nq: usize| -> Result<(f64, Vec<f64>), String> {
             let mut cmd = format!(
@@ -198,6 +237,9 @@ impl Interpreter {
             let mut opts_parts: Vec<String> = Vec::new();
             opts_parts.push(format!("intmethod({})", spec.intmethod.as_str()));
             opts_parts.push(format!("intpoints({nq})"));
+            if nooutput {
+                opts_parts.push("nolog".to_string());
+            }
             if spec.noconstant {
                 opts_parts.push("noconstant".to_string());
             }
@@ -209,6 +251,14 @@ impl Interpreter {
                 }
             }
             for (k, v) in &spec.extra_opts {
+                if k.eq_ignore_ascii_case("intmethod")
+                    || k.eq_ignore_ascii_case("intpoints")
+                    || k.eq_ignore_ascii_case("vce")
+                    || k.eq_ignore_ascii_case("or")
+                    || k.eq_ignore_ascii_case("irr")
+                {
+                    continue;
+                }
                 if v.is_empty() {
                     opts_parts.push(k.clone());
                 } else {
@@ -222,22 +272,30 @@ impl Interpreter {
             if !quiet {
                 println!("Refitting model intpoints() = {nq}");
             }
-            interp.exec_command(&cmd, quiet || nooutput)?;
+            if !nofrom && !spec.orig_raw_theta.is_empty() {
+                interp.quadchk_init_override = Some(spec.orig_raw_theta.clone());
+            } else {
+                interp.quadchk_init_override = None;
+            }
+            let exec_res = interp.exec_command(&cmd, quiet || nooutput);
+            interp.quadchk_init_override = None;
+            exec_res?;
             let ll = interp
                 .e_results
                 .get("ll")
                 .and_then(Cell::as_number)
                 .unwrap_or(f64::NAN);
             let coefs = interp
-                .last_regression
-                .as_ref()
-                .map(|r| r.coefs.clone())
+                .e_matrices
+                .get("b")
+                .map(|m| m.data.clone())
+                .or_else(|| interp.last_regression.as_ref().map(|r| r.coefs.clone()))
                 .unwrap_or_default();
             Ok((ll, coefs))
         };
 
-        let (ll1, b1) = refit(self, p1)?;
-        let (ll2, b2) = refit(self, p2)?;
+        let r1 = refit(self, p1);
+        let r2 = if r1.is_ok() { refit(self, p2) } else { Ok((f64::NAN, Vec::new())) };
 
         // Restore original estimation results
         self.e_results = saved_e;
@@ -246,17 +304,33 @@ impl Interpreter {
         self.se_coefs = saved_se;
         self.last_regression = saved_reg;
         self.e_sample = saved_es;
+        self.last_xt_nonlinear = saved_nl;
         self.last_quadchk = Some(spec.clone());
+        self.quadchk_init_override = None;
+
+        let (ll1, b1) = r1?;
+        let (ll2, b2) = r2?;
 
         if !quiet {
             println!();
             println!("{:^72}", "Quadrature check");
             println!();
             println!(
-                "{:>17}{:>13} points{:>10} points{:>10} points",
-                "", spec.intpoints, p1, p2
+                "{:<14}{:>15}  {:>15}  {:>15}",
+                "", "Fitted", "Comparison", "Comparison"
             );
-            println!("{:-<72}", "");
+            println!(
+                "{:<14}{:>15}  {:>15}  {:>15}",
+                "", "quadrature", "quadrature", "quadrature"
+            );
+            println!(
+                "{:<14}{:>15}  {:>15}  {:>15}",
+                "",
+                format!("{} points", spec.intpoints),
+                format!("{p1} points"),
+                format!("{p2} points")
+            );
+            println!("{:-<76}", "");
             let rel = |orig: f64, diff: f64| {
                 if orig.abs() > 1e-30 {
                     diff / orig
@@ -267,26 +341,26 @@ impl Interpreter {
             let d1_ll = ll1 - spec.orig_ll;
             let d2_ll = ll2 - spec.orig_ll;
             println!(
-                "{:<16}{:>14.4} {:>14.4} {:>14.4}",
+                "{:<14}{:>15.4}  {:>15.4}  {:>15.4}",
                 "Log", spec.orig_ll, ll1, ll2
             );
             println!(
-                "{:<16}{:>14} {:>14} {:>14}  Difference",
+                "{:<14}{:>15}  {:>15}  {:>15}  Difference",
                 "likelihood",
                 "",
-                coef_table::fmt_g(d1_ll, 14),
-                coef_table::fmt_g(d2_ll, 14)
+                Self::fmt_quadchk_g(d1_ll),
+                Self::fmt_quadchk_g(d2_ll)
             );
             println!(
-                "{:<16}{:>14} {:>14} {:>14}  Relative difference",
+                "{:<14}{:>15}  {:>15}  {:>15}  Relative difference",
                 "",
                 "",
-                coef_table::fmt_g(rel(spec.orig_ll, d1_ll), 14),
-                coef_table::fmt_g(rel(spec.orig_ll, d2_ll), 14)
+                Self::fmt_quadchk_g(rel(spec.orig_ll, d1_ll)),
+                Self::fmt_quadchk_g(rel(spec.orig_ll, d2_ll))
             );
-            println!();
             let dep = &spec.depvar;
             for (i, pname) in spec.orig_param_names.iter().enumerate() {
+                println!();
                 let v0 = spec.orig_coefs.get(i).copied().unwrap_or(f64::NAN);
                 let v1 = b1.get(i).copied().unwrap_or(f64::NAN);
                 let v2 = b2.get(i).copied().unwrap_or(f64::NAN);
@@ -294,27 +368,32 @@ impl Interpreter {
                 let d2 = v2 - v0;
                 let (eq_hdr, bare) = if let Some((eq, nm)) = pname.split_once(':') {
                     (format!("{eq}:"), nm.to_string())
-                } else if pname.starts_with('/') {
-                    ("/:".to_string(), pname[1..].to_string())
+                } else if let Some(rest_p) = pname.strip_prefix('/') {
+                    ("/:".to_string(), rest_p.to_string())
                 } else {
                     (format!("{dep}:"), pname.clone())
                 };
-                println!("{eq_hdr:<16}{v0:>14.8} {v1:>14.8} {v2:>14.8}");
                 println!(
-                    "{bare:<16}{:>14} {:>14} {:>14}  Difference",
-                    "",
-                    coef_table::fmt_g(d1, 14),
-                    coef_table::fmt_g(d2, 14)
+                    "{eq_hdr:<14}{:>15}  {:>15}  {:>15}",
+                    Self::fmt_quadchk_g(v0),
+                    Self::fmt_quadchk_g(v1),
+                    Self::fmt_quadchk_g(v2)
                 );
                 println!(
-                    "{:<16}{:>14} {:>14} {:>14}  Relative difference",
+                    "{bare:>14}{:>15}  {:>15}  {:>15}  Difference",
+                    "",
+                    Self::fmt_quadchk_g(d1),
+                    Self::fmt_quadchk_g(d2)
+                );
+                println!(
+                    "{:<14}{:>15}  {:>15}  {:>15}  Relative difference",
                     "",
                     "",
-                    coef_table::fmt_g(rel(v0, d1), 14),
-                    coef_table::fmt_g(rel(v0, d2), 14)
+                    Self::fmt_quadchk_g(rel(v0, d1)),
+                    Self::fmt_quadchk_g(rel(v0, d2))
                 );
             }
-            println!("{:-<72}", "");
+            println!("{:-<76}", "");
         }
         Ok(())
     }

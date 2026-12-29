@@ -531,7 +531,8 @@ impl Interpreter {
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};
             let is_xtlogit_fe = exprs_opt.is_none()
-                && self.e_results.get("cmd").map(format_cell_for_display).as_deref() == Some("xtlogit")
+                && (self.e_results.get("cmd").map(format_cell_for_display).as_deref() == Some("xtlogit")
+                    || self.e_results.get("cmd2").map(format_cell_for_display).as_deref() == Some("xtlogit"))
                 && self.e_results.get("model").map(format_cell_for_display).as_deref() == Some("fe");
             let hdr_title = if is_xtlogit_fe {
                 "Conditional fixed-effects logistic regression"

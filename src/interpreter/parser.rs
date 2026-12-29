@@ -3803,6 +3803,42 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
             return Ok(pos);
         }
     }
+    // If no equation was specified (`1.cc`, `1.cc#1.tv`, `1.south`), match against the
+    // bare term name within the first equation (e.g., `thk:1.cc`, `union:1.south`).
+    if !target.contains(':') {
+        let first_eq = param_names
+            .iter()
+            .find_map(|p| p.split_once(':').map(|(eq, _)| eq.to_string()));
+        if let Some(feq) = first_eq {
+            let t_eq = format!("{feq}:{target}");
+            let t_eq_canon = canon_factor(&t_eq);
+            if let Some(pos) = param_names
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(&t_eq) || canon_factor(p) == t_eq_canon)
+            {
+                return Ok(pos);
+            }
+            if target.contains('#') {
+                let sorted_parts = |s: &str| -> Vec<String> {
+                    let body = s.split_once(':').map(|(_, b)| b).unwrap_or(s);
+                    let mut v: Vec<String> = canon_factor(body)
+                        .split('#')
+                        .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
+                        .collect();
+                    v.sort();
+                    v
+                };
+                let t_parts = sorted_parts(target);
+                if let Some(pos) = param_names.iter().position(|p| {
+                    p.split_once(':').is_some_and(|(eq, b)| {
+                        eq.eq_ignore_ascii_case(&feq) && b.contains('#') && sorted_parts(b) == t_parts
+                    })
+                }) {
+                    return Ok(pos);
+                }
+            }
+        }
+    }
     // Support Stata `var@lvl.overvar` syntax (e.g. `heartatk@1.sex` after `total ..., over(sex)`).
     if let Some((lhs_var, rhs_over)) = target.split_once('@') {
         let lvl = rhs_over
@@ -5402,6 +5438,9 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "xtdpdsys"
             | "xtvar"
             | "xtvarsoc"
+            | "xtprobit"
+            | "xtologit"
+            | "xtoprobit"
             | "varwle"
             | "vargranger"
             | "varstable"
