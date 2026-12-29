@@ -15,15 +15,160 @@ use std::f64::consts::PI;
 
 use crate::distributions::{gammaptail, ibetatail};
 use crate::regression::{
-    jacobi_eigen_symmetric, ln_gamma, ln_normal_cdf, normal_cdf, solve_linear_system,
-    solve_ols_qr, VceMode,
+    digamma, inv_mills, invert_matrix, jacobi_eigen_symmetric, ln_gamma, ln_normal_cdf, normal_cdf,
+    solve_linear_system, solve_ols_qr, DesignTerm, VceMode,
 };
 use crate::rng::Mt64;
+
+mod serde_float {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Repr {
+        Num(f64),
+        Tag(String),
+    }
+
+    fn from_repr(r: Repr) -> Result<f64, String> {
+        match r {
+            Repr::Num(v) => Ok(v),
+            Repr::Tag(s) => match s.as_str() {
+                "NaN" => Ok(f64::NAN),
+                "Inf" => Ok(f64::INFINITY),
+                "-Inf" => Ok(f64::NEG_INFINITY),
+                other => Err(format!("invalid float tag '{other}'")),
+            },
+        }
+    }
+
+    fn to_repr(v: f64) -> Repr {
+        if v.is_finite() {
+            Repr::Num(v)
+        } else if v.is_nan() {
+            Repr::Tag("NaN".to_string())
+        } else if v.is_sign_positive() {
+            Repr::Tag("Inf".to_string())
+        } else {
+            Repr::Tag("-Inf".to_string())
+        }
+    }
+
+    pub mod f64_val {
+        use super::*;
+        pub fn serialize<S: Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
+            to_repr(*v).serialize(s)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+            from_repr(Repr::deserialize(d)?).map_err(serde::de::Error::custom)
+        }
+    }
+
+    pub mod opt_f64 {
+        use super::*;
+        pub fn serialize<S: Serializer>(v: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+            v.map(to_repr).serialize(s)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+            Option::<Repr>::deserialize(d)?
+                .map(|r| from_repr(r).map_err(serde::de::Error::custom))
+                .transpose()
+        }
+    }
+
+    pub mod vec_f64 {
+        use super::*;
+        pub fn serialize<S: Serializer>(v: &[f64], s: S) -> Result<S::Ok, S::Error> {
+            let reprs: Vec<Repr> = v.iter().copied().map(to_repr).collect();
+            reprs.serialize(s)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
+            let reprs: Vec<Repr> = Vec::deserialize(d)?;
+            reprs
+                .into_iter()
+                .map(|r| from_repr(r).map_err(serde::de::Error::custom))
+                .collect()
+        }
+    }
+
+    pub mod vec_vec_f64 {
+        use super::*;
+        pub fn serialize<S: Serializer>(v: &[Vec<f64>], s: S) -> Result<S::Ok, S::Error> {
+            let reprs: Vec<Vec<Repr>> = v
+                .iter()
+                .map(|r| r.iter().copied().map(to_repr).collect())
+                .collect();
+            reprs.serialize(s)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<f64>>, D::Error> {
+            let reprs: Vec<Vec<Repr>> = Vec::deserialize(d)?;
+            reprs
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|r| from_repr(r).map_err(serde::de::Error::custom))
+                        .collect()
+                })
+                .collect()
+        }
+    }
+
+    pub mod opt_vec_vec_f64 {
+        use super::*;
+        pub fn serialize<S: Serializer>(v: &Option<Vec<Vec<f64>>>, s: S) -> Result<S::Ok, S::Error> {
+            let reprs: Option<Vec<Vec<Repr>>> = v.as_ref().map(|m| {
+                m.iter()
+                    .map(|r| r.iter().copied().map(to_repr).collect())
+                    .collect()
+            });
+            reprs.serialize(s)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            d: D,
+        ) -> Result<Option<Vec<Vec<f64>>>, D::Error> {
+            Option::<Vec<Vec<Repr>>>::deserialize(d)?
+                .map(|m| {
+                    m.into_iter()
+                        .map(|row| {
+                            row.into_iter()
+                                .map(|r| from_repr(r).map_err(serde::de::Error::custom))
+                                .collect()
+                        })
+                        .collect()
+                })
+                .transpose()
+        }
+    }
+
+    pub mod vec_opt_f64 {
+        use super::*;
+        pub fn serialize<S: Serializer>(v: &[Option<f64>], s: S) -> Result<S::Ok, S::Error> {
+            let reprs: Vec<Repr> = v
+                .iter()
+                .map(|x| match x {
+                    Some(val) => to_repr(*val),
+                    None => Repr::Tag("None".to_string()),
+                })
+                .collect();
+            reprs.serialize(s)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Option<f64>>, D::Error> {
+            let reprs: Vec<Repr> = Vec::deserialize(d)?;
+            reprs
+                .into_iter()
+                .map(|r| match r {
+                    Repr::Tag(ref t) if t == "None" => Ok(None),
+                    other => from_repr(other).map(Some).map_err(serde::de::Error::custom),
+                })
+                .collect()
+        }
+    }
+}
 
 const LN_2PI: f64 = 1.8378770664093453;
 const LN_SQRT_2PI: f64 = 0.9189385332046727;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FmmLink {
     Identity,
     Log,
@@ -44,7 +189,7 @@ impl FmmLink {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FmmGlmFamily {
     Gaussian,
     Bernoulli,
@@ -77,7 +222,7 @@ impl FmmGlmFamily {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FmmSurvivalDist {
     Exponential,
     Weibull,
@@ -98,7 +243,7 @@ impl FmmSurvivalDist {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum FmmComponentKind {
     Regress,
     Betareg {
@@ -112,15 +257,20 @@ pub enum FmmComponentKind {
         nb_const_disp: bool,
     },
     Intreg {
+        #[serde(with = "serde_float::vec_f64")]
         y_upper: Vec<f64>,
     },
     Ivregress {
         endog_names: Vec<String>,
+        #[serde(with = "serde_float::vec_vec_f64")]
         endog_y: Vec<Vec<f64>>,
         /// First-stage design matrix Z (rows x k_iv)
+        #[serde(with = "serde_float::vec_vec_f64")]
         z_mat: Vec<Vec<f64>>,
         z_names: Vec<String>,
         z_has_cons: bool,
+        #[serde(default)]
+        z_terms: Vec<DesignTerm>,
     },
     Logit,
     Mlogit {
@@ -148,14 +298,19 @@ pub enum FmmComponentKind {
         d: Vec<f64>,
     },
     Tobit {
+        #[serde(with = "serde_float::vec_opt_f64")]
         ll: Vec<Option<f64>>,
+        #[serde(with = "serde_float::vec_opt_f64")]
         ul: Vec<Option<f64>>,
     },
     Tpoisson {
+        #[serde(with = "serde_float::vec_f64")]
         ll: Vec<f64>,
     },
     Truncreg {
+        #[serde(with = "serde_float::vec_opt_f64")]
         ll: Vec<Option<f64>>,
+        #[serde(with = "serde_float::vec_opt_f64")]
         ul: Vec<Option<f64>>,
     },
 }
@@ -282,7 +437,7 @@ impl FmmComponentKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ParamClass {
     /// 1 = coef (fixed slope coefficients)
     Coef = 1,
@@ -297,26 +452,34 @@ pub enum ParamClass {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FmmComponentSpec {
     pub class_idx: usize, // 0-based
     pub kind: FmmComponentKind,
     pub depvar_name: String,
+    #[serde(with = "serde_float::vec_f64")]
     pub y: Vec<f64>,
     /// Unscaled design matrix (N x k_x); last col is 1.0 when `!noconstant`.
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub x: Vec<Vec<f64>>,
     pub x_names: Vec<String>,
+    #[serde(default)]
+    pub x_terms: Vec<DesignTerm>,
     pub has_cons: bool,
+    #[serde(with = "serde_float::vec_f64")]
     pub offset: Vec<f64>,
     pub offset_name: Option<String>,
     /// Hybrid per-class lcprob design matrix (optional; if None uses global Z)
+    #[serde(default, with = "serde_float::opt_vec_vec_f64")]
     pub lcprob_z: Option<Vec<Vec<f64>>>,
     pub lcprob_names: Option<Vec<String>>,
+    #[serde(default)]
+    pub lcprob_terms: Option<Vec<DesignTerm>>,
     pub lcprob_has_cons: bool,
     pub asis: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct LcInvariant {
     pub cons: bool,
     pub coef: bool,
@@ -376,7 +539,7 @@ pub struct FmmOptions {
 
 /// Metadata for a single entry in the full posted parameter vector `e(b)`.
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FmmParamMeta {
     /// Stata equation name, e.g. `"2.Class"`, `"lmedexp"`, `"/var(e.lmedexp)"`, `"/_t"`.
     pub eq: String,
@@ -408,7 +571,7 @@ pub struct FmmParamMeta {
     pub mvn_entry: Option<(usize, usize, usize)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ParamTransform {
     Identity,
     ExpVariance,
@@ -419,44 +582,64 @@ pub enum ParamTransform {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FmmResult {
     pub components: Vec<FmmComponentSpec>,
     pub n_classes: usize,
     pub lclabel: String,
     pub lcbase: usize,
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub lcprob_z: Vec<Vec<f64>>,
     pub lcprob_names: Vec<String>,
+    #[serde(default)]
+    pub lcprob_terms: Vec<DesignTerm>,
     pub lcprob_has_cons: bool,
     pub global_lcprob: bool,
     pub params: Vec<FmmParamMeta>,
     /// Full posted parameter vector `e(b)` (length `k`).
+    #[serde(with = "serde_float::vec_f64")]
     pub b: Vec<f64>,
     /// Variance-covariance matrix `e(V)` (`k x k`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub vcov: Vec<Vec<f64>>,
     /// Model-based OIM variance-covariance matrix `e(V_modelbased)` (`k x k`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub vcov_modelbased: Vec<Vec<f64>>,
+    /// Exact variance-covariance matrix in free optimization coordinates (`p_free x p_free`).
+    #[serde(default, with = "serde_float::vec_vec_f64")]
+    pub v_free: Vec<Vec<f64>>,
     /// Unconstrained optimization parameter vector at optimum (for exact score/eval).
+    #[serde(with = "serde_float::vec_f64")]
     pub u_hat: Vec<f64>,
     /// Inverse negative Hessian in free optimization coordinates (`p_free x p_free`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub a_inv_free: Vec<Vec<f64>>,
     /// Observation-level scores in free optimization coordinates (`N x p_free`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub obs_scores_free: Vec<Vec<f64>>,
     /// Observation-level scores in posted parameter coordinates (`N x k`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub obs_scores: Vec<Vec<f64>>,
     /// Observation-level marginal log-likelihoods (`N`).
+    #[serde(with = "serde_float::vec_f64")]
     pub obs_ll: Vec<f64>,
     /// Posterior class probabilities (`N x C`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub post_probs: Vec<Vec<f64>>,
     /// Prior class probabilities (`N x C`).
+    #[serde(with = "serde_float::vec_vec_f64")]
     pub prior_probs: Vec<Vec<f64>>,
     /// Constraints matrix `e(Cns)` if user constraints were supplied.
+    #[serde(default, with = "serde_float::opt_vec_vec_f64")]
     pub cns_mat: Option<Vec<Vec<f64>>>,
     /// Log-likelihood at optimum.
+    #[serde(with = "serde_float::f64_val")]
     pub ll: f64,
     /// Iteration log values (up to 20).
+    #[serde(with = "serde_float::vec_f64")]
     pub ilog: Vec<f64>,
     /// Gradient vector in posted coordinates (length `k`).
+    #[serde(with = "serde_float::vec_f64")]
     pub gradient: Vec<f64>,
     /// Total effective sample size (sum of fweights, else N).
     pub n_obs_eff: f64,
@@ -465,6 +648,7 @@ pub struct FmmResult {
     /// Estimation sample mask in original dataset (`dataset.row_count()`).
     pub sample_mask: Vec<bool>,
     /// Observation weights (`N`).
+    #[serde(with = "serde_float::vec_f64")]
     pub weights: Vec<f64>,
     pub weight_kind: Option<String>,
     pub weight_exp: Option<String>,
@@ -474,7 +658,9 @@ pub struct FmmResult {
     pub ic: usize,
     pub converged: bool,
     pub rc: i32,
+    #[serde(default, with = "serde_float::opt_f64")]
     pub st_failures: Option<f64>,
+    #[serde(default, with = "serde_float::opt_f64")]
     pub st_time_at_risk: Option<f64>,
     pub param_map: FmmParamMap,
     pub depvar_summary: String,
@@ -485,7 +671,7 @@ pub struct FmmResult {
 
 /// Internal scaling & tying/constraint map for a fitted FMM.
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FmmParamMap {
     /// Total length of posted `theta` (`params.len()`).
     pub k_full: usize,
@@ -617,6 +803,94 @@ fn log_1m_inv_link(eta: f64, link: FmmLink) -> f64 {
     }
 }
 
+#[inline]
+fn d_inv_link(eta: f64, link: FmmLink) -> f64 {
+    match link {
+        FmmLink::Identity => 1.0,
+        FmmLink::Log => {
+            if eta.abs() < 50.0 {
+                eta.exp()
+            } else {
+                0.0
+            }
+        }
+        FmmLink::Logit => {
+            let p = invlogit(eta);
+            p * (1.0 - p)
+        }
+        FmmLink::Probit => normal_pdf(eta),
+        FmmLink::Cloglog => {
+            if eta > -50.0 && eta < 30.0 {
+                let e = eta.exp();
+                e * (-e).exp()
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+#[inline]
+fn d_log_inv_link(eta: f64, link: FmmLink) -> f64 {
+    match link {
+        FmmLink::Logit => 1.0 - invlogit(eta),
+        FmmLink::Probit => inv_mills(eta),
+        FmmLink::Cloglog => {
+            if eta > -50.0 && eta < 30.0 {
+                let e = eta.exp();
+                let p = (-(-e).exp_m1()).max(1e-300);
+                e * (-e).exp() / p
+            } else {
+                0.0
+            }
+        }
+        FmmLink::Log => {
+            if eta.abs() < 50.0 {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        FmmLink::Identity => {
+            if eta > 1e-300 {
+                1.0 / eta
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+#[inline]
+fn d_log_1m_inv_link(eta: f64, link: FmmLink) -> f64 {
+    match link {
+        FmmLink::Logit => -invlogit(eta),
+        FmmLink::Probit => -inv_mills(-eta),
+        FmmLink::Cloglog => {
+            if eta > -50.0 && eta < 30.0 {
+                -eta.exp()
+            } else {
+                0.0
+            }
+        }
+        FmmLink::Log => {
+            if eta > -50.0 && eta < 0.0 {
+                let e = eta.exp();
+                -e / (1.0 - e).max(1e-300)
+            } else {
+                0.0
+            }
+        }
+        FmmLink::Identity => {
+            if 1.0 - eta > 1e-300 {
+                -1.0 / (1.0 - eta)
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
 fn log_diff_normal_cdf(za: f64, zb: f64) -> f64 {
     if za.is_infinite() && za.is_sign_negative() {
         return ln_normal_cdf(zb);
@@ -624,12 +898,54 @@ fn log_diff_normal_cdf(za: f64, zb: f64) -> f64 {
     if zb.is_infinite() && zb.is_sign_positive() {
         return ln_normal_cdf(-za);
     }
-    let diff = if za > 0.0 && zb > 0.0 {
-        normal_cdf(-za) - normal_cdf(-zb)
+    if zb <= za {
+        return -1e12;
+    }
+    if za > 0.0 {
+        let la = ln_normal_cdf(-za);
+        let lb = ln_normal_cdf(-zb);
+        let gap = (lb - la).exp_m1();
+        la + (-gap).max(1e-300).ln()
+    } else if zb < 0.0 {
+        let lb = ln_normal_cdf(zb);
+        let la = ln_normal_cdf(za);
+        let gap = (la - lb).exp_m1();
+        lb + (-gap).max(1e-300).ln()
     } else {
-        normal_cdf(zb) - normal_cdf(za)
-    };
-    diff.max(1e-300).ln()
+        let diff = normal_cdf(zb) - normal_cdf(za);
+        if diff > 1e-12 {
+            diff.ln()
+        } else {
+            (zb - za).max(1e-300).ln() - LN_SQRT_2PI - 0.5 * za * za
+        }
+    }
+}
+
+fn ln_gammaptail(shape: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if let Some(s) = gammaptail(shape, x) {
+        if s > 1e-250 {
+            return s.ln();
+        }
+    }
+    if x > shape {
+        let mut sum = 1.0;
+        let mut term = 1.0;
+        for k in 1..=30 {
+            let next = term * (shape - k as f64) / x;
+            if next.abs() > term.abs() || next.abs() < 1e-15 {
+                break;
+            }
+            term = next;
+            sum += term;
+        }
+        if sum > 0.0 {
+            return (shape - 1.0) * x.ln() - x - ln_gamma(shape) + sum.ln();
+        }
+    }
+    -1e12
 }
 
 fn poisson_cdf(k: f64, mu: f64) -> f64 {
@@ -796,6 +1112,9 @@ pub fn component_logpdf_obs(
             nb_logpdf(y, mu, aux[0], *const_disp)
         }
         FmmComponentKind::Tpoisson { ll } => {
+            if y <= ll[i] {
+                return -1e12;
+            }
             let zc = etas[0].clamp(-50.0, 50.0);
             let mu = zc.exp();
             let base = -mu + y * zc - ln_gamma(y + 1.0);
@@ -837,6 +1156,9 @@ pub fn component_logpdf_obs(
             }
         }
         FmmComponentKind::Truncreg { ll, ul } => {
+            if ll[i].is_some_and(|l| y <= l) || ul[i].is_some_and(|u| y >= u) {
+                return -1e12;
+            }
             let s2 = aux[0].max(lnvar_floor.exp());
             let sd = s2.sqrt();
             let za = ll[i].map(|v| (v - etas[0]) / sd).unwrap_or(f64::NEG_INFINITY);
@@ -849,17 +1171,24 @@ pub fn component_logpdf_obs(
                 .iter()
                 .position(|&c| (c - y).abs() < 1e-12)
                 .unwrap_or(0);
-            let p_hi = if idx + 1 >= categories.len() {
-                1.0
+            if idx == 0 {
+                if categories.len() <= 1 {
+                    0.0
+                } else {
+                    -log1p_exp(-(aux[0] - z))
+                }
+            } else if idx + 1 >= categories.len() {
+                -log1p_exp(aux[idx - 1] - z)
             } else {
-                invlogit(aux[idx] - z)
-            };
-            let p_lo = if idx == 0 {
-                0.0
-            } else {
-                invlogit(aux[idx - 1] - z)
-            };
-            (p_hi - p_lo).max(1e-300).ln()
+                let a = aux[idx - 1] - z;
+                let b = aux[idx] - z;
+                let diff = b - a;
+                if diff <= 0.0 {
+                    -1e12
+                } else {
+                    (-(-diff).exp_m1()).ln() - log1p_exp(-b) - log1p_exp(a)
+                }
+            }
         }
         FmmComponentKind::Oprobit { categories } => {
             let z = etas[0];
@@ -960,6 +1289,621 @@ fn nb_logpdf(y: f64, mu: f64, log_disp: f64, const_disp: bool) -> f64 {
     }
 }
 
+fn nb_logpdf_grad(y: f64, z: f64, log_disp: f64, const_disp: bool) -> (f64, f64) {
+    let zc = z.clamp(-50.0, 50.0);
+    let mu = zc.exp();
+    let dz = if z.abs() < 50.0 { mu } else { 0.0 };
+    let ldc = log_disp.clamp(-14.0, 14.0);
+    let disp = ldc.exp();
+    let ddisp = if log_disp.abs() < 14.0 { disp } else { 0.0 };
+    if const_disp {
+        let m_raw = mu / disp;
+        let m = m_raw.max(1e-10);
+        let dm_part = if m_raw > 1e-10 {
+            digamma(y + m) - digamma(m) - (1.0 + disp).ln()
+        } else {
+            0.0
+        };
+        let d_eta = dz * (dm_part / disp);
+        let d_aux = ddisp
+            * (-dm_part * mu / (disp * disp) - m / (1.0 + disp) + y / disp - y / (1.0 + disp));
+        (d_eta, d_aux)
+    } else {
+        let m_raw = 1.0 / disp;
+        let m = m_raw.max(1e-10);
+        let amu = disp * mu;
+        let dm_part = if m_raw > 1e-10 {
+            digamma(y + m) - digamma(m) - (1.0 + amu).ln()
+        } else {
+            0.0
+        };
+        let d_eta = if z.abs() < 50.0 {
+            (y - m * amu) / (1.0 + amu)
+        } else {
+            0.0
+        };
+        let d_aux = ddisp
+            * (-dm_part / (disp * disp) - m * mu / (1.0 + amu) + y / disp - y * mu / (1.0 + amu));
+        (d_eta, d_aux)
+    }
+}
+
+/// Exact analytical derivatives `(d_lf_d_eta, d_lf_d_aux)` of `component_logpdf_obs`.
+/// Returns `None` only for `Streg { dist: Gamma }` where censored `gammaptail` has no
+/// closed-form shape derivative.
+fn component_logpdf_grad_obs(
+    comp: &FmmComponentSpec,
+    i: usize,
+    etas: &[f64],
+    aux: &[f64],
+    lnvar_floor: f64,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let y = comp.y[i];
+    let v_floor = lnvar_floor.exp();
+    match &comp.kind {
+        FmmComponentKind::Pointmass { .. } => Some((Vec::new(), Vec::new())),
+        FmmComponentKind::Regress => {
+            let s2 = aux[0].max(v_floor);
+            let e = y - etas[0];
+            let d_eta = e / s2;
+            let d_aux = if aux[0] > v_floor {
+                0.5 * (e * e / (s2 * s2) - 1.0 / s2)
+            } else {
+                0.0
+            };
+            Some((vec![d_eta], vec![d_aux]))
+        }
+        FmmComponentKind::Betareg { link } => {
+            let mu_raw = inv_link(etas[0], *link);
+            let mu = mu_raw.clamp(1e-12, 1.0 - 1e-12);
+            let sc = aux[0].clamp(-12.0, 12.0);
+            let s = sc.exp();
+            let a_raw = mu * s;
+            let b_raw = (1.0 - mu) * s;
+            let a = a_raw.max(1e-10);
+            let b = b_raw.max(1e-10);
+            let yc = y.clamp(1e-12, 1.0 - 1e-12);
+            let da = if a_raw > 1e-10 { -digamma(a) + yc.ln() } else { 0.0 };
+            let db = if b_raw > 1e-10 { -digamma(b) + (1.0 - yc).ln() } else { 0.0 };
+            let d_eta = if mu_raw > 1e-12 && mu_raw < 1.0 - 1e-12 {
+                s * (da - db) * d_inv_link(etas[0], *link)
+            } else {
+                0.0
+            };
+            let d_aux = if aux[0] > -12.0 && aux[0] < 12.0 {
+                s * (digamma(s) + mu * da + (1.0 - mu) * db)
+            } else {
+                0.0
+            };
+            Some((vec![d_eta], vec![d_aux]))
+        }
+        FmmComponentKind::Logit => {
+            let yb = if y != 0.0 { 1.0 } else { 0.0 };
+            Some((vec![yb - invlogit(etas[0])], Vec::new()))
+        }
+        FmmComponentKind::Probit => {
+            let yb = if y != 0.0 { 1.0 } else { 0.0 };
+            let d_eta = yb * inv_mills(etas[0]) - (1.0 - yb) * inv_mills(-etas[0]);
+            Some((vec![d_eta], Vec::new()))
+        }
+        FmmComponentKind::Cloglog => {
+            let yb = if y != 0.0 { 1.0 } else { 0.0 };
+            let d_eta = yb * d_log_inv_link(etas[0], FmmLink::Cloglog)
+                + (1.0 - yb) * d_log_1m_inv_link(etas[0], FmmLink::Cloglog);
+            Some((vec![d_eta], Vec::new()))
+        }
+        FmmComponentKind::Glm {
+            family,
+            link,
+            binom_trials,
+            nb_const_disp,
+        } => {
+            let z = etas[0];
+            match family {
+                FmmGlmFamily::Gaussian => {
+                    let s2 = aux[0].max(v_floor);
+                    let (mu, dmu) = if *link == FmmLink::Log {
+                        let m = z.clamp(-50.0, 50.0).exp();
+                        (m, if z.abs() < 50.0 { m } else { 0.0 })
+                    } else {
+                        (z, 1.0)
+                    };
+                    let e = y - mu;
+                    let d_eta = (e / s2) * dmu;
+                    let d_aux = if aux[0] > v_floor {
+                        0.5 * (e * e / (s2 * s2) - 1.0 / s2)
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmGlmFamily::Bernoulli => {
+                    let yb = if y != 0.0 { 1.0 } else { 0.0 };
+                    let d_eta = yb * d_log_inv_link(z, *link)
+                        + (1.0 - yb) * d_log_1m_inv_link(z, *link);
+                    Some((vec![d_eta], Vec::new()))
+                }
+                FmmGlmFamily::Beta => {
+                    let mu_raw = inv_link(z, *link);
+                    let mu = mu_raw.clamp(1e-12, 1.0 - 1e-12);
+                    let sc = aux[0].clamp(-12.0, 12.0);
+                    let s = sc.exp();
+                    let a_raw = mu * s;
+                    let b_raw = (1.0 - mu) * s;
+                    let a = a_raw.max(1e-10);
+                    let b = b_raw.max(1e-10);
+                    let yc = y.clamp(1e-12, 1.0 - 1e-12);
+                    let da = if a_raw > 1e-10 { -digamma(a) + yc.ln() } else { 0.0 };
+                    let db = if b_raw > 1e-10 { -digamma(b) + (1.0 - yc).ln() } else { 0.0 };
+                    let d_eta = if mu_raw > 1e-12 && mu_raw < 1.0 - 1e-12 {
+                        s * (da - db) * d_inv_link(z, *link)
+                    } else {
+                        0.0
+                    };
+                    let d_aux = if aux[0] > -12.0 && aux[0] < 12.0 {
+                        s * (digamma(s) + mu * da + (1.0 - mu) * db)
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmGlmFamily::Binomial => {
+                    let k = binom_trials.as_ref().map(|v| v[i]).unwrap_or(1.0);
+                    let d_eta = y * d_log_inv_link(z, *link)
+                        + (k - y) * d_log_1m_inv_link(z, *link);
+                    Some((vec![d_eta], Vec::new()))
+                }
+                FmmGlmFamily::Poisson => {
+                    let d_eta = if z.abs() < 50.0 { y - z.exp() } else { 0.0 };
+                    Some((vec![d_eta], Vec::new()))
+                }
+                FmmGlmFamily::NBinomial => {
+                    let (de, da) = nb_logpdf_grad(y, z, aux[0], *nb_const_disp);
+                    Some((vec![de], vec![da]))
+                }
+                FmmGlmFamily::Exponential => {
+                    let yt = y.max(1e-300);
+                    let d_eta = if z.abs() < 50.0 {
+                        let lam = (-z).exp();
+                        -1.0 + lam * yt
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], Vec::new()))
+                }
+                FmmGlmFamily::Gamma => {
+                    let yt = y.max(1e-300);
+                    let logs = aux[0].clamp(-10.0, 10.0);
+                    let s = logs.exp();
+                    let sh_raw = 1.0 / (s * s);
+                    let sh = sh_raw.max(1e-8);
+                    let zc = z.clamp(-50.0, 50.0);
+                    let lt = zc + 2.0 * logs;
+                    let th = lt.exp();
+                    let d_eta = if z.abs() < 50.0 { -sh + yt / th } else { 0.0 };
+                    let d_aux = if aux[0].abs() < 10.0 {
+                        let dsh = if sh_raw > 1e-8 { -2.0 * sh } else { 0.0 };
+                        dsh * (-digamma(sh) - lt + yt.ln()) + 2.0 * (-sh + yt / th)
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmGlmFamily::Lognormal => {
+                    let yt = y.max(1e-300);
+                    let logs = aux[0].clamp(-12.0, 10.0);
+                    let s = logs.exp();
+                    let w = (yt.ln() - z) / s;
+                    let d_eta = w / s;
+                    let d_aux = if aux[0] > -12.0 && aux[0] < 10.0 {
+                        w * w - 1.0
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmGlmFamily::Loglogistic => {
+                    let yt = y.max(1e-300);
+                    let logs = aux[0].clamp(-12.0, 10.0);
+                    let s = logs.exp();
+                    let w = (yt.ln() - z) / s;
+                    let df_dw = 1.0 - 2.0 * invlogit(w);
+                    let d_eta = -df_dw / s;
+                    let d_aux = if aux[0] > -12.0 && aux[0] < 10.0 {
+                        -df_dw * w - 1.0
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmGlmFamily::Weibull => {
+                    let yt = y.max(1e-300);
+                    let logs = aux[0].clamp(-10.0, 10.0);
+                    let s = logs.exp();
+                    let zc = z.clamp(-50.0, 50.0);
+                    let lny = yt.ln();
+                    let arg = -s * zc + s * lny;
+                    let dlam = if arg.abs() < 500.0 { arg.exp() } else { 0.0 };
+                    let d_eta = if z.abs() < 50.0 { -s + s * dlam } else { 0.0 };
+                    let d_aux = if aux[0].abs() < 10.0 {
+                        s * (lny - zc) * (1.0 - dlam) + 1.0
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+            }
+        }
+        FmmComponentKind::Poisson => {
+            let d_eta = if etas[0].abs() < 50.0 {
+                y - etas[0].exp()
+            } else {
+                0.0
+            };
+            Some((vec![d_eta], Vec::new()))
+        }
+        FmmComponentKind::Nbreg { const_disp } => {
+            let (de, da) = nb_logpdf_grad(y, etas[0], aux[0], *const_disp);
+            Some((vec![de], vec![da]))
+        }
+        FmmComponentKind::Tpoisson { ll } => {
+            if y <= ll[i] || etas[0].abs() >= 50.0 {
+                return Some((vec![0.0], Vec::new()));
+            }
+            let mu = etas[0].exp();
+            let sf = poisson_sf(ll[i], mu);
+            let dsf_dmu = if ll[i] < 0.0 {
+                0.0
+            } else if ll[i] == 0.0 {
+                (-mu).exp()
+            } else {
+                let kk = ll[i].floor();
+                (-mu + kk * etas[0] - ln_gamma(kk + 1.0)).exp()
+            };
+            let d_eta = (y - mu) - (dsf_dmu / sf) * mu;
+            Some((vec![d_eta], Vec::new()))
+        }
+        FmmComponentKind::Tobit { ll, ul } => {
+            let s2 = aux[0].max(v_floor);
+            let sd = s2.sqrt();
+            let da_dv = if aux[0] > v_floor { 0.5 / s2 } else { 0.0 };
+            if let Some(lo) = ll[i] {
+                if y <= lo {
+                    let z = (lo - etas[0]) / sd;
+                    let lam = inv_mills(z);
+                    return Some((vec![-lam / sd], vec![-lam * z * da_dv]));
+                }
+            }
+            if let Some(hi) = ul[i] {
+                if y >= hi {
+                    let z = (etas[0] - hi) / sd;
+                    let lam = inv_mills(z);
+                    return Some((vec![lam / sd], vec![-lam * z * da_dv]));
+                }
+            }
+            let e = y - etas[0];
+            let d_aux = if aux[0] > v_floor {
+                0.5 * (e * e / (s2 * s2) - 1.0 / s2)
+            } else {
+                0.0
+            };
+            Some((vec![e / s2], vec![d_aux]))
+        }
+        FmmComponentKind::Intreg { y_upper } => {
+            let s2 = aux[0].max(v_floor);
+            let sd = s2.sqrt();
+            let da_dv = if aux[0] > v_floor { 0.5 / s2 } else { 0.0 };
+            let yl = y;
+            let yu = y_upper[i];
+            let l_fin = yl.is_finite();
+            let u_fin = yu.is_finite();
+            if l_fin && u_fin && (yu - yl).abs() == 0.0 {
+                let e = yl - etas[0];
+                let d_aux = if aux[0] > v_floor {
+                    0.5 * (e * e / (s2 * s2) - 1.0 / s2)
+                } else {
+                    0.0
+                };
+                Some((vec![e / s2], vec![d_aux]))
+            } else if !l_fin && u_fin {
+                let z = (yu - etas[0]) / sd;
+                let lam = inv_mills(z);
+                Some((vec![-lam / sd], vec![-lam * z * da_dv]))
+            } else if l_fin && !u_fin {
+                let z = (etas[0] - yl) / sd;
+                let lam = inv_mills(z);
+                Some((vec![lam / sd], vec![-lam * z * da_dv]))
+            } else if l_fin && u_fin {
+                let za = (yl - etas[0]) / sd;
+                let zb = (yu - etas[0]) / sd;
+                if zb <= za {
+                    return Some((vec![0.0], vec![0.0]));
+                }
+                let lp = log_diff_normal_cdf(za, zb);
+                let ra = (-0.5 * za * za - LN_SQRT_2PI - lp).exp();
+                let rb = (-0.5 * zb * zb - LN_SQRT_2PI - lp).exp();
+                Some((vec![(ra - rb) / sd], vec![(za * ra - zb * rb) * da_dv]))
+            } else {
+                Some((vec![0.0], vec![0.0]))
+            }
+        }
+        FmmComponentKind::Truncreg { ll, ul } => {
+            if ll[i].is_some_and(|l| y <= l) || ul[i].is_some_and(|u| y >= u) {
+                return Some((vec![0.0], vec![0.0]));
+            }
+            let s2 = aux[0].max(v_floor);
+            let sd = s2.sqrt();
+            let da_dv = if aux[0] > v_floor { 0.5 / s2 } else { 0.0 };
+            let e = y - etas[0];
+            let mut d_eta = e / s2;
+            let mut d_aux = if aux[0] > v_floor {
+                0.5 * (e * e / (s2 * s2) - 1.0 / s2)
+            } else {
+                0.0
+            };
+            let za = ll[i].map(|v| (v - etas[0]) / sd).unwrap_or(f64::NEG_INFINITY);
+            let zb = ul[i].map(|v| (v - etas[0]) / sd).unwrap_or(f64::INFINITY);
+            if za.is_finite() || zb.is_finite() {
+                if zb <= za {
+                    return Some((vec![0.0], vec![0.0]));
+                }
+                let lp = log_diff_normal_cdf(za, zb);
+                let ra = if za.is_finite() {
+                    (-0.5 * za * za - LN_SQRT_2PI - lp).exp()
+                } else {
+                    0.0
+                };
+                let rb = if zb.is_finite() {
+                    (-0.5 * zb * zb - LN_SQRT_2PI - lp).exp()
+                } else {
+                    0.0
+                };
+                let za_term = if za.is_finite() { za * ra } else { 0.0 };
+                let zb_term = if zb.is_finite() { zb * rb } else { 0.0 };
+                d_eta -= (ra - rb) / sd;
+                d_aux -= (za_term - zb_term) * da_dv;
+            }
+            Some((vec![d_eta], vec![d_aux]))
+        }
+        FmmComponentKind::Ologit { categories } => {
+            let z = etas[0];
+            let idx = categories
+                .iter()
+                .position(|&c| (c - y).abs() < 1e-12)
+                .unwrap_or(0);
+            let mut d_aux = vec![0.0; aux.len()];
+            let d_eta = if categories.len() <= 1 {
+                0.0
+            } else if idx == 0 {
+                let p_gt = invlogit(-(aux[0] - z));
+                d_aux[0] = p_gt;
+                -p_gt
+            } else if idx + 1 >= categories.len() {
+                let p_le = invlogit(aux[idx - 1] - z);
+                d_aux[idx - 1] = -p_le;
+                p_le
+            } else {
+                let a = aux[idx - 1] - z;
+                let b = aux[idx] - z;
+                let diff = b - a;
+                if diff <= 0.0 {
+                    0.0
+                } else {
+                    let e_neg = (-diff).exp();
+                    let inv_gap = e_neg / (-(-diff).exp_m1()).max(1e-300);
+                    d_aux[idx] = inv_gap + invlogit(-b);
+                    d_aux[idx - 1] = -inv_gap - invlogit(a);
+                    invlogit(a) + invlogit(b) - 1.0
+                }
+            };
+            Some((vec![d_eta], d_aux))
+        }
+        FmmComponentKind::Oprobit { categories } => {
+            let z = etas[0];
+            let idx = categories
+                .iter()
+                .position(|&c| (c - y).abs() < 1e-12)
+                .unwrap_or(0);
+            let mut d_aux = vec![0.0; aux.len()];
+            let d_eta = if categories.len() <= 1 {
+                0.0
+            } else if idx == 0 {
+                let zb = aux[0] - z;
+                let lam = inv_mills(zb);
+                d_aux[0] = lam;
+                -lam
+            } else if idx + 1 >= categories.len() {
+                let za = aux[idx - 1] - z;
+                let lam = inv_mills(-za);
+                d_aux[idx - 1] = -lam;
+                lam
+            } else {
+                let za = aux[idx - 1] - z;
+                let zb = aux[idx] - z;
+                if zb <= za {
+                    0.0
+                } else {
+                    let lp = log_diff_normal_cdf(za, zb);
+                    let ra = (-0.5 * za * za - LN_SQRT_2PI - lp).exp();
+                    let rb = (-0.5 * zb * zb - LN_SQRT_2PI - lp).exp();
+                    d_aux[idx - 1] = -ra;
+                    d_aux[idx] = rb;
+                    ra - rb
+                }
+            };
+            Some((vec![d_eta], d_aux))
+        }
+        FmmComponentKind::Mlogit {
+            outcomes,
+            base_outcome,
+        } => {
+            let mut lps = Vec::with_capacity(outcomes.len());
+            let mut eq = 0usize;
+            for &out in outcomes {
+                if (out - *base_outcome).abs() < 1e-12 {
+                    lps.push(0.0);
+                } else {
+                    lps.push(etas[eq]);
+                    eq += 1;
+                }
+            }
+            let lse = log_sum_exp(&lps);
+            let mut d_eta = Vec::with_capacity(etas.len());
+            let mut eq2 = 0usize;
+            for (oi, &out) in outcomes.iter().enumerate() {
+                if (out - *base_outcome).abs() < 1e-12 {
+                    continue;
+                }
+                let ind = if (out - y).abs() < 1e-12 { 1.0 } else { 0.0 };
+                let p = (lps[oi] - lse).exp();
+                d_eta.push(ind - p);
+                eq2 += 1;
+            }
+            let _ = eq2;
+            Some((d_eta, Vec::new()))
+        }
+        FmmComponentKind::Ivregress { endog_y, .. } => {
+            let d = 1 + endog_y.len();
+            let mut e = Vec::with_capacity(d);
+            e.push(y - etas[0]);
+            for (k, ey) in endog_y.iter().enumerate() {
+                e.push(ey[i] - etas[1 + k]);
+            }
+            let mut sig = vec![vec![0.0; d]; d];
+            let mut p = 0;
+            for r in 0..d {
+                for c in 0..=r {
+                    sig[r][c] = aux[p];
+                    sig[c][r] = aux[p];
+                    p += 1;
+                }
+            }
+            let Some((_, inv)) = cholesky_logdet_inv(&sig) else {
+                return Some((vec![0.0; d], vec![0.0; aux.len()]));
+            };
+            let mut s_inv_e = vec![0.0; d];
+            for r in 0..d {
+                let mut acc = 0.0;
+                for c in 0..d {
+                    acc += inv[r][c] * e[c];
+                }
+                s_inv_e[r] = acc;
+            }
+            let mut d_aux = Vec::with_capacity(aux.len());
+            for r in 0..d {
+                for c in 0..=r {
+                    let g = 0.5 * (s_inv_e[r] * s_inv_e[c] - inv[r][c]);
+                    d_aux.push(if r == c { g } else { 2.0 * g });
+                }
+            }
+            Some((s_inv_e, d_aux))
+        }
+        FmmComponentKind::Streg { dist, aft, t0, d } => {
+            let t = y.max(1e-300);
+            let t0i = t0[i].max(0.0);
+            let di = d[i];
+            let z_raw = etas[0];
+            let z = z_raw.clamp(-50.0, 50.0);
+            let z_in = z_raw.abs() < 50.0;
+            match dist {
+                FmmSurvivalDist::Exponential => {
+                    let log_lam = if *aft { -z } else { z };
+                    let lam = log_lam.exp();
+                    let dlog_lam = if z_in {
+                        if *aft { -1.0 } else { 1.0 }
+                    } else {
+                        0.0
+                    };
+                    let d_eta = dlog_lam * (di - lam * t + if t0i > 0.0 { lam * t0i } else { 0.0 });
+                    Some((vec![d_eta], Vec::new()))
+                }
+                FmmSurvivalDist::Weibull => {
+                    let ln_p = aux[0].clamp(-10.0, 10.0);
+                    let p = ln_p.exp();
+                    let log_lam = if *aft { -p * z } else { z };
+                    let lnt = t.ln();
+                    let a1 = log_lam + p * lnt;
+                    let dh1 = if a1.abs() < 500.0 { a1.exp() } else { 0.0 };
+                    let (dh0, lnt0) = if t0i > 0.0 {
+                        let lt0 = t0i.ln();
+                        let a0 = log_lam + p * lt0;
+                        (if a0.abs() < 500.0 { a0.exp() } else { 0.0 }, lt0)
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    let dlog_lam_dz = if z_in {
+                        if *aft { -p } else { 1.0 }
+                    } else {
+                        0.0
+                    };
+                    let d_eta = dlog_lam_dz * (di - dh1 + dh0);
+                    let d_aux = if aux[0].abs() < 10.0 {
+                        let dlog_lam_dlnp = if *aft { -p * z } else { 0.0 };
+                        di * (dlog_lam_dlnp + 1.0 + p * lnt)
+                            - dh1 * (dlog_lam_dlnp + p * lnt)
+                            + dh0 * (dlog_lam_dlnp + if t0i > 0.0 { p * lnt0 } else { 0.0 })
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmSurvivalDist::Gamma => None,
+                FmmSurvivalDist::Loglogistic => {
+                    let logs = aux[0].clamp(-10.0, 10.0);
+                    let s = logs.exp();
+                    let lnt = t.ln();
+                    let w = (lnt - z) / s;
+                    let pw = invlogit(w);
+                    let df_dw = 1.0 - 2.0 * pw;
+                    let ds_dw = -pw;
+                    let comb_dw = di * df_dw + (1.0 - di) * ds_dw;
+                    let (w0, d0_dw0) = if t0i > 0.0 {
+                        let ww0 = (t0i.ln() - z) / s;
+                        (ww0, -invlogit(ww0))
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    let d_eta = if z_in {
+                        (comb_dw - d0_dw0) * (-1.0 / s)
+                    } else {
+                        0.0
+                    };
+                    let d_aux = if aux[0].abs() < 10.0 {
+                        -di + comb_dw * (-w) - d0_dw0 * (-w0)
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+                FmmSurvivalDist::Lognormal => {
+                    let logs = aux[0].clamp(-12.0, 10.0);
+                    let s = logs.exp();
+                    let lnt = t.ln();
+                    let w = (lnt - z) / s;
+                    let lm = inv_mills(-w);
+                    let (w0, lm0) = if t0i > 0.0 {
+                        let ww0 = (t0i.ln() - z) / s;
+                        (ww0, inv_mills(-ww0))
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    let d_eta = if z_in {
+                        (di * w + (1.0 - di) * lm - lm0) / s
+                    } else {
+                        0.0
+                    };
+                    let d_aux = if aux[0] > -12.0 && aux[0] < 10.0 {
+                        di * (w * w - 1.0) + (1.0 - di) * lm * w - lm0 * w0
+                    } else {
+                        0.0
+                    };
+                    Some((vec![d_eta], vec![d_aux]))
+                }
+            }
+        }
+    }
+}
+
 fn survival_terms(
     dist: FmmSurvivalDist,
     aft: bool,
@@ -998,13 +1942,13 @@ fn survival_terms(
             let log_theta = z + 2.0 * logs;
             let theta = log_theta.exp();
             let log_f = -ln_gamma(shape) - shape * log_theta + (shape - 1.0) * t.ln() - t / theta;
-            let s_val = gammaptail(shape, t / theta).unwrap_or(1e-300).max(1e-300);
+            let log_s = ln_gammaptail(shape, t / theta);
             let log_s0 = if t0 > 0.0 {
-                gammaptail(shape, t0 / theta).unwrap_or(1.0).max(1e-300).ln()
+                ln_gammaptail(shape, t0 / theta)
             } else {
                 0.0
             };
-            (log_f, s_val.ln(), log_s0)
+            (log_f, log_s, log_s0)
         }
         FmmSurvivalDist::Loglogistic => {
             let logs = aux[0].clamp(-10.0, 10.0);
@@ -1168,14 +2112,24 @@ pub fn component_mu_obs(
 }
 
 /// Cumulative distribution function `F(y)` for observation `i` in component `c`.
+/// When `outcome_idx` is `None` for ordinal models, uses the observation's own category `comp.y[i]`.
 pub fn component_cdf_obs(
     comp: &FmmComponentSpec,
     i: usize,
     etas: &[f64],
     aux: &[f64],
-    outcome_idx: usize,
+    outcome_idx: Option<usize>,
 ) -> Result<f64, String> {
     let y = comp.y[i];
+    let resolve_ord_idx = |cats: &[f64]| -> Option<usize> {
+        if let Some(oi) = outcome_idx {
+            Some(oi.min(cats.len().saturating_sub(1)))
+        } else if cats.is_empty() || y < cats[0] - 1e-9 {
+            None
+        } else {
+            cats.iter().rposition(|&c| c <= y + 1e-9)
+        }
+    };
     Ok(match &comp.kind {
         FmmComponentKind::Mlogit { .. } => {
             return Err("[rc=198] distribution is not allowed for mlogit outcomes".to_string());
@@ -1187,11 +2141,17 @@ pub fn component_cdf_obs(
             normal_cdf((y - etas[0]) / aux[0].max(1e-24).sqrt())
         }
         FmmComponentKind::Truncreg { ll, ul } => {
-            let sd = aux[0].max(1e-24).sqrt();
-            let lo = ll[i].map(|v| normal_cdf((v - etas[0]) / sd)).unwrap_or(0.0);
-            let hi = ul[i].map(|v| normal_cdf((v - etas[0]) / sd)).unwrap_or(1.0);
-            let fy = normal_cdf((y - etas[0]) / sd);
-            ((fy - lo) / (hi - lo).max(1e-300)).clamp(0.0, 1.0)
+            if ll[i].is_some_and(|l| y <= l) {
+                0.0
+            } else if ul[i].is_some_and(|u| y >= u) {
+                1.0
+            } else {
+                let sd = aux[0].max(1e-24).sqrt();
+                let lo = ll[i].map(|v| normal_cdf((v - etas[0]) / sd)).unwrap_or(0.0);
+                let hi = ul[i].map(|v| normal_cdf((v - etas[0]) / sd)).unwrap_or(1.0);
+                let fy = normal_cdf((y - etas[0]) / sd);
+                ((fy - lo) / (hi - lo).max(1e-300)).clamp(0.0, 1.0)
+            }
         }
         FmmComponentKind::Betareg { link } => {
             let mu = inv_link(etas[0], *link).clamp(1e-12, 1.0 - 1e-12);
@@ -1233,18 +2193,29 @@ pub fn component_cdf_obs(
             sum.clamp(0.0, 1.0)
         }
         FmmComponentKind::Ologit { categories } => {
-            let idx = outcome_idx.min(categories.len().saturating_sub(1));
-            if idx + 1 >= categories.len() { 1.0 } else { invlogit(aux[idx] - etas[0]) }
+            match resolve_ord_idx(categories) {
+                None => 0.0,
+                Some(idx) if idx + 1 >= categories.len() => 1.0,
+                Some(idx) => invlogit(aux[idx] - etas[0]),
+            }
         }
         FmmComponentKind::Oprobit { categories } => {
-            let idx = outcome_idx.min(categories.len().saturating_sub(1));
-            if idx + 1 >= categories.len() { 1.0 } else { normal_cdf(aux[idx] - etas[0]) }
+            match resolve_ord_idx(categories) {
+                None => 0.0,
+                Some(idx) if idx + 1 >= categories.len() => 1.0,
+                Some(idx) => normal_cdf(aux[idx] - etas[0]),
+            }
         }
         FmmComponentKind::Streg { dist, aft, .. } => {
             let (_, log_s, _) = survival_terms(*dist, *aft, y.max(1e-300), 0.0, etas[0], aux);
             (1.0 - log_s.exp()).clamp(0.0, 1.0)
         }
-        FmmComponentKind::Glm { family, link, .. } => match family {
+        FmmComponentKind::Glm {
+            family,
+            link,
+            binom_trials,
+            nb_const_disp,
+        } => match family {
             FmmGlmFamily::Gaussian => {
                 let mu = if *link == FmmLink::Log { etas[0].exp() } else { etas[0] };
                 normal_cdf((y - mu) / aux[0].max(1e-24).sqrt())
@@ -1258,7 +2229,28 @@ pub fn component_cdf_obs(
                 let s = aux[0].clamp(-12.0, 12.0).exp();
                 1.0 - ibetatail((mu * s).max(1e-10), ((1.0 - mu) * s).max(1e-10), y.clamp(1e-12, 1.0 - 1e-12)).unwrap_or(0.5)
             }
+            FmmGlmFamily::Binomial => {
+                let n_tr = binom_trials.as_ref().map(|v| v[i]).unwrap_or(1.0).round().max(1.0);
+                let p = inv_link(etas[0], *link).clamp(1e-15, 1.0 - 1e-15);
+                let k = y.floor();
+                if k < 0.0 {
+                    0.0
+                } else if k >= n_tr {
+                    1.0
+                } else {
+                    ibetatail(k + 1.0, n_tr - k, p).unwrap_or(0.0).clamp(0.0, 1.0)
+                }
+            }
             FmmGlmFamily::Poisson => poisson_cdf(y, etas[0].clamp(-50.0, 50.0).exp()),
+            FmmGlmFamily::NBinomial => {
+                let mu = etas[0].clamp(-50.0, 50.0).exp();
+                let k_max = y.floor().max(0.0) as usize;
+                let mut sum = 0.0;
+                for k in 0..=k_max.min(10000) {
+                    sum += nb_logpdf(k as f64, mu, aux[0], *nb_const_disp).exp();
+                }
+                sum.clamp(0.0, 1.0)
+            }
             FmmGlmFamily::Exponential => {
                 let (_, log_s, _) = survival_terms(FmmSurvivalDist::Exponential, true, y.max(1e-300), 0.0, etas[0], aux);
                 (1.0 - log_s.exp()).clamp(0.0, 1.0)
@@ -1279,7 +2271,6 @@ pub fn component_cdf_obs(
                 let (_, log_s, _) = survival_terms(FmmSurvivalDist::Weibull, true, y.max(1e-300), 0.0, etas[0], aux);
                 (1.0 - log_s.exp()).clamp(0.0, 1.0)
             }
-            _ => component_logpdf_obs(comp, i, etas, aux, -30.0).exp().clamp(0.0, 1.0),
         },
         FmmComponentKind::Ivregress { .. } => {
             let sd = aux[0].max(1e-24).sqrt();
@@ -1476,6 +2467,27 @@ fn nullspace_reparam(a: &[Vec<f64>], b: &[f64], p: usize) -> Result<(Vec<f64>, V
             basis[pc][k] = -aug[r][fc];
         }
     }
+    // 2-pass Modified Gram-Schmidt orthonormalization so N' N = I
+    let r_cols = free_cols.len();
+    for k in 0..r_cols {
+        for _pass in 0..2 {
+            for j in 0..k {
+                let mut dot = 0.0;
+                for i in 0..p {
+                    dot += basis[i][j] * basis[i][k];
+                }
+                for i in 0..p {
+                    basis[i][k] -= dot * basis[i][j];
+                }
+            }
+        }
+        let norm: f64 = basis.iter().map(|row| row[k] * row[k]).sum::<f64>().sqrt();
+        if norm > 1e-15 {
+            for row in &mut basis {
+                row[k] /= norm;
+            }
+        }
+    }
     Ok((x0, basis))
 }
 
@@ -1638,7 +2650,8 @@ fn build_params_and_map(
     }
 
     // 2. Build latent class probability parameters
-    let mut tying_map: HashMap<(String, String, ParamClass), usize> = HashMap::new();
+    let mut tying_map: HashMap<(String, String, ParamClass), (usize, usize, f64)> = HashMap::new();
+    let mut pending_coef_eqs: Vec<(usize, usize)> = Vec::new();
     let mut next_tied = 0usize;
     let mut full_to_tied: Vec<usize> = Vec::new();
 
@@ -1713,17 +2726,29 @@ fn build_params_and_map(
                               sub_eq: usize,
                               aux_idx: usize,
                               tie_key: Option<(String, String)>,
+                              tie_sd: f64,
                               mvn_entry: Option<(usize, usize, usize)>|
          -> usize {
-            let tied = if opts.lcinvariant.includes(pclass) {
+            let idx = params.len();
+            // Never tie intercepts via full_to_tied: posted intercepts depend on mean/sd
+            // of slopes and must be equated in posted space via linear constraints instead.
+            let tied = if opts.lcinvariant.includes(pclass) && !is_int {
                 if let Some((tk_eq, tk_nm)) = tie_key {
                     let key = (tk_eq, tk_nm, pclass);
-                    if let Some(&tg) = tying_map.get(&key) {
-                        tg
+                    if let Some(&(tg, j0, sd0)) = tying_map.get(&key) {
+                        if pclass == ParamClass::Coef && (tie_sd - sd0).abs() > 1e-12 * sd0.max(1.0)
+                        {
+                            let new_tg = next_tied;
+                            next_tied += 1;
+                            pending_coef_eqs.push((j0, idx));
+                            new_tg
+                        } else {
+                            tg
+                        }
                     } else {
                         let tg = next_tied;
                         next_tied += 1;
-                        tying_map.insert(key, tg);
+                        tying_map.insert(key, (tg, idx, tie_sd));
                         tg
                     }
                 } else {
@@ -1741,7 +2766,6 @@ fn build_params_and_map(
             } else {
                 format!("{eq}:{col}")
             };
-            let idx = params.len();
             full_to_tied.push(tied);
             params.push(FmmParamMeta {
                 eq,
@@ -1777,9 +2801,9 @@ fn build_params_and_map(
                         let (col, disp, pclass) = if is_int {
                             (clbl.clone(), "_cons".to_string(), ParamClass::Cons)
                         } else {
-                            let fx = fv_interaction_name(nm);
-                            (format!("{clbl}#{fx}"), nm.clone(), ParamClass::Coef)
+                            (class_interact_col(nm, &clbl), nm.clone(), ParamClass::Coef)
                         };
+                        let sd = if is_int { 1.0 } else { comp_x_sds[c].get(j).copied().unwrap_or(1.0) };
                         let idx = push_param(
                             eq_nm.clone(),
                             col,
@@ -1791,6 +2815,7 @@ fn build_params_and_map(
                             eq_idx,
                             0,
                             Some((eq_nm.clone(), nm.clone())),
+                            sd,
                             None,
                         );
                         idxs.push(idx);
@@ -1807,9 +2832,9 @@ fn build_params_and_map(
                     let (col, disp, pclass) = if is_int {
                         (clbl.clone(), "_cons".to_string(), ParamClass::Cons)
                     } else {
-                        let fx = fv_interaction_name(nm);
-                        (format!("{fx}#{clbl}"), nm.clone(), ParamClass::Coef)
+                        (class_interact_col(nm, &clbl), nm.clone(), ParamClass::Coef)
                     };
+                    let sd = if is_int { 1.0 } else { comp_x_sds[c].get(j).copied().unwrap_or(1.0) };
                     idxs.push(push_param(
                         dep.clone(),
                         col,
@@ -1821,6 +2846,7 @@ fn build_params_and_map(
                         0,
                         0,
                         Some((dep.clone(), nm.clone())),
+                        sd,
                         None,
                     ));
                 }
@@ -1833,9 +2859,9 @@ fn build_params_and_map(
                         let (col, disp, pclass) = if is_int {
                             (clbl.clone(), "_cons".to_string(), ParamClass::Cons)
                         } else {
-                            let fx = fv_interaction_name(nm);
-                            (format!("{fx}#{clbl}"), nm.clone(), ParamClass::Coef)
+                            (class_interact_col(nm, &clbl), nm.clone(), ParamClass::Coef)
                         };
+                        let sd = if is_int { 1.0 } else { iv_z_sds[c].get(j).copied().unwrap_or(1.0) };
                         eidxs.push(push_param(
                             ename.clone(),
                             col,
@@ -1847,6 +2873,7 @@ fn build_params_and_map(
                             1 + e_i,
                             0,
                             Some((ename.clone(), nm.clone())),
+                            sd,
                             None,
                         ));
                     }
@@ -1860,15 +2887,9 @@ fn build_params_and_map(
                     let (col, disp, pclass) = if is_int {
                         (clbl.clone(), "_cons".to_string(), ParamClass::Cons)
                     } else {
-                        let fx = fv_interaction_name(nm);
-                        let is_factor = fx.chars().next().is_some_and(|ch| ch.is_ascii_digit());
-                        let col_s = if is_factor {
-                            format!("{fx}#{clbl}")
-                        } else {
-                            format!("{clbl}#{fx}")
-                        };
-                        (col_s, nm.clone(), ParamClass::Coef)
+                        (class_interact_col(nm, &clbl), nm.clone(), ParamClass::Coef)
                     };
+                    let sd = if is_int { 1.0 } else { comp_x_sds[c].get(j).copied().unwrap_or(1.0) };
                     idxs.push(push_param(
                         dep.clone(),
                         col,
@@ -1880,6 +2901,7 @@ fn build_params_and_map(
                         0,
                         0,
                         Some((dep.clone(), nm.clone())),
+                        sd,
                         None,
                     ));
                 }
@@ -1908,6 +2930,7 @@ fn build_params_and_map(
                     0,
                     0,
                     Some((eq, "var".to_string())),
+                    1.0,
                     None,
                 );
                 comp_aux_idx[c].push(idx);
@@ -1925,6 +2948,7 @@ fn build_params_and_map(
                     0,
                     0,
                     Some((format!("/{dep}"), "logs".to_string())),
+                    1.0,
                     None,
                 );
                 comp_aux_idx[c].push(idx);
@@ -1948,6 +2972,7 @@ fn build_params_and_map(
                     0,
                     0,
                     Some((eq, nm.to_string())),
+                    1.0,
                     None,
                 );
                 comp_aux_idx[c].push(idx);
@@ -1973,6 +2998,7 @@ fn build_params_and_map(
                         0,
                         0,
                         Some((eq, nm.to_string())),
+                        1.0,
                         None,
                     );
                     comp_aux_idx[c].push(idx);
@@ -1996,6 +3022,7 @@ fn build_params_and_map(
                     0,
                     0,
                     Some((eq, nm.to_string())),
+                    1.0,
                     None,
                 );
                 comp_aux_idx[c].push(idx);
@@ -2021,6 +3048,7 @@ fn build_params_and_map(
                         0,
                         a,
                         Some((eq, nm)),
+                        1.0,
                         None,
                     );
                     comp_aux_idx[c].push(idx);
@@ -2050,6 +3078,7 @@ fn build_params_and_map(
                             0,
                             a_idx,
                             Some((eq, "mvn".to_string())),
+                            1.0,
                             Some((d, r, cc)),
                         );
                         comp_aux_idx[c].push(idx);
@@ -2064,67 +3093,151 @@ fn build_params_and_map(
     let k_full = params.len();
     let p_tied = next_tied;
 
-    // 4. Build constraint nullspace in scaled unconstrained coordinates (for linear coef/cons constraints)
-    let (p_free, theta0, null_basis) = if opts.constraints.is_empty() {
+    // 3b. Internal posted-space constraints for lcinvariant(cons) and mismatched-SD lcinvariant(coef).
+    // Kept separate from opts.constraints so e(Cns) reports only user-specified constraints.
+    let mut internal_constraints: Vec<(Vec<f64>, f64)> = Vec::new();
+    for (j0, jr) in pending_coef_eqs {
+        let mut a = vec![0.0; k_full];
+        a[jr] = 1.0;
+        a[j0] = -1.0;
+        internal_constraints.push((a, 0.0));
+    }
+    if opts.lcinvariant.cons {
+        let mut int_groups: Vec<(String, Vec<usize>)> = Vec::new();
+        for (j, pm) in params.iter().enumerate() {
+            if !pm.is_lcprob && !pm.is_aux && pm.is_intercept {
+                let eq_low = pm.eq.to_ascii_lowercase();
+                if let Some((_, v)) = int_groups.iter_mut().find(|(k, _)| *k == eq_low) {
+                    v.push(j);
+                } else {
+                    int_groups.push((eq_low, vec![j]));
+                }
+            }
+        }
+        for (_, grp) in int_groups {
+            if grp.len() >= 2 {
+                let j0 = grp[0];
+                for &jr in &grp[1..] {
+                    let mut a = vec![0.0; k_full];
+                    a[jr] = 1.0;
+                    a[j0] = -1.0;
+                    internal_constraints.push((a, 0.0));
+                }
+            }
+        }
+    }
+
+    // 4. Build constraint nullspace in scaled tied coordinates using exact posted->scaled map
+    let (p_free, theta0, null_basis) = if internal_constraints.is_empty() && opts.constraints.is_empty() {
         (p_tied, vec![0.0; p_tied], None)
     } else {
-        // Convert each posted-space linear constraint `a . theta = rhs` into tied scaled space.
-        // Note: constraints on linear-predictor coefs map linearly via unscaling; aux constraints
-        // work directly for log-scale params.
         let mut mat: Vec<Vec<f64>> = Vec::new();
         let mut rhs_v: Vec<f64> = Vec::new();
-        for (a_full, rhs) in &opts.constraints {
+        for (a_full, rhs) in internal_constraints.iter().chain(opts.constraints.iter()) {
             let mut a_tied = vec![0.0; p_tied];
-            let adj_rhs = *rhs;
-            for (j, &coef) in a_full.iter().enumerate() {
-                if coef.abs() < 1e-15 {
-                    continue;
+            let mut adj_rhs = *rhs;
+            let nz: Vec<(usize, f64)> = a_full
+                .iter()
+                .enumerate()
+                .filter_map(|(j, &coef)| (coef.abs() >= 1e-15).then_some((j, coef)))
+                .collect();
+            let nonlin: Vec<(usize, f64)> = nz
+                .iter()
+                .copied()
+                .filter(|&(j, _)| {
+                    params[j].is_aux
+                        && matches!(
+                            params[j].transform,
+                            ParamTransform::ExpVariance
+                                | ParamTransform::IncCut
+                                | ParamTransform::MvnVarOrCov
+                        )
+                })
+                .collect();
+            if !nonlin.is_empty() {
+                let all_exp_var = nonlin.len() == nz.len()
+                    && nonlin
+                        .iter()
+                        .all(|&(j, _)| params[j].transform == ParamTransform::ExpVariance);
+                if all_exp_var && nonlin.len() == 1 {
+                    let (j, c_coef) = nonlin[0];
+                    let target = adj_rhs / c_coef;
+                    if !(target > 0.0 && target.is_finite()) {
+                        return Err("[rc=198] invalid variance constraint: variance must be positive".to_string());
+                    }
+                    a_tied[full_to_tied[j]] = 1.0;
+                    adj_rhs = target.ln();
+                } else if all_exp_var && nonlin.len() == 2 && adj_rhs.abs() < 1e-12 {
+                    let (j1, c1) = nonlin[0];
+                    let (j2, c2) = nonlin[1];
+                    let ratio = -c2 / c1;
+                    if !(ratio > 0.0 && ratio.is_finite()) {
+                        return Err("[rc=198] nonlinear constraint on auxiliary parameter is not supported in fmm".to_string());
+                    }
+                    a_tied[full_to_tied[j1]] += 1.0;
+                    a_tied[full_to_tied[j2]] -= 1.0;
+                    adj_rhs = ratio.ln();
+                } else {
+                    return Err("[rc=198] nonlinear constraint on auxiliary parameter is not supported in fmm".to_string());
                 }
-                let pm = &params[j];
-                let tg = full_to_tied[j];
-                if let Some(c) = pm.class_idx {
-                    if pm.is_lcprob {
-                        let sd = get_lc_sd(&lc_z_sds[c], pm, &lc_full_idx[c], j);
-                        let mn = get_lc_mean(&lc_z_means[c], pm, &lc_full_idx[c], j);
-                        if pm.is_intercept {
-                            a_tied[tg] += coef;
-                        } else {
-                            a_tied[tg] += coef / sd;
-                            // Wait: beta_s = beta * sd => beta = beta_s / sd; shift handled by intercept:
-                            let _ = mn;
-                        }
-                    } else if !pm.is_aux {
-                        let (sd, mn) = get_comp_sd_mean(
-                            &components[c],
-                            &comp_x_sds[c],
-                            &comp_x_means[c],
-                            &iv_z_sds[c],
-                            &iv_z_means[c],
-                            pm,
-                            &comp_coef_idx[c][pm.sub_eq],
-                            j,
-                        );
-                        if pm.is_intercept {
-                            a_tied[tg] += coef;
-                        } else {
-                            a_tied[tg] += coef / sd;
-                            // Keep intercept shift exact when means != 0 by adjusting intercept entry
-                            if mn.abs() > 1e-15 {
-                                if let Some(&int_idx) = comp_coef_idx[c][pm.sub_eq].last() {
-                                    if params[int_idx].is_intercept {
-                                        let _ = adj_rhs;
-                                    }
+            } else {
+                for (j, coef) in nz {
+                    let pm = &params[j];
+                    let tg = full_to_tied[j];
+                    if let Some(c) = pm.class_idx {
+                        if pm.is_lcprob {
+                            let idxs = &lc_full_idx[c];
+                            if pm.is_intercept {
+                                a_tied[tg] += coef;
+                                let k_var = idxs.len().saturating_sub(1);
+                                for p in 0..k_var {
+                                    let mn = lc_z_means[c].get(p).copied().unwrap_or(0.0);
+                                    let sd = lc_z_sds[c].get(p).copied().unwrap_or(1.0);
+                                    a_tied[full_to_tied[idxs[p]]] -= coef * (mn / sd);
                                 }
+                            } else {
+                                let sd = get_lc_sd(&lc_z_sds[c], pm, idxs, j);
+                                a_tied[tg] += coef / sd;
                             }
+                        } else if !pm.is_aux {
+                            let idxs = &comp_coef_idx[c][pm.sub_eq];
+                            if pm.is_intercept {
+                                a_tied[tg] += coef;
+                                let k_var = idxs.len().saturating_sub(1);
+                                let (mns, sds) = if matches!(components[c].kind, FmmComponentKind::Ivregress { .. }) && pm.sub_eq > 0 {
+                                    (&iv_z_means[c], &iv_z_sds[c])
+                                } else {
+                                    (&comp_x_means[c], &comp_x_sds[c])
+                                };
+                                for p in 0..k_var {
+                                    let mn = mns.get(p).copied().unwrap_or(0.0);
+                                    let sd = sds.get(p).copied().unwrap_or(1.0);
+                                    a_tied[full_to_tied[idxs[p]]] -= coef * (mn / sd);
+                                }
+                            } else {
+                                let (sd, _) = get_comp_sd_mean(
+                                    &components[c],
+                                    &comp_x_sds[c],
+                                    &comp_x_means[c],
+                                    &iv_z_sds[c],
+                                    &iv_z_means[c],
+                                    pm,
+                                    idxs,
+                                    j,
+                                );
+                                a_tied[tg] += coef / sd;
+                            }
+                        } else {
+                            a_tied[tg] += coef;
                         }
-                    } else {
-                        a_tied[tg] += coef;
                     }
                 }
             }
             if a_tied.iter().any(|v| v.abs() > 1e-15) {
                 mat.push(a_tied);
                 rhs_v.push(adj_rhs);
+            } else if adj_rhs.abs() > 1e-9 {
+                return Err("[rc=412] constraints are inconsistent".to_string());
             }
         }
         if mat.is_empty() {
@@ -2170,16 +3283,6 @@ fn get_lc_sd(sds: &[f64], pm: &FmmParamMeta, idxs: &[usize], j: usize) -> f64 {
     }
 }
 
-fn get_lc_mean(means: &[f64], pm: &FmmParamMeta, idxs: &[usize], j: usize) -> f64 {
-    if pm.is_intercept {
-        0.0
-    } else if let Some(pos) = idxs.iter().position(|&x| x == j) {
-        means.get(pos).copied().unwrap_or(0.0)
-    } else {
-        0.0
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn get_comp_sd_mean(
     comp: &FmmComponentSpec,
@@ -2199,6 +3302,16 @@ fn get_comp_sd_mean(
         (zsds.get(pos).copied().unwrap_or(1.0), zmeans.get(pos).copied().unwrap_or(0.0))
     } else {
         (xsds.get(pos).copied().unwrap_or(1.0), xmeans.get(pos).copied().unwrap_or(0.0))
+    }
+}
+
+fn class_interact_col(nm: &str, clbl: &str) -> String {
+    let fx = fv_interaction_name(nm);
+    let is_factor = fx.chars().next().is_some_and(|ch| ch.is_ascii_digit());
+    if is_factor {
+        format!("{fx}#{clbl}")
+    } else {
+        format!("{clbl}#{fx}")
     }
 }
 
@@ -2775,8 +3888,321 @@ fn eval_marginal_ll_only(
     total
 }
 
-/// Fast per-observation gradient in free scaled coordinates via central differences.
-/// Also returns weighted total gradient and current marginal LL.
+/// Single-pass analytical Louis-identity gradient and/or per-observation unweighted scores
+/// in free optimization coordinates. Uses a local 1D scalar finite difference only for
+/// `Streg { dist: Gamma }` where censored `gammaptail` has no closed-form shape derivative.
+#[allow(clippy::too_many_arguments)]
+fn eval_louis_grad_or_scores(
+    v: &[f64],
+    components: &[FmmComponentSpec],
+    params: &[FmmParamMeta],
+    map: &FmmParamMap,
+    lcbase: usize,
+    comp_x_scaled: &[Vec<Vec<f64>>],
+    iv_z_scaled: &[Option<Vec<Vec<f64>>>],
+    lc_z_scaled: &[Vec<Vec<f64>>],
+    weights: &[f64],
+    need_scores: bool,
+) -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+    let n = weights.len();
+    let g = components.len();
+    let k_full = map.k_full;
+    let pf = v.len();
+
+    let u_tied = expand_free_to_tied(v, map);
+    let mut u_full = vec![0.0; k_full];
+    for (j, &tg) in map.full_to_tied.iter().enumerate() {
+        u_full[j] = u_tied[tg];
+    }
+    let up = unpack_free_to_scaled(v, components, params, map, lcbase);
+
+    let mut total_ll = 0.0;
+    let mut g_u_total = vec![0.0; k_full];
+    let mut g_u_obs = if need_scores {
+        vec![0.0; k_full]
+    } else {
+        Vec::new()
+    };
+    let mut scores_out = if need_scores {
+        Vec::with_capacity(n)
+    } else {
+        Vec::new()
+    };
+
+    let mut lgs = vec![0.0; g];
+    let mut pis = vec![0.0; g];
+    let mut lcomps = vec![0.0; g];
+    let mut ws = vec![0.0; g];
+    let mut etas_all: Vec<Vec<f64>> = (0..g).map(|_| Vec::with_capacity(4)).collect();
+    let mut g_tied_buf = vec![0.0; map.p_tied];
+
+    for i in 0..n {
+        if need_scores {
+            g_u_obs.fill(0.0);
+        }
+        for c in 0..g {
+            if c == lcbase {
+                lgs[c] = 0.0;
+            } else {
+                let mut z = 0.0;
+                let row = &lc_z_scaled[c][i];
+                for (j, &gv) in up.lc_gamma[c].iter().enumerate() {
+                    z += row[j] * gv;
+                }
+                lgs[c] = z;
+            }
+        }
+        let lse_g = log_sum_exp(&lgs);
+        for c in 0..g {
+            let lpi = lgs[c] - lse_g;
+            pis[c] = lpi.exp();
+            let comp = &components[c];
+            if comp.kind.is_pointmass() {
+                lcomps[c] = lpi + component_logpdf_obs(comp, i, &[], &[], map.comp_lnvar_floor[c]);
+            } else {
+                let etas = &mut etas_all[c];
+                etas.clear();
+                for (eq, beta) in up.comp_beta[c].iter().enumerate() {
+                    let row = if matches!(comp.kind, FmmComponentKind::Ivregress { .. }) && eq > 0 {
+                        &iv_z_scaled[c].as_ref().unwrap()[i]
+                    } else {
+                        &comp_x_scaled[c][i]
+                    };
+                    let mut eta =
+                        if eq == 0 && !matches!(comp.kind, FmmComponentKind::Mlogit { .. }) {
+                            comp.offset[i]
+                        } else {
+                            0.0
+                        };
+                    for (j, &bv) in beta.iter().enumerate() {
+                        eta += row[j] * bv;
+                    }
+                    etas.push(eta);
+                }
+                lcomps[c] = lpi
+                    + component_logpdf_obs(
+                        comp,
+                        i,
+                        etas,
+                        &up.comp_aux[c],
+                        map.comp_lnvar_floor[c],
+                    );
+            }
+        }
+        let li = log_sum_exp(&lcomps);
+        if !li.is_finite() {
+            total_ll -= 1e12;
+            if need_scores {
+                scores_out.push(vec![0.0; pf]);
+            }
+            continue;
+        }
+        let wi_obs = weights[i];
+        total_ll += wi_obs * li;
+        for c in 0..g {
+            ws[c] = (lcomps[c] - li).exp();
+        }
+        let g_target = if need_scores {
+            &mut g_u_obs
+        } else {
+            &mut g_u_total
+        };
+        let scale = if need_scores { 1.0 } else { wi_obs };
+
+        // Latent-class logit contributions
+        for c in 0..g {
+            if c == lcbase {
+                continue;
+            }
+            let diff = scale * (ws[c] - pis[c]);
+            let row = &lc_z_scaled[c][i];
+            for (p, &idx) in map.lc_full_idx[c].iter().enumerate() {
+                g_target[idx] += diff * row[p];
+            }
+        }
+
+        // Component contributions
+        for c in 0..g {
+            let comp = &components[c];
+            if comp.kind.is_pointmass() || ws[c] <= 0.0 {
+                continue;
+            }
+            let wc = scale * ws[c];
+            let etas = &etas_all[c];
+            let aux = &up.comp_aux[c];
+            let floor = map.comp_lnvar_floor[c];
+            let (d_etas, d_aux) =
+                match component_logpdf_grad_obs(comp, i, etas, aux, floor) {
+                    Some(pair) => pair,
+                    None => {
+                        // Local scalar central difference (only Streg::Gamma)
+                        let mut de = vec![0.0; etas.len()];
+                        let mut ep = etas.clone();
+                        for e_i in 0..etas.len() {
+                            let h = 1e-6 * (1.0 + etas[e_i].abs());
+                            ep[e_i] = etas[e_i] + h;
+                            let fp = component_logpdf_obs(comp, i, &ep, aux, floor);
+                            ep[e_i] = etas[e_i] - h;
+                            let fm = component_logpdf_obs(comp, i, &ep, aux, floor);
+                            ep[e_i] = etas[e_i];
+                            if fp.is_finite() && fm.is_finite() && fp > -1e11 && fm > -1e11 {
+                                de[e_i] = (fp - fm) / (2.0 * h);
+                            }
+                        }
+                        let mut da = vec![0.0; aux.len()];
+                        let mut ap = aux.clone();
+                        for a_i in 0..aux.len() {
+                            let h = 1e-6 * (1.0 + aux[a_i].abs());
+                            ap[a_i] = aux[a_i] + h;
+                            let fp = component_logpdf_obs(comp, i, etas, &ap, floor);
+                            ap[a_i] = aux[a_i] - h;
+                            let fm = component_logpdf_obs(comp, i, etas, &ap, floor);
+                            ap[a_i] = aux[a_i];
+                            if fp.is_finite() && fm.is_finite() && fp > -1e11 && fm > -1e11 {
+                                da[a_i] = (fp - fm) / (2.0 * h);
+                            }
+                        }
+                        (de, da)
+                    }
+                };
+            for (eq, idxs) in map.comp_coef_idx[c].iter().enumerate() {
+                let d_e = wc * d_etas[eq];
+                let row = if matches!(comp.kind, FmmComponentKind::Ivregress { .. }) && eq > 0 {
+                    &iv_z_scaled[c].as_ref().unwrap()[i]
+                } else {
+                    &comp_x_scaled[c][i]
+                };
+                for (p, &idx) in idxs.iter().enumerate() {
+                    g_target[idx] += d_e * row[p];
+                }
+            }
+            let aidxs = &map.comp_aux_idx[c];
+            if !aidxs.is_empty() {
+                match &comp.kind {
+                    FmmComponentKind::Ologit { .. } | FmmComponentKind::Oprobit { .. } => {
+                        let m = aidxs.len();
+                        let mut suf = 0.0;
+                        for a in (0..m).rev() {
+                            suf += d_aux[a];
+                            let j = aidxs[a];
+                            if a == 0 {
+                                g_target[j] += wc * suf;
+                            } else {
+                                let raw = u_full[j];
+                                if raw.abs() < 15.0 {
+                                    g_target[j] += wc * suf * raw.exp();
+                                }
+                            }
+                        }
+                    }
+                    FmmComponentKind::Ivregress { endog_names, .. } => {
+                        let d = 1 + endog_names.len();
+                        let mut l_raw = vec![vec![0.0; d]; d];
+                        let mut l_mat = vec![vec![0.0; d]; d];
+                        let mut g_sym = vec![vec![0.0; d]; d];
+                        let mut p = 0;
+                        for r in 0..d {
+                            for cc in 0..=r {
+                                let raw = u_full[aidxs[p]];
+                                l_raw[r][cc] = raw;
+                                l_mat[r][cc] = if r == cc {
+                                    raw.clamp(-12.0, 12.0).exp()
+                                } else {
+                                    raw
+                                };
+                                if r == cc {
+                                    g_sym[r][r] = d_aux[p];
+                                } else {
+                                    g_sym[r][cc] = 0.5 * d_aux[p];
+                                    g_sym[cc][r] = 0.5 * d_aux[p];
+                                }
+                                p += 1;
+                            }
+                        }
+                        let mut p2 = 0;
+                        for r in 0..d {
+                            for cc in 0..=r {
+                                let mut d_l = 0.0;
+                                for kk in cc..d {
+                                    d_l += g_sym[r][kk] * l_mat[kk][cc];
+                                }
+                                d_l *= 2.0 * wc;
+                                let raw = l_raw[r][cc];
+                                if r == cc {
+                                    if raw.abs() < 12.0 {
+                                        g_target[aidxs[p2]] += l_mat[r][cc] * d_l;
+                                    }
+                                } else {
+                                    g_target[aidxs[p2]] += d_l;
+                                }
+                                p2 += 1;
+                            }
+                        }
+                    }
+                    _ => {
+                        for (a, &j) in aidxs.iter().enumerate() {
+                            if params[j].transform == ParamTransform::ExpVariance {
+                                let raw = u_full[j];
+                                if raw > floor && raw < 35.0 {
+                                    g_target[j] += wc * d_aux[a] * aux[a];
+                                }
+                            } else {
+                                g_target[j] += wc * d_aux[a];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if need_scores {
+            g_tied_buf.fill(0.0);
+            for (j, &tg) in map.full_to_tied.iter().enumerate() {
+                g_tied_buf[tg] += g_u_obs[j];
+                g_u_total[j] += wi_obs * g_u_obs[j];
+            }
+            let sf = if let Some(ref nb) = map.null_basis {
+                let mut out = vec![0.0; pf];
+                for t in 0..map.p_tied {
+                    let gt = g_tied_buf[t];
+                    if gt == 0.0 {
+                        continue;
+                    }
+                    for (col, ov) in out.iter_mut().enumerate() {
+                        *ov += nb[t][col] * gt;
+                    }
+                }
+                out
+            } else {
+                g_tied_buf.clone()
+            };
+            scores_out.push(sf);
+        }
+    }
+
+    g_tied_buf.fill(0.0);
+    for (j, &tg) in map.full_to_tied.iter().enumerate() {
+        g_tied_buf[tg] += g_u_total[j];
+    }
+    let grad_free = if let Some(ref nb) = map.null_basis {
+        let mut out = vec![0.0; pf];
+        for t in 0..map.p_tied {
+            let gt = g_tied_buf[t];
+            if gt == 0.0 {
+                continue;
+            }
+            for (col, ov) in out.iter_mut().enumerate() {
+                *ov += nb[t][col] * gt;
+            }
+        }
+        out
+    } else {
+        g_tied_buf
+    };
+    (total_ll, grad_free, scores_out)
+}
+
+/// Fast weighted total gradient and current marginal LL in free scaled coordinates.
 #[allow(clippy::too_many_arguments)]
 fn eval_grad_and_ll(
     v: &[f64],
@@ -2789,29 +4215,22 @@ fn eval_grad_and_ll(
     lc_z_scaled: &[Vec<Vec<f64>>],
     weights: &[f64],
 ) -> (f64, Vec<f64>) {
-    let ll0 = eval_marginal_ll_only(v, components, params, map, lcbase, comp_x_scaled, iv_z_scaled, lc_z_scaled, weights);
-    let pf = v.len();
-    let mut grad = vec![0.0; pf];
-    let mut vp = v.to_vec();
-    for j in 0..pf {
-        let h = 5e-6 * (1.0 + v[j].abs());
-        vp[j] = v[j] + h;
-        let lp = eval_marginal_ll_only(&vp, components, params, map, lcbase, comp_x_scaled, iv_z_scaled, lc_z_scaled, weights);
-        vp[j] = v[j] - h;
-        let lm = eval_marginal_ll_only(&vp, components, params, map, lcbase, comp_x_scaled, iv_z_scaled, lc_z_scaled, weights);
-        vp[j] = v[j];
-        if lp.is_finite() && lm.is_finite() && lp > -1e29 && lm > -1e29 {
-            grad[j] = (lp - lm) / (2.0 * h);
-        } else if lp.is_finite() && lp > -1e29 {
-            grad[j] = (lp - ll0) / h;
-        } else if lm.is_finite() && lm > -1e29 {
-            grad[j] = (ll0 - lm) / h;
-        }
-    }
-    (ll0, grad)
+    let (ll, grad, _) = eval_louis_grad_or_scores(
+        v,
+        components,
+        params,
+        map,
+        lcbase,
+        comp_x_scaled,
+        iv_z_scaled,
+        lc_z_scaled,
+        weights,
+        false,
+    );
+    (ll, grad)
 }
 
-/// Fast observation-level scores (`N x p_free`) via central differences (only called at convergence).
+/// Single-pass observation-level unweighted scores (`N x p_free`) via Louis identity.
 #[allow(clippy::too_many_arguments)]
 fn eval_obs_scores_free(
     v: &[f64],
@@ -2824,30 +4243,23 @@ fn eval_obs_scores_free(
     lc_z_scaled: &[Vec<Vec<f64>>],
     weights: &[f64],
 ) -> Vec<Vec<f64>> {
-    let n = weights.len();
-    let pf = v.len();
-    let mut scores = vec![vec![0.0; pf]; n];
-    let mut vp = v.to_vec();
-    for j in 0..pf {
-        let h = 5e-6 * (1.0 + v[j].abs());
-        vp[j] = v[j] + h;
-        let (_, llp, _, _) = eval_marginal_ll(&vp, components, params, map, lcbase, comp_x_scaled, iv_z_scaled, lc_z_scaled, weights);
-        vp[j] = v[j] - h;
-        let (_, llm, _, _) = eval_marginal_ll(&vp, components, params, map, lcbase, comp_x_scaled, iv_z_scaled, lc_z_scaled, weights);
-        vp[j] = v[j];
-        let inv2h = 0.5 / h;
-        for i in 0..n {
-            if llp[i].is_finite() && llm[i].is_finite() {
-                scores[i][j] = (llp[i] - llm[i]) * inv2h;
-            }
-        }
-    }
-    scores
+    eval_louis_grad_or_scores(
+        v,
+        components,
+        params,
+        map,
+        lcbase,
+        comp_x_scaled,
+        iv_z_scaled,
+        lc_z_scaled,
+        weights,
+        true,
+    )
+    .2
 }
 
-/// Direct 4-point central-difference Hessian of the marginal log-likelihood.
-/// Uses `h_j ~ eps^{1/4}` directly on `eval_marginal_ll_only` (far more accurate
-/// than differentiating a finite-difference gradient).
+/// Exact Hessian via central differences of analytical gradients when available (`2*p` passes),
+/// falling back to 4-point central-difference Hessian of LL when `Streg::Gamma` is present.
 #[allow(clippy::too_many_arguments)]
 fn eval_hessian(
     v: &[f64],
@@ -2860,7 +4272,57 @@ fn eval_hessian(
     lc_z_scaled: &[Vec<Vec<f64>>],
     weights: &[f64],
 ) -> Vec<Vec<f64>> {
+    let all_analytical = components
+        .iter()
+        .all(|c| !matches!(c.kind, FmmComponentKind::Streg { dist: FmmSurvivalDist::Gamma, .. }));
     let pf = v.len();
+    if all_analytical {
+        let mut hmat = vec![vec![0.0; pf]; pf];
+        let mut vp = v.to_vec();
+        for j in 0..pf {
+            let h = 1e-6 * (1.0 + v[j].abs());
+            vp[j] = v[j] + h;
+            let (lp, gp) = eval_grad_and_ll(
+                &vp,
+                components,
+                params,
+                map,
+                lcbase,
+                comp_x_scaled,
+                iv_z_scaled,
+                lc_z_scaled,
+                weights,
+            );
+            vp[j] = v[j] - h;
+            let (lm, gm) = eval_grad_and_ll(
+                &vp,
+                components,
+                params,
+                map,
+                lcbase,
+                comp_x_scaled,
+                iv_z_scaled,
+                lc_z_scaled,
+                weights,
+            );
+            vp[j] = v[j];
+            if lp.is_finite() && lm.is_finite() && lp > -1e11 * weights.len().max(1) as f64 && lm > -1e11 * weights.len().max(1) as f64 {
+                let inv2h = 0.5 / h;
+                for i in 0..pf {
+                    hmat[i][j] = (gp[i] - gm[i]) * inv2h;
+                }
+            }
+        }
+        for i in 0..pf {
+            for j in (i + 1)..pf {
+                let avg = 0.5 * (hmat[i][j] + hmat[j][i]);
+                hmat[i][j] = avg;
+                hmat[j][i] = avg;
+            }
+        }
+        return hmat;
+    }
+
     let f0 = eval_marginal_ll_only(v, components, params, map, lcbase, comp_x_scaled, iv_z_scaled, lc_z_scaled, weights);
     let mut hmat = vec![vec![0.0; pf]; pf];
     let hs: Vec<f64> = v.iter().map(|vj| 2e-4 * (1.0 + vj.abs())).collect();
@@ -2901,6 +4363,275 @@ fn eval_hessian(
         }
     }
     hmat
+}
+
+/// Exact covector pullback mapping gradients/scores from free coordinates `v_free`
+/// to posted Stata coordinates `theta_posted` (`J' * g_post = g_free`), without
+/// squaring condition numbers on small-scale variance parameters.
+type Matrix2D = Vec<Vec<f64>>;
+
+struct FreeToPostedCovector {
+    k_full: usize,
+    pf: usize,
+    /// When `null_basis` is `None`: group multiplicity for `g_u_full[j] = g_free[tg] / count[tg]`.
+    tied_counts: Vec<usize>,
+    /// When `null_basis` is `Some`: thin QR of `L = expand_tied * null_basis` (`k_full x p_free`).
+    qr: Option<(Matrix2D, Matrix2D)>,
+    /// Precomputed inverse of local Cholesky Jacobian transpose for each `Ivregress` component.
+    mvn_t_inv: Vec<Option<Matrix2D>>,
+    u_full: Vec<f64>,
+}
+
+impl FreeToPostedCovector {
+    fn new(
+        u_hat: &[f64],
+        components: &[FmmComponentSpec],
+        map: &FmmParamMap,
+    ) -> Self {
+        let k_full = map.k_full;
+        let pf = u_hat.len();
+        let u_tied = expand_free_to_tied(u_hat, map);
+        let mut u_full = vec![0.0; k_full];
+        for (j, &tg) in map.full_to_tied.iter().enumerate() {
+            u_full[j] = u_tied[tg];
+        }
+        let mut tied_counts = vec![0usize; map.p_tied];
+        for &tg in &map.full_to_tied {
+            tied_counts[tg] += 1;
+        }
+        let qr = map.null_basis.as_ref().map(|nb| {
+            let mut q = vec![vec![0.0; pf]; k_full];
+            for j in 0..k_full {
+                let tg = map.full_to_tied[j];
+                for c in 0..pf {
+                    q[j][c] = nb[tg][c];
+                }
+            }
+            let mut r = vec![vec![0.0; pf]; pf];
+            for c in 0..pf {
+                for _pass in 0..2 {
+                    for prev in 0..c {
+                        let mut dot = 0.0;
+                        for row in 0..k_full {
+                            dot += q[row][prev] * q[row][c];
+                        }
+                        r[prev][c] += dot;
+                        for row in 0..k_full {
+                            q[row][c] -= dot * q[row][prev];
+                        }
+                    }
+                }
+                let norm: f64 = q.iter().map(|row| row[c] * row[c]).sum::<f64>().sqrt();
+                r[c][c] = norm;
+                if norm > 1e-14 {
+                    for row in &mut q {
+                        row[c] /= norm;
+                    }
+                }
+            }
+            (q, r)
+        });
+        let mvn_t_inv: Vec<Option<Vec<Vec<f64>>>> = components
+            .iter()
+            .enumerate()
+            .map(|(c, comp)| {
+                let FmmComponentKind::Ivregress { endog_names, .. } = &comp.kind else {
+                    return None;
+                };
+                let d = 1 + endog_names.len();
+                let aidxs = &map.comp_aux_idx[c];
+                let m = aidxs.len();
+                let mut l_raw = vec![vec![0.0; d]; d];
+                let mut l = vec![vec![0.0; d]; d];
+                let mut p = 0;
+                for r in 0..d {
+                    for cc in 0..=r {
+                        let raw = u_full[aidxs[p]];
+                        l_raw[r][cc] = raw;
+                        l[r][cc] = if r == cc {
+                            raw.clamp(-12.0, 12.0).exp()
+                        } else {
+                            raw
+                        };
+                        p += 1;
+                    }
+                }
+                // Build J_loc_t[p_in][p_out] = d(Sigma[r_out, c_out]) / d(u[r_in, c_in])
+                let mut jt = vec![vec![0.0; m]; m];
+                let mut p_in = 0;
+                for r_in in 0..d {
+                    for c_in in 0..=r_in {
+                        let scale_l = if r_in == c_in {
+                            if l_raw[r_in][c_in].abs() < 12.0 {
+                                l[r_in][c_in]
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            1.0
+                        };
+                        let mut p_out = 0;
+                        for r_out in 0..d {
+                            for c_out in 0..=r_out {
+                                let mut deriv = 0.0;
+                                if r_out == r_in && c_in <= c_out {
+                                    deriv += scale_l * l[c_out][c_in];
+                                }
+                                if c_out == r_in && c_in <= r_out {
+                                    deriv += scale_l * l[r_out][c_in];
+                                }
+                                jt[p_in][p_out] = deriv;
+                                p_out += 1;
+                            }
+                        }
+                        p_in += 1;
+                    }
+                }
+                invert_matrix(&jt).ok()
+            })
+            .collect();
+        Self {
+            k_full,
+            pf,
+            tied_counts,
+            qr,
+            mvn_t_inv,
+            u_full,
+        }
+    }
+
+    fn apply(
+        &self,
+        g_free: &[f64],
+        components: &[FmmComponentSpec],
+        params: &[FmmParamMeta],
+        map: &FmmParamMap,
+        lcbase: usize,
+    ) -> Vec<f64> {
+        let mut g_u = vec![0.0; self.k_full];
+        if let Some((ref q, ref r)) = self.qr {
+            let mut y = vec![0.0; self.pf];
+            for i in 0..self.pf {
+                let mut s = g_free[i];
+                for k in 0..i {
+                    s -= r[k][i] * y[k];
+                }
+                if r[i][i].abs() > 1e-14 {
+                    y[i] = s / r[i][i];
+                }
+            }
+            for row in 0..self.k_full {
+                let mut s = 0.0;
+                for (c, &yc) in y.iter().enumerate() {
+                    s += q[row][c] * yc;
+                }
+                g_u[row] = s;
+            }
+        } else {
+            for (j, &tg) in map.full_to_tied.iter().enumerate() {
+                let cnt = self.tied_counts[tg].max(1) as f64;
+                g_u[j] = g_free[tg] / cnt;
+            }
+        }
+
+        let mut g_post = g_u.clone();
+        // Latent class probability linear blocks
+        for (c, idxs) in map.lc_full_idx.iter().enumerate() {
+            if c == lcbase || idxs.is_empty() {
+                continue;
+            }
+            let has_cons = params[*idxs.last().unwrap()].is_intercept;
+            let k_var = if has_cons { idxs.len() - 1 } else { idxs.len() };
+            let g_cons = if has_cons { g_u[*idxs.last().unwrap()] } else { 0.0 };
+            for p in 0..k_var {
+                let j = idxs[p];
+                let sd = map.lc_z_sds[c].get(p).copied().unwrap_or(1.0);
+                let mn = map.lc_z_means[c].get(p).copied().unwrap_or(0.0);
+                g_post[j] = sd * g_u[j] + mn * g_cons;
+            }
+            if has_cons {
+                g_post[*idxs.last().unwrap()] = g_cons;
+            }
+        }
+        // Component structural & auxiliary blocks
+        for (c, comp) in components.iter().enumerate() {
+            if comp.kind.is_pointmass() {
+                continue;
+            }
+            for (eq, idxs) in map.comp_coef_idx[c].iter().enumerate() {
+                if idxs.is_empty() {
+                    continue;
+                }
+                let has_cons = params[*idxs.last().unwrap()].is_intercept;
+                let k_var = if has_cons { idxs.len() - 1 } else { idxs.len() };
+                let g_cons = if has_cons { g_u[*idxs.last().unwrap()] } else { 0.0 };
+                let (mns, sds) = if matches!(comp.kind, FmmComponentKind::Ivregress { .. }) && eq > 0 {
+                    (&map.iv_z_means[c], &map.iv_z_sds[c])
+                } else {
+                    (&map.comp_x_means[c], &map.comp_x_sds[c])
+                };
+                for p in 0..k_var {
+                    let j = idxs[p];
+                    let sd = sds.get(p).copied().unwrap_or(1.0);
+                    let mn = mns.get(p).copied().unwrap_or(0.0);
+                    g_post[j] = sd * g_u[j] + mn * g_cons;
+                }
+                if has_cons {
+                    g_post[*idxs.last().unwrap()] = g_cons;
+                }
+            }
+            let aidxs = &map.comp_aux_idx[c];
+            if aidxs.is_empty() {
+                continue;
+            }
+            match &comp.kind {
+                FmmComponentKind::Ologit { .. } | FmmComponentKind::Oprobit { .. } => {
+                    let m = aidxs.len();
+                    let mut suf = vec![0.0; m];
+                    for a in 0..m {
+                        let j = aidxs[a];
+                        suf[a] = if a == 0 {
+                            g_u[j]
+                        } else {
+                            let raw = self.u_full[j];
+                            if raw.abs() < 15.0 {
+                                g_u[j] / raw.exp()
+                            } else {
+                                0.0
+                            }
+                        };
+                    }
+                    for a in 0..m {
+                        g_post[aidxs[a]] = if a + 1 < m { suf[a] - suf[a + 1] } else { suf[a] };
+                    }
+                }
+                FmmComponentKind::Ivregress { .. } => {
+                    if let Some(ref inv) = self.mvn_t_inv[c] {
+                        let m = aidxs.len();
+                        for r in 0..m {
+                            let mut s = 0.0;
+                            for col in 0..m {
+                                s += inv[r][col] * g_u[aidxs[col]];
+                            }
+                            g_post[aidxs[r]] = s;
+                        }
+                    }
+                }
+                _ => {
+                    let floor = map.comp_lnvar_floor[c];
+                    for &j in aidxs {
+                        if params[j].transform == ParamTransform::ExpVariance {
+                            let var = self.u_full[j].clamp(floor, 35.0).exp();
+                            g_post[j] = if var > 0.0 { g_u[j] / var } else { 0.0 };
+                        } else {
+                            g_post[j] = g_u[j];
+                        }
+                    }
+                }
+            }
+        }
+        g_post
+    }
 }
 
 /// Compute Jacobian `J = d(theta_posted)/d(v_free)` (`k_full x p_free`).
@@ -4314,11 +6045,12 @@ pub fn fit_fmm(
     let k = map.k_full;
     let pf = map.p_free;
 
-    let (vcov, vcov_modelbased, a_inv_free, obs_scores_free, obs_scores, rank, grad_posted) =
+    let (vcov, vcov_modelbased, v_free_saved, a_inv_free, obs_scores_free, obs_scores, rank, grad_posted) =
         if opts.noestimate || pf == 0 {
             (
                 vec![vec![0.0; k]; k],
                 vec![vec![0.0; k]; k],
+                vec![vec![0.0; pf]; pf],
                 vec![vec![0.0; pf]; pf],
                 vec![vec![0.0; pf]; n],
                 vec![vec![0.0; k]; n],
@@ -4326,6 +6058,7 @@ pub fn fit_fmm(
                 vec![0.0; k],
             )
         } else {
+            let is_fweight = weight_kind.as_deref() == Some("fweight");
             let hmat = eval_hessian(&u_hat, &components, &params, &map, opts.lcbase, &comp_x_scaled, &iv_z_scaled, &lc_z_scaled, &weights);
             let mut neg_h = vec![vec![0.0; pf]; pf];
             for i in 0..pf {
@@ -4341,10 +6074,14 @@ pub fn fit_fmm(
                 VceMode::Robust | VceMode::Hc2 | VceMode::Hc3 => {
                     let mut meat = vec![vec![0.0; pf]; pf];
                     for i in 0..n {
-                        let w2 = weights[i] * weights[i];
+                        let w_meat = if is_fweight {
+                            weights[i]
+                        } else {
+                            weights[i] * weights[i]
+                        };
                         for a in 0..pf {
                             for b_i in a..pf {
-                                meat[a][b_i] += w2 * scores_free[i][a] * scores_free[i][b_i];
+                                meat[a][b_i] += w_meat * scores_free[i][a] * scores_free[i][b_i];
                             }
                         }
                     }
@@ -4353,7 +6090,14 @@ pub fn fit_fmm(
                             meat[a][b_i] = meat[b_i][a];
                         }
                     }
-                    let scale = if n > 1 { (n as f64) / ((n - 1) as f64) } else { 1.0 };
+                    let scale = if is_fweight {
+                        let n_eff: f64 = weights.iter().sum();
+                        if n_eff > 1.0 { n_eff / (n_eff - 1.0) } else { 1.0 }
+                    } else if n > 1 {
+                        (n as f64) / ((n - 1) as f64)
+                    } else {
+                        1.0
+                    };
                     let am = mat_mul(&a_inv, &meat);
                     let mut v = mat_mul(&am, &a_inv);
                     for row in &mut v {
@@ -4410,28 +6154,13 @@ pub fn fit_fmm(
             }
             let v_mb = mat_mul(&mat_mul(&jac, &a_inv), &jt);
             let v_post = mat_mul(&mat_mul(&jac, &v_free), &jt);
+            let covector = FreeToPostedCovector::new(&u_hat, &components, &map);
             let scores_post: Vec<Vec<f64>> = scores_free
                 .iter()
-                .map(|sf| {
-                    let mut sp = vec![0.0; k];
-                    // Map free scores to posted parameter space for `predict, scores`
-                    for a in 0..k {
-                        let mut sum = 0.0;
-                        for j in 0..pf {
-                            sum += jac[a][j] * sf[j];
-                        }
-                        sp[a] = sum;
-                    }
-                    sp
-                })
+                .map(|sf| covector.apply(sf, &components, &params, &map, opts.lcbase))
                 .collect();
-            let mut g_post = vec![0.0; k];
-            for j in 0..pf {
-                for i in 0..k {
-                    g_post[i] += jac[i][j] * grad_free[j];
-                }
-            }
-            (v_post, v_mb, a_inv, scores_free, scores_post, rank, g_post)
+            let g_post = covector.apply(&grad_free, &components, &params, &map, opts.lcbase);
+            (v_post, v_mb, v_free, a_inv, scores_free, scores_post, rank, g_post)
         };
 
     // OPG override (VceMode doesn't have an Opg variant, passed via weight_kind? Handled in caller via override!)
@@ -4480,12 +6209,14 @@ pub fn fit_fmm(
         lcbase: opts.lcbase,
         lcprob_z,
         lcprob_names,
+        lcprob_terms: Vec::new(),
         lcprob_has_cons,
         global_lcprob,
         params,
         b,
         vcov,
         vcov_modelbased,
+        v_free: v_free_saved,
         u_hat,
         a_inv_free,
         obs_scores_free,
@@ -4549,6 +6280,7 @@ pub fn apply_opg_vce(res: &mut FmmResult) {
         }
     }
     res.vcov = mat_mul(&mat_mul(&jac, &opg_free), &jt);
+    res.v_free = opg_free;
     res.rank = r;
 }
 
@@ -4614,6 +6346,7 @@ pub fn apply_svy_vce(res: &mut FmmResult, psu_ids: &[String], strata_ids: &[Stri
         }
     }
     res.vcov = mat_mul(&mat_mul(&jac, &v_free), &jt);
+    res.v_free = v_free;
     res.is_svy = true;
 }
 
@@ -4646,9 +6379,15 @@ pub fn predict_component_vectors(
         let (s, m, sd) = column_scale_matrix(&comp.x, comp.has_cons, &res.weights);
         (s, m, sd)
     };
-    let iv_zs = if let FmmComponentKind::Ivregress { ref z_mat, z_has_cons, .. } = comp.kind {
+    let iv_zs = if let FmmComponentKind::Ivregress { ref z_mat, .. } = comp.kind {
         let src = z_override.unwrap_or(z_mat.as_slice());
-        let (s, _, _) = column_scale_matrix(src, z_has_cons, &res.weights);
+        let kz = src[0].len();
+        let mut s = vec![vec![0.0; kz]; n];
+        for i in 0..n {
+            for j in 0..kz {
+                s[i][j] = (src[i][j] - res.param_map.iv_z_means[c][j]) / res.param_map.iv_z_sds[c][j];
+            }
+        }
         Some(s)
     } else {
         None
@@ -4698,6 +6437,46 @@ pub fn predict_component_vectors(
     (etas_out, mus_out, dens_out)
 }
 
+/// Observation-level prior class probabilities (`N x G`) evaluated dynamically at `v_free`,
+/// optionally overriding per-class latent-class design matrices `lc_z_overrides`.
+pub fn predict_prior_probs(
+    res: &FmmResult,
+    v_free: &[f64],
+    lc_z_overrides: Option<&[Vec<Vec<f64>>]>,
+) -> Vec<Vec<f64>> {
+    let g = res.n_classes;
+    let n = res.n_rows;
+    let up = unpack_free_to_scaled(v_free, &res.components, &res.params, &res.param_map, res.lcbase);
+    let mut priors = vec![vec![0.0; g]; n];
+    let mut lgs = vec![0.0; g];
+    for i in 0..n {
+        for c in 0..g {
+            if c == res.lcbase {
+                lgs[c] = 0.0;
+            } else {
+                let z_src = lc_z_overrides
+                    .and_then(|ov| ov.get(c))
+                    .map(|m| m.as_slice())
+                    .or_else(|| res.components[c].lcprob_z.as_deref())
+                    .unwrap_or(res.lcprob_z.as_slice());
+                let row = &z_src[i];
+                let mut z = 0.0;
+                for (j, &gv) in up.lc_gamma[c].iter().enumerate() {
+                    let scaled = (row[j] - res.param_map.lc_z_means[c][j])
+                        / res.param_map.lc_z_sds[c][j];
+                    z += scaled * gv;
+                }
+                lgs[c] = z;
+            }
+        }
+        let lse = log_sum_exp(&lgs);
+        for c in 0..g {
+            priors[i][c] = (lgs[c] - lse).exp();
+        }
+    }
+    priors
+}
+
 /// Marginal prior class probabilities evaluated at free vector `v_free`.
 pub fn eval_marginal_class_probs(res: &FmmResult, v_free: &[f64], posterior: bool) -> Vec<f64> {
     let g = res.n_classes;
@@ -4739,38 +6518,10 @@ where
     if pf == 0 {
         return (val0, vec![vec![0.0; m]; m]);
     }
-    // Use posted V projected back or free V = (J^+) V_post (J^+)'; when vce is OIM/OPG/robust/cluster/svy
-    // use V_free = res.a_inv_free if OIM, else compute from jac pseudo-inverse or store exact v_free.
-    let v_free = match &res.vce_mode {
-        VceMode::Oim | VceMode::Ols if !res.is_svy => res.a_inv_free.clone(),
-        _ => {
-            // Reconstruct V_free from V_post via least-squares projection if needed
-            let jac = eval_posted_jacobian(&res.u_hat, &res.components, &res.params, &res.param_map, res.lcbase);
-            let k = jac.len();
-            let mut jt_j = vec![vec![0.0; pf]; pf];
-            for r in 0..k {
-                for a in 0..pf {
-                    for b in 0..pf {
-                        jt_j[a][b] += jac[r][a] * jac[r][b];
-                    }
-                }
-            }
-            let (jtj_inv, _) = sym_pinv_rank(&jt_j);
-            let mut jt = vec![vec![0.0; k]; pf];
-            for r in 0..k {
-                for a in 0..pf {
-                    jt[a][r] = jac[r][a];
-                }
-            }
-            let p_mat = mat_mul(&jtj_inv, &jt); // pf x k
-            let mut p_t = vec![vec![0.0; pf]; k];
-            for r in 0..pf {
-                for c in 0..k {
-                    p_t[c][r] = p_mat[r][c];
-                }
-            }
-            mat_mul(&mat_mul(&p_mat, &res.vcov), &p_t)
-        }
+    let v_free = if res.v_free.len() == pf {
+        &res.v_free
+    } else {
+        &res.a_inv_free
     };
     let mut grad = vec![vec![0.0; pf]; m];
     let mut vp = res.u_hat.clone();
@@ -4792,7 +6543,7 @@ where
             gt[j][i] = grad[i][j];
         }
     }
-    let v_out = mat_mul(&mat_mul(&grad, &v_free), &gt);
+    let v_out = mat_mul(&mat_mul(&grad, v_free), &gt);
     (val0, v_out)
 }
 
@@ -4865,10 +6616,22 @@ pub fn compute_entropy(res: &FmmResult) -> Option<f64> {
 
 /// Compute `(df, vlmr, p_vlmr, lmr, p_lmr)` comparing `m1` (`C-1` classes) vs `m2` (`C` classes).
 pub fn compute_vlmr_lmr(m1: &FmmResult, m2: &FmmResult) -> Option<(f64, f64, f64, f64, f64)> {
-    if m2.n_classes != m1.n_classes + 1 || m1.n_rows != m2.n_rows || m1.n_rows == 0 {
+    if m2.n_classes != m1.n_classes + 1
+        || m1.n_rows != m2.n_rows
+        || m1.n_rows == 0
+        || m1.sample_mask != m2.sample_mask
+        || !m1.depvar_summary.eq_ignore_ascii_case(&m2.depvar_summary)
+        || m1.weights.len() != m2.weights.len()
+        || m1
+            .weights
+            .iter()
+            .zip(&m2.weights)
+            .any(|(a, b)| (a - b).abs() > 1e-12 * (1.0 + a.abs()))
+        || m2.rank <= m1.rank
+    {
         return None;
     }
-    let df = (m2.rank as isize - m1.rank as isize).max(1) as f64;
+    let df = (m2.rank - m1.rank) as f64;
     let n = m2.n_obs_eff.max(2.0);
     let vlmr = (2.0 * (m2.ll - m1.ll)).max(0.0);
     let lmr = vlmr / (1.0 + 1.0 / (df * n.ln()));
@@ -5127,11 +6890,13 @@ mod tests {
             y: vec![y],
             x: vec![vec![1.0]],
             x_names: vec!["_cons".to_string()],
+            x_terms: Vec::new(),
             has_cons: true,
             offset: vec![0.0],
             offset_name: None,
             lcprob_z: None,
             lcprob_names: None,
+            lcprob_terms: None,
             lcprob_has_cons: true,
             asis: false,
         };
@@ -5187,11 +6952,13 @@ mod tests {
             y: y.clone(),
             x: x.clone(),
             x_names: vec!["_cons".to_string()],
+            x_terms: Vec::new(),
             has_cons: true,
             offset: vec![0.0; n],
             offset_name: None,
             lcprob_z: None,
             lcprob_names: None,
+            lcprob_terms: None,
             lcprob_has_cons: true,
             asis: false,
         };
@@ -5237,5 +7004,553 @@ mod tests {
         assert_eq!(df, 3.0);
         assert!(vlmr > 100.0 && lmr > 90.0);
         assert!(pv < 1e-3 && pl < 1e-3, "expected tiny p-values, got pv={pv} pl={pl}");
+    }
+
+    fn mk_test_comp(
+        ci: usize,
+        kind: FmmComponentKind,
+        y: Vec<f64>,
+        x: Vec<Vec<f64>>,
+        x_names: Vec<String>,
+        has_cons: bool,
+    ) -> FmmComponentSpec {
+        let n = y.len();
+        FmmComponentSpec {
+            class_idx: ci,
+            kind,
+            depvar_name: "y".to_string(),
+            y,
+            x,
+            x_names,
+            x_terms: Vec::new(),
+            has_cons,
+            offset: vec![0.0; n],
+            offset_name: None,
+            lcprob_z: None,
+            lcprob_names: None,
+            lcprob_terms: None,
+            lcprob_has_cons: true,
+            asis: false,
+        }
+    }
+
+    fn mk_test_opts(lcinvariant: LcInvariant, vce: VceMode, constraints: Vec<(Vec<f64>, f64)>) -> FmmOptions {
+        FmmOptions {
+            lclabel: "Class".to_string(),
+            lcbase: 0,
+            lcinvariant,
+            vce,
+            cluster_ids: None,
+            startvalues: StartValuesSpec::Factor,
+            em_iterate: 20,
+            em_tol: 1e-5,
+            em_ltol: 1e-7,
+            iterate: 250,
+            tol: 1e-7,
+            ltol: 1e-8,
+            nrtol: 1e-6,
+            nonrtol: false,
+            difficult: false,
+            technique: "nr".to_string(),
+            log: false,
+            trace: false,
+            noestimate: false,
+            from: None,
+            constraints,
+        }
+    }
+
+    fn test_norm_draw(rng: &mut Mt64) -> f64 {
+        let u1 = ((rng.next_u64() >> 11) as f64 / ((1u64 << 53) as f64)).max(1e-12);
+        let u2 = (rng.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+        (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+    }
+
+    #[test]
+    fn obs_scores_and_gradient_match_posted_fd() {
+        let mut rng = Mt64::new(77);
+        let n = 80usize;
+        let mut y = Vec::with_capacity(n);
+        let mut x = Vec::with_capacity(n);
+        for i in 0..n {
+            let x1 = 10.0 + 0.5 * test_norm_draw(&mut rng);
+            let mu = if i < n / 2 { 1.0 + 0.01 * x1 } else { 1.005 + 0.02 * x1 };
+            y.push(mu + 0.0013 * test_norm_draw(&mut rng));
+            x.push(vec![x1, 1.0]);
+        }
+        let zmat = vec![vec![1.0]; n];
+        let znames = vec!["_cons".to_string()];
+        let w = vec![1.0; n];
+        let mask = vec![true; n];
+        let r = fit_fmm(
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["x1".into(), "_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["x1".into(), "_cons".into()], true),
+            ],
+            zmat,
+            znames,
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, Vec::new()),
+            mask,
+            w.clone(),
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+
+        // Sum of posted observation scores equals posted gradient
+        let k = r.b.len();
+        for j in 0..k {
+            let s_sum: f64 = r.obs_scores.iter().map(|row| row[j]).sum();
+            assert!((s_sum - r.gradient[j]).abs() < 1e-6 * (1.0 + r.gradient[j].abs()), "j={j}: {s_sum} vs {}", r.gradient[j]);
+        }
+
+        // Direct posted-space finite difference check on every parameter (including tiny ExpVariance!)
+        let eval_obs_ll_posted = |theta: &[f64]| -> f64 {
+            let mut total = 0.0;
+            let gamma = theta[0];
+            let p1 = invlogit(-gamma);
+            let p2 = 1.0 - p1;
+            for i in 0..n {
+                let eta1 = theta[1] * x[i][0] + theta[2];
+                let eta2 = theta[4] * x[i][0] + theta[5];
+                let lf1 = component_logpdf_obs(&r.components[0], i, &[eta1], &[theta[3]], -40.0);
+                let lf2 = component_logpdf_obs(&r.components[1], i, &[eta2], &[theta[6]], -40.0);
+                total += log_sum_exp(&[p1.ln() + lf1, p2.ln() + lf2]);
+            }
+            total
+        };
+        for j in 0..k {
+            let h = if r.params[j].transform == ParamTransform::ExpVariance {
+                1e-5 * r.b[j].abs().max(1e-8)
+            } else {
+                1e-5 * (1.0 + r.b[j].abs())
+            };
+            let mut tp = r.b.clone();
+            let mut tm = r.b.clone();
+            tp[j] += h;
+            tm[j] -= h;
+            let fd = (eval_obs_ll_posted(&tp) - eval_obs_ll_posted(&tm)) / (2.0 * h);
+            let tol = 1e-2 * (1.0 + fd.abs()) + 1e-4;
+            assert!((r.gradient[j] - fd).abs() < tol, "param {j} ({}): grad={} fd={}", r.params[j].legend, r.gradient[j], fd);
+        }
+    }
+
+    #[test]
+    fn lcinvariant_cons_and_constraints_in_posted_space() {
+        let mut rng = Mt64::new(101);
+        let n = 120usize;
+        let mut y = Vec::with_capacity(n);
+        let mut x = Vec::with_capacity(n);
+        for i in 0..n {
+            let x1 = 10.0 + test_norm_draw(&mut rng);
+            let mu = if i < n / 2 { 2.0 + 0.5 * x1 } else { 2.0 + 1.5 * x1 };
+            y.push(mu + 0.5 * test_norm_draw(&mut rng));
+            x.push(vec![x1, 1.0]);
+        }
+        let zmat = vec![vec![1.0]; n];
+        let znames = vec!["_cons".to_string()];
+        let w = vec![1.0; n];
+        let mask = vec![true; n];
+        let comps = || {
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["x1".into(), "_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["x1".into(), "_cons".into()], true),
+            ]
+        };
+
+        let r_inv = fit_fmm(
+            comps(),
+            zmat.clone(),
+            znames.clone(),
+            true,
+            false,
+            mk_test_opts(LcInvariant { cons: true, ..LcInvariant::default() }, VceMode::Oim, Vec::new()),
+            mask.clone(),
+            w.clone(),
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        assert!((r_inv.b[2] - r_inv.b[5]).abs() < 1e-10, "posted intercepts must match: {} vs {}", r_inv.b[2], r_inv.b[5]);
+        assert!((r_inv.b[1] - r_inv.b[4]).abs() > 0.3, "slopes should remain distinct");
+
+        // User linear constraint on posted _cons: theta[2] = 5.0, plus var constraint theta[3] = 0.8
+        let mut a_c = vec![0.0; 7];
+        a_c[2] = 1.0;
+        let mut a_v = vec![0.0; 7];
+        a_v[3] = 1.0;
+        let r_cns = fit_fmm(
+            comps(),
+            zmat.clone(),
+            znames.clone(),
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, vec![(a_c, 5.0), (a_v, 0.8)]),
+            mask.clone(),
+            w.clone(),
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        assert!((r_cns.b[2] - 5.0).abs() < 1e-10, "intercept constraint violated: {}", r_cns.b[2]);
+        assert!((r_cns.b[3] - 0.8).abs() < 1e-10, "variance constraint violated: {}", r_cns.b[3]);
+
+        // Variance equality constraint: theta[3] - theta[6] = 0
+        let mut a_veq = vec![0.0; 7];
+        a_veq[3] = 1.0;
+        a_veq[6] = -1.0;
+        let r_veq = fit_fmm(
+            comps(),
+            zmat.clone(),
+            znames.clone(),
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, vec![(a_veq, 0.0)]),
+            mask.clone(),
+            w.clone(),
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        assert!((r_veq.b[3] - r_veq.b[6]).abs() < 1e-10, "var equality failed: {} vs {}", r_veq.b[3], r_veq.b[6]);
+
+        // Unsupported nonlinear aux constraint (var1 + var2 = 1) must return Err
+        let mut a_bad = vec![0.0; 7];
+        a_bad[3] = 1.0;
+        a_bad[6] = 1.0;
+        let err = fit_fmm(
+            comps(),
+            zmat,
+            znames,
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, vec![(a_bad, 1.0)]),
+            mask,
+            w,
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        );
+        assert!(err.is_err(), "var1 + var2 = 1 should be rejected");
+    }
+
+    #[test]
+    fn delta_method_small_scale_robust_opg_preserves_se() {
+        let mut rng = Mt64::new(303);
+        let n = 120usize;
+        let mut y = Vec::with_capacity(n);
+        let x = vec![vec![1.0]; n];
+        for i in 0..n {
+            let mu = if i < n / 2 { 0.072 } else { 0.080 };
+            y.push(mu + 0.0013 * test_norm_draw(&mut rng));
+        }
+        let zmat = vec![vec![1.0]; n];
+        let znames = vec!["_cons".to_string()];
+        let w = vec![1.0; n];
+        let mask = vec![true; n];
+        let mut r = fit_fmm(
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y, x, vec!["_cons".into()], true),
+            ],
+            zmat,
+            znames,
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Robust, Vec::new()),
+            mask,
+            w,
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        let (_, v_rob) = delta_method_vcov_free(&r, |v| {
+            let t = unpack_free_to_posted(v, &r.components, &r.params, &r.param_map, r.lcbase);
+            vec![t[2], t[4]]
+        });
+        assert!(v_rob[0][0] > 0.0 && v_rob[1][1] > 0.0, "robust small-scale variance SEs must be > 0: {v_rob:?}");
+        apply_opg_vce(&mut r);
+        let (_, v_opg) = delta_method_vcov_free(&r, |v| {
+            let t = unpack_free_to_posted(v, &r.components, &r.params, &r.param_map, r.lcbase);
+            vec![t[2], t[4]]
+        });
+        assert!(v_opg[0][0] > 0.0 && v_opg[1][1] > 0.0, "OPG small-scale variance SEs must be > 0: {v_opg:?}");
+    }
+
+    #[test]
+    fn fweight_robust_matches_expanded_data() {
+        let mut rng = Mt64::new(404);
+        let n = 50usize;
+        let mut y = Vec::new();
+        let mut x = Vec::new();
+        let mut fw = Vec::new();
+        let mut y_exp = Vec::new();
+        let mut x_exp = Vec::new();
+        for i in 0..n {
+            let yi = if i < n / 2 { -2.0 } else { 2.0 } + 0.5 * test_norm_draw(&mut rng);
+            let wi = 1 + (i % 3);
+            y.push(yi);
+            x.push(vec![1.0]);
+            fw.push(wi as f64);
+            for _ in 0..wi {
+                y_exp.push(yi);
+                x_exp.push(vec![1.0]);
+            }
+        }
+        let r_fw = fit_fmm(
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y, x, vec!["_cons".into()], true),
+            ],
+            vec![vec![1.0]; n],
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Robust, Vec::new()),
+            vec![true; n],
+            fw,
+            Some("fweight".into()),
+            Some("= fw".into()),
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        let ne = y_exp.len();
+        let r_exp = fit_fmm(
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y_exp.clone(), x_exp.clone(), vec!["_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y_exp, x_exp, vec!["_cons".into()], true),
+            ],
+            vec![vec![1.0]; ne],
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Robust, Vec::new()),
+            vec![true; ne],
+            vec![1.0; ne],
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        for i in 0..r_fw.b.len() {
+            for j in 0..r_fw.b.len() {
+                assert!(
+                    (r_fw.vcov[i][j] - r_exp.vcov[i][j]).abs() < 1e-6,
+                    "vcov[{i}][{j}]: fw={} exp={}",
+                    r_fw.vcov[i][j],
+                    r_exp.vcov[i][j]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ologit_and_gamma_tail_stability() {
+        let ol = mk_test_comp(0, FmmComponentKind::Ologit { categories: vec![1.0, 2.0, 3.0] }, vec![2.0], vec![vec![1.0]], vec!["x".into()], false);
+        let lp1 = component_logpdf_obs(&ol, 0, &[-50.0], &[0.0, 1.0], -30.0);
+        let lp2 = component_logpdf_obs(&ol, 0, &[-51.0], &[0.0, 1.0], -30.0);
+        assert!(lp1.is_finite() && lp1 > -100.0 && (lp1 - lp2).abs() > 0.5, "ologit tail collapsed: {lp1} vs {lp2}");
+        let (de, da) = component_logpdf_grad_obs(&ol, 0, &[-50.0], &[0.0, 1.0], -30.0).unwrap();
+        assert!((de[0] - (lp1 - lp2)).abs() < 0.05 || (de[0] - 1.0).abs() < 1e-6, "ologit grad: {de:?} {da:?}");
+
+        let (_, ls1, _) = survival_terms(FmmSurvivalDist::Gamma, true, 1000.0, 0.0, 0.0, &[0.0]);
+        let (_, ls2, _) = survival_terms(FmmSurvivalDist::Gamma, true, 1010.0, 0.0, 0.0, &[0.0]);
+        assert!(ls1 < -900.0 && ls2 < ls1 - 5.0, "gamma far tail should decrease smoothly: {ls1} vs {ls2}");
+    }
+
+    #[test]
+    fn vlmr_rejects_mismatched_sample_or_nonpositive_df() {
+        let mut rng = Mt64::new(505);
+        let n = 60usize;
+        let y: Vec<f64> = (0..n).map(|i| if i < 30 { -2.0 } else { 2.0 } + 0.4 * test_norm_draw(&mut rng)).collect();
+        let x = vec![vec![1.0]; n];
+        let z = vec![vec![1.0]; n];
+        let r1 = fit_fmm(
+            vec![mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["_cons".into()], true)],
+            z.clone(),
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, Vec::new()),
+            vec![true; n],
+            vec![1.0; n],
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        let mut r2 = fit_fmm(
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y, x, vec!["_cons".into()], true),
+            ],
+            z,
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, Vec::new()),
+            vec![true; n],
+            vec![1.0; n],
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        assert!(compute_vlmr_lmr(&r1, &r2).is_some());
+        let saved_mask = r2.sample_mask.clone();
+        r2.sample_mask[0] = false;
+        assert!(compute_vlmr_lmr(&r1, &r2).is_none(), "must reject mismatched sample_mask");
+        r2.sample_mask = saved_mask;
+        r2.rank = r1.rank;
+        assert!(compute_vlmr_lmr(&r1, &r2).is_none(), "must reject nonpositive df");
+    }
+
+    #[test]
+    fn analytical_louis_grad_matches_fd_all_models() {
+        type GradTestCase = (&'static str, FmmComponentKind, f64, Vec<f64>, Vec<f64>);
+        let cases: Vec<GradTestCase> = vec![
+            ("regress", FmmComponentKind::Regress, 1.3, vec![0.4], vec![0.7]),
+            ("betareg", FmmComponentKind::Betareg { link: FmmLink::Logit }, 0.35, vec![-0.2], vec![1.1]),
+            ("logit", FmmComponentKind::Logit, 1.0, vec![0.3], vec![]),
+            ("probit", FmmComponentKind::Probit, 0.0, vec![0.5], vec![]),
+            ("cloglog", FmmComponentKind::Cloglog, 1.0, vec![-0.4], vec![]),
+            ("poisson", FmmComponentKind::Poisson, 3.0, vec![0.8], vec![]),
+            ("nbreg_mean", FmmComponentKind::Nbreg { const_disp: false }, 4.0, vec![1.0], vec![-0.5]),
+            ("nbreg_const", FmmComponentKind::Nbreg { const_disp: true }, 4.0, vec![1.0], vec![-0.3]),
+            ("tpoisson_0", FmmComponentKind::Tpoisson { ll: vec![0.0] }, 3.0, vec![0.9], vec![]),
+            ("tpoisson_2", FmmComponentKind::Tpoisson { ll: vec![2.0] }, 5.0, vec![1.2], vec![]),
+            ("tobit_mid", FmmComponentKind::Tobit { ll: vec![Some(0.0)], ul: vec![Some(5.0)] }, 2.1, vec![1.5], vec![0.9]),
+            ("tobit_lo", FmmComponentKind::Tobit { ll: vec![Some(0.0)], ul: vec![Some(5.0)] }, 0.0, vec![1.5], vec![0.9]),
+            ("tobit_hi", FmmComponentKind::Tobit { ll: vec![Some(0.0)], ul: vec![Some(5.0)] }, 5.0, vec![1.5], vec![0.9]),
+            ("intreg_iv", FmmComponentKind::Intreg { y_upper: vec![2.5] }, 1.0, vec![1.4], vec![0.8]),
+            ("truncreg", FmmComponentKind::Truncreg { ll: vec![Some(0.0)], ul: vec![Some(6.0)] }, 2.2, vec![1.8], vec![1.2]),
+            ("ologit_mid", FmmComponentKind::Ologit { categories: vec![1.0, 2.0, 3.0] }, 2.0, vec![0.3], vec![-0.5, 0.8]),
+            ("oprobit_mid", FmmComponentKind::Oprobit { categories: vec![1.0, 2.0, 3.0] }, 2.0, vec![0.3], vec![-0.5, 0.8]),
+            ("mlogit", FmmComponentKind::Mlogit { outcomes: vec![1.0, 2.0, 3.0], base_outcome: 1.0 }, 2.0, vec![0.4, -0.3], vec![]),
+            ("ivregress", FmmComponentKind::Ivregress { endog_names: vec!["x2".into()], endog_y: vec![vec![0.7]], z_mat: vec![vec![1.0]], z_names: vec!["_cons".into()], z_has_cons: true, z_terms: Vec::new() }, 1.3, vec![0.5, 0.2], vec![1.2, 0.3, 0.9]),
+            ("glm_gauss_log", FmmComponentKind::Glm { family: FmmGlmFamily::Gaussian, link: FmmLink::Log, binom_trials: None, nb_const_disp: false }, 2.3, vec![0.7], vec![0.6]),
+            ("glm_bern_prob", FmmComponentKind::Glm { family: FmmGlmFamily::Bernoulli, link: FmmLink::Probit, binom_trials: None, nb_const_disp: false }, 1.0, vec![0.2], vec![]),
+            ("glm_binom", FmmComponentKind::Glm { family: FmmGlmFamily::Binomial, link: FmmLink::Logit, binom_trials: Some(vec![5.0]), nb_const_disp: false }, 3.0, vec![0.4], vec![]),
+            ("glm_exp", FmmComponentKind::Glm { family: FmmGlmFamily::Exponential, link: FmmLink::Log, binom_trials: None, nb_const_disp: false }, 1.8, vec![0.5], vec![]),
+            ("glm_gamma", FmmComponentKind::Glm { family: FmmGlmFamily::Gamma, link: FmmLink::Log, binom_trials: None, nb_const_disp: false }, 2.1, vec![0.6], vec![-0.3]),
+            ("glm_lnorm", FmmComponentKind::Glm { family: FmmGlmFamily::Lognormal, link: FmmLink::Log, binom_trials: None, nb_const_disp: false }, 2.1, vec![0.5], vec![-0.2]),
+            ("glm_llog", FmmComponentKind::Glm { family: FmmGlmFamily::Loglogistic, link: FmmLink::Log, binom_trials: None, nb_const_disp: false }, 2.1, vec![0.5], vec![-0.2]),
+            ("glm_weib", FmmComponentKind::Glm { family: FmmGlmFamily::Weibull, link: FmmLink::Log, binom_trials: None, nb_const_disp: false }, 2.1, vec![0.5], vec![0.2]),
+            ("streg_exp_aft", FmmComponentKind::Streg { dist: FmmSurvivalDist::Exponential, aft: true, t0: vec![0.2], d: vec![1.0] }, 1.5, vec![0.4], vec![]),
+            ("streg_weib_aft", FmmComponentKind::Streg { dist: FmmSurvivalDist::Weibull, aft: true, t0: vec![0.2], d: vec![1.0] }, 1.5, vec![0.4], vec![0.25]),
+            ("streg_weib_ph", FmmComponentKind::Streg { dist: FmmSurvivalDist::Weibull, aft: false, t0: vec![0.2], d: vec![0.0] }, 1.5, vec![0.4], vec![0.25]),
+            ("streg_llog", FmmComponentKind::Streg { dist: FmmSurvivalDist::Loglogistic, aft: true, t0: vec![0.2], d: vec![1.0] }, 1.5, vec![0.4], vec![-0.2]),
+            ("streg_lnorm", FmmComponentKind::Streg { dist: FmmSurvivalDist::Lognormal, aft: true, t0: vec![0.2], d: vec![0.0] }, 1.5, vec![0.4], vec![-0.2]),
+        ];
+        for (name, kind, y, etas, aux) in cases {
+            let comp = mk_test_comp(0, kind, vec![y], vec![vec![1.0]], vec!["_cons".into()], true);
+            let (de, da) = component_logpdf_grad_obs(&comp, 0, &etas, &aux, -30.0)
+                .unwrap_or_else(|| panic!("{name} returned None"));
+            for j in 0..etas.len() {
+                let h = 1e-6 * (1.0 + etas[j].abs());
+                let mut ep = etas.clone();
+                let mut em = etas.clone();
+                ep[j] += h;
+                em[j] -= h;
+                let fd = (component_logpdf_obs(&comp, 0, &ep, &aux, -30.0)
+                    - component_logpdf_obs(&comp, 0, &em, &aux, -30.0))
+                    / (2.0 * h);
+                assert!((de[j] - fd).abs() < 1e-5 * (1.0 + fd.abs()), "{name} eta[{j}]: got {} fd {fd}", de[j]);
+            }
+            for j in 0..aux.len() {
+                let h = 1e-6 * (1.0 + aux[j].abs());
+                let mut ap = aux.clone();
+                let mut am = aux.clone();
+                ap[j] += h;
+                am[j] -= h;
+                let fd = (component_logpdf_obs(&comp, 0, &etas, &ap, -30.0)
+                    - component_logpdf_obs(&comp, 0, &etas, &am, -30.0))
+                    / (2.0 * h);
+                assert!((da[j] - fd).abs() < 1e-5 * (1.0 + fd.abs()), "{name} aux[{j}]: got {} fd {fd}", da[j]);
+            }
+        }
+    }
+
+    #[test]
+    fn fmm_result_toml_roundtrip_with_nonfinite() {
+        let mut rng = Mt64::new(606);
+        let y = vec![f64::NEG_INFINITY, 0.5, 1.0, 2.0, 3.0, 1.5, 2.5, 0.8];
+        let yu = vec![0.0, 1.0, 1.5, f64::INFINITY, 3.5, 1.5, 3.0, 1.2];
+        let x: Vec<Vec<f64>> = (0..y.len()).map(|_| vec![1.0]).collect();
+        let r = fit_fmm(
+            vec![mk_test_comp(0, FmmComponentKind::Intreg { y_upper: yu }, y, x, vec!["_cons".into()], true)],
+            vec![vec![1.0]; 8],
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, Vec::new()),
+            vec![true; 8],
+            vec![1.0; 8],
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+        let tv = toml::Value::try_from(&r).expect("toml Value::try_from failed");
+        let s = toml::to_string(&tv).expect("toml::to_string failed");
+        let back: FmmResult = toml::from_str(&s).expect("toml::from_str failed");
+        assert!((back.ll - r.ll).abs() < 1e-12);
+        assert!(back.components[0].y[0].is_infinite() && back.components[0].y[0].is_sign_negative());
+        if let FmmComponentKind::Intreg { ref y_upper } = back.components[0].kind {
+            assert!(y_upper[3].is_infinite() && y_upper[3].is_sign_positive());
+        } else {
+            panic!("expected Intreg");
+        }
     }
 }

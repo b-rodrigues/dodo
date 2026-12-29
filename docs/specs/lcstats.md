@@ -1,7 +1,7 @@
 # Command spec: `lcstats`
 
 - **Manual reference:** <https://www.stata.com/manuals/fmmlcstats.pdf>
-- **Status in Dodo:** `not started`
+- **Status in Dodo:** `implemented`
 - **Class:** `r-class`
 
 ## Summary

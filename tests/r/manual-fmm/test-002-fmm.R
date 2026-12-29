@@ -73,6 +73,11 @@ test_that("FMM manual 002 fmm: options, syntax variants, stored results, and err
       'display "INV_ERR_LL=" %16.12g e(ll)',
       "fmm 2, lcinvariant(cons) nolog: regress y x1 x2",
       'display "INV_CONS_LL=" %16.12g e(ll)',
+      "gen x1_hi = x1 + 10",
+      "fmm 2, lcinvariant(cons) nolog: regress y x1_hi x2",
+      'display "INV_CONS_DIFF=" %16.12g abs(_b[y:1.Class] - _b[y:2.Class])',
+      "by byvar, sort: fmm 2, nolog: regress y x1 x2",
+      'display "BY_LL=" %16.12g e(ll)',
       "fmm 2, lcinvariant(all) nolog: regress y x1 x2",
       'display "INV_ALL_LL=" %16.12g e(ll)',
       "constraint define 1 [y]1.MyClass#c.x1 = [y]2.MyClass#c.x1",
@@ -143,6 +148,8 @@ test_that("FMM manual 002 fmm: options, syntax variants, stored results, and err
   expect_true(manual_num(res, "INV_ALL_LL") <= manual_num(res, "INV_COEF_LL") + 1e-3)
   expect_true(manual_num(res, "INV_ALL_LL") <= manual_num(res, "INV_ERR_LL") + 1e-3)
   expect_true(manual_num(res, "INV_ALL_LL") <= manual_num(res, "INV_CONS_LL") + 1e-3)
+  expect_true(manual_num(res, "INV_CONS_DIFF") < 1e-7)
+  expect_true(is.finite(manual_num(res, "BY_LL")))
   expect_true(manual_num(res, "CNS_ROWS") >= 1)
   expect_manual_num_approx(res, "CNS_LL", manual_num(res, "INV_COEF_LL"), tol = 1e-2)
 

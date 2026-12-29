@@ -28,10 +28,16 @@ test_that("FMM manual 024 estat lcprob: options, logit CIs, post, and marginsplo
       'display "E_POSTPR=" e(classposteriorpr)',
       'display "E_PROP=" e(properties)',
       "quietly fmm 3: regress thickness",
+      "collect clear",
+      "collect: estat lcprob, nose",
       "estat lcprob, classpr post",
       'display "E_POSTPR_EMPTY=[" e(classposteriorpr) "]"',
-      "collect clear",
-      "collect: estat lcprob, nose"
+      'display "E_POST_B1=" %16.12g _b[1.Class]',
+      'display "E_POST_SE1=" %16.12g _se[1.Class]',
+      "test 1.Class = 2.Class",
+      'display "E_POST_TEST_P=" %16.12g r(p)',
+      "capture noisily estat lcprob",
+      'display "E_AFTER_POST_RC=" _rc'
     ),
     data = "stamp"
   )
@@ -52,4 +58,8 @@ test_that("FMM manual 024 estat lcprob: options, logit CIs, post, and marginsplo
   expect_identical(manual_tag(res, "E_POSTPR"), "classposteriorpr")
   expect_identical(manual_tag(res, "E_PROP"), "b V")
   expect_identical(manual_tag(res, "E_POSTPR_EMPTY"), "[]")
+  expect_manual_num_approx(res, "E_POST_B1", 0.1942968, tol = 2e-3)
+  expect_true(manual_num(res, "E_POST_SE1") > 0)
+  expect_true(is.finite(manual_num(res, "E_POST_TEST_P")))
+  expect_equal(manual_num(res, "E_AFTER_POST_RC"), 321)
 })

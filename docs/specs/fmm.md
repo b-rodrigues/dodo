@@ -1,7 +1,7 @@
 # Command spec: `fmm`
 
 - **Manual reference:** <https://www.stata.com/manuals/fmmfmm.pdf> (plus `[FMM] fmm intro`, `[FMM] fmm estimation`, `[FMM] fmm: <model>`, `[FMM] fmm postestimation`, `[FMM] estat eform`, `[FMM] estat lcmean`, `[FMM] estat lcprob`)
-- **Status in Dodo:** `not started`
+- **Status in Dodo:** `implemented`
 - **Class:** `e-class`
 
 ## Summary

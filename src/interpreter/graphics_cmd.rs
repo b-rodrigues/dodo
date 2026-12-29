@@ -662,15 +662,32 @@ impl Interpreter {
                 };
                 let mut width_opt: Option<f64> = None;
                 let mut bins_opt: Option<usize> = None;
+                let mut hist_mode = crate::graphics::HistMode::Density;
+                let mut discrete = false;
                 let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
-                    if let Some(inner) = parse_paren_option(&opt, &["width", "w"]) {
+                    let low = opt.trim().to_ascii_lowercase();
+                    if matches!(low.as_str(), "frequency" | "freq") {
+                        hist_mode = crate::graphics::HistMode::Frequency;
+                    } else if matches!(low.as_str(), "fraction" | "frac") {
+                        hist_mode = crate::graphics::HistMode::Fraction;
+                    } else if matches!(low.as_str(), "percent" | "perc") {
+                        hist_mode = crate::graphics::HistMode::Percent;
+                    } else if matches!(low.as_str(), "density" | "dens") {
+                        hist_mode = crate::graphics::HistMode::Density;
+                    } else if matches!(low.as_str(), "discrete" | "disc") {
+                        discrete = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["width", "w"]) {
                         width_opt = inner.trim().parse::<f64>().ok();
                     } else if let Some(inner) = parse_paren_option(&opt, &["bin", "bins"]) {
                         bins_opt = inner.trim().parse::<usize>().ok();
                     } else if let Some(inner) = parse_paren_option(&opt, &["color", "fcolor", "fc", "lcolor", "lc"]) {
-                        if !inner.trim().starts_with('%') {
-                            style.color = crate::graphics::parse_stata_color(&inner);
+                        let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                        if c.is_some() {
+                            style.color = c;
+                        }
+                        if op.is_some() {
+                            style.fill_opacity = op;
                         }
                     }
                 }
@@ -692,7 +709,21 @@ impl Interpreter {
                     let xmin = vals.iter().cloned().fold(f64::INFINITY, f64::min);
                     let xmax = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                     let span = (xmax - xmin).max(1e-9);
-                    let (nb, w) = if let Some(wo) = width_opt.filter(|&w| w > 0.0) {
+                    let (nb, w) = if discrete {
+                        let mut sorted = vals.clone();
+                        sorted.sort_by(|a, b| a.total_cmp(b));
+                        sorted.dedup();
+                        let mut min_gap = f64::INFINITY;
+                        for win in sorted.windows(2) {
+                            let g = win[1] - win[0];
+                            if g > 1e-12 && g < min_gap {
+                                min_gap = g;
+                            }
+                        }
+                        let dw = if min_gap.is_finite() { min_gap } else { 1.0 };
+                        let dnb = (((xmax - xmin) / dw).round() as usize).saturating_add(1).clamp(1, 200);
+                        (dnb, dw)
+                    } else if let Some(wo) = width_opt.filter(|&w| w > 0.0) {
                         (((span / wo).ceil() as usize).clamp(1, 200), wo)
                     } else {
                         let nb = bins_opt.unwrap_or_else(|| ((vals.len() as f64).sqrt().round() as usize).clamp(5, 50));
@@ -705,7 +736,15 @@ impl Interpreter {
                     }
                     let n_f = vals.len() as f64;
                     let xs: Vec<f64> = (0..nb).map(|b| xmin + (b as f64 + 0.5) * w).collect();
-                    let ys: Vec<f64> = counts.into_iter().map(|c| c / (n_f * w)).collect();
+                    let ys: Vec<f64> = counts
+                        .into_iter()
+                        .map(|c| match hist_mode {
+                            crate::graphics::HistMode::Frequency => c,
+                            crate::graphics::HistMode::Fraction => c / n_f,
+                            crate::graphics::HistMode::Percent => 100.0 * c / n_f,
+                            crate::graphics::HistMode::Density => c / (n_f * w),
+                        })
+                        .collect();
                     if x_label.is_empty() {
                         x_label = vname.clone();
                     }

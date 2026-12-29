@@ -544,6 +544,7 @@ impl Interpreter {
                 | "ktau"
                 | "ratio"
                 | "total"
+                | "fmm"
         );
         if !direct_mutating && !direct_reporting && !iter_group_aware {
             return Err(crate::errors::rc_err(

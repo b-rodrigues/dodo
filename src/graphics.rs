@@ -28,8 +28,30 @@ pub struct Series {
 #[derive(Debug, Clone, Default)]
 pub struct SeriesStyle {
     pub color: Option<String>,
+    pub fill_opacity: Option<f64>,
     pub dasharray: Option<String>,
     pub stroke_width: Option<f64>,
+}
+
+/// Parse a Stata color spec optionally carrying an opacity suffix (`%50`, `navy%50`, `navy`).
+pub fn parse_stata_color_with_opacity(raw: &str) -> (Option<String>, Option<f64>) {
+    let t = raw.trim();
+    if let Some((c_part, op_part)) = t.split_once('%') {
+        let color = if c_part.trim().is_empty() {
+            None
+        } else {
+            parse_stata_color(c_part.trim())
+        };
+        let opacity = op_part
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|pct| (pct / 100.0).clamp(0.0, 1.0));
+        (color, opacity)
+    } else {
+        (parse_stata_color(t), None)
+    }
 }
 
 pub fn parse_stata_color(raw: &str) -> Option<String> {
@@ -1062,10 +1084,11 @@ pub fn render_twoway_svg(
         };
         match s.kind {
             PlotKind::Scatter => {
+                let fo = st.and_then(|x| x.fill_opacity).unwrap_or(0.85);
                 if !opts.hide_markers {
                     for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
                         svg.push_str(&format!(
-                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n",
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"{fo:.2}\"/>\n",
                             sx(x),
                             sy(y)
                         ));
@@ -1099,6 +1122,7 @@ pub fn render_twoway_svg(
                 }
             }
             PlotKind::Bar => {
+                let fo = st.and_then(|x| x.fill_opacity).unwrap_or(0.85);
                 let n_bars = s.xs.len().max(1);
                 let bw = (pw / (n_bars as f64) * 0.65).clamp(2.0, 40.0);
                 let base_y = sy(opts.base.unwrap_or(0.0));
@@ -1108,7 +1132,7 @@ pub fn render_twoway_svg(
                     let top = py.min(base_y);
                     let rh = (base_y - py).abs();
                     svg.push_str(&format!(
-                        "<rect x=\"{px:.2}\" y=\"{top:.2}\" width=\"{bw:.2}\" height=\"{rh:.2}\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n"
+                        "<rect x=\"{px:.2}\" y=\"{top:.2}\" width=\"{bw:.2}\" height=\"{rh:.2}\" fill=\"{color}\" fill-opacity=\"{fo:.2}\"/>\n"
                     ));
                 }
             }

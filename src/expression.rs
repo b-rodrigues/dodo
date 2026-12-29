@@ -1073,6 +1073,9 @@ impl Parser {
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
+                                Token::LParen => term_parts.push('('),
+                                Token::RParen => term_parts.push(')'),
+                                Token::Comma => term_parts.push(','),
                                 Token::Number(n) => {
                                     if n.fract() == 0.0 {
                                         term_parts.push_str(&format!("{n:.0}"));
@@ -1535,9 +1538,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             let map = if *is_se { env.se_coefs } else { env.b_coefs };
             // Normalize Stata `/eqname` shorthand (e.g. `_b[/atanrho]`) to `eqname:_cons`.
             let raw_term = term.trim();
-            let slash_norm = raw_term
-                .strip_prefix('/')
-                .map(|eq| format!("{eq}:_cons"));
+            let slash_norm = if !raw_term.contains(':') && !raw_term.contains('#') {
+                raw_term.strip_prefix('/').map(|eq| format!("{eq}:_cons"))
+            } else {
+                None
+            };
             let lookup = slash_norm.as_deref().unwrap_or(raw_term);
             let canon_target = canonicalize_est_term(lookup);
             let val = map.and_then(|m| {
@@ -7893,9 +7898,23 @@ pub(crate) fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
 }
 
 fn canonicalize_est_term(term: &str) -> Vec<String> {
-    let (eq_opt, body) = match term.split_once(':') {
-        Some((eq, rest)) => (Some(eq.trim().to_ascii_lowercase()), rest.trim()),
-        None => (None, term.trim()),
+    let trimmed_term = term.trim();
+    let (eq_opt, body) = if let Some((eq, rest)) = trimmed_term.split_once(':') {
+        (Some(eq.trim().to_ascii_lowercase()), rest.trim())
+    } else if let Some(rest) = trimmed_term.strip_prefix('[') {
+        if let Some((eq, body)) = rest.split_once(']') {
+            (Some(eq.trim().to_ascii_lowercase()), body.trim())
+        } else {
+            (None, trimmed_term)
+        }
+    } else if trimmed_term.starts_with('/') {
+        if let Some((eq, body)) = trimmed_term.split_once('#') {
+            (Some(eq.trim().to_ascii_lowercase()), body.trim())
+        } else {
+            (None, trimmed_term)
+        }
+    } else {
+        (None, trimmed_term)
     };
     let mut parts: Vec<String> = body
         .split('#')
