@@ -28,3 +28,6 @@
 
 # Stata Press Bayesian manual example datasets (downloaded on demand)
 /tests/r/manual-bayes/data/*.dta
+
+# Stata Press XT manual example datasets (downloaded on demand)
+/tests/r/manual-xt/data/*.dta
