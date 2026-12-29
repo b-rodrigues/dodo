@@ -42,7 +42,7 @@ pub const STATA_COMMANDS: &[&str] = &[
     "corr2data", "correlate", "count", "cpoisson", "cprplot", "cross", "cs", "cscript", "csi", "cumul", "cusum", "cwf",
     "datasignature", "decode", "demandsys", "describe", "destring", "dfbeta", "dfuller",
     "didregress", "dir", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
-    "dtable", "duplicates", "dydx", "dyngen", "egen", "eivreg", "else", "encode", "end", "erase", "ereturn",
+    "dtable", "duplicates", "dydx", "dyngen", "egen", "eintreg", "eivreg", "else", "encode", "end", "eoprobit", "eprobit", "erase", "eregress", "ereturn",
     "error", "esize", "esizei", "estat", "est_expand", "estimates", "etable", "exit", "exlogistic",
     "expand", "expandcl", "expoisson", "export", "factor", "file", "filefilter", "fillin",
     "findfile", "fmm", "foreach", "forecast", "format", "forvalues", "fp", "fracplot", "fracpred",
@@ -81,7 +81,7 @@ pub const STATA_COMMANDS: &[&str] = &[
     "translate", "translator", "transmap", "truncreg", "tsappend", "tsfill", "tsline", "tsreport",
     "tsset", "tsunab", "ttest", "ttesti", "twoway", "type", "unopvarlist", "unzipfile", "update", "use", "var",
     "varsoc", "varmanage", "version", "view", "vl", "vwls", "webuse", "which", "while", "wildbootstrap", "xchart",
-    "xi", "xpose", "xtcloglog", "xtdescribe", "xtdidregress", "xtgee", "xtgls", "xtile",
+    "xi", "xpose", "xtcloglog", "xtdescribe", "xtdidregress", "xteintreg", "xteoprobit", "xteprobit", "xteregress", "xtgee", "xtgls", "xtile",
     "xtivreg", "xtlogit", "xtmixed", "xtpoisson", "xtreg", "xtregar", "xtset", "zinb", "ziologit",
     "zioprobit", "zip", "zipfile", "ztest", "ztesti",
 ];

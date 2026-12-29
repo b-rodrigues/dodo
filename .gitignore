@@ -30,6 +30,9 @@
 # Stata Press Bayesian manual example datasets (downloaded on demand)
 /tests/r/manual-bayes/data/*.dta
 
+# Stata Press ERM manual example datasets (downloaded on demand)
+/tests/r/manual-erm/data/*.dta
+
 # Stata Press DSGE manual example datasets (downloaded on demand)
 /tests/r/manual-dsge/data/*.dta
 

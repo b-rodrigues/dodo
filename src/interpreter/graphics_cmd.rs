@@ -3741,7 +3741,7 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["xdimension", "xdim"]) {
                 let (vars_part, _) = split_comma(&inner);
                 xdim_req.extend(split_names(vars_part));
-            } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim", "plot"]) {
                 let (vars_part, _) = split_comma(&inner);
                 plotdim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["bydimension", "bydim", "by"]) {

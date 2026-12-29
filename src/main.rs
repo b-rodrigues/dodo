@@ -6,6 +6,7 @@ mod config;
 mod dataset;
 mod distributions;
 mod dsge;
+mod erm;
 mod errors;
 mod expression;
 mod fmm;

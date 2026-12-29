@@ -3802,6 +3802,43 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
             return Ok(pos);
         }
     }
+    // For multi-equation models (e.g. ERM), allow unqualified references to equation #1.
+    if !target.contains(':') {
+        if let Some(first_eq) = param_names
+            .first()
+            .and_then(|p| p.split_once(':').map(|(e, _)| e))
+        {
+            let q_target = format!("{first_eq}:{target}");
+            let q_canon = canon_factor(&q_target);
+            if let Some(pos) = param_names
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(&q_target) || canon_factor(p) == q_canon)
+            {
+                return Ok(pos);
+            }
+            if target.contains('#') {
+                let eq_lc = first_eq.to_ascii_lowercase();
+                let norm_parts = |s: &str| -> Vec<String> {
+                    let mut v: Vec<String> = canon_factor(s)
+                        .split('#')
+                        .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
+                        .collect();
+                    v.sort();
+                    v
+                };
+                let t_parts = norm_parts(target);
+                if let Some(pos) = param_names.iter().position(|p| {
+                    p.split_once(':').is_some_and(|(pe, pb)| {
+                        pe.to_ascii_lowercase() == eq_lc
+                            && pb.contains('#')
+                            && norm_parts(pb) == t_parts
+                    })
+                }) {
+                    return Ok(pos);
+                }
+            }
+        }
+    }
     // Support Stata `var@lvl.overvar` syntax (e.g. `heartatk@1.sex` after `total ..., over(sex)`).
     if let Some((lhs_var, rhs_over)) = target.split_once('@') {
         let lvl = rhs_over

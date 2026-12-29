@@ -64,8 +64,11 @@
             maxLik
             mice
             mlogit
+            mvtnorm
             numDeriv
             pscl
+            sampleSelection
+            sandwich
             testthat
             tidyr
             truncreg

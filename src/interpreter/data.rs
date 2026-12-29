@@ -170,6 +170,16 @@ impl Interpreter {
         }
 
         let n_miss = values.iter().filter(|c| c.is_missing()).count();
+        if matches!(
+            storage_type,
+            VariableType::FixedString(_) | VariableType::LongString
+        ) {
+            for cell in &mut values {
+                if cell.is_missing() {
+                    *cell = Cell::String(String::new());
+                }
+            }
+        }
         self.dataset
             .as_mut()
             .unwrap()
