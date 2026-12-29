@@ -9,7 +9,7 @@
 | Dimension | Specification |
 | --- | --- |
 | Syntax | `log [query [logname \| _all \| all]]`<br>`log using filename [, append replace [text \| smcl] name(logname) [nomsg \| msg]]`<br>`log close [logname \| _all \| all]`<br>`log {off \| on} [logname]`<br>`cmdlog [query]`<br>`cmdlog using filename [, append replace]`<br>`cmdlog {close \| off \| on}`<br>`set logtype {text \| smcl} [, permanently]`<br>`set logmsg {on \| off}`<br>`set linesize #` |
-| Abbreviations | `log` (no shorter alias), `cmdlog`; options `t[ext]`, `name()`, `replace`, `append`, `smcl`, `nomsg`, `msg`, `perm[anently]` |
+| Abbreviations | `log` (no shorter alias), `cmdlog`; subcommands `q[uery]`, `c[lose]`; options/values `t[ext]`, `s[mcl]`, `a[ppend]`, `replace`, `name()`, `nomsg`, `msg`, `perm[anently]` |
 | Prefixes | `quietly`, `noisily`, `capture` |
 | Inputs | Output file path, optional handle name, format/overwrite/banner options |
 | Options | `replace`, `append`, `text`, `smcl`, `name(logname)`, `nomsg`, `msg` |
