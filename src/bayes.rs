@@ -640,6 +640,7 @@ pub struct BayesResult {
     pub base_outcome: Option<String>,
     pub sample_range: Option<String>,
     pub var_state: Option<BayesVarState>,
+    pub dsge_state: Option<crate::dsge::DsgeBayesState>,
     /// Optional saved MCMC data file (via `saving()`)
     pub saving_file: Option<String>,
     /// Cached prediction quantities for `bayespredict`

@@ -524,15 +524,13 @@ impl Interpreter {
         if groups.len() == 1 {
             groups.push((".".to_string(), vec![".".to_string()]));
         }
-        let resolve = |nm: &str| -> Result<&FittedRegression, String> {
+        let resolve = |nm: &str| -> Result<FittedRegression, String> {
             if nm == "." {
-                self.last_regression
-                    .as_ref()
-                    .ok_or_else(|| rc_err(301, "last estimates not found"))
+                self.active_regression_or_eclass()
+            } else if let Some(r) = self.stored_estimates.get(nm) {
+                Ok(r.clone())
             } else {
-                self.stored_estimates
-                    .get(nm)
-                    .ok_or_else(|| rc_err(111, format!("estimation '{nm}' not found")))
+                Err(rc_err(111, format!("estimation '{nm}' not found")))
             }
         };
         let sum_group = |mems: &[String]| -> Result<(f64, usize), String> {
@@ -2165,6 +2163,8 @@ impl Interpreter {
         self.last_capm = None;
         self.last_arima = None;
         self.last_arch = None;
+        self.last_dsge = None;
+        self.last_choice_model = None;
         self.e_matrices.insert("b".to_string(), b_mat);
         self.e_matrices.insert("V".to_string(), v_mat);
         self.e_matrices

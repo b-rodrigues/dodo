@@ -45,6 +45,7 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod cm_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -60,6 +61,8 @@ mod forecast;
 mod dm_utils;
 mod fin_cmds;
 mod ts_models_cmd;
+mod dsge_cmds;
+mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
@@ -269,7 +272,7 @@ struct Grouping {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Qualifiers {
+pub(super) struct Qualifiers {
     condition: Option<String>,
     in_range: Option<String>,
 }
@@ -288,6 +291,8 @@ pub(super) struct StoredEclass {
     pub(super) arima: Option<crate::interpreter::ts_models_cmd::LastArimaState>,
     pub(super) capm: Option<crate::interpreter::fin_cmds::LastCapmState>,
     pub(super) arch: Option<crate::interpreter::ts_models_cmd::LastArchState>,
+    pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
+    pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
 }
 
 #[derive(Debug, Clone)]
@@ -418,6 +423,10 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_dsge: Option<crate::dsge::DsgeEstimation>,
+    active_irf_key: Option<String>,
+    irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
+    named_graphs: HashMap<String, String>,
     last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
@@ -430,6 +439,7 @@ pub struct Interpreter {
     last_capm: Option<fin_cmds::LastCapmState>,
     last_arima: Option<ts_models_cmd::LastArimaState>,
     last_arch: Option<ts_models_cmd::LastArchState>,
+    last_choice_model: Option<crate::choice::ChoiceModelState>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -510,6 +520,18 @@ impl Drop for Interpreter {
     }
 }
 
+/// Recognized Stata command families that Dodo deliberately does not implement.
+/// Checked only after user programs and .ado files fail to resolve, so users can
+/// still define their own programs with these names.
+fn unimplemented_subsystem_hint(cmd: &str) -> Option<&'static str> {
+    match cmd {
+        "h2o" | "h2oframe" | "_h2oframe" | "h2oml" | "h2omlest" | "h2omlestat"
+        | "h2omlexplore" | "h2omlgof" | "h2omlgraph" | "h2omlpostestframe"
+        | "h2omlpredict" | "h2omlselect" | "h2omltree" => Some("Machine Learning using H2O"),
+        _ => None,
+    }
+}
+
 impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
@@ -547,6 +569,10 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_dsge: None,
+            active_irf_key: None,
+            irf_store: HashMap::new(),
+            named_graphs: HashMap::new(),
             last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
@@ -559,6 +585,7 @@ impl Interpreter {
             last_capm: None,
             last_arima: None,
             last_arch: None,
+            last_choice_model: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -1308,6 +1335,13 @@ impl Interpreter {
                 | "cpoisson"
                 | "hetoprobit"
                 | "heckoprobit"
+                | "cmclogit"
+                | "cmmixlogit"
+                | "cmxtmixlogit"
+                | "cmmprobit"
+                | "cmrologit"
+                | "cmroprobit"
+                | "nlogit"
         ) && !self.programs.contains_key(&first)
         {
             parse_level_option(line)?
@@ -1631,6 +1665,63 @@ impl Interpreter {
                 self.exec_bmastats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "cmset" => {
+                self.exec_cmset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsample" => {
+                self.exec_cmsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmchoiceset" => {
+                self.exec_cmchoiceset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsummarize" | "cmsummariz" | "cmsummari" | "cmsummar" | "cmsumma" | "cmsumm"
+            | "cmsum" => {
+                self.exec_cmsummarize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmtab" => {
+                self.exec_cmtab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmclogit" => {
+                self.exec_cmclogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmixlogit" => {
+                self.exec_cmmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmxtmixlogit" => {
+                self.exec_cmxtmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmprobit" => {
+                self.exec_cmmprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmrologit" => {
+                self.exec_cmrologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmroprobit" => {
+                self.exec_cmroprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogitgen" => {
+                self.exec_nlogitgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogittree" => {
+                self.exec_nlogittree(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogit" => {
+                self.exec_nlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "splitsample" => {
                 self.exec_splitsample(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1742,6 +1833,7 @@ impl Interpreter {
                         self.last_capm = None;
                         self.last_arima = None;
                         self.last_arch = None;
+                        self.last_dsge = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1772,6 +1864,13 @@ impl Interpreter {
                         self.last_capm = None;
                         self.last_arima = None;
                         self.last_arch = None;
+                        self.last_choice_model = None;
+                        self.last_dsge = None;
+                        self.named_graphs.clear();
+                        self.irf_store.clear();
+                        self.bayes_irf_sets.clear();
+                        self.active_irf_key = None;
+                        self.active_irf_file = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -1813,6 +1912,13 @@ impl Interpreter {
                 self.last_capm = None;
                 self.last_arima = None;
                 self.last_arch = None;
+                self.last_choice_model = None;
+                self.last_dsge = None;
+                self.named_graphs.clear();
+                self.irf_store.clear();
+                self.bayes_irf_sets.clear();
+                self.active_irf_key = None;
+                self.active_irf_file = None;
                 self.panel_var = None;
                 self.time_var = None;
                 for name in self.ado_loaded_programs.drain() {
@@ -1844,6 +1950,8 @@ impl Interpreter {
                 self.last_capm = None;
                 self.last_arima = None;
                 self.last_arch = None;
+                self.last_choice_model = None;
+                self.last_dsge = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -2981,6 +3089,18 @@ impl Interpreter {
             }
             "var" => {
                 self.exec_var(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsge" => {
+                self.exec_dsge(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsgenl" => {
+                self.exec_dsgenl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irf" => {
+                self.exec_irf(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "melogit" => {
@@ -4973,6 +5093,13 @@ impl Interpreter {
                             format!("ado-file for '{eff_cmd}' did not define program '{eff_cmd}'")
                         })?;
                     self.call_user_program(&prog, eff_rest, quiet)
+                } else if let Some(subsystem) = unimplemented_subsystem_hint(&eff_cmd) {
+                    Err(rc_err(
+                        199,
+                        format!(
+                            "{subsystem} is currently not implemented in Dodo (command: {eff_cmd})"
+                        ),
+                    ))
                 } else {
                     Err(rc_err(199, format!("command {command} is unrecognized")))
                 }
@@ -5274,7 +5401,7 @@ impl Interpreter {
         env
     }
 
-    fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
+    pub(super) fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
         let row_count = dataset.row_count();
         let mut mask = vec![true; row_count];
         if let Some(condition) = &qualifiers.condition {

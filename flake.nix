@@ -53,11 +53,15 @@
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
             FinTS
+            KFAS
             did
             dplyr
+            geigen
             haven
             jsonlite
             mice
+            mlogit
+            numDeriv
             quadprog
             sandwich
             testthat

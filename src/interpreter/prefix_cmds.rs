@@ -4370,6 +4370,8 @@ impl Interpreter {
                     arima: None,
                     capm: None,
                     arch: None,
+                    choice_model: None,
+                    dsge: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);
