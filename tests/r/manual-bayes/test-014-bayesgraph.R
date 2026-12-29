@@ -26,7 +26,6 @@ test_that("Bayesian manual 014 bayesgraph: diagnostics graph is produced and exp
     ),
     data = "auto"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74)
@@ -40,4 +39,7 @@ test_that("Bayesian manual 014 bayesgraph: diagnostics graph is produced and exp
   expect_manual_plot_saved(res, "bayesgraph_trace.svg")
   expect_manual_plot_saved(res, "bayesgraph_ac.svg")
   expect_manual_plots_distinct(res, c("bayesgraph_diag.svg", "bayesgraph_trace.svg", "bayesgraph_ac.svg"))
+  expect_manual_svg_contains(res, "bayesgraph_diag.svg", c("_cons"))
+  expect_manual_svg_contains(res, "bayesgraph_trace.svg", c("_cons", "\\bvar\\b"))
+  expect_manual_svg_contains(res, "bayesgraph_ac.svg", c("_cons", "\\bvar\\b"))
 })

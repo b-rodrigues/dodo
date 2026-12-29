@@ -26,7 +26,6 @@ test_that("Bayesian manual 075 bayesxtpoisson: random-effects Poisson IRRs match
     ),
     data = "ships"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(

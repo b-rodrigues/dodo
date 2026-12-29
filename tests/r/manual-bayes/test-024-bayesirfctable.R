@@ -20,7 +20,6 @@ test_that("Bayesian manual 024 bayesirfctable: combined IRF table reports oirf a
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "irfname = birf1")

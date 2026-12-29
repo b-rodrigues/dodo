@@ -31,7 +31,6 @@ test_that("Bayesian manual 057 bayesstatsgrubin: Gelman-Rubin diagnostics and st
     ),
     data = "womenwage"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Bayesian linear regression")

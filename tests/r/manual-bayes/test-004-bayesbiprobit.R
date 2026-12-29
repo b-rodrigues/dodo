@@ -13,7 +13,7 @@ test_that("Bayesian manual 004 bayesbiprobit: quick start fit matches manual lay
   res <- run_manual_example(
     c(
     manual_bayes_sim_do(),
-    "drop y",
+    "drop y y2",
     "rename ybin y1",
     "rename ybin2 y2",
     "bayes: biprobit y1 y2 x1 x2",
@@ -25,7 +25,6 @@ test_that("Bayesian manual 004 bayesbiprobit: quick start fit matches manual lay
     "display \"E_CLEVEL=\" e(clevel)"
     )
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 120)

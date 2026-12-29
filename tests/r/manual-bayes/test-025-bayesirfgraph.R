@@ -23,11 +23,13 @@ test_that("Bayesian manual 025 bayesirfgraph: IRF and orthogonalized IRF graphs 
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_plot_saved(res, "bayesirf_graph.svg")
   expect_manual_plot_saved(res, "bayesirf_graph_oirf.svg")
   expect_manual_plot_saved(res, "bayesirf_graph_ind.svg")
   expect_manual_plots_distinct(res, c("bayesirf_graph.svg", "bayesirf_graph_oirf.svg", "bayesirf_graph_ind.svg"))
+  expect_manual_svg_contains(res, "bayesirf_graph.svg", c("birf1", "dln_inv", "dln_inc"))
+  expect_manual_svg_contains(res, "bayesirf_graph_oirf.svg", c("birf1", "dln_inv", "dln_inc"))
+  expect_manual_svg_contains(res, "bayesirf_graph_ind.svg", c("birf1", "dln_inv", "dln_inc"))
 })

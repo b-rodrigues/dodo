@@ -47,7 +47,6 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
     ),
     data = "auto"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74)
@@ -79,4 +78,16 @@ test_that("Bayesian manual 056 bayesstatsess: ESS table and stored matrices matc
   expect_manual_num_approx(res, "ESS_SD_CT", 9.14, tol = 0.25 * abs(9.14))
   expect_manual_num_approx(res, "ESS_SD_EFF", 0.1094, tol = 0.25 * abs(0.1094))
   expect_manual_num_approx(res, "ESS_SD_VAR", 1070.99, tol = 0.25 * abs(1070.99))
+  # Exact algebraic identities from [BAYES] bayesstats ess Methods and formulas
+  # (tolerance accounts for Stata's default %9.0g display rounding).
+  n_mcmc <- manual_num(res, "ESS_MCMCSIZE")
+  expect_equal(manual_num(res, "ESS_CONS") * manual_num(res, "ESS_CONS_CT"), n_mcmc, tolerance = 1e-5)
+  expect_equal(manual_num(res, "ESS_CONS_EFF"), manual_num(res, "ESS_CONS") / n_mcmc, tolerance = 1e-5)
+  expect_equal(manual_num(res, "ESS_VAR") * manual_num(res, "ESS_VAR_CT"), n_mcmc, tolerance = 1e-5)
+  expect_equal(manual_num(res, "ESS_VAR_EFF"), manual_num(res, "ESS_VAR") / n_mcmc, tolerance = 1e-5)
+  expect_equal(manual_num(res, "ESS_SD") * manual_num(res, "ESS_SD_CT"), n_mcmc, tolerance = 1e-5)
+  expect_equal(manual_num(res, "ESS_SD_EFF"), manual_num(res, "ESS_SD") / n_mcmc, tolerance = 1e-5)
+  expect_equal(manual_num(res, "ESS_EXP_VAR"), manual_num(res, "ESS_VAR"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "ESS_EXP_CONS"), manual_num(res, "ESS_CONS"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "ESS_SD_VAR"), manual_num(res, "ESS_VAR"), tolerance = 1e-6)
 })

@@ -30,7 +30,6 @@ test_that("Bayesian manual 068 bayesvar: default conjugate Minnesota-prior VAR m
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Bayesian vector autoregression")

@@ -32,7 +32,6 @@ test_that("Bayesian manual 009 bayesfcastcompute: dynamic VAR forecasts are comp
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "b1_dln_inv")

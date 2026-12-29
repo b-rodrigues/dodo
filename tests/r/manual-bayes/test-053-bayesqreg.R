@@ -21,7 +21,6 @@ test_that("Bayesian manual 053 bayesqreg: median regression and adjusted summari
     ),
     data = "engel1857"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 235)

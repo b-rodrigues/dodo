@@ -59,6 +59,8 @@ pub struct EvalEnv<'a> {
     pub filename: &'a str,
     /// Default confidence level set by `set level` (`c(level)`).
     pub level: f64,
+    /// Default Bayesian credible level set by `set clevel` (`c(clevel)`).
+    pub clevel: f64,
     pub rng_kind: &'a str,
     pub rngstream: u32,
     pub rngseed_mt64s: &'a str,
@@ -112,6 +114,7 @@ impl<'a> EvalEnv<'a> {
             adopath: &[],
             filename: "",
             level: 95.0,
+            clevel: 95.0,
         }
     }
 
@@ -158,6 +161,7 @@ impl<'a> EvalEnv<'a> {
             adopath: &[],
             filename: "",
             level: 95.0,
+            clevel: 95.0,
         }
     }
 
@@ -212,6 +216,7 @@ impl<'a> EvalEnv<'a> {
             adopath: &[],
             filename: "",
             level: 95.0,
+            clevel: 95.0,
         }
     }
 
@@ -1360,6 +1365,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
                 "level" => Ok(Cell::Number(env.level)),
+                "clevel" => Ok(Cell::Number(env.clevel)),
                 "SE" | "se" => Ok(Cell::Number(1.0)),
                 "MP" | "mp" => Ok(Cell::Number(0.0)),
                 "flavor" => Ok(Cell::String("SE".to_string())),
@@ -2379,6 +2385,34 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     _ => Ok(Cell::Missing),
                 },
                 _ => Err("normalden() takes 1, 2, or 3 arguments".to_string()),
+            }
+        }
+        "lnnormalden" => {
+            let half_ln_2pi = 0.5 * (2.0 * std::f64::consts::PI).ln();
+            match values.len() {
+                1 => match numeric_arg(&values, 0)? {
+                    None => Ok(Cell::Missing),
+                    Some(z) => Ok(Cell::Number(-half_ln_2pi - 0.5 * z * z)),
+                },
+                2 => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
+                    (Some(x), Some(s)) if s > 0.0 => {
+                        let z = x / s;
+                        Ok(Cell::Number(-half_ln_2pi - s.ln() - 0.5 * z * z))
+                    }
+                    _ => Ok(Cell::Missing),
+                },
+                3 => match (
+                    numeric_arg(&values, 0)?,
+                    numeric_arg(&values, 1)?,
+                    numeric_arg(&values, 2)?,
+                ) {
+                    (Some(x), Some(m), Some(s)) if s > 0.0 => {
+                        let z = (x - m) / s;
+                        Ok(Cell::Number(-half_ln_2pi - s.ln() - 0.5 * z * z))
+                    }
+                    _ => Ok(Cell::Missing),
+                },
+                _ => Err("lnnormalden() takes 1, 2, or 3 arguments".to_string()),
             }
         }
         "invnormal" | "invnorm" => match numeric_arg(&values, 0)? {

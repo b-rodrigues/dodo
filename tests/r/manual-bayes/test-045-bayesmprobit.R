@@ -24,7 +24,6 @@ test_that("Bayesian manual 045 bayesmprobit: quick start fit matches manual layo
     "display \"E_CLEVEL=\" e(clevel)"
     )
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 120)
@@ -33,12 +32,18 @@ test_that("Bayesian manual 045 bayesmprobit: quick start fit matches manual layo
   expect_manual_output_match(res, "Priors:")
   expect_manual_output_match(res, "normal\\(0,10000\\)")
   expect_manual_output_match(res, "Note: Default priors are used for model parameters\\.")
-  expect_manual_bayes_param_row(res, "^\\s*x1\\s+")
+  expect_manual_bayes_param_row(res, "^\\s*x1\\s+", occurrence = 1L)
+  expect_manual_bayes_param_row(res, "^\\s*x1\\s+", occurrence = 2L)
+  expect_manual_bayes_param_row(res, "^\\s*x1\\s+", occurrence = 3L)
+  expect_equal(length(manual_all_row_numbers(res, "^\\s*x1\\s+", min_cols = 6L)), 3L)
   expect_equal(manual_num(res, "E_N"), 120)
   expect_equal(manual_num(res, "E_MCMCSIZE"), 10000)
   expect_equal(manual_num(res, "E_BURNIN"), 2500)
   expect_equal(manual_num(res, "E_NCHAINS"), 1)
   expect_equal(manual_num(res, "E_CLEVEL"), 95)
   expect_manual_output_match(res, "Base outcome:")
+  expect_manual_output_match(res, "\\{2:")
+  expect_manual_output_match(res, "\\{3:")
+  expect_manual_output_match(res, "\\{4:")
 })
 

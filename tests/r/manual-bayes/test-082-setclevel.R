@@ -24,7 +24,6 @@ test_that("Bayesian manual 082 setclevel: default credible level controls replay
     ),
     data = "auto"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74)

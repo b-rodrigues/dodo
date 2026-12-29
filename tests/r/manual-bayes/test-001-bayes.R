@@ -16,7 +16,7 @@ test_that("Bayesian manual 001 bayes: prefix fit and stored results match manual
       "bayes: regress wage age",
       'display "B_PREFIX=" e(prefix)',
       'display "B_CMD=" e(cmd)',
-      'display "B_CMDNAMENAME=" e(cmdname)',
+      'display "B_CMDNAME=" e(cmdname)',
       'display "B_COMMAND=" e(command)',
       'display "B_PRIORSIGMA=" e(priorsigma)',
       'display "B_PRIORSHAPE=" e(priorshape)',
@@ -29,7 +29,6 @@ test_that("Bayesian manual 001 bayes: prefix fit and stored results match manual
     ),
     data = "womenwage"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 488)
@@ -43,7 +42,7 @@ test_that("Bayesian manual 001 bayes: prefix fit and stored results match manual
   expect_manual_bayes_mean(res, "^\\s*sigma2\\s+", 90.76252, 5.891887)
   expect_equal(manual_tag(res, "B_PREFIX"), "bayes")
   expect_equal(manual_tag(res, "B_CMD"), "regress")
-  expect_equal(manual_tag(res, "B_CMDNAMENAME"), "regress")
+  expect_equal(manual_tag(res, "B_CMDNAME"), "regress")
   expect_equal(manual_tag(res, "B_COMMAND"), "regress wage age")
   expect_equal(manual_num(res, "B_PRIORSIGMA"), 100)
   expect_equal(manual_num(res, "B_PRIORSHAPE"), 0.01)

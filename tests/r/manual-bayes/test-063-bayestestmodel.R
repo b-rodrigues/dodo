@@ -89,7 +89,6 @@ test_that("Bayesian manual 063 bayestestmodel: model posterior probabilities and
     ),
     data = "auto"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74, iterations = "13,500", burnin = "3,500")

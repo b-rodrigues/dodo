@@ -37,7 +37,6 @@ test_that("Bayesian manual 051 bayespredict: beta-binomial posterior predictions
       'display "BP_PMEAN=" r(mean)'
     )
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 1)

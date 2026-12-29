@@ -20,7 +20,6 @@ test_that("Bayesian manual 023 bayesirfcreate: IRF results are created and saved
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Bayesian vector autoregression")

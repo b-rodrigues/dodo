@@ -17979,6 +17979,7 @@ impl Interpreter {
                             se_coefs: Some(reg.se_map()),
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
+                            bayes: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18789,6 +18790,7 @@ impl Interpreter {
                                 se_coefs: Some(reg.se_map()),
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
+                                bayes: None,
                             })
                         })
                     };
@@ -19064,6 +19066,7 @@ impl Interpreter {
             se_coefs: self.se_coefs.clone(),
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
+            bayes: self.last_bayes.clone(),
         }
     }
 
@@ -19074,6 +19077,7 @@ impl Interpreter {
         self.se_coefs = snap.se_coefs;
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
+        self.last_bayes = snap.bayes;
     }
 }
 
@@ -19182,6 +19186,7 @@ impl SterEntry {
             se_coefs: None,
             regression: None,
             e_sample: None,
+            bayes: None,
         }
     }
 }

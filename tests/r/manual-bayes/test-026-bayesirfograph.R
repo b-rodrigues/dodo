@@ -19,10 +19,15 @@ test_that("Bayesian manual 026 bayesirfograph: overlaid IRF graph is produced", 
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_plot_saved(res, "bayesirf_ograph.svg")
   expect_manual_plot_saved(res, "bayesirf_ograph_cri.svg")
   expect_manual_plots_distinct(res, c("bayesirf_ograph.svg", "bayesirf_ograph_cri.svg"))
+  expect_manual_svg_contains(res, "bayesirf_ograph.svg", c("birf1", "dln_inv", "dln_inc"))
+  expect_manual_svg_contains(res, "bayesirf_ograph_cri.svg", c("birf1", "dln_inv", "dln_inc"))
+  expect_gt(
+    manual_svg_shape_count(res, "bayesirf_ograph_cri.svg"),
+    manual_svg_shape_count(res, "bayesirf_ograph.svg")
+  )
 })

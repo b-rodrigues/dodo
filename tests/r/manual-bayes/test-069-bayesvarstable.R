@@ -41,7 +41,6 @@ test_that("Bayesian manual 069 bayesvarstable: eigenvalue stability diagnostics 
     ),
     data = "lutkepohl2"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_output_match(res, "Sample: 1961q2 thru 1978q4")

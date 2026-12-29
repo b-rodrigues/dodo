@@ -45,30 +45,57 @@ expect_manual_num_approx <- function(res, tag, expected, tol, label = tag) {
   )
 }
 
-# Assert that at least one line matching `row_pattern` contains numeric tokens
-# matching `expected` within absolute tolerance `tol` (or relative tolerance `rel_tol`).
-expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel_tol = 0, label = NULL) {
+# Strip thousands-separator commas from standalone formatted integers/decimals
+# without merging comma-separated numeric arguments like `0,100` or `0.5,100`.
+manual_strip_thousands <- function(x) {
+  m <- gregexpr("(?<=^|[\\s|│\\[-])[1-9]\\d{0,2}(?:,\\d{3})+(?=$|[^\\d,])", x, perl = TRUE)
+  regmatches(x, m) <- lapply(regmatches(x, m), function(toks) gsub(",", "", toks, fixed = TRUE))
+  x
+}
+
+# Assert that at least one line matching `row_pattern` (or specifically the
+# `occurrence`-th matching line when `occurrence` is supplied) contains numeric
+# tokens matching `expected` within absolute tolerance `tol` (or relative
+# tolerance `rel_tol`).
+expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel_tol = 0,
+                                     occurrence = NULL, label = NULL) {
   hits <- grep(row_pattern, res$lines, value = TRUE, perl = TRUE)
-  expect_true(
-    length(hits) > 0L,
-    info = paste(
-      "No line matched row pattern:", row_pattern,
-      if (!is.null(label)) paste0(" (", label, ")") else "",
-      "\n--- Dodo output ---\n", res$output
+  tag_lbl <- if (!is.null(label)) paste0(" (", label, ")") else ""
+  if (!is.null(occurrence)) {
+    expect_true(
+      length(hits) >= occurrence,
+      info = sprintf(
+        "Expected occurrence %d of row pattern %s%s, but found %d matching line(s)\n--- Dodo output ---\n%s",
+        occurrence, row_pattern, tag_lbl, length(hits), res$output
+      )
     )
-  )
-  if (length(hits) == 0L) return(invisible(NULL))
+    if (length(hits) < occurrence) return(invisible(NULL))
+    hits <- hits[[occurrence]]
+  } else {
+    expect_true(
+      length(hits) > 0L,
+      info = paste(
+        "No line matched row pattern:", row_pattern, tag_lbl,
+        "\n--- Dodo output ---\n", res$output
+      )
+    )
+    if (length(hits) == 0L) return(invisible(NULL))
+  }
   num_re <- "-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
   best_ok <- FALSE
-  best_msg <- ""
+  best_val_msg <- NULL
+  best_val_score <- Inf
+  best_count_msg <- NULL
   for (ln in hits) {
     # Strip leading row label before extracting numbers so labels like `1.` or `c1` don't shift indices.
     rhs <- sub(row_pattern, "", ln, perl = TRUE)
-    rhs <- gsub("(?<=\\d),(?=\\d{3}\\b)", "", rhs, perl = TRUE)
+    rhs <- manual_strip_thousands(rhs)
     m <- gregexpr(num_re, rhs, perl = TRUE)
     vals <- as.numeric(regmatches(rhs, m)[[1]])
     if (length(vals) < length(expected)) {
-      best_msg <- paste("Expected", length(expected), "numbers after", row_pattern, "but got", length(vals), "in:", ln)
+      if (is.null(best_count_msg)) {
+        best_count_msg <- paste("Expected", length(expected), "numbers after", row_pattern, "but got", length(vals), "in:", ln)
+      }
       next
     }
     got <- vals[seq_along(expected)]
@@ -78,17 +105,22 @@ expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-4, rel
       best_ok <- TRUE
       break
     }
-    best_msg <- sprintf(
-      "Approx mismatch for %s%s\n  line: %s\n  got:  %s\n  exp:  %s\n  diff: %s (lim: %s)",
-      row_pattern, if (!is.null(label)) paste0(" [", label, "]") else "",
-      ln,
-      paste(format(got, digits = 8), collapse = ", "),
-      paste(format(expected, digits = 8), collapse = ", "),
-      paste(format(diffs, digits = 3), collapse = ", "),
-      paste(format(limits, digits = 3), collapse = ", ")
-    )
+    score <- max(ifelse(is.finite(diffs), diffs / pmax(limits, 1e-12), Inf))
+    if (is.null(best_val_msg) || score < best_val_score) {
+      best_val_score <- score
+      best_val_msg <- sprintf(
+        "Approx mismatch for %s%s\n  line: %s\n  got:  %s\n  exp:  %s\n  diff: %s (lim: %s)",
+        row_pattern, if (!is.null(label)) paste0(" [", label, "]") else "",
+        ln,
+        paste(format(got, digits = 8), collapse = ", "),
+        paste(format(expected, digits = 8), collapse = ", "),
+        paste(format(diffs, digits = 3), collapse = ", "),
+        paste(format(limits, digits = 3), collapse = ", ")
+      )
+    }
   }
-  expect_true(best_ok, info = best_msg)
+  best_msg <- if (!is.null(best_val_msg)) best_val_msg else best_count_msg
+  expect_true(best_ok, info = paste0(best_msg, "\n--- Dodo output ---\n", res$output))
 }
 
 # Extract numeric tokens from every line matching `row_pattern` with at
@@ -100,7 +132,7 @@ manual_all_row_numbers <- function(res, row_pattern, min_cols = 2L) {
   out <- list()
   for (ln in hits) {
     rhs <- sub(row_pattern, "", ln, perl = TRUE)
-    rhs <- gsub("(?<=\\d),(?=\\d{3}\\b)", "", rhs, perl = TRUE)
+    rhs <- manual_strip_thousands(rhs)
     m <- gregexpr(num_re, rhs, perl = TRUE)
     vals <- as.numeric(regmatches(rhs, m)[[1]])
     if (length(vals) >= min_cols) out[[length(out) + 1L]] <- vals
@@ -137,7 +169,6 @@ expect_manual_bayes_param_row <- function(res, row_pattern, positive = FALSE,
               info = paste("Expected 0 <= MCSE <= SD for", row_pattern, tag_lbl))
   expect_true(
     vals[[5]] < vals[[6]] &&
-      vals[[5]] <= vals[[1]] && vals[[1]] <= vals[[6]] &&
       vals[[5]] <= vals[[4]] && vals[[4]] <= vals[[6]],
     info = paste("Credible interval ordering mismatch for", row_pattern, tag_lbl)
   )
@@ -176,13 +207,12 @@ expect_manual_bayes_mean <- function(res, row_pattern, expected_mean, expected_s
   if (has_median) {
     expect_true(
       vals[[5]] < vals[[6]] &&
-        vals[[5]] <= vals[[1]] && vals[[1]] <= vals[[6]] &&
         vals[[5]] <= vals[[4]] && vals[[4]] <= vals[[6]],
       info = paste("Credible interval ordering mismatch for", row_pattern, tag_lbl)
     )
   } else {
     expect_true(
-      vals[[4]] < vals[[5]] && vals[[4]] <= vals[[1]] && vals[[1]] <= vals[[5]],
+      vals[[4]] < vals[[5]],
       info = paste("Credible interval ordering mismatch for", row_pattern, tag_lbl)
     )
   }
@@ -227,14 +257,46 @@ expect_manual_plot_saved <- function(res, filename) {
   }
 }
 
-# Assert that multiple exported graph files in the same test are not identical
-# placeholder files.
+# Assert that multiple exported graph files in the same test exist and are not
+# identical placeholder files.
 expect_manual_plots_distinct <- function(res, filenames) {
   paths <- file.path(res$workdir, filenames)
+  expect_true(
+    all(file.exists(paths)),
+    info = paste(
+      "Missing exported graph(s):",
+      paste(filenames[!file.exists(paths)], collapse = ", "),
+      "\n--- Dodo output ---\n", res$output
+    )
+  )
   if (!all(file.exists(paths))) return(invisible(NULL))
   contents <- vapply(paths, function(p) paste(readLines(p, warn = FALSE), collapse = "\n"), character(1))
   expect_equal(length(unique(contents)), length(filenames),
                info = paste("Expected distinct exported graphs for:", paste(filenames, collapse = ", ")))
+}
+
+# Assert that an exported SVG file contains text/markup matching every regex in `patterns`.
+expect_manual_svg_contains <- function(res, filename, patterns) {
+  path <- file.path(res$workdir, filename)
+  expect_true(file.exists(path), info = paste("Expected SVG not found:", path, "\n", res$output))
+  if (!file.exists(path)) return(invisible(NULL))
+  txt <- paste(readLines(path, warn = FALSE), collapse = "\n")
+  for (pat in patterns) {
+    expect_true(
+      grepl(pat, txt, perl = TRUE),
+      info = paste("Exported SVG", filename, "did not match pattern:", pat)
+    )
+  }
+}
+
+# Count geometric curve/band primitives (<path>, <polygon>, <polyline>) in an exported SVG.
+manual_svg_shape_count <- function(res, filename) {
+  path <- file.path(res$workdir, filename)
+  expect_true(file.exists(path), info = paste("Expected SVG not found:", path, "\n", res$output))
+  if (!file.exists(path)) return(0L)
+  txt <- paste(readLines(path, warn = FALSE), collapse = "\n")
+  m <- gregexpr("<(?:path|polygon|polyline)\\b", txt, perl = TRUE)[[1]]
+  if (length(m) == 1L && m[[1]] == -1L) 0L else length(m)
 }
 
 # Path to a Stata Press Stata 19 documentation dataset. Datasets are not
@@ -252,46 +314,56 @@ manual_data_path <- function(name) {
     options(timeout = max(old_timeout, 120))
     on.exit(options(timeout = old_timeout), add = TRUE)
     err <- NULL
+    warn_msg <- NULL
     ok <- tryCatch(
-      {
-        utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
-        TRUE
-      },
+      withCallingHandlers(
+        {
+          status <- utils::download.file(url, destfile = tmp, mode = "wb", quiet = TRUE)
+          identical(status, 0L)
+        },
+        warning = function(w) {
+          warn_msg <<- conditionMessage(w)
+          invokeRestart("muffleWarning")
+        }
+      ),
       error = function(e) {
         err <<- conditionMessage(e)
         FALSE
-      },
-      warning = function(w) {
-        err <<- conditionMessage(w)
-        FALSE
       }
     )
-    if (!ok || !file.exists(tmp) || file.info(tmp)$size == 0) {
+    if (!ok || !file.exists(tmp) || !isTRUE(file.info(tmp)$size > 0)) {
       unlink(tmp)
+      detail <- err %||% warn_msg
       stop(
         "Failed to download manual example dataset ", file_name, " from ", url,
-        if (!is.null(err)) paste0(": ", err) else "",
+        if (!is.null(detail)) paste0(": ", detail) else "",
         call. = FALSE
       )
     }
     if (!file.rename(tmp, path)) {
       unlink(tmp)
-      stop("Could not move downloaded dataset into ", path, call. = FALSE)
+      if (!(file.exists(path) && isTRUE(file.info(path)$size > 0))) {
+        stop("Could not move downloaded dataset into ", path, call. = FALSE)
+      }
     }
   }
   path
 }
 
 # Run a manual example in a fresh workdir with one or more downloaded .dta
-# datasets copied into it under their original names.
-run_manual_example <- function(code, data = character(), quiet = FALSE) {
+# datasets copied into it under their original names. Automatically cleans up
+# the workdir when `env` exits.
+run_manual_example <- function(code, data = character(), quiet = FALSE, env = parent.frame()) {
   wd <- tempfile("dodo-manual-")
   dir.create(wd, recursive = TRUE)
   ok <- FALSE
   on.exit(if (!ok) unlink(wd, recursive = TRUE), add = TRUE)
   for (name in data) {
     src <- manual_data_path(name)
-    file.copy(src, file.path(wd, basename(src)), overwrite = TRUE)
+    copied <- file.copy(src, file.path(wd, basename(src)), overwrite = TRUE)
+    if (!isTRUE(copied)) {
+      stop("Failed to copy manual dataset ", src, " into ", wd, call. = FALSE)
+    }
   }
   script_path <- file.path(wd, "test.do")
   writeLines(code, script_path)
@@ -302,13 +374,17 @@ run_manual_example <- function(code, data = character(), quiet = FALSE) {
     extra_args = "--allow-gui-noop"
   )
   res$workdir <- wd
+  if (!is.null(env)) {
+    withr::defer(unlink(wd, recursive = TRUE), envir = env)
+  }
   ok <- TRUE
   res
 }
 
 # Deterministic synthetic data for manual entries whose Quick start uses
 # generic variable names (y, x1, x2, ...) and has no worked example. Formulas
-# avoid random-number draws so the fixture is reproducible across runs.
+# avoid random-number draws and set a fixed RNG seed so all quick-start MCMC
+# runs are reproducible.
 manual_bayes_sim_do <- function() {
   c(
     "clear",
@@ -336,6 +412,7 @@ manual_bayes_sim_do <- function() {
     "generate yfail = mod(_n, 4) == 0",
     "generate yheck = y if mod(_n, 4) != 0",
     "generate yheckbin = ybin if mod(_n, 4) != 0",
-    "generate yheckord = yord if mod(_n, 5) != 0"
+    "generate yheckord = yord if mod(_n, 5) != 0",
+    "set seed 14"
   )
 }

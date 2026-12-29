@@ -45,7 +45,6 @@ test_that("Bayesian manual 062 bayestestinterval: interval probabilities and sto
     ),
     data = "auto"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74)

@@ -4366,6 +4366,7 @@ impl Interpreter {
                     se_coefs: self.se_coefs.clone(),
                     regression: self.last_regression.clone(),
                     e_sample: Some(full_mask.clone()),
+                    bayes: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

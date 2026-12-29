@@ -69,7 +69,6 @@ test_that("Bayesian manual 060 bayesstatssummary: posterior summary table and st
     ),
     data = "auto"
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
 
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_bayes_fit_header(res, n_obs = 74)
@@ -80,13 +79,43 @@ test_that("Bayesian manual 060 bayesstatssummary: posterior summary table and st
     res, "^\\s*_cons\\s+",
     c(21.29222, 0.6828864, 0.021906, 21.27898, 19.99152, 22.61904),
     tol = c(0.05, 0.05, 0.01, 0.05, 0.1, 0.1),
+    occurrence = 2L,
     label = "summary _cons"
   )
   expect_manual_row_approx(
     res, "^\\s*var\\s+",
     c(34.76572, 5.91534, 0.180754, 34.18391, 24.9129, 47.61286),
     tol = c(0.1, 0.1, 0.02, 0.1, 0.2, 0.2),
+    occurrence = 2L,
     label = "summary var"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*_cons\\s+",
+    c(21.29222, 0.6828864, 0.021906, 21.27898, 20.18807, 22.44172),
+    tol = c(0.05, 0.05, 0.01, 0.05, 0.1, 0.1),
+    occurrence = 4L,
+    label = "summary clevel(90) _cons"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*var\\s+",
+    c(34.76572, 5.91534, 0.180754, 34.18391, 26.28517, 44.81732),
+    tol = c(0.1, 0.1, 0.02, 0.1, 0.2, 0.2),
+    occurrence = 4L,
+    label = "summary clevel(90) var"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*_cons\\s+",
+    c(21.29222, 0.6828864, 0.021906, 21.27898, 19.94985, 22.54917),
+    tol = c(0.05, 0.05, 0.01, 0.05, 0.1, 0.1),
+    occurrence = 5L,
+    label = "summary hpd _cons"
+  )
+  expect_manual_row_approx(
+    res, "^\\s*var\\s+",
+    c(34.76572, 5.91534, 0.180754, 34.18391, 24.34876, 46.12339),
+    tol = c(0.1, 0.1, 0.02, 0.1, 0.2, 0.2),
+    occurrence = 5L,
+    label = "summary hpd var"
   )
   expect_manual_output_match(res, "sd\\s*:\\s*sqrt\\(\\{var\\}\\)")
   expect_manual_output_match(res, "\\[90% cred\\. interval\\]")
