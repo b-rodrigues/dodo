@@ -7600,11 +7600,27 @@ impl Interpreter {
 
     /// `[P] matlist matexp [, options]` — formatted display of a Stata matrix.
     pub(super) fn exec_matlist(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, _options) = split_comma(rest);
+        let (main, options) = split_comma(rest);
         let expr = main.trim();
         if expr.is_empty() {
             return Err(rc_err(198, "matlist requires a matrix expression"));
         }
+        let mut fmt_opt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if let Some(val) = parse_paren_option(&opt, &["format", "form", "for"]) {
+                fmt_opt = Some(val.trim().to_string());
+            }
+        }
+        let col_width: usize = fmt_opt
+            .as_deref()
+            .and_then(|f| {
+                let s = f.trim().strip_prefix('%')?;
+                let s = s.trim_start_matches(['-', '0']);
+                let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse::<usize>().ok()
+            })
+            .map(|w| w.clamp(11, 50))
+            .unwrap_or(11);
         let mat = if let Some(m) = resolve_matrix(
             expr,
             &self.matrices,
@@ -7621,7 +7637,7 @@ impl Interpreter {
             for c in 0..mat.cols {
                 let cn = mat.col_names.get(c).map(String::as_str).unwrap_or("");
                 let lbl = if cn.is_empty() { format!("c{}", c + 1) } else { cn.to_string() };
-                header.push_str(&format!(" {:>11}", lbl));
+                header.push_str(&format!(" {:>col_width$}", lbl));
             }
             println!("{header}");
             for r in 0..mat.rows {
@@ -7631,9 +7647,24 @@ impl Interpreter {
                 for c in 0..mat.cols {
                     let v = mat.data[r * mat.cols + c];
                     if crate::matrix::is_mat_missing(v) {
-                        line.push_str(&format!(" {:>11}", crate::mata::miss_str(v)));
+                        line.push_str(&format!(" {:>col_width$}", crate::mata::miss_str(v)));
+                    } else if let Some(ref fmt) = fmt_opt {
+                        let s = crate::expression::format_with_stata_fmt(v, fmt);
+                        let trimmed = s.trim();
+                        let stripped = if fmt.ends_with('g') || fmt.ends_with('G') {
+                            if let Some(rest_s) = trimmed.strip_prefix("0.") {
+                                format!(".{rest_s}")
+                            } else if let Some(rest_s) = trimmed.strip_prefix("-0.") {
+                                format!("-.{rest_s}")
+                            } else {
+                                trimmed.to_string()
+                            }
+                        } else {
+                            trimmed.to_string()
+                        };
+                        line.push_str(&format!(" {:>col_width$}", stripped));
                     } else {
-                        line.push_str(&format!(" {:>11.6}", v));
+                        line.push_str(&format!(" {:>col_width$.6}", v));
                     }
                 }
                 println!("{line}");

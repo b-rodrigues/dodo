@@ -8177,6 +8177,9 @@ impl Interpreter {
         let (subcmd, after) = split_word(rest.trim());
         let sub_lower = subcmd.to_ascii_lowercase();
         if !matches!(sub_lower.as_str(), "twomeans" | "twomean" | "onemean" | "twoproportions") {
+            if self.exec_power_logrank_or_user(subcmd, after, quiet)? {
+                return Ok(());
+            }
             return Err(subcommand_err("power", subcmd));
         }
         let (main, options) = split_comma(after.trim());

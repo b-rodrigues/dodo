@@ -41,6 +41,7 @@ mod survey_causal;
 mod survival_ts;
 mod resampling;
 mod graphics_cmd;
+mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
@@ -3828,6 +3829,14 @@ impl Interpreter {
             }
             "power" => {
                 self.exec_power(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gsbounds" => {
+                self.exec_gsbounds(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gsdesign" => {
+                self.exec_gsdesign(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "prtest" => {
