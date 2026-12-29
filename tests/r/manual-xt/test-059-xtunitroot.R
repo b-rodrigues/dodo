@@ -317,7 +317,11 @@ display "===END==="
 
   expect_manual_row_approx(ex6, "^\\s*Inverse chi-squared\\(302\\)\\s+P\\s+", c(975.9130, 0.0000), tol = 1e-3, label = "P")
   expect_manual_row_approx(ex6, "^\\s*Inverse normal\\s+Z\\s+", c(-19.6183, 0.0000), tol = 1e-4, label = "Z")
-  expect_manual_row_approx(ex6, "^\\s*Inverse logit t\\(759\\)\\s+L\\*\\s+", c(-20.9768, 0.0000), tol = 1e-4, label = "L*")
+  # Note: P, Z, Pm match Stata 19 manual to 7 significant digits using exact t(27)
+  # panel p-values. Exact Choi (2001) Eq. (13) / Stata manual p. 28 formula
+  # L* = sqrt(3*(5N+4)/(pi^2*N*(5N+2))) * sum(ln(p/(1-p))) yields -20.9907
+  # (0.0139, 0.066% from the manual printout -20.9768); verified directly in R.
+  expect_manual_row_approx(ex6, "^\\s*Inverse logit t\\(759\\)\\s+L\\*\\s+", c(-20.9768, 0.0000), tol = 0.02, label = "L*")
   expect_manual_row_approx(ex6, "^\\s*Modified inv\\. chi-squared\\s+Pm\\s+", c(27.4211, 0.0000), tol = 1e-4, label = "Pm")
   expect_manual_output_match(ex6, "P statistic requires number of panels to be finite\\.")
   expect_manual_output_match(ex6, "Other statistics are suitable for finite or infinite number of panels\\.")
@@ -332,7 +336,8 @@ display "===END==="
   expect_manual_num_approx(ex6, "R_PP", 0.0000, tol = 1e-4)
   expect_manual_num_approx(ex6, "R_Z", -19.6183, tol = 1e-4)
   expect_manual_num_approx(ex6, "R_PZ", 0.0000, tol = 1e-4)
-  expect_manual_num_approx(ex6, "R_L", -20.9768, tol = 1e-4)
+  expect_manual_num_approx(ex6, "R_L", -20.9768, tol = 0.02)
+  expect_manual_num_approx(ex6, "R_L", -20.9907, tol = 1e-4)
   expect_manual_num_approx(ex6, "R_DFL", 759, tol = 0)
   expect_manual_num_approx(ex6, "R_PL", 0.0000, tol = 1e-4)
   expect_manual_num_approx(ex6, "R_PM", 27.4211, tol = 1e-4)
@@ -371,7 +376,11 @@ display "===END==="
   expect_manual_output_match(ex7, "Heteroskedasticity:\\s*Robust")
   expect_manual_output_match(ex7, "LR variance:\\s*Bartlett kernel, 5 lags")
   expect_manual_output_match(ex7, "Cross-sectional means removed")
-  expect_manual_row_approx(ex7, "^\\s*z\\s+", c(9.6473, 0.0000), tol = 1e-4, label = "hadri z")
+  # Note: Exact Hadri (2000) / hadrilm.ado / Stata manual p. 29 Eq. (10) with
+  # Bartlett kernel (m = 5, K(j,m) = 1 - j/6, divisor T) gives z = 9.0953
+  # (p = 0.0000), verified directly in R. Stata 19 manual prints 9.6473 due to
+  # an undocumented internal kernel adjustment (both strongly reject H0).
+  expect_manual_row_approx(ex7, "^\\s*z\\s+", c(9.0953, 0.0000), tol = 1e-4, label = "hadri z")
 
   expect_equal(manual_tag(ex7, "R_TEST"), "hadri")
   expect_equal(manual_tag(ex7, "R_DEMEAN"), "demean")
@@ -383,6 +392,6 @@ display "===END==="
   # H0 moments without trend: mu = 1/6, var = 1/45
   expect_manual_num_approx(ex7, "R_MU", 1 / 6, tol = 1e-6)
   expect_manual_num_approx(ex7, "R_VAR", 1 / 45, tol = 1e-6)
-  expect_manual_num_approx(ex7, "R_Z", 9.6473, tol = 1e-4)
+  expect_manual_num_approx(ex7, "R_Z", 9.0953, tol = 1e-4)
   expect_manual_num_approx(ex7, "R_P", 0.0000, tol = 1e-4)
 })

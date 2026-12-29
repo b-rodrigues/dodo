@@ -5,6 +5,7 @@
 pub mod explore;
 pub mod linear;
 pub mod linear_iv_sf;
+pub mod tests_ur_coint;
 
 use std::collections::{BTreeMap, HashMap};
 

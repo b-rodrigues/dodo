@@ -5373,6 +5373,8 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "xtivreg"
             | "xthtaylor"
             | "xtfrontier"
+            | "xtunitroot"
+            | "xtcointtest"
             | "factor"
             | "alpha"
             | "varsoc"

@@ -2,6 +2,7 @@
 
 pub mod explore;
 pub mod linear;
+pub mod tests_ur_coint;
 
 use super::*;
 use crate::xt::{analyze_xtset, parse_delta_spec};

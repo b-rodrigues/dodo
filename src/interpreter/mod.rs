@@ -4089,6 +4089,14 @@ impl Interpreter {
                 self.exec_quadchk(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "xtunitroot" => {
+                self.exec_xtunitroot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtcointtest" => {
+                self.exec_xtcointtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "tabstat" => {
                 self.exec_tabstat(rest, quiet)?;
                 Ok(Flow::Normal)
