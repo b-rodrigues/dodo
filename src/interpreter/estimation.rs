@@ -21634,16 +21634,92 @@ impl Interpreter {
         let show_or = opts.flag(&["or"]);
         let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
         let offset_var = opts.value(&["offset"]).map(|s| s.trim().to_string());
-        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        // Extract vce(jackknife...) / vce(bootstrap...) before standard parse_vce
+        let vce_raw = opts.value(&["vce"]);
+        let mut jk_opts: Option<String> = None;
+        let mut bs_opts: Option<String> = None;
+        let mut vce_override: Option<VceMode> = None;
+        if let Some(ref vr) = vce_raw {
+            let (vt, vrest) = split_word(vr.trim());
+            let vtl = vt.trim_end_matches(',').to_ascii_lowercase();
+            let vrc = vrest.trim().trim_start_matches(',').trim().to_string();
+            match vtl.as_str() {
+                "jackknife" | "jack" | "jk" => jk_opts = Some(vrc),
+                "bootstrap" | "boot" | "bs" => bs_opts = Some(vrc),
+                "oim" | "eim" => vce_override = Some(VceMode::Oim),
+                "robust" | "r" => vce_override = Some(VceMode::Robust),
+                "cluster" | "cl" => {
+                    if vrc.is_empty() {
+                        return Err(rc_err(198, "vce(cluster) requires a cluster variable name"));
+                    }
+                    vce_override = Some(VceMode::Cluster(vrc));
+                }
+                other => return Err(rc_err(198, format!("xtlogit vce({other}) is not implemented"))),
+            }
+        }
+        let vce = vce_override
+            .or(opts.parse_vce(VcePolicy::MLE)?)
+            .unwrap_or(VceMode::Oim);
         opts.accept_flag(&["nolog"]);
         opts.accept_value(&["level", "l"]);
         opts.finish()?;
         if !is_fe {
             return Err("xtlogit currently supports the fe option (conditional fixed-effects logit)".to_string());
         }
-        let ivar = ivar_opt
-            .or_else(|| self.panel_var.clone())
-            .ok_or_else(|| "must xtset data or specify i(varname) before xtlogit".to_string())?;
+        let ivar = self.resolve_xt_panel_var(ivar_opt.as_deref())?;
+        if let Some(jko) = jk_opts {
+            let mut sub_opts = vec![format!("fe"), format!("i({ivar})")];
+            if show_or {
+                sub_opts.push("or".to_string());
+            }
+            if let Some(ref ov) = offset_var {
+                sub_opts.push(format!("offset({ov})"));
+            }
+            let prefix_opts = if jko.is_empty() {
+                format!("cluster({ivar})")
+            } else {
+                format!("cluster({ivar}) {jko}")
+            };
+            let cmd = format!("jackknife, {prefix_opts}: xtlogit {main}, {}", sub_opts.join(" "));
+            return self.exec_command(&cmd, quiet).map(|_| ());
+        }
+        if let Some(bso) = bs_opts {
+            let idc = format!("__xtbs_id_{}", self.temp_counter);
+            self.temp_counter += 1;
+            let mut sub_opts = vec!["fe".to_string(), format!("i({idc})")];
+            if show_or {
+                sub_opts.push("or".to_string());
+            }
+            if let Some(ref ov) = offset_var {
+                sub_opts.push(format!("offset({ov})"));
+            }
+            // Note: on the initial full-data pass, idc does not exist yet unless created.
+            // Use a temp copy of ivar for idc on orig_ds so bootstrap idcluster replaces it cleanly.
+            let had_orig = self.dataset.as_ref().is_some_and(|ds| ds.variable_index(&idc).is_some());
+            if !had_orig {
+                if let Some(ds) = self.dataset.as_mut() {
+                    let ic = ds.column_index(&ivar)?;
+                    let col_data: Vec<Cell> = ds.rows.iter().map(|r| r[ic].clone()).collect();
+                    ds.add_variable(idc.clone(), VariableType::Long, col_data)?;
+                }
+            }
+            let prefix_opts = if bso.is_empty() {
+                format!("cluster({ivar}) idcluster({idc})")
+            } else {
+                format!("cluster({ivar}) idcluster({idc}) {bso}")
+            };
+            let cmd = format!("bootstrap, {prefix_opts}: xtlogit {main}, {}", sub_opts.join(" "));
+            let res = self.exec_command(&cmd, quiet).map(|_| ());
+            if !had_orig {
+                if let Some(ds) = self.dataset.as_mut() {
+                    let _ = ds.drop_variable(&idc);
+                }
+            }
+            if res.is_ok() {
+                self.e_results.insert("ivar".to_string(), Cell::String(ivar));
+            }
+            return res;
+        }
         let (main_no_w, weight_raw) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
@@ -21652,7 +21728,7 @@ impl Interpreter {
         }
         let depvar_name = tokens[0].clone();
         let rhs_tokens = &tokens[1..];
-        let mut fitted = {
+        let (mut fitted, n_g, g_min, g_avg, g_max) = {
             let dataset = self
                 .dataset
                 .as_ref()
@@ -21674,7 +21750,7 @@ impl Interpreter {
                 .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
                 .collect();
             let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            fit_clogit(
+            let fit = fit_clogit(
                 dataset,
                 depvar_col,
                 depvar_name,
@@ -21686,7 +21762,10 @@ impl Interpreter {
                 offset_col,
                 weight,
                 vce,
-            )?
+            )?;
+            let (ng, gmin, gavg, gmax) =
+                Self::compute_group_stats_from_mask(dataset, group_col, &fit.sample_mask);
+            (fit, ng, gmin, gavg, gmax)
         };
         fitted
             .extra_e
@@ -21696,24 +21775,43 @@ impl Interpreter {
             .insert("model".to_string(), Cell::String("fe".to_string()));
         fitted
             .extra_e
-            .insert("ivar".to_string(), Cell::String(ivar));
+            .insert("ivar".to_string(), Cell::String(ivar.clone()));
+        fitted
+            .extra_e
+            .insert("N_g".to_string(), Cell::Number(n_g as f64));
+        fitted
+            .extra_e
+            .insert("g_min".to_string(), Cell::Number(g_min as f64));
+        fitted
+            .extra_e
+            .insert("g_avg".to_string(), Cell::Number(g_avg));
+        fitted
+            .extra_e
+            .insert("g_max".to_string(), Cell::Number(g_max as f64));
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
         self.r_matrices
             .insert("table".to_string(), build_r_table(&fitted));
         if !quiet {
-            println!(
-                "Conditional fixed-effects logistic regression (N = {}, Log likelihood = {:.6})",
+            self.print_xt_header_lines(
+                "Conditional fixed-effects logistic regression",
                 fitted.n_obs,
-                fitted.ll.unwrap_or(0.0)
+                &ivar,
+                n_g,
+                g_min,
+                g_avg,
+                g_max,
             );
-            print_coef_table(
+            println!("Log likelihood = {:.5}", fitted.ll.unwrap_or(0.0));
+            coef_table::print_stata_coef_table(
                 &fitted,
+                self.dataset.as_ref(),
                 &fitted.depvar_name,
                 None,
                 if show_or { Some("Odds ratio") } else { None },
                 self.level,
+                &[],
             );
         }
         self.store_fitted_regression(fitted);

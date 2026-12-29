@@ -838,9 +838,11 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                     continue;
                 }
             }
-            // Stata date pseudo-function literals: d(13jul2021), d(15 Apr 2025), td(...), tm(2020m1), tq(2020q1), etc.
-            if matches!(raw.as_str(), "d" | "td" | "tm" | "tq" | "tw" | "th")
-                && chars.get(index) == Some(&'(')
+            // Stata date pseudo-function literals: d(13jul2021), m(2005m1), q(2020q1), td(...), tm(2020m1), tq(2020q1), etc.
+            if matches!(
+                raw.as_str(),
+                "d" | "m" | "q" | "w" | "h" | "td" | "tm" | "tq" | "tw" | "th"
+            ) && chars.get(index) == Some(&'(')
             {
                 let mut scan = index + 1;
                 while scan < chars.len() && chars[scan].is_whitespace() {
@@ -3157,7 +3159,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(d) => Ok(Cell::Number((d.floor() as i64 + 5).rem_euclid(7) as f64)),
             None => Ok(Cell::Missing),
         },
-        "tq" => {
+        "q" | "tq" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, qs)) = s.split_once('q') {
                 if let (Ok(y), Ok(q)) = (ys.parse::<i64>(), qs.parse::<i64>()) {
@@ -3168,7 +3170,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::Missing)
         }
-        "tm" => {
+        "m" | "tm" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, ms)) = s.split_once('m') {
                 if let (Ok(y), Ok(m)) = (ys.parse::<i64>(), ms.parse::<i64>()) {

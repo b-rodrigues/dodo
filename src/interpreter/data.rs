@@ -1971,20 +1971,10 @@ impl Interpreter {
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let names = split_names(&main);
-        if names.is_empty() {
-            return Err("keep requires variable names or an if/in condition".to_string());
+        let keep_indices = expand_varlist_columns(dataset, &main)?;
+        if keep_indices.is_empty() {
+            return Err(rc_err(111, "no variables found"));
         }
-        for name in &names {
-            dataset.column_index(name)?;
-        }
-        let keep_indices: Vec<usize> = dataset
-            .variables
-            .iter()
-            .enumerate()
-            .filter(|(_, variable)| names.iter().any(|name| variable.name.eq_ignore_ascii_case(name)))
-            .map(|(index, _)| index)
-            .collect();
         dataset.retain_variables(&keep_indices)
     }
 
@@ -4483,11 +4473,153 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let indices: Vec<usize> = if varlist_str.trim().is_empty() {
-            (0..dataset.variables.len()).collect()
+        // Support plain variables/wildcards as well as time-series operators (e.g. L.wage, l.price).
+        enum ListCol {
+            Plain(usize),
+            Ts { label: String, vals: Vec<Cell>, fmt: String },
+        }
+        let mut cols: Vec<ListCol> = Vec::new();
+        if varlist_str.trim().is_empty() {
+            for i in 0..dataset.variables.len() {
+                cols.push(ListCol::Plain(i));
+            }
         } else {
-            expand_varlist_columns(dataset, varlist_str.trim())?
-        };
+            for tok in split_names(varlist_str.trim()) {
+                if let Some((op_raw, base_name)) = tok.split_once('.') {
+                    let op_low = op_raw.to_ascii_lowercase();
+                    let is_ts = op_low.starts_with('l')
+                        || op_low.starts_with('f')
+                        || op_low.starts_with('d')
+                        || op_low.starts_with('s');
+                    if is_ts && dataset.variable_index(base_name).is_some() {
+                        let base_col = dataset.column_index(base_name)?;
+                        let fmt = dataset.variables[base_col].format.clone();
+                        let op_ch = op_low.chars().next().unwrap();
+                        let order: usize = if op_low.len() > 1 {
+                            op_low[1..].parse::<usize>().unwrap_or(1)
+                        } else {
+                            1
+                        };
+                        let delta = self.resolve_xt_delta();
+                        let pcol = self
+                            .panel_var
+                            .as_ref()
+                            .and_then(|pv| dataset.variable_index(pv));
+                        let tcol = self
+                            .time_var
+                            .as_ref()
+                            .and_then(|tv| dataset.variable_index(tv));
+                        let mut vals = vec![Cell::Missing; dataset.row_count()];
+                        if let Some(tc) = tcol {
+                            let all_true = vec![true; dataset.row_count()];
+                            let groups: Vec<Vec<usize>> = if let Some(pc) = pcol {
+                                crate::xt::build_panel_index(dataset, pc, Some(tc), &all_true)
+                                    .panels
+                                    .into_iter()
+                                    .map(|(_, g)| g)
+                                    .collect()
+                            } else {
+                                let mut rows: Vec<usize> = (0..dataset.row_count()).collect();
+                                rows.sort_by(|&a, &b| {
+                                    dataset.rows[a][tc]
+                                        .as_number()
+                                        .unwrap_or(f64::INFINITY)
+                                        .total_cmp(
+                                            &dataset.rows[b][tc].as_number().unwrap_or(f64::INFINITY),
+                                        )
+                                });
+                                vec![rows]
+                            };
+                            let step = (order as f64) * delta;
+                            let tol = 1e-6 * (1.0 + step.abs());
+                            for grp in &groups {
+                                let mut by_t: Vec<(f64, usize)> = grp
+                                    .iter()
+                                    .filter_map(|&r| {
+                                        dataset.rows[r][tc].as_number().map(|t| (t, r))
+                                    })
+                                    .collect();
+                                by_t.sort_by(|a, b| a.0.total_cmp(&b.0));
+                                let lookup = |target: f64| -> Option<f64> {
+                                    let idx = by_t
+                                        .binary_search_by(|probe| probe.0.total_cmp(&(target - tol)));
+                                    let start = match idx {
+                                        Ok(i) | Err(i) => i,
+                                    };
+                                    for &(tv, rr) in by_t.iter().skip(start).take(3) {
+                                        if (tv - target).abs() <= tol {
+                                            return dataset.rows[rr][base_col].as_number();
+                                        }
+                                        if tv > target + tol {
+                                            break;
+                                        }
+                                    }
+                                    None
+                                };
+                                for &(t_cur, r_cur) in &by_t {
+                                    let cur_v = dataset.rows[r_cur][base_col].as_number();
+                                    let res = match op_ch {
+                                        'l' => lookup(t_cur - step),
+                                        'f' => lookup(t_cur + step),
+                                        's' => match (cur_v, lookup(t_cur - step)) {
+                                            (Some(a), Some(b)) => Some(a - b),
+                                            _ => None,
+                                        },
+                                        'd' => {
+                                            let mut acc = cur_v;
+                                            if order == 1 {
+                                                acc = match (cur_v, lookup(t_cur - delta)) {
+                                                    (Some(a), Some(b)) => Some(a - b),
+                                                    _ => None,
+                                                };
+                                            } else {
+                                                // higher-order difference via binomial weights
+                                                let mut sum = 0.0;
+                                                let mut ok = true;
+                                                let mut binom = 1.0_f64;
+                                                for k in 0..=order {
+                                                    let v_opt = if k == 0 {
+                                                        cur_v
+                                                    } else {
+                                                        lookup(t_cur - (k as f64) * delta)
+                                                    };
+                                                    match v_opt {
+                                                        Some(v) => {
+                                                            let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+                                                            sum += sign * binom * v;
+                                                        }
+                                                        None => {
+                                                            ok = false;
+                                                            break;
+                                                        }
+                                                    }
+                                                    binom = binom * ((order - k) as f64) / ((k + 1) as f64);
+                                                }
+                                                acc = if ok { Some(sum) } else { None };
+                                            }
+                                            acc
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(v) = res {
+                                        vals[r_cur] = Cell::Number(v);
+                                    }
+                                }
+                            }
+                        }
+                        cols.push(ListCol::Ts {
+                            label: tok,
+                            vals,
+                            fmt,
+                        });
+                        continue;
+                    }
+                }
+                for idx in expand_varlist_columns(dataset, &tok)? {
+                    cols.push(ListCol::Plain(idx));
+                }
+            }
+        }
         let mask = self.selected_mask(dataset, &qualifiers)?;
         if quiet {
             return Ok(());
@@ -4495,8 +4627,12 @@ impl Interpreter {
         if !noobs {
             print!("{:>6} ", "");
         }
-        for &i in &indices {
-            print!("{:>12} ", abbrev_name(&dataset.variables[i].name, abbrev));
+        for c in &cols {
+            let name = match c {
+                ListCol::Plain(i) => dataset.variables[*i].name.as_str(),
+                ListCol::Ts { label, .. } => label.as_str(),
+            };
+            print!("{:>12} ", abbrev_name(name, abbrev));
         }
         println!();
         for (row_idx, &selected) in mask.iter().enumerate() {
@@ -4506,11 +4642,17 @@ impl Interpreter {
             if !noobs {
                 print!("{:>5}. ", row_idx + 1);
             }
-            for &col in &indices {
-                let cell = &dataset.rows[row_idx][col];
+            for c in &cols {
+                let (cell, vfmt, col_opt) = match c {
+                    ListCol::Plain(col) => (
+                        &dataset.rows[row_idx][*col],
+                        dataset.variables[*col].format.as_str(),
+                        Some(*col),
+                    ),
+                    ListCol::Ts { vals, fmt, .. } => (&vals[row_idx], fmt.as_str(), None),
+                };
                 let fmt_cell = |c: &Cell| -> String {
                     if let Cell::Number(num) = c {
-                        let vfmt = dataset.variables[col].format.as_str();
                         if vfmt.ends_with('c')
                             && !vfmt.starts_with("%tc")
                             && !vfmt.starts_with("%tC")
@@ -4554,7 +4696,7 @@ impl Interpreter {
                     }
                     format_cell_for_display(c)
                 };
-                let s = if !nolabel {
+                let s = if let (false, Some(col)) = (nolabel, col_opt) {
                     let lname = dataset.variables[col].value_label.as_str();
                     if !lname.is_empty() {
                         if let Some(num) = cell.as_number() {
@@ -6319,6 +6461,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_xtset(&mut self, rest: &str, quiet: bool, is_xtset: bool) -> Result<(), String> {
+        self.exec_xtset_v2(rest, quiet, is_xtset)
+    }
+
+    #[allow(dead_code)]
+    fn exec_xtset_legacy_unused(&mut self, rest: &str, quiet: bool, is_xtset: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let clear_opt = split_option_tokens(options)
             .iter()

@@ -1,0 +1,897 @@
+//! Shared panel-data (`[XT]`) utilities: panel indexing, time-grid & balance
+//! analysis, Gauss-Hermite quadrature (nonadaptive and adaptive), MLE helpers,
+//! and `quadchk` refit specifications.
+
+pub mod explore;
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::dataset::{Cell, Dataset, VariableMeta};
+use crate::regression::{invert_matrix, jacobi_eigen_symmetric, VceMode};
+use dta::stata::dta::variable_type::VariableType;
+
+/// Returns true if a variable meta describes a string (`str#` or `strL`) variable.
+pub fn is_string_var(v: &VariableMeta) -> bool {
+    matches!(v.storage_type, VariableType::FixedString(_) | VariableType::LongString)
+}
+
+/// Look up value label text for a numeric cell in column `col` of `ds`.
+pub fn value_label_text(ds: &Dataset, col: usize, val: f64) -> Option<String> {
+    let lname = ds.variables.get(col)?.value_label.as_str();
+    if lname.is_empty() {
+        return None;
+    }
+    let code = val.round() as i32;
+    if (val - code as f64).abs() > 1e-9 {
+        return None;
+    }
+    ds.value_labels
+        .iter()
+        .find(|s| s.name() == lname)
+        .and_then(|s| s.entries().iter().find(|e| e.value() == code))
+        .map(|e| e.label().to_string())
+}
+
+/// Panel-level row grouping preserving panel order and within-panel time order.
+#[derive(Debug, Clone)]
+pub struct PanelIndex {
+    pub panel_col: usize,
+    pub time_col: Option<usize>,
+    /// Unique panel keys in sorted order, each holding dataset row indices.
+    pub panels: Vec<(PanelKey, Vec<usize>)>,
+    /// Flat row indices included in the index.
+    pub rows: Vec<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PanelKey {
+    Num(i64, u64), // ordered wrapper for f64
+    Str(String),
+}
+
+impl PanelKey {
+    pub fn from_cell(cell: &Cell) -> Option<Self> {
+        match cell {
+            Cell::Number(v) if v.is_finite() => {
+                let vn = if *v == 0.0 { 0.0 } else { *v };
+                // Preserve numeric ordering using IEEE-754 sortable key
+                let bits = vn.to_bits();
+                let ord = if (bits >> 63) != 0 { !bits } else { bits ^ (1u64 << 63) };
+                Some(PanelKey::Num(ord as i64, bits))
+            }
+            Cell::String(s) if !s.is_empty() => Some(PanelKey::Str(s.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            PanelKey::Num(_, bits) => Some(f64::from_bits(*bits)),
+            PanelKey::Str(_) => None,
+        }
+    }
+}
+
+/// Build a `PanelIndex` over rows where `mask[r]` is true and panel key is non-missing.
+/// Within each panel, if `time_col` is present, rows are sorted ascending by time.
+pub fn build_panel_index(
+    ds: &Dataset,
+    panel_col: usize,
+    time_col: Option<usize>,
+    mask: &[bool],
+) -> PanelIndex {
+    let mut map: BTreeMap<PanelKey, Vec<usize>> = BTreeMap::new();
+    let mut rows = Vec::new();
+    for (r, &keep) in mask.iter().enumerate() {
+        if !keep {
+            continue;
+        }
+        let Some(pk) = PanelKey::from_cell(&ds.rows[r][panel_col]) else {
+            continue;
+        };
+        map.entry(pk).or_default().push(r);
+        rows.push(r);
+    }
+    let mut panels: Vec<(PanelKey, Vec<usize>)> = map.into_iter().collect();
+    if let Some(tc) = time_col {
+        for (_, grp) in &mut panels {
+            grp.sort_by(|&a, &b| {
+                let ta = ds.rows[a][tc].as_number();
+                let tb = ds.rows[b][tc].as_number();
+                match (ta, tb) {
+                    (Some(x), Some(y)) => x.total_cmp(&y).then_with(|| a.cmp(&b)),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => a.cmp(&b),
+                }
+            });
+        }
+    }
+    PanelIndex {
+        panel_col,
+        time_col,
+        panels,
+        rows,
+    }
+}
+
+/// Summary of `xtset` panel/time properties.
+#[derive(Debug, Clone)]
+pub struct XtsetInfo {
+    pub panel_var: String,
+    pub time_var: Option<String>,
+    pub balanced: &'static str,
+    pub imin: f64,
+    pub imax: f64,
+    pub tmin: f64,
+    pub tmax: f64,
+    pub tdelta: f64,
+    pub tdeltas: String,
+    pub tsfmt: String,
+    pub unit: &'static str,
+    pub unit1: &'static str,
+    pub tmins: String,
+    pub tmaxs: String,
+    pub gaps: Option<u8>,
+    pub n_panels: usize,
+    pub has_dups: bool,
+}
+
+/// Format a numeric time delta using Stata's unit naming rules.
+pub fn format_tdeltas(delta: f64, unit: &str) -> String {
+    let fmt_num = |v: f64| {
+        if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v}")
+        }
+    };
+    let plural = |n: f64, sing: &str, plur: &str| {
+        if (n - 1.0).abs() < 1e-9 {
+            format!("{} {sing}", fmt_num(n))
+        } else {
+            format!("{} {plur}", fmt_num(n))
+        }
+    };
+    match unit {
+        "yearly" => plural(delta, "year", "years"),
+        "halfyearly" => plural(delta, "halfyear", "halfyears"),
+        "quarterly" => plural(delta, "quarter", "quarters"),
+        "monthly" => plural(delta, "month", "months"),
+        "weekly" => plural(delta, "week", "weeks"),
+        "daily" => plural(delta, "day", "days"),
+        "clock" | "Clock" => {
+            const WEEK: f64 = 604_800_000.0;
+            const DAY: f64 = 86_400_000.0;
+            const HOUR: f64 = 3_600_000.0;
+            const MIN: f64 = 60_000.0;
+            const SEC: f64 = 1_000.0;
+            if delta >= WEEK && (delta % WEEK).abs() < 1e-6 {
+                plural(delta / WEEK, "week", "weeks")
+            } else if delta >= DAY && (delta % DAY).abs() < 1e-6 {
+                plural(delta / DAY, "day", "days")
+            } else if delta >= HOUR && (delta % HOUR).abs() < 1e-6 {
+                plural(delta / HOUR, "hour", "hours")
+            } else if delta >= MIN && (delta % MIN).abs() < 1e-6 {
+                plural(delta / MIN, "minute", "minutes")
+            } else if delta >= SEC && (delta % SEC).abs() < 1e-6 {
+                plural(delta / SEC, "second", "seconds")
+            } else {
+                plural(delta, "millisecond", "milliseconds")
+            }
+        }
+        _ => plural(delta, "unit", "units"),
+    }
+}
+
+/// Infer `(unit, unit1, canonical_tsfmt)` from a Stata variable display format.
+pub fn time_unit_info_from_fmt(fmt: &str) -> (&'static str, &'static str, String) {
+    let raw = fmt.trim();
+    let f = raw.to_ascii_lowercase();
+    if f.starts_with("%tm") {
+        ("monthly", "m", if raw.is_empty() { "%tm".into() } else { raw.to_string() })
+    } else if f.starts_with("%tq") {
+        ("quarterly", "q", if raw.is_empty() { "%tq".into() } else { raw.to_string() })
+    } else if f.starts_with("%td") || f.starts_with("%d") {
+        ("daily", "d", if raw.is_empty() { "%td".into() } else { raw.to_string() })
+    } else if f.starts_with("%tw") {
+        ("weekly", "w", if raw.is_empty() { "%tw".into() } else { raw.to_string() })
+    } else if f.starts_with("%th") {
+        ("halfyearly", "h", if raw.is_empty() { "%th".into() } else { raw.to_string() })
+    } else if f.starts_with("%ty") {
+        ("yearly", "y", if raw.is_empty() { "%ty".into() } else { raw.to_string() })
+    } else if f.starts_with("%tc") {
+        let is_big = raw.starts_with("%tC");
+        if is_big {
+            ("Clock", "C", raw.to_string())
+        } else {
+            ("clock", "c", raw.to_string())
+        }
+    } else {
+        ("generic", "", if raw.is_empty() { "%9.0g".into() } else { raw.to_string() })
+    }
+}
+
+/// Parse a `delta(...)` option string such as `"2"`, `"1 hour"`, `"10 minutes"`,
+/// `"7 days"`, `"500 milliseconds"`, `"2*1"`.
+pub fn parse_delta_spec(raw: &str, unit: &str) -> Result<f64, String> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return Err("delta() requires a positive number".to_string());
+    }
+    if let Ok(v) = s.parse::<f64>() {
+        if v.is_finite() && v > 0.0 {
+            return Ok(v);
+        }
+        return Err("delta() must be positive".to_string());
+    }
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() == 2 {
+        let n = parts[0]
+            .parse::<f64>()
+            .map_err(|_| format!("invalid delta({raw})"))?;
+        if !n.is_finite() || n <= 0.0 {
+            return Err(format!("invalid delta({raw})"));
+        }
+        let u = parts[1].trim_end_matches('s');
+        let mult = match (unit, u) {
+            ("clock" | "Clock", "week" | "wk" | "w") => 604_800_000.0,
+            ("clock" | "Clock", "day" | "d") => 86_400_000.0,
+            ("clock" | "Clock", "hour" | "hr" | "h") => 3_600_000.0,
+            ("clock" | "Clock", "minute" | "min" | "m") => 60_000.0,
+            ("clock" | "Clock", "second" | "sec") => 1_000.0,
+            ("clock" | "Clock", "millisecond" | "ms" | "msec") => 1.0,
+            ("daily", "week" | "w") => 7.0,
+            ("daily", "day" | "d") => 1.0,
+            ("monthly", "year" | "y") => 12.0,
+            ("monthly", "month" | "m") => 1.0,
+            ("quarterly", "year" | "y") => 4.0,
+            ("quarterly", "quarter" | "q") => 1.0,
+            ("halfyearly", "year" | "y") => 2.0,
+            ("halfyearly", "halfyear" | "h") => 1.0,
+            ("yearly", "year" | "y") => 1.0,
+            ("weekly", "week" | "w") => 1.0,
+            (_, "unit") => 1.0,
+            _ => return Err(format!("invalid delta({raw})")),
+        };
+        return Ok(n * mult);
+    }
+    Err(format!("invalid delta({raw})"))
+}
+
+/// Inspect dataset panel/time balance and gaps.
+pub fn analyze_xtset(
+    ds: &Dataset,
+    pcol: usize,
+    tcol: Option<usize>,
+    tdelta: f64,
+    tsfmt_override: Option<&str>,
+) -> XtsetInfo {
+    let all_rows = vec![true; ds.row_count()];
+    let idx = build_panel_index(ds, pcol, tcol, &all_rows);
+    let mut imin = f64::INFINITY;
+    let mut imax = f64::NEG_INFINITY;
+    let mut lens: Vec<usize> = Vec::with_capacity(idx.panels.len());
+    for (pk, grp) in &idx.panels {
+        if let Some(v) = pk.as_f64() {
+            if v < imin {
+                imin = v;
+            }
+            if v > imax {
+                imax = v;
+            }
+        }
+        lens.push(grp.len());
+    }
+    let panel_var = ds.variables[pcol].name.clone();
+    let Some(tc) = tcol else {
+        let balanced = if lens.is_empty() {
+            "unbalanced"
+        } else if lens.iter().all(|&l| l == lens[0]) {
+            "balanced"
+        } else {
+            "unbalanced"
+        };
+        return XtsetInfo {
+            panel_var,
+            time_var: None,
+            balanced,
+            imin,
+            imax,
+            tmin: f64::NAN,
+            tmax: f64::NAN,
+            tdelta: 1.0,
+            tdeltas: String::new(),
+            tsfmt: String::new(),
+            unit: "",
+            unit1: "",
+            tmins: String::new(),
+            tmaxs: String::new(),
+            gaps: None,
+            n_panels: idx.panels.len(),
+            has_dups: false,
+        };
+    };
+
+    let fmt_str = tsfmt_override.unwrap_or(&ds.variables[tc].format);
+    let (unit, unit1, tsfmt) = time_unit_info_from_fmt(fmt_str);
+    let mut tmin = f64::INFINITY;
+    let mut tmax = f64::NEG_INFINITY;
+    let mut gaps = false;
+    let mut has_dups = false;
+    let mut panel_times: Vec<Vec<f64>> = Vec::with_capacity(idx.panels.len());
+    for (_, grp) in &idx.panels {
+        let mut ts: Vec<f64> = Vec::with_capacity(grp.len());
+        for &r in grp {
+            if let Some(tv) = ds.rows[r][tc].as_number() {
+                if tv < tmin {
+                    tmin = tv;
+                }
+                if tv > tmax {
+                    tmax = tv;
+                }
+                ts.push(tv);
+            }
+        }
+        for w in ts.windows(2) {
+            let diff = w[1] - w[0];
+            if diff <= 1e-12 {
+                has_dups = true;
+            } else if diff > tdelta * (1.0 + 1e-9) {
+                gaps = true;
+            }
+        }
+        panel_times.push(ts);
+    }
+    let balanced = if panel_times.is_empty() {
+        "unbalanced"
+    } else {
+        let first = &panel_times[0];
+        let same_len = panel_times.iter().all(|ts| ts.len() == first.len());
+        let same_times = same_len
+            && panel_times.iter().all(|ts| {
+                ts.iter()
+                    .zip(first.iter())
+                    .all(|(a, b)| (a - b).abs() <= 1e-9 * (1.0 + b.abs()))
+            });
+        if same_times {
+            "strongly balanced"
+        } else if same_len {
+            "weakly balanced"
+        } else {
+            "unbalanced"
+        }
+    };
+    let tdeltas = format_tdeltas(tdelta, unit);
+    let tmins = if tmin.is_finite() {
+        crate::expression::format_with_stata_fmt(tmin, &tsfmt)
+    } else {
+        String::new()
+    };
+    let tmaxs = if tmax.is_finite() {
+        crate::expression::format_with_stata_fmt(tmax, &tsfmt)
+    } else {
+        String::new()
+    };
+    let tmins_final = if tmins.is_empty() && tmin.is_finite() {
+        format_plain_time(tmin)
+    } else {
+        tmins
+    };
+    let tmaxs_final = if tmaxs.is_empty() && tmax.is_finite() {
+        format_plain_time(tmax)
+    } else {
+        tmaxs
+    };
+    XtsetInfo {
+        panel_var,
+        time_var: Some(ds.variables[tc].name.clone()),
+        balanced,
+        imin,
+        imax,
+        tmin,
+        tmax,
+        tdelta,
+        tdeltas,
+        tsfmt,
+        unit,
+        unit1,
+        tmins: tmins_final,
+        tmaxs: tmaxs_final,
+        gaps: Some(if gaps { 1 } else { 0 }),
+        n_panels: idx.panels.len(),
+        has_dups,
+    }
+}
+
+fn format_plain_time(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gauss-Hermite quadrature (Golub-Welsch) for arbitrary number of points
+// ---------------------------------------------------------------------------
+
+/// Physicists' Gauss-Hermite nodes `x_q` and weights `w_q` for
+/// `integral_{-inf}^{inf} f(x) exp(-x^2) dx ≈ sum_q w_q f(x_q)`.
+/// Also returns standard-normal nodes `z_q = sqrt(2) * x_q` and
+/// `log_w_q = ln(w_q / sqrt(pi))` for `E_{Z~N(0,1)}[g(Z)]`.
+#[derive(Debug, Clone)]
+pub struct GhRule {
+    pub x: Vec<f64>,
+    pub w: Vec<f64>,
+    pub z: Vec<f64>,
+    pub log_w: Vec<f64>,
+}
+
+/// Compute `n`-point Gauss-Hermite rule via symmetric tridiagonal Jacobi
+/// matrix (Golub-Welsch algorithm). Exact to machine precision for any `n >= 2`.
+pub fn gh_rule(n: usize) -> GhRule {
+    let n = n.max(2);
+    // Symmetric tridiagonal matrix J: diagonal = 0, off-diag b_k = sqrt(k/2)
+    let mut mat = vec![vec![0.0_f64; n]; n];
+    for k in 1..n {
+        let b = (0.5 * k as f64).sqrt();
+        mat[k - 1][k] = b;
+        mat[k][k - 1] = b;
+    }
+    let (evals, evecs) = jacobi_eigen_symmetric(&mat);
+    // Sort ascending by node value
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| evals[a].total_cmp(&evals[b]));
+    let sqrt_pi = std::f64::consts::PI.sqrt();
+    let sqrt2 = std::f64::consts::SQRT_2;
+    let mut x = Vec::with_capacity(n);
+    let mut w = Vec::with_capacity(n);
+    let mut z = Vec::with_capacity(n);
+    let mut log_w = Vec::with_capacity(n);
+    for idx in order {
+        let xi = evals[idx];
+        let v0 = evecs[0][idx];
+        let wi = sqrt_pi * v0 * v0;
+        x.push(xi);
+        w.push(wi);
+        z.push(sqrt2 * xi);
+        log_w.push((v0 * v0).max(1e-300).ln());
+    }
+    GhRule { x, w, z, log_w }
+}
+
+/// Log-sum-exp helper for numerically stable marginal likelihood accumulation.
+#[inline]
+pub fn log_sum_exp(vals: &[f64]) -> f64 {
+    let max_v = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !max_v.is_finite() {
+        return max_v;
+    }
+    let s: f64 = vals.iter().map(|&v| (v - max_v).exp()).sum();
+    max_v + s.ln()
+}
+
+/// Integration method matching Stata's `intmethod()` options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntMethod {
+    Mvaghermite,
+    Aghermite,
+    Ghermite,
+}
+
+impl IntMethod {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "mvaghermite" | "mvag" | "mv" => Ok(Self::Mvaghermite),
+            "aghermite" | "agh" | "ag" => Ok(Self::Aghermite),
+            "ghermite" | "gh" => Ok(Self::Ghermite),
+            other => Err(format!("invalid intmethod({other})")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mvaghermite => "mvaghermite",
+            Self::Aghermite => "aghermite",
+            Self::Ghermite => "ghermite",
+        }
+    }
+}
+
+/// Evaluate panel marginal log-likelihood `ln integral f(y_i | u) phi(u) du`
+/// where `log_lik_fn(u)` returns `ln f(y_i | u)` for standard-normal random effect `u`.
+/// Supports nonadaptive `ghermite`, mean-only `aghermite`, and mean-variance
+/// adaptive `mvaghermite` (Liu-Pierce 1994 / Rabe-Hesketh et al. 2005).
+pub fn integrate_panel_1d<F>(rule: &GhRule, method: IntMethod, log_lik_fn: F) -> f64
+where
+    F: Fn(f64) -> f64,
+{
+    let q = rule.z.len();
+    let mut terms = Vec::with_capacity(q);
+    match method {
+        IntMethod::Ghermite => {
+            for k in 0..q {
+                terms.push(rule.log_w[k] + log_lik_fn(rule.z[k]));
+            }
+            log_sum_exp(&terms)
+        }
+        IntMethod::Aghermite | IntMethod::Mvaghermite => {
+            // Find posterior mode u_hat maximizing g(u) = log_lik_fn(u) - 0.5*u^2
+            // using damped Newton with central finite differences.
+            let g = |u: f64| log_lik_fn(u) - 0.5 * u * u;
+            let mut u_hat = 0.0_f64;
+            let mut g_cur = g(u_hat);
+            // Quick coarse search if starting near extreme likelihood
+            for cand in [-3.0, -1.5, 1.5, 3.0] {
+                let gc = g(cand);
+                if gc.is_finite() && gc > g_cur {
+                    u_hat = cand;
+                    g_cur = gc;
+                }
+            }
+            let h = 1e-4_f64;
+            let mut curv = 1.0_f64;
+            for _ in 0..25 {
+                let gp = g(u_hat + h);
+                let gm = g(u_hat - h);
+                if !gp.is_finite() || !gm.is_finite() || !g_cur.is_finite() {
+                    break;
+                }
+                let d1 = (gp - gm) / (2.0 * h);
+                let d2 = (gp - 2.0 * g_cur + gm) / (h * h);
+                let neg_d2 = -d2;
+                if neg_d2 > 1e-8 && neg_d2.is_finite() {
+                    curv = neg_d2;
+                }
+                let mut step = d1 / curv;
+                step = step.clamp(-3.0, 3.0);
+                if step.abs() < 1e-9 {
+                    break;
+                }
+                let mut alpha = 1.0;
+                let mut accepted = false;
+                while alpha > 1e-4 {
+                    let un = u_hat + alpha * step;
+                    let gn = g(un);
+                    if gn.is_finite() && gn >= g_cur - 1e-12 {
+                        u_hat = un;
+                        g_cur = gn;
+                        accepted = true;
+                        break;
+                    }
+                    alpha *= 0.5;
+                }
+                if !accepted {
+                    break;
+                }
+            }
+            let tau = match method {
+                IntMethod::Mvaghermite => {
+                    let gp = g(u_hat + h);
+                    let gm = g(u_hat - h);
+                    let d2 = (gp - 2.0 * g_cur + gm) / (h * h);
+                    let neg_d2 = if (-d2).is_finite() && -d2 > 1e-6 {
+                        -d2
+                    } else {
+                        1.0
+                    };
+                    (1.0 / neg_d2).sqrt().clamp(1e-3, 10.0)
+                }
+                _ => 1.0,
+            };
+            // integral exp(g(u)) / sqrt(2*pi) du
+            // with u = u_hat + tau * z_k = u_hat + sqrt(2) * tau * x_k:
+            // = tau * sum_k w_k/sqrt(pi) * exp(log_lik(u_k) - 0.5*u_k^2 + 0.5*z_k^2)
+            let log_tau = tau.ln();
+            for k in 0..q {
+                let zk = rule.z[k];
+                let uk = u_hat + tau * zk;
+                let val = log_tau + rule.log_w[k] + log_lik_fn(uk) - 0.5 * uk * uk + 0.5 * zk * zk;
+                terms.push(val);
+            }
+            log_sum_exp(&terms)
+        }
+    }
+}
+
+/// Snapshot stored by any quadrature-based RE estimator for `quadchk`.
+#[derive(Debug, Clone)]
+pub struct QuadchkSpec {
+    pub cmd: String,
+    pub depvar: String,
+    pub rhs_tokens: Vec<String>,
+    pub panel_var: String,
+    pub time_var: Option<String>,
+    pub mask: Vec<bool>,
+    pub offset_var: Option<String>,
+    pub offset_is_log: bool,
+    pub noconstant: bool,
+    pub intmethod: IntMethod,
+    pub intpoints: usize,
+    pub vce: VceMode,
+    pub extra_opts: HashMap<String, String>,
+    pub orig_ll: f64,
+    pub orig_param_names: Vec<String>,
+    pub orig_coefs: Vec<f64>,
+}
+
+/// Helper: symmetric 4-point finite-difference Hessian of a scalar log-likelihood `f`
+/// at parameter vector `theta`.
+#[allow(clippy::needless_range_loop)]
+pub fn numerical_hessian<F>(f: &F, theta: &[f64]) -> Vec<Vec<f64>>
+where
+    F: Fn(&[f64]) -> f64,
+{
+    let p = theta.len();
+    let f0 = f(theta);
+    let mut h = vec![0.0; p];
+    for i in 0..p {
+        h[i] = 1e-5 * (1.0 + theta[i].abs());
+    }
+    let mut hess = vec![vec![0.0; p]; p];
+    let mut t = theta.to_vec();
+    for i in 0..p {
+        t[i] = theta[i] + h[i];
+        let fp = f(&t);
+        t[i] = theta[i] - h[i];
+        let fm = f(&t);
+        t[i] = theta[i];
+        hess[i][i] = (fp - 2.0 * f0 + fm) / (h[i] * h[i]);
+    }
+    for i in 0..p {
+        for j in (i + 1)..p {
+            t[i] = theta[i] + h[i];
+            t[j] = theta[j] + h[j];
+            let fpp = f(&t);
+            t[j] = theta[j] - h[j];
+            let fpm = f(&t);
+            t[i] = theta[i] - h[i];
+            let fmm = f(&t);
+            t[j] = theta[j] + h[j];
+            let fmp = f(&t);
+            t[i] = theta[i];
+            t[j] = theta[j];
+            let hij = (fpp - fpm - fmp + fmm) / (4.0 * h[i] * h[j]);
+            hess[i][j] = hij;
+            hess[j][i] = hij;
+        }
+    }
+    hess
+}
+
+/// Central finite-difference gradient of scalar function `f` at `theta`.
+pub fn numerical_gradient<F>(f: &F, theta: &[f64]) -> Vec<f64>
+where
+    F: Fn(&[f64]) -> f64,
+{
+    let p = theta.len();
+    let mut g = vec![0.0; p];
+    let mut t = theta.to_vec();
+    for i in 0..p {
+        let hi = 1e-6 * (1.0 + theta[i].abs());
+        t[i] = theta[i] + hi;
+        let fp = f(&t);
+        t[i] = theta[i] - hi;
+        let fm = f(&t);
+        t[i] = theta[i];
+        g[i] = (fp - fm) / (2.0 * hi);
+    }
+    g
+}
+
+/// Maximize a smooth log-likelihood via BFGS (with diagonal scaling and Armijo
+/// backtracking), then optionally polish with damped Newton using numerical Hessian.
+#[allow(clippy::needless_range_loop)]
+pub fn maximize_bfgs<F>(f: &F, init: &[f64], max_iter: usize, tol: f64) -> (Vec<f64>, f64, usize)
+where
+    F: Fn(&[f64]) -> f64,
+{
+    let p = init.len();
+    let mut x = init.to_vec();
+    let mut fx = f(&x);
+    let mut grad = numerical_gradient(f, &x);
+    let mut inv_h = vec![vec![0.0; p]; p];
+    for i in 0..p {
+        inv_h[i][i] = 1.0;
+    }
+    let mut iters = 0usize;
+    for iter in 0..max_iter {
+        iters = iter + 1;
+        let gnorm = grad.iter().map(|g| g * g).sum::<f64>().sqrt();
+        if gnorm < tol {
+            break;
+        }
+        // Ascent direction d = inv_h * grad
+        let mut d = vec![0.0; p];
+        for i in 0..p {
+            for j in 0..p {
+                d[i] += inv_h[i][j] * grad[j];
+            }
+        }
+        let mut dg: f64 = d.iter().zip(grad.iter()).map(|(a, b)| a * b).sum();
+        if dg <= 0.0 || !dg.is_finite() {
+            d = grad.clone();
+            inv_h = vec![vec![0.0; p]; p];
+            for i in 0..p {
+                inv_h[i][i] = 1.0;
+            }
+            dg = d.iter().zip(grad.iter()).map(|(a, b)| a * b).sum();
+        }
+        let max_d = d.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        let mut alpha = if max_d > 5.0 { 5.0 / max_d } else { 1.0 };
+        let mut accepted = false;
+        let mut x_new = x.clone();
+        let mut f_new = fx;
+        while alpha > 1e-10 {
+            for i in 0..p {
+                x_new[i] = x[i] + alpha * d[i];
+            }
+            f_new = f(&x_new);
+            if f_new.is_finite() && f_new >= fx + 1e-4 * alpha * dg {
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            // Try plain gradient direction
+            let g_max = grad.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            alpha = if g_max > 1.0 { 1.0 / g_max } else { 1.0 };
+            while alpha > 1e-10 {
+                for i in 0..p {
+                    x_new[i] = x[i] + alpha * grad[i];
+                }
+                f_new = f(&x_new);
+                if f_new.is_finite() && f_new > fx {
+                    accepted = true;
+                    break;
+                }
+                alpha *= 0.5;
+            }
+        }
+        if !accepted {
+            break;
+        }
+        let grad_new = numerical_gradient(f, &x_new);
+        let s: Vec<f64> = (0..p).map(|i| x_new[i] - x[i]).collect();
+        let y: Vec<f64> = (0..p).map(|i| grad[i] - grad_new[i]).collect(); // -Δgrad for maximization
+        let sy: f64 = s.iter().zip(y.iter()).map(|(a, b)| a * b).sum();
+        if sy > 1e-12 && sy.is_finite() {
+            let mut hy = vec![0.0; p];
+            for i in 0..p {
+                for j in 0..p {
+                    hy[i] += inv_h[i][j] * y[j];
+                }
+            }
+            let yhy: f64 = y.iter().zip(hy.iter()).map(|(a, b)| a * b).sum();
+            let c1 = (sy + yhy) / (sy * sy);
+            for i in 0..p {
+                for j in 0..p {
+                    inv_h[i][j] += c1 * s[i] * s[j] - (hy[i] * s[j] + s[i] * hy[j]) / sy;
+                }
+            }
+        }
+        let step_norm = s.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let df = (f_new - fx).abs();
+        x = x_new;
+        fx = f_new;
+        grad = grad_new;
+        if step_norm < 1e-9 && df < 1e-9 * (1.0 + fx.abs()) {
+            break;
+        }
+    }
+    // Polish with 1-5 damped Newton steps using exact numerical Hessian
+    for _ in 0..5 {
+        let g = numerical_gradient(f, &x);
+        let gnorm = g.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if gnorm < 1e-7 {
+            break;
+        }
+        let h = numerical_hessian(f, &x);
+        let neg_h: Vec<Vec<f64>> = h
+            .iter()
+            .map(|r| r.iter().map(|&v| -v).collect())
+            .collect();
+        let Ok(inv) = invert_matrix(&neg_h) else {
+            break;
+        };
+        let mut step = vec![0.0; p];
+        for i in 0..p {
+            for j in 0..p {
+                step[i] += inv[i][j] * g[j];
+            }
+        }
+        let dir: f64 = step.iter().zip(g.iter()).map(|(a, b)| a * b).sum();
+        if dir <= 0.0 || !dir.is_finite() {
+            break;
+        }
+        let mut alpha = 1.0;
+        let mut improved = false;
+        while alpha > 1e-6 {
+            let xn: Vec<f64> = (0..p).map(|i| x[i] + alpha * step[i]).collect();
+            let fnv = f(&xn);
+            if fnv.is_finite() && fnv > fx {
+                x = xn;
+                fx = fnv;
+                improved = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !improved {
+            break;
+        }
+    }
+    (x, fx, iters)
+}
+
+/// Invert negative numerical Hessian to get OIM covariance matrix.
+pub fn oim_vcov<F>(f: &F, theta: &[f64]) -> Vec<Vec<f64>>
+where
+    F: Fn(&[f64]) -> f64,
+{
+    let h = numerical_hessian(f, theta);
+    let neg_h: Vec<Vec<f64>> = h
+        .iter()
+        .map(|r| r.iter().map(|&v| -v).collect())
+        .collect();
+    invert_matrix(&neg_h).unwrap_or_else(|_| vec![vec![0.0; theta.len()]; theta.len()])
+}
+
+/// Compute Stata-style linear interpolation percentile (for `xtdescribe` / `theta`).
+pub fn stata_quantile(sorted: &[f64], p: f64) -> f64 {
+    let n = sorted.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    if n == 1 {
+        return sorted[0];
+    }
+    // Stata's `summarize, detail` / `xtdescribe` percentile formula:
+    // np = p * n / 100; if integer, average sorted[np-1] and sorted[np], else sorted[floor(np)].
+    let np = p * (n as f64) / 100.0;
+    let rounded = np.round();
+    if (np - rounded).abs() < 1e-9 {
+        let k = rounded as usize;
+        if k == 0 {
+            sorted[0]
+        } else if k >= n {
+            sorted[n - 1]
+        } else {
+            0.5 * (sorted[k - 1] + sorted[k])
+        }
+    } else {
+        let k = np.floor() as usize;
+        sorted[k.min(n - 1)]
+    }
+}
+
+/// Format integer with thousands commas (e.g. `28534` -> `"28,534"`).
+pub fn fmt_commas(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Escape XML special characters for SVG output.
+pub fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}

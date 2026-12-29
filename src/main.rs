@@ -18,6 +18,7 @@ mod pkg;
 mod regression;
 mod repl;
 mod rng;
+mod xt;
 
 use std::env;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};

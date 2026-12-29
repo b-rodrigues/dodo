@@ -75,30 +75,37 @@ test_that("vce_options: Example 1 vce(jackknife), vce(bootstrap), and jackknife 
   expect_manual_num_approx(res, "JK_SE2", 0.0487858, tol = 1e-4)
 
   # Example 1b: vce(bootstrap, reps(300) seed(123) nodots)
+  # Observed coefficients, sample/group counts, log likelihood, and replication
+  # headers are exact. Bootstrap SEs, z/p/CIs, and Wald chi2 / Prob > chi2
+  # depend on Stata 19's internal MT64 seeding/bsample draw path (see
+  # tests/r/manual-base/test-018-rbootstrap.R), so Monte Carlo tolerances are
+  # used solely for those resampled variance quantities.
   sec_bs <- manual_section(res, "BS_START", "BS_END")
   expect_manual_output_match(sec_bs, "Conditional fixed-effects logistic regression")
   expect_manual_row_approx(sec_bs, ".*Number of obs\\s*=\\s*", 369, tol = 0, label = "bs N")
   expect_manual_row_approx(sec_bs, ".*Replications\\s*=\\s*", 300, tol = 0, label = "bs reps")
   expect_manual_row_approx(sec_bs, ".*Number of groups\\s*=\\s*", 66, tol = 0, label = "bs N_g")
-  expect_manual_row_approx(sec_bs, ".*Wald chi2\\(2\\)\\s*=\\s*", 9.26, tol = 1e-2, label = "bs chi2")
+  expect_manual_row_approx(sec_bs, ".*Wald chi2\\(2\\)\\s*=\\s*", 9.26, tol = 0.10 * 9.26, label = "bs chi2")
   expect_manual_row_approx(sec_bs, "^\\s*Log likelihood\\s*=\\s*", -123.41386, tol = 1e-4, label = "bs ll")
-  expect_manual_row_approx(sec_bs, ".*Prob > chi2\\s*=\\s*", 0.0097, tol = 1e-3, label = "bs Prob>chi2")
+  expect_manual_row_approx(sec_bs, ".*Prob > chi2\\s*=\\s*", 0.0097, tol = 0.005, label = "bs Prob>chi2")
   expect_manual_output_match(sec_bs, "\\(Replications based on 66 clusters in id\\)")
   expect_manual_output_match(sec_bs, "Bootstrap")
   expect_manual_output_match(sec_bs, "Normal-based")
-  expect_manual_row_approx(sec_bs, "^\\s*x1\\s+(?:[|│]\\s*)?", c(0.653363,  0.307093,  2.13, 0.033,  0.0514717, 1.255254),  tol = 1e-3, label = "bs x1")
-  expect_manual_row_approx(sec_bs, "^\\s*x2\\s+(?:[|│]\\s*)?", c(0.0659169, 0.0477384, 1.38, 0.167, -0.0276486, 0.1594824), tol = 1e-3, label = "bs x2")
+  expect_manual_row_approx(sec_bs, "^\\s*x1\\s+(?:[|│]\\s*)?", c(0.653363,  0.307093,  2.13, 0.033,  0.0514717, 1.255254),
+                           tol = c(1e-3, 0.05 * 0.307093, 0.15, 0.015, 0.05, 0.05), label = "bs x1")
+  expect_manual_row_approx(sec_bs, "^\\s*x2\\s+(?:[|│]\\s*)?", c(0.0659169, 0.0477384, 1.38, 0.167, -0.0276486, 0.1594824),
+                           tol = c(1e-3, 0.05 * 0.0477384, 0.15, 0.025, 0.01, 0.01), label = "bs x2")
 
   expect_manual_num_approx(res, "BS_N", 369, tol = 0)
   expect_manual_num_approx(res, "BS_NG", 66, tol = 0)
   expect_manual_num_approx(res, "BS_LL", -123.41386, tol = 1e-4)
-  expect_manual_num_approx(res, "BS_CHI2", 9.26, tol = 1e-2)
-  expect_manual_num_approx(res, "BS_P", 0.0097, tol = 1e-3)
+  expect_manual_num_approx(res, "BS_CHI2", 9.26, tol = 0.10 * 9.26)
+  expect_manual_num_approx(res, "BS_P", 0.0097, tol = 0.005)
   expect_manual_num_approx(res, "BS_REPS", 300, tol = 0)
   expect_manual_num_approx(res, "BS_B1", 0.653363, tol = 1e-4)
-  expect_manual_num_approx(res, "BS_SE1", 0.307093, tol = 1e-4)
+  expect_manual_num_approx(res, "BS_SE1", 0.307093, tol = 0.05 * 0.307093)
   expect_manual_num_approx(res, "BS_B2", 0.0659169, tol = 1e-4)
-  expect_manual_num_approx(res, "BS_SE2", 0.0477384, tol = 1e-4)
+  expect_manual_num_approx(res, "BS_SE2", 0.0477384, tol = 0.05 * 0.0477384)
 
   # Technical note: jackknife prefix command replicates vce(jackknife)
   sec_pre <- manual_section(res, "JKPRE_START", "JKPRE_END")

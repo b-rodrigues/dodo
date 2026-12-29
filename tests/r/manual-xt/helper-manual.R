@@ -37,7 +37,7 @@ manual_section <- function(res, start_marker, end_marker = NULL) {
     to <- length(res$lines)
   } else {
     ends <- grep(paste0("^", end_marker, "$"), res$lines)
-    ends <- ends[ends > from]
+    ends <- ends[ends >= from]
     to <- if (length(ends) == 0L) length(res$lines) else ends[[1]] - 1L
   }
   lines <- if (from <= to) res$lines[from:to] else character()

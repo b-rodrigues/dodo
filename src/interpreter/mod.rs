@@ -61,6 +61,7 @@ mod dm_utils;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
+mod xt;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -447,6 +448,7 @@ pub struct Interpreter {
     default_level: f64,
     default_clevel: f64,
     last_bayes: Option<crate::bayes::BayesResult>,
+    last_quadchk: Option<crate::xt::QuadchkSpec>,
     active_irf_file: Option<PathBuf>,
     bayes_irf_sets: HashMap<String, bayes_cmds::BayesIrfSet>,
     active_version: f64,
@@ -576,6 +578,7 @@ impl Interpreter {
             default_level: 95.0,
             default_clevel: 95.0,
             last_bayes: None,
+            last_quadchk: None,
             active_irf_file: None,
             bayes_irf_sets: HashMap::new(),
             active_version,
@@ -2074,12 +2077,14 @@ impl Interpreter {
                     .characteristics
                     .iter()
                     .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TStvar")
+                    .or_else(|| dataset.characteristics.iter().find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "tis"))
                     .map(|c| c.value().trim().to_string())
                     .filter(|s| !s.is_empty());
                 self.panel_var = dataset
                     .characteristics
                     .iter()
                     .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TSpanel")
+                    .or_else(|| dataset.characteristics.iter().find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "iis"))
                     .map(|c| c.value().trim().to_string())
                     .filter(|s| !s.is_empty());
                 self.globals
@@ -4030,7 +4035,31 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtdescribe" | "xtdescrib" | "xtdescri" | "xtdescr" | "xtdesc" | "xtdes" => {
-                self.exec_xtdescribe(rest, quiet)?;
+                self.exec_xtdescribe_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtsum" | "xtsu" => {
+                self.exec_xtsum(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xttab" | "xtta" => {
+                self.exec_xttab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xttrans" | "xttran" | "xttra" | "xttr" => {
+                self.exec_xttrans(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtdata" | "xtdat" | "xtda" => {
+                self.exec_xtdata(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtline" | "xtlin" | "xtli" => {
+                self.exec_xtline(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "quadchk" | "quadch" | "quadc" => {
+                self.exec_quadchk(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "tabstat" => {
