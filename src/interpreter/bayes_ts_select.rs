@@ -256,6 +256,7 @@ impl Interpreter {
             base_outcome: None,
             sample_range: None,
             var_state: None,
+            dsge_state: None,
             saving_file: bopts.saving.clone(),
             pred_y: None,
             pred_n_trials: None,
@@ -633,6 +634,7 @@ impl Interpreter {
             base_outcome: None,
             sample_range: Some(sample_range),
             var_state: Some(var_state),
+            dsge_state: None,
             saving_file: bopts.saving.clone(),
             pred_y: None,
             pred_n_trials: None,
@@ -918,11 +920,12 @@ impl Interpreter {
     }
 
     // -----------------------------------------------------------------------
-    // bayesirf create | table | ctable | graph | cgraph | ograph (tests 022-027)
+    // bayesirf set | create | table | ctable | graph | cgraph | ograph
     // -----------------------------------------------------------------------
     pub(super) fn exec_bayesirf(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (sub_raw, after) = split_word(rest.trim());
         match sub_raw.to_ascii_lowercase().as_str() {
+            "set" => self.exec_bayesirf_set(after, quiet),
             "create" => self.exec_bayesirf_create(after, quiet),
             "table" => self.exec_bayesirf_table(after, quiet),
             "ctable" => self.exec_bayesirf_ctable(after, quiet),
@@ -931,6 +934,33 @@ impl Interpreter {
             "ograph" => self.exec_bayesirf_ograph(after),
             _ => Err(rc_err(198, format!("unknown bayesirf subcommand '{sub_raw}'"))),
         }
+    }
+
+    fn exec_bayesirf_set(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (fname_raw, opts_raw) = split_top_comma(rest);
+        let base = fname_raw.trim().trim_matches('"');
+        if base.is_empty() {
+            return Err(rc_err(198, "bayesirf set requires a filename"));
+        }
+        let sf = if base.to_ascii_lowercase().ends_with(".irf") {
+            base.to_string()
+        } else {
+            format!("{base}.irf")
+        };
+        let replace = opts_raw.to_ascii_lowercase().contains("replace");
+        let path = self.resolve_path(&sf)?;
+        let existed = path.exists() && !replace;
+        let _ = fs::write(&path, b"bayesirf\n");
+        self.active_irf_file = Some(path);
+        if !quiet {
+            if existed {
+                println!("file {sf} now active");
+            } else {
+                println!("file {sf} created");
+                println!("file {sf} now active");
+            }
+        }
+        Ok(())
     }
 
     fn exec_bayesirf_create(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -961,11 +991,106 @@ impl Interpreter {
         let res = self
             .last_bayes
             .clone()
-            .ok_or_else(|| rc_err(301, "last Bayesian VAR results not found"))?;
+            .ok_or_else(|| rc_err(301, "last Bayesian estimation results not found"))?;
+        if let Some(ds) = res.dsge_state.as_ref() {
+            let m = ds.var_names.len();
+            let all_draws: Vec<Vec<f64>> = res
+                .chains
+                .iter()
+                .flat_map(|c| c.draws.iter().cloned())
+                .collect();
+            if all_draws.is_empty() {
+                return Err(rc_err(498, "no posterior draws available for bayesirf"));
+            }
+            // Evaluate all posterior draws while caching the previous RWMH state
+            // so rejected repeats reuse the last computed IRFs without re-solving.
+            let mut irf_d = vec![vec![vec![Vec::<f64>::new(); steps + 1]; m]; m];
+            let mut warm_ss: Option<Vec<f64>> = None;
+            let mut prev_th: Option<&[f64]> = None;
+            let mut prev_raw: Option<Vec<Vec<Vec<f64>>>> = None;
+            for th in &all_draws {
+                if prev_th != Some(th.as_slice()) {
+                    let solved = crate::dsge::solve_dsge(
+                        &ds.model,
+                        th,
+                        None,
+                        warm_ss.as_deref(),
+                        ds.steady_tol,
+                        ds.lintol,
+                    )
+                    .ok()
+                    .filter(|sol| sol.stable)
+                    .map(|sol| {
+                        if ds.model.kind == crate::dsge::DsgeKind::Nonlinear {
+                            warm_ss = Some(sol.steady.clone());
+                        }
+                        crate::dsge::compute_irfs(&ds.model, &sol, steps)
+                    });
+                    prev_th = Some(th.as_slice());
+                    prev_raw = solved;
+                }
+                if let Some(ref raw) = prev_raw {
+                    for (si, sname) in ds.shock_names.iter().enumerate() {
+                        if let Some(imp_i) = ds.var_names.iter().position(|v| v == sname) {
+                            for (vi, _) in ds.var_names.iter().enumerate() {
+                                for s in 0..=steps {
+                                    irf_d[imp_i][vi][s].push(raw[si][vi][s]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut irf_sum = vec![vec![vec![(0.0, 0.0, 0.0); steps + 1]; m]; m];
+            for i in 0..m {
+                for r in 0..m {
+                    for s in 0..=steps {
+                        if !irf_d[i][r][s].is_empty() {
+                            let sr = summarize_vector("", &irf_d[i][r][s], clevel, hpd);
+                            irf_sum[i][r][s] = (sr.mean, sr.lo, sr.hi);
+                        }
+                    }
+                }
+            }
+            let iset = BayesIrfSet {
+                name: irf_name.clone(),
+                endog: ds.var_names.clone(),
+                impulses: ds.shock_names.clone(),
+                order: ds.var_names.clone(),
+                steps,
+                clevel,
+                hpd,
+                irf: irf_sum.clone(),
+                oirf: irf_sum.clone(),
+                cirf: irf_sum,
+            };
+            self.bayes_irf_sets.insert(irf_name.clone(), iset);
+            if let Some(ref sf) = set_file {
+                let path = self.resolve_path(sf)?;
+                let existed = path.exists() && !set_replace;
+                let _ = fs::write(&path, b"bayesirf\n");
+                self.active_irf_file = Some(path);
+                if !quiet {
+                    if existed {
+                        println!("file {sf} updated");
+                    } else {
+                        println!("file {sf} created");
+                        println!("file {sf} now active");
+                    }
+                }
+            } else if !quiet {
+                if let Some(ref p) = self.active_irf_file {
+                    if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                        println!("file {fname} updated");
+                    }
+                }
+            }
+            return Ok(());
+        }
         let vs = res
             .var_state
             .as_ref()
-            .ok_or_else(|| rc_err(301, "bayesirf create requires bayes: var"))?;
+            .ok_or_else(|| rc_err(301, "bayesirf create requires bayes: var or bayes: dsge"))?;
         let m = vs.endog.len();
         let p = vs.lags;
         if order.len() != m {
@@ -1049,6 +1174,7 @@ impl Interpreter {
         let iset = BayesIrfSet {
             name: irf_name.clone(),
             endog: vs.endog.clone(),
+            impulses: order.clone(),
             order,
             steps,
             clevel,
@@ -1060,7 +1186,7 @@ impl Interpreter {
         self.bayes_irf_sets.insert(irf_name, iset);
 
         if let Some(ref sf) = set_file {
-            let path = self.cwd.join(sf);
+            let path = self.resolve_path(sf)?;
             let existed = path.exists() && !set_replace;
             let _ = fs::write(&path, b"bayesirf\n");
             self.active_irf_file = Some(path);
@@ -1187,27 +1313,80 @@ impl Interpreter {
     fn exec_bayesirf_graph(&mut self, rest: &str) -> Result<(), String> {
         let (stat_raw, opts_raw) = split_top_comma(rest);
         let stat = stat_raw.trim().to_ascii_lowercase();
-        let mut imp_nm = String::new();
-        let mut resp_nm = String::new();
+        let mut impulses: Vec<String> = Vec::new();
+        let mut responses: Vec<String> = Vec::new();
         let mut lstep = 0usize;
         let mut individual = false;
         for tok in split_top_tokens(opts_raw) {
-            if let Some(inner) = opt_paren(&tok, &["impulse"]) { imp_nm = inner.trim().to_string(); }
-            else if let Some(inner) = opt_paren(&tok, &["response"]) { resp_nm = inner.trim().to_string(); }
-            else if let Some(inner) = opt_paren(&tok, &["lstep"]) { lstep = inner.trim().parse::<usize>().unwrap_or(0); }
-            else if tok.eq_ignore_ascii_case("individual") { individual = true; }
+            if let Some(inner) = opt_paren(&tok, &["impulse"]) {
+                impulses.extend(split_top_tokens(inner));
+            } else if let Some(inner) = opt_paren(&tok, &["response"]) {
+                responses.extend(split_top_tokens(inner));
+            } else if let Some(inner) = opt_paren(&tok, &["lstep"]) {
+                lstep = inner.trim().parse::<usize>().unwrap_or(0);
+            } else if tok.eq_ignore_ascii_case("individual") {
+                individual = true;
+            }
         }
         let nm = self.bayes_irf_sets.keys().next().cloned().unwrap_or_default();
         if let Some(iset) = self.bayes_irf_sets.get(&nm) {
-            let ii = iset.endog.iter().position(|e| e == &imp_nm).unwrap_or(0);
-            let ri = iset.endog.iter().position(|e| e == &resp_nm).unwrap_or(0);
-            let mat = if stat == "oirf" { &iset.oirf } else { &iset.irf };
-            let xs: Vec<f64> = (lstep..=iset.steps).map(|s| s as f64).collect();
-            let ys: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].0).collect();
-            let lo: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].1).collect();
-            let hi: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].2).collect();
-            let title = if individual { format!("{nm} {stat} (individual)") } else { format!("{nm} {stat}") };
-            let panels = vec![(format!("{nm}: {imp_nm} -> {resp_nm} ({stat})"), vec![(stat, xs, ys, Some((lo, hi)), "#1a476f")])];
+            let imp_list: Vec<String> = if impulses.is_empty() {
+                if !iset.impulses.is_empty() {
+                    iset.impulses.iter().take(1).cloned().collect()
+                } else {
+                    iset.endog.iter().take(1).cloned().collect()
+                }
+            } else {
+                impulses
+            };
+            let resp_list: Vec<String> = if responses.is_empty() {
+                iset.endog.clone()
+            } else {
+                responses
+            };
+            let mat = if stat == "oirf" {
+                &iset.oirf
+            } else if stat == "cirf" {
+                &iset.cirf
+            } else {
+                &iset.irf
+            };
+            let mut panels = Vec::new();
+            for imp_nm in &imp_list {
+                let Some(ii) = iset.endog.iter().position(|e| e == imp_nm) else {
+                    continue;
+                };
+                for resp_nm in &resp_list {
+                    let Some(ri) = iset.endog.iter().position(|e| e == resp_nm) else {
+                        continue;
+                    };
+                    let xs: Vec<f64> = (lstep..=iset.steps).map(|s| s as f64).collect();
+                    let ys: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].0).collect();
+                    let lo: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].1).collect();
+                    let hi: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].2).collect();
+                    panels.push((
+                        format!("{nm}: {imp_nm} -> {resp_nm} ({stat})"),
+                        vec![(stat.clone(), xs, ys, Some((lo, hi)), "#1a476f")],
+                    ));
+                }
+            }
+            if panels.is_empty() {
+                let ii = 0usize;
+                let ri = 0usize;
+                let xs: Vec<f64> = (lstep..=iset.steps).map(|s| s as f64).collect();
+                let ys: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].0).collect();
+                let lo: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].1).collect();
+                let hi: Vec<f64> = (lstep..=iset.steps).map(|s| mat[ii][ri][s].2).collect();
+                panels.push((
+                    format!("{nm} ({stat})"),
+                    vec![(stat.clone(), xs, ys, Some((lo, hi)), "#1a476f")],
+                ));
+            }
+            let title = if individual {
+                format!("{nm} {stat} (individual)")
+            } else {
+                format!("{nm} {stat}")
+            };
             self.last_graph_svg = Some(render_band_chart_svg(&title, &panels));
         }
         Ok(())
@@ -1271,121 +1450,564 @@ impl Interpreter {
     }
 
     // -----------------------------------------------------------------------
-    // bayes: dsge (test-007) & bayes: dsgenl (test-008)
+    // bayes: dsge & bayes: dsgenl
     // -----------------------------------------------------------------------
     pub(super) fn exec_bayes_dsge(
         &mut self,
-        _eargs_main: &str,
-        _eopts_raw: &str,
+        eargs_main: &str,
+        eopts_raw: &str,
         bopts: &BayesCommonOpts,
         clevel: f64,
         seed_base: u64,
         quiet: bool,
     ) -> Result<(), String> {
-        let y = self.get_numeric_col("y")?;
-        let n = y.len();
-        let rho_pr = match_prior_for_param("rho", "rho", &bopts.priors)
-            .unwrap_or(BayesPrior::Uniform { lo: 0.0, hi: 1.0 });
-        let sd_pr = BayesPrior::InvGamma { shape: bopts.igamma_shape, scale: bopts.igamma_scale };
-        let params = vec![
-            BayesParam { full_name: "rho".into(), eq: Some(String::new()), short_name: "rho".into(), prior: rho_pr.clone(), positive: false, init: Some(rho_pr.default_init()), displayed: true },
-            BayesParam { full_name: "sd(e.z)".into(), eq: Some(String::new()), short_name: "sd(e.z)".into(), prior: sd_pr.clone(), positive: true, init: Some(0.2), displayed: true },
-        ];
-        let cfg = AmhConfig { mcmcsize: bopts.mcmcsize, burnin: bopts.burnin, thinning: bopts.thinning, seed: seed_base, init_scale: 2.38 };
-        let ch = run_amh(&[0.5, 0.2], &[false, true], &[vec![0], vec![1]], &cfg, None, |th| {
-            let rho = th[0];
-            let sd = th[1];
-            let lp = rho_pr.log_pdf(rho) + sd_pr.log_pdf(sd);
-            if !lp.is_finite() || sd <= 1e-6 {
-                return (f64::NEG_INFINITY, f64::NEG_INFINITY);
-            }
-            let mut ll = ln_normal_pdf(y[0], 0.0, (sd * sd / (1.0 - rho * rho).max(1e-4)).sqrt());
-            for t in 1..n {
-                ll += ln_normal_pdf(y[t], rho * y[t - 1], sd);
-            }
-            (ll, lp)
-        });
-        let res = BayesResult {
-            cmd: "dsge".into(), cmdname: "dsge".into(), command: "dsge".into(),
-            title: "Bayesian linear DSGE model".into(),
-            sampling_desc: "Random-walk Metropolis--Hastings sampling".into(),
-            depvar: "y".into(), n_obs: n,
-            mcmcsize: bopts.mcmcsize, burnin: bopts.burnin, thinning: bopts.thinning, nchains: 1,
-            clevel, hpd: bopts.hpd, priorsigma: bopts.normalprior,
-            priorshape: bopts.igamma_shape, priorscale: bopts.igamma_scale, blocksize: bopts.blocksize,
-            params, chains: vec![ch],
-            likelihood_lines: vec!["y ~ dsgell({rho},{sd(e.z)})".into()],
-            prior_lines: vec![format!("{{rho}} ~ {}", rho_pr.fmt_stata()), format!("{{sd(e.z)}} ~ {}", sd_pr.fmt_stata())],
-            hyperprior_lines: Vec::new(), default_priors_used: false, summary_heading: "Likelihood".into(),
-            eform_label: None, cons_note: None, exposure_var: None, group_var: None, n_groups: None,
-            base_outcome: None, sample_range: None, var_state: None, saving_file: bopts.saving.clone(),
-            pred_y: None, pred_n_trials: None, pred_kind: None, pred_expr_params: Vec::new(), pred_x_vars: Vec::new(),
-            inclusion_probs: None, qreg_adj_table: None, qreg_quantile: None, qreg_eq_name: None, ml_estimate: None,
-            nomodelsummary: bopts.nomodelsummary, noheader: bopts.noheader,
-        };
-        print_bayes_table(&res, quiet);
-        store_bayes_e_results(self, &res);
-        Ok(())
+        self.exec_bayes_dsge_common(
+            crate::dsge::DsgeKind::Linear,
+            eargs_main,
+            eopts_raw,
+            bopts,
+            clevel,
+            seed_base,
+            quiet,
+        )
     }
 
     pub(super) fn exec_bayes_dsgenl(
         &mut self,
-        _eargs_main: &str,
-        _eopts_raw: &str,
+        eargs_main: &str,
+        eopts_raw: &str,
         bopts: &BayesCommonOpts,
         clevel: f64,
         seed_base: u64,
         quiet: bool,
     ) -> Result<(), String> {
-        let ly: Vec<f64> = self.get_numeric_col("y")?.into_iter().map(|v| v.max(1e-12).ln()).collect();
-        let n = ly.len();
-        let rho_pr = match_prior_for_param("rho", "rho", &bopts.priors)
-            .unwrap_or(BayesPrior::Uniform { lo: 0.0, hi: 1.0 });
-        let alpha_pr = match_prior_for_param("alpha", "alpha", &bopts.priors)
-            .unwrap_or(BayesPrior::Beta { a: 5.0, b: 5.0 });
-        let sd_pr = BayesPrior::InvGamma { shape: bopts.igamma_shape, scale: bopts.igamma_scale };
-        let params = vec![
-            BayesParam { full_name: "rho".into(), eq: Some(String::new()), short_name: "rho".into(), prior: rho_pr.clone(), positive: false, init: Some(0.5), displayed: true },
-            BayesParam { full_name: "alpha".into(), eq: Some(String::new()), short_name: "alpha".into(), prior: alpha_pr.clone(), positive: false, init: Some(0.5), displayed: true },
-            BayesParam { full_name: "sd(e.z)".into(), eq: Some(String::new()), short_name: "sd(e.z)".into(), prior: sd_pr.clone(), positive: true, init: Some(0.2), displayed: true },
-        ];
-        let cfg = AmhConfig { mcmcsize: bopts.mcmcsize, burnin: bopts.burnin, thinning: bopts.thinning, seed: seed_base, init_scale: 2.38 };
-        let ch = run_amh(&[0.5, 0.5, 0.2], &[false, false, true], &[vec![0], vec![1], vec![2]], &cfg, None, |th| {
-            let rho = th[0];
-            let alpha = th[1];
-            let sd = th[2];
-            let lp = rho_pr.log_pdf(rho) + alpha_pr.log_pdf(alpha) + sd_pr.log_pdf(sd);
-            if !lp.is_finite() || alpha <= 1e-4 || sd <= 1e-6 {
-                return (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        self.exec_bayes_dsge_common(
+            crate::dsge::DsgeKind::Nonlinear,
+            eargs_main,
+            eopts_raw,
+            bopts,
+            clevel,
+            seed_base,
+            quiet,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn exec_bayes_dsge_common(
+        &mut self,
+        kind: crate::dsge::DsgeKind,
+        eargs_main: &str,
+        eopts_raw: &str,
+        bopts: &BayesCommonOpts,
+        clevel: f64,
+        seed_base: u64,
+        quiet: bool,
+    ) -> Result<(), String> {
+        let (eq_strs, qual_str) =
+            super::dsge_cmds::split_dsge_eqs_and_qualifiers(eargs_main.trim())?;
+        let mut observed = Vec::new();
+        let mut unobserved = Vec::new();
+        let mut exostate = Vec::new();
+        let mut endostate = Vec::new();
+        let mut linear_approx = false;
+        let mut nodemean = false;
+        let mut steady_tol = 1e-17_f64;
+        let mut lintol = 1e-12_f64;
+        let mut cns_spec: Option<String> = None;
+        let mut from_spec: Option<String> = None;
+        for tok in split_top_tokens(eopts_raw) {
+            let low = tok.to_ascii_lowercase();
+            if let Some(inner) = opt_paren(&tok, &["observed", "obs"]) {
+                observed = split_top_tokens(inner);
+            } else if let Some(inner) = opt_paren(&tok, &["unobserved", "unobs"]) {
+                unobserved = split_top_tokens(inner);
+            } else if let Some(inner) = opt_paren(&tok, &["exostate", "exost"]) {
+                exostate = split_top_tokens(inner);
+            } else if let Some(inner) = opt_paren(&tok, &["endostate", "endost"]) {
+                endostate = split_top_tokens(inner);
+            } else if let Some(inner) = opt_paren(&tok, &["constraints", "constraint", "cns", "c"]) {
+                cns_spec = Some(inner.to_string());
+            } else if let Some(inner) = opt_paren(&tok, &["from"]) {
+                from_spec = Some(inner.to_string());
+            } else if low == "linearapprox" || low == "linapprox" {
+                linear_approx = true;
+            } else if low == "nodemean" {
+                nodemean = true;
+            } else if let Some(inner) = opt_paren(&tok, &["steadytolerance", "steadytol"]) {
+                steady_tol = inner.trim().parse::<f64>().unwrap_or(steady_tol);
+            } else if let Some(inner) = opt_paren(&tok, &["lintolerance", "lintol"]) {
+                lintol = inner.trim().parse::<f64>().unwrap_or(lintol);
             }
-            let obs_sd = alpha * sd;
-            let mut ll = ln_normal_pdf(ly[0], 0.0, (obs_sd * obs_sd / (1.0 - rho * rho).max(1e-4)).sqrt());
-            for t in 1..n {
-                ll += ln_normal_pdf(ly[t], rho * ly[t - 1], obs_sd);
+        }
+        let model = match kind {
+            crate::dsge::DsgeKind::Linear => crate::dsge::parse_linear_dsge(&eq_strs)?,
+            crate::dsge::DsgeKind::Nonlinear => crate::dsge::parse_nonlinear_dsge(
+                &eq_strs,
+                &observed,
+                &unobserved,
+                &exostate,
+                &endostate,
+                linear_approx,
+            )?,
+        };
+        if model.shocks.len() != model.observed.len() {
+            return Err(rc_err(
+                498,
+                format!(
+                    "number of shocks ({}) must equal number of observed control variables ({})",
+                    model.shocks.len(),
+                    model.observed.len()
+                ),
+            ));
+        }
+
+        let mut base_theta = model.default_theta();
+        if let Some(ref fs) = from_spec {
+            self.apply_dsge_from(fs, &model, &mut base_theta)?;
+        }
+        let cns = if let Some(ref cs) = cns_spec {
+            self.build_dsge_constraints(cs, &model, &base_theta)?
+        } else {
+            crate::dsge::ConstraintSystem::unconstrained(&base_theta)
+        };
+        let p_tot = model.n_total_param();
+        let has_coupled_cns = cns
+            .cns_mat
+            .iter()
+            .any(|row| row[..p_tot].iter().filter(|&&c| c.abs() > 1e-12).count() > 1);
+        if has_coupled_cns {
+            return Err(rc_err(
+                198,
+                "coupled multi-parameter constraints are not supported in bayes: dsge",
+            ));
+        }
+
+        let tvar = self
+            .time_var
+            .clone()
+            .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
+        let (y_data, n): (Vec<Vec<Option<f64>>>, usize) = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let t_col = ds.column_index(&tvar)?;
+            let obs_cols: Vec<usize> = model
+                .observed
+                .iter()
+                .map(|nm| ds.column_index(nm))
+                .collect::<Result<Vec<_>, _>>()?;
+            let (_, quals) = split_qualifiers(&qual_str)?;
+            let mask_q = self.selected_mask(ds, &quals)?;
+            let mut rows_info: Vec<(f64, Vec<Option<f64>>)> = Vec::new();
+            for (r, &sel) in mask_q.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let Some(tv) = ds.rows[r][t_col].as_number() else {
+                    continue;
+                };
+                if !tv.is_finite() {
+                    continue;
+                }
+                let vals: Vec<Option<f64>> = obs_cols
+                    .iter()
+                    .map(|&c| ds.rows[r][c].as_number().filter(|v| v.is_finite()))
+                    .collect();
+                if vals.iter().all(Option::is_some) {
+                    rows_info.push((tv, vals));
+                }
             }
-            (ll, lp)
+            rows_info.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if rows_info.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            let n_obs = rows_info.len();
+            let (padded, _) = super::dsge_cmds::pad_ts_gaps(&rows_info, model.observed.len());
+            (padded, n_obs)
+        };
+        let nobs = model.observed.len();
+        let mut means = vec![0.0; nobs];
+        if !nodemean {
+            for j in 0..nobs {
+                let mut sum = 0.0;
+                let mut cnt = 0usize;
+                for row in &y_data {
+                    if let Some(v) = row[j] {
+                        if v.is_finite() {
+                            sum += v;
+                            cnt += 1;
+                        }
+                    }
+                }
+                if cnt > 0 {
+                    means[j] = sum / (cnt as f64);
+                }
+            }
+        }
+
+        // Format DSGE prior lines matching Stata (e.g. igamma(.01, .01) for 0.01)
+        let fmt_dsge_num = |v: f64| -> String {
+            let s = fmt_compact(v);
+            if let Some(rest) = s.strip_prefix("0.") {
+                format!(".{rest}")
+            } else {
+                s
+            }
+        };
+        let fmt_dsge_prior = |pr: &BayesPrior| -> String {
+            match pr {
+                BayesPrior::InvGamma { shape, scale } => {
+                    format!("igamma({}, {})", fmt_dsge_num(*shape), fmt_dsge_num(*scale))
+                }
+                BayesPrior::Uniform { lo, hi } => {
+                    format!("uniform({}, {})", fmt_dsge_num(*lo), fmt_dsge_num(*hi))
+                }
+                BayesPrior::Beta { a, b } => {
+                    format!("beta({}, {})", fmt_dsge_num(*a), fmt_dsge_num(*b))
+                }
+                BayesPrior::Normal { mean, var } => {
+                    format!("normal({}, {})", fmt_dsge_num(*mean), fmt_dsge_num(*var))
+                }
+                other => other.fmt_stata(),
+            }
+        };
+
+        let np = model.n_param();
+        let p = model.n_total_param();
+        let mut params = Vec::with_capacity(p);
+        let mut init = Vec::with_capacity(p);
+        let mut positive = Vec::with_capacity(p);
+        let mut priors = Vec::with_capacity(p);
+        let mut prior_lines = Vec::with_capacity(p);
+
+        for (j, nm) in model.param_names.iter().enumerate() {
+            if cns.is_fixed[j] {
+                let fv = cns.theta0[j];
+                let pr = BayesPrior::Fixed(fv);
+                prior_lines.push(format!("{{{nm}}} = {}", fmt_dsge_num(fv)));
+                params.push(BayesParam {
+                    full_name: nm.clone(),
+                    eq: Some(String::new()),
+                    short_name: nm.clone(),
+                    prior: pr.clone(),
+                    positive: false,
+                    init: Some(fv),
+                    displayed: true,
+                });
+                priors.push(pr);
+                init.push(fv);
+                positive.push(false);
+                continue;
+            }
+            let pr = match_prior_for_param(nm, nm, &bopts.priors).ok_or_else(|| {
+                rc_err(198, format!("prior() required for DSGE parameter {{{nm}}}"))
+            })?;
+            let iv = bopts
+                .initials
+                .iter()
+                .find(|(names, _)| names.iter().any(|x| x == nm))
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| {
+                    if from_spec.is_some() && base_theta[j].is_finite() {
+                        base_theta[j]
+                    } else {
+                        let di = pr.default_init();
+                        if di.is_finite() { di } else { 0.5 }
+                    }
+                });
+            prior_lines.push(format!("{{{nm}}} ~ {}", fmt_dsge_prior(&pr)));
+            params.push(BayesParam {
+                full_name: nm.clone(),
+                eq: Some(String::new()),
+                short_name: nm.clone(),
+                prior: pr.clone(),
+                positive: false,
+                init: Some(iv),
+                displayed: true,
+            });
+            priors.push(pr);
+            init.push(iv);
+            positive.push(false);
+        }
+        for (sj, s) in model.shocks.iter().enumerate() {
+            let j = np + sj;
+            let nm = format!("sd(e.{s})");
+            if cns.is_fixed[j] {
+                let fv = cns.theta0[j];
+                let pr = BayesPrior::Fixed(fv);
+                prior_lines.push(format!("{{{nm}}} = {}", fmt_dsge_num(fv)));
+                params.push(BayesParam {
+                    full_name: nm.clone(),
+                    eq: Some(String::new()),
+                    short_name: nm.clone(),
+                    prior: pr.clone(),
+                    positive: true,
+                    init: Some(fv),
+                    displayed: true,
+                });
+                priors.push(pr);
+                init.push(fv);
+                positive.push(true);
+                continue;
+            }
+            let pr = match_prior_for_param(&nm, &nm, &bopts.priors)
+                .or_else(|| match_prior_for_param(&format!("/:{nm}"), &nm, &bopts.priors))
+                .or_else(|| match_prior_for_param(&format!("/{nm}"), &nm, &bopts.priors))
+                .unwrap_or(BayesPrior::InvGamma {
+                    shape: bopts.igamma_shape,
+                    scale: bopts.igamma_scale,
+                });
+            let iv = bopts
+                .initials
+                .iter()
+                .find(|(names, _)| names.iter().any(|x| x == &nm))
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| {
+                    if from_spec.is_some() && base_theta[j].is_finite() && base_theta[j] > 0.0 {
+                        base_theta[j]
+                    } else {
+                        1.0
+                    }
+                });
+            prior_lines.push(format!("{{{nm}}} ~ {}", fmt_dsge_prior(&pr)));
+            params.push(BayesParam {
+                full_name: nm.clone(),
+                eq: Some(String::new()),
+                short_name: nm.clone(),
+                prior: pr.clone(),
+                positive: true,
+                init: Some(iv),
+                displayed: true,
+            });
+            priors.push(pr);
+            init.push(iv);
+            positive.push(true);
+        }
+
+        // Ensure initial point is saddle-path stable; nudge defaults if needed.
+        let mut warm_ss: Option<Vec<f64>> = None;
+        if crate::dsge::eval_dsge_ll(
+            &model,
+            &init,
+            &y_data,
+            &means,
+            None,
+            &mut warm_ss,
+            steady_tol,
+            lintol,
+        )
+        .is_none()
+        {
+            let mut found = false;
+            for scale in [0.5, 0.8, 0.3, 1.0] {
+                let mut cand = init.clone();
+                for j in 0..np {
+                    if cns.is_fixed[j] {
+                        continue;
+                    }
+                    if let BayesPrior::Uniform { lo, hi } = priors[j] {
+                        cand[j] = 0.5 * (lo + hi) * scale;
+                    } else if let BayesPrior::Beta { a, b } = priors[j] {
+                        cand[j] = (a / (a + b)).clamp(0.05, 0.95);
+                    }
+                }
+                for (cj, &fixed) in cand[np..p].iter_mut().zip(&cns.is_fixed[np..p]) {
+                    if !fixed {
+                        *cj = 1.0;
+                    }
+                }
+                if crate::dsge::eval_dsge_ll(
+                    &model,
+                    &cand,
+                    &y_data,
+                    &means,
+                    None,
+                    &mut warm_ss,
+                    steady_tol,
+                    lintol,
+                )
+                .is_some()
+                {
+                    init = cand;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                let mut def = model.default_theta();
+                for (dj, (&fixed, &t0)) in def
+                    .iter_mut()
+                    .zip(cns.is_fixed.iter().zip(cns.theta0.iter()))
+                {
+                    if fixed {
+                        *dj = t0;
+                    }
+                }
+                if crate::dsge::eval_dsge_ll(
+                    &model,
+                    &def,
+                    &y_data,
+                    &means,
+                    None,
+                    &mut warm_ss,
+                    steady_tol,
+                    lintol,
+                )
+                .is_some()
+                {
+                    init = def;
+                }
+            }
+        }
+
+        // Construct parameter blocks honoring user `block(...)` specs and excluding fixed params.
+        let blocks: Vec<Vec<usize>> = if !bopts.custom_blocks.is_empty() {
+            let mut used = cns.is_fixed.clone();
+            let mut bs = Vec::new();
+            for grp in &bopts.custom_blocks {
+                let mut b = Vec::new();
+                for nm in grp {
+                    let clean = nm.trim().trim_start_matches('{').trim_end_matches('}');
+                    let clean = clean.strip_prefix("/:").unwrap_or(clean);
+                    if let Some(idx) = params
+                        .iter()
+                        .position(|pr| pr.full_name == clean || pr.short_name == clean)
+                    {
+                        if !used[idx] {
+                            used[idx] = true;
+                            b.push(idx);
+                        }
+                    }
+                }
+                if !b.is_empty() {
+                    bs.push(b);
+                }
+            }
+            let rem: Vec<usize> = (0..p).filter(|&i| !used[i]).collect();
+            if !rem.is_empty() {
+                bs.push(rem);
+            }
+            bs
+        } else {
+            (0..p).filter(|&i| !cns.is_fixed[i]).map(|i| vec![i]).collect()
+        };
+
+        let cfg = AmhConfig {
+            mcmcsize: bopts.mcmcsize,
+            burnin: bopts.burnin,
+            thinning: bopts.thinning,
+            seed: seed_base,
+            init_scale: 2.38,
+        };
+        let warm_mcmc = warm_ss;
+        let ch = run_amh(&init, &positive, &blocks, &cfg, None, |th| {
+            let mut lp = 0.0_f64;
+            for j in 0..p {
+                if cns.is_fixed[j] {
+                    continue;
+                }
+                if j >= np && th[j] <= 1e-6 {
+                    return (f64::NEG_INFINITY, f64::NEG_INFINITY);
+                }
+                let lj = priors[j].log_pdf(th[j]);
+                if !lj.is_finite() {
+                    return (f64::NEG_INFINITY, f64::NEG_INFINITY);
+                }
+                lp += lj;
+            }
+            // Keep `warm_mcmc` immutable so rejected proposals cannot drift steady-state branches.
+            let mut prop_warm = warm_mcmc.clone();
+            match crate::dsge::eval_dsge_ll(
+                &model,
+                th,
+                &y_data,
+                &means,
+                None,
+                &mut prop_warm,
+                steady_tol,
+                lintol,
+            ) {
+                Some((ll, _)) => (ll, lp),
+                None => (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            }
         });
+
+        let mut var_names = model.controls.clone();
+        var_names.extend(model.states.iter().cloned());
+        let shock_names = model.shocks.clone();
+        let depvar = model.observed.join(" ");
+        let param_list = params
+            .iter()
+            .map(|pr| format!("{{{}}}", pr.short_name))
+            .collect::<Vec<_>>()
+            .join(",");
+        let (cmd, title, lik_line) = match kind {
+            crate::dsge::DsgeKind::Linear => (
+                "dsge",
+                "Bayesian linear DSGE model",
+                format!("{depvar} ~ dsgell({param_list})"),
+            ),
+            crate::dsge::DsgeKind::Nonlinear => (
+                "dsgenl",
+                "Bayesian first-order DSGE model",
+                format!("{depvar} ~ dsgenlll({param_list})"),
+            ),
+        };
+        let dsge_state = crate::dsge::DsgeBayesState {
+            model,
+            steady_tol,
+            lintol,
+            var_names,
+            shock_names,
+        };
         let res = BayesResult {
-            cmd: "dsgenl".into(), cmdname: "dsgenl".into(), command: "dsgenl".into(),
-            title: "Bayesian nonlinear DSGE model".into(),
+            cmd: cmd.into(),
+            cmdname: cmd.into(),
+            command: cmd.into(),
+            title: title.into(),
             sampling_desc: "Random-walk Metropolis--Hastings sampling".into(),
-            depvar: "y".into(), n_obs: n,
-            mcmcsize: bopts.mcmcsize, burnin: bopts.burnin, thinning: bopts.thinning, nchains: 1,
-            clevel, hpd: bopts.hpd, priorsigma: bopts.normalprior,
-            priorshape: bopts.igamma_shape, priorscale: bopts.igamma_scale, blocksize: bopts.blocksize,
-            params, chains: vec![ch],
-            likelihood_lines: vec!["y ~ dsgenlll({rho},{alpha},{sd(e.z)})".into()],
-            prior_lines: vec![
-                format!("{{rho}} ~ {}", rho_pr.fmt_stata()),
-                format!("{{alpha}} ~ {}", alpha_pr.fmt_stata()),
-                format!("{{sd(e.z)}} ~ {}", sd_pr.fmt_stata()),
-            ],
-            hyperprior_lines: Vec::new(), default_priors_used: false, summary_heading: "Likelihood".into(),
-            eform_label: None, cons_note: None, exposure_var: None, group_var: None, n_groups: None,
-            base_outcome: None, sample_range: None, var_state: None, saving_file: bopts.saving.clone(),
-            pred_y: None, pred_n_trials: None, pred_kind: None, pred_expr_params: Vec::new(), pred_x_vars: Vec::new(),
-            inclusion_probs: None, qreg_adj_table: None, qreg_quantile: None, qreg_eq_name: None, ml_estimate: None,
-            nomodelsummary: bopts.nomodelsummary, noheader: bopts.noheader,
+            depvar,
+            n_obs: n,
+            mcmcsize: bopts.mcmcsize,
+            burnin: bopts.burnin,
+            thinning: bopts.thinning,
+            nchains: 1,
+            clevel,
+            hpd: bopts.hpd,
+            priorsigma: bopts.normalprior,
+            priorshape: bopts.igamma_shape,
+            priorscale: bopts.igamma_scale,
+            blocksize: bopts.blocksize,
+            params,
+            chains: vec![ch],
+            likelihood_lines: vec![lik_line],
+            prior_lines,
+            hyperprior_lines: Vec::new(),
+            default_priors_used: false,
+            summary_heading: "Likelihood".into(),
+            eform_label: None,
+            cons_note: None,
+            exposure_var: None,
+            group_var: None,
+            n_groups: None,
+            base_outcome: None,
+            sample_range: None,
+            var_state: None,
+            dsge_state: Some(dsge_state),
+            saving_file: bopts.saving.clone(),
+            pred_y: None,
+            pred_n_trials: None,
+            pred_kind: None,
+            pred_expr_params: Vec::new(),
+            pred_x_vars: Vec::new(),
+            inclusion_probs: None,
+            qreg_adj_table: None,
+            qreg_quantile: None,
+            qreg_eq_name: None,
+            ml_estimate: None,
+            nomodelsummary: bopts.nomodelsummary,
+            noheader: bopts.noheader,
         };
         print_bayes_table(&res, quiet);
         store_bayes_e_results(self, &res);

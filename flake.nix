@@ -52,15 +52,19 @@
 
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
+            KFAS
             betareg
             censReg
             did
             dplyr
             flexmix
+            geigen
             haven
             jsonlite
             maxLik
             mice
+            mlogit
+            numDeriv
             pscl
             testthat
             tidyr

@@ -6378,6 +6378,9 @@ impl Interpreter {
                 self.r_results
                     .insert("panelvar".to_string(), Cell::String(pv.clone()));
             }
+            let mut disp_bal: Option<String> = None;
+            let mut disp_tmin: Option<f64> = None;
+            let mut disp_tmax: Option<f64> = None;
             if let Some(ref tv) = time_name {
                 self.r_results
                     .insert("timevar".to_string(), Cell::String(tv.clone()));
@@ -6403,12 +6406,15 @@ impl Interpreter {
                         if tmin.is_finite() {
                             self.r_results.insert("tmin".to_string(), Cell::Number(tmin));
                             self.r_results.insert("tmax".to_string(), Cell::Number(tmax));
+                            disp_tmin = Some(tmin);
+                            disp_tmax = Some(tmax);
                         }
                         if let Some(ref pv) = panel_name {
                             if let Ok(pcol) = ds.column_index(pv) {
                                 let (bal, imin, imax) = compute_panel_balance(ds, pcol, tcol);
                                 self.r_results
                                     .insert("balanced".to_string(), Cell::String(bal.to_string()));
+                                disp_bal = Some(bal.to_string());
                                 if imin.is_finite() {
                                     self.r_results.insert("imin".to_string(), Cell::Number(imin));
                                     self.r_results.insert("imax".to_string(), Cell::Number(imax));
@@ -6420,7 +6426,18 @@ impl Interpreter {
             }
             if !quiet {
                 match (&panel_name, &time_name) {
-                    (Some(pv), Some(tv)) => println!("Panel variable: {pv}, Time variable: {tv}"),
+                    (Some(pv), Some(tv)) => {
+                        if let Some(bal) = &disp_bal {
+                            println!("Panel variable: {pv} ({bal})");
+                        } else {
+                            println!("Panel variable: {pv}");
+                        }
+                        if let (Some(lo), Some(hi)) = (disp_tmin, disp_tmax) {
+                            println!("Time variable: {tv}, {} to {}", coef_table::fmt_g(lo, 9), coef_table::fmt_g(hi, 9));
+                        } else {
+                            println!("Time variable: {tv}");
+                        }
+                    }
                     (Some(pv), None) => println!("Panel variable: {pv}"),
                     (None, Some(tv)) => println!("Time variable: {tv}"),
                     (None, None) => {}
