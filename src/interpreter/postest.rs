@@ -22,6 +22,9 @@ type EstRowsStat = (String, f64, f64, f64, f64, f64, f64, f64, f64);
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if self.exec_cm_margins(rest, quiet)? {
+            return Ok(());
+        }
         if self.exec_ivtobit_margins_p(rest, quiet)? {
             return Ok(());
         }
@@ -6014,6 +6017,9 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if self.exec_cm_estat(rest, quiet)? {
+            return Ok(());
+        }
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
@@ -7481,11 +7487,18 @@ impl Interpreter {
     pub(super) fn exec_nlcom(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut post = false;
+        let mut nopval = false;
+        let mut noci = false;
         let mut level = self.level;
         let mut eform_label: Option<String> = None;
         for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
             if opt.eq_ignore_ascii_case("post") {
                 post = true;
+            } else if matches!(low.as_str(), "nopval" | "nopvalu" | "nopvalue" | "nopvalues" | "nopv") {
+                nopval = true;
+            } else if low == "noci" {
+                noci = true;
             } else if opt.eq_ignore_ascii_case("eform") {
                 if eform_label.is_some() {
                     return Err(rc_err(198, "only one of eform or eform() is allowed"));
@@ -7695,10 +7708,24 @@ impl Interpreter {
             let dep = &reg.depvar_name;
             let coef_hdr = eform_label.as_deref().unwrap_or("Coefficient");
             let ci_hdr = format!("[{}% conf. interval]", coef_table::fmt_level(level));
-            println!(
-                "{dep:>12}   {:>11} {:>10} {:>7} {:>8}     {ci_hdr}",
-                coef_hdr, "Std. err.", "z", "P>|z|"
-            );
+            match (nopval, noci) {
+                (false, false) => println!(
+                    "{dep:>12}   {:>11} {:>10} {:>7} {:>8}     {ci_hdr}",
+                    coef_hdr, "Std. err.", "z", "P>|z|"
+                ),
+                (true, false) => println!(
+                    "{dep:>12}   {:>11} {:>10}     {ci_hdr}",
+                    coef_hdr, "Std. err."
+                ),
+                (false, true) => println!(
+                    "{dep:>12}   {:>11} {:>10} {:>7} {:>8}",
+                    coef_hdr, "Std. err.", "z", "P>|z|"
+                ),
+                (true, true) => println!(
+                    "{dep:>12}   {:>11} {:>10}",
+                    coef_hdr, "Std. err."
+                ),
+            }
             println!("{}", "-".repeat(78));
             for i in 0..q {
                 let b_disp = r_table.data[i];
@@ -7707,16 +7734,40 @@ impl Interpreter {
                 let pv = r_table.data[3 * q + i];
                 let ll_disp = r_table.data[4 * q + i];
                 let ul_disp = r_table.data[5 * q + i];
-                println!(
-                    "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
-                    names[i],
-                    coef_table::fmt_g(b_disp, 9),
-                    coef_table::fmt_g(se_disp, 9),
-                    z,
-                    pv,
-                    coef_table::fmt_g(ll_disp, 9),
-                    coef_table::fmt_g(ul_disp, 9)
-                );
+                match (nopval, noci) {
+                    (false, false) => println!(
+                        "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
+                        names[i],
+                        coef_table::fmt_g(b_disp, 9),
+                        coef_table::fmt_g(se_disp, 9),
+                        z,
+                        pv,
+                        coef_table::fmt_g(ll_disp, 9),
+                        coef_table::fmt_g(ul_disp, 9)
+                    ),
+                    (true, false) => println!(
+                        "{:>12}   {:>11} {:>10} {:>11} {:>11}",
+                        names[i],
+                        coef_table::fmt_g(b_disp, 9),
+                        coef_table::fmt_g(se_disp, 9),
+                        coef_table::fmt_g(ll_disp, 9),
+                        coef_table::fmt_g(ul_disp, 9)
+                    ),
+                    (false, true) => println!(
+                        "{:>12}   {:>11} {:>10} {:>7.2} {:>8.3}",
+                        names[i],
+                        coef_table::fmt_g(b_disp, 9),
+                        coef_table::fmt_g(se_disp, 9),
+                        z,
+                        pv
+                    ),
+                    (true, true) => println!(
+                        "{:>12}   {:>11} {:>10}",
+                        names[i],
+                        coef_table::fmt_g(b_disp, 9),
+                        coef_table::fmt_g(se_disp, 9)
+                    ),
+                }
             }
             println!("{}", "-".repeat(78));
         }
@@ -12205,7 +12256,9 @@ impl Interpreter {
                 if let Some(close) = rest_after_lb.find(']') {
                     let eq_spec = rest_after_lb[..close].trim();
                     let after_rb = rest_after_lb[close + 1..].trim();
-                    if after_rb.is_empty() || after_rb.starts_with(':') {
+                    if after_rb.is_empty()
+                        || (after_rb.starts_with(':') && !after_rb.contains('='))
+                    {
                         let coef_filter: Option<Vec<String>> = after_rb
                             .strip_prefix(':')
                             .map(|s| split_names(s.trim()))
@@ -12736,7 +12789,33 @@ impl Interpreter {
                 equal_opt = true;
             }
         }
-        let raw_tokens = split_names(main.trim());
+        let mut raw_tokens: Vec<String> = Vec::new();
+        for tok in split_option_tokens(main.trim()) {
+            let mut expanded = false;
+            for op in ["##(", "#("] {
+                if let Some(pos) = tok.find(op) {
+                    if let Some(end) = tok.rfind(')') {
+                        let lhs = tok[..pos].trim();
+                        let inner = tok[pos + op.len()..end].trim();
+                        let op_sym = if op == "##(" { "##" } else { "#" };
+                        if op_sym == "##" {
+                            raw_tokens.push(lhs.to_string());
+                        }
+                        for item in inner.split_whitespace() {
+                            if op_sym == "##" {
+                                raw_tokens.push(item.to_string());
+                            }
+                            raw_tokens.push(format!("{lhs}#{item}"));
+                        }
+                        expanded = true;
+                        break;
+                    }
+                }
+            }
+            if !expanded {
+                raw_tokens.extend(split_names(&tok));
+            }
+        }
         if raw_tokens.is_empty() {
             return Err("testparm requires a varlist".to_string());
         }
@@ -12859,18 +12938,32 @@ impl Interpreter {
                     if !bl.contains('#') {
                         false
                     } else {
+                        let part_matches = |w: &str, b: &str| -> bool {
+                            if w.starts_with("c.") {
+                                b.trim_start_matches("c.") == w.trim_start_matches("c.")
+                            } else {
+                                let bv = b.rsplit('.').next().unwrap_or(b);
+                                let wv = w.rsplit('.').next().unwrap_or(w);
+                                bv == wv || b == w
+                            }
+                        };
                         let wparts: Vec<&str> = base_tok.split('#').collect();
                         let bparts: Vec<&str> = bl.split('#').collect();
-                        wparts.len() == bparts.len()
-                            && wparts.iter().zip(bparts.iter()).all(|(w, b)| {
-                                if w.starts_with("c.") {
-                                    b.trim_start_matches("c.") == w.trim_start_matches("c.")
+                        wparts.len() == bparts.len() && {
+                            let mut used = vec![false; bparts.len()];
+                            wparts.iter().all(|w| {
+                                if let Some(pos) = bparts
+                                    .iter()
+                                    .enumerate()
+                                    .position(|(bi, b)| !used[bi] && part_matches(w, b))
+                                {
+                                    used[pos] = true;
+                                    true
                                 } else {
-                                    let bv = b.rsplit('.').next().unwrap_or(b);
-                                    let wv = w.rsplit('.').next().unwrap_or(w);
-                                    bv == wv || b == w
+                                    false
                                 }
                             })
+                        }
                     }
                 } else if want_factor {
                     !bl.contains('#')
@@ -13737,32 +13830,71 @@ impl Interpreter {
             print_stats(&reg.depvar_name, &dep_vals);
         }
         seen.insert(reg.depvar_name.clone());
-        for (idx, term) in reg.terms.iter().enumerate() {
-            let raw_tname = reg.term_names.get(idx).cloned().unwrap_or_default();
-            let tname = raw_tname
-                .split_once(':')
-                .map(|(_, r)| r.to_string())
-                .unwrap_or(raw_tname);
-            if tname == "_cons" || !seen.insert(tname.clone()) {
-                continue;
-            }
-            let disp_name = if let Some((pref, _)) = tname.split_once('.') {
-                if pref.chars().all(|c| c.is_ascii_digit()) {
-                    pref.to_string()
+        if !reg.terms.is_empty() {
+            for (idx, term) in reg.terms.iter().enumerate() {
+                let raw_tname = reg.term_names.get(idx).cloned().unwrap_or_default();
+                let tname = raw_tname
+                    .split_once(':')
+                    .map(|(_, r)| r.to_string())
+                    .unwrap_or(raw_tname);
+                if tname == "_cons" || !seen.insert(tname.clone()) {
+                    continue;
+                }
+                let disp_name = if let Some((pref, _)) = tname.split_once('.') {
+                    if pref.chars().all(|c| c.is_ascii_digit()) {
+                        pref.to_string()
+                    } else {
+                        tname.clone()
+                    }
                 } else {
                     tname.clone()
+                };
+                let vals: Vec<f64> = reg
+                    .sample_mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, &s)| if s { term.eval(&ds.rows[r]) } else { None })
+                    .collect();
+                if !quiet {
+                    print_stats(&disp_name, &vals);
                 }
-            } else {
-                tname.clone()
-            };
-            let vals: Vec<f64> = reg
-                .sample_mask
+            }
+        } else if let Some(ref cm) = self.last_choice_model {
+            let mut cm_terms: Vec<(&String, &crate::regression::DesignTerm)> = cm
+                .ind_term_names
                 .iter()
-                .enumerate()
-                .filter_map(|(r, &s)| if s { term.eval(&ds.rows[r]) } else { None })
+                .zip(cm.ind_terms.iter())
+                .chain(cm.case_term_names.iter().zip(cm.case_terms.iter()))
                 .collect();
-            if !quiet {
-                print_stats(&disp_name, &vals);
+            if let Some(ref ms) = cm.mix {
+                cm_terms.extend(ms.rand_term_names.iter().zip(ms.rand_terms.iter()));
+            }
+            if let Some(ref ns) = cm.nlogit {
+                cm_terms.extend(
+                    ns.level1
+                        .byalt_term_names
+                        .iter()
+                        .zip(ns.level1.byalt_terms.iter()),
+                );
+                cm_terms.extend(
+                    ns.alt_byalt_term_names
+                        .iter()
+                        .zip(ns.alt_byalt_terms.iter()),
+                );
+            }
+            for (nm, term) in cm_terms {
+                if nm == "_cons" || !seen.insert(nm.clone()) {
+                    continue;
+                }
+                let vals: Vec<f64> = reg
+                    .sample_mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, &s)| if s { term.eval(&ds.rows[r]) } else { None })
+                    .collect();
+                if !quiet {
+                    print_stats(nm, &vals);
+                }
             }
         }
         Ok(())
@@ -15308,6 +15440,9 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if self.exec_cm_predict(rest)? {
+            return Ok(());
+        }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
             return self.exec_predict_dsge(rest);
         }
@@ -18107,6 +18242,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            choice_model: None,
                             dsge: None,
                         });
                         out_names.push(name.clone());
@@ -18264,7 +18400,7 @@ impl Interpreter {
                         "bic" => {
                             let ll = reg.ll.or_else(|| snap.e_results.get("ll").and_then(|c| c.as_number())).unwrap_or(f64::NAN);
                             let k = snap.e_results.get("rank").and_then(|c| c.as_number()).unwrap_or(reg.coefs.len() as f64);
-                            let n = snap.e_results.get("N").and_then(|c| c.as_number()).unwrap_or(reg.n_obs as f64);
+                            let n = snap.e_results.get("N_ic").or_else(|| snap.e_results.get("N")).and_then(|c| c.as_number()).unwrap_or(reg.n_obs as f64);
                             -2.0 * ll + k * n.ln()
                         }
                         _ => snap.e_results.get(st).and_then(|c| c.as_number()).unwrap_or(f64::NAN),
@@ -18920,6 +19056,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                choice_model: None,
                                 dsge: None,
                             })
                         })
@@ -19197,6 +19334,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
         }
     }
@@ -19209,6 +19347,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
     }
 }
@@ -19319,6 +19458,7 @@ impl SterEntry {
             regression: None,
             e_sample: None,
             bayes: None,
+            choice_model: None,
             dsge: None,
         }
     }

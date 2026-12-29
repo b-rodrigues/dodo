@@ -45,6 +45,7 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod cm_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -269,7 +270,7 @@ struct Grouping {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Qualifiers {
+pub(super) struct Qualifiers {
     condition: Option<String>,
     in_range: Option<String>,
 }
@@ -285,6 +286,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
 }
 
@@ -429,6 +431,7 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_choice_model: Option<crate::choice::ChoiceModelState>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -559,6 +562,7 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_choice_model: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -1308,6 +1312,13 @@ impl Interpreter {
                 | "cpoisson"
                 | "hetoprobit"
                 | "heckoprobit"
+                | "cmclogit"
+                | "cmmixlogit"
+                | "cmxtmixlogit"
+                | "cmmprobit"
+                | "cmrologit"
+                | "cmroprobit"
+                | "nlogit"
         ) && !self.programs.contains_key(&first)
         {
             parse_level_option(line)?
@@ -1631,6 +1642,63 @@ impl Interpreter {
                 self.exec_bmastats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "cmset" => {
+                self.exec_cmset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsample" => {
+                self.exec_cmsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmchoiceset" => {
+                self.exec_cmchoiceset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsummarize" | "cmsummariz" | "cmsummari" | "cmsummar" | "cmsumma" | "cmsumm"
+            | "cmsum" => {
+                self.exec_cmsummarize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmtab" => {
+                self.exec_cmtab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmclogit" => {
+                self.exec_cmclogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmixlogit" => {
+                self.exec_cmmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmxtmixlogit" => {
+                self.exec_cmxtmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmprobit" => {
+                self.exec_cmmprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmrologit" => {
+                self.exec_cmrologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmroprobit" => {
+                self.exec_cmroprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogitgen" => {
+                self.exec_nlogitgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogittree" => {
+                self.exec_nlogittree(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogit" => {
+                self.exec_nlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "splitsample" => {
                 self.exec_splitsample(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1767,6 +1835,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_choice_model = None;
                         self.last_dsge = None;
                         self.named_graphs.clear();
                         self.irf_store.clear();
@@ -1811,6 +1880,7 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_choice_model = None;
                 self.last_dsge = None;
                 self.named_graphs.clear();
                 self.irf_store.clear();
@@ -1845,6 +1915,7 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_choice_model = None;
                 self.last_dsge = None;
                 Ok(Flow::Normal)
             }
@@ -5256,7 +5327,7 @@ impl Interpreter {
         env
     }
 
-    fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
+    pub(super) fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
         let row_count = dataset.row_count();
         let mut mask = vec![true; row_count];
         if let Some(condition) = &qualifiers.condition {

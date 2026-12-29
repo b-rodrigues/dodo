@@ -1,5 +1,6 @@
 mod bayes;
 mod bma;
+mod choice;
 mod completions;
 mod config;
 mod dataset;

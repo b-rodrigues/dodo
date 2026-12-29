@@ -59,6 +59,7 @@
             haven
             jsonlite
             mice
+            mlogit
             numDeriv
             testthat
             tidyr
