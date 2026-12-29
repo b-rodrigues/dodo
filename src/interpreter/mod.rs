@@ -509,7 +509,7 @@ fn unimplemented_subsystem_hint(cmd: &str) -> Option<&'static str> {
     match cmd {
         "h2o" | "h2oframe" | "_h2oframe" | "h2oml" | "h2omlest" | "h2omlestat"
         | "h2omlexplore" | "h2omlgof" | "h2omlgraph" | "h2omlpostestframe"
-        | "h2omlselect" | "h2omltree" => Some("Machine Learning using H2O"),
+        | "h2omlpredict" | "h2omlselect" | "h2omltree" => Some("Machine Learning using H2O"),
         _ => None,
     }
 }

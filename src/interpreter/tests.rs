@@ -6786,6 +6786,7 @@ fn h2o_commands_report_unimplemented_without_shadowing_user_programs() {
         "h2omlgof",
         "h2omlgraph roc",
         "h2omlpostestframe",
+        "h2omlpredict yhat",
         "h2omlselect",
         "h2omltree",
     ] {
@@ -6801,13 +6802,38 @@ fn h2o_commands_report_unimplemented_without_shadowing_user_programs() {
             "unexpected message for `{cmd}`: {shown}"
         );
         let token = cmd.split_whitespace().next().unwrap();
-        assert!(shown.contains(token), "message should name `{token}`: {shown}");
+        assert!(
+            shown.contains(&format!("(command: {token})")),
+            "message should name `{token}`: {shown}"
+        );
     }
 
     it.exec_snippet("capture h2o init\n").unwrap();
     assert_eq!(it.last_rc, 199);
 
-    it.exec_snippet("program define h2o\n    display \"mock h2o ran\"\nend\nh2o init\n")
-        .unwrap();
+    it.exec_snippet(
+        "global mock_h2o_ran 0\n\
+         program define h2o\n\
+             global mock_h2o_ran 1\n\
+         end\n\
+         capture h2o init\n\
+         assert $mock_h2o_ran == 1\n",
+    )
+    .unwrap();
+    assert_eq!(it.last_rc, 0);
+
+    fs::write(
+        target.join("h2oframe.ado"),
+        "program define h2oframe\n    global mock_ado_ran 1\nend\n",
+    )
+    .unwrap();
+    it.options.adopath.push(target.clone());
+    it.exec_snippet(
+        "global mock_ado_ran 0\n\
+         h2oframe put, into(x)\n\
+         assert $mock_ado_ran == 1\n",
+    )
+    .unwrap();
+
     fs::remove_dir_all(&target).ok();
 }
