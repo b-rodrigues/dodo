@@ -606,6 +606,7 @@ pub fn driscoll_kraay_vcov(
     lag_opt: Option<usize>,
     use_opt: bool,
     opt_tuning: Option<f64>,
+    delta: f64,
 ) -> (Vec<Vec<f64>>, usize, usize) {
     let n = x.len();
     let p = x.first().map_or(0, Vec::len);
@@ -626,16 +627,27 @@ pub fn driscoll_kraay_vcov(
     let t_keys: Vec<f64> = t_map.values().map(|(tv, _)| *tv).collect();
     let g_t: Vec<Vec<f64>> = t_map.into_values().map(|(_, v)| v).collect();
     let t_len = g_t.len();
-    // Use calendar-time grid (zero scores on gap periods) when time values are integer-spaced.
-    let all_int = !t_keys.is_empty() && t_keys.iter().all(|&tv| (tv - tv.round()).abs() < 1e-6);
-    let s_grid: Vec<Vec<f64>> = if all_int {
-        let t_min = t_keys[0].round() as i64;
-        let t_max = t_keys[t_keys.len() - 1].round() as i64;
-        let span = (t_max - t_min + 1) as usize;
-        if span <= 100_000 {
+    // Use calendar-time grid stepped by `delta` (zero scores on gap periods) when aligned.
+    let step = if delta.is_finite() && delta > 0.0 {
+        delta
+    } else {
+        1.0
+    };
+    let s_grid: Vec<Vec<f64>> = if !t_keys.is_empty() {
+        let t_min = t_keys[0];
+        let t_max = t_keys[t_keys.len() - 1];
+        let span_f = (t_max - t_min) / step;
+        let aligned = span_f.is_finite()
+            && (0.0..=100_000.0).contains(&span_f)
+            && t_keys.iter().all(|&tv| {
+                let q = (tv - t_min) / step;
+                (q - q.round()).abs() <= 1e-6
+            });
+        if aligned {
+            let span = (span_f.round() as usize) + 1;
             let mut grid = vec![vec![0.0; p]; span];
-            for (tv, row) in t_keys.iter().zip(g_t) {
-                let idx = (tv.round() as i64 - t_min) as usize;
+            for (&tv, row) in t_keys.iter().zip(g_t) {
+                let idx = ((tv - t_min) / step).round() as usize;
                 grid[idx] = row;
             }
             grid
@@ -1065,6 +1077,7 @@ pub enum XtregFeVce<'a> {
         kernel: HacKernel,
         lag: Option<usize>,
         use_opt: bool,
+        delta: f64,
     },
 }
 
@@ -1399,6 +1412,7 @@ pub fn fit_xtreg_fe_engine(
             kernel,
             lag,
             use_opt,
+            delta,
         } => {
             let (v, chosen_lag, t_len) = driscoll_kraay_vcov(
                 &x_tr,
@@ -1411,6 +1425,7 @@ pub fn fit_xtreg_fe_engine(
                 lag,
                 use_opt,
                 None,
+                delta,
             );
             (v, t_len.saturating_sub(1).max(1), None, Some(chosen_lag))
         }

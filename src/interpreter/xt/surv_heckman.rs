@@ -130,33 +130,6 @@ fn fmt_sh(v: f64) -> String {
     }
 }
 
-fn eval_term_ovs(t: &DesignTerm, cells: &[Cell], ovs: &[(usize, f64)]) -> Option<f64> {
-    match t {
-        DesignTerm::Continuous(c) => {
-            if let Some(&(_, v)) = ovs.iter().rev().find(|&&(oc, _)| oc == *c) {
-                Some(v)
-            } else {
-                cells.get(*c).and_then(Cell::as_number)
-            }
-        }
-        DesignTerm::Indicator { col, level } => {
-            let v = if let Some(&(_, val)) = ovs.iter().rev().find(|&&(oc, _)| oc == *col) {
-                val
-            } else {
-                cells.get(*col).and_then(Cell::as_number)?
-            };
-            Some(if (v - *level).abs() < 1e-9 { 1.0 } else { 0.0 })
-        }
-        DesignTerm::Product(parts) => {
-            let mut p = 1.0;
-            for pt in parts {
-                p *= eval_term_ovs(pt, cells, ovs)?;
-            }
-            Some(p)
-        }
-    }
-}
-
 fn eval_x_sh(
     terms: &[DesignTerm],
     cells: &[Cell],
@@ -165,7 +138,7 @@ fn eval_x_sh(
 ) -> Option<Vec<f64>> {
     let mut x = Vec::with_capacity(terms.len() + usize::from(has_cons));
     for t in terms {
-        x.push(eval_term_ovs(t, cells, ovs)?);
+        x.push(super::eval_term_with_ovs(t, cells, ovs)?);
     }
     if has_cons {
         x.push(1.0);
@@ -301,73 +274,6 @@ fn trunc_cens_sh(stat: &str, xb: f64, sigma: f64, a: f64, b: f64) -> f64 {
         }
         _ => xb,
     }
-}
-
-/// Expand `at(age=(30(5)70) tenure =(0 5))` into Cartesian list of `(overrides, label)`.
-#[allow(clippy::type_complexity)]
-fn expand_at_grid(ds: &Dataset, raw: &str) -> Result<Vec<(Vec<(usize, f64)>, String)>, String> {
-    // Normalize `= (` to `=(`
-    let cleaned = raw.replace("= (", "=(").replace(" =(", "=(").replace("= ", "=");
-    let mut axes: Vec<(String, usize, Vec<f64>)> = Vec::new();
-    let mut rest = cleaned.trim();
-    while !rest.is_empty() {
-        let Some(eq_pos) = rest.find('=') else { break; };
-        let vname = rest[..eq_pos].trim().to_string();
-        let after = rest[eq_pos + 1..].trim();
-        let (val_spec, tail) = if let Some(stripped) = after.strip_prefix('(') {
-            let mut depth = 1usize;
-            let mut close_pos = None;
-            for (idx, ch) in stripped.char_indices() {
-                if ch == '(' {
-                    depth += 1;
-                } else if ch == ')' {
-                    depth -= 1;
-                    if depth == 0 {
-                        close_pos = Some(idx);
-                        break;
-                    }
-                }
-            }
-            if let Some(rp) = close_pos {
-                (&stripped[..rp], stripped[rp + 1..].trim())
-            } else {
-                (stripped, "")
-            }
-        } else {
-            let (tok, tl) = split_word(after);
-            (tok, tl.trim())
-        };
-        let col = ds.column_index(&vname)?;
-        let vals: Vec<f64> = parse_numlist(val_spec)?
-            .into_iter()
-            .filter_map(|s| s.parse::<f64>().ok())
-            .collect();
-        if !vals.is_empty() {
-            axes.push((vname, col, vals));
-        }
-        rest = tail;
-    }
-    if axes.is_empty() {
-        return Ok(vec![(Vec::new(), "_cons".to_string())]);
-    }
-    let mut combos: Vec<(Vec<(usize, f64)>, String)> = vec![(Vec::new(), String::new())];
-    for (vname, col, vals) in axes {
-        let mut next = Vec::with_capacity(combos.len() * vals.len());
-        for (ovs, lbl) in &combos {
-            for &v in &vals {
-                let mut nov = ovs.clone();
-                nov.push((col, v));
-                let nlbl = if lbl.is_empty() {
-                    format!("{vname}={}", fmt_sh(v))
-                } else {
-                    format!("{lbl} {vname}={}", fmt_sh(v))
-                };
-                next.push((nov, nlbl));
-            }
-        }
-        combos = next;
-    }
-    Ok(combos)
 }
 
 fn infer_st_var_names(ds: &Dataset) -> (String, String) {
@@ -1438,13 +1344,14 @@ impl Interpreter {
         if cmd != "xtheckman" { return Ok(false); }
         let Some(meta) = self.last_xtheckman.clone() else { return Ok(false); };
         let (main_raw, options) = split_comma(rest.trim());
-        let (_main_s, qualifiers) = split_qualifiers(main_raw)?;
+        let (main_s, qualifiers) = split_qualifiers(main_raw)?;
+        let main_vars = split_names(main_s.trim());
         let mut predict_raw: Option<String> = None;
-        let mut at_raw: Option<String> = None;
+        let mut at_clauses: Vec<String> = Vec::new();
         let mut dydx_raw: Option<String> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["predict", "pr"]) { predict_raw = Some(inner); }
-            else if let Some(inner) = parse_paren_option(&opt, &["at"]) { at_raw = Some(inner); }
+            else if let Some(inner) = parse_paren_option(&opt, &["at"]) { at_clauses.push(inner); }
             else if let Some(inner) = parse_paren_option(&opt, &["dydx"]) { dydx_raw = Some(inner); }
         }
         let (stat, b_lo, b_hi) = if let Some(ref pr) = predict_raw {
@@ -1458,6 +1365,12 @@ impl Interpreter {
                 (pr.trim().to_ascii_lowercase(), f64::NEG_INFINITY, f64::INFINITY)
             }
         } else { ("xb".to_string(), f64::NEG_INFINITY, f64::INFINITY) };
+        if !matches!(stat.as_str(), "xb" | "xbsel" | "psel" | "ycond" | "pr" | "e" | "ystar") {
+            return Err(rc_err(
+                198,
+                format!("option predict({stat}) not allowed with margins after xtheckman"),
+            ));
+        }
 
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
         let qual_mask = self.selected_mask(ds, &qualifiers)?;
@@ -1525,9 +1438,28 @@ impl Interpreter {
 
         enum HkSpec {
             At(Vec<(usize, f64)>, String),
-            DydxCont(usize, String),
-            DydxFac(usize, f64, f64, String),
+            DydxCont(Vec<(usize, f64)>, usize, String),
+            DydxFac(Vec<(usize, f64)>, usize, f64, f64, String),
         }
+        let at_scenarios = super::expand_at_clauses(ds, &at_clauses)?;
+        let ml_levels = super::expand_marginlist_levels(ds, &main_vars, &rows)?;
+        let ctx_scenarios: Vec<(Vec<(usize, f64)>, String)> =
+            match (at_scenarios.is_empty(), ml_levels.is_empty()) {
+                (true, true) => vec![(Vec::new(), "_cons".to_string())],
+                (false, true) => at_scenarios,
+                (true, false) => ml_levels,
+                (false, false) => {
+                    let mut out = Vec::with_capacity(at_scenarios.len() * ml_levels.len());
+                    for (ov_a, la) in &at_scenarios {
+                        for (ov_m, lm) in &ml_levels {
+                            let mut ov = ov_a.clone();
+                            ov.extend_from_slice(ov_m);
+                            out.push((ov, format!("{la}#{lm}")));
+                        }
+                    }
+                    out
+                }
+            };
         let mut specs: Vec<HkSpec> = Vec::new();
         if let Some(ref dv_raw) = dydx_raw {
             let rt = dv_raw.trim();
@@ -1560,19 +1492,31 @@ impl Interpreter {
                     if let Some(&base) = lvls.first() {
                         for &lv in &lvls[1..] {
                             let ls = if lv.fract() == 0.0 { format!("{lv:.0}") } else { format!("{lv}") };
-                            specs.push(HkSpec::DydxFac(col, base, lv, format!("{ls}.{dv}")));
+                            for (si, (ctx_ov, ctx_l)) in ctx_scenarios.iter().enumerate() {
+                                let lbl = if ctx_scenarios.len() == 1 && ctx_l == "_cons" {
+                                    format!("{ls}.{dv}")
+                                } else {
+                                    format!("{}.{ls}.{dv}", si + 1)
+                                };
+                                specs.push(HkSpec::DydxFac(ctx_ov.clone(), col, base, lv, lbl));
+                            }
                         }
                     }
                 } else {
-                    specs.push(HkSpec::DydxCont(col, dv));
+                    for (si, (ctx_ov, ctx_l)) in ctx_scenarios.iter().enumerate() {
+                        let lbl = if ctx_scenarios.len() == 1 && ctx_l == "_cons" {
+                            dv.clone()
+                        } else {
+                            format!("{}.{dv}", si + 1)
+                        };
+                        specs.push(HkSpec::DydxCont(ctx_ov.clone(), col, lbl));
+                    }
                 }
             }
-        } else if let Some(ref ar) = at_raw {
-            for (ov, lbl) in expand_at_grid(ds, ar)? {
+        } else {
+            for (ov, lbl) in ctx_scenarios {
                 specs.push(HkSpec::At(ov, lbl));
             }
-        } else {
-            specs.push(HkSpec::At(Vec::new(), "_cons".to_string()));
         }
 
         let eval_vec = |th: &[f64]| -> Vec<f64> {
@@ -1580,18 +1524,34 @@ impl Interpreter {
                 .iter()
                 .map(|sp| match sp {
                     HkSpec::At(ov, _) => eval_avg(th, ov),
-                    HkSpec::DydxFac(col, b0, b1, _) => {
-                        eval_avg(th, &[(*col, *b1)]) - eval_avg(th, &[(*col, *b0)])
+                    HkSpec::DydxFac(ctx_ov, col, b0, b1, _) => {
+                        let mut ov1 = ctx_ov.clone();
+                        ov1.push((*col, *b1));
+                        let mut ov0 = ctx_ov.clone();
+                        ov0.push((*col, *b0));
+                        eval_avg(th, &ov1) - eval_avg(th, &ov0)
                     }
-                    HkSpec::DydxCont(col, _) => {
+                    HkSpec::DydxCont(ctx_ov, col, _) => {
                         let mut sum = 0.0;
                         let mut cnt = 0usize;
                         for &r in &rows {
-                            let Some(cv) = ds.rows[r][*col].as_number() else { continue };
+                            let Some(cv) = ctx_ov
+                                .iter()
+                                .rev()
+                                .find(|&&(c, _)| c == *col)
+                                .map(|&(_, v)| v)
+                                .or_else(|| ds.rows[r][*col].as_number())
+                            else {
+                                continue;
+                            };
                             let h = 1e-5 * (1.0 + cv.abs());
+                            let mut ov_p = ctx_ov.clone();
+                            ov_p.push((*col, cv + h));
+                            let mut ov_m = ctx_ov.clone();
+                            ov_m.push((*col, cv - h));
                             if let (Some(fp), Some(fm)) = (
-                                eval_obs(th, r, &[(*col, cv + h)]),
-                                eval_obs(th, r, &[(*col, cv - h)]),
+                                eval_obs(th, r, &ov_p),
+                                eval_obs(th, r, &ov_m),
                             ) {
                                 sum += (fp - fm) / (2.0 * h);
                                 cnt += 1;
@@ -1606,7 +1566,9 @@ impl Interpreter {
         let names: Vec<String> = specs
             .iter()
             .map(|sp| match sp {
-                HkSpec::At(_, l) | HkSpec::DydxCont(_, l) | HkSpec::DydxFac(_, _, _, l) => l.clone(),
+                HkSpec::At(_, l)
+                | HkSpec::DydxCont(_, _, l)
+                | HkSpec::DydxFac(_, _, _, _, l) => l.clone(),
             })
             .collect();
         let vals = eval_vec(&meta.theta_full);
@@ -1659,7 +1621,12 @@ impl Interpreter {
         self.r_matrices.insert("V".to_string(), v_mat);
         self.r_matrices.insert("table".to_string(), build_r_table_sh(&names, &vals, &ses, self.level, 0));
         if !quiet {
-            println!("{:<48}Number of obs = {:>10}", "Predictive margins", coef_table::fmt_int_commas(n_obs));
+            let title = if dydx_raw.is_some() {
+                "Average marginal effects"
+            } else {
+                "Predictive margins"
+            };
+            println!("{title:<48}Number of obs = {:>10}", coef_table::fmt_int_commas(n_obs));
             for (nm, v) in names.iter().zip(vals.iter()) {
                 println!("{nm:>24} | {:>11}", fmt_sh(*v));
             }
@@ -1876,7 +1843,7 @@ impl Interpreter {
             }
             for (ov, l) in combos { specs.push(StSpec::At(ov, l)); }
         } else if let Some(ref ar) = at_raw {
-            for (ov, l) in expand_at_grid(ds, ar)? {
+            for (ov, l) in super::expand_at_grid(ds, ar)? {
                 specs.push(StSpec::At(ov, l));
             }
         } else {

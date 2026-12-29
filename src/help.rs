@@ -104,7 +104,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[XT] xtvar",
         summary: "Panel vector autoregression estimation via GMM",
-        syntax: "xtvar depvarlist [if] [in] [, lags(#) exog(varlist) twostep vce(robust)]",
+        syntax: "xtvar depvarlist [if] [in] [, lags(#) exogenous(varlist) endogenous(varlist) predetermined(varlist) fodeviation fd onestep vce(robust)]",
         manual_slug: "xtxtvar",
     },
     HelpEntry {
@@ -112,7 +112,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[XT] xtvar postestimation",
         summary: "Lag-order selection criteria (MMSC-BIC/AIC/HQIC) for panel VAR models",
-        syntax: "xtvarsoc depvarlist [if] [in] [, maxlag(#)]",
+        syntax: "xtvarsoc [namelist] [, minlag(#) maxlag(#)]",
         manual_slug: "xtxtvarpostestimation",
     },
     HelpEntry {

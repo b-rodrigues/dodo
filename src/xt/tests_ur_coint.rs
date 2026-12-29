@@ -1687,9 +1687,8 @@ pub fn run_hadri(
 
     let tf = n_t as f64;
     let mut eta_sum = 0.0;
-    let mut e2_sum = 0.0;
+    let mut s2_sum = 0.0;
     let mut het_sum = 0.0;
-    let mut lr_sum = 0.0;
 
     for panel in panels {
         let e = if trend {
@@ -1699,32 +1698,29 @@ pub fn run_hadri(
             demean_vec(&panel.y)
         };
         let mut s_acc = 0.0;
-        let mut s2_sum = 0.0;
+        let mut s2_acc = 0.0;
         let mut ei2 = 0.0;
         for &val in &e {
             s_acc += val;
-            s2_sum += s_acc * s_acc;
+            s2_acc += s_acc * s_acc;
             ei2 += val * val;
         }
-        let eta_i = s2_sum / (tf * tf);
+        let eta_i = s2_acc / (tf * tf);
         eta_sum += eta_i;
-        e2_sum += ei2;
-        let s2_i = (ei2 / t_prime).max(1e-30);
+        let s2_i = if let Some((kern, m)) = kernel {
+            lrv_1d(&e, kern, m, tf).max(1e-30)
+        } else {
+            (ei2 / t_prime).max(1e-30)
+        };
+        s2_sum += s2_i;
         het_sum += eta_i / s2_i;
-        if let Some((kern, m)) = kernel {
-            lr_sum += lrv_1d(&e, kern, m, tf);
-        }
     }
 
     let nf = n_g as f64;
-    let lm = if kernel.is_some() {
-        let sig2_lr = (lr_sum / nf).max(1e-30);
-        (eta_sum / nf) / sig2_lr
-    } else if robust {
+    let lm = if robust {
         het_sum / nf
     } else {
-        let sig2 = (e2_sum / (nf * t_prime)).max(1e-30);
-        (eta_sum / nf) / sig2
+        (eta_sum / nf) / (s2_sum / nf).max(1e-30)
     };
     let z = nf.sqrt() * (lm - mu) / var.sqrt();
     let p = 1.0 - normal_cdf(z);

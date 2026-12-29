@@ -17,7 +17,7 @@
 | `xtdpd` | `xtdpd depvar [indepvars] [if] [in] [, dgmmiv(...) lgmmiv(...) div(...) liv(...) twostep vce(robust) hascons noconstant artests(#)]` | General dynamic panel GMM estimator with explicit difference- and level-equation instrument blocks (GMM-style and IV-style). |
 | `xtdpdsys` | `xtdpdsys depvar [indepvars] [if] [in] [, lags(#) maxldep(#) maxlags(#) pre(...) endog(...) twostep vce(robust) artests(#) noconstant]` | Arellano–Bover (1995) / Blundell–Bond (1998) system-GMM estimator augmenting difference equations with lagged-difference instruments for levels. |
 | `xtvar` | `xtvar depvarlist [if] [in] [, lags(#) exogenous(varlist) endogenous(varlist) predetermined(varlist) minldep(#) maxldep(#) collapse fodeviation fd onestep vce(robust)]` | Panel vector autoregression (`lags()` default 1) via stacked GMM in forward orthogonal deviations or first differences. |
-| `xtvarsoc` | `xtvarsoc depvarlist [if] [in] [, maxlag(#) ...]` | Computes Andrews–Lu (2001) MMSC-BIC, MMSC-AIC, and MMSC-HQIC lag-order selection criteria and Hansen's J statistic across lag orders `1..maxlag`. |
+| `xtvarsoc` | `xtvarsoc [namelist] [, minlag(#) maxlag(#) ...]` | Computes Andrews–Lu (2001) MMSC-BIC, MMSC-AIC, and MMSC-HQIC lag-order selection criteria and Hansen's J statistic for stored `xtvar` estimates or the active `xtvar` fit. |
 
 ## Postestimation and returned results
 

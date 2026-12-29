@@ -53,7 +53,7 @@ pub struct PanelIndex {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PanelKey {
-    Num(i64, u64), // ordered wrapper for f64
+    Num(u64, u64), // unsigned IEEE-754 sortable key + canonical bits
     Str(String),
 }
 
@@ -62,10 +62,10 @@ impl PanelKey {
         match cell {
             Cell::Number(v) if v.is_finite() => {
                 let vn = if *v == 0.0 { 0.0 } else { *v };
-                // Preserve numeric ordering using IEEE-754 sortable key
+                // Preserve numeric ordering using unsigned IEEE-754 sortable key
                 let bits = vn.to_bits();
                 let ord = if (bits >> 63) != 0 { !bits } else { bits ^ (1u64 << 63) };
-                Some(PanelKey::Num(ord as i64, bits))
+                Some(PanelKey::Num(ord, bits))
             }
             Cell::String(s) if !s.is_empty() => Some(PanelKey::Str(s.clone())),
             _ => None,
@@ -921,4 +921,26 @@ pub fn xml_escape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_key_num_orders_negatives_zero_positives_monotonically() {
+        let vals = [12.0, -2.0, 0.0, 3.0, -10.0, -0.0];
+        let mut map: BTreeMap<PanelKey, usize> = BTreeMap::new();
+        for &v in &vals {
+            let pk = PanelKey::from_cell(&Cell::Number(v)).expect("finite key");
+            *map.entry(pk).or_insert(0) += 1;
+        }
+        let sorted: Vec<f64> = map.keys().filter_map(PanelKey::as_f64).collect();
+        assert_eq!(sorted, vec![-10.0, -2.0, 0.0, 3.0, 12.0]);
+        assert_eq!(map[&PanelKey::from_cell(&Cell::Number(0.0)).unwrap()], 2);
+        assert_eq!(
+            PanelKey::from_cell(&Cell::Number(-0.0)),
+            PanelKey::from_cell(&Cell::Number(0.0))
+        );
+    }
 }

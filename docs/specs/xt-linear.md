@@ -23,7 +23,7 @@
 | `xtrc` | Swamy (1970) random-coefficients model (`betas`, `noconstant`, `offset()`, `level()`), returning `e(Sigma)` and optional panel-specific slope estimates. | `predict` (`xb`, `stdp`, `group()`), `estat summarize`, `estat vce`. |
 | `xtivreg` | Panel instrumental variables (`fe`, `re`, `be`, `fd`, `ec2sls`, `small`, `first`, `nosa`, `theta`, `vce(robust\|cluster var)`); `(endog = inst)` syntax. | `predict` (`xb`, `stdp`, `ue`, `xbu`, `u`, `e`), `estat summarize`, `estat vce`, `hausman`. |
 | `xthtaylor` | Hausman–Taylor (1981) and Amemiya–MaCurdy (`amacurdy`) IV estimators with `endog(varlist)` and optional `constant(varlist)`. | `predict` (`xb`, `stdp`, `ue`, `xbu`, `u`, `e`), `estat summarize`, `estat vce`. |
-| `xtfrontier` | Panel stochastic frontier models: time-invariant (`ti`) and Battese–Coelli (1992) time-varying decay (`tvd`) normal–truncated-normal MLEs (`cost`, `noconstant`, `iterate()`, `tolerance()`). | `predict` (`xb`, `stdp`, `u`, `m`, `te`), `estat` (`ic`, `summarize`, `vce`). |
+| `xtfrontier` | Panel stochastic frontier models: time-invariant (`ti`) and Battese–Coelli (1992) time-varying decay (`tvd`) normal–truncated-normal MLEs (`cost`, `constraints()`, `nolog`, `i()`, `level()`). | `predict` (`xb`, `stdp`, `u`, `m`, `te`), `estat` (`ic`, `summarize`, `vce`). |
 
 ## Detailed semantics and returned results
 

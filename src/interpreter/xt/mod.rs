@@ -11,7 +11,182 @@ pub mod tests_ur_coint;
 
 use super::*;
 use crate::output::println;
+use crate::regression::DesignTerm;
 use crate::xt::parse_delta_spec;
+
+/// Evaluate a `DesignTerm` with simultaneous multi-column overrides (later entries win).
+pub(super) fn eval_term_with_ovs(
+    term: &DesignTerm,
+    cells: &[Cell],
+    ovs: &[(usize, f64)],
+) -> Option<f64> {
+    match term {
+        DesignTerm::Continuous(c) => {
+            if let Some(&(_, v)) = ovs.iter().rev().find(|&&(oc, _)| oc == *c) {
+                Some(v)
+            } else {
+                cells.get(*c).and_then(Cell::as_number)
+            }
+        }
+        DesignTerm::Indicator { col, level } => {
+            let v = if let Some(&(_, val)) = ovs.iter().rev().find(|&&(oc, _)| oc == *col) {
+                val
+            } else {
+                cells.get(*col).and_then(Cell::as_number)?
+            };
+            Some(if (v - *level).abs() < 1e-9 { 1.0 } else { 0.0 })
+        }
+        DesignTerm::Product(parts) => {
+            let mut p = 1.0;
+            for pt in parts {
+                p *= eval_term_with_ovs(pt, cells, ovs)?;
+            }
+            Some(p)
+        }
+    }
+}
+
+fn fmt_margin_num(v: f64) -> String {
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{v:.0}")
+    } else {
+        coef_table::fmt_g(v, 9)
+    }
+}
+
+/// Expand `at(age=(30(5)70) tenure =(0 5))` into Cartesian list of `(overrides, label)`.
+#[allow(clippy::type_complexity)]
+pub(super) fn expand_at_grid(
+    ds: &Dataset,
+    raw: &str,
+) -> Result<Vec<(Vec<(usize, f64)>, String)>, String> {
+    // Normalize `= (` to `=(`
+    let cleaned = raw.replace("= (", "=(").replace(" =(", "=(").replace("= ", "=");
+    let mut axes: Vec<(String, usize, Vec<f64>)> = Vec::new();
+    let mut rest = cleaned.trim();
+    while !rest.is_empty() {
+        let Some(eq_pos) = rest.find('=') else {
+            break;
+        };
+        let vname = rest[..eq_pos].trim().to_string();
+        let after = rest[eq_pos + 1..].trim();
+        let (val_spec, tail) = if let Some(stripped) = after.strip_prefix('(') {
+            let mut depth = 1usize;
+            let mut close_pos = None;
+            for (idx, ch) in stripped.char_indices() {
+                if ch == '(' {
+                    depth += 1;
+                } else if ch == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_pos = Some(idx);
+                        break;
+                    }
+                }
+            }
+            if let Some(rp) = close_pos {
+                (&stripped[..rp], stripped[rp + 1..].trim())
+            } else {
+                (stripped, "")
+            }
+        } else {
+            let (tok, tl) = split_word(after);
+            (tok, tl.trim())
+        };
+        let col = ds.column_index(&vname)?;
+        let vals: Vec<f64> = parse_numlist(val_spec)?
+            .into_iter()
+            .filter_map(|s| s.parse::<f64>().ok())
+            .collect();
+        if !vals.is_empty() {
+            axes.push((vname, col, vals));
+        }
+        rest = tail;
+    }
+    if axes.is_empty() {
+        return Ok(vec![(Vec::new(), "_cons".to_string())]);
+    }
+    let mut combos: Vec<(Vec<(usize, f64)>, String)> = vec![(Vec::new(), String::new())];
+    for (vname, col, vals) in axes {
+        let mut next = Vec::with_capacity(combos.len() * vals.len());
+        for (ovs, lbl) in &combos {
+            for &v in &vals {
+                let mut nov = ovs.clone();
+                nov.push((col, v));
+                let nlbl = if lbl.is_empty() {
+                    format!("{vname}={}", fmt_margin_num(v))
+                } else {
+                    format!("{lbl} {vname}={}", fmt_margin_num(v))
+                };
+                next.push((nov, nlbl));
+            }
+        }
+        combos = next;
+    }
+    Ok(combos)
+}
+
+/// Expand multiple `at(...)` clauses into a flat list of `(overrides, label)` scenarios.
+#[allow(clippy::type_complexity)]
+pub(super) fn expand_at_clauses(
+    ds: &Dataset,
+    at_clauses: &[String],
+) -> Result<Vec<(Vec<(usize, f64)>, String)>, String> {
+    if at_clauses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for cl in at_clauses {
+        out.extend(expand_at_grid(ds, cl)?);
+    }
+    Ok(out)
+}
+
+/// Expand factor `marginlist` variables into Cartesian `(overrides, label)` cells.
+#[allow(clippy::type_complexity)]
+pub(super) fn expand_marginlist_levels(
+    ds: &Dataset,
+    main_vars: &[String],
+    rows: &[usize],
+) -> Result<Vec<(Vec<(usize, f64)>, String)>, String> {
+    if main_vars.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut grids: Vec<Vec<(usize, f64, String)>> = Vec::with_capacity(main_vars.len());
+    for mv in main_vars {
+        let col = ds.column_index(mv)?;
+        let mut lvls: Vec<f64> = rows
+            .iter()
+            .filter_map(|&r| ds.rows[r][col].as_number())
+            .filter(|v| v.is_finite())
+            .collect();
+        lvls.sort_by(|a, b| a.total_cmp(b));
+        lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        grids.push(
+            lvls.into_iter()
+                .map(|v| (col, v, format!("{}.{mv}", fmt_margin_num(v))))
+                .collect(),
+        );
+    }
+    let mut combos: Vec<(Vec<(usize, f64)>, String)> = vec![(Vec::new(), String::new())];
+    for g in grids {
+        let mut nxt = Vec::with_capacity(combos.len() * g.len());
+        for (ovs, lbl) in &combos {
+            for (c, v, l) in &g {
+                let mut no = ovs.clone();
+                no.push((*c, *v));
+                let nl = if lbl.is_empty() {
+                    l.clone()
+                } else {
+                    format!("{lbl}#{l}")
+                };
+                nxt.push((no, nl));
+            }
+        }
+        combos = nxt;
+    }
+    Ok(combos)
+}
 
 impl Interpreter {
     pub(super) fn resolve_xt_panel_var(&self, override_opt: Option<&str>) -> Result<String, String> {
@@ -162,6 +337,39 @@ impl Interpreter {
                 "last estimates not found or do not support quadchk",
             ));
         };
+        let active_cmd = self
+            .e_results
+            .get("cmd")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        let active_cmd2 = self
+            .e_results
+            .get("cmd2")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        let active_model = self
+            .e_results
+            .get("model")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        if (active_cmd != spec.cmd && active_cmd2 != spec.cmd)
+            || matches!(active_model, "fe" | "pa")
+        {
+            self.last_quadchk = None;
+            return Err(rc_err(
+                301,
+                "quadchk is not applicable to the active estimation results",
+            ));
+        }
         let (main, options) = split_comma(rest);
         let mut nooutput = false;
         let mut nofrom = false;

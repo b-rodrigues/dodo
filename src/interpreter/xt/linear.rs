@@ -700,6 +700,7 @@ impl Interpreter {
                     kernel,
                     lag,
                     use_opt,
+                    delta: self.resolve_xt_delta(),
                 }
             } else if eff_cluster_var.is_some() {
                 XtregFeVce::Cluster(&ckeys)
@@ -2332,7 +2333,7 @@ impl Interpreter {
             coefs: out.coefs,
             ses: out.ses,
             vcov: out.vcov,
-            noconstant: false,
+            noconstant,
             sample_mask,
             n_obs: out.n_obs,
             df_m: out.df_m,
@@ -2532,7 +2533,7 @@ impl Interpreter {
             coefs: out.coefs,
             ses: out.ses,
             vcov: out.vcov,
-            noconstant: false,
+            noconstant,
             sample_mask,
             n_obs: out.n_obs,
             df_m: out.df_m,
@@ -3552,13 +3553,21 @@ impl Interpreter {
             } else if low == "nolog" {
             } else if let Some(inner) = parse_paren_option(&opt, &["constraints", "cns", "c"]) {
                 for tok in inner.split_whitespace() {
-                    if let Ok(cid) = tok.parse::<usize>() {
-                        if let Some(cstr) = self.constraints.get(&cid) {
-                            let cl = cstr.to_ascii_lowercase().replace(' ', "");
-                            if cl.contains("[eta]_cons=0") || cl.contains("eta:_cons=0") {
-                                eta_zero = true;
-                            }
-                        }
+                    let cid = tok
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid constraint '{tok}'")))?;
+                    let cstr = self
+                        .constraints
+                        .get(&cid)
+                        .ok_or_else(|| rc_err(111, format!("constraint {cid} not found")))?;
+                    let cl = cstr.to_ascii_lowercase().replace(' ', "");
+                    if cl.contains("[eta]_cons=0") || cl.contains("eta:_cons=0") {
+                        eta_zero = true;
+                    } else {
+                        return Err(rc_err(
+                            198,
+                            format!("unsupported constraint '{cstr}' in xtfrontier"),
+                        ));
                     }
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {

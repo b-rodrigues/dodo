@@ -749,6 +749,12 @@ impl Interpreter {
                 });
             }
         }
+        if fodeviation && !lgmm_specs.is_empty() {
+            return Err(rc_err(
+                198,
+                "fodeviation may not be combined with lgmmiv()",
+            ));
+        }
 
         let mut div_specs = Vec::new();
         for raw in &div_raws {
@@ -1104,6 +1110,12 @@ impl Interpreter {
             .last_dpd
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        if res.spec.fodeviation {
+            return Err(rc_err(
+                198,
+                "estat abond is not appropriate after xtdpd, fodeviation",
+            ));
+        }
         if !res.spec.twostep && !res.spec.robust && res.has_level_eq {
             return Err(rc_err(
                 198,

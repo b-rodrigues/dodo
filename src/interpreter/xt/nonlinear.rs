@@ -502,39 +502,6 @@ fn print_xt_nl_coef_table(
     }
 }
 
-/// Evaluate a `DesignTerm` with a single column overridden to `new_val` (for `margins`).
-fn eval_term_override(
-    term: &DesignTerm,
-    cells: &[Cell],
-    var_col: usize,
-    new_val: f64,
-) -> Option<f64> {
-    match term {
-        DesignTerm::Continuous(c) => {
-            if *c == var_col {
-                Some(new_val)
-            } else {
-                cells.get(*c).and_then(Cell::as_number)
-            }
-        }
-        DesignTerm::Indicator { col, level } => {
-            let v = if *col == var_col {
-                new_val
-            } else {
-                cells.get(*col).and_then(Cell::as_number)?
-            };
-            Some(if (v - *level).abs() < 1e-9 { 1.0 } else { 0.0 })
-        }
-        DesignTerm::Product(parts) => {
-            let mut prod = 1.0;
-            for pt in parts {
-                prod *= eval_term_override(pt, cells, var_col, new_val)?;
-            }
-            Some(prod)
-        }
-    }
-}
-
 /// Check if a `DesignTerm` references dataset column `col`.
 fn term_uses_col(term: &DesignTerm, col: usize) -> bool {
     match term {
@@ -3216,42 +3183,14 @@ impl Interpreter {
         let main_vars = split_names(main_s.trim());
         let mut dydx_raw: Option<String> = None;
         let mut predict_raw: Option<String> = None;
-        let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
+        let mut at_clauses: Vec<String> = Vec::new();
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
                 dydx_raw = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["predict", "pr"]) {
                 predict_raw = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
-                // Parse var=(v1 v2 ...) or var=v
-                let mut rest_at = inner.trim();
-                while !rest_at.is_empty() {
-                    let Some(eq_pos) = rest_at.find('=') else {
-                        break;
-                    };
-                    let vname = rest_at[..eq_pos].trim().to_string();
-                    let after = rest_at[eq_pos + 1..].trim_start();
-                    if let Some(inner_p) = after.strip_prefix('(') {
-                        if let Some(close) = inner_p.find(')') {
-                            let vals: Vec<f64> = inner_p[..close]
-                                .split_whitespace()
-                                .filter_map(|s| s.parse::<f64>().ok())
-                                .collect();
-                            if !vname.is_empty() && !vals.is_empty() {
-                                at_specs.push((vname, vals));
-                            }
-                            rest_at = inner_p[close + 1..].trim_start();
-                        } else {
-                            break;
-                        }
-                    } else {
-                        let end = after.find(char::is_whitespace).unwrap_or(after.len());
-                        if let Ok(v) = after[..end].parse::<f64>() {
-                            at_specs.push((vname, vec![v]));
-                        }
-                        rest_at = after[end..].trim_start();
-                    }
-                }
+                at_clauses.push(inner);
             }
         }
 
@@ -3274,16 +3213,38 @@ impl Interpreter {
 
         // Check disallowed margins predict() options
         let disp_cmd = if !cmd2.is_empty() { cmd2.as_str() } else { cmd.as_str() };
+        let is_fe_logit = (cmd == "clogit" && cmd2 == "xtlogit")
+            || (meta.cmd == "xtlogit" && meta.model == "fe");
         if pred_stat == "stdp" || pred_stat == "score" {
             return Err(rc_err(
                 198,
                 format!("option predict({pred_stat}) not allowed with margins after {disp_cmd}"),
             ));
         }
-        if cmd == "clogit" && cmd2 == "xtlogit" && pred_stat == "pc1" {
+        if is_fe_logit {
+            if matches!(pred_stat.as_str(), "default" | "pc1") {
+                return Err(rc_err(
+                    198,
+                    "option predict(pc1) not allowed with margins after xtlogit, fe; specify predict(pu0) or predict(xb)",
+                ));
+            }
+            if !matches!(pred_stat.as_str(), "pu0" | "xb") {
+                return Err(rc_err(
+                    198,
+                    format!("option predict({pred_stat}) not allowed with margins after xtlogit, fe"),
+                ));
+            }
+        } else if meta.ord_link.is_some() || meta.model == "re" {
+            if !matches!(pred_stat.as_str(), "default" | "pr" | "pu0" | "xb") {
+                return Err(rc_err(
+                    198,
+                    format!("option predict({pred_stat}) not allowed with margins after {disp_cmd}"),
+                ));
+            }
+        } else if !matches!(pred_stat.as_str(), "default" | "mu" | "rate" | "pr" | "xb") {
             return Err(rc_err(
                 198,
-                "option predict(pc1) not allowed with margins after xtlogit",
+                format!("option predict({pred_stat}) not allowed with margins after {disp_cmd}"),
             ));
         }
 
@@ -3291,6 +3252,7 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
+        let at_grid = super::expand_at_clauses(ds, &at_clauses)?;
         let sel_mask = if qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
             meta.sample_mask.clone()
         } else {
@@ -3322,12 +3284,8 @@ impl Interpreter {
             let use_gh = matches!(pred_stat.as_str(), "default" | "pr");
             let use_xb = pred_stat == "xb";
 
-            // Build margin scenarios for each outcome & main var level
-            let eval_mean = |theta: &[f64],
-                             var_col: Option<usize>,
-                             var_val: f64,
-                             cat_idx: usize|
-             -> f64 {
+            // Build margin scenarios for each outcome, at() cell, & main var level
+            let eval_mean = |theta: &[f64], ovs: &[(usize, f64)], cat_idx: usize| -> f64 {
                 let beta = &theta[..k_x];
                 let cuts = &theta[k_x..k_x + n_cuts];
                 let sigu = theta[k_x + n_cuts].max(0.0).sqrt();
@@ -3336,11 +3294,7 @@ impl Interpreter {
                     let cells = &ds.rows[r];
                     let mut xb = 0.0_f64;
                     for (j, t) in meta.terms.iter().enumerate() {
-                        let xv = if let Some(vc) = var_col {
-                            eval_term_override(t, cells, vc, var_val).unwrap_or(0.0)
-                        } else {
-                            t.eval(cells).unwrap_or(0.0)
-                        };
+                        let xv = super::eval_term_with_ovs(t, cells, ovs).unwrap_or(0.0);
                         xb += xv * beta[j];
                     }
                     if let Some(oc) = meta.offset_col {
@@ -3390,22 +3344,33 @@ impl Interpreter {
                 (0..n_cats).collect()
             };
 
-            let level_specs: Vec<(String, Option<usize>, f64)> = if main_vars.is_empty() {
-                vec![("_cons".to_string(), None, 0.0)]
-            } else {
-                let vn = &main_vars[0];
-                let vc = ds.column_index(vn)?;
-                let lvls = column_levels(ds, vc, &rows);
-                lvls.into_iter()
-                    .map(|lv| {
-                        let ls = if lv.fract() == 0.0 {
-                            format!("{lv:.0}")
+            let ml_cells = super::expand_marginlist_levels(ds, &main_vars, &rows)?;
+            let level_specs: Vec<(String, Vec<(usize, f64)>)> = match (at_grid.is_empty(), ml_cells.is_empty()) {
+                (true, true) => vec![("_cons".to_string(), Vec::new())],
+                (true, false) => ml_cells.into_iter().map(|(ov, l)| (l, ov)).collect(),
+                (false, true) => at_grid
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (ov, _))| {
+                        let lbl = if at_grid.len() == 1 {
+                            "_cons".to_string()
                         } else {
-                            format!("{lv}")
+                            format!("{}._at", idx + 1)
                         };
-                        (format!("{ls}.{vn}"), Some(vc), lv)
+                        (lbl, ov.clone())
                     })
-                    .collect()
+                    .collect(),
+                (false, false) => {
+                    let mut out = Vec::with_capacity(at_grid.len() * ml_cells.len());
+                    for (idx, (ov_a, _)) in at_grid.iter().enumerate() {
+                        for (ov_m, lm) in &ml_cells {
+                            let mut ov = ov_a.clone();
+                            ov.extend_from_slice(ov_m);
+                            out.push((format!("{}._at#{lm}", idx + 1), ov));
+                        }
+                    }
+                    out
+                }
             };
 
             let q_p = meta.full_coefs.len();
@@ -3413,27 +3378,27 @@ impl Interpreter {
             let mut m_vals = Vec::new();
             let mut j_rows: Vec<Vec<f64>> = Vec::new();
             for &ci in &cat_list {
-                for (lnm, vc_opt, lv) in &level_specs {
+                for (lnm, ovs) in &level_specs {
                     let lbl = if cat_list.len() > 1 {
                         format!("{}._predict#{lnm}", ci + 1)
                     } else {
                         lnm.clone()
                     };
-                    let val = eval_mean(&meta.full_coefs, *vc_opt, *lv, ci);
+                    let val = eval_mean(&meta.full_coefs, ovs, ci);
                     let mut grad = vec![0.0_f64; q_p];
                     let mut th = meta.full_coefs.clone();
                     for j in 0..q_p {
                         let h = 1e-6 * (1.0 + th[j].abs());
                         let orig = th[j];
                         th[j] = orig + h;
-                        let fp = eval_mean(&th, *vc_opt, *lv, ci);
+                        let fp = eval_mean(&th, ovs, ci);
                         let hm = if j == q_p - 1 && orig - h <= 0.0 {
                             orig * 0.5
                         } else {
                             h
                         };
                         th[j] = orig - hm;
-                        let fm = eval_mean(&th, *vc_opt, *lv, ci);
+                        let fm = eval_mean(&th, ovs, ci);
                         th[j] = orig;
                         grad[j] = (fp - fm) / (h + hm);
                     }
@@ -3479,26 +3444,19 @@ impl Interpreter {
             return Ok(true);
         }
 
-        // --- Case B: GEE/PA & RE Binary (`xtgee`, `xtprobit`, `xtcloglog`, `xtlogit`) ---
+        // --- Case B: GEE/PA & RE/FE Binary (`xtgee`, `xtprobit`, `xtcloglog`, `xtlogit`) ---
         let is_re = meta.model == "re";
         let full_dim = if is_re {
             meta.full_coefs.len()
         } else {
             meta.beta.len()
         };
-        let eval_obs_pred = |theta: &[f64],
-                             r: usize,
-                             override_var: Option<(usize, f64)>|
-         -> f64 {
+        let eval_obs_pred = |theta: &[f64], r: usize, ovs: &[(usize, f64)]| -> f64 {
             let cells = &ds.rows[r];
             let p = meta.beta.len();
             let mut eta = 0.0_f64;
             for (j, t) in meta.terms.iter().enumerate() {
-                let xv = if let Some((vc, vv)) = override_var {
-                    eval_term_override(t, cells, vc, vv).unwrap_or(0.0)
-                } else {
-                    t.eval(cells).unwrap_or(0.0)
-                };
+                let xv = super::eval_term_with_ovs(t, cells, ovs).unwrap_or(0.0);
                 eta += xv * theta[j];
             }
             if !meta.noconstant {
@@ -3514,18 +3472,17 @@ impl Interpreter {
             if pred_stat == "xb" {
                 return eta;
             }
+            if is_fe_logit || (is_re && pred_stat == "pu0") {
+                return meta.bin_link.unwrap_or(ReBinaryLink::Logit).prob(eta);
+            }
             if is_re {
                 let blink = meta.bin_link.unwrap_or(ReBinaryLink::Logit);
-                if pred_stat == "pu0" {
-                    blink.prob(eta)
-                } else {
-                    let sigu = (0.5 * theta[p]).exp();
-                    let mut s = 0.0;
-                    for q in 0..rule.z.len() {
-                        s += rule.log_w[q].exp() * blink.prob(eta + sigu * rule.z[q]);
-                    }
-                    s
+                let sigu = (0.5 * theta[p]).exp();
+                let mut s = 0.0;
+                for q in 0..rule.z.len() {
+                    s += rule.log_w[q].exp() * blink.prob(eta + sigu * rule.z[q]);
                 }
+                s
             } else {
                 let link = meta.gee_link.unwrap_or(GeeLink::Identity);
                 link.inv_link(eta)
@@ -3566,27 +3523,52 @@ impl Interpreter {
             } else {
                 split_names(dr)
             };
+            let at_cells: Vec<(Vec<(usize, f64)>, String)> = if at_grid.is_empty() {
+                vec![(Vec::new(), String::new())]
+            } else {
+                at_grid.clone()
+            };
             let mut m_names: Vec<String> = Vec::new();
             let mut wrt_names: Vec<String> = Vec::new();
             let mut m_vals: Vec<f64> = Vec::new();
             let mut j_rows: Vec<Vec<f64>> = Vec::new();
             let mut has_factor = false;
 
-            let eval_me = |th: &[f64], vc: usize, is_fac: bool, base_lv: f64, lv: f64| -> f64 {
+            let eval_me = |th: &[f64],
+                           at_ovs: &[(usize, f64)],
+                           vc: usize,
+                           is_fac: bool,
+                           base_lv: f64,
+                           lv: f64|
+             -> f64 {
                 if is_fac && (lv - base_lv).abs() < 1e-9 {
                     return 0.0;
                 }
                 let mut sum = 0.0_f64;
                 for &r in &rows {
                     if is_fac {
-                        let p1 = eval_obs_pred(th, r, Some((vc, lv)));
-                        let p0 = eval_obs_pred(th, r, Some((vc, base_lv)));
+                        let mut ov1 = at_ovs.to_vec();
+                        ov1.push((vc, lv));
+                        let mut ov0 = at_ovs.to_vec();
+                        ov0.push((vc, base_lv));
+                        let p1 = eval_obs_pred(th, r, &ov1);
+                        let p0 = eval_obs_pred(th, r, &ov0);
                         sum += p1 - p0;
                     } else {
-                        let v0 = ds.rows[r][vc].as_number().unwrap_or(0.0);
+                        let v0 = at_ovs
+                            .iter()
+                            .rev()
+                            .find(|&&(c, _)| c == vc)
+                            .map(|&(_, v)| v)
+                            .or_else(|| ds.rows[r][vc].as_number())
+                            .unwrap_or(0.0);
                         let h = 1e-6 * (1.0 + v0.abs());
-                        let pp = eval_obs_pred(th, r, Some((vc, v0 + h)));
-                        let pm = eval_obs_pred(th, r, Some((vc, v0 - h)));
+                        let mut ov_p = at_ovs.to_vec();
+                        ov_p.push((vc, v0 + h));
+                        let mut ov_m = at_ovs.to_vec();
+                        ov_m.push((vc, v0 - h));
+                        let pp = eval_obs_pred(th, r, &ov_p);
+                        let pm = eval_obs_pred(th, r, &ov_m);
                         sum += (pp - pm) / (2.0 * h);
                     }
                 }
@@ -3612,51 +3594,65 @@ impl Interpreter {
                             format!("{lv}")
                         };
                         let is_base = (lv - base).abs() < 1e-9;
-                        let col_nm = if is_base {
+                        let base_nm = if is_base {
                             format!("{ls}b.{vn}")
                         } else {
                             format!("{ls}.{vn}")
                         };
                         if !is_base {
-                            wrt_names.push(col_nm.clone());
+                            wrt_names.push(base_nm.clone());
                         }
-                        let val = eval_me(theta_base, vc, true, base, lv);
-                        let mut grad = vec![0.0_f64; full_dim];
-                        if !is_base {
-                            let mut th = theta_base.to_vec();
-                            for j in 0..full_dim {
-                                let h = 1e-6 * (1.0 + th[j].abs());
-                                let o = th[j];
-                                th[j] = o + h;
-                                let fp = eval_me(&th, vc, true, base, lv);
-                                th[j] = o - h;
-                                let fm = eval_me(&th, vc, true, base, lv);
-                                th[j] = o;
-                                grad[j] = (fp - fm) / (2.0 * h);
+                        for (si, (at_ovs, _)) in at_cells.iter().enumerate() {
+                            let col_nm = if at_cells.len() == 1 {
+                                base_nm.clone()
+                            } else {
+                                format!("{}.{base_nm}", si + 1)
+                            };
+                            let val = eval_me(theta_base, at_ovs, vc, true, base, lv);
+                            let mut grad = vec![0.0_f64; full_dim];
+                            if !is_base {
+                                let mut th = theta_base.to_vec();
+                                for j in 0..full_dim {
+                                    let h = 1e-6 * (1.0 + th[j].abs());
+                                    let o = th[j];
+                                    th[j] = o + h;
+                                    let fp = eval_me(&th, at_ovs, vc, true, base, lv);
+                                    th[j] = o - h;
+                                    let fm = eval_me(&th, at_ovs, vc, true, base, lv);
+                                    th[j] = o;
+                                    grad[j] = (fp - fm) / (2.0 * h);
+                                }
                             }
+                            m_names.push(col_nm);
+                            m_vals.push(val);
+                            j_rows.push(grad);
+                        }
+                    }
+                } else {
+                    wrt_names.push(vn.clone());
+                    for (si, (at_ovs, _)) in at_cells.iter().enumerate() {
+                        let col_nm = if at_cells.len() == 1 {
+                            vn.clone()
+                        } else {
+                            format!("{}.{vn}", si + 1)
+                        };
+                        let val = eval_me(theta_base, at_ovs, vc, false, 0.0, 0.0);
+                        let mut grad = vec![0.0_f64; full_dim];
+                        let mut th = theta_base.to_vec();
+                        for j in 0..full_dim {
+                            let h = 1e-6 * (1.0 + th[j].abs());
+                            let o = th[j];
+                            th[j] = o + h;
+                            let fp = eval_me(&th, at_ovs, vc, false, 0.0, 0.0);
+                            th[j] = o - h;
+                            let fm = eval_me(&th, at_ovs, vc, false, 0.0, 0.0);
+                            th[j] = o;
+                            grad[j] = (fp - fm) / (2.0 * h);
                         }
                         m_names.push(col_nm);
                         m_vals.push(val);
                         j_rows.push(grad);
                     }
-                } else {
-                    wrt_names.push(vn.clone());
-                    let val = eval_me(theta_base, vc, false, 0.0, 0.0);
-                    let mut grad = vec![0.0_f64; full_dim];
-                    let mut th = theta_base.to_vec();
-                    for j in 0..full_dim {
-                        let h = 1e-6 * (1.0 + th[j].abs());
-                        let o = th[j];
-                        th[j] = o + h;
-                        let fp = eval_me(&th, vc, false, 0.0, 0.0);
-                        th[j] = o - h;
-                        let fm = eval_me(&th, vc, false, 0.0, 0.0);
-                        th[j] = o;
-                        grad[j] = (fp - fm) / (2.0 * h);
-                    }
-                    m_names.push(vn.clone());
-                    m_vals.push(val);
-                    j_rows.push(grad);
                 }
             }
             let m_len = m_vals.len();
@@ -3690,79 +3686,47 @@ impl Interpreter {
             return Ok(true);
         }
 
-        // `margins, at(var=(v1 v2 ...))` predictive margins over grid
-        if !at_specs.is_empty() {
-            let mut grid: Vec<Vec<(usize, f64, String)>> = vec![Vec::new()];
-            for (vname, vals) in &at_specs {
-                let col = ds.column_index(vname)?;
-                let mut next = Vec::new();
-                for base in &grid {
-                    for &v in vals {
-                        let mut g = base.clone();
-                        g.push((col, v, format!("{vname}={v}")));
-                        next.push(g);
+        // `margins [marginlist], at(var=(v1 v2 ...))` predictive margins over grid
+        let ml_cells = super::expand_marginlist_levels(ds, &main_vars, &rows)?;
+        if !at_grid.is_empty() || !ml_cells.is_empty() {
+            let scenarios: Vec<(String, Vec<(usize, f64)>)> = match (at_grid.is_empty(), ml_cells.is_empty()) {
+                (false, true) => at_grid
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (ov, _))| {
+                        let lbl = if at_grid.len() == 1 {
+                            "_cons".to_string()
+                        } else {
+                            format!("{}._at", idx + 1)
+                        };
+                        (lbl, ov.clone())
+                    })
+                    .collect(),
+                (true, false) => ml_cells.into_iter().map(|(ov, l)| (l, ov)).collect(),
+                (false, false) => {
+                    let mut out = Vec::with_capacity(at_grid.len() * ml_cells.len());
+                    for (idx, (ov_a, _)) in at_grid.iter().enumerate() {
+                        for (ov_m, lm) in &ml_cells {
+                            let mut ov = ov_a.clone();
+                            ov.extend_from_slice(ov_m);
+                            out.push((format!("{}._at#{lm}", idx + 1), ov));
+                        }
                     }
+                    out
                 }
-                grid = next;
-            }
-            let eval_at = |th: &[f64], overrides: &[(usize, f64, String)]| -> f64 {
+                (true, true) => unreachable!(),
+            };
+            let eval_at = |th: &[f64], overrides: &[(usize, f64)]| -> f64 {
                 let mut s = 0.0_f64;
                 for &r in &rows {
-                    let cells = &ds.rows[r];
-                    let p = meta.beta.len();
-                    let mut eta = 0.0_f64;
-                    for (j, t) in meta.terms.iter().enumerate() {
-                        let mut xv = t.eval(cells).unwrap_or(0.0);
-                        for &(vc, vv, _) in overrides {
-                            if let Some(ov_v) = eval_term_override(t, cells, vc, vv) {
-                                // apply only if term references vc (diff from base)
-                                if (ov_v - t.eval(cells).unwrap_or(0.0)).abs() > 0.0 {
-                                    xv = ov_v;
-                                }
-                            }
-                        }
-                        eta += xv * th[j];
-                    }
-                    if !meta.noconstant {
-                        eta += th[p - 1];
-                    }
-                    if let Some(oc) = meta.offset_col {
-                        if pred_stat != "rate" {
-                            if let Some(ov) = cells[oc].as_number() {
-                                eta += if meta.offset_is_log { ov.ln() } else { ov };
-                            }
-                        }
-                    }
-                    if pred_stat == "xb" {
-                        s += eta;
-                    } else if is_re {
-                        let blink = meta.bin_link.unwrap_or(ReBinaryLink::Logit);
-                        if pred_stat == "pu0" {
-                            s += blink.prob(eta);
-                        } else {
-                            let sigu = (0.5 * th[p]).exp();
-                            let mut sq = 0.0;
-                            for q in 0..rule.z.len() {
-                                sq += rule.log_w[q].exp() * blink.prob(eta + sigu * rule.z[q]);
-                            }
-                            s += sq;
-                        }
-                    } else {
-                        let link = meta.gee_link.unwrap_or(GeeLink::Identity);
-                        s += link.inv_link(eta);
-                    }
+                    s += eval_obs_pred(th, r, overrides);
                 }
                 s / (n_obs as f64)
             };
             let mut m_names = Vec::new();
             let mut m_vals = Vec::new();
             let mut j_rows = Vec::new();
-            for (idx, overrides) in grid.iter().enumerate() {
-                let lbl = if grid.len() == 1 {
-                    "_cons".to_string()
-                } else {
-                    format!("{}._at", idx + 1)
-                };
+            for (lbl, overrides) in &scenarios {
                 let val = eval_at(theta_base, overrides);
                 let mut grad = vec![0.0_f64; full_dim];
                 let mut th = theta_base.to_vec();
@@ -3776,7 +3740,7 @@ impl Interpreter {
                     th[j] = o;
                     grad[j] = (fp - fm) / (2.0 * h);
                 }
-                m_names.push(lbl);
+                m_names.push(lbl.clone());
                 m_vals.push(val);
                 j_rows.push(grad);
             }
@@ -3815,7 +3779,7 @@ impl Interpreter {
         let eval_avg = |th: &[f64]| -> f64 {
             let mut s = 0.0_f64;
             for &r in &rows {
-                s += eval_obs_pred(th, r, None);
+                s += eval_obs_pred(th, r, &[]);
             }
             s / (n_obs as f64)
         };

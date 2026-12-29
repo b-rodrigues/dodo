@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::dataset::Dataset;
+use crate::errors::rc_err;
 use crate::regression::{chi2_sf, jacobi_eigen_symmetric, normal_cdf};
 use crate::xt::linear::{mat_mul, mat_vec, symmetrize};
 use crate::xt::PanelKey;
@@ -723,10 +724,29 @@ struct GmmColDef {
     yr: f64,
 }
 
+fn dpd_fod_transform_slice(vals: &[f64]) -> Vec<f64> {
+    let m_len = vals.len();
+    if m_len < 2 {
+        return Vec::new();
+    }
+    let mut out = vec![0.0; m_len - 1];
+    let mut suffix_sum = vals[m_len - 1];
+    for a in (0..(m_len - 1)).rev() {
+        let m = (m_len - 1 - a) as f64;
+        let scale = (m / (m + 1.0)).sqrt();
+        out[a] = scale * (vals[a] - suffix_sum / m);
+        suffix_sum += vals[a];
+    }
+    out
+}
+
 pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
     let n_rows = ds.row_count();
     if n_rows == 0 {
         return Err("no observations".to_string());
+    }
+    if spec.fodeviation && !spec.lgmm_specs.is_empty() {
+        return Err(rc_err(198, "fodeviation may not be combined with lgmmiv()"));
     }
     let ptm = PanelTimeMap::build(ds, spec.panel_col, spec.time_col, spec.delta);
     let min_t_data = ptm
@@ -736,7 +756,6 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
         .ok_or_else(|| "no valid time values".to_string())?;
 
     let yl_all = ptm.eval_lag(ds, spec.dep_col, 0);
-    let yd_all = ptm.eval_diff_lag(ds, spec.dep_col, 0);
 
     let k_x_raw = spec.x_specs.len();
     let xl_raw: Vec<Vec<f64>> = spec
@@ -744,23 +763,7 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
         .iter()
         .map(|s| ptm.eval_lag(ds, s.col, s.lag))
         .collect();
-    let xd_raw: Vec<Vec<f64>> = spec
-        .x_specs
-        .iter()
-        .map(|s| ptm.eval_diff_lag(ds, s.col, s.lag))
-        .collect();
 
-    let d_raw: Vec<Vec<f64>> = spec
-        .div_specs
-        .iter()
-        .map(|(s, nodiff)| {
-            if *nodiff {
-                ptm.eval_lag(ds, s.col, s.lag)
-            } else {
-                ptm.eval_diff_lag(ds, s.col, s.lag)
-            }
-        })
-        .collect();
     let d_level_raw: Vec<Vec<f64>> = spec
         .div_specs
         .iter()
@@ -813,15 +816,127 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
         }
     }
 
-    // Build final difference & level sample masks on Pass-1 kept columns.
-    let valid_d: Vec<bool> = (0..n_rows)
-        .map(|r| {
-            spec.if_mask[r]
-                && yd_all[r].is_finite()
-                && kept_x_idx.iter().all(|&j| xd_raw[j][r].is_finite())
-                && kept_d_idx.iter().all(|&j| d_raw[j][r].is_finite())
-        })
-        .collect();
+    // Build final transformed & level sample masks on Pass-1 kept columns.
+    let (yd_all, xd_raw, d_raw, valid_d) = if spec.fodeviation {
+        let mut yd_fod_all = vec![f64::NAN; n_rows];
+        let mut xd_fod_all = vec![vec![f64::NAN; n_rows]; k_x_raw];
+        let mut d_fod_all = vec![vec![f64::NAN; n_rows]; spec.div_specs.len()];
+        let mut vd = vec![false; n_rows];
+        let tol_fod = 1e-6 * (1.0 + spec.delta.abs());
+
+        for grp in &ptm.panels {
+            let in_samp_times: Vec<f64> = grp
+                .iter()
+                .filter(|&&(_, r)| spec.if_mask[r])
+                .map(|&(t, _)| t)
+                .collect();
+            for w in in_samp_times.windows(2) {
+                if ((w[1] - w[0]) - spec.delta).abs() > tol_fod {
+                    return Err(rc_err(
+                        451,
+                        "fodeviation is not allowed when there are gaps in the data",
+                    ));
+                }
+            }
+            let valid_slots: Vec<(f64, usize)> = grp
+                .iter()
+                .copied()
+                .filter(|&(_, r)| {
+                    spec.if_mask[r]
+                        && yl_all[r].is_finite()
+                        && kept_x_idx.iter().all(|&j| xl_raw[j][r].is_finite())
+                        && kept_d_idx
+                            .iter()
+                            .all(|&j| spec.div_specs[j].1 || d_level_raw[j][r].is_finite())
+                })
+                .collect();
+            for w in valid_slots.windows(2) {
+                if ((w[1].0 - w[0].0) - spec.delta).abs() > tol_fod {
+                    return Err(rc_err(
+                        451,
+                        "fodeviation is not allowed when there are gaps in the data",
+                    ));
+                }
+            }
+            if valid_slots.len() < 2 {
+                continue;
+            }
+            let y_vals: Vec<f64> = valid_slots.iter().map(|&(_, r)| yl_all[r]).collect();
+            let y_fod = dpd_fod_transform_slice(&y_vals);
+            let x_fod_cols: Vec<(usize, Vec<f64>)> = kept_x_idx
+                .iter()
+                .map(|&j| {
+                    let xv: Vec<f64> = valid_slots.iter().map(|&(_, r)| xl_raw[j][r]).collect();
+                    (j, dpd_fod_transform_slice(&xv))
+                })
+                .collect();
+            let d_fod_cols: Vec<(usize, bool, Vec<f64>)> = kept_d_idx
+                .iter()
+                .map(|&j| {
+                    let nodiff = spec.div_specs[j].1;
+                    let vals = if nodiff {
+                        valid_slots[..valid_slots.len() - 1]
+                            .iter()
+                            .map(|&(_, r)| d_level_raw[j][r])
+                            .collect()
+                    } else {
+                        let dv: Vec<f64> =
+                            valid_slots.iter().map(|&(_, r)| d_level_raw[j][r]).collect();
+                        dpd_fod_transform_slice(&dv)
+                    };
+                    (j, nodiff, vals)
+                })
+                .collect();
+
+            // Shift transformed slot `a` (forward-demeaning time `s`) to `r_next` at `tau = s + delta`
+            // so `dgmmiv(..., lagrange(L ...))` matches Stata's `tau - L * delta` lookup directly.
+            for a in 0..y_fod.len() {
+                if d_fod_cols
+                    .iter()
+                    .any(|(_, nodiff, vals)| *nodiff && !vals[a].is_finite())
+                {
+                    continue;
+                }
+                let r_next = valid_slots[a + 1].1;
+                yd_fod_all[r_next] = y_fod[a];
+                for (j, xf) in &x_fod_cols {
+                    xd_fod_all[*j][r_next] = xf[a];
+                }
+                for (j, _, df) in &d_fod_cols {
+                    d_fod_all[*j][r_next] = df[a];
+                }
+                vd[r_next] = true;
+            }
+        }
+        (yd_fod_all, xd_fod_all, d_fod_all, vd)
+    } else {
+        let yd = ptm.eval_diff_lag(ds, spec.dep_col, 0);
+        let xd: Vec<Vec<f64>> = spec
+            .x_specs
+            .iter()
+            .map(|s| ptm.eval_diff_lag(ds, s.col, s.lag))
+            .collect();
+        let d_tr: Vec<Vec<f64>> = spec
+            .div_specs
+            .iter()
+            .map(|(s, nodiff)| {
+                if *nodiff {
+                    ptm.eval_lag(ds, s.col, s.lag)
+                } else {
+                    ptm.eval_diff_lag(ds, s.col, s.lag)
+                }
+            })
+            .collect();
+        let vd: Vec<bool> = (0..n_rows)
+            .map(|r| {
+                spec.if_mask[r]
+                    && yd[r].is_finite()
+                    && kept_x_idx.iter().all(|&j| xd[j][r].is_finite())
+                    && kept_d_idx.iter().all(|&j| d_tr[j][r].is_finite())
+            })
+            .collect();
+        (yd, xd, d_tr, vd)
+    };
     let valid_l: Vec<bool> = (0..n_rows)
         .map(|r| {
             has_level_eq
@@ -1439,7 +1554,7 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
         sig2_1,
     };
 
-    if spec.twostep || spec.robust || !has_level_eq {
+    if !spec.fodeviation && (spec.twostep || spec.robust || !has_level_eq) {
         for m in 1..=spec.artests {
             let (z, p) = compute_dpd_ar_test(&res, m);
             res.arm.push((m, z, p));
