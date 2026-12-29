@@ -41,7 +41,7 @@ test_that("CM manual 009 cmrologit postestimation: predict pr/xb/stdp and estat"
   expect_manual_num_approx(res, "PSUM_MAX", 1.0, tol = 1e-6)
   expect_manual_num_approx(res, "PDIFF_MAX", 0.0, tol = 1e-6)
   expect_true(manual_num(res, "PSE_MIN") > 0)
-  expect_manual_output_match(manual_section(res, "ESTAT_IC", "ESTAT_SUM"), "cmrologit")
+  expect_manual_output_match(manual_section(res, "ESTAT_IC", "ESTAT_SUM"), "Akaike's information criterion|AIC")
   expect_manual_output_match(manual_section(res, "ESTAT_SUM", "ESTAT_VCE"), "age")
   expect_manual_output_match(manual_section(res, "ESTAT_VCE"), "age")
 })

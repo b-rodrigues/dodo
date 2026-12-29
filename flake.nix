@@ -57,6 +57,7 @@
             haven
             jsonlite
             mice
+            mlogit
             testthat
             tidyr
           ] ++ [ rheaR ];

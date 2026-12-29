@@ -1073,13 +1073,16 @@ impl Parser {
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
+                                Token::LParen => term_parts.push('('),
+                                Token::RParen => term_parts.push(')'),
+                                Token::Comma => term_parts.push(','),
                                 Token::Number(n) => {
                                     if n.fract() == 0.0 {
                                         term_parts.push_str(&format!("{n:.0}"));
                                     } else {
                                         term_parts.push_str(&format!("{n}"));
                                     }
-                                    if matches!(self.peek(), Some(Token::Ident(_))) {
+                                    if matches!(self.peek(), Some(Token::Ident(s)) if !s.starts_with('_')) {
                                         term_parts.push('.');
                                     }
                                 }

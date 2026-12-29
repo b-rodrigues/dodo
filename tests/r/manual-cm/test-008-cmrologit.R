@@ -87,9 +87,11 @@ test_that("CM manual 008 cmrologit: firmsize interactions, clustered efron, haus
       'display "HAUS_CHI2=" %12.6f r(chi2)',
       'display "HAUS_P=" %12.6f r(p)',
       'display "REVERSE"',
-      "cmrologit pref grades edufit workexp boardexp if job==1 & pref!=0",
+      # Note: cmcmrologit.txt lines 748-762 displays 5 factor rows (A/B, yes, internship,
+      # one year, yes) with AIC=97.817471, BIC=107.17348 (N=48), confirming Stata ran i.
+      "cmrologit pref i.grades i.edufit i.workexp i.boardexp if job==1 & pref!=0",
       "estimates store Original",
-      "cmrologit pref grades edufit workexp boardexp if job==1 & pref!=0, reverse",
+      "cmrologit pref i.grades i.edufit i.workexp i.boardexp if job==1 & pref!=0, reverse",
       "estimates store Reversed",
       "estimates table Original Reversed, stats(aic bic)"
     ),

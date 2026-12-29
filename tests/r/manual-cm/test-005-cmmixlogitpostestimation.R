@@ -37,7 +37,7 @@ test_that("CM manual 005 cmmixlogit postestimation: predict pr/xb/scores, estat,
   expect_identical(res$status, 0L, info = res$output)
   expect_manual_num_approx(res, "PSUM_MIN", 1.0, tol = 1e-4)
   expect_manual_num_approx(res, "PSUM_MAX", 1.0, tol = 1e-4)
-  expect_manual_output_match(manual_section(res, "ESTAT_IC", "ESTAT_SUM"), "cmmixlogit")
+  expect_manual_output_match(manual_section(res, "ESTAT_IC", "ESTAT_SUM"), "Akaike's information criterion|AIC")
   expect_manual_output_match(manual_section(res, "ESTAT_SUM", "ESTAT_VCE"), "premium")
   expect_manual_output_match(manual_section(res, "ESTAT_VCE", "MARGINS_XB"), "premium")
   expect_manual_output_match(manual_section(res, "MARGINS_XB"), "Predictive margins")
