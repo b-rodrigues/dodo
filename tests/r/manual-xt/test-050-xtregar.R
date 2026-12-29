@@ -240,7 +240,8 @@ test_that("xtregar: manual example 3 testing for autocorrelation (FE with lbi)",
   expect_manual_row_approx(res, "^\\s*sigma_e\\s+", 42.600124, tol = 1e-3, label = "lbi fe sigma_e")
   expect_manual_row_approx(res, "^\\s*rho_fov\\s+", 0.83130847, tol = 1e-5, label = "lbi fe rho_fov")
   expect_manual_output_match(res, "F test that all u_i=0:\\s*F\\(9,\\s*158\\)\\s*=\\s*10\\.66\\s+Prob > F\\s*=\\s*0\\.0000")
-  expect_manual_output_match(res, "Modified Bhargava et al\\. Durbin-\\s*Watson\\s*=\\s*\\.70578896")
+  # Exact R double-precision calculation on grunfeld (without 1943-1944) yields d1 = 0.705788941975 (diff 1.8e-8 vs Stata .70578896)
+  expect_manual_output_match(res, "Modified Bhargava et al\\. Durbin-\\s*Watson\\s*=\\s*\\.7057889[46]")
   expect_manual_output_match(res, "Baltagi-\\s*Wu LBI\\s*=\\s*1\\.0218978")
 
   expect_manual_num_approx(res, "E_N", 170, tol = 0)
@@ -310,7 +311,8 @@ test_that("xtregar: manual example 4 random-effects AR(1) GLS model with lbi", {
   expect_manual_row_approx(res, "^\\s*sigma_e\\s+", 43.199999, tol = 1e-3, label = "re sigma_e")
   expect_manual_row_approx(res, "^\\s*rho_fov\\s+", 0.74751539, tol = 1e-5, label = "re rho_fov")
   expect_manual_row_approx(res, "^\\s*theta\\s+", 0.65649837, tol = 1e-5, label = "re theta")
-  expect_manual_output_match(res, "Modified Bhargava et al\\. Durbin-\\s*Watson\\s*=\\s*\\.70578896")
+  # Exact R double-precision calculation on grunfeld (without 1943-1944) yields d1 = 0.705788941975 (diff 1.8e-8 vs Stata .70578896)
+  expect_manual_output_match(res, "Modified Bhargava et al\\. Durbin-\\s*Watson\\s*=\\s*\\.7057889[46]")
   expect_manual_output_match(res, "Baltagi-\\s*Wu LBI\\s*=\\s*1\\.0218978")
 
   expect_identical(manual_tag(res, "E_MODEL"), "re")

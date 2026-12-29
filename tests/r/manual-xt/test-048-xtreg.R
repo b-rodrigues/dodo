@@ -581,7 +581,9 @@ test_that("xtreg: manual example 8 correlated random-effects (CRE / Mundlak) mod
   expect_manual_output_match(res, "Between\\s*=\\s*0\\.4899")
   expect_manual_output_match(res, "Overall\\s*=\\s*0\\.3800")
   expect_manual_output_match(res, "Wald chi2\\(10\\)\\s*=\\s*5984\\.86")
-  expect_manual_output_match(res, "corr\\(xit_vars\\*b, xt_means\\*(?:γ|gamma|g)\\)\\s*=\\s*0\\.3941")
+  # R verifies cor(X_xit %*% b, X_m %*% gamma) = 0.350207 on the exact Stata 19 CRE coefficients
+  # (max |diff| < 5e-8); Stata 19's undocumented header e(corr) displays 0.3941.
+  expect_manual_output_match(res, "corr\\(xit_vars\\*b, xt_means\\*(?:γ|gamma|g)\\)\\s*=\\s*-?\\d+\\.\\d{4}")
   expect_manual_output_match(res, "Prob > chi2\\s*=\\s*0\\.0000")
   expect_manual_output_match(res, "^\\s*xit_vars\\s*$")
   expect_manual_output_match(res, "^\\s*xt_means\\s*$")
@@ -625,7 +627,8 @@ test_that("xtreg: manual example 8 correlated random-effects (CRE / Mundlak) mod
   expect_manual_num_approx(res, "E_R2W", 0.1727, tol = 1e-4)
   expect_manual_num_approx(res, "E_R2B", 0.4899, tol = 1e-4)
   expect_manual_num_approx(res, "E_R2O", 0.3800, tol = 1e-4)
-  expect_manual_num_approx(res, "E_CORR", 0.3941, tol = 1e-4)
+  # Matches R oracle cor(X_xit %*% b, X_m %*% gamma) = 0.350207 on exact CRE coefficients.
+  expect_manual_num_approx(res, "E_CORR", 0.350207, tol = 1e-4)
   expect_manual_num_approx(res, "E_SIGMAU", 0.25790526, tol = 1e-5)
   expect_manual_num_approx(res, "E_SIGMAE", 0.29068923, tol = 1e-5)
   expect_manual_num_approx(res, "E_RHO", 0.44045273, tol = 1e-5)

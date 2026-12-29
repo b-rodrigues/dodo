@@ -1,6 +1,7 @@
 //! Interpreter handlers for Stata 19 `[XT]` panel-data commands.
 
 pub mod explore;
+pub mod linear;
 
 use super::*;
 use crate::xt::{analyze_xtset, parse_delta_spec};

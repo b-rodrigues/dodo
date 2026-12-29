@@ -77,6 +77,13 @@ pub trait Host {
     }
     fn run_stata(&mut self, cmd: &str, engine: &mut Mata) -> Result<(), String>;
     fn uniform(&mut self) -> f64;
+    fn uniform_int(&mut self, lo: i64, hi: i64) -> Option<f64> {
+        if hi < lo {
+            return None;
+        }
+        let span = (hi as i128 - lo as i128 + 1) as f64;
+        Some((lo as f64 + (self.uniform() * span).floor()).min(hi as f64))
+    }
     fn rng_seed_get(&self) -> String {
         "123456789".to_string()
     }

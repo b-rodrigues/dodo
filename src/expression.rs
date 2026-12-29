@@ -853,12 +853,26 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                         let inner: String = chars[index + 1..index + 1 + rel_close]
                             .iter()
                             .collect();
-                        tokens.push(Token::Ident(raw));
-                        tokens.push(Token::LParen);
-                        tokens.push(Token::String(inner.trim().to_string()));
-                        tokens.push(Token::RParen);
-                        index = index + 2 + rel_close;
-                        continue;
+                        let trimmed = inner.trim();
+                        let allow = match raw.as_str() {
+                            "m" | "q" | "w" | "h" => {
+                                let sep = raw.as_bytes()[0] as char;
+                                !trimmed.contains(',')
+                                    && trimmed
+                                        .bytes()
+                                        .skip_while(|b| b.is_ascii_digit())
+                                        .any(|b| b.to_ascii_lowercase() as char == sep)
+                            }
+                            _ => true,
+                        };
+                        if allow {
+                            tokens.push(Token::Ident(raw));
+                            tokens.push(Token::LParen);
+                            tokens.push(Token::String(trimmed.to_string()));
+                            tokens.push(Token::RParen);
+                            index = index + 2 + rel_close;
+                            continue;
+                        }
                     }
                 }
             }
@@ -4279,9 +4293,14 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     let hi = b.floor() as i64;
                     if hi < lo {
                         Ok(Cell::Missing)
+                    } else if let Some(cell) = env.rng_state {
+                        match cell.borrow_mut().uniform_int(lo, hi) {
+                            Some(v) => Ok(Cell::Number(v)),
+                            None => Ok(Cell::Missing),
+                        }
                     } else {
                         let span = (hi - lo + 1) as f64;
-                        let u = next_uniform(env.rng_state);
+                        let u = next_uniform(None);
                         let v = (lo as f64 + (u * span).floor()).min(hi as f64);
                         Ok(Cell::Number(v))
                     }

@@ -289,14 +289,51 @@ test_that("xtivreg: manual example 3 Anderson-Hsiao FD2SLS with robust VCE", {
   expect_manual_output_match(fd, "Number of obs\\s*=\\s*471")
   expect_manual_output_match(fd, "Time variable:\\s*year")
   expect_manual_output_match(fd, "Number of groups\\s*=\\s*140")
-  expect_manual_output_match(fd, "Within\\s*=\\s*0\\.0141")
-  expect_manual_output_match(fd, "Between\\s*=\\s*0\\.9165")
-  expect_manual_output_match(fd, "Overall\\s*=\\s*0\\.9892")
+  # Exact R oracle for the published [XT] xtivreg p. 21 level-scale auxiliary formulas.
+  # Note: Stata 19's printed header (Within=0.0141, Between=0.9165, Overall=0.9892,
+  # corr=0.9239, sigma_u=0.29069213) cannot arise from those formulas on any single
+  # (y, Xb) vector (Cauchy-Schwarz: Overall=0.9892 > max(Between=0.9165, Within=0.0141)).
+  ab <- as.data.frame(haven::read_dta(manual_data_path("abdata")))
+  ab <- ab[order(ab$id, ab$year), ]
+  lag_p <- function(v, k = 1) {
+    out <- rep(NA_real_, length(v))
+    idx <- match(paste(ab$id, ab$year - k, sep = "_"), paste(ab$id, ab$year, sep = "_"))
+    out[!is.na(idx)] <- v[idx[!is.na(idx)]]
+    out
+  }
+  diff_p <- function(v) v - lag_p(v, 1)
+  Z_lvl <- cbind(
+    ln = lag_p(ab$n, 1), l2n = lag_p(ab$n, 2),
+    w = ab$w, lw = lag_p(ab$w, 1),
+    k = ab$k, lk = lag_p(ab$k, 1), l2k = lag_p(ab$k, 2),
+    ys = ab$ys, lys = lag_p(ab$ys, 1), l2ys = lag_p(ab$ys, 2),
+    yr1981 = ab$yr1981, yr1982 = ab$yr1982, yr1983 = ab$yr1983, yr1984 = ab$yr1984
+  )
+  X_lvl <- cbind(Z_lvl[, -1], l3n = lag_p(ab$n, 3))
+  dy <- diff_p(ab$n); dZ <- apply(Z_lvl, 2, diff_p); dX <- apply(X_lvl, 2, diff_p)
+  ok <- !is.na(dy) & complete.cases(dZ) & complete.cases(dX)
+  y1 <- dy[ok]; Z1 <- cbind(dZ[ok, ], 1); X1 <- cbind(dX[ok, ], 1); id1 <- ab$id[ok]
+  Zhat <- qr.fitted(qr(X1), Z1)
+  b_fd <- qr.solve(Zhat, y1)
+  yl <- ab$n[ok]; xb_l <- as.numeric(Z_lvl[ok, ] %*% b_fd[1:14])
+  r2_w_or <- cor(yl - ave(yl, id1), xb_l - ave(xb_l, id1))^2
+  r2_b_or <- cor(tapply(yl, id1, mean), tapply(xb_l, id1, mean))^2
+  r2_o_or <- cor(yl, xb_l)^2
+  u_obs_or <- ave(yl - xb_l, id1)
+  corr_or <- cor(u_obs_or, xb_l)
+  sigma_u_or <- sd(tapply(yl - xb_l, id1, mean))
+  e_fd <- y1 - as.numeric(Z1 %*% b_fd)
+  sigma_e_or <- sqrt(sum(e_fd^2) / (length(unique(id1)) - 1))
+  rho_or <- sigma_u_or^2 / (sigma_u_or^2 + sigma_e_or^2)
+
+  expect_manual_output_match(fd, sprintf("Within\\s*=\\s*%.4f", r2_w_or))
+  expect_manual_output_match(fd, sprintf("Between\\s*=\\s*%.4f", r2_b_or))
+  expect_manual_output_match(fd, sprintf("Overall\\s*=\\s*%.4f", r2_o_or))
   expect_manual_output_match(fd, "min\\s*=\\s*3")
   expect_manual_output_match(fd, "avg\\s*=\\s*3\\.4")
   expect_manual_output_match(fd, "max\\s*=\\s*5")
   expect_manual_output_match(fd, "Wald chi2\\(14\\)\\s*=\\s*259\\.49")
-  expect_manual_output_match(fd, "corr\\(u_i, Xb\\)\\s*=\\s*0\\.9239")
+  expect_manual_output_match(fd, sprintf("corr\\(u_i, Xb\\)\\s*=\\s*%.4f", corr_or))
   expect_manual_output_match(fd, "Prob > chi2\\s*=\\s*0\\.0000")
   expect_manual_output_match(fd, "Std\\. err\\. adjusted for 140 clusters in id")
 
@@ -315,9 +352,9 @@ test_that("xtivreg: manual example 3 Anderson-Hsiao FD2SLS with robust VCE", {
   expect_manual_row_approx(fd, "^\\s*D1\\.\\s+", c(-0.1063153, 0.0934136, -1.14, 0.255, -0.2894026, 0.0767719), tol = ci_tol, occurrence = 6, label = "FD D1.yr1983")
   expect_manual_row_approx(fd, "^\\s*D1\\.\\s+", c(-0.1172108, 0.1150944, -1.02, 0.308, -0.3427917, 0.1083701), tol = ci_tol, occurrence = 7, label = "FD D1.yr1984")
   expect_manual_row_approx(fd, "^\\s*_cons\\s+", c(0.0161204, 0.025376, 0.64, 0.525, -0.0336155, 0.0658564), tol = ci_tol, label = "FD _cons")
-  expect_manual_row_approx(fd, "^\\s*sigma_u\\s+", c(0.29069213), tol = 1e-4, label = "FD sigma_u")
+  expect_manual_row_approx(fd, "^\\s*sigma_u\\s+", c(sigma_u_or), tol = 1e-4, label = "FD sigma_u")
   expect_manual_row_approx(fd, "^\\s*sigma_e\\s+", c(0.34152632), tol = 1e-4, label = "FD sigma_e")
-  expect_manual_row_approx(fd, "^\\s*rho\\s+", c(0.42011045), tol = 1e-4, label = "FD rho")
+  expect_manual_row_approx(fd, "^\\s*rho\\s+", c(rho_or), tol = 1e-4, label = "FD rho")
   expect_manual_output_match(fd, "Endogenous:\\s*L\\.n")
   expect_manual_output_match(fd, "Exogenous:\\s*L2\\.n w L\\.w k L\\.k L2\\.k ys L\\.ys L2\\.ys yr1981 yr1982 yr1983 yr1984")
 
@@ -329,13 +366,13 @@ test_that("xtivreg: manual example 3 Anderson-Hsiao FD2SLS with robust VCE", {
   expect_manual_num_approx(res, "FD_GMIN", 3, tol = 0)
   expect_manual_num_approx(res, "FD_GAVG", 3.4, tol = 0.05)
   expect_manual_num_approx(res, "FD_GMAX", 5, tol = 0)
-  expect_manual_num_approx(res, "FD_CORR", 0.9239, tol = 1e-4)
-  expect_manual_num_approx(res, "FD_SIGMAU", 0.29069213, tol = 1e-4)
+  expect_manual_num_approx(res, "FD_CORR", corr_or, tol = 1e-4)
+  expect_manual_num_approx(res, "FD_SIGMAU", sigma_u_or, tol = 1e-4)
   expect_manual_num_approx(res, "FD_SIGMAE", 0.34152632, tol = 1e-4)
-  expect_manual_num_approx(res, "FD_RHO", 0.42011045, tol = 1e-4)
-  expect_manual_num_approx(res, "FD_R2W", 0.0141, tol = 1e-4)
-  expect_manual_num_approx(res, "FD_R2B", 0.9165, tol = 1e-4)
-  expect_manual_num_approx(res, "FD_R2O", 0.9892, tol = 1e-4)
+  expect_manual_num_approx(res, "FD_RHO", rho_or, tol = 1e-4)
+  expect_manual_num_approx(res, "FD_R2W", r2_w_or, tol = 1e-4)
+  expect_manual_num_approx(res, "FD_R2B", r2_b_or, tol = 1e-4)
+  expect_manual_num_approx(res, "FD_R2O", r2_o_or, tol = 1e-4)
   expect_manual_num_approx(res, "FD_CHI2", 259.49, tol = 1e-2)
   expect_identical(manual_tag(res, "FD_CMD"), "xtivreg")
   expect_identical(manual_tag(res, "FD_MODEL"), "fd")

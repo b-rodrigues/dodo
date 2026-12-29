@@ -4566,12 +4566,11 @@ impl Interpreter {
                                             _ => None,
                                         },
                                         'd' => {
-                                            let mut acc = cur_v;
                                             if order == 1 {
-                                                acc = match (cur_v, lookup(t_cur - delta)) {
+                                                match (cur_v, lookup(t_cur - delta)) {
                                                     (Some(a), Some(b)) => Some(a - b),
                                                     _ => None,
-                                                };
+                                                }
                                             } else {
                                                 // higher-order difference via binomial weights
                                                 let mut sum = 0.0;
@@ -4595,9 +4594,8 @@ impl Interpreter {
                                                     }
                                                     binom = binom * ((order - k) as f64) / ((k + 1) as f64);
                                                 }
-                                                acc = if ok { Some(sum) } else { None };
+                                                if ok { Some(sum) } else { None }
                                             }
-                                            acc
                                         }
                                         _ => None,
                                     };

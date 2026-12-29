@@ -197,9 +197,10 @@ test_that("xtfrontier postestimation: margins, estat ic/summarize/vce, estimates
   expect_true(is.finite(manual_num(res, "MARGINS_TE_RC")) && manual_num(res, "MARGINS_TE_RC") != 0)
 
   # AIC = 2*7 - 2*(-1472.5289) = 2959.0578; BIC = 7*ln(948) - 2*(-1472.5289) = 2993.0384.
+  # xtfrontier does not store e(ll_0), so ll(null) displays as '.' (5 numeric columns).
   eic <- manual_section(res, "EIC_START", "ESUM_START")
-  expect_manual_row_approx(eic, "^\\s*m_tvd\\s*[|│]?", c(948, -1472.5289, -1472.5289, 7, 2959.058, 2993.038),
-                           tol = c(1e-6, 1e-3, 1e-3, 1e-6, 1e-2, 1e-2), label = "estat ic tvd")
+  expect_manual_row_approx(eic, "^\\s*m_tvd\\s*[|│]?", c(948, -1472.5289, 7, 2959.058, 2993.038),
+                           tol = c(1e-6, 1e-3, 1e-6, 1e-2, 1e-2), label = "estat ic tvd")
 
   expect_manual_output_match(manual_section(res, "ESUM_START", "EVCE_START"), "lnmachines")
   expect_manual_output_match(manual_section(res, "EVCE_START", "LR_START"), "Covariance matrix of coefficients")

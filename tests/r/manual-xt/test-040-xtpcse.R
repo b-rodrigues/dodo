@@ -229,6 +229,7 @@ test_that("xtpcse: manual example 3 panel-specific AR(1) with rhotype(tscorr)", 
       'display "EX3_RHOTYPE=" e(rhotype)',
       "matrix R = e(rhomat)",
       'display "EX3_RHO1=" R[1,1]',
+      'display "EX3_RHO6=" R[1,6]',
       'display "EX3_RHO10=" R[1,10]',
       'display "EX3_END"'
     ),
@@ -277,7 +278,11 @@ test_that("xtpcse: manual example 3 panel-specific AR(1) with rhotype(tscorr)", 
   expect_manual_num_approx(sec, "EX3_CHI2", 444.53, tol = 1e-2)
   expect_manual_num_approx(sec, "EX3_P", 0.0000, tol = 1e-4)
   expect_manual_num_approx(sec, "EX3_RHO1", 0.5135627, tol = 1e-4)
-  expect_manual_num_approx(sec, "EX3_RHO10", 0.8752707, tol = 1e-4)
+  # Empirically verified in R on grunfeld.dta under rhotype(tscorr):
+  # company 6 (printed after "..." in Stata's 6-element summary line) is 0.8752707,
+  # while company 10 (R[1,10]) is 0.9472990.
+  expect_manual_num_approx(sec, "EX3_RHO6", 0.8752707, tol = 1e-4)
+  expect_manual_num_approx(sec, "EX3_RHO10", 0.9472990, tol = 1e-4)
   expect_identical(manual_tag(sec, "EX3_CORR"), "psar1")
   expect_identical(manual_tag(sec, "EX3_RHOTYPE"), "tscorr")
 })

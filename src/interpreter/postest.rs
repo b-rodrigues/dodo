@@ -35,9 +35,10 @@ impl Interpreter {
             .last_regression
             .clone()
             .ok_or_else(|| "margins requires a previous estimation result".to_string())?;
-        let dataset = self
-            .dataset
+        let xt_ts_ds = self.prepare_xt_ts_dataset_for_margins(&mut reg)?;
+        let dataset = xt_ts_ds
             .as_ref()
+            .or(self.dataset.as_ref())
             .ok_or_else(|| "no data in memory".to_string())?;
 
         let mut dydx_vars: Option<Vec<String>> = None;
@@ -556,6 +557,7 @@ impl Interpreter {
                 return Err(format!("margins option is not implemented: {opt}"));
             }
         }
+        self.check_xt_margins_predict(predict_opt_raw.as_deref())?;
 
         // Replay posted margins estimates with `margins, coeflegend`.
         if main.trim().is_empty()
@@ -6075,6 +6077,7 @@ impl Interpreter {
             "waldplot" => return self.exec_estat_waldplot(&full_after, quiet),
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
             "nproc" => return self.exec_estat_nproc(&full_after, quiet),
+            "mundlak" => return self.exec_estat_mundlak(&full_after, quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -7159,6 +7162,7 @@ impl Interpreter {
         let mut sigmamore = false;
         let mut sigmaless = false;
         let mut include_cons = false;
+        let mut df_override: Option<usize> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             match low.as_str() {
@@ -7166,7 +7170,15 @@ impl Interpreter {
                 "sigmaless" => sigmaless = true,
                 "constant" | "cons" => include_cons = true,
                 "alleqs" | "force" | "df" => {}
-                _ if parse_paren_option(&opt, &["equations", "eq", "df"]).is_some() => {}
+                _ if parse_paren_option(&opt, &["df"]).is_some() => {
+                    let inner = parse_paren_option(&opt, &["df"]).unwrap();
+                    let d = inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid df({inner})")))?;
+                    df_override = Some(d);
+                }
+                _ if parse_paren_option(&opt, &["equations", "eq"]).is_some() => {}
                 _ => return Err(format!("hausman option is not implemented: {opt}")),
             }
         }
@@ -7183,12 +7195,38 @@ impl Interpreter {
         };
         let m1 = resolve_est(&names[0])?;
         let m2 = resolve_est(&names[1])?;
+        let resolve_cmd = |name: &str, m: &FittedRegression| -> String {
+            m.extra_e
+                .get("cmd")
+                .and_then(|c| match c {
+                    Cell::String(s) if !s.is_empty() => Some(s.clone()),
+                    _ => None,
+                })
+                .or_else(|| {
+                    if name == "." {
+                        self.e_results.get("cmd").and_then(|c| match c {
+                            Cell::String(s) if !s.is_empty() => Some(s.clone()),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| ".".to_string())
+        };
+        let cmd1 = resolve_cmd(&names[0], m1);
+        let cmd2 = resolve_cmd(&names[1], m2);
         let mut common = Vec::new();
         for (i, n1) in m1.term_names.iter().enumerate() {
             if !include_cons && n1 == "_cons" {
                 continue;
             }
             if let Some(j) = m2.term_names.iter().position(|n2| n2 == n1) {
+                if m1.vcov.get(i).and_then(|r| r.get(i)).copied().unwrap_or(0.0) <= 0.0
+                    || m2.vcov.get(j).and_then(|r| r.get(j)).copied().unwrap_or(0.0) <= 0.0
+                {
+                    continue;
+                }
                 common.push((i, j));
             }
         }
@@ -7244,7 +7282,7 @@ impl Interpreter {
             }
             quad
         };
-        let df_use = rank.max(1);
+        let df_use = df_override.unwrap_or_else(|| rank.max(1));
         let p_val = if chi2 >= 0.0 {
             chi2_sf(chi2, df_use as f64)
         } else {
@@ -7302,6 +7340,9 @@ impl Interpreter {
                 );
             }
             println!("{}", "-".repeat(78));
+            println!("     b = Consistent under H0 and Ha; obtained from {cmd1}.");
+            println!("     B = Inconsistent under Ha, efficient under H0; obtained from {cmd2}.");
+            println!();
             println!("Test of H0: Difference in coefficients not systematic");
             println!();
             println!("    chi2({df_use}) = (b-B)'[(V_b-V_B)^(-1)](b-B)");
@@ -13458,6 +13499,25 @@ impl Interpreter {
         if self.last_regression.is_none() && self.e_results.is_empty() {
             return Err(rc_err(301, "last estimates not found"));
         }
+        let cmd_name = self
+            .e_results
+            .get("cmd")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        let model_name = self
+            .e_results
+            .get("model")
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        if cmd_name == "xtregar" && model_name == "re" {
+            return Err(rc_err(321, "estat ic is not appropriate after xtregar, re"));
+        }
         let n_obs = n_override
             .or_else(|| get_e_num(&self.e_results, "N"))
             .or_else(|| self.last_regression.as_ref().map(|r| r.n_obs as f64))
@@ -13465,6 +13525,9 @@ impl Interpreter {
         let ll = get_e_num(&self.e_results, "ll")
             .or_else(|| self.last_regression.as_ref().and_then(|r| r.ll))
             .unwrap_or(f64::NAN);
+        if cmd_name == "xtgls" && !ll.is_finite() {
+            return Err(rc_err(321, "estat ic requires log likelihood from xtgls, igls"));
+        }
         let ll_0 = get_e_num(&self.e_results, "ll_0")
             .or_else(|| self.last_regression.as_ref().and_then(|r| r.ll_0))
             .unwrap_or(f64::NAN);
@@ -13482,12 +13545,20 @@ impl Interpreter {
             f64::NAN
         };
         let caic = -2.0 * ll + k * (n_obs.ln() + 1.0);
+        let model_lbl = self
+            .e_results
+            .get("_estimates_name")
+            .and_then(|c| match c {
+                Cell::String(s) if !s.is_empty() => Some(s.as_str()),
+                _ => None,
+            })
+            .unwrap_or(".");
         if !quiet {
             if show_all {
                 println!("Information criteria");
                 println!("       Model          N   ll(null)  ll(model)      df");
                 println!(
-                    "           .  {:>9.0}  {:>9}  {:>9}  {:>6.0}",
+                    "{model_lbl:>12}  {:>9.0}  {:>9}  {:>9}  {:>6.0}",
                     n_obs,
                     coef_table::fmt_g(ll_0, 9),
                     coef_table::fmt_g(ll, 9),
@@ -13495,7 +13566,7 @@ impl Interpreter {
                 );
                 println!("       Model        AIC        BIC       AICc       CAIC");
                 println!(
-                    "           .  {:>9}  {:>9}  {:>9}  {:>9}",
+                    "{model_lbl:>12}  {:>9}  {:>9}  {:>9}  {:>9}",
                     coef_table::fmt_g(aic, 9),
                     coef_table::fmt_g(bic, 9),
                     coef_table::fmt_g(aicc, 9),
@@ -13508,7 +13579,7 @@ impl Interpreter {
                 println!("Akaike's information criterion and Bayesian information criterion");
                 println!("       Model          N   ll(null)  ll(model)      df        AIC        BIC");
                 println!(
-                    "           .  {:>9.0}  {:>9}  {:>9}  {:>6.0}  {:>9}  {:>9}",
+                    "{model_lbl:>12}  {:>9.0}  {:>9}  {:>9}  {:>6.0}  {:>9}  {:>9}",
                     n_obs,
                     coef_table::fmt_g(ll_0, 9),
                     coef_table::fmt_g(ll, 9),
@@ -15271,6 +15342,9 @@ impl Interpreter {
             let _ = &bc.sample_mask;
             let ds = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
             ds.add_variable(newvar, VariableType::Double, vals)?;
+            return Ok(());
+        }
+        if self.exec_xt_predict(rest)? {
             return Ok(());
         }
         if let Some(Cell::String(pred_prog)) = self.e_results.get("predict").cloned() {
@@ -17797,7 +17871,7 @@ impl Interpreter {
                 }
                 self.e_results
                     .insert("_estimates_name".to_string(), Cell::String(name.to_string()));
-                let snap = self.snapshot_eclass();
+                let mut snap = self.snapshot_eclass();
                 let reg_opt = snap
                     .regression
                     .clone()
@@ -17830,6 +17904,10 @@ impl Interpreter {
                         }
                     }
                 }
+                self.e_results
+                    .insert("_estimates_name".to_string(), Cell::String(name.to_string()));
+                snap.e_results
+                    .insert("_estimates_name".to_string(), Cell::String(name.to_string()));
                 if let Some(reg) = reg_opt {
                     self.stored_estimates.insert(name.to_string(), reg);
                 }

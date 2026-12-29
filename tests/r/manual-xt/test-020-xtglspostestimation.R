@@ -70,8 +70,8 @@ test_that("xtgls postestimation: predict, margins, estat, lrtest, test, lincom (
 
   ic <- manual_section(res, "IC_START", "IC_END")
   expect_manual_output_match(ic, "Akaike's information criterion")
-  expect_manual_num_approx(ic, "IC_N", 100, tol = 0)
-  expect_manual_num_approx(ic, "IC_LL", -515.4222, tol = 1e-2)
+  expect_manual_num_approx(res, "IC_N", 100, tol = 0)
+  expect_manual_num_approx(res, "IC_LL", -515.4222, tol = 1e-2)
 
   # Joint Wald test of all slopes reproduces the header Wald chi2(2) = 558.51
   expect_manual_num_approx(res, "TEST_DF", 2, tol = 0)

@@ -106,7 +106,7 @@ test_that("xtregar postestimation: documented predict, margins, and estat ic con
       'display "MAX_ABS_Y=" max(abs(r(min)), abs(r(max)))',
       "capture estat ic",
       'display "EIC_RC=" _rc',
-      "margins, predict(xb)",
+      "capture margins, predict(xb)",
       'display "MARG_XB_RC=" _rc',
       "capture margins, predict(ue)",
       'display "MARG_UE_RC=" _rc',

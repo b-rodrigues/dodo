@@ -9402,31 +9402,49 @@ impl Interpreter {
             println!(
                 "Group variable: {:<32}Number of groups  = {:>7}",
                 ivar_name.as_deref().unwrap_or("(none)"),
-                n_groups
+                coef_table::fmt_int_commas(n_groups)
             );
+            let fam_disp = if fam_opt.eq_ignore_ascii_case("gaussian") {
+                "Gaussian".to_string()
+            } else {
+                fam_opt.clone()
+            };
+            let link_disp = if link.eq_ignore_ascii_case("identity") {
+                "Identity".to_string()
+            } else {
+                link.clone()
+            };
+            let phi_disp = coef_table::fmt_g(phi, 9);
             println!(
                 "Family: {:<40}Wald chi2({df_m})      = {:>7.2}",
-                fam_opt, chi2_m
+                fam_disp, chi2_m
             );
             println!(
                 "Link:   {:<40}Prob > chi2       = {:>7.4}",
-                link,
+                link_disp,
                 chi2_sf(chi2_m, df_m.max(1) as f64)
             );
             println!(
-                "Correlation: {:<35}Scale parameter   = {:>7.4}",
-                corr_opt, phi
+                "Correlation: {:<35}Scale parameter   = {:>9}",
+                corr_opt, phi_disp
             );
             coef_table::print_stata_coef_table(&fitted, Some(ds), &depvar_name, None, None, self.level, &[]);
         }
 
+        let fam_e = if fam_opt.eq_ignore_ascii_case("gaussian") {
+            "Gaussian".to_string()
+        } else {
+            fam_opt
+        };
         let extra = vec![
-            ("family".to_string(), Cell::String(fam_opt)),
+            ("family".to_string(), Cell::String(fam_e)),
             ("link".to_string(), Cell::String(link)),
             ("corr".to_string(), Cell::String(corr_opt)),
             ("N_g".to_string(), Cell::Number(n_groups as f64)),
             ("phi".to_string(), Cell::Number(phi)),
             ("alpha".to_string(), Cell::Number(alpha_corr)),
+            ("chi2".to_string(), Cell::Number(chi2_m)),
+            ("p".to_string(), Cell::Number(chi2_sf(chi2_m, df_m.max(1) as f64))),
         ];
         ee_commit_model(self, fitted, format!("xtgee {rest}"), Some("xtgee"), extra);
         Ok(())

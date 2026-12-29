@@ -3,6 +3,8 @@
 //! and `quadchk` refit specifications.
 
 pub mod explore;
+pub mod linear;
+pub mod linear_iv_sf;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -627,7 +629,8 @@ where
     let f0 = f(theta);
     let mut h = vec![0.0; p];
     for i in 0..p {
-        h[i] = 1e-5 * (1.0 + theta[i].abs());
+        // Optimal eps^(1/4) step for second-order finite differences of log-likelihoods
+        h[i] = 1e-4 * (1.0 + theta[i].abs());
     }
     let mut hess = vec![vec![0.0; p]; p];
     let mut t = theta.to_vec();
@@ -781,11 +784,11 @@ where
             break;
         }
     }
-    // Polish with 1-5 damped Newton steps using exact numerical Hessian
-    for _ in 0..5 {
+    // Polish with damped Newton steps using numerical Hessian so OIM SEs match exact MLE
+    for _ in 0..12 {
         let g = numerical_gradient(f, &x);
         let gnorm = g.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if gnorm < 1e-7 {
+        if gnorm < 1e-10 {
             break;
         }
         let h = numerical_hessian(f, &x);
@@ -808,7 +811,7 @@ where
         }
         let mut alpha = 1.0;
         let mut improved = false;
-        while alpha > 1e-6 {
+        while alpha > 1e-10 {
             let xn: Vec<f64> = (0..p).map(|i| x[i] + alpha * step[i]).collect();
             let fnv = f(&xn);
             if fnv.is_finite() && fnv > fx {

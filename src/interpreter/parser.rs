@@ -1262,7 +1262,7 @@ pub(super) fn compute_grouping(dataset: &Dataset, key_columns: &[usize], sort_ke
     }
 }
 
-pub(super) fn expand_grouped_ts_tokens(tokens: &[String]) -> Result<Vec<String>, String> {
+pub(in crate::interpreter) fn expand_grouped_ts_tokens(tokens: &[String]) -> Result<Vec<String>, String> {
     // First rejoin tokens that were split inside `OP(numlist).(v1 v2 ...)`
     let mut joined: Vec<String> = Vec::new();
     let mut i = 0;
@@ -5365,6 +5365,14 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "adopath"
             | "xtile"
             | "xtreg"
+            | "xttest0"
+            | "xtregar"
+            | "xtgls"
+            | "xtpcse"
+            | "xtrc"
+            | "xtivreg"
+            | "xthtaylor"
+            | "xtfrontier"
             | "factor"
             | "alpha"
             | "varsoc"

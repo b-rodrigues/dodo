@@ -1269,6 +1269,13 @@ impl Interpreter {
                 | "probit"
                 | "poisson"
                 | "xtreg"
+                | "xtregar"
+                | "xtgls"
+                | "xtpcse"
+                | "xtrc"
+                | "xtivreg"
+                | "xthtaylor"
+                | "xtfrontier"
                 | "areg"
                 | "qreg"
                 | "bsqreg"
@@ -2898,15 +2905,27 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtreg" => {
-                self.exec_xtreg(rest, quiet)?;
+                self.exec_xtreg_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xttest0" => {
+                self.exec_xttest0(quiet)?;
                 Ok(Flow::Normal)
             }
             "xtregar" => {
-                self.exec_xtregar(rest, quiet)?;
+                self.exec_xtregar_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtgls" => {
-                self.exec_xtgls(rest, quiet)?;
+                self.exec_xtgls_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtpcse" => {
+                self.exec_xtpcse(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtrc" => {
+                self.exec_xtrc(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "factor" => {
@@ -2942,7 +2961,15 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtivreg" => {
-                self.exec_xtivreg(rest, quiet)?;
+                self.exec_xtivreg_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xthtaylor" => {
+                self.exec_xthtaylor(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtfrontier" => {
+                self.exec_xtfrontier(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "svyset" => {

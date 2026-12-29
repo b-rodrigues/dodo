@@ -486,9 +486,18 @@ impl FittedRegression {
     }
 
     pub fn coef_map(&self) -> HashMap<String, f64> {
+        let names = self.param_names();
+        let first_eq = names
+            .iter()
+            .find_map(|n| n.split_once(':').map(|(eq, _)| eq.to_string()));
         let mut map = HashMap::new();
-        for (idx, name) in self.param_names().into_iter().enumerate() {
+        for (idx, name) in names.into_iter().enumerate() {
             if let Some(&val) = self.coefs.get(idx) {
+                if let (Some(feq), Some((eq, bare))) = (&first_eq, name.split_once(':')) {
+                    if eq == feq {
+                        map.entry(bare.to_string()).or_insert(val);
+                    }
+                }
                 map.insert(name, val);
             }
         }
@@ -496,9 +505,18 @@ impl FittedRegression {
     }
 
     pub fn se_map(&self) -> HashMap<String, f64> {
+        let names = self.param_names();
+        let first_eq = names
+            .iter()
+            .find_map(|n| n.split_once(':').map(|(eq, _)| eq.to_string()));
         let mut map = HashMap::new();
-        for (idx, name) in self.param_names().into_iter().enumerate() {
+        for (idx, name) in names.into_iter().enumerate() {
             if let Some(&val) = self.ses.get(idx) {
+                if let (Some(feq), Some((eq, bare))) = (&first_eq, name.split_once(':')) {
+                    if eq == feq {
+                        map.entry(bare.to_string()).or_insert(val);
+                    }
+                }
                 map.insert(name, val);
             }
         }

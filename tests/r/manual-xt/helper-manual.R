@@ -126,13 +126,13 @@ expect_manual_row_approx <- function(res, row_pattern, expected, tol = 1e-3, rel
     )
     if (length(hits) == 0L) return(invisible(NULL))
   }
-  num_re <- "-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
+  num_re <- "(?<![A-Za-z_])-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"
   best_ok <- FALSE
   best_val_msg <- NULL
   best_val_score <- Inf
   best_count_msg <- NULL
   for (ln in hits) {
-    rhs <- sub(row_pattern, "", ln, perl = TRUE)
+    rhs <- sub(paste0("^.*?", row_pattern), "", ln, perl = TRUE)
     rhs <- manual_strip_thousands(rhs)
     m <- gregexpr(num_re, rhs, perl = TRUE)
     vals <- as.numeric(regmatches(rhs, m)[[1]])
