@@ -614,6 +614,7 @@ impl Interpreter {
         self.e_results.clear();
         self.e_matrices.clear();
         self.last_regression = None;
+        self.last_lasso = None;
         self.e_sample = None;
         self.b_coefs = None;
         self.se_coefs = None;

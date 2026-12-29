@@ -8086,7 +8086,7 @@ impl Interpreter {
         let mut do_overall = false;
         let mut asobserved = false;
         let mut emptycells_reweight = false;
-        let mut opt_or = false;
+        let mut eform_label: Option<String> = None;
         let mut opt_wald = false;
         let mut opt_ci = false;
         let mut atequations = false;
@@ -8111,7 +8111,9 @@ impl Interpreter {
                 "overall" => do_overall = true,
                 "asobserved" | "asobs" => asobserved = true,
                 "noestimcheck" => noestimcheck = true,
-                "or" | "eform" => opt_or = true,
+                "or" => eform_label = Some("Odds ratio".to_string()),
+                "irr" => eform_label = Some("IRR".to_string()),
+                "eform" => eform_label = Some("exp(b)".to_string()),
                 "atequations" | "atequation" | "atequatio" | "atequati" | "atequat" | "atequa" | "atequ" | "ateq" => {
                     atequations = true;
                 }
@@ -8119,8 +8121,15 @@ impl Interpreter {
                 "nofvlabel" | "nofvlabe" | "nofvlab" | "nofvla" | "nofvl" => nofvlabel = true,
                 "fvlabel" | "fvlabe" | "fvlab" | "fvla" | "fvl" => nofvlabel = false,
                 "noatlevels" | "nosvyadjust" | "sort" | "lincom" => {}
-                _ if parse_paren_option(&opt, &["level", "l", "mcompare", "mc", "emptycells", "empty", "equation", "eq", "df"]).is_some() => {
-                    if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                _ if parse_paren_option(&opt, &["level", "l", "mcompare", "mc", "emptycells", "empty", "equation", "eq", "df", "eform"]).is_some() => {
+                    if let Some(inner) = parse_paren_option(&opt, &["eform"]) {
+                        let lbl = inner.trim();
+                        eform_label = Some(if lbl.is_empty() {
+                            "exp(b)".to_string()
+                        } else {
+                            lbl.to_string()
+                        });
+                    } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
                         if let Ok(v) = inner.trim().parse::<f64>() {
                             level = v;
                         }
@@ -10828,7 +10837,26 @@ impl Interpreter {
                                         let deg = want.get(idx_op).copied().unwrap_or(idx_op + 1);
                                         format!("q{deg}.{canon}")
                                     }
-                                    ContrastOp::RevAdj => format!("ar{}.{canon}", idx_op + 1),
+                                    ContrastOp::RevAdj => {
+                                        let lvls = &model_factors[fi].2;
+                                        let fmt_lvl = |v: f64| {
+                                            let nv = if v == 0.0 { 0.0 } else { v };
+                                            if nv.fract() == 0.0 {
+                                                format!("{nv:.0}")
+                                            } else {
+                                                format!("{nv}")
+                                            }
+                                        };
+                                        let hi = lvls
+                                            .get(idx_op + 1)
+                                            .map(|&v| fmt_lvl(v))
+                                            .unwrap_or_else(|| (idx_op + 2).to_string());
+                                        let lo = lvls
+                                            .get(idx_op)
+                                            .map(|&v| fmt_lvl(v))
+                                            .unwrap_or_else(|| (idx_op + 1).to_string());
+                                        format!("ar{hi}vs{lo}.{canon}")
+                                    }
                                     ContrastOp::Adj => format!("a{}.{canon}", idx_op + 1),
                                     ContrastOp::Grand => format!("g{}.{canon}", idx_op + 1),
                                     ContrastOp::GrandW => format!("gw{}.{canon}", idx_op + 1),
@@ -11202,7 +11230,7 @@ impl Interpreter {
             };
             let lo = b - base_crit * se;
             let hi = b + base_crit * se;
-            let (b_o, se_o, lo_o, hi_o) = if opt_or {
+            let (b_o, se_o, lo_o, hi_o) = if eform_label.is_some() {
                 let eb = b.exp();
                 (eb, eb * se, lo.exp(), hi.exp())
             } else {
@@ -11216,7 +11244,7 @@ impl Interpreter {
             r_table.data[5 * m_len + i] = hi_o;
             r_table.data[6 * m_len + i] = if use_f { reg.df_r as f64 } else { f64::NAN };
             r_table.data[7 * m_len + i] = base_crit;
-            r_table.data[8 * m_len + i] = if opt_or { 1.0 } else { 0.0 };
+            r_table.data[8 * m_len + i] = if eform_label.is_some() { 1.0 } else { 0.0 };
         }
 
         let r_stat_mat = vec_to_row_matrix(&w_stat_vec, &w_names);
@@ -11344,7 +11372,7 @@ impl Interpreter {
             }
             if !noeffects && !eff_rows.is_empty() {
                 let _ = show_effects;
-                let eff_hdr = if opt_or { "Odds ratio" } else { "Contrast" };
+                let eff_hdr = eform_label.as_deref().unwrap_or("Contrast");
                 println!("{}", "-".repeat(78));
                 if has_mcompare {
                     println!("{:>28}   {:>11} {:>10}     {:>22}", "", "", "", mctitle);
@@ -11369,7 +11397,7 @@ impl Interpreter {
                     };
                     let lo = er.est - c_crit * er.se;
                     let hi = er.est + c_crit * er.se;
-                    let (b_o, se_o, lo_o, hi_o) = if opt_or {
+                    let (b_o, se_o, lo_o, hi_o) = if eform_label.is_some() {
                         let eb = er.est.exp();
                         (eb, eb * er.se, lo.exp(), hi.exp())
                     } else {
@@ -15652,6 +15680,9 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if self.active_lasso().is_some() {
+            return self.exec_predict_lasso(rest);
+        }
         if self.active_irt().is_some() {
             return self.exec_irt_predict(rest);
         }
@@ -18495,6 +18526,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            lasso: None,
                             arima: None,
                             capm: None,
                             arch: None,
@@ -18923,6 +18955,26 @@ impl Interpreter {
                         .unwrap_or(raw);
                     println!("file {display_name} saved");
                 }
+                let mut stxer_path = path.clone();
+                stxer_path.set_extension("stxer");
+                if let Some(lasso_state) = self.active_lasso().cloned() {
+                    let stxer = StxerFile {
+                        lasso: lasso_state,
+                    };
+                    let enc_ext = toml::to_string(&stxer)
+                        .map_err(|err| format!("estimates save (.stxer): serialization error: {err}"))?;
+                    fs::write(&stxer_path, enc_ext)
+                        .map_err(|err| format!("{}: {err}", stxer_path.display()))?;
+                    if !quiet {
+                        let ext_name = stxer_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(raw);
+                        println!("extended file {ext_name} saved");
+                    }
+                } else if stxer_path.exists() {
+                    let _ = fs::remove_file(&stxer_path);
+                }
                 Ok(())
             }
             "use" => {
@@ -18956,10 +19008,58 @@ impl Interpreter {
                     .entries
                     .get(number - 1)
                     .ok_or_else(|| rc_err(111, format!("estimation set {number} not found in {}", path.display())))?;
-                let snap = entry.to_snapshot();
+                let mut snap = entry.to_snapshot();
+                let mut stxer_path = path.clone();
+                stxer_path.set_extension("stxer");
+                if stxer_path.exists() {
+                    if let Ok(ext_txt) = fs::read_to_string(&stxer_path) {
+                        if let Ok(ext) = toml::from_str::<StxerFile>(&ext_txt) {
+                            snap.lasso = Some(ext.lasso);
+                        }
+                    }
+                }
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
                 self.e_sample = None;
+                self.last_regression = self
+                    .active_lasso()
+                    .and_then(|ls| self.build_lasso_inference_regression(ls));
+                if self.b_coefs.is_none() {
+                    if let Some(b_mat) = self.e_matrices.get("b") {
+                        let v_mat = self.e_matrices.get("V");
+                        let mut b_map = HashMap::new();
+                        let mut se_map = HashMap::new();
+                        for (j, name) in b_mat.col_names.iter().enumerate() {
+                            if let Some(&bv) = b_mat.data.get(j) {
+                                b_map.insert(name.clone(), bv);
+                                let se = v_mat
+                                    .and_then(|vm| {
+                                        if vm.rows == vm.cols && j < vm.cols {
+                                            vm.data
+                                                .get(j * vm.cols + j)
+                                                .map(|&vv| vv.max(0.0).sqrt())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(f64::NAN);
+                                se_map.insert(name.clone(), se);
+                            }
+                        }
+                        if let Some(ls) = self.active_lasso() {
+                            if let Some(ref meta) = ls.inference {
+                                for (i, dnm) in meta.voi_display_names.iter().enumerate() {
+                                    if meta.voi_is_base.get(i).copied().unwrap_or(false) {
+                                        b_map.insert(dnm.clone(), 0.0);
+                                        se_map.insert(dnm.clone(), 0.0);
+                                    }
+                                }
+                            }
+                        }
+                        self.b_coefs = Some(b_map);
+                        self.se_coefs = Some(se_map);
+                    }
+                }
                 Ok(())
             }
             "hold" => {
@@ -19000,6 +19100,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.last_lasso = None;
                     self.last_erm = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
@@ -19039,6 +19140,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.last_lasso = None;
                         self.last_erm = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
@@ -19069,6 +19171,7 @@ impl Interpreter {
                     self.last_erm = None;
                 } else {
                     self.last_regression = None;
+                    self.last_lasso = None;
                     self.last_erm = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
@@ -19334,6 +19437,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                lasso: None,
                                 arima: None,
                                 capm: None,
                                 arch: None,
@@ -19618,6 +19722,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            lasso: self.active_lasso().cloned(),
             arima: self.last_arima.clone(),
             capm: self.last_capm.clone(),
             arch: self.last_arch.clone(),
@@ -19644,6 +19749,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_lasso = snap.lasso;
         self.last_arima = snap.arima;
         self.last_capm = snap.capm;
         self.last_arch = snap.arch;
@@ -19653,6 +19759,11 @@ impl Interpreter {
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StxerFile {
+    lasso: crate::lasso::LassoState,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -19793,6 +19904,7 @@ impl SterEntry {
             regression,
             e_sample,
             bayes: None,
+            lasso: None,
             arima: None,
             capm: None,
             arch: None,

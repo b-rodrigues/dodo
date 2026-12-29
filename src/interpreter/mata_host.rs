@@ -122,6 +122,7 @@ impl<'a> crate::mata::Host for MataHost<'a> {
                 self.interp.e_results.clear();
                 self.interp.e_matrices.clear();
                 self.interp.last_regression = None;
+                self.interp.last_lasso = None;
             }
             's' => {
                 self.interp.s_results.clear();

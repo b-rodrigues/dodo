@@ -69,6 +69,7 @@ mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
+mod lasso_cmds;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -291,6 +292,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) lasso: Option<crate::lasso::LassoState>,
     pub(super) arima: Option<crate::interpreter::ts_models_cmd::LastArimaState>,
     pub(super) capm: Option<crate::interpreter::fin_cmds::LastCapmState>,
     pub(super) arch: Option<crate::interpreter::ts_models_cmd::LastArchState>,
@@ -442,6 +444,7 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_lasso: Option<crate::lasso::LassoState>,
     last_capm: Option<fin_cmds::LastCapmState>,
     last_arima: Option<ts_models_cmd::LastArimaState>,
     last_arch: Option<ts_models_cmd::LastArchState>,
@@ -593,6 +596,7 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_lasso: None,
             last_capm: None,
             last_arima: None,
             last_arch: None,
@@ -1874,6 +1878,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
                         self.last_arch = None;
@@ -1909,6 +1914,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
                         self.last_arch = None;
@@ -1961,6 +1967,7 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_lasso = None;
                 self.last_capm = None;
                 self.last_arima = None;
                 self.last_arch = None;
@@ -2003,6 +2010,7 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_lasso = None;
                 self.last_capm = None;
                 self.last_arima = None;
                 self.last_arch = None;
@@ -2716,6 +2724,94 @@ impl Interpreter {
             }
             "bayesmh" => {
                 self.exec_bayesmh(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lasso" => {
+                self.exec_lasso_cmd(crate::lasso::LassoCmdKind::Lasso, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "elasticnet" => {
+                self.exec_lasso_cmd(crate::lasso::LassoCmdKind::Elasticnet, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sqrtlasso" => {
+                self.exec_lasso_cmd(crate::lasso::LassoCmdKind::Sqrtlasso, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Dsregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dslogit" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Dslogit, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dspoisson" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Dspoisson, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "poregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Poregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pologit" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Pologit, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "popoisson" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Popoisson, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "poivregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Poivregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xporegress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xporegress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xpologit" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xpologit, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xpopoisson" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xpopoisson, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xpoivregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xpoivregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassoknots" => {
+                self.exec_lassoknots(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassocoef" => {
+                self.exec_lassocoef(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassoinfo" => {
+                self.exec_lassoinfo(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassogof" => {
+                self.exec_lassogof(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassoselect" => {
+                self.exec_lassoselect(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "coefpath" => {
+                self.exec_lasso_plot("coefpath", rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cvplot" => {
+                self.exec_lasso_plot("cvplot", rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bicplot" => {
+                self.exec_lasso_plot("bicplot", rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "bayesstats" => {
@@ -5322,6 +5418,7 @@ impl Interpreter {
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_lasso = None;
         self.last_test_rq = None;
     }
 
@@ -6406,6 +6503,18 @@ impl Interpreter {
                     .map_err(|_| crate::errors::rc_err(198, format!("invalid set matsize value '{value}'")))?;
                 if !(10..=11000).contains(&sz) {
                     return Err(crate::errors::rc_err(198, "matsize must be between 10 and 11000"));
+                }
+                Ok(())
+            }
+            "maxvar" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                let sz: usize = val
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid set maxvar value '{value}'")))?;
+                if !(2048..=120_000).contains(&sz) {
+                    return Err(crate::errors::rc_err(198, "maxvar must be between 2048 and 120000"));
                 }
                 Ok(())
             }

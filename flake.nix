@@ -61,6 +61,7 @@
             dplyr
             flexmix
             geigen
+            glmnet
             haven
             jsonlite
             maxLik
