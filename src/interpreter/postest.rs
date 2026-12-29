@@ -22,6 +22,11 @@ type EstRowsStat = (String, f64, f64, f64, f64, f64, f64, f64, f64);
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.last_fmm.is_some()
+        {
+            return self.exec_fmm_margins(rest, quiet);
+        }
         if self.exec_ivtobit_margins_p(rest, quiet)? {
             return Ok(());
         }
@@ -6015,9 +6020,14 @@ impl Interpreter {
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
+        let is_fmm = matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.last_fmm.is_some();
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
-            if !cmd.is_empty() && !matches!(cmd.as_str(), "regress_estat") {
+            if !cmd.is_empty()
+                && !matches!(cmd.as_str(), "regress_estat")
+                && !(is_fmm && cmd == "gsem_estat")
+            {
                 let line = format!("{cmd} {}", rest.trim());
                 self.exec_command_line(&line, quiet)?;
                 return Ok(());
@@ -6030,6 +6040,14 @@ impl Interpreter {
         } else {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
+        if is_fmm {
+            match sub.to_ascii_lowercase().as_str() {
+                "eform" | "efor" | "efo" => return self.exec_fmm_estat_eform(&full_after, quiet),
+                "lcmean" | "lcmea" | "lcm" => return self.exec_fmm_estat_lcmean(&full_after, quiet),
+                "lcprob" | "lcpro" | "lcp" => return self.exec_fmm_estat_lcprob(&full_after, quiet),
+                _ => {}
+            }
+        }
         match sub.to_ascii_lowercase().as_str() {
             "hettest" | "hett" => {}
             "vif" => return self.exec_estat_vif(&full_after, quiet),
@@ -7905,6 +7923,11 @@ impl Interpreter {
         }
         if atequations && equation_opt.is_some() {
             return Err(rc_err(198, "equation() and atequations may not be combined"));
+        }
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.exec_fmm_contrast(main, equation_opt.as_deref(), quiet)?
+        {
+            return Ok(());
         }
         let _ = (opt_wald, opt_ci);
         let mctitle = match mcompare_method.as_str() {
@@ -15188,6 +15211,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.last_fmm.is_some()
+        {
+            return self.exec_fmm_predict(rest);
+        }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "boxcox") {
             let bc = self.last_boxcox.clone().ok_or_else(|| "last estimates not found".to_string())?;
             let (main, options) = split_comma(rest);
@@ -17980,6 +18008,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            fmm: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18791,6 +18820,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                fmm: None,
                             })
                         })
                     };
@@ -19067,6 +19097,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            fmm: self.last_fmm.clone(),
         }
     }
 
@@ -19078,6 +19109,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_fmm = snap.fmm;
     }
 }
 
@@ -19187,6 +19219,7 @@ impl SterEntry {
             regression: None,
             e_sample: None,
             bayes: None,
+            fmm: None,
         }
     }
 }

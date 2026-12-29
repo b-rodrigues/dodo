@@ -6,6 +6,7 @@ mod dataset;
 mod distributions;
 mod errors;
 mod expression;
+mod fmm;
 mod graphics;
 mod gs;
 mod help;

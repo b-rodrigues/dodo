@@ -3708,6 +3708,63 @@ pub(super) fn populate_tabulate_twoway_collection(
     };
 }
 
+pub(super) fn populate_lcstats_collection(
+    store: &mut CollectionStore,
+    cname: &str,
+    model_names: &[String],
+    stat_names: &[&str],
+    rows_mat: &[Vec<f64>],
+    note: String,
+) {
+    let mut coll = Collection::new(cname.to_string());
+    coll.title = Some("Latent class statistics".to_string());
+    for mn in model_names {
+        coll.ensure_dim_level("model", mn);
+    }
+    for &sn in stat_names {
+        coll.ensure_dim_level("stat", sn);
+    }
+    for (ri, mn) in model_names.iter().enumerate() {
+        for (ci, &sn) in stat_names.iter().enumerate() {
+            if let Some(&val) = rows_mat.get(ri).and_then(|r| r.get(ci)) {
+                if val.is_finite() {
+                    let mut tags = BTreeMap::new();
+                    tags.insert("model".to_string(), mn.clone());
+                    tags.insert("stat".to_string(), sn.to_string());
+                    coll.upsert_item(CollectionItem {
+                        tags,
+                        value: val,
+                        str_value: None,
+                        is_zero_count: false,
+                        result_kind: sn.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    coll.layout_rows = vec![LayoutTerm {
+        factors: vec![DimFactor {
+            dim: "model".to_string(),
+            levels: None,
+        }],
+    }];
+    coll.layout_cols = vec![LayoutTerm {
+        factors: vec![DimFactor {
+            dim: "stat".to_string(),
+            levels: None,
+        }],
+    }];
+    coll.raw_rowspec = "model".to_string();
+    coll.raw_colspec = "stat".to_string();
+    coll.notes.push(NoteEntry {
+        text: note,
+        fortags: None,
+    });
+    let key = cname.to_string();
+    store.current = key.clone();
+    store.collections.insert(key, coll);
+}
+
 // ---------------------------------------------------------------------------
 // Core execution: `table` and `collect`
 // ---------------------------------------------------------------------------

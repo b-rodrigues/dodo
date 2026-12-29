@@ -58,6 +58,7 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod fmm_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
@@ -283,6 +284,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) fmm: Option<crate::fmm::FmmResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -422,6 +424,7 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_fmm: Option<crate::fmm::FmmResult>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -548,6 +551,7 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_fmm: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -1728,6 +1732,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_fmm = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1755,6 +1760,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_fmm = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -2561,6 +2567,22 @@ impl Interpreter {
             }
             "bayesvarstable" => {
                 self.exec_bayesvarstable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm" => {
+                self.exec_fmm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm:" => {
+                self.exec_fmm(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm," => {
+                self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lcstats" => {
+                self.exec_lcstats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "bayesfcast" => {

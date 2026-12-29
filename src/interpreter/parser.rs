@@ -3727,9 +3727,16 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let canon_factor = |s: &str| -> String {
-        s.split('#')
+        let (eq_opt, body) = if let Some((e, b)) = s.split_once(':') {
+            (Some(e.trim().to_ascii_lowercase()), b.trim())
+        } else {
+            (None, s.trim())
+        };
+        let mut parts: Vec<String> = body
+            .split('#')
             .map(|part| {
-                if let Some((op, v)) = part.split_once('.') {
+                let p = part.trim();
+                if let Some((op, v)) = p.split_once('.') {
                     let ol = op.to_ascii_lowercase();
                     if let Some(num) = ol.strip_suffix("bn").or_else(|| ol.strip_suffix('b')).or_else(|| ol.strip_suffix('o')) {
                         if !num.is_empty() && num.parse::<f64>().is_ok() {
@@ -3737,10 +3744,16 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                         }
                     }
                 }
-                part.to_ascii_lowercase()
+                p.to_ascii_lowercase()
             })
-            .collect::<Vec<_>>()
-            .join("#")
+            .collect();
+        parts.sort();
+        let joined = parts.join("#");
+        if let Some(eq) = eq_opt {
+            format!("{eq}:{joined}")
+        } else {
+            joined
+        }
     };
     let target_canon = canon_factor(target);
     if let Some(pos) = param_names
