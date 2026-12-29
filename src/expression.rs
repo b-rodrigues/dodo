@@ -64,6 +64,8 @@ pub struct EvalEnv<'a> {
     pub filename: &'a str,
     /// Default confidence level set by `set level` (`c(level)`).
     pub level: f64,
+    /// Default Bayesian credible level set by `set clevel` (`c(clevel)`).
+    pub clevel: f64,
     pub rng_kind: &'a str,
     pub rngstream: u32,
     pub rngseed_mt64s: &'a str,
@@ -120,6 +122,7 @@ impl<'a> EvalEnv<'a> {
             adopath: &[],
             filename: "",
             level: 95.0,
+            clevel: 95.0,
         }
     }
 
@@ -169,6 +172,7 @@ impl<'a> EvalEnv<'a> {
             adopath: &[],
             filename: "",
             level: 95.0,
+            clevel: 95.0,
         }
     }
 
@@ -226,6 +230,7 @@ impl<'a> EvalEnv<'a> {
             adopath: &[],
             filename: "",
             level: 95.0,
+            clevel: 95.0,
         }
     }
 
@@ -1374,6 +1379,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "version" => Ok(Cell::Number(env.active_version)),
                 "os" => Ok(Cell::String("Unix".to_string())),
                 "level" => Ok(Cell::Number(env.level)),
+                "clevel" => Ok(Cell::Number(env.clevel)),
                 "SE" | "se" => Ok(Cell::Number(1.0)),
                 "MP" | "mp" => Ok(Cell::Number(0.0)),
                 "flavor" => Ok(Cell::String("SE".to_string())),

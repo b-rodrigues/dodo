@@ -1,3 +1,4 @@
+mod bayes;
 mod completions;
 mod config;
 mod dataset;

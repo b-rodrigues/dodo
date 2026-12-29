@@ -56,6 +56,9 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod bayes_cmds;
+mod bayes_prefix;
+mod bayes_ts_select;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -236,7 +239,7 @@ enum Stmt {
 }
 
 #[derive(Debug, Clone)]
-struct UserProgram {
+pub(super) struct UserProgram {
     rclass: bool,
     eclass: bool,
     sclass: bool,
@@ -277,6 +280,7 @@ pub(super) struct StoredEclass {
     pub(super) se_coefs: Option<HashMap<String, f64>>,
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
+    pub(super) bayes: Option<crate::bayes::BayesResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -433,10 +437,15 @@ pub struct Interpreter {
     temp_counter: usize,
     temp_files: Vec<PathBuf>,
     program_tempvars: Vec<Vec<String>>,
+    program_tempnames: Vec<Vec<String>>,
     last_rc: i32,
     /// Confidence level (percent) in effect for the current command: `level(#)` option or `set level`
     level: f64,
     default_level: f64,
+    default_clevel: f64,
+    last_bayes: Option<crate::bayes::BayesResult>,
+    active_irf_file: Option<PathBuf>,
+    bayes_irf_sets: HashMap<String, bayes_cmds::BayesIrfSet>,
     active_version: f64,
     caller_version: f64,
     caller_locals_stack: Vec<HashMap<String, String>>,
@@ -557,9 +566,14 @@ impl Interpreter {
             temp_counter: 0,
             temp_files: Vec::new(),
             program_tempvars: Vec::new(),
+            program_tempnames: Vec::new(),
             last_rc: 0,
             level: 95.0,
             default_level: 95.0,
+            default_clevel: 95.0,
+            last_bayes: None,
+            active_irf_file: None,
+            bayes_irf_sets: HashMap::new(),
             active_version,
             caller_version: active_version,
             caller_locals_stack: Vec::new(),
@@ -2473,6 +2487,54 @@ impl Interpreter {
                 self.exec_bayesboot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "bayes" => {
+                self.exec_bayes_prefix(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayes:" => {
+                self.exec_bayes_prefix(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayes," => {
+                self.exec_bayes_prefix(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesmh" => {
+                self.exec_bayesmh(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesstats" => {
+                self.exec_bayesstats(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayestest" => {
+                self.exec_bayestest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesgraph" => {
+                self.exec_bayesgraph(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayespredict" => {
+                self.exec_bayespredict(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesselect" => {
+                self.exec_bayesselect(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesvarstable" => {
+                self.exec_bayesvarstable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesfcast" => {
+                self.exec_bayesfcast(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesirf" => {
+                self.exec_bayesirf(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "bootstrap:" | "bs:" => {
                 self.exec_bootstrap(&format!(": {rest}"), quiet)?;
                 Ok(Flow::Normal)
@@ -4108,8 +4170,11 @@ impl Interpreter {
             "tempname" => {
                 for name in split_names(rest) {
                     self.temp_counter += 1;
-                    self.locals
-                        .insert(name, format!("__00{:04}", self.temp_counter));
+                    let generated = format!("__00{:04}", self.temp_counter);
+                    if let Some(frame) = self.program_tempnames.last_mut() {
+                        frame.push(generated.clone());
+                    }
+                    self.locals.insert(name, generated);
                 }
                 Ok(Flow::Normal)
             }
@@ -4851,7 +4916,7 @@ impl Interpreter {
         }
     }
 
-    fn lookup_user_program(&self, name: &str) -> Option<UserProgram> {
+    pub(super) fn lookup_user_program(&self, name: &str) -> Option<UserProgram> {
         if let Some(Some(ns)) = self.active_ado_ns.last() {
             if let Some(prog) = self.ado_subroutines.get(ns).and_then(|m| m.get(name)) {
                 return Some(prog.clone());
@@ -4992,6 +5057,7 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
@@ -5101,6 +5167,7 @@ impl Interpreter {
         env.data_changed = self.data_changed;
         env.filename = self.globals.get("S_FN").map(String::as_str).unwrap_or("");
         env.level = self.default_level;
+        env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
@@ -6040,6 +6107,17 @@ impl Interpreter {
                     return Err(crate::errors::rc_err(198, "level() must be between 10 and 99.99"));
                 }
                 self.default_level = lvl;
+                Ok(())
+            }
+            "clevel" => {
+                let lvl: f64 = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("set clevel requires a number, got '{value}'")))?;
+                if !(10.0..=99.99).contains(&lvl) {
+                    return Err(crate::errors::rc_err(198, "clevel() must be between 10 and 99.99"));
+                }
+                self.default_clevel = lvl;
                 Ok(())
             }
             "obs" => {

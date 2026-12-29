@@ -4251,6 +4251,7 @@ impl Interpreter {
             None
         };
         self.program_tempvars.push(Vec::new());
+        self.program_tempnames.push(Vec::new());
         self.held_restore_stack.push(Vec::new());
         if prog.sortpreserve {
             if let Some(n) = self.dataset.as_ref().map(|ds| ds.row_count()) {
@@ -4319,6 +4320,13 @@ impl Interpreter {
                 for tv in tvs {
                     let _ = ds.drop_variable(&tv);
                 }
+            }
+        }
+        // Stata automatically drops tempname scalars/matrices created by a program when it exits.
+        if let Some(tns) = self.program_tempnames.pop() {
+            for tn in tns {
+                self.scalars.remove(&tn);
+                self.matrices.remove(&tn);
             }
         }
         if let Some(saved_so) = saved_sort_preserve {

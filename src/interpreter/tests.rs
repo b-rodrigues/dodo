@@ -6689,3 +6689,45 @@ fn fn_pr_review_regressions() {
     let _ = fs::remove_dir_all(&base);
 }
 
+#[test]
+fn bayesmh_evaluator_runs_custom_stata_program_per_iteration() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 20\n\
+         gen x = _n\n\
+         gen y = 10 + 2 * x + mod(_n, 3) - 1\n\
+         program define custom_shift_eval\n\
+           version 19\n\
+           args lnfj lnprior xb var\n\
+           tempname sd\n\
+           scalar `sd' = sqrt(`var')\n\
+           quietly replace `lnfj' = lnnormalden($MH_y, `xb', `sd') if $MH_touse\n\
+           scalar `lnprior' = -0.5 * ((`var' - 50)^2) / 0.25\n\
+         end\n\
+         set seed 14\n\
+         bayesmh y x, evaluator(custom_shift_eval, parameters({var})) mcmcsize(500) burnin(200) rseed(14)\n",
+    )
+    .unwrap();
+
+    let mean_mat = it.e_matrices.get("mean").expect("e(mean) should be stored");
+    let var_mean = mean_mat.get(0, 2);
+    assert!(
+        var_mean > 35.0,
+        "expected custom prior near 50 to pull {{var}} posterior mean above 35 (OLS s2 < 5), got {var_mean}"
+    );
+    assert!(!it.globals.contains_key("MH_y"));
+    assert!(!it.globals.contains_key("MH_touse"));
+    assert!(!it.globals.contains_key("MH_n"));
+    let ds = it.dataset.as_ref().unwrap();
+    assert!(
+        ds.variables.iter().all(|v| !v.name.starts_with("__mh_")),
+        "scratch __mh_* variables leaked into dataset"
+    );
+    assert!(
+        it.scalars.keys().all(|k| !k.starts_with("__00")),
+        "tempname scalars leaked into interpreter: {:?}",
+        it.scalars.keys().filter(|k| k.starts_with("__00")).collect::<Vec<_>>()
+    );
+}
+
