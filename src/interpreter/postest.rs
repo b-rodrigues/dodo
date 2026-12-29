@@ -14170,6 +14170,7 @@ impl Interpreter {
         }
         seen.insert(reg.depvar_name.clone());
         if !reg.terms.is_empty() {
+            let mut last_factor_hdr: Option<String> = None;
             for (idx, term) in reg.terms.iter().enumerate() {
                 let raw_tname = reg.term_names.get(idx).cloned().unwrap_or_default();
                 let tname = raw_tname
@@ -14179,15 +14180,25 @@ impl Interpreter {
                 if tname == "_cons" || !seen.insert(tname.clone()) {
                     continue;
                 }
-                let disp_name = if let Some((pref, _)) = tname.split_once('.') {
-                    if pref.chars().all(|c| c.is_ascii_digit()) {
-                        pref.to_string()
+                let (disp_name, factor_hdr) = if let Some((pref, vname)) = tname.split_once('.') {
+                    if pref.chars().all(|c| c.is_ascii_digit()) && !vname.contains('#') {
+                        (pref.to_string(), Some(vname.to_string()))
                     } else {
-                        tname.clone()
+                        (tname.clone(), None)
                     }
                 } else {
-                    tname.clone()
+                    (tname.clone(), None)
                 };
+                if let Some(ref hdr) = factor_hdr {
+                    if last_factor_hdr.as_deref() != Some(hdr.as_str()) {
+                        if !quiet {
+                            println!("{hdr:>12}");
+                        }
+                        last_factor_hdr = Some(hdr.clone());
+                    }
+                } else {
+                    last_factor_hdr = None;
+                }
                 let vals: Vec<f64> = reg
                     .sample_mask
                     .iter()
