@@ -11,7 +11,7 @@ use crate::expression::format_with_stata_fmt_in_dir;
 use crate::matrix::StataMatrix;
 use crate::ts_models::{
     compute_archlm, compute_arimasoc, diff_grid, fit_arch, fit_arima, integrate_grid,
-    predict_arch_series, predict_arima_series, ArchDist, ArchFit, ArimaFit,
+    predict_arch_series_from, predict_arima_series, ArchDist, ArchFit, ArimaFit,
 };
 
 use super::fin_cmds::{
@@ -41,6 +41,7 @@ pub(crate) struct LastArchState {
     pub(super) depvar: String,
     pub(super) tvar: String,
     pub(super) delta: f64,
+    pub(super) tmin: f64,
     #[allow(dead_code)]
     pub(super) tfmt: String,
 }
@@ -491,6 +492,8 @@ impl Interpreter {
         let mut max_ma = 2usize;
         let mut n_override: Option<usize> = None;
         let mut noconstant = false;
+        let mut d_order = 0usize;
+        let mut max_iter = 300usize;
         for tok in split_top_opts_pub(options_raw) {
             let (nm, arg) = opt_name_arg_pub(&tok);
             match nm.as_str() {
@@ -512,8 +515,24 @@ impl Interpreter {
                 "arimaopts" => {
                     if let Some(inner) = arg {
                         for ao in split_top_opts_pub(&inner) {
-                            if ao.eq_ignore_ascii_case("noconstant") || ao.eq_ignore_ascii_case("nocons") {
-                                noconstant = true;
+                            let (anm, aarg) = opt_name_arg_pub(&ao);
+                            match anm.as_str() {
+                                "noconstant" | "nocons" | "noconst" => noconstant = true,
+                                "iterate" | "iter" => {
+                                    if let Some(s) = aarg {
+                                        max_iter = s.parse::<usize>().unwrap_or(300).max(1);
+                                    }
+                                }
+                                "arima" => {
+                                    if let Some(s) = aarg {
+                                        let parts: Vec<usize> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                                        if parts.len() != 3 {
+                                            return Err(rc_err(198, format!("invalid arima({s})")));
+                                        }
+                                        d_order = parts[1];
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -549,11 +568,20 @@ impl Interpreter {
             }
             order.sort_by(|a, b| a.0.total_cmp(&b.0));
             let grid = build_ts_grid(&order, exog_cols.len(), delta)?;
+            let y_work = diff_grid(&grid.y, d_order);
+            let mut exog_work = vec![vec![f64::NAN; exog_cols.len()]; grid.y.len()];
+            for j in 0..exog_cols.len() {
+                let col_j: Vec<f64> = grid.exog.iter().map(|row| row[j]).collect();
+                let col_d = diff_grid(&col_j, d_order);
+                for t in 0..grid.y.len() {
+                    exog_work[t][j] = col_d[t];
+                }
+            }
             let mut first_valid: Option<usize> = None;
             let mut last_valid: Option<usize> = None;
             let mut n_valid = 0usize;
-            for t in 0..grid.y.len() {
-                let ok = grid.y[t].is_finite() && grid.exog[t].iter().all(|v| v.is_finite());
+            for t in 0..y_work.len() {
+                let ok = y_work[t].is_finite() && exog_work[t].iter().all(|v| v.is_finite());
                 if ok {
                     if first_valid.is_none() { first_valid = Some(t); }
                     last_valid = Some(t);
@@ -568,10 +596,10 @@ impl Interpreter {
             }
             let tmin = grid.tmin + (lo as f64) * delta;
             let tmax = grid.tmin + (hi as f64) * delta;
-            (depvar, exog_names, grid.y[lo..=hi].to_vec(), grid.exog[lo..=hi].to_vec(), n_valid, tmin, tmax, tfmt)
+            (depvar, exog_names, y_work[lo..=hi].to_vec(), exog_work[lo..=hi].to_vec(), n_valid, tmin, tmax, tfmt)
         };
 
-        let rows = compute_arimasoc(&depvar, &y_vec, &exog_names, &exog_mat, max_ar, max_ma, n_override, !noconstant)
+        let rows = compute_arimasoc(&depvar, &y_vec, &exog_names, &exog_mat, d_order, max_ar, max_ma, n_override, !noconstant, max_iter)
             .map_err(|e| rc_err(498, e))?;
 
         let best_ll = rows.iter().max_by(|a, b| a.ll.total_cmp(&b.ll)).unwrap();
@@ -801,6 +829,7 @@ impl Interpreter {
             depvar: depvar.clone(),
             tvar,
             delta,
+            tmin,
             tfmt: tfmt.clone(),
         });
         self.r_matrices.insert("table".to_string(), r_tab);
@@ -895,7 +924,9 @@ impl Interpreter {
                 exog_cols.push(eval_var_col_pub(ds, &st.tvar, None, st.delta, en)?.2);
             }
             let grid = build_full_ds_ts_grid(ds, &st.tvar, st.delta, &y_all_raw, &exog_cols)?;
-            let (yhat, h, resid) = predict_arch_series(&st.fit, &grid.y, &grid.exog);
+            let eff_delta = if st.delta > 0.0 && st.delta.is_finite() { st.delta } else { 1.0 };
+            let start_idx = (((st.tmin - grid.tmin) / eff_delta).round().max(0.0) as usize).min(grid.y.len());
+            let (yhat, h, resid) = predict_arch_series_from(&st.fit, &grid.y, &grid.exog, start_idx);
             let mut out = vec![Cell::Missing; ds.row_count()];
             for pos in 0..grid.row_idx.len() {
                 let Some(r) = grid.row_idx[pos] else { continue; };
@@ -948,7 +979,17 @@ impl Interpreter {
                 obs.push((tv, e));
             }
             obs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            obs.into_iter().map(|(_, e)| e).collect()
+            if self.time_var.is_some() && self.panel_var.is_none() {
+                let grid_obs: Vec<(f64, usize, f64, Vec<f64>)> = obs
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &(tv, e))| (tv, idx, e, Vec::new()))
+                    .collect();
+                let grid = build_ts_grid(&grid_obs, 0, get_ts_delta(self))?;
+                grid.y
+            } else {
+                obs.into_iter().map(|(_, e)| e).collect()
+            }
         };
         let rows = compute_archlm(&resids, &lags).map_err(|e| rc_err(498, e))?;
         let mut arch_mat = StataMatrix::new(1, rows.len(), rows.iter().map(|r| r.chi2).collect());

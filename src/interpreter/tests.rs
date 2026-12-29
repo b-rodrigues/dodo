@@ -7181,3 +7181,200 @@ fn fin_review_bcal_sandbox_and_lower_severity_polish() {
     assert!(it.r_matrices.get("table").unwrap().get(0, 3).is_finite());
 }
 
+#[test]
+fn fin_review2_edge_cases() {
+    // 1. finvalrisk with model(arima, ar(1)) on a gapped series averages only observed slots.
+    let mut itv = fuzz_interpreter();
+    itv.exec_snippet(
+        "clear\n\
+         set obs 40\n\
+         gen t = _n\n\
+         gen double y = 10.0 * (t == 20) + 0.3 * sin(t * 0.7)\n\
+         drop if t >= 15 & t <= 19\n\
+         tsset t\n\
+         finvalrisk y, model(arima, ar(1))\n",
+    )
+    .unwrap();
+    let tv_dense = itv.r_matrices.get("table").unwrap().get(0, 2);
+    // Also verify directly via fit_arima + observed-only mean vs all-grid mean.
+    let (obs_mean, all_mean) = {
+        let ds = itv.dataset.as_ref().unwrap();
+        let tc = ds.variable_index("t").unwrap();
+        let yc = ds.variable_index("y").unwrap();
+        let mut grid = vec![f64::NAN; 40];
+        for r in 0..ds.row_count() {
+            let ti = ds.rows[r][tc].as_number().unwrap() as usize;
+            grid[ti - 1] = ds.rows[r][yc].as_number().unwrap();
+        }
+        let exog = vec![Vec::new(); 40];
+        let fit = crate::ts_models::fit_arima("y", &grid, &[], &exog, 0, &[1], &[], true, 300).unwrap();
+        let z = crate::ts_models::var_normal_z(5.0);
+        let obs_vals: Vec<f64> = fit
+            .fitted_in_sample
+            .iter()
+            .zip(grid.iter())
+            .filter_map(|(&p, &o)| (o.is_finite() && p.is_finite()).then_some(p + z * fit.sigma))
+            .collect();
+        let all_vals: Vec<f64> = fit
+            .fitted_in_sample
+            .iter()
+            .filter(|p| p.is_finite())
+            .map(|&p| p + z * fit.sigma)
+            .collect();
+        (
+            obs_vals.iter().sum::<f64>() / obs_vals.len() as f64,
+            all_vals.iter().sum::<f64>() / all_vals.len() as f64,
+        )
+    };
+    assert!((tv_dense - obs_mean).abs() < 1e-10, "expected obs-only VaR {obs_mean}, got {tv_dense}");
+    assert!((tv_dense - all_mean).abs() > 1e-3, "expected obs-only VaR to differ from gap-included mean {all_mean}");
+
+    // 2. predict after arch with `if t >= 20` primes at e(tmin) == 20, matching subset estimation.
+    let mut ita = fuzz_interpreter();
+    ita.exec_snippet(
+        "clear\n\
+         set obs 60\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double y = 0.2 + sin(t * 1.3) * cond(t < 20, 5.0, 1.0) + 0.4 * cos(t * 0.7)\n\
+         arch y if t >= 20, arch(1) garch(1) nolog\n\
+         predict double h_sub, variance\n\
+         keep if t >= 20\n\
+         arch y, arch(1) garch(1) nolog\n\
+         predict double h_kept, variance\n",
+    )
+    .unwrap();
+    let dsa = ita.dataset.as_ref().unwrap();
+    let hs = dsa.variable_index("h_sub").unwrap();
+    let hk = dsa.variable_index("h_kept").unwrap();
+    for r in 0..dsa.row_count() {
+        let a = dsa.rows[r][hs].as_number().unwrap();
+        let b = dsa.rows[r][hk].as_number().unwrap();
+        assert!((a - b).abs() < 1e-10, "subset-primed arch variance mismatch at row {r}: {a} vs {b}");
+    }
+
+    // 3. finsummarize rejects fweight + vce(hac) with r(101).
+    let mut itf = fuzz_interpreter();
+    itf.exec_snippet(
+        "clear\n\
+         set obs 8\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double y = _n * 0.5 + sin(_n)\n\
+         gen fw = cond(_n <= 4, 2, 1)\n",
+    )
+    .unwrap();
+    assert!(itf.exec_snippet("finsummarize y [fw=fw], detail vce(hac nwest 2)").unwrap_err().contains("101"));
+
+    // 4. finregress capm weights: fweight matches replicated obs (unadjusted, robust, cluster),
+    //    aweight drops zero weights & is scale-invariant, all-zero fails, pw/nonint/fw+hac rejected.
+    let mut itc = fuzz_interpreter();
+    itc.exec_snippet(
+        "clear\n\
+         set obs 8\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double m = sin(_n * 0.8) + 0.1 * _n\n\
+         gen double y = 0.2 + 1.1 * m + 0.3 * cos(_n * 1.3)\n\
+         gen g = cond(_n <= 4, 1, 2)\n\
+         gen fw = cond(_n <= 3, 2, cond(_n == 8, 0, 1))\n\
+         gen double aw1 = cond(_n == 8, 0, cond(_n <= 4, 0.1, 0.2))\n\
+         gen double aw2 = aw1 * 100\n\
+         gen double az = 0\n\
+         gen double bad_fw = 1.5\n\
+         finregress capm y = m [aw=aw1]\n\
+         matrix BA1 = e(b)\n\
+         scalar NA1 = e(N)\n\
+         finregress capm y = m [aw=aw2]\n\
+         matrix BA2 = e(b)\n\
+         finregress capm y = m [fw=fw], vce(unadjusted)\n\
+         scalar N_U = e(N)\n\
+         matrix B_U = e(b)\n\
+         matrix V_U = e(V)\n\
+         finregress capm y = m [fw=fw], vce(robust)\n\
+         matrix V_R = e(V)\n\
+         finregress capm y = m [fw=fw], vce(cluster g)\n\
+         matrix V_C = e(V)\n\
+         drop if fw == 0\n\
+         expand fw\n\
+         replace t = _n\n\
+         tsset t\n\
+         finregress capm y = m, vce(unadjusted)\n\
+         scalar NR_U = e(N)\n\
+         matrix BR_U = e(b)\n\
+         matrix VR_U = e(V)\n\
+         finregress capm y = m, vce(robust)\n\
+         matrix VR_R = e(V)\n\
+         finregress capm y = m, vce(cluster g)\n\
+         matrix VR_C = e(V)\n",
+    )
+    .unwrap();
+    assert_eq!(itc.scalars.get("NA1").and_then(Cell::as_number), Some(7.0));
+    let ba1 = itc.matrices.get("BA1").unwrap();
+    let ba2 = itc.matrices.get("BA2").unwrap();
+    for j in 0..ba1.cols {
+        assert!((ba1.data[j] - ba2.data[j]).abs() < 1e-12);
+    }
+    assert_eq!(itc.scalars.get("N_U").and_then(Cell::as_number), Some(10.0));
+    assert_eq!(itc.scalars.get("NR_U").and_then(Cell::as_number), Some(10.0));
+    for (a, b) in [("B_U", "BR_U"), ("V_U", "VR_U"), ("V_R", "VR_R"), ("V_C", "VR_C")] {
+        let ma = itc.matrices.get(a).unwrap();
+        let mb = itc.matrices.get(b).unwrap();
+        for j in 0..ma.data.len() {
+            assert!((ma.data[j] - mb.data[j]).abs() < 1e-10, "capm fweight mismatch in {a}[{j}]: {} vs {}", ma.data[j], mb.data[j]);
+        }
+    }
+    itc.exec_snippet("gen fw2 = 1").unwrap();
+    assert!(itc.exec_snippet("finregress capm y = m [aw=az]").unwrap_err().contains("2000")
+        || itc.exec_snippet("finregress capm y = m [aw=az]").unwrap_err().contains("498"));
+    assert!(itc.exec_snippet("finregress capm y = m [pw=fw2]").unwrap_err().contains("101"));
+    assert!(itc.exec_snippet("finregress capm y = m [fw=bad_fw]").unwrap_err().contains("401"));
+    assert!(itc.exec_snippet("finregress capm y = m [fw=fw2], vce(hac nwest 2)").unwrap_err().contains("101"));
+
+    // 5. estat archlm aligns residuals on a regular time grid across gaps.
+    let mut itl = fuzz_interpreter();
+    itl.exec_snippet(
+        "clear\n\
+         set obs 30\n\
+         gen t = _n\n\
+         gen double x = cos(_n * 0.4)\n\
+         gen double y = 1.0 + 2.0 * x + sin(_n * 1.1) * cond(mod(_n, 5) == 0, 4.0, 0.5)\n\
+         drop if t == 10 | t == 15\n\
+         tsset t\n\
+         regress y x\n\
+         estat archlm, lags(1)\n\
+         matrix AG = r(arch)\n\
+         replace t = _n\n\
+         tsset t\n\
+         regress y x\n\
+         estat archlm, lags(1)\n\
+         matrix AD = r(arch)\n",
+    )
+    .unwrap();
+    let ag = itl.matrices.get("AG").unwrap().data[0];
+    let ad = itl.matrices.get("AD").unwrap().data[0];
+    assert!((ag - ad).abs() > 1e-4, "expected gapped archlm {ag} to differ from dense {ad}");
+
+    // 6. finportfolio at(matname) rejects unmatched nonzero custom names, ignores zero-weight extras.
+    let mut itp = fuzz_interpreter();
+    itp.exec_snippet(
+        "clear\n\
+         set obs 10\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double a = 0.1 + 0.02 * sin(_n)\n\
+         gen double b = 0.2 + 0.03 * cos(_n)\n\
+         matrix WBAD = (0.4, 0.6, 0.2)\n\
+         matrix colnames WBAD = a b typo\n\
+         matrix WZERO = (0.4, 0.6, 0.0)\n\
+         matrix colnames WZERO = a b extra\n",
+    )
+    .unwrap();
+    assert!(itp.exec_snippet("finportfolio fixed a b, at(WBAD)").unwrap_err().contains("111"));
+    itp.exec_snippet("finportfolio fixed a b, at(WZERO)").unwrap();
+
+    // 7. arimasoc forwards arimaopts(noconstant iterate(100)).
+    itp.exec_snippet("arimasoc a, maxar(1) maxma(1) arimaopts(noconstant iterate(100))").unwrap();
+    assert!(itp.r_matrices.contains_key("table"));
+}
+

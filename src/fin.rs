@@ -1162,27 +1162,10 @@ pub fn compute_finsummarize(
             }
         }
         FinVceSpec::Hac { kernel, lag, opt_nw, opt_tune } => {
-            let hac_scores: Vec<Vec<f64>> = if is_fw {
-                scores
-                    .iter()
-                    .enumerate()
-                    .map(|(t, row)| row.iter().map(|&v| v * w_raw[t]).collect())
-                    .collect()
-            } else {
-                scores.clone()
-            };
-            let (mut meat, used_lag) = compute_hac_meat(&hac_scores, *kernel, *lag, *opt_nw, *opt_tune);
             if is_fw {
-                // Replace quadratic w_t^2 lag-0 term with linear w_t replication term.
-                for (t, row) in scores.iter().enumerate() {
-                    let diff_w = w_raw[t] - w_raw[t] * w_raw[t];
-                    for a in 0..p_dim {
-                        for b in 0..p_dim {
-                            meat[a][b] += diff_w * row[a] * row[b];
-                        }
-                    }
-                }
+                return Err("fweights not allowed with vce(hac)".to_string());
             }
+            let (meat, used_lag) = compute_hac_meat(&scores, *kernel, *lag, *opt_nw, *opt_tune);
             hac_lag = Some(used_lag);
             for a in 0..p_dim {
                 for b in 0..p_dim {
@@ -1242,15 +1225,19 @@ pub struct CapmResult {
     pub resids: Vec<Vec<f64>>,
     /// `T x M` adjusted factor matrix (without constant)
     pub factors: Vec<Vec<f64>>,
+    /// Per-row frequency weights (populated only for `FinWeightKind::Fweight`).
+    pub row_weights: Option<Vec<f64>>,
     pub n_clust: Option<usize>,
     pub hac_lag: Option<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_capm(
     y_mat: &[Vec<f64>],       // T x K (already adjusted for rf)
     x_mat: &[Vec<f64>],       // T x P (already adjusted for rf, includes 1 col if has_const)
     factors: &[Vec<f64>],     // T x M (without constant)
     weights: Option<&[f64]>,
+    weight_kind: FinWeightKind,
     has_const: bool,
     vce: &FinVceSpec,
     cluster_ids: Option<&[String]>,
@@ -1265,13 +1252,28 @@ pub fn compute_capm(
     if t_obs <= p_cols {
         return Err("insufficient observations".to_string());
     }
-    let w_vec: Vec<f64> = match weights {
-        Some(ws) => {
+    let is_fw = matches!(weight_kind, FinWeightKind::Fweight);
+    let (n_obs_eff, w_vec): (usize, Vec<f64>) = match (weight_kind, weights) {
+        (FinWeightKind::None, _) | (_, None) => (t_obs, vec![1.0; t_obs]),
+        (FinWeightKind::Aweight, Some(ws)) => {
             let s: f64 = ws.iter().sum();
+            if s <= 0.0 || !s.is_finite() {
+                return Err("weights must sum to a positive value".to_string());
+            }
             let scale = (t_obs as f64) / s;
-            ws.iter().map(|&w| w * scale).collect()
+            (t_obs, ws.iter().map(|&w| w * scale).collect())
         }
-        None => vec![1.0; t_obs],
+        (FinWeightKind::Fweight, Some(ws)) => {
+            let s: f64 = ws.iter().sum();
+            if s <= 0.0 || !s.is_finite() {
+                return Err("weights must sum to a positive value".to_string());
+            }
+            let w_int = s.round() as usize;
+            if w_int <= p_cols {
+                return Err("insufficient observations".to_string());
+            }
+            (w_int, ws.to_vec())
+        }
     };
 
     let mut xtx = vec![vec![0.0; p_cols]; p_cols];
@@ -1320,7 +1322,7 @@ pub fn compute_capm(
 
     match vce {
         FinVceSpec::Unadjusted => {
-            let tf = t_obs as f64;
+            let tf = n_obs_eff as f64;
             let mut sig = vec![vec![0.0; k_dv]; k_dv];
             for t in 0..t_obs {
                 let wt = w_vec[t];
@@ -1346,10 +1348,18 @@ pub fn compute_capm(
             }
         }
         _ => {
-            // Influence scores s_t = [ (X'X)^{-1} (w_t x_t e_{kt}) ]_{k=1..K}
+            if is_fw && matches!(vce, FinVceSpec::Hac { .. }) {
+                return Err("fweights not allowed with vce(hac)".to_string());
+            }
+            // For fweight, compute unweighted per-unit influence scores and apply w_t linearly in meat.
+            // For unweighted/aweight, absorb w_vec[t] into scores (yielding HC0 sandwich).
             let mut scores = vec![vec![0.0; dim]; t_obs];
             for t in 0..t_obs {
-                let wx: Vec<f64> = x_mat[t].iter().map(|&xv| w_vec[t] * xv).collect();
+                let wx: Vec<f64> = if is_fw {
+                    x_mat[t].clone()
+                } else {
+                    x_mat[t].iter().map(|&xv| w_vec[t] * xv).collect()
+                };
                 let bx = mat_vec(&xtx_inv, &wx);
                 for eq in 0..k_dv {
                     let e = resids[t][eq];
@@ -1364,9 +1374,10 @@ pub fn compute_capm(
                     let cids = cluster_ids.ok_or("cluster variable missing")?;
                     let mut groups: std::collections::BTreeMap<&str, Vec<f64>> = std::collections::BTreeMap::new();
                     for (t, cid) in cids.iter().enumerate() {
+                        let wt = if is_fw { w_vec[t] } else { 1.0 };
                         let entry = groups.entry(cid.as_str()).or_insert_with(|| vec![0.0; dim]);
                         for a in 0..dim {
-                            entry[a] += scores[t][a];
+                            entry[a] += wt * scores[t][a];
                         }
                     }
                     n_clust = Some(groups.len());
@@ -1385,9 +1396,10 @@ pub fn compute_capm(
                 }
                 _ => {
                     // HC0 GMM sandwich (matches Stata finregress capm default exactly).
-                    for row in &scores {
+                    for (t, row) in scores.iter().enumerate() {
+                        let wt = if is_fw { w_vec[t] } else { 1.0 };
                         for a in 0..dim {
-                            let ra = row[a];
+                            let ra = wt * row[a];
                             for b in 0..dim {
                                 v[a][b] += ra * row[b];
                             }
@@ -1403,13 +1415,14 @@ pub fn compute_capm(
         p_cols,
         m_indep,
         has_const,
-        n_obs: t_obs,
+        n_obs: n_obs_eff,
         betas,
         b: b_flat,
         v,
         alphas,
         resids,
         factors: factors.to_vec(),
+        row_weights: is_fw.then_some(w_vec),
         n_clust,
         hac_lag,
     })
@@ -1465,17 +1478,45 @@ pub fn compute_grstest(capm: &CapmResult, finite: bool) -> Result<GrsResult, Str
             1.0
         } else {
             // Factor mean and population covariance Omega = (1/T) sum (x_t - xbar)(x_t - xbar)'
-            let (xbar, omega) = sample_mean_cov(&capm.factors, 0);
+            let (xbar, omega) = if let Some(ref rw) = capm.row_weights {
+                let mut mu = vec![0.0; m];
+                for (row, &wt) in capm.factors.iter().zip(rw.iter()) {
+                    for j in 0..m {
+                        mu[j] += wt * row[j];
+                    }
+                }
+                for v in &mut mu {
+                    *v /= tf;
+                }
+                let mut cov = vec![vec![0.0; m]; m];
+                for (row, &wt) in capm.factors.iter().zip(rw.iter()) {
+                    for a in 0..m {
+                        let da = row[a] - mu[a];
+                        for b in 0..m {
+                            cov[a][b] += wt * da * (row[b] - mu[b]);
+                        }
+                    }
+                }
+                for row in &mut cov {
+                    for v in row.iter_mut() {
+                        *v /= tf;
+                    }
+                }
+                (mu, cov)
+            } else {
+                sample_mean_cov(&capm.factors, 0)
+            };
             let om_inv = invert_matrix(&omega)?;
             1.0 + quad_form(&xbar, &om_inv)
         };
         // Verified against Stata 19 output: Sigma_hat divisor is (T - M - 1), NOT (T - K - 1).
         let denom_sig = (t - m - 1) as f64;
         let mut sig = vec![vec![0.0; k]; k];
-        for row in &capm.resids {
+        for (idx, row) in capm.resids.iter().enumerate() {
+            let wt = capm.row_weights.as_ref().map(|rw| rw[idx]).unwrap_or(1.0);
             for i in 0..k {
                 for j in 0..k {
-                    sig[i][j] += row[i] * row[j];
+                    sig[i][j] += wt * row[i] * row[j];
                 }
             }
         }

@@ -1241,6 +1241,11 @@ impl Interpreter {
                         for (j, nm) in names.iter().enumerate() {
                             if let Some(pos) = var_names.iter().position(|v| v.eq_ignore_ascii_case(nm)) {
                                 fw[pos] = mat.data[j];
+                            } else if mat.data[j].abs() > 0.0 {
+                                return Err(rc_err(
+                                    111,
+                                    format!("variable '{nm}' in at() not found in varlist"),
+                                ));
                             }
                         }
                     }
@@ -1461,6 +1466,9 @@ impl Interpreter {
         }
         if bench_adjust && rfrate_var.is_none() {
             return Err(rc_err(198, "benchmark(, adjust) requires rfrate()"));
+        }
+        if weight_kind == FinWeightKind::Fweight && matches!(vce_spec, FinVceSpec::Hac { .. }) {
+            return Err(rc_err(101, "fweights not allowed with vce(hac)"));
         }
 
         let stat_flags: Vec<&str> = match &stats_opt {
@@ -1836,6 +1844,14 @@ impl Interpreter {
         let (eq_part, qualifiers) = split_qualifiers(&main_nowt)?;
         let (dep_raw, indep_raw) = extract_dep_indep_eq_opt(&eq_part);
         let (tvar, tfmt, delta) = format_sample_and_delta(self)?;
+        let weight_kind = match weight_opt.as_ref().map(|(wt, _)| wt.as_str()) {
+            None => FinWeightKind::None,
+            Some("aweight") => FinWeightKind::Aweight,
+            Some("fweight") => FinWeightKind::Fweight,
+            Some(other) => {
+                return Err(rc_err(101, format!("{other} not allowed in finregress capm")));
+            }
+        };
 
         let mut rfrate_var: Option<String> = None;
         let mut adjust_all = false;
@@ -1875,6 +1891,9 @@ impl Interpreter {
         }
         if (adjust_all || !adjust_raw_args.is_empty()) && rfrate_var.is_none() {
             return Err(rc_err(198, "option adjust requires rfrate()"));
+        }
+        if weight_kind == FinWeightKind::Fweight && matches!(vce_spec, FinVceSpec::Hac { .. }) {
+            return Err(rc_err(101, "fweights not allowed with vce(hac)"));
         }
 
         let (depvars, indep_names, indep_design_terms, adj_names, unadj_names, y_mat, x_mat, factors, wt_vals, cluster_ids, sample_mask, tmin, tmax) = {
@@ -2003,12 +2022,20 @@ impl Interpreter {
                     }
                 }
                 if !ok { continue; }
-                if let Some(ref wc) = wt_col {
-                    match wc[r] {
-                        Some(v) if v >= 0.0 => wt_vals.push(v),
-                        Some(_) => return Err(rc_err(402, "negative weights encountered")),
+                let wt_v = match &wt_col {
+                    Some(wc) => match wc[r] {
+                        Some(v) if v < 0.0 => return Err(rc_err(402, "negative weights encountered")),
+                        Some(v) if weight_kind == FinWeightKind::Fweight && (v - v.round()).abs() > 1e-9 => {
+                            return Err(rc_err(401, "may not use noninteger frequency weights"));
+                        }
+                        Some(0.0) => continue,
+                        Some(v) => Some(v),
                         None => continue,
-                    }
+                    },
+                    None => None,
+                };
+                if let Some(v) = wt_v {
+                    wt_vals.push(v);
                 }
                 if let Some(ci) = cl_idx {
                     cluster_ids.push(super::format_cell_for_display(&ds.rows[r][ci]));
@@ -2032,6 +2059,7 @@ impl Interpreter {
             &x_mat,
             &factors,
             weight_opt.as_ref().map(|_| wt_vals.as_slice()),
+            weight_kind,
             !noconstant,
             &vce_spec,
             if matches!(vce_spec, FinVceSpec::Cluster(_)) { Some(&cluster_ids) } else { None },
@@ -2835,10 +2863,19 @@ impl Interpreter {
                         ext_y[..g_y.len()].copy_from_slice(g_y);
                         let ext_lvl = integrate_grid(&ext_preds, &ext_y, *d_order);
                         let nm = *ext_lvl.last().unwrap_or(&f64::NAN);
-                        let finite_hat: Vec<f64> = lvl_hat.into_iter().filter(|v| v.is_finite()).collect();
+                        let finite_hat: Vec<f64> = lvl_hat
+                            .into_iter()
+                            .zip(g_y.iter())
+                            .filter_map(|(pred, &obs)| (obs.is_finite() && pred.is_finite()).then_some(pred))
+                            .collect();
                         (finite_hat, nm)
                     } else {
-                        let finite_hat: Vec<f64> = fit.fitted_in_sample.into_iter().filter(|v| v.is_finite()).collect();
+                        let finite_hat: Vec<f64> = fit
+                            .fitted_in_sample
+                            .into_iter()
+                            .zip(g_y.iter())
+                            .filter_map(|(pred, &obs)| (obs.is_finite() && pred.is_finite()).then_some(pred))
+                            .collect();
                         (finite_hat, fit.forecast_1)
                     };
                     FittedAsset::Arima {

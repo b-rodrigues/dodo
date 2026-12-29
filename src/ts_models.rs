@@ -849,22 +849,25 @@ pub fn integrate_grid(diff_preds: &[f64], y_level: &[f64], d: usize) -> Vec<f64>
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_arimasoc(
     depvar: &str,
     y: &[f64],
     exog_names: &[String],
     exog: &[Vec<f64>],
+    d_order: usize,
     max_ar: usize,
     max_ma: usize,
     n_override: Option<usize>,
     has_const: bool,
+    max_iter: usize,
 ) -> Result<Vec<ArimaSocRow>, String> {
     let mut rows = Vec::new();
     for p in 0..=max_ar {
         let ar_lags: Vec<usize> = (1..=p).collect();
         for q in 0..=max_ma {
             let ma_lags: Vec<usize> = (1..=q).collect();
-            let fit = fit_arima(depvar, y, exog_names, exog, 0, &ar_lags, &ma_lags, has_const, 300)?;
+            let fit = fit_arima(depvar, y, exog_names, exog, d_order, &ar_lags, &ma_lags, has_const, max_iter)?;
             let n_ic = n_override.unwrap_or(fit.n_obs) as f64;
             let ln_n = n_ic.ln();
             let ln_ln_n = ln_n.ln();
@@ -1395,6 +1398,16 @@ pub fn fit_arch(
 
 /// Predict conditional mean, variance, and residuals from a fitted ARCH model.
 pub fn predict_arch_series(fit: &ArchFit, y_all: &[f64], exog_all: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    predict_arch_series_from(fit, y_all, exog_all, 0)
+}
+
+/// Predict conditional mean, variance, and residuals starting presample priming at `start_idx`.
+pub fn predict_arch_series_from(
+    fit: &ArchFit,
+    y_all: &[f64],
+    exog_all: &[Vec<f64>],
+    start_idx: usize,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n = y_all.len();
     let s0 = if fit.s0.is_finite() && fit.s0 >= 0.0 {
         fit.s0
@@ -1409,7 +1422,7 @@ pub fn predict_arch_series(fit: &ArchFit, y_all: &[f64], exog_all: &[Vec<f64>]) 
     let mut resid = vec![f64::NAN; n];
     let mut has_seen_obs = false;
     let mut t_first = 0usize;
-    for t in 0..n {
+    for t in start_idx.min(n)..n {
         if !has_seen_obs {
             if !y_all[t].is_finite() {
                 continue;
@@ -1556,16 +1569,21 @@ pub struct ArchLmRow {
 
 pub fn compute_archlm(resids: &[f64], lags: &[usize]) -> Result<Vec<ArchLmRow>, String> {
     let n = resids.len();
-    let e2: Vec<f64> = resids.iter().map(|&r| r * r).collect();
+    let e2: Vec<f64> = resids
+        .iter()
+        .map(|&r| if r.is_finite() { r * r } else { f64::NAN })
+        .collect();
     let mut out = Vec::with_capacity(lags.len());
     for &p in lags {
-        if p == 0 || n <= p + 2 {
+        if p == 0 || n <= p + 1 {
             return Err(format!("invalid lag {p} for estat archlm"));
         }
-        let m = n - p;
-        let mut x = Vec::with_capacity(m);
-        let mut y = Vec::with_capacity(m);
+        let mut x = Vec::new();
+        let mut y = Vec::new();
         for t in p..n {
+            if !e2[t].is_finite() || (1..=p).any(|k| !e2[t - k].is_finite()) {
+                continue;
+            }
             let mut row = Vec::with_capacity(p + 1);
             for k in 1..=p {
                 row.push(e2[t - k]);
@@ -1573,6 +1591,10 @@ pub fn compute_archlm(resids: &[f64], lags: &[usize]) -> Result<Vec<ArchLmRow>, 
             row.push(1.0);
             x.push(row);
             y.push(e2[t]);
+        }
+        let m = y.len();
+        if m <= p + 1 {
+            return Err(format!("insufficient observations for estat archlm lag {p}"));
         }
         let (beta, _, _) = crate::regression::solve_ols_qr(x.clone(), y.clone());
         let ybar = y.iter().sum::<f64>() / (m as f64);
