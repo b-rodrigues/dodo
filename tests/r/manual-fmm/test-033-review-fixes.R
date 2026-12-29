@@ -401,3 +401,149 @@ test_that("Pass-2 fixes: hybrid zero-inflated beta, unconstrained scores under l
   # 2E
   expect_equal(manual_num(res, "STER_PRE"), manual_num(res, "STER_POST"), tolerance = 1e-7)
 })
+
+test_that("Pass-3 fixes: svy subpop empty-PSU df/variance and margins marginlist+multi-dydx labels", {
+  set.seed(20264)
+  # 2 strata x 4 PSUs (8 PSUs total, df_r = 6); 4 PSUs have zero subpop obs
+  n_per_psu <- 25L
+  strata <- rep(c(1L, 2L), each = 4L * n_per_psu)
+  psu <- rep(1:8, each = n_per_psu)
+  sub <- ifelse(psu %in% c(1L, 2L, 5L, 6L), 1L, 0L)
+  pw <- runif(length(psu), 1.0, 3.0)
+  x1 <- rnorm(length(psu))
+  x2 <- rnorm(length(psu))
+  sex <- rbinom(length(psu), 1L, 0.5)
+  cls <- ifelse(runif(length(psu)) < 0.5, 1L, 2L)
+  y1 <- 1.2 + 0.9 * x1 + rnorm(length(psu), 0, 0.6)
+  y1[sub == 0L] <- NA_real_  # out-of-subpop missing y must still keep PSU in design
+  y2 <- ifelse(cls == 1L, -2.5 + 0.5 * x1 + 0.4 * x2 + 0.7 * sex + rnorm(length(psu), 0, 0.5),
+               2.5 + 1.6 * x1 - 0.6 * x2 - 0.4 * sex + rnorm(length(psu), 0, 0.6))
+  y2_sub <- y2
+  y2_sub[sub == 0L] <- NA_real_
+  df <- data.frame(strata = strata, psu = psu, sub = sub, pw = pw, x1 = x1, x2 = x2,
+                   sex = sex, y1 = y1, y2 = y2, y2_sub = y2_sub)
+
+  res <- run_manual_example(
+    c(
+      'use "p3.dta", clear',
+      "svyset psu [pweight=pw], strata(strata)",
+      # 1-class svy, subpop(): fmm vs svy, subpop(): regress
+      "svy, subpop(sub): regress y1 x1",
+      'display "REG_B1=" %16.12g _b[x1]',
+      'display "REG_SE1=" %16.12g _se[x1]',
+      'display "REG_BC=" %16.12g _b[_cons]',
+      'display "REG_SEC=" %16.12g _se[_cons]',
+      'display "REG_N=" %16.12g e(N)',
+      'display "REG_NSUB=" %16.12g e(N_sub)',
+      'display "REG_NSTR=" %16.12g e(N_strata)',
+      'display "REG_NPSU=" %16.12g e(N_psu)',
+      'display "REG_DFR=" %16.12g e(df_r)',
+      "svy, subpop(sub): fmm 1, nolog: regress y1 x1",
+      'display "FMM1_B1=" %16.12g _b[y1:1.Class#c.x1]',
+      'display "FMM1_SE1=" %16.12g _se[y1:1.Class#c.x1]',
+      'display "FMM1_BC=" %16.12g _b[y1:1.Class]',
+      'display "FMM1_SEC=" %16.12g _se[y1:1.Class]',
+      'display "FMM1_N=" %16.12g e(N)',
+      'display "FMM1_NSUB=" %16.12g e(N_sub)',
+      'display "FMM1_NSTR=" %16.12g e(N_strata)',
+      'display "FMM1_NPSU=" %16.12g e(N_psu)',
+      'display "FMM1_DFR=" %16.12g e(df_r)',
+      # 2-class svy, subpop() vs if sub == 1 (empty PSUs retained vs dropped)
+      "svy, subpop(sub): fmm 2, nolog: regress y2_sub x1",
+      'display "FMM2_NSTR=" %16.12g e(N_strata)',
+      'display "FMM2_NPSU=" %16.12g e(N_psu)',
+      'display "FMM2_DFR=" %16.12g e(df_r)',
+      'display "FMM2_SE=" %16.12g _se[y2_sub:1.Class#c.x1]',
+      "svy: fmm 2 if sub == 1, nolog: regress y2_sub x1",
+      'display "FMM2IF_NPSU=" %16.12g e(N_psu)',
+      'display "FMM2IF_DFR=" %16.12g e(df_r)',
+      'display "FMM2IF_SE=" %16.12g _se[y2_sub:1.Class#c.x1]',
+      # svy without pweight
+      "svyset psu, strata(strata)",
+      "svy, subpop(sub): fmm 1, nolog: regress y1 x1",
+      'display "NOPW_NPSU=" %16.12g e(N_psu)',
+      'display "NOPW_DFR=" %16.12g e(df_r)',
+      'display "NOPW_NSUB=" %16.12g e(N_sub)',
+      # margins <marginlist>, dydx(x1 x2) unique prefixed column labels
+      "fmm 2, nolog: regress y2 x1 x2 i.sex",
+      "margins sex, dydx(x1) predict(mu)",
+      'display "S1_0=" %16.12g el(r(b),1,1)',
+      'display "S1_1=" %16.12g el(r(b),1,2)',
+      "matrix ms1 = r(b)",
+      'local cn_s1 : colnames ms1',
+      'display "CN_S1=" "`cn_s1\'"',
+      "margins sex, dydx(x2) predict(mu)",
+      'display "S2_0=" %16.12g el(r(b),1,1)',
+      'display "S2_1=" %16.12g el(r(b),1,2)',
+      "margins sex, dydx(x1 x2) predict(mu)",
+      "matrix mb = r(b)",
+      'local cn_multi : colnames mb',
+      'display "CN_MULTI=" "`cn_multi\'"',
+      'display "IDX_X1_0=" colnumb(mb, "x1#0.sex")',
+      'display "IDX_X1_1=" colnumb(mb, "x1#1.sex")',
+      'display "IDX_X2_0=" colnumb(mb, "x2#0.sex")',
+      'display "IDX_X2_1=" colnumb(mb, "x2#1.sex")',
+      'display "MB_X1_0=" %16.12g el(mb,1,1)',
+      'display "MB_X1_1=" %16.12g el(mb,1,2)',
+      'display "MB_X2_0=" %16.12g el(mb,1,3)',
+      'display "MB_X2_1=" %16.12g el(mb,1,4)',
+      "margins sex, dydx(x1 x2) at(x1=(0 1)) predict(mu)",
+      "matrix matm = r(b)",
+      'local cn_at : colnames matm',
+      'display "CN_AT=" "`cn_at\'"',
+      'display "MATM_COLS=" colsof(matm)',
+      "margins sex, dydx(x1 x2) predict(mu) post",
+      'display "POST_X1_0=" %16.12g _b[x1#0.sex]',
+      'display "POST_X2_1=" %16.12g _b[x2#1.sex]'
+    ),
+    dta_files = list("p3.dta" = df)
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # svy, subpop(): fmm 1 matches svy, subpop(): regress
+  expect_equal(manual_num(res, "FMM1_B1"), manual_num(res, "REG_B1"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "FMM1_SE1"), manual_num(res, "REG_SE1"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "FMM1_BC"), manual_num(res, "REG_BC"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "FMM1_SEC"), manual_num(res, "REG_SEC"), tolerance = 1e-6)
+  expect_equal(manual_num(res, "FMM1_N"), manual_num(res, "REG_N"))
+  expect_equal(manual_num(res, "FMM1_NSUB"), manual_num(res, "REG_NSUB"))
+  expect_equal(manual_num(res, "FMM1_NSTR"), 2)
+  expect_equal(manual_num(res, "FMM1_NPSU"), 8)
+  expect_equal(manual_num(res, "FMM1_DFR"), 6)
+  expect_equal(manual_num(res, "FMM1_NSTR"), manual_num(res, "REG_NSTR"))
+  expect_equal(manual_num(res, "FMM1_NPSU"), manual_num(res, "REG_NPSU"))
+  expect_equal(manual_num(res, "FMM1_DFR"), manual_num(res, "REG_DFR"))
+  # 2-class subpop keeps empty PSUs vs if drops them
+  expect_equal(manual_num(res, "FMM2_NSTR"), 2)
+  expect_equal(manual_num(res, "FMM2_NPSU"), 8)
+  expect_equal(manual_num(res, "FMM2_DFR"), 6)
+  expect_equal(manual_num(res, "FMM2IF_NPSU"), 4)
+  expect_equal(manual_num(res, "FMM2IF_DFR"), 2)
+  expect_true(abs(manual_num(res, "FMM2_SE") - manual_num(res, "FMM2IF_SE")) > 1e-5)
+  # svy without pweight
+  expect_equal(manual_num(res, "NOPW_NPSU"), 8)
+  expect_equal(manual_num(res, "NOPW_DFR"), 6)
+  expect_equal(manual_num(res, "NOPW_NSUB"), sum(sub == 1L))
+  # margins <marginlist>, dydx(x1 x2) column labels
+  expect_identical(manual_tag(res, "CN_S1"), "0.sex 1.sex")
+  expect_identical(manual_tag(res, "CN_MULTI"), "x1#0.sex x1#1.sex x2#0.sex x2#1.sex")
+  expect_equal(manual_num(res, "IDX_X1_0"), 1)
+  expect_equal(manual_num(res, "IDX_X1_1"), 2)
+  expect_equal(manual_num(res, "IDX_X2_0"), 3)
+  expect_equal(manual_num(res, "IDX_X2_1"), 4)
+  expect_equal(manual_num(res, "MB_X1_0"), manual_num(res, "S1_0"), tolerance = 1e-7)
+  expect_equal(manual_num(res, "MB_X1_1"), manual_num(res, "S1_1"), tolerance = 1e-7)
+  expect_equal(manual_num(res, "MB_X2_0"), manual_num(res, "S2_0"), tolerance = 1e-7)
+  expect_equal(manual_num(res, "MB_X2_1"), manual_num(res, "S2_1"), tolerance = 1e-7)
+  cn_at_toks <- strsplit(trimws(manual_tag(res, "CN_AT")), "\\s+")[[1]]
+  expect_equal(manual_num(res, "MATM_COLS"), 8)
+  expect_equal(length(unique(cn_at_toks)), 8L)
+  expect_identical(
+    cn_at_toks,
+    c("x1#1._at#0.sex", "x1#1._at#1.sex", "x1#2._at#0.sex", "x1#2._at#1.sex",
+      "x2#1._at#0.sex", "x2#1._at#1.sex", "x2#2._at#0.sex", "x2#2._at#1.sex")
+  )
+  expect_equal(manual_num(res, "POST_X1_0"), manual_num(res, "S1_0"), tolerance = 1e-7)
+  expect_equal(manual_num(res, "POST_X2_1"), manual_num(res, "S2_1"), tolerance = 1e-7)
+})

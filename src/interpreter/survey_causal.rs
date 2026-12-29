@@ -917,21 +917,23 @@ impl Interpreter {
             } else {
                 subrest.to_string()
             };
-            let sm_opt = if subpop_expr.is_some() {
+            let (subpop_base, sm_opt) = if subpop_expr.is_some() {
                 let ds = self
                     .dataset
                     .as_ref()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let mut base = vec![true; ds.row_count()];
-                compute_subpop(self, ds, &mut base)?
+                let sm = compute_subpop(self, ds, &mut base)?;
+                (Some(base), sm)
             } else {
-                None
+                (None, None)
             };
             return self.exec_fmm_svy(
                 &fmm_rest,
                 design.psu.as_deref(),
                 design.strata.as_deref(),
                 design.pweight.as_deref(),
+                subpop_base.as_deref(),
                 sm_opt.as_deref(),
                 quiet,
             );

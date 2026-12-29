@@ -669,6 +669,20 @@ pub struct FmmResult {
     /// Cached scaling for reconstructing exact free->posted mapping.
     pub lcinvariant: LcInvariant,
     pub is_svy: bool,
+    #[serde(default)]
+    pub svy_n_strata: Option<usize>,
+    #[serde(default)]
+    pub svy_n_psu: Option<usize>,
+    #[serde(default)]
+    pub svy_df_r: Option<usize>,
+    #[serde(default)]
+    pub svy_n_obs: Option<usize>,
+    #[serde(default, with = "serde_float::opt_f64")]
+    pub svy_n_pop: Option<f64>,
+    #[serde(default)]
+    pub svy_n_sub: Option<usize>,
+    #[serde(default, with = "serde_float::opt_f64")]
+    pub svy_n_subpop: Option<f64>,
 }
 
 /// Internal scaling & tying/constraint map for a fitted FMM.
@@ -6203,6 +6217,13 @@ pub fn fit_fmm(
         depvar_summary,
         lcinvariant: opts.lcinvariant,
         is_svy,
+        svy_n_strata: None,
+        svy_n_psu: None,
+        svy_df_r: None,
+        svy_n_obs: None,
+        svy_n_pop: None,
+        svy_n_sub: None,
+        svy_n_subpop: None,
     })
 }
 
@@ -6242,15 +6263,29 @@ pub fn apply_opg_vce(res: &mut FmmResult) {
 }
 
 /// Apply Taylor-linearized survey variance estimator directly to `res`.
-pub fn apply_svy_vce(res: &mut FmmResult, psu_ids: &[String], strata_ids: &[String]) {
+///
+/// `design_psus` lists every `(stratum, psu)` pair in the full survey design
+/// (including PSUs with zero subpopulation observations) so empty-subpop PSUs
+/// are retained in stratum PSU counts `m_h`, degrees of freedom, and variance.
+pub fn apply_svy_vce(
+    res: &mut FmmResult,
+    psu_ids: &[String],
+    strata_ids: &[String],
+    design_psus: &[(String, String)],
+) {
     let n = res.n_rows;
     let pf = res.param_map.p_free;
     let k = res.param_map.k_full;
-    if pf == 0 {
-        return;
-    }
-    // Group weighted score totals by (stratum, psu)
+    // Seed all design (stratum, psu) pairs with zero score totals so empty-subpop
+    // PSUs remain in m_h, N_strata, N_psu, and df_r.
     let mut by_stratum: HashMap<&str, HashMap<&str, Vec<f64>>> = HashMap::new();
+    for (s, p) in design_psus {
+        by_stratum
+            .entry(s.as_str())
+            .or_default()
+            .entry(p.as_str())
+            .or_insert_with(|| vec![0.0; pf]);
+    }
     for i in 0..n {
         let s = strata_ids[i].as_str();
         let p = psu_ids[i].as_str();
@@ -6263,6 +6298,16 @@ pub fn apply_svy_vce(res: &mut FmmResult, psu_ids: &[String], strata_ids: &[Stri
         for a in 0..pf {
             entry[a] += w * res.obs_scores_free[i][a];
         }
+    }
+    let n_strata = by_stratum.len();
+    let n_psu: usize = by_stratum.values().map(|psus| psus.len()).sum();
+    let df_r = n_psu.saturating_sub(n_strata);
+    res.svy_n_strata = Some(n_strata);
+    res.svy_n_psu = Some(n_psu);
+    res.svy_df_r = Some(df_r);
+    res.is_svy = true;
+    if pf == 0 {
+        return;
     }
     let mut meat = vec![vec![0.0; pf]; pf];
     for psus in by_stratum.values() {
@@ -7616,5 +7661,125 @@ mod tests {
         let fd1 = (eval_posted(&tp) - eval_posted(&tm)) / (2.0 * h);
         assert!(fd1.abs() > 1.0, "expected substantial unconstrained partial at constrained MLE, got {fd1}");
         assert!((r.gradient[1] - fd1).abs() < 1e-3 * (1.0 + fd1.abs()), "grad[1]={} fd={fd1}", r.gradient[1]);
+    }
+
+    #[test]
+    fn svy_subpop_retains_empty_psus_in_strata_df_and_variance() {
+        let mut rng = Mt64::new(909);
+        let n = 40usize;
+        let mut y = Vec::with_capacity(n);
+        let mut x = Vec::with_capacity(n);
+        let mut psu_ids = Vec::with_capacity(n);
+        let mut strata_ids = Vec::with_capacity(n);
+        for i in 0..n {
+            let x1 = test_norm_draw(&mut rng);
+            y.push(1.5 + 0.8 * x1 + 0.4 * test_norm_draw(&mut rng));
+            x.push(vec![x1, 1.0]);
+            // Only 2 active PSUs per stratum (s1: p1/p2, s2: p5/p6)
+            if i < n / 2 {
+                strata_ids.push("1".to_string());
+                psu_ids.push(if i < n / 4 { "1".to_string() } else { "2".to_string() });
+            } else {
+                strata_ids.push("2".to_string());
+                psu_ids.push(if i < 3 * n / 4 { "5".to_string() } else { "6".to_string() });
+            }
+        }
+        let base_res = fit_fmm(
+            vec![mk_test_comp(
+                0,
+                FmmComponentKind::Regress,
+                y,
+                x,
+                vec!["x1".into(), "_cons".into()],
+                true,
+            )],
+            vec![vec![1.0]; n],
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant::default(), VceMode::Oim, Vec::new()),
+            vec![true; n],
+            vec![1.0; n],
+            None,
+            None,
+            None,
+            None,
+            true,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+
+        let mut res_dropped = base_res.clone();
+        apply_svy_vce(&mut res_dropped, &psu_ids, &strata_ids, &[]);
+        assert_eq!(res_dropped.svy_n_strata, Some(2));
+        assert_eq!(res_dropped.svy_n_psu, Some(4));
+        assert_eq!(res_dropped.svy_df_r, Some(2));
+
+        // Add 2 empty-subpop PSUs to each stratum (total 8 PSUs, 2 strata, df_r = 6)
+        let design_psus = vec![
+            ("1".to_string(), "1".to_string()),
+            ("1".to_string(), "2".to_string()),
+            ("1".to_string(), "3".to_string()),
+            ("1".to_string(), "4".to_string()),
+            ("2".to_string(), "5".to_string()),
+            ("2".to_string(), "6".to_string()),
+            ("2".to_string(), "7".to_string()),
+            ("2".to_string(), "8".to_string()),
+        ];
+        let mut res_full = base_res.clone();
+        apply_svy_vce(&mut res_full, &psu_ids, &strata_ids, &design_psus);
+        assert_eq!(res_full.svy_n_strata, Some(2));
+        assert_eq!(res_full.svy_n_psu, Some(8));
+        assert_eq!(res_full.svy_df_r, Some(6));
+
+        // Verify exact closed-form Taylor meat with zero-score empty PSUs
+        let pf = res_full.param_map.p_free;
+        let mut g_map: HashMap<(&str, &str), Vec<f64>> = HashMap::new();
+        for (s, p) in &design_psus {
+            g_map.insert((s.as_str(), p.as_str()), vec![0.0; pf]);
+        }
+        for i in 0..n {
+            let entry = g_map
+                .get_mut(&(strata_ids[i].as_str(), psu_ids[i].as_str()))
+                .unwrap();
+            for a in 0..pf {
+                entry[a] += res_full.weights[i] * res_full.obs_scores_free[i][a];
+            }
+        }
+        let mut meat = vec![vec![0.0; pf]; pf];
+        for s in ["1", "2"] {
+            let ps: Vec<&Vec<f64>> = g_map
+                .iter()
+                .filter(|((st, _), _)| *st == s)
+                .map(|(_, v)| v)
+                .collect();
+            let mh = ps.len() as f64;
+            let mut mean = vec![0.0; pf];
+            for g in &ps {
+                for a in 0..pf {
+                    mean[a] += g[a] / mh;
+                }
+            }
+            let fac = mh / (mh - 1.0);
+            for g in &ps {
+                for a in 0..pf {
+                    for b in 0..pf {
+                        meat[a][b] += fac * (g[a] - mean[a]) * (g[b] - mean[b]);
+                    }
+                }
+            }
+        }
+        let expected_v_free = mat_mul(&mat_mul(&res_full.a_inv_free, &meat), &res_full.a_inv_free);
+        let mut max_err = 0.0_f64;
+        for a in 0..pf {
+            for b in 0..pf {
+                max_err = max_err.max((res_full.v_free[a][b] - expected_v_free[a][b]).abs());
+            }
+        }
+        assert!(max_err < 1e-12, "max v_free error = {max_err}");
+        // Retaining empty PSUs must change the variance vs dropping them
+        let diff_diag = (res_full.vcov[0][0] - res_dropped.vcov[0][0]).abs();
+        assert!(diff_diag > 1e-8, "expected empty PSUs to affect variance, got diff={diff_diag}");
     }
 }

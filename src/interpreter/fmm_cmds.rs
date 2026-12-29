@@ -34,6 +34,14 @@ use super::Interpreter;
 // Top-level command entry points
 // ============================================================================
 
+struct SvyFmmContext<'a> {
+    psu_var: Option<&'a str>,
+    strata_var: Option<&'a str>,
+    pweight_var: Option<&'a str>,
+    subpop_base: Option<&'a [bool]>,
+    subpop_mask: Option<&'a [bool]>,
+}
+
 impl Interpreter {
     pub(super) fn exec_fmm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
@@ -44,15 +52,17 @@ impl Interpreter {
         };
         let lhs = trimmed[..cpos].trim();
         let rhs = trimmed[cpos + 1..].trim();
-        self.exec_fmm_fit(lhs, rhs, None, None, None, quiet)
+        self.exec_fmm_fit(lhs, rhs, None, quiet)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fmm_svy(
         &mut self,
         rest: &str,
         psu_var: Option<&str>,
         strata_var: Option<&str>,
         pweight_var: Option<&str>,
+        subpop_base: Option<&[bool]>,
         subpop_mask: Option<&[bool]>,
         quiet: bool,
     ) -> Result<(), String> {
@@ -72,7 +82,18 @@ impl Interpreter {
                 return Err(rc_err(198, "vce() is not allowed with the svy prefix"));
             }
         }
-        self.exec_fmm_fit(lhs, rhs, psu_var, strata_var, pweight_var.map(|p| (p, subpop_mask)), quiet)
+        self.exec_fmm_fit(
+            lhs,
+            rhs,
+            Some(SvyFmmContext {
+                psu_var,
+                strata_var,
+                pweight_var,
+                subpop_base,
+                subpop_mask,
+            }),
+            quiet,
+        )
     }
 
     fn exec_fmm_replay(&mut self, opts_raw: &str, quiet: bool) -> Result<(), String> {
@@ -95,12 +116,10 @@ impl Interpreter {
         &mut self,
         lhs: &str,
         rhs: &str,
-        svy_psu: Option<&str>,
-        svy_strata: Option<&str>,
-        svy_pw: Option<(&str, Option<&[bool]>)>,
+        svy_ctx: Option<SvyFmmContext<'_>>,
         quiet: bool,
     ) -> Result<(), String> {
-        let is_svy = svy_pw.is_some() || svy_psu.is_some() || svy_strata.is_some();
+        let is_svy = svy_ctx.is_some();
         let (lhs_main, lhs_opts) = split_comma(lhs);
 
         // Extract optional [weight=exp] from lhs_main before qualifiers
@@ -211,6 +230,11 @@ impl Interpreter {
             cluster_ids,
             svy_psu_ids,
             svy_strata_ids,
+            svy_design_psus,
+            svy_n_obs,
+            svy_n_pop,
+            svy_n_sub,
+            svy_n_subpop,
             st_failures,
             st_time_at_risk,
             startvalues_resolved,
@@ -221,30 +245,29 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(2000, "no data in memory"))?;
             let n_total = ds.row_count();
             let mut mask = self.selected_mask(ds, &qualifiers)?;
-            if let Some((_, Some(sm))) = svy_pw {
+            if let Some(sb) = svy_ctx.as_ref().and_then(|s| s.subpop_base) {
                 for (r, m) in mask.iter_mut().enumerate() {
-                    if !sm.get(r).copied().unwrap_or(false) {
+                    if !sb.get(r).copied().unwrap_or(false) {
                         *m = false;
                     }
                 }
             }
-            if needs_st {
-                let st_col = ds.column_index(st_st_name)?;
-                for (r, m) in mask.iter_mut().enumerate() {
-                    if *m && ds.rows[r][st_col].as_number().unwrap_or(0.0) == 0.0 {
-                        *m = false;
-                    }
-                }
-            }
+            let st_col_opt = if needs_st {
+                Some(ds.column_index(st_st_name)?)
+            } else {
+                None
+            };
 
             // Determine weight column/kind
             let (wk, wexpr, wcol): (Option<String>, Option<String>, Option<usize>) =
-                if let Some((pw_name, _)) = svy_pw {
+                if let Some(pw_name) = svy_ctx.as_ref().and_then(|s| s.pweight_var) {
                     (
                         Some("pweight".to_string()),
                         Some(format!("= {pw_name}")),
                         Some(ds.column_index(pw_name)?),
                     )
+                } else if is_svy {
+                    (None, None, None)
                 } else if let Some((kind_s, exp_s)) = weight_spec_raw {
                     let canon = match kind_s.to_ascii_lowercase().as_str() {
                         "fw" | "fwe" | "fwei" | "fweig" | "fweigh" | "fweight" => "fweight",
@@ -263,14 +286,15 @@ impl Interpreter {
                 VceMode::Cluster(cname) => Some(ds.column_index(cname)?),
                 _ => None,
             };
-            let psu_col = match svy_psu {
-                Some(p) => Some(ds.column_index(p)?),
-                None => None,
+            let psu_col = match svy_ctx.as_ref().and_then(|s| s.psu_var) {
+                Some(p) if p != "_n" => Some(ds.column_index(p)?),
+                _ => None,
             };
-            let strata_col = match svy_strata {
+            let strata_col = match svy_ctx.as_ref().and_then(|s| s.strata_var) {
                 Some(s) => Some(ds.column_index(s)?),
                 None => None,
             };
+            let svy_subpop = svy_ctx.as_ref().and_then(|s| s.subpop_mask);
 
             // Filter mask for non-missing weights, cluster, svy vars, offsets, exposures, depvars, rhs, lcprob vars
             let mut req_vars: Vec<String> = Vec::new();
@@ -350,15 +374,73 @@ impl Interpreter {
                 .collect();
 
             let mut est_rows = Vec::new();
+            let mut svy_nonsub_rows: Vec<(usize, f64)> = Vec::new();
             for (r, is_sel) in mask.iter_mut().enumerate().take(n_total) {
                 if !*is_sel {
                     continue;
                 }
                 let mut ok = true;
-                for &c in &req_cols {
-                    if ds.rows[r][c].as_number().is_none() {
+                let mut row_w = 1.0;
+                if let Some(wc) = wcol {
+                    match ds.rows[r][wc].as_number() {
+                        Some(w) if w.is_finite() => {
+                            if w < 0.0 {
+                                return Err(rc_err(402, "negative weights encountered"));
+                            }
+                            if wk.as_deref() == Some("fweight")
+                                && (w - w.round()).abs() > 1e-9
+                            {
+                                return Err(rc_err(
+                                    401,
+                                    "may not use noninteger frequency weights",
+                                ));
+                            }
+                            if w == 0.0 {
+                                ok = false;
+                            } else {
+                                row_w = w;
+                            }
+                        }
+                        _ => ok = false,
+                    }
+                }
+                if ok {
+                    if let Some(pc) = psu_col {
+                        if ds.rows[r][pc].is_missing() {
+                            ok = false;
+                        }
+                    }
+                }
+                if ok {
+                    if let Some(sc) = strata_col {
+                        if ds.rows[r][sc].is_missing() {
+                            ok = false;
+                        }
+                    }
+                }
+                if !ok {
+                    *is_sel = false;
+                    continue;
+                }
+                let in_sub = svy_subpop.is_none_or(|sm| sm.get(r).copied().unwrap_or(false));
+                if !in_sub {
+                    *is_sel = false;
+                    if is_svy {
+                        svy_nonsub_rows.push((r, row_w));
+                    }
+                    continue;
+                }
+                if let Some(st_col) = st_col_opt {
+                    if ds.rows[r][st_col].as_number().unwrap_or(0.0) == 0.0 {
                         ok = false;
-                        break;
+                    }
+                }
+                if ok {
+                    for &c in &req_cols {
+                        if ds.rows[r][c].as_number().is_none() {
+                            ok = false;
+                            break;
+                        }
                     }
                 }
                 if ok {
@@ -366,29 +448,6 @@ impl Interpreter {
                         if ds.rows[r][c1].as_number().is_none() && ds.rows[r][c2].as_number().is_none() {
                             ok = false;
                             break;
-                        }
-                    }
-                }
-                if ok {
-                    if let Some(wc) = wcol {
-                        match ds.rows[r][wc].as_number() {
-                            Some(w) if w.is_finite() => {
-                                if w < 0.0 {
-                                    return Err(rc_err(402, "negative weights encountered"));
-                                }
-                                if wk.as_deref() == Some("fweight")
-                                    && (w - w.round()).abs() > 1e-9
-                                {
-                                    return Err(rc_err(
-                                        401,
-                                        "may not use noninteger frequency weights",
-                                    ));
-                                }
-                                if w == 0.0 {
-                                    ok = false;
-                                }
-                            }
-                            _ => ok = false,
                         }
                     }
                 }
@@ -485,18 +544,49 @@ impl Interpreter {
                     .map(|&r| cell_to_group_key(&ds.rows[r][cc]))
                     .collect()
             });
-            let svy_psu_ids: Option<Vec<String>> = psu_col.map(|cc| {
-                est_rows
-                    .iter()
-                    .map(|&r| cell_to_group_key(&ds.rows[r][cc]))
-                    .collect()
-            });
-            let svy_strata_ids: Option<Vec<String>> = strata_col.map(|cc| {
-                est_rows
-                    .iter()
-                    .map(|&r| cell_to_group_key(&ds.rows[r][cc]))
-                    .collect()
-            });
+            let psu_key_for_row = |r: usize| -> String {
+                match psu_col {
+                    Some(cc) => cell_to_group_key(&ds.rows[r][cc]),
+                    None => r.to_string(),
+                }
+            };
+            let strata_key_for_row = |r: usize| -> String {
+                match strata_col {
+                    Some(cc) => cell_to_group_key(&ds.rows[r][cc]),
+                    None => "1".to_string(),
+                }
+            };
+            let svy_psu_ids: Option<Vec<String>> = if is_svy {
+                Some(est_rows.iter().map(|&r| psu_key_for_row(r)).collect())
+            } else {
+                None
+            };
+            let svy_strata_ids: Option<Vec<String>> = if is_svy {
+                Some(est_rows.iter().map(|&r| strata_key_for_row(r)).collect())
+            } else {
+                None
+            };
+            let (svy_design_psus, svy_n_obs, svy_n_pop, svy_n_sub, svy_n_subpop) = if is_svy {
+                let mut dps = Vec::with_capacity(est_rows.len() + svy_nonsub_rows.len());
+                for &r in &est_rows {
+                    dps.push((strata_key_for_row(r), psu_key_for_row(r)));
+                }
+                let mut nonsub_w = 0.0;
+                for &(r, w) in &svy_nonsub_rows {
+                    dps.push((strata_key_for_row(r), psu_key_for_row(r)));
+                    nonsub_w += w;
+                }
+                let sub_w: f64 = weights.iter().sum();
+                let n_obs_svy = est_rows.len() + svy_nonsub_rows.len();
+                let (ns_opt, nsp_opt) = if svy_subpop.is_some() {
+                    (Some(est_rows.len()), Some(sub_w))
+                } else {
+                    (None, None)
+                };
+                (dps, Some(n_obs_svy), Some(sub_w + nonsub_w), ns_opt, nsp_opt)
+            } else {
+                (Vec::new(), None, None, None, None)
+            };
 
             // Build global lcprob design matrix Z
             let gl_tokens = parsed.global_lcprob.clone().unwrap_or_default();
@@ -779,6 +869,11 @@ impl Interpreter {
                 cluster_ids,
                 svy_psu_ids,
                 svy_strata_ids,
+                svy_design_psus,
+                svy_n_obs,
+                svy_n_pop,
+                svy_n_sub,
+                svy_n_subpop,
                 st_fails_opt,
                 st_time_opt,
                 sv_res,
@@ -926,7 +1021,11 @@ impl Interpreter {
             let n = res.n_rows;
             let psu = svy_psu_ids.unwrap_or_else(|| (0..n).map(|i| i.to_string()).collect::<Vec<String>>());
             let strata = svy_strata_ids.unwrap_or_else(|| vec!["1".to_string(); n]);
-            apply_svy_vce(&mut res, &psu, &strata);
+            apply_svy_vce(&mut res, &psu, &strata, &svy_design_psus);
+            res.svy_n_obs = svy_n_obs;
+            res.svy_n_pop = svy_n_pop;
+            res.svy_n_sub = svy_n_sub;
+            res.svy_n_subpop = svy_n_subpop;
         }
 
         // Store e(), r(table), e(sample), synced FittedRegression, and last_fmm
@@ -983,7 +1082,28 @@ impl Interpreter {
         e_res.insert("predict".to_string(), Cell::String("gsem_p".to_string()));
         e_res.insert("marginsnotok".to_string(), Cell::String("DENsity DISTribution SURVival CLASSPOSTERiorpr SCores".to_string()));
         e_res.insert("marginsdefault".to_string(), Cell::String("predict(mu)".to_string()));
-        e_res.insert("N".to_string(), Cell::Number(res.n_obs_eff));
+        e_res.insert(
+            "N".to_string(),
+            Cell::Number(res.svy_n_obs.map(|n| n as f64).unwrap_or(res.n_obs_eff)),
+        );
+        if let Some(ns) = res.svy_n_strata {
+            e_res.insert("N_strata".to_string(), Cell::Number(ns as f64));
+        }
+        if let Some(np) = res.svy_n_psu {
+            e_res.insert("N_psu".to_string(), Cell::Number(np as f64));
+        }
+        if let Some(df) = res.svy_df_r {
+            e_res.insert("df_r".to_string(), Cell::Number(df as f64));
+        }
+        if let Some(pop) = res.svy_n_pop {
+            e_res.insert("N_pop".to_string(), Cell::Number(pop));
+        }
+        if let Some(nsub) = res.svy_n_sub {
+            e_res.insert("N_sub".to_string(), Cell::Number(nsub as f64));
+        }
+        if let Some(nsubp) = res.svy_n_subpop {
+            e_res.insert("N_subpop".to_string(), Cell::Number(nsubp));
+        }
         e_res.insert("k".to_string(), Cell::Number(k as f64));
         e_res.insert("k_eq".to_string(), Cell::Number(eq_seen.len() as f64));
 
@@ -1155,7 +1275,28 @@ impl Interpreter {
         let m = ests.len();
         let mut e_res = HashMap::new();
         e_res.insert("cmd".to_string(), Cell::String(cmd.to_string()));
-        e_res.insert("N".to_string(), Cell::Number(res.n_obs_eff));
+        e_res.insert(
+            "N".to_string(),
+            Cell::Number(res.svy_n_obs.map(|n| n as f64).unwrap_or(res.n_obs_eff)),
+        );
+        if let Some(ns) = res.svy_n_strata {
+            e_res.insert("N_strata".to_string(), Cell::Number(ns as f64));
+        }
+        if let Some(np) = res.svy_n_psu {
+            e_res.insert("N_psu".to_string(), Cell::Number(np as f64));
+        }
+        if let Some(df) = res.svy_df_r {
+            e_res.insert("df_r".to_string(), Cell::Number(df as f64));
+        }
+        if let Some(pop) = res.svy_n_pop {
+            e_res.insert("N_pop".to_string(), Cell::Number(pop));
+        }
+        if let Some(nsub) = res.svy_n_sub {
+            e_res.insert("N_sub".to_string(), Cell::Number(nsub as f64));
+        }
+        if let Some(nsubp) = res.svy_n_subpop {
+            e_res.insert("N_subpop".to_string(), Cell::Number(nsubp));
+        }
         e_res.insert("title".to_string(), Cell::String(title.to_string()));
         e_res.insert("properties".to_string(), Cell::String("b V".to_string()));
         for &(k, v) in extra_strings {
@@ -2504,7 +2645,19 @@ impl Interpreter {
                     let mut fixed = mg_binds.clone();
                     fixed.extend(at_binds.iter().cloned());
                     let col_name = if has_marginlist {
-                        if multi_at {
+                        if let Some(ref dt) = dt_opt {
+                            if multi_dydx {
+                                if multi_at {
+                                    format!("{}#{}._at#{mg_lbl}", dt.name, ai + 1)
+                                } else {
+                                    format!("{}#{mg_lbl}", dt.name)
+                                }
+                            } else if multi_at {
+                                format!("{}._at#{mg_lbl}", ai + 1)
+                            } else {
+                                mg_lbl.clone()
+                            }
+                        } else if multi_at {
                             format!("{}._at#{mg_lbl}", ai + 1)
                         } else {
                             mg_lbl.clone()
@@ -2525,13 +2678,33 @@ impl Interpreter {
                         "_cons".to_string()
                     };
                     let disp_label = if has_marginlist {
-                        if multi_at {
+                        if let Some(ref dt) = dt_opt {
+                            if multi_dydx {
+                                if multi_at {
+                                    format!("{} {}._at {mg_lbl}", dt.name, ai + 1)
+                                } else {
+                                    format!("{} {mg_lbl}", dt.name)
+                                }
+                            } else if multi_at {
+                                format!("{}._at {mg_lbl}", ai + 1)
+                            } else {
+                                mg_lbl.clone()
+                            }
+                        } else if multi_at {
                             format!("{}._at {mg_lbl}", ai + 1)
                         } else {
                             mg_lbl.clone()
                         }
                     } else if multi_at && !at_lbl.is_empty() {
-                        format!("{}._at ({at_lbl})", ai + 1)
+                        if let Some(ref dt) = dt_opt {
+                            if multi_dydx {
+                                format!("{} {}._at ({at_lbl})", dt.name, ai + 1)
+                            } else {
+                                format!("{}._at ({at_lbl})", ai + 1)
+                            }
+                        } else {
+                            format!("{}._at ({at_lbl})", ai + 1)
+                        }
                     } else if let Some(ref dt) = dt_opt {
                         dt.name.clone()
                     } else {
