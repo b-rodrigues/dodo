@@ -173,7 +173,7 @@ manual_data_path <- function(name) {
 }
 
 # Run a Stata do-snippet in a fresh temp workdir with requested .dta datasets and extra files (.do).
-run_manual_example <- function(code, data = character(), files = character(), quiet = FALSE) {
+run_manual_example <- function(code, data = character(), files = character(), quiet = FALSE, cleanup_env = parent.frame()) {
   wd <- tempfile("dodo-manual-lasso-")
   dir.create(wd, recursive = TRUE)
   ok <- FALSE
@@ -204,6 +204,13 @@ run_manual_example <- function(code, data = character(), files = character(), qu
   )
   res$workdir <- wd
   ok <- TRUE
+  if (!is.null(cleanup_env)) {
+    do.call(
+      base::on.exit,
+      list(bquote(unlink(.(wd), recursive = TRUE)), add = TRUE),
+      envir = cleanup_env
+    )
+  }
   res
 }
 

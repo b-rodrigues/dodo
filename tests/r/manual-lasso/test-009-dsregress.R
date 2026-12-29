@@ -112,3 +112,38 @@ display "SE_CL=" %%12.8f _se[d]
   expect_manual_num_approx(res, "SE_HC3", unname(o_hc3$se[2]), tol = 1e-6)
   expect_manual_num_approx(res, "SE_CL", unname(o_cl$se[2]), tol = 1e-6)
 })
+
+test_that("dsregress: missingok expands final estimation sample when unselected noise controls are missing", {
+  set.seed(303)
+  n <- 220
+  x1 <- rnorm(n)
+  x_noise <- rnorm(n)
+  d <- 1.0 * x1 + rnorm(n)
+  y <- 1.5 + 1.2 * d + 2.2 * x1 + rnorm(n, sd = 0.6)
+  x_noise[1:35] <- NA_real_
+  df <- data.frame(y = y, d = d, x1 = x1, x_noise = x_noise)
+  dta_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(dta_path), add = TRUE)
+  haven::write_dta(df, dta_path)
+
+  X_full <- cbind(1, d, x1)
+  o_full <- ols_vce_oracle(y, X_full, "ols")
+
+  code <- sprintf('
+use "%s", clear
+dsregress y d, controls(x1 x_noise) vce(ols)
+display "CC_N=" e(N)
+dsregress y d, controls(x1 x_noise) vce(ols) missingok
+display "MO_N=" e(N)
+display "MO_KSEL=" e(k_controls_sel)
+display "MO_B=" %%12.8f _b[d]
+display "MO_SE=" %%12.8f _se[d]
+', dta_path)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "CC_N"), n - 35)
+  expect_equal(manual_num(res, "MO_N"), n)
+  expect_equal(manual_num(res, "MO_KSEL"), 1)
+  expect_manual_num_approx(res, "MO_B", unname(o_full$coef[2]), tol = 1e-6)
+  expect_manual_num_approx(res, "MO_SE", unname(o_full$se[2]), tol = 1e-6)
+})

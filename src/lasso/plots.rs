@@ -6,7 +6,7 @@ use dta::stata::dta::variable_type::VariableType;
 use crate::dataset::{Cell, Dataset, VariableMeta};
 use crate::errors::rc_err;
 
-use super::SubLasso;
+use super::{SelectionMethod, SubLasso};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XUnits {
@@ -79,7 +79,10 @@ fn select_alpha_entries(sub: &SubLasso, alpha_opt: Option<f64>) -> Result<Vec<&s
     let rows: Vec<_> = sub
         .grid
         .iter()
-        .filter(|g| (g.alpha - best_alpha).abs() <= 1e-6)
+        .filter(|g| {
+            (g.alpha - best_alpha).abs() <= 1e-6
+                && (sub.selection != SelectionMethod::Adaptive || g.step == sub.n_steps)
+        })
         .collect();
     if rows.is_empty() {
         Ok(sub.grid.iter().collect())
@@ -88,29 +91,64 @@ fn select_alpha_entries(sub: &SubLasso, alpha_opt: Option<f64>) -> Result<Vec<&s
     }
 }
 
+fn sanitize_stata_varnames(names: &[String], reserved: &[&str]) -> Vec<String> {
+    let mut used: std::collections::HashSet<String> = reserved
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let mut out = Vec::with_capacity(names.len());
+    for raw in names {
+        let mut s: String = raw
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '_' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if s.is_empty() || s.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            s.insert_str(0, "c_");
+        }
+        s.truncate(28);
+        let mut cand = s.clone();
+        let mut idx = 2usize;
+        while used.contains(&cand.to_ascii_lowercase()) {
+            let suffix = format!("_{idx}");
+            let base_len = 32usize.saturating_sub(suffix.len());
+            cand = format!("{}{}", &s[..s.len().min(base_len)], suffix);
+            idx += 1;
+        }
+        used.insert(cand.to_ascii_lowercase());
+        out.push(cand);
+    }
+    out
+}
+
 fn save_plot_data_dta(
     path: &Path,
     replace: bool,
-    cols: Vec<(&str, Vec<f64>)>,
+    cols: Vec<(String, String, Vec<f64>)>,
 ) -> Result<(), String> {
     if path.exists() && !replace {
         return Err(rc_err(602, format!("file {} already exists", path.display())));
     }
-    let n = cols.first().map(|(_, v)| v.len()).unwrap_or(0);
+    let n = cols.first().map(|(_, _, v)| v.len()).unwrap_or(0);
     let variables: Vec<VariableMeta> = cols
         .iter()
-        .map(|(name, _)| VariableMeta {
-            name: (*name).to_string(),
+        .map(|(name, label, _)| VariableMeta {
+            name: name.clone(),
             storage_type: VariableType::Double,
             format: "%9.0g".to_string(),
-            label: String::new(),
+            label: label.clone(),
             value_label: String::new(),
         })
         .collect();
     let rows: Vec<Vec<Cell>> = (0..n)
         .map(|i| {
             cols.iter()
-                .map(|(_, v)| {
+                .map(|(_, _, v)| {
                     if v[i].is_finite() {
                         Cell::Number(v[i])
                     } else {
@@ -182,15 +220,22 @@ pub fn render_coefpath_svg(
     let y_span = (y_max - y_min).max(1e-12);
 
     if let Some((path, replace)) = data_out {
-        let mut cols: Vec<(&str, Vec<f64>)> = vec![
-            ("id", entries.iter().map(|g| g.id as f64).collect()),
-            ("lambda", entries.iter().map(|g| g.lambda).collect()),
-            ("l1norm", entries.iter().map(|g| g.l1_norm).collect()),
-            ("l1normraw", entries.iter().map(|g| g.l1_norm_raw).collect()),
-            ("xvar", xs.clone()),
+        let reserved = ["id", "lambda", "l1norm", "l1normraw", "xvar"];
+        let coef_vnames = sanitize_stata_varnames(&sub.term_names, &reserved);
+        let mut cols: Vec<(String, String, Vec<f64>)> = vec![
+            ("id".to_string(), "Grid ID".to_string(), entries.iter().map(|g| g.id as f64).collect()),
+            ("lambda".to_string(), "Lambda".to_string(), entries.iter().map(|g| g.lambda).collect()),
+            ("l1norm".to_string(), "L1-norm (standardized)".to_string(), entries.iter().map(|g| g.l1_norm).collect()),
+            ("l1normraw".to_string(), "L1-norm (unstandardized)".to_string(), entries.iter().map(|g| g.l1_norm_raw).collect()),
+            ("xvar".to_string(), xunits.label().to_string(), xs.clone()),
         ];
-        let _ = cols.len();
-        let _ = &mut cols;
+        for (j, vname) in coef_vnames.into_iter().enumerate() {
+            let vals: Vec<f64> = entries
+                .iter()
+                .map(|g| if rawcoefs { g.beta_raw[j] } else { g.beta_std[j] })
+                .collect();
+            cols.push((vname, sub.term_names[j].clone(), vals));
+        }
         save_plot_data_dta(path, replace, cols)?;
     }
 
@@ -360,11 +405,11 @@ pub fn render_cv_or_bic_svg(
     if let Some((path, replace)) = data_out {
         let col_name = if is_bic { "bic" } else { "cvm" };
         let cols = vec![
-            ("id", pts.iter().map(|(g, _, _, _)| g.id as f64).collect()),
-            ("lambda", pts.iter().map(|(g, _, _, _)| g.lambda).collect()),
-            ("l1norm", pts.iter().map(|(g, _, _, _)| g.l1_norm).collect()),
-            ("l1normraw", pts.iter().map(|(g, _, _, _)| g.l1_norm_raw).collect()),
-            (col_name, pts.iter().map(|(_, _, y, _)| *y).collect()),
+            ("id".to_string(), "Grid ID".to_string(), pts.iter().map(|(g, _, _, _)| g.id as f64).collect()),
+            ("lambda".to_string(), "Lambda".to_string(), pts.iter().map(|(g, _, _, _)| g.lambda).collect()),
+            ("l1norm".to_string(), "L1-norm (standardized)".to_string(), pts.iter().map(|(g, _, _, _)| g.l1_norm).collect()),
+            ("l1normraw".to_string(), "L1-norm (unstandardized)".to_string(), pts.iter().map(|(g, _, _, _)| g.l1_norm_raw).collect()),
+            (col_name.to_string(), String::new(), pts.iter().map(|(_, _, y, _)| *y).collect()),
         ];
         save_plot_data_dta(path, replace, cols)?;
     }

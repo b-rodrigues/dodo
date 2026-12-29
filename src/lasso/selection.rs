@@ -9,8 +9,8 @@ use super::solver::{
     StdDesign,
 };
 use super::{
-    AdaptiveInit, CrossGridMode, GridEntry, LassoFitConfig, LassoModel, LassoTermSpec, NoMinPolicy,
-    PluginType, SelectionMethod, SubLasso,
+    dataset_depvar_checksum, AdaptiveInit, CrossGridMode, GridEntry, LassoFitConfig, LassoModel,
+    LassoTermSpec, NoMinPolicy, PluginType, SelectionMethod, SubLasso,
 };
 
 /// Build deterministic k-fold assignment using MT19937-64 (cluster-aware if `cluster_ids` given).
@@ -86,11 +86,13 @@ fn eval_single_point(
     tol: f64,
     dtol: Option<f64>,
     cox: Option<&CoxData>,
+    n_eff: f64,
 ) -> f64 {
     if model == LassoModel::Linear {
         if is_sqrtlasso {
-            let (b0, _) =
-                solve_sqrtlasso_cd(design, offset, kappa, lambda, beta_std, b0_std, tol, 1000);
+            let (b0, _) = solve_sqrtlasso_cd(
+                design, offset, kappa, lambda, beta_std, b0_std, tol, 1000, n_eff,
+            );
             *b0_std = b0;
             b0
         } else {
@@ -181,6 +183,143 @@ fn build_augmented_grid(
     (grid, lam_gmax, lam_gmin)
 }
 
+fn build_union_grid(
+    lam_max_1: f64,
+    alphas: &[f64],
+    n_obs: usize,
+    p: usize,
+    cfg: &LassoFitConfig,
+) -> (Vec<f64>, f64, f64) {
+    let mut combined: Vec<f64> = Vec::new();
+    for &a in alphas {
+        if a > 0.0 {
+            let (g, _, _) = build_single_grid(lam_max_1, a, n_obs, p, cfg);
+            combined.extend(g);
+        }
+    }
+    if combined.is_empty() {
+        return build_single_grid(lam_max_1, 1.0, n_obs, p, cfg);
+    }
+    combined.sort_by(|a, b| b.total_cmp(a));
+    let mut deduped: Vec<f64> = Vec::with_capacity(combined.len());
+    for v in combined {
+        let keep = deduped
+            .last()
+            .is_none_or(|&prev| (prev - v).abs() > 1e-10 * prev.abs().max(1e-12));
+        if keep {
+            deduped.push(v);
+        }
+    }
+    let gmax = deduped.first().copied().unwrap_or(lam_max_1);
+    let gmin = deduped.last().copied().unwrap_or(lam_max_1);
+    (deduped, gmax, gmin)
+}
+
+type CoxBaselines = (
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+);
+
+fn compute_cox_baselines(
+    cd: &CoxData,
+    x_cols: &[Vec<f64>],
+    entry: &GridEntry,
+    offset: &[f64],
+    w_norm: &[f64],
+    n: usize,
+) -> CoxBaselines {
+    let all_rows: Vec<usize> = (0..n).collect();
+    let w_s = cd.reorder_vec(w_norm);
+    let eta_pen = eval_eta_raw(x_cols, &entry.beta_raw, 0.0, offset, &all_rows, true);
+    let (h0, cum, s0) = cd.baseline_hazard(&cd.reorder_vec(&eta_pen), &w_s);
+    let (ph0, pcum, ps0) = if let (Some(ref pb), Some(ref pact)) =
+        (&entry.post_beta_raw, &entry.post_active_indices)
+    {
+        let mut full_b = vec![0.0; x_cols.len()];
+        for (pos, &idx) in pact.iter().enumerate() {
+            if idx < full_b.len() {
+                full_b[idx] = pb[pos];
+            }
+        }
+        let eta_post = eval_eta_raw(x_cols, &full_b, 0.0, offset, &all_rows, true);
+        cd.baseline_hazard(&cd.reorder_vec(&eta_post), &w_s)
+    } else {
+        (h0.clone(), cum.clone(), s0.clone())
+    };
+    (cd.fail_times.clone(), h0, cum, s0, ph0, pcum, ps0)
+}
+
+/// Recompute Cox Breslow baseline hazard/survival for the currently selected grid entry.
+pub fn recompute_cox_baseline(sub: &mut SubLasso, ds: &Dataset) -> Result<(), String> {
+    if sub.model != LassoModel::Cox {
+        return Ok(());
+    }
+    let rows = &sub.est_rows;
+    let n = rows.len();
+    if n == 0 {
+        return Ok(());
+    }
+    if rows.iter().any(|&r| r >= ds.row_count())
+        || (sub.fit_n_rows > 0
+            && (ds.row_count() != sub.fit_n_rows
+                || dataset_depvar_checksum(ds, &sub.depvar, rows) != sub.fit_depvar_checksum))
+    {
+        return Err(rc_err(
+            498,
+            "cannot recompute Cox baseline hazard because estimation dataset has changed",
+        ));
+    }
+    let Some(entry) = sub.selected_entry().cloned() else {
+        return Ok(());
+    };
+    let x_cols: Vec<Vec<f64>> = sub
+        .term_specs
+        .iter()
+        .map(|sp| {
+            rows.iter()
+                .map(|&r| sp.eval_on_dataset(ds, r).unwrap_or(0.0))
+                .collect()
+        })
+        .collect();
+    let offset: Vec<f64> = if let Some(ref ov) = sub.offset_var {
+        let oc = ds.column_index(ov)?;
+        rows.iter().map(|&r| ds.rows[r][oc].as_number().unwrap_or(0.0)).collect()
+    } else if let Some(ref ev) = sub.exposure_var {
+        let ec = ds.column_index(ev)?;
+        rows.iter()
+            .map(|&r| ds.rows[r][ec].as_number().unwrap_or(1.0).max(1e-300).ln())
+            .collect()
+    } else {
+        vec![0.0; n]
+    };
+    let w_norm = normalize_weights(None, None, n);
+    let tc = ds.column_index("_t")?;
+    let dc = ds.column_index("_d")?;
+    let t0c = ds.variable_index("_t0");
+    let t: Vec<f64> = rows.iter().map(|&r| ds.rows[r][tc].as_number().unwrap_or(0.0)).collect();
+    let d: Vec<f64> = rows.iter().map(|&r| ds.rows[r][dc].as_number().unwrap_or(0.0)).collect();
+    let t0: Vec<f64> = match t0c {
+        Some(c) => rows.iter().map(|&r| ds.rows[r][c].as_number().unwrap_or(0.0)).collect(),
+        None => vec![0.0; n],
+    };
+    let cd = CoxData::build(&t, &t0, &d, &w_norm);
+    let (ct, ch0, ccum, cs0, cph0, cpcum, cps0) =
+        compute_cox_baselines(&cd, &x_cols, &entry, &offset, &w_norm, n);
+    sub.cox_base_times = ct;
+    sub.cox_base_h0 = ch0;
+    sub.cox_base_cum_h0 = ccum;
+    sub.cox_base_s0 = cs0;
+    sub.cox_post_h0 = cph0;
+    sub.cox_post_cum_h0 = cpcum;
+    sub.cox_post_s0 = cps0;
+    Ok(())
+}
+
 /// Compute the Stata 19 plugin penalty constant `lambda*`.
 pub fn compute_plugin_lambda(
     model: LassoModel,
@@ -248,6 +387,7 @@ fn make_grid_entry(
     compute_post: bool,
     cvm: Option<f64>,
     cv_se: Option<f64>,
+    n_obs_bic: usize,
 ) -> GridEntry {
     let (beta_raw, intercept_raw) = unwind_standardization(beta_std, b0_std, design);
     let mut active_indices = Vec::new();
@@ -322,7 +462,7 @@ fn make_grid_entry(
     } else {
         dev
     };
-    let bic = compute_bic(model, design.n, bic_dev, k_params);
+    let bic = compute_bic(model, n_obs_bic, bic_dev, k_params);
 
     GridEntry {
         id,
@@ -365,6 +505,16 @@ pub fn ensure_postselection_for_entry(
     if n == 0 {
         return Ok(());
     }
+    if rows.iter().any(|&r| r >= ds.row_count())
+        || (sub.fit_n_rows > 0
+            && (ds.row_count() != sub.fit_n_rows
+                || dataset_depvar_checksum(ds, &sub.depvar, rows) != sub.fit_depvar_checksum))
+    {
+        return Err(rc_err(
+            498,
+            "postselection coefficients unavailable because estimation dataset has changed",
+        ));
+    }
     let active = sub.grid[entry_pos].active_indices.clone();
     let x_cols: Vec<Vec<f64>> = active
         .iter()
@@ -391,7 +541,32 @@ pub fn ensure_postselection_for_entry(
     } else {
         vec![0.0; n]
     };
-    let w_norm = normalize_weights(None, None, n);
+    let raw_w: Option<Vec<f64>> = if let Some(ref wv) = sub.weight_var {
+        let wc = ds.column_index(wv)?;
+        Some(rows.iter().map(|&r| ds.rows[r][wc].as_number().unwrap_or(1.0)).collect())
+    } else {
+        None
+    };
+    let cids: Option<Vec<usize>> = if let Some(ref cv) = sub.cluster_var {
+        let cc = ds.column_index(cv)?;
+        let mut map = std::collections::BTreeMap::new();
+        let mut out = Vec::with_capacity(n);
+        for &r in rows {
+            let key = match &ds.rows[r][cc] {
+                crate::dataset::Cell::Number(v) => {
+                    format!("N:{:016x}", (if *v == 0.0 { 0.0 } else { *v }).to_bits())
+                }
+                crate::dataset::Cell::String(s) => format!("S:{s}"),
+                _ => return Err(rc_err(498, "missing cluster value in estimation sample")),
+            };
+            let next = map.len();
+            out.push(*map.entry(key).or_insert(next));
+        }
+        Some(out)
+    } else {
+        None
+    };
+    let w_norm = normalize_weights(raw_w.as_deref(), cids.as_deref(), n);
     let cox = if sub.model == LassoModel::Cox {
         let tc = ds.column_index("_t")?;
         let dc = ds.column_index("_d")?;
@@ -449,11 +624,26 @@ pub fn fit_sub_lasso(
     xfold: Option<usize>,
     resample: Option<usize>,
     print_log: bool,
+    fit_n_rows: usize,
+    fit_depvar_checksum: u64,
 ) -> Result<SubLasso, String> {
     let n = y.len();
     if n < 2 {
         return Err(rc_err(2001, "insufficient observations"));
     }
+    let n_obs_eff: usize = if weight_type.as_deref() == Some("fweight") {
+        raw_weights
+            .map(|w| w.iter().map(|&v| v.round().max(0.0) as usize).sum::<usize>())
+            .unwrap_or(n)
+            .max(1)
+    } else {
+        n
+    };
+    let sqrt_n_eff: f64 = if cfg.is_sqrtlasso {
+        n_clust.map(|nc| nc.max(1) as f64).unwrap_or(n_obs_eff as f64)
+    } else {
+        n_obs_eff as f64
+    };
 
     // Filter collinear columns among alwaysvars only (per [LASSO] Collinear covariates)
     let (keep_a, omit_a) = filter_collinear_always(&always_cols_in, n, cfg.noconstant);
@@ -529,8 +719,13 @@ pub fn fit_sub_lasso(
             },
             _ => cfg.plugin_type,
         };
+        let plugin_n = if cfg.is_sqrtlasso {
+            sqrt_n_eff.round() as usize
+        } else {
+            n_obs_eff
+        };
         let lam_plugin =
-            compute_plugin_lambda(cfg.model, cfg.is_sqrtlasso, ptype, n, p, p_pen);
+            compute_plugin_lambda(cfg.model, cfg.is_sqrtlasso, ptype, plugin_n, p, p_pen);
 
         if print_log {
             println!("Computing plugin lambda ...");
@@ -668,6 +863,7 @@ pub fn fit_sub_lasso(
                 cfg.tol,
                 cfg.dtol,
                 cox.as_ref(),
+                sqrt_n_eff,
             );
             let act: Vec<usize> = (0..p).filter(|&j| beta_std[j] != 0.0).collect();
             if print_log {
@@ -722,7 +918,7 @@ pub fn fit_sub_lasso(
             update_loadings(&mut kappa, &resid, act.len(), false);
         }
 
-        let entry = make_grid_entry(
+        let mut entry = make_grid_entry(
             1,
             1,
             1.0,
@@ -739,15 +935,26 @@ pub fn fit_sub_lasso(
             false,
             None,
             None,
+            n_obs_eff,
         );
-        let (cox_t, cox_h0, cox_cum, cox_s0) = if let Some(ref cd) = cox {
-            let eta_all = eval_eta_raw(&x_cols, &entry.beta_raw, 0.0, offset, &(0..n).collect::<Vec<_>>(), true);
-            let eta_s = cd.reorder_vec(&eta_all);
-            let w_s = cd.reorder_vec(&design.w_norm);
-            let (h0, cum, s0) = cd.baseline_hazard(&eta_s, &w_s);
-            (cd.fail_times.clone(), h0, cum, s0)
+        // Eagerly compute postselection coefficients using estimation weights (leaving BIC penalized).
+        let (pb, pi) = fit_postselection(
+            cfg.model,
+            &x_cols,
+            &entry.active_indices,
+            y,
+            offset,
+            &design.w_norm,
+            design.noconstant,
+            cox.as_ref(),
+        );
+        entry.post_beta_raw = Some(pb);
+        entry.post_intercept = Some(pi);
+        entry.post_active_indices = Some(entry.active_indices.clone());
+        let (cox_t, cox_h0, cox_cum, cox_s0, cox_ph0, cox_pcum, cox_ps0) = if let Some(ref cd) = cox {
+            compute_cox_baselines(cd, &x_cols, &entry, offset, &design.w_norm, n)
         } else {
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
         };
         return Ok(SubLasso {
             label,
@@ -759,7 +966,7 @@ pub fn fit_sub_lasso(
             is_elasticnet: false,
             selection: SelectionMethod::Plugin,
             plugin_type: Some(ptype),
-            n_obs: n,
+            n_obs: n_obs_eff,
             n_clust,
             n_alwaysvars,
             always_names,
@@ -794,6 +1001,13 @@ pub fn fit_sub_lasso(
             cox_base_h0: cox_h0,
             cox_base_cum_h0: cox_cum,
             cox_base_s0: cox_s0,
+            cox_post_h0: cox_ph0,
+            cox_post_cum_h0: cox_pcum,
+            cox_post_s0: cox_ps0,
+            fit_n_rows,
+            fit_depvar_checksum,
+            stop: cfg.stop,
+            crossgrid: crossgrid_str(cfg.crossgrid),
             est_rows,
         });
     }
@@ -860,6 +1074,8 @@ pub fn fit_sub_lasso(
                     step,
                     next_id,
                     print_log && step == steps,
+                    n_obs_eff,
+                    sqrt_n_eff,
                 )?;
                 let mut selected_full_beta = vec![0.0; p];
                 let sel_pos = sub_res
@@ -917,14 +1133,6 @@ pub fn fit_sub_lasso(
             }
         }
 
-        let (cox_t, cox_h0, cox_cum, cox_s0) = if let Some(ref cd) = cox {
-            let sel = all_entries.iter().find(|g| g.id == last_sel_id).unwrap();
-            let eta_all = eval_eta_raw(&x_cols, &sel.beta_raw, 0.0, offset, &(0..n).collect::<Vec<_>>(), true);
-            let (h0, cum, s0) = cd.baseline_hazard(&cd.reorder_vec(&eta_all), &cd.reorder_vec(&design.w_norm));
-            (cd.fail_times.clone(), h0, cum, s0)
-        } else {
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
-        };
         let mut sub = SubLasso {
             label,
             depvar,
@@ -935,7 +1143,7 @@ pub fn fit_sub_lasso(
             is_elasticnet: false,
             selection: SelectionMethod::Adaptive,
             plugin_type: None,
-            n_obs: n,
+            n_obs: n_obs_eff,
             n_clust,
             n_alwaysvars,
             always_names,
@@ -966,10 +1174,17 @@ pub fn fit_sub_lasso(
             n_steps: steps,
             selection_criterion: if cfg.serule { "CV serule".to_string() } else { "CV min.".to_string() },
             stopped_early: false,
-            cox_base_times: cox_t,
-            cox_base_h0: cox_h0,
-            cox_base_cum_h0: cox_cum,
-            cox_base_s0: cox_s0,
+            cox_base_times: Vec::new(),
+            cox_base_h0: Vec::new(),
+            cox_base_cum_h0: Vec::new(),
+            cox_base_s0: Vec::new(),
+            cox_post_h0: Vec::new(),
+            cox_post_cum_h0: Vec::new(),
+            cox_post_s0: Vec::new(),
+            fit_n_rows,
+            fit_depvar_checksum,
+            stop: cfg.stop,
+            crossgrid: crossgrid_str(cfg.crossgrid),
             est_rows,
         };
         if let Some(pos) = sub.grid.iter().position(|g| g.id == sub.id_sel) {
@@ -986,6 +1201,17 @@ pub fn fit_sub_lasso(
             sub.grid[pos].post_beta_raw = Some(pb);
             sub.grid[pos].post_intercept = Some(pi);
             sub.grid[pos].post_active_indices = Some(sub.grid[pos].active_indices.clone());
+            if let Some(ref cd) = cox {
+                let (ct, ch0, ccum, cs0, cph0, cpcum, cps0) =
+                    compute_cox_baselines(cd, &x_cols, &sub.grid[pos], offset, &design.w_norm, n);
+                sub.cox_base_times = ct;
+                sub.cox_base_h0 = ch0;
+                sub.cox_base_cum_h0 = ccum;
+                sub.cox_base_s0 = cs0;
+                sub.cox_post_h0 = cph0;
+                sub.cox_post_cum_h0 = cpcum;
+                sub.cox_post_s0 = cps0;
+            }
         }
         return Ok(sub);
     }
@@ -1006,6 +1232,7 @@ pub fn fit_sub_lasso(
         &base_kappa,
         1.0,
         cox.as_ref(),
+        sqrt_n_eff,
     );
 
     let shared_folds = if cfg.selection == SelectionMethod::Cv {
@@ -1029,14 +1256,17 @@ pub fn fit_sub_lasso(
     let mut any_stopped_early = false;
     let mut criterion_label = "selected".to_string();
 
-    let use_aug = cfg.is_elasticnet
+    let use_shared_grid = cfg.is_elasticnet
         && alphas.len() > 1
-        && cfg.crossgrid == CrossGridMode::Augmented
         && alphas.iter().any(|&a| a > 0.0);
 
     for (a_idx, &alpha) in alphas.iter().enumerate() {
-        let (grid, gmax, gmin) = if use_aug && alpha > 0.0 {
-            build_augmented_grid(lam_max_1, &alphas, n, p, cfg)
+        let (grid, gmax, gmin) = if use_shared_grid && alpha > 0.0 {
+            match cfg.crossgrid {
+                CrossGridMode::Augmented => build_augmented_grid(lam_max_1, &alphas, n, p, cfg),
+                CrossGridMode::Union => build_union_grid(lam_max_1, &alphas, n, p, cfg),
+                CrossGridMode::Different => build_single_grid(lam_max_1, alpha, n, p, cfg),
+            }
         } else {
             build_single_grid(lam_max_1, alpha, n, p, cfg)
         };
@@ -1061,6 +1291,8 @@ pub fn fit_sub_lasso(
             1,
             next_id,
             print_log,
+            n_obs_eff,
+            sqrt_n_eff,
         )?;
         overall_last = res.lam_last;
         any_stopped_early |= res.stopped_early;
@@ -1145,23 +1377,14 @@ pub fn fit_sub_lasso(
         }
     }
 
-    let (cox_t, cox_h0, cox_cum, cox_s0) = if let Some(ref cd) = cox {
+    let (cox_t, cox_h0, cox_cum, cox_s0, cox_ph0, cox_pcum, cox_ps0) = if let Some(ref cd) = cox {
         let sel = all_entries
             .iter()
             .find(|g| g.id == best_id)
             .unwrap_or_else(|| all_entries.last().unwrap());
-        let eta_all = eval_eta_raw(
-            &x_cols,
-            &sel.beta_raw,
-            0.0,
-            offset,
-            &(0..n).collect::<Vec<_>>(),
-            true,
-        );
-        let (h0, cum, s0) = cd.baseline_hazard(&cd.reorder_vec(&eta_all), &cd.reorder_vec(&design.w_norm));
-        (cd.fail_times.clone(), h0, cum, s0)
+        compute_cox_baselines(cd, &x_cols, sel, offset, &design.w_norm, n)
     } else {
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
 
     Ok(SubLasso {
@@ -1174,7 +1397,7 @@ pub fn fit_sub_lasso(
         is_elasticnet: cfg.is_elasticnet,
         selection: cfg.selection,
         plugin_type: None,
-        n_obs: n,
+        n_obs: n_obs_eff,
         n_clust,
         n_alwaysvars,
         always_names,
@@ -1213,8 +1436,24 @@ pub fn fit_sub_lasso(
         cox_base_h0: cox_h0,
         cox_base_cum_h0: cox_cum,
         cox_base_s0: cox_s0,
+        cox_post_h0: cox_ph0,
+        cox_post_cum_h0: cox_pcum,
+        cox_post_s0: cox_ps0,
+        fit_n_rows,
+        fit_depvar_checksum,
+        stop: cfg.stop,
+        crossgrid: crossgrid_str(cfg.crossgrid),
         est_rows,
     })
+}
+
+fn crossgrid_str(mode: CrossGridMode) -> String {
+    match mode {
+        CrossGridMode::Augmented => "augmented",
+        CrossGridMode::Union => "union",
+        CrossGridMode::Different => "different",
+    }
+    .to_string()
 }
 
 struct GridPathOut {
@@ -1246,6 +1485,8 @@ fn fit_grid_path_single_alpha(
     step: usize,
     start_id: usize,
     print_log: bool,
+    n_obs_eff: usize,
+    sqrt_n_eff: f64,
 ) -> Result<GridPathOut, String> {
     let n = y.len();
     let p = x_cols.len();
@@ -1257,7 +1498,17 @@ fn fit_grid_path_single_alpha(
         cfg.model == LassoModel::Linear,
     );
     let _ = n_alwaysvars;
-    let lam_max_1 = compute_lambda_gmax(cfg.model, cfg.is_sqrtlasso, &design, y, offset, kappa, 1.0, cox);
+    let lam_max_1 = compute_lambda_gmax(
+        cfg.model,
+        cfg.is_sqrtlasso,
+        &design,
+        y,
+        offset,
+        kappa,
+        1.0,
+        cox,
+        sqrt_n_eff,
+    );
     let (grid, gmax, gmin) = build_single_grid(lam_max_1, alpha, n, p, cfg);
     let folds = if cfg.selection == SelectionMethod::Cv {
         Some(assign_folds(n, cfg.folds, cluster_ids, rng))
@@ -1279,6 +1530,8 @@ fn fit_grid_path_single_alpha(
         step,
         start_id,
         print_log,
+        n_obs_eff,
+        sqrt_n_eff,
     )?;
     out.lam_gmax = gmax;
     out.lam_gmin = gmin;
@@ -1301,6 +1554,8 @@ fn fit_grid_path_with_grid(
     step: usize,
     start_id: usize,
     print_log: bool,
+    n_obs_eff: usize,
+    sqrt_n_eff: f64,
 ) -> Result<GridPathOut, String> {
     let n = y.len();
     let p = x_cols.len();
@@ -1410,6 +1665,7 @@ fn fit_grid_path_with_grid(
             cfg.tol,
             cfg.dtol,
             cox,
+            sqrt_n_eff,
         );
 
         let (cvm_opt, cv_se_opt) = if !fold_states.is_empty() {
@@ -1431,6 +1687,7 @@ fn fit_grid_path_with_grid(
                     cfg.tol,
                     cfg.dtol,
                     fs.cox_tr.as_ref(),
+                    sqrt_n_eff,
                 );
                 let (b_raw, b0_raw) = unwind_standardization(&fs.beta_std, fs.b0_std, &fs.design_tr);
                 let err = if is_cox {
@@ -1487,13 +1744,14 @@ fn fit_grid_path_with_grid(
             compute_post,
             cvm_opt,
             cv_se_opt,
+            n_obs_eff,
         );
 
         if print_log && gi == 0 {
             if alpha == 0.0 {
                 println!(
                     "Grid value 1:     lambda = {:<10}  no. of nonzero coef. = {}",
-                    format!("{:.2e}", lam * 1e5),
+                    format!("{:.2e}", lam),
                     entry.n_nonzero
                 );
             } else {
@@ -1550,14 +1808,17 @@ fn fit_grid_path_with_grid(
         let cur_dev = entry.dev;
         entries.push(entry);
 
-        // Deviance early stopping rule `stop(#)` — only trigger after penalized vars enter!
+        // Deviance early stopping rule `stop(#)` — only trigger after penalized vars enter (or ridge makes progress)!
         if cfg.stop > 0.0 && gi >= 1 && prev_dev.is_finite() {
-            let rel_dev = (prev_dev - cur_dev).abs() / dev_null.abs().max(1e-12);
-            if rel_dev < cfg.stop
-                && entries
-                    .last()
-                    .is_some_and(|e| e.n_nonzero > _n_alwaysvars)
-            {
+            let rel_dev = (prev_dev - cur_dev).abs() / prev_dev.abs().max(1e-12);
+            let ready = entries.last().is_some_and(|e| {
+                if alpha == 0.0 {
+                    e.dev_ratio > 1e-4
+                } else {
+                    e.n_nonzero > _n_alwaysvars
+                }
+            });
+            if rel_dev < cfg.stop && ready {
                 stopped_by_tol = true;
                 break;
             }

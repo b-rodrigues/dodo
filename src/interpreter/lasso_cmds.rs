@@ -5,13 +5,17 @@ use std::path::Path;
 use dta::stata::dta::variable_type::VariableType;
 use crate::dataset::{Cell, Dataset};
 use crate::errors::rc_err;
-use crate::lasso::inference::run_inference;
+use crate::lasso::inference::{pattern_specificity, run_inference, voi_sublasso_label};
 use crate::lasso::plots::{render_coefpath_svg, render_cv_or_bic_svg, XUnits};
-use crate::lasso::selection::{ensure_postselection_for_entry, fit_sub_lasso};
-use crate::lasso::solver::{compute_deviance, compute_null_deviance, CoxData};
+use crate::lasso::selection::{
+    ensure_postselection_for_entry, fit_sub_lasso, recompute_cox_baseline,
+};
+use crate::lasso::solver::{
+    compute_deviance, compute_null_deviance, normalize_weights, CoxData,
+};
 use crate::lasso::{
-    split_always_and_other, AdaptiveInit, CrossGridMode, InferenceMeta, LassoCmdKind,
-    LassoFitConfig, LassoModel, LassoState, LassoTermSpec, NoMinPolicy, PluginType,
+    dataset_depvar_checksum, split_always_and_other, AdaptiveInit, CrossGridMode, InferenceMeta,
+    LassoCmdKind, LassoFitConfig, LassoModel, LassoState, LassoTermSpec, NoMinPolicy, PluginType,
     SelectionMethod, SubLasso,
 };
 use crate::matrix::StataMatrix;
@@ -45,8 +49,12 @@ fn parse_lasso_weight(tokens: &[String]) -> Result<ParsedLassoWeight, String> {
             let wtype = match wt_raw.trim().to_ascii_lowercase().as_str() {
                 "fw" | "fweight" | "fweights" => "fweight".to_string(),
                 "iw" | "iweight" | "iweights" => "iweight".to_string(),
-                "aw" | "aweight" | "aweights" => "aweight".to_string(),
-                "pw" | "pweight" | "pweights" => "pweight".to_string(),
+                "aw" | "aweight" | "aweights" => {
+                    return Err(rc_err(101, "aweight not allowed"))
+                }
+                "pw" | "pweight" | "pweights" => {
+                    return Err(rc_err(101, "pweight not allowed"))
+                }
                 other => return Err(rc_err(198, format!("weight type {other} not allowed"))),
             };
             return Ok((split_names(&rest), Some((wtype, wvar_raw.trim().to_string()))));
@@ -284,6 +292,87 @@ fn parse_lasso_common_opt(opt: &str, cfg: &mut LassoFitConfig) -> Result<bool, S
         return Ok(true);
     }
     Ok(false)
+}
+
+fn format_base_term_label(
+    name: &str,
+    base_singles: &std::collections::HashSet<String>,
+) -> String {
+    let mark_part = |part: &str| -> String {
+        if let Some((lvl, var)) = part.split_once('.') {
+            if lvl.parse::<f64>().is_ok() {
+                return format!("{lvl}b.{var}");
+            }
+        }
+        part.to_string()
+    };
+    if !name.contains('#') {
+        return mark_part(name);
+    }
+    let parts: Vec<&str> = name.split('#').collect();
+    let any_single_base = parts.iter().any(|p| base_singles.contains(*p));
+    parts
+        .iter()
+        .map(|p| {
+            if any_single_base {
+                if base_singles.contains(*p) {
+                    mark_part(p)
+                } else {
+                    (*p).to_string()
+                }
+            } else {
+                mark_part(p)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("#")
+}
+
+/// Build display names and base-level flags aligned strictly 1-to-1 with active `voi_names`.
+fn build_voi_display_entries(
+    ds: &Dataset,
+    voi_names: &[String],
+    exog_tokens: &[String],
+    endog_tokens: &[String],
+    rows: &[usize],
+) -> Result<(Vec<String>, Vec<bool>), String> {
+    let mut all_tokens = Vec::with_capacity(exog_tokens.len() + endog_tokens.len());
+    all_tokens.extend(exog_tokens.iter().cloned());
+    all_tokens.extend(endog_tokens.iter().cloned());
+    let (all_names, _) = expand_rhs_design_all_levels(ds, &all_tokens, rows)?;
+    let active_set: std::collections::HashSet<&str> =
+        voi_names.iter().map(String::as_str).collect();
+    let base_singles: std::collections::HashSet<String> = all_names
+        .iter()
+        .filter(|n| !n.contains('#') && !active_set.contains(n.as_str()))
+        .cloned()
+        .collect();
+    let mut display_names = Vec::with_capacity(all_names.len());
+    let mut is_base = Vec::with_capacity(all_names.len());
+    let mut seen_active: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut active_seq: Vec<&str> = Vec::with_capacity(voi_names.len());
+    for nm in &all_names {
+        if active_set.contains(nm.as_str()) {
+            if seen_active.insert(nm.as_str()) {
+                display_names.push(nm.clone());
+                is_base.push(false);
+                active_seq.push(nm.as_str());
+            }
+        } else {
+            display_names.push(format_base_term_label(nm, &base_singles));
+            is_base.push(true);
+        }
+    }
+    let exact_match = active_seq.len() == voi_names.len()
+        && active_seq
+            .iter()
+            .zip(voi_names.iter())
+            .all(|(a, b)| *a == b.as_str());
+    if exact_match {
+        Ok((display_names, is_base))
+    } else {
+        Ok((voi_names.to_vec(), vec![false; voi_names.len()]))
+    }
 }
 
 fn parse_cluster_ids(ds: &Dataset, rows: &[usize], clustvar: &str) -> Result<(Vec<usize>, usize), String> {
@@ -567,19 +656,137 @@ fn model_title(cmd: LassoCmdKind, model: LassoModel) -> String {
 }
 
 impl Interpreter {
+    /// Return the active `LassoState` only when `e(cmd)` matches it (prevents stale state leakage).
+    pub(super) fn active_lasso(&self) -> Option<&LassoState> {
+        let ls = self.last_lasso.as_ref()?;
+        let Some(Cell::String(ecmd)) = self.e_results.get("cmd") else {
+            return None;
+        };
+        if ecmd.eq_ignore_ascii_case(ls.cmd.as_str()) {
+            Some(ls)
+        } else {
+            None
+        }
+    }
+
+    fn require_active_lasso(&self) -> Result<LassoState, String> {
+        if let Some(ls) = self.active_lasso() {
+            return Ok(ls.clone());
+        }
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(_))) {
+            Err(rc_err(
+                321,
+                "requested action not valid after most recent estimation command",
+            ))
+        } else {
+            Err(rc_err(301, "last estimates not found"))
+        }
+    }
+
+    pub(super) fn build_lasso_inference_regression(
+        &self,
+        state: &LassoState,
+    ) -> Option<FittedRegression> {
+        let meta = state.inference.as_ref()?;
+        let k = meta.voi_names.len();
+        let mkind = match state.cmd.model() {
+            LassoModel::Logit => ModelKind::Logit,
+            LassoModel::Poisson => ModelKind::Poisson,
+            _ => ModelKind::Ols,
+        };
+        let terms_for_reg: Vec<DesignTerm> = if let Some(ds) = self.dataset.as_ref() {
+            meta.voi_specs
+                .iter()
+                .map(|sp| spec_to_design_term(ds, sp))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let dep_col_idx = self
+            .dataset
+            .as_ref()
+            .and_then(|ds| ds.variable_index(&state.depvar))
+            .unwrap_or(0);
+        let sample_mask = self.e_sample.clone().unwrap_or_else(|| {
+            self.dataset
+                .as_ref()
+                .map(|ds| vec![true; ds.row_count()])
+                .unwrap_or_else(|| vec![true; meta.n_obs])
+        });
+        let vce_enum = match meta.vce_type.as_str() {
+            "ols" => crate::regression::VceMode::Ols,
+            "oim" => crate::regression::VceMode::Oim,
+            "hc2" => crate::regression::VceMode::Hc2,
+            "hc3" => crate::regression::VceMode::Hc3,
+            "cluster" => {
+                crate::regression::VceMode::Cluster(meta.clustvar.clone().unwrap_or_default())
+            }
+            _ => crate::regression::VceMode::Robust,
+        };
+        let off_col = self.dataset.as_ref().and_then(|ds| {
+            meta.offset_var
+                .as_deref()
+                .or(meta.exposure_var.as_deref())
+                .and_then(|nm| ds.variable_index(nm))
+        });
+        let ses: Vec<f64> = (0..k).map(|i| meta.e_v[i][i].max(0.0).sqrt()).collect();
+        Some(FittedRegression {
+            kind: mkind,
+            depvar_col: dep_col_idx,
+            depvar_name: state.depvar.clone(),
+            term_names: meta.voi_names.clone(),
+            terms: terms_for_reg,
+            coefs: meta.e_b.clone(),
+            ses,
+            vcov: meta.e_v.clone(),
+            noconstant: true,
+            sample_mask,
+            n_obs: meta.n_obs,
+            df_m: meta.wald_df,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: f64::NAN,
+            r2_a: f64::NAN,
+            rmse: f64::NAN,
+            f_stat: Some(meta.wald_chi2),
+            ll: None,
+            ll_0: None,
+            chi2: Some(meta.wald_chi2),
+            r2_p: None,
+            rank: k,
+            vce: vce_enum,
+            n_clust: meta.n_clust,
+            offset_col: off_col,
+            offset_is_log: meta.exposure_var.is_some(),
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        })
+    }
+
     fn store_sub_lasso_eclass(&mut self, state: &LassoState, quiet: bool) {
         let sub = state.main.as_ref().unwrap();
         let (b_mat, v_mat, b_map, se_map) = build_e_b_v_from_sub(sub);
         let sel = sub.selected_entry();
+        let title = model_title(state.cmd, sub.model);
         self.e_results.clear();
         self.e_matrices.clear();
         self.e_results.insert("cmd".to_string(), Cell::String(state.cmd.as_str().to_string()));
         self.e_results.insert("cmdline".to_string(), Cell::String(state.cmdline.clone()));
         self.e_results.insert("depvar".to_string(), Cell::String(sub.depvar.clone()));
         self.e_results.insert("model".to_string(), Cell::String(sub.model.as_str().to_string()));
-        self.e_results.insert("selection".to_string(), Cell::String(sub.selection.as_str().to_string()));
+        self.e_results.insert("title".to_string(), Cell::String(title.clone()));
+        self.e_results.insert("lasso_selection".to_string(), Cell::String(sub.selection.as_str().to_string()));
+        self.e_results.insert("sel_criterion".to_string(), Cell::String(sub.selection_criterion.clone()));
         self.e_results.insert("properties".to_string(), Cell::String("b".to_string()));
         self.e_results.insert("predict".to_string(), Cell::String("lasso_p".to_string()));
+        self.e_results.insert("marginsnotok".to_string(), Cell::String("_ALL".to_string()));
+        if sub.is_elasticnet {
+            self.e_results.insert("crossgrid".to_string(), Cell::String(sub.crossgrid.clone()));
+        }
         if let Some(pt) = sub.plugin_type {
             self.e_results.insert("plugin_type".to_string(), Cell::String(pt.as_str().to_string()));
         }
@@ -600,6 +807,22 @@ impl Interpreter {
         self.e_results.insert("k_nonzero_sel".to_string(), Cell::Number(sel.map(|g| g.n_nonzero).unwrap_or(0) as f64));
         self.e_results.insert("k_nonzero_min".to_string(), Cell::Number(sub.grid.iter().map(|g| g.n_nonzero).min().unwrap_or(0) as f64));
         self.e_results.insert("k_nonzero_max".to_string(), Cell::Number(sub.grid.iter().map(|g| g.n_nonzero).max().unwrap_or(0) as f64));
+        self.e_results.insert("n_lambda".to_string(), Cell::Number(sub.grid.len() as f64));
+        self.e_results.insert("stop".to_string(), Cell::Number(sub.stop));
+        if !sub.grid.is_empty() {
+            let dr_min = sub.grid.iter().map(|g| g.dev_ratio).fold(f64::INFINITY, f64::min);
+            let dr_max = sub.grid.iter().map(|g| g.dev_ratio).fold(f64::NEG_INFINITY, f64::max);
+            let l1_min = sub.grid.iter().map(|g| g.l1_norm_raw).fold(f64::INFINITY, f64::min);
+            let l1_max = sub.grid.iter().map(|g| g.l1_norm_raw).fold(f64::NEG_INFINITY, f64::max);
+            let l2_min = sub.grid.iter().map(|g| g.l2_norm).fold(f64::INFINITY, f64::min);
+            let l2_max = sub.grid.iter().map(|g| g.l2_norm).fold(f64::NEG_INFINITY, f64::max);
+            self.e_results.insert("devratio_min".to_string(), Cell::Number(dr_min));
+            self.e_results.insert("devratio_max".to_string(), Cell::Number(dr_max));
+            self.e_results.insert("L1_min".to_string(), Cell::Number(l1_min));
+            self.e_results.insert("L1_max".to_string(), Cell::Number(l1_max));
+            self.e_results.insert("L2_min".to_string(), Cell::Number(l2_min));
+            self.e_results.insert("L2_max".to_string(), Cell::Number(l2_max));
+        }
         self.e_results.insert("alpha_sel".to_string(), Cell::Number(sub.alpha_sel));
         if let Some(ac) = sub.alpha_cv {
             self.e_results.insert("alpha_cv".to_string(), Cell::Number(ac));
@@ -637,13 +860,22 @@ impl Interpreter {
             }
         }
         if sub.n_folds > 0 {
-            self.e_results.insert("n_folds".to_string(), Cell::Number(sub.n_folds as f64));
+            self.e_results.insert("n_fold".to_string(), Cell::Number(sub.n_folds as f64));
         }
         if sub.selection == SelectionMethod::Adaptive {
             self.e_results.insert("n_steps".to_string(), Cell::Number(sub.n_steps as f64));
         }
-        let all_vars_sel = sub.selected_var_names().join(" ");
-        self.e_results.insert("allvars_sel".to_string(), Cell::String(all_vars_sel));
+        let sel_names = sub.selected_var_names();
+        let all_vars_sel = sel_names.join(" ");
+        let othervars_sel: Vec<String> = sel_names
+            .iter()
+            .filter(|nm| !sub.always_names.iter().any(|a| a.eq_ignore_ascii_case(nm)))
+            .cloned()
+            .collect();
+        self.e_results.insert("alwaysvars".to_string(), Cell::String(sub.always_names.join(" ")));
+        self.e_results.insert("othervars_sel".to_string(), Cell::String(othervars_sel.join(" ")));
+        self.e_results.insert("allvars_sel".to_string(), Cell::String(all_vars_sel.clone()));
+        self.e_results.insert("post_sel_vars".to_string(), Cell::String(all_vars_sel));
         self.e_results.insert("allvars".to_string(), Cell::String(sub.term_names.join(" ")));
         if let Some(ds) = self.dataset.as_ref() {
             let mut mask = vec![false; ds.row_count()];
@@ -654,6 +886,47 @@ impl Interpreter {
             }
             self.e_sample = Some(mask);
         }
+        if let Some(g) = sel {
+            if !sub.term_names.is_empty() {
+                let p = sub.term_names.len();
+                let b_std = StataMatrix {
+                    rows: 1,
+                    cols: p,
+                    data: g.beta_std.clone(),
+                    row_names: vec!["y1".to_string()],
+                    col_names: sub.term_names.clone(),
+                    row_eqs: vec![String::new()],
+                    col_eqs: vec![String::new(); p],
+                };
+                self.e_matrices.insert("b_standardized".to_string(), b_std);
+            }
+            if let (Some(ref pb), Some(pi), Some(ref act)) = (
+                &g.post_beta_raw,
+                g.post_intercept,
+                &g.post_active_indices,
+            ) {
+                let k = b_mat.cols;
+                let mut post_data = vec![0.0; k];
+                for (pos, &idx) in act.iter().enumerate() {
+                    if idx < sub.term_names.len() && idx < k {
+                        post_data[idx] = pb[pos];
+                    }
+                }
+                if !sub.noconstant && sub.model != LassoModel::Cox && k > 0 {
+                    post_data[k - 1] = pi;
+                }
+                let b_post = StataMatrix {
+                    rows: 1,
+                    cols: k,
+                    data: post_data,
+                    row_names: vec!["y1".to_string()],
+                    col_names: b_mat.col_names.clone(),
+                    row_eqs: vec![String::new()],
+                    col_eqs: vec![String::new(); k],
+                };
+                self.e_matrices.insert("b_postselection".to_string(), b_post);
+            }
+        }
         self.e_matrices.insert("b".to_string(), b_mat);
         self.e_matrices.insert("V".to_string(), v_mat);
         self.b_coefs = Some(b_map);
@@ -662,7 +935,7 @@ impl Interpreter {
         self.last_lasso = Some(state.clone());
 
         if !quiet && !self.options.quiet {
-            print_sub_lasso_summary(sub, &model_title(state.cmd, sub.model));
+            print_sub_lasso_summary(sub, &title);
         }
     }
 
@@ -752,18 +1025,38 @@ impl Interpreter {
 
         self.e_results.clear();
         self.e_matrices.clear();
+        let header = match state.cmd {
+            LassoCmdKind::Dsregress => ("Double-selection", "linear model"),
+            LassoCmdKind::Dslogit => ("Double-selection", "logit model"),
+            LassoCmdKind::Dspoisson => ("Double-selection", "Poisson model"),
+            LassoCmdKind::Poregress => ("Partialing-out", "linear model"),
+            LassoCmdKind::Pologit => ("Partialing-out", "logit model"),
+            LassoCmdKind::Popoisson => ("Partialing-out", "Poisson model"),
+            LassoCmdKind::Poivregress => ("Partialing-out IV", "linear model"),
+            LassoCmdKind::Xporegress => ("Cross-fit partialing-out", "linear model"),
+            LassoCmdKind::Xpologit => ("Cross-fit partialing-out", "logit model"),
+            LassoCmdKind::Xpopoisson => ("Cross-fit partialing-out", "Poisson model"),
+            LassoCmdKind::Xpoivregress => ("Cross-fit partialing-out IV", "linear model"),
+            _ => ("Lasso", "model"),
+        };
         self.e_results.insert("cmd".to_string(), Cell::String(state.cmd.as_str().to_string()));
         self.e_results.insert("cmdline".to_string(), Cell::String(state.cmdline.clone()));
         self.e_results.insert("depvar".to_string(), Cell::String(state.depvar.clone()));
         self.e_results.insert("model".to_string(), Cell::String(state.cmd.model().as_str().to_string()));
+        self.e_results.insert("title".to_string(), Cell::String(format!("{} {}", header.0, header.1)));
         self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
         self.e_results.insert("predict".to_string(), Cell::String("lasso_p".to_string()));
+        self.e_results.insert("select_cmd".to_string(), Cell::String("lassoselect".to_string()));
+        self.e_results.insert("marginsnotok".to_string(), Cell::String("_ALL".to_string()));
         self.e_results.insert("chi2type".to_string(), Cell::String("Wald".to_string()));
         self.e_results.insert("vce".to_string(), Cell::String(meta.vce_type.clone()));
         self.e_results.insert("vcetype".to_string(), Cell::String(meta.vcetype_label.clone()));
         self.e_results.insert("controls".to_string(), Cell::String(meta.controls_names.join(" ")));
         self.e_results.insert("controls_sel".to_string(), Cell::String(meta.controls_sel_names.join(" ")));
         self.e_results.insert("varsofinterest".to_string(), Cell::String(meta.varsofinterest.join(" ")));
+        if state.cmd.is_iv() {
+            self.e_results.insert("exog".to_string(), Cell::String(meta.exog_vars.join(" ")));
+        }
         if !meta.endog_vars.is_empty() {
             self.e_results.insert("endog".to_string(), Cell::String(meta.endog_vars.join(" ")));
             self.e_results.insert("inst".to_string(), Cell::String(meta.inst_names.join(" ")));
@@ -794,8 +1087,8 @@ impl Interpreter {
         self.e_results.insert("k_controls".to_string(), Cell::Number(meta.k_controls as f64));
         self.e_results.insert("k_controls_sel".to_string(), Cell::Number(meta.k_controls_sel as f64));
         if state.cmd.is_xpo() {
-            self.e_results.insert("k_folds".to_string(), Cell::Number(meta.k_folds as f64));
-            self.e_results.insert("k_resample".to_string(), Cell::Number(meta.k_resample as f64));
+            self.e_results.insert("n_xfolds".to_string(), Cell::Number(meta.k_folds as f64));
+            self.e_results.insert("n_resample".to_string(), Cell::Number(meta.k_resample as f64));
             self.e_results.insert("technique".to_string(), Cell::String(meta.technique.clone()));
         }
         self.e_results.insert("df".to_string(), Cell::Number(meta.wald_df as f64));
@@ -817,89 +1110,10 @@ impl Interpreter {
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
 
-        // Attach a lightweight FittedRegression so contrast/lincom/nlcom/test/testnl/estat vce work seamlessly!
-        let mkind = match state.cmd.model() {
-            LassoModel::Logit => ModelKind::Logit,
-            LassoModel::Poisson => ModelKind::Poisson,
-            _ => ModelKind::Ols,
-        };
-        let terms_for_reg: Vec<DesignTerm> = if let Some(ds) = self.dataset.as_ref() {
-            meta.voi_specs
-                .iter()
-                .map(|sp| spec_to_design_term(ds, sp))
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let dep_col_idx = self.dataset.as_ref().and_then(|ds| ds.variable_index(&state.depvar)).unwrap_or(0);
-        let sample_mask = self.e_sample.clone().unwrap_or_else(|| vec![true; meta.n_obs]);
-        let vce_enum = match meta.vce_type.as_str() {
-            "ols" => crate::regression::VceMode::Ols,
-            "oim" => crate::regression::VceMode::Oim,
-            "hc2" => crate::regression::VceMode::Hc2,
-            "hc3" => crate::regression::VceMode::Hc3,
-            "cluster" => crate::regression::VceMode::Cluster(meta.clustvar.clone().unwrap_or_default()),
-            _ => crate::regression::VceMode::Robust,
-        };
-        let off_col = self.dataset.as_ref().and_then(|ds| {
-            meta.offset_var
-                .as_deref()
-                .or(meta.exposure_var.as_deref())
-                .and_then(|nm| ds.variable_index(nm))
-        });
-        let ses: Vec<f64> = (0..k).map(|i| meta.e_v[i][i].max(0.0).sqrt()).collect();
-        self.last_regression = Some(FittedRegression {
-            kind: mkind,
-            depvar_col: dep_col_idx,
-            depvar_name: state.depvar.clone(),
-            term_names: meta.voi_names.clone(),
-            terms: terms_for_reg,
-            coefs: meta.e_b.clone(),
-            ses,
-            vcov: meta.e_v.clone(),
-            noconstant: true,
-            sample_mask,
-            n_obs: meta.n_obs,
-            df_m: meta.wald_df,
-            df_r: 0,
-            df_a: None,
-            absvar: None,
-            mss: 0.0,
-            rss: 0.0,
-            r2: f64::NAN,
-            r2_a: f64::NAN,
-            rmse: f64::NAN,
-            f_stat: Some(meta.wald_chi2),
-            ll: None,
-            ll_0: None,
-            chi2: Some(meta.wald_chi2),
-            r2_p: None,
-            rank: k,
-            vce: vce_enum,
-            n_clust: meta.n_clust,
-            offset_col: off_col,
-            offset_is_log: meta.exposure_var.is_some(),
-            categories: Vec::new(),
-            base_outcome: None,
-            extra_e: HashMap::new(),
-        });
+        self.last_regression = self.build_lasso_inference_regression(state);
         self.last_lasso = Some(state.clone());
 
         if !quiet && !self.options.quiet {
-            let header = match state.cmd {
-                LassoCmdKind::Dsregress => ("Double-selection", "linear model"),
-                LassoCmdKind::Dslogit => ("Double-selection", "logit model"),
-                LassoCmdKind::Dspoisson => ("Double-selection", "Poisson model"),
-                LassoCmdKind::Poregress => ("Partialing-out", "linear model"),
-                LassoCmdKind::Pologit => ("Partialing-out", "logit model"),
-                LassoCmdKind::Popoisson => ("Partialing-out", "Poisson model"),
-                LassoCmdKind::Poivregress => ("Partialing-out IV", "linear model"),
-                LassoCmdKind::Xporegress => ("Cross-fit partialing-out", "linear model"),
-                LassoCmdKind::Xpologit => ("Cross-fit partialing-out", "logit model"),
-                LassoCmdKind::Xpopoisson => ("Cross-fit partialing-out", "Poisson model"),
-                LassoCmdKind::Xpoivregress => ("Cross-fit partialing-out IV", "linear model"),
-                _ => ("Lasso", "model"),
-            };
             println!(
                 "{:<44} Number of obs                = {:>8}",
                 header.0,
@@ -1018,10 +1232,13 @@ impl Interpreter {
     ) -> Result<(), String> {
         let trimmed = rest.trim();
         if trimmed.is_empty() || trimmed.starts_with(',') {
-            let state = self
-                .last_lasso
-                .clone()
-                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let state = self.require_active_lasso()?;
+            if state.cmd != cmd {
+                return Err(rc_err(
+                    321,
+                    "requested action not valid after most recent estimation command",
+                ));
+            }
             if !quiet && !self.options.quiet {
                 if let Some(ref sub) = state.main {
                     print_sub_lasso_summary(sub, &model_title(state.cmd, sub.model));
@@ -1079,14 +1296,68 @@ impl Interpreter {
             cmd == LassoCmdKind::Sqrtlasso,
             cmd == LassoCmdKind::Elasticnet,
         );
+        let mut penaltywt_name: Option<String> = None;
         for opt in split_option_tokens(opts_part) {
-            if !parse_lasso_common_opt(&opt, &mut cfg)? {
+            if let Some(v) = parse_paren_option(&opt, &["penaltywt", "penwt"]) {
+                penaltywt_name = Some(v.trim().to_string());
+            } else if !parse_lasso_common_opt(&opt, &mut cfg)? {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
         if cfg.offset_var.is_some() && cfg.exposure_var.is_some() {
             return Err(rc_err(198, "offset() and exposure() may not be combined"));
         }
+        if model == LassoModel::Cox {
+            if weight_spec.is_some() {
+                return Err(rc_err(101, "weights not allowed with lasso cox"));
+            }
+            if cfg.noconstant {
+                return Err(rc_err(198, "option noconstant not allowed with lasso cox"));
+            }
+            if cfg.cluster_var.is_some() {
+                return Err(rc_err(198, "option cluster() not allowed with lasso cox"));
+            }
+            if cfg.selection == SelectionMethod::Plugin {
+                return Err(rc_err(198, "selection(plugin) not allowed with lasso cox"));
+            }
+        }
+        if model == LassoModel::Probit && cfg.selection == SelectionMethod::Plugin {
+            return Err(rc_err(198, "selection(plugin) not allowed with lasso probit"));
+        }
+        if cmd == LassoCmdKind::Elasticnet
+            && matches!(cfg.selection, SelectionMethod::Plugin | SelectionMethod::Adaptive)
+        {
+            return Err(rc_err(
+                198,
+                format!("selection({}) not allowed with elasticnet", cfg.selection.as_str()),
+            ));
+        }
+        if cmd == LassoCmdKind::Sqrtlasso && cfg.selection == SelectionMethod::Adaptive {
+            return Err(rc_err(
+                198,
+                "selection(adaptive) not allowed with sqrtlasso",
+            ));
+        }
+        if let Some((ref wt, _)) = weight_spec {
+            if wt == "fweight"
+                && matches!(cfg.selection, SelectionMethod::Cv | SelectionMethod::Adaptive)
+            {
+                return Err(rc_err(
+                    101,
+                    "fweight not allowed with cv or adaptive selection",
+                ));
+            }
+        }
+        let penaltywt_mat = if let Some(ref mname) = penaltywt_name {
+            Some(
+                self.matrices
+                    .get(mname)
+                    .cloned()
+                    .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?,
+            )
+        } else {
+            None
+        };
 
         let (always_tokens, other_tokens) = split_always_and_other(&rhs_tokens)?;
 
@@ -1205,6 +1476,28 @@ impl Interpreter {
             let raw_w: Option<Vec<f64>> = w_col.map(|wc| {
                 candidate_rows.iter().map(|&r| ds.rows[r][wc].as_number().unwrap()).collect()
             });
+            if weight_spec.as_ref().is_some_and(|(wt, _)| wt == "fweight") {
+                if let Some(ref rw) = raw_w {
+                    if rw
+                        .iter()
+                        .any(|&v| !v.is_finite() || v < 1.0 || (v - v.round()).abs() > 1e-8)
+                    {
+                        return Err(rc_err(401, "frequency weights must be positive integers"));
+                    }
+                }
+            }
+            if let Some(ref pmat) = penaltywt_mat {
+                if pmat.rows != 1 && pmat.cols != 1 {
+                    return Err(rc_err(503, "penaltywt() must be a vector"));
+                }
+                if pmat.data.len() != other_names.len() {
+                    return Err(rc_err(503, "conformability error"));
+                }
+                if pmat.data.iter().any(|&v| !v.is_finite() || v < 0.0) {
+                    return Err(rc_err(198, "penaltywt() values must be nonnegative"));
+                }
+                cfg.penalty_wt = Some(pmat.data.clone());
+            }
             let (cluster_ids, n_clust) = if let Some(ref cv) = cfg.cluster_var {
                 let (cids, nc) = parse_cluster_ids(ds, &candidate_rows, cv)?;
                 (Some(cids), Some(nc))
@@ -1232,6 +1525,8 @@ impl Interpreter {
                 .iter()
                 .map(|sp| candidate_rows.iter().map(|&r| sp.eval_on_dataset(ds, r).unwrap()).collect())
                 .collect();
+            let fit_n_rows = ds.row_count();
+            let fit_depvar_checksum = dataset_depvar_checksum(ds, &depvar, &candidate_rows);
 
             fit_sub_lasso(
                 depvar.clone(),
@@ -1256,6 +1551,8 @@ impl Interpreter {
                 None,
                 None,
                 !quiet && !self.options.quiet && !cfg.nolog,
+                fit_n_rows,
+                fit_depvar_checksum,
             )?
         };
 
@@ -1301,10 +1598,13 @@ impl Interpreter {
                     return Err(rc_err(198, format!("option {opt} not allowed on replay")));
                 }
             }
-            let mut state = self
-                .last_lasso
-                .clone()
-                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let mut state = self.require_active_lasso()?;
+            if state.cmd != cmd {
+                return Err(rc_err(
+                    321,
+                    "requested action not valid after most recent estimation command",
+                ));
+            }
             if reestimate {
                 let mut meta = state
                     .inference
@@ -1315,8 +1615,13 @@ impl Interpreter {
                     .dataset
                     .as_ref()
                     .ok_or_else(|| rc_err(3, "no data in memory"))?;
+                let cid_rows = if meta.lasso_rows.is_empty() {
+                    &meta.est_rows
+                } else {
+                    &meta.lasso_rows
+                };
                 let cids = if let Some(ref cv) = meta.clustvar {
-                    Some(parse_cluster_ids(ds, &meta.est_rows, cv)?.0)
+                    Some(parse_cluster_ids(ds, cid_rows, cv)?.0)
                 } else {
                     None
                 };
@@ -1372,6 +1677,7 @@ impl Interpreter {
         global_cfg.nolog = false;
         let mut per_var_cfgs: Vec<(String, LassoFitConfig)> = Vec::new();
         let mut controls_raw_str = String::new();
+        let mut has_controls_opt = false;
         let mut vce_type = "robust".to_string();
         let mut vcetype_label = "Robust".to_string();
         let mut clustvar: Option<String> = None;
@@ -1403,6 +1709,7 @@ impl Interpreter {
                 _ => {
                     if let Some(inner) = parse_paren_option(&opt, &["controls", "control", "ctrl"]) {
                         controls_raw_str = inner;
+                        has_controls_opt = true;
                     } else if let Some(inner) = parse_paren_option(&opt, &["selection", "sel"]) {
                         parse_selection_spec(&inner, &mut global_cfg)?;
                     } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
@@ -1507,16 +1814,28 @@ impl Interpreter {
             }
         }
 
-        if global_sqrt {
-            if matches!(model, LassoModel::Logit | LassoModel::Poisson) {
-                for v in exog_tokens.iter().chain(endog_tokens.iter()) {
-                    let mut pcfg = global_cfg.clone();
-                    pcfg.is_sqrtlasso = true;
-                    per_var_cfgs.push((v.clone(), pcfg));
-                }
-            } else {
-                global_cfg.is_sqrtlasso = true;
+        if !has_controls_opt || controls_raw_str.trim().is_empty() {
+            return Err(rc_err(198, "option controls() required"));
+        }
+        if offset_var.is_some() && exposure_var.is_some() {
+            return Err(rc_err(198, "offset() and exposure() may not be combined"));
+        }
+        if global_sqrt && !matches!(model, LassoModel::Logit | LassoModel::Poisson) {
+            global_cfg.is_sqrtlasso = true;
+        }
+        for (_, pcfg) in &per_var_cfgs {
+            if pcfg.is_sqrtlasso && pcfg.selection == SelectionMethod::Adaptive {
+                return Err(rc_err(
+                    198,
+                    "selection(adaptive) not allowed with sqrtlasso",
+                ));
             }
+        }
+        if global_cfg.is_sqrtlasso && global_cfg.selection == SelectionMethod::Adaptive {
+            return Err(rc_err(
+                198,
+                "selection(adaptive) not allowed with sqrtlasso",
+            ));
         }
 
         let controls_raw_tokens = split_top_level_tokens(&controls_raw_str);
@@ -1537,7 +1856,7 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let mut rows: Vec<usize> = (0..ds.row_count()).filter(|&r| mask[r]).collect();
+            let rows: Vec<usize> = (0..ds.row_count()).filter(|&r| mask[r]).collect();
 
             let (ctrl_a_names, ctrl_a_terms) = expand_rhs_design_all_levels(ds, &ctrl_always_tok, &rows)?;
             let (ctrl_o_names, ctrl_o_terms) =
@@ -1547,9 +1866,37 @@ impl Interpreter {
             let (exog_names, exog_terms) = expand_rhs_design(ds, &exog_tokens, &rows)?;
             let (endog_names, endog_terms) = expand_rhs_design(ds, &endog_tokens, &rows)?;
 
-            // Collect base-level display entries for factor VOIs
-            let mut voi_display_names = Vec::new();
-            let mut voi_is_base = Vec::new();
+            // Apply global `sqrtlasso` on logit/poisson to expanded VOI labels, and validate `lasso()`/`sqrtlasso()` targets.
+            if global_sqrt && matches!(model, LassoModel::Logit | LassoModel::Poisson) {
+                for nm in exog_names.iter().chain(endog_names.iter()) {
+                    let mut pcfg = global_cfg.clone();
+                    pcfg.is_sqrtlasso = true;
+                    per_var_cfgs.push((voi_sublasso_label(nm), pcfg));
+                }
+            }
+            let mut valid_targets: Vec<(String, String)> = vec![(depvar.clone(), depvar.clone())];
+            for nm in &exog_names {
+                let lbl = voi_sublasso_label(nm);
+                if cmd.is_iv() {
+                    valid_targets.push((format!("pred({lbl})"), nm.clone()));
+                } else {
+                    valid_targets.push((lbl, nm.clone()));
+                }
+            }
+            for nm in &endog_names {
+                let lbl = voi_sublasso_label(nm);
+                valid_targets.push((lbl.clone(), nm.clone()));
+                valid_targets.push((format!("pred({lbl})"), nm.clone()));
+            }
+            for (pat, _) in &per_var_cfgs {
+                if !valid_targets
+                    .iter()
+                    .any(|(lbl, raw)| pattern_specificity(pat, lbl, raw).is_some())
+                {
+                    return Err(rc_err(111, format!("variable {pat} not found in model")));
+                }
+            }
+
             let mut voi_names = Vec::new();
             let mut voi_terms = Vec::new();
             for (nm, tm) in exog_names.iter().zip(exog_terms.iter()) {
@@ -1560,51 +1907,8 @@ impl Interpreter {
                 voi_names.push(nm.clone());
                 voi_terms.push(tm.clone());
             }
-            // Add base level entries before active factor levels for display
-            for tok in exog_tokens.iter().chain(endog_tokens.iter()) {
-                if let Some(var) = tok.strip_prefix("i.").or_else(|| tok.strip_prefix("I.")) {
-                    if let Some(col) = ds.variable_index(var) {
-                        let mut lvls: Vec<f64> = rows
-                            .iter()
-                            .filter_map(|&r| ds.rows[r][col].as_number())
-                            .collect();
-                        lvls.sort_by(|a, b| a.total_cmp(b));
-                        lvls.dedup();
-                        if let Some(&first_l) = lvls.first() {
-                            let lbl = if first_l.fract() == 0.0 {
-                                format!("{first_l:.0}b.{var}")
-                            } else {
-                                format!("{first_l}b.{var}")
-                            };
-                            voi_display_names.push(lbl);
-                            voi_is_base.push(true);
-                        }
-                        for &l in lvls.iter().skip(1) {
-                            let lbl = if l.fract() == 0.0 {
-                                format!("{l:.0}.{var}")
-                            } else {
-                                format!("{l}.{var}")
-                            };
-                            if voi_names.contains(&lbl) {
-                                voi_display_names.push(lbl);
-                                voi_is_base.push(false);
-                            }
-                        }
-                        continue;
-                    }
-                }
-                if !tok.contains('#') && voi_names.contains(tok) {
-                    voi_display_names.push(tok.clone());
-                    voi_is_base.push(false);
-                }
-            }
-            // Ensure every active voi_name appears in voi_display_names
-            for nm in &voi_names {
-                if !voi_display_names.contains(nm) {
-                    voi_display_names.push(nm.clone());
-                    voi_is_base.push(false);
-                }
-            }
+            let (voi_display_names, voi_is_base) =
+                build_voi_display_entries(ds, &voi_names, &exog_tokens, &endog_tokens, &rows)?;
 
             let mut controls_names = ctrl_a_names;
             let controls_always_count = controls_names.len();
@@ -1630,7 +1934,8 @@ impl Interpreter {
             let exp_col = exposure_var.as_deref().map(|v| ds.column_index(v)).transpose()?;
             let cl_col = clustvar.as_deref().map(|v| ds.column_index(v)).transpose()?;
 
-            rows.retain(|&r| {
+            let mut base_rows = rows;
+            base_rows.retain(|&r| {
                 if ds.rows[r][dep_col].as_number().is_none() {
                     return false;
                 }
@@ -1655,23 +1960,30 @@ impl Interpreter {
                         return false;
                     }
                 }
-                if !missingok {
-                    for sp in &controls_specs {
-                        if sp.eval_on_dataset(ds, r).is_none() {
-                            return false;
-                        }
+                for sp in &controls_specs[..controls_always_count] {
+                    if sp.eval_on_dataset(ds, r).is_none() {
+                        return false;
                     }
-                    for sp in &inst_specs {
-                        if sp.eval_on_dataset(ds, r).is_none() {
-                            return false;
-                        }
+                }
+                true
+            });
+            let mut lasso_rows = base_rows.clone();
+            lasso_rows.retain(|&r| {
+                for sp in &controls_specs[controls_always_count..] {
+                    if sp.eval_on_dataset(ds, r).is_none() {
+                        return false;
+                    }
+                }
+                for sp in &inst_specs {
+                    if sp.eval_on_dataset(ds, r).is_none() {
+                        return false;
                     }
                 }
                 true
             });
 
             let (cids, n_clust) = if let Some(ref cv) = clustvar {
-                let (c, nc) = parse_cluster_ids(ds, &rows, cv)?;
+                let (c, nc) = parse_cluster_ids(ds, &lasso_rows, cv)?;
                 (Some(c), Some(nc))
             } else {
                 (None, None)
@@ -1706,7 +2018,7 @@ impl Interpreter {
                 k_folds,
                 k_resample,
                 missingok,
-                n_obs: rows.len(),
+                n_obs: lasso_rows.len(),
                 n_clust,
                 e_b: Vec::new(),
                 e_v: Vec::new(),
@@ -1714,7 +2026,10 @@ impl Interpreter {
                 wald_df: 0,
                 wald_p: f64::NAN,
                 default_eform_label: default_eform,
-                est_rows: rows,
+                est_rows: lasso_rows.clone(),
+                lasso_rows,
+                base_rows,
+                xpo_folds: Vec::new(),
                 rseed,
                 global_cfg,
                 per_var_cfgs,
@@ -1745,10 +2060,7 @@ impl Interpreter {
     fn resolve_lasso_state(&self, name: &str) -> Result<LassoState, String> {
         let nm = name.trim();
         if nm.is_empty() || nm == "." {
-            return self
-                .last_lasso
-                .clone()
-                .ok_or_else(|| rc_err(301, "last estimates not found"));
+            return self.require_active_lasso();
         }
         if let Some(snap) = self.stored_eclass.get(nm) {
             if let Some(ref ls) = snap.lasso {
@@ -1777,10 +2089,14 @@ impl Interpreter {
         let mut resample: Option<usize> = None;
         let mut display_cols: Vec<String> = Vec::new();
         let mut show_steps = false;
+        let mut show_all_lambdas = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "steps" {
                 show_steps = true;
+            } else if low == "alllambdas" || low == "alllambda" || low == "all" {
+                show_all_lambdas = true;
+            } else if low == "nolstretch" {
             } else if let Some(v) = parse_paren_option(&opt, &["for"]) {
                 for_var = Some(v.trim().to_string());
             } else if let Some(v) = parse_paren_option(&opt, &["xfold", "xf"]) {
@@ -1793,10 +2109,7 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let state = self
-            .last_lasso
-            .clone()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let state = self.require_active_lasso()?;
         let sub = state.find_sub(for_var.as_deref(), xfold, resample)?;
         let is_lin = sub.model == LassoModel::Linear;
         let default_cols: Vec<String> = if sub.selection == SelectionMethod::Plugin {
@@ -1833,7 +2146,7 @@ impl Interpreter {
             let is_boundary = g.id == sub.grid.first().map(|x| x.id).unwrap_or(1)
                 || g.id == sub.grid.last().map(|x| x.id).unwrap_or(1)
                 || g.id == sub.id_sel;
-            if !changes.is_empty() || is_boundary || sub.grid.len() <= 5 {
+            if show_all_lambdas || !changes.is_empty() || is_boundary || sub.grid.len() <= 5 {
                 shown.push((g, changes));
             }
             prev_set = g.active_indices.clone();
@@ -2058,6 +2371,7 @@ impl Interpreter {
         let mut disp_mode = "x"; // x | u | coef
         let mut coef_type = "standardized"; // standardized | penalized | postselection
         let mut eform = false;
+        let mut coef_fmt: Option<String> = None;
         let mut sort_mode = "none"; // none | names | coef
         let mut sort_coef_type = "standardized";
         let mut nolegend = false;
@@ -2065,6 +2379,8 @@ impl Interpreter {
             let low = opt.to_ascii_lowercase();
             if low == "nolegend" || low == "noleg" {
                 nolegend = true;
+            } else if low == "eform" {
+                eform = true;
             } else if low == "nofvlabel" || low == "nolstretch" || low == "fvlabel" {
             } else if let Some(inner) = parse_paren_option(&opt, &["display", "di"]) {
                 let (d_main, d_opts) = split_comma(&inner);
@@ -2077,12 +2393,16 @@ impl Interpreter {
                     disp_mode = "coef";
                 }
                 for dopt in split_option_tokens(d_opts) {
-                    match dopt.to_ascii_lowercase().as_str() {
-                        "standardized" | "std" => coef_type = "standardized",
-                        "penalized" | "pen" => coef_type = "penalized",
-                        "postselection" | "post" => coef_type = "postselection",
-                        "eform" => eform = true,
-                        _ => {}
+                    if let Some(fmt_v) = parse_paren_option(&dopt, &["format", "fmt"]) {
+                        coef_fmt = Some(fmt_v.trim().to_string());
+                    } else {
+                        match dopt.to_ascii_lowercase().as_str() {
+                            "standardized" | "std" => coef_type = "standardized",
+                            "penalized" | "pen" => coef_type = "penalized",
+                            "postselection" | "post" => coef_type = "postselection",
+                            "eform" => eform = true,
+                            _ => {}
+                        }
                     }
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["sort"]) {
@@ -2156,6 +2476,18 @@ impl Interpreter {
             }
         }
 
+        if coef_type == "postselection" || sort_coef_type == "postselection" {
+            if let Some(ds) = self.dataset.as_ref() {
+                for (_, _, sub) in &mut columns {
+                    if let Some(pos) = sub.grid.iter().position(|g| g.id == sub.id_sel) {
+                        if sub.grid[pos].post_beta_raw.is_none() {
+                            ensure_postselection_for_entry(sub, ds, pos)?;
+                        }
+                    }
+                }
+            }
+        }
+
         // Gather union of variable names in first-seen order
         let mut rows: Vec<String> = Vec::new();
         for (_, _, sub) in &columns {
@@ -2181,7 +2513,7 @@ impl Interpreter {
             };
             if vname == "_cons" {
                 let v = match ctype {
-                    "postselection" => g.post_intercept.unwrap_or(g.intercept_raw),
+                    "postselection" => return (g.post_intercept, available),
                     "penalized" => g.intercept_raw,
                     _ => 0.0,
                 };
@@ -2198,7 +2530,7 @@ impl Interpreter {
                     if let (Some(ref pb), Some(ref act)) = (&g.post_beta_raw, &g.post_active_indices) {
                         act.iter().position(|&a| a == idx).map(|p| pb[p]).unwrap_or(0.0)
                     } else {
-                        g.beta_raw[idx]
+                        return (None, true);
                     }
                 }
                 "penalized" => g.beta_raw[idx],
@@ -2249,6 +2581,16 @@ impl Interpreter {
         }
         self.r_results.clear();
         self.r_matrices.clear();
+        self.r_results.insert(
+            "names".to_string(),
+            Cell::String(
+                columns
+                    .iter()
+                    .map(|(h, _, _)| h.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+        );
         self.r_matrices.insert("coef".to_string(), r_coef);
 
         if !quiet && !self.options.quiet {
@@ -2272,7 +2614,11 @@ impl Interpreter {
                     let cell = match (disp_mode, v_opt, avail) {
                         ("coef", Some(v), _) => {
                             let dv = if eform { v.exp() } else { v };
-                            coef_table::fmt_g(dv, 7)
+                            if let Some(ref fmt) = coef_fmt {
+                                super::parser::format_cell_with_stata_fmt(&Cell::Number(dv), fmt)
+                            } else {
+                                coef_table::fmt_g(dv, 7)
+                            }
                         }
                         ("coef", None, _) => String::new(),
                         ("u", Some(_), _) => "x".to_string(),
@@ -2305,6 +2651,7 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let (names_str, qualifiers) = split_qualifiers(main)?;
         let mut postselection = false;
+        let mut noweights = false;
         let mut over_var: Option<String> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -2313,6 +2660,7 @@ impl Interpreter {
             } else if low == "penalized" || low == "pen" {
                 postselection = false;
             } else if low == "noweights" {
+                noweights = true;
             } else if let Some(v) = parse_paren_option(&opt, &["over"]) {
                 over_var = Some(v.trim().to_string());
             } else {
@@ -2339,7 +2687,7 @@ impl Interpreter {
             if postselection {
                 if let Some(pos) = sub.grid.iter().position(|g| g.id == sub.id_sel) {
                     if let Some(ds) = self.dataset.as_ref() {
-                        let _ = ensure_postselection_for_entry(&mut sub, ds, pos);
+                        ensure_postselection_for_entry(&mut sub, ds, pos)?;
                     }
                 }
             }
@@ -2388,10 +2736,36 @@ impl Interpreter {
             let t_col = if is_cox { ds.variable_index("_t") } else { None };
             let d_col = if is_cox { ds.variable_index("_d") } else { None };
             let t0_col = if is_cox { ds.variable_index("_t0") } else { None };
+            let w_col = if !noweights {
+                sub.weight_var
+                    .as_deref()
+                    .map(|v| ds.column_index(v))
+                    .transpose()?
+            } else {
+                None
+            };
+            let off_col = sub
+                .offset_var
+                .as_deref()
+                .map(|v| ds.column_index(v))
+                .transpose()?;
+            let exp_col = sub
+                .exposure_var
+                .as_deref()
+                .map(|v| ds.column_index(v))
+                .transpose()?;
+            let cl_col = if !noweights {
+                sub.cluster_var.as_deref().and_then(|v| ds.variable_index(v))
+            } else {
+                None
+            };
 
             for (ov_val, ov_lbl) in &over_levels {
                 let mut y_v = Vec::new();
                 let mut eta_v = Vec::new();
+                let mut off_v = Vec::new();
+                let mut w_raw_v = Vec::new();
+                let mut cl_rows = Vec::new();
                 let mut t_v = Vec::new();
                 let mut t0_v = Vec::new();
                 let mut d_v = Vec::new();
@@ -2405,6 +2779,27 @@ impl Interpreter {
                             _ => continue,
                         }
                     }
+                    let w_val = if let Some(wc) = w_col {
+                        match ds.rows[r][wc].as_number() {
+                            Some(v) if v > 0.0 && v.is_finite() => Some(v),
+                            _ => continue,
+                        }
+                    } else {
+                        None
+                    };
+                    let off_val = if let Some(oc) = off_col {
+                        let Some(v) = ds.rows[r][oc].as_number() else {
+                            continue;
+                        };
+                        v
+                    } else if let Some(ec) = exp_col {
+                        match ds.rows[r][ec].as_number() {
+                            Some(v) if v > 0.0 => v.ln(),
+                            _ => continue,
+                        }
+                    } else {
+                        0.0
+                    };
                     let Some(xb) = sub.predict_xb(ds, r, postselection, false) else {
                         continue;
                     };
@@ -2422,31 +2817,70 @@ impl Interpreter {
                         t0_v.push(t0v);
                         d_v.push(dv);
                         eta_v.push(xb);
+                        off_v.push(off_val);
                         y_v.push(0.0);
+                        if let Some(wv) = w_val {
+                            w_raw_v.push(wv);
+                        }
+                        if cl_col.is_some() {
+                            cl_rows.push(r);
+                        }
                     } else if let Some(yc) = dep_col {
                         if let Some(yv) = ds.rows[r][yc].as_number() {
                             y_v.push(yv);
                             eta_v.push(xb);
+                            off_v.push(off_val);
+                            if let Some(wv) = w_val {
+                                w_raw_v.push(wv);
+                            }
+                            if cl_col.is_some() {
+                                cl_rows.push(r);
+                            }
                         }
                     }
                 }
                 let m = y_v.len();
+                let obs_count = if !noweights && sub.weight_type.as_deref() == Some("fweight") && !w_raw_v.is_empty() {
+                    w_raw_v.iter().map(|&v| v.round().max(0.0) as usize).sum()
+                } else {
+                    m
+                };
                 let (stat1, stat2) = if m == 0 {
                     (f64::NAN, f64::NAN)
                 } else {
-                    let w = vec![1.0 / m as f64; m];
+                    let cids_opt = if let Some(ref cv) = sub.cluster_var {
+                        if !noweights && cl_rows.len() == m {
+                            parse_cluster_ids(ds, &cl_rows, cv).ok().map(|(c, _)| c)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    let w_raw_opt = if !noweights && w_raw_v.len() == m {
+                        Some(w_raw_v.as_slice())
+                    } else {
+                        None
+                    };
+                    let w = normalize_weights(w_raw_opt, cids_opt.as_deref(), m);
                     let cox = if is_cox {
                         Some(CoxData::build(&t_v, &t0_v, &d_v, &w))
                     } else {
                         None
                     };
                     let dev = compute_deviance(sub.model, &y_v, &eta_v, &w, cox.as_ref());
-                    let off_zero = vec![0.0; m];
-                    let dnull = compute_null_deviance(sub.model, &y_v, &off_zero, &w, false, cox.as_ref());
+                    let dnull = compute_null_deviance(
+                        sub.model,
+                        &y_v,
+                        &off_v,
+                        &w,
+                        sub.noconstant,
+                        cox.as_ref(),
+                    );
                     let dr = if dnull > 1e-14 { 1.0 - dev / dnull } else { f64::NAN };
                     (dev, dr)
                 };
-                rows_out.push((nm.clone(), ov_lbl.clone(), stat1, stat2, m));
+                rows_out.push((nm.clone(), ov_lbl.clone(), stat1, stat2, obs_count));
             }
         }
 
@@ -2557,10 +2991,7 @@ impl Interpreter {
             i += 1;
         }
 
-        let mut state = self
-            .last_lasso
-            .clone()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let mut state = self.require_active_lasso()?;
         let is_main = state.main.is_some();
         let ds_opt = self.dataset.clone();
         {
@@ -2613,14 +3044,18 @@ impl Interpreter {
 
             let picked_id = sub.grid[pos].id;
             let picked_alpha = sub.grid[pos].alpha;
-            if let Some(ref ds) = ds_opt {
-                let _ = ensure_postselection_for_entry(sub, ds, pos);
-            }
             sub.id_sel = picked_id;
             sub.alpha_sel = picked_alpha;
             sub.selection_criterion = "selected".to_string();
+            if let Some(ref ds) = ds_opt {
+                ensure_postselection_for_entry(sub, ds, pos)?;
+                if sub.model == LassoModel::Cox {
+                    recompute_cox_baseline(sub, ds)?;
+                }
+            }
             let sel_vars = sub.selected_var_names();
             self.r_results.clear();
+            self.r_matrices.clear();
             self.r_results.insert("varlist".to_string(), Cell::String(sel_vars.join(" ")));
             self.r_results.insert("lambda".to_string(), Cell::Number(sub.grid[pos].display_lambda));
             self.r_results.insert("ID".to_string(), Cell::Number(picked_id as f64));
@@ -2720,10 +3155,7 @@ impl Interpreter {
             }
         }
 
-        let state = self
-            .last_lasso
-            .clone()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let state = self.require_active_lasso()?;
         let sub = state.find_sub(for_var.as_deref(), xfold, resample)?;
         let data_resolved = if let Some((ref fname, rep)) = data_out {
             Some((self.resolve_path(fname)?, rep))
@@ -2819,15 +3251,12 @@ impl Interpreter {
             }
         }
 
-        let mut state = self
-            .last_lasso
-            .clone()
-            .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let mut state = self.require_active_lasso()?;
         if postselection {
             if let Some(ref mut sub) = state.main {
                 if let Some(pos) = sub.grid.iter().position(|g| g.id == sub.id_sel) {
                     if let Some(ds) = self.dataset.as_ref() {
-                        let _ = ensure_postselection_for_entry(sub, ds, pos);
+                        ensure_postselection_for_entry(sub, ds, pos)?;
                     }
                 }
             }
@@ -2860,18 +3289,34 @@ impl Interpreter {
                         if matches!(eff_stat, "basesurv" | "basechazard" | "basehc") {
                             let Some(tc) = t_col else { return Cell::Missing };
                             let Some(tv) = ds.rows[r][tc].as_number() else { return Cell::Missing };
+                            let use_post_base = postselection && !sub.cox_post_s0.is_empty();
+                            let s0_vec = if use_post_base {
+                                &sub.cox_post_s0
+                            } else {
+                                &sub.cox_base_s0
+                            };
+                            let cum_vec = if use_post_base {
+                                &sub.cox_post_cum_h0
+                            } else {
+                                &sub.cox_base_cum_h0
+                            };
+                            let h0_vec = if use_post_base {
+                                &sub.cox_post_h0
+                            } else {
+                                &sub.cox_base_h0
+                            };
                             let pos = sub
                                 .cox_base_times
                                 .iter()
                                 .rposition(|&ft| ft <= tv + 1e-12);
                             let val = match (eff_stat, pos) {
-                                ("basesurv", Some(i)) => sub.cox_base_s0[i],
+                                ("basesurv", Some(i)) => s0_vec[i],
                                 ("basesurv", None) => 1.0,
-                                ("basechazard", Some(i)) => sub.cox_base_cum_h0[i],
+                                ("basechazard", Some(i)) => cum_vec[i],
                                 ("basechazard", None) => 0.0,
                                 ("basehc", Some(i)) => {
                                     if (sub.cox_base_times[i] - tv).abs() < 1e-12 {
-                                        sub.cox_base_h0[i]
+                                        h0_vec[i]
                                     } else {
                                         0.0
                                     }

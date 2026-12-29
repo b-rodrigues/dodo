@@ -504,6 +504,7 @@ pub fn compute_lambda_gmax(
     kappa: &[f64],
     alpha: f64,
     cox: Option<&CoxData>,
+    n_eff: f64,
 ) -> f64 {
     let n = design.n;
     let p = design.p;
@@ -523,7 +524,7 @@ pub fn compute_lambda_gmax(
                     })
                     .sum();
                 let q = q2.sqrt().max(1e-12);
-                let scale = n as f64 / q;
+                let scale = n_eff.max(1.0) / q;
                 (0..n)
                     .map(|i| design.w_norm[i] * (design.y_centered[i] - offset[i]) * scale)
                     .collect()
@@ -785,10 +786,15 @@ pub fn solve_linear_cd(
     let l1_scale = lambda * alpha;
     let l2_scale = lambda * (1.0 - alpha);
 
-    // Initialize residual vector r = y - offset - b0 - Z beta
+    // Initialize residual vector r = y - offset - (b0 - y_mean) - Z beta
+    let init_shift = if design.noconstant || !has_off {
+        0.0
+    } else {
+        *intercept_init - design.y_mean
+    };
     let mut r = vec![0.0; n];
     for i in 0..n {
-        r[i] = design.y_centered[i] - offset[i] - if design.noconstant || !has_off { 0.0 } else { *intercept_init };
+        r[i] = design.y_centered[i] - offset[i] - init_shift;
     }
     for (j, &bj) in beta_init.iter().enumerate().take(p) {
         if bj != 0.0 && design.alive[j] {
@@ -935,14 +941,13 @@ pub fn solve_linear_cd(
         }
     }
     if dirty {
+        let shift = if design.noconstant || !has_off {
+            0.0
+        } else {
+            *intercept_init - design.y_mean
+        };
         for i in 0..n {
-            r[i] = design.y_centered[i]
-                - offset[i]
-                - if design.noconstant || !has_off {
-                    0.0
-                } else {
-                    *intercept_init
-                };
+            r[i] = design.y_centered[i] - offset[i] - shift;
         }
         for (j, &bj) in beta_init.iter().enumerate().take(p) {
             if bj != 0.0 && design.alive[j] {
@@ -958,10 +963,11 @@ pub fn solve_linear_cd(
     let b0 = if design.noconstant {
         0.0
     } else if has_off {
-        design.y_mean + *intercept_init
+        *intercept_init
     } else {
         design.y_mean
     };
+    *intercept_init = b0;
     (b0, mse)
 }
 
@@ -1000,7 +1006,7 @@ fn solve_linear_ridge(
                 w * ri * ri
             })
             .sum();
-        *intercept_out = b0 - design.y_mean;
+        *intercept_out = b0;
         return (b0, r2);
     }
 
@@ -1051,7 +1057,7 @@ fn solve_linear_ridge(
             .sum();
         design.y_mean + ym
     };
-    *intercept_out = b0 - design.y_mean;
+    *intercept_out = b0;
 
     let mut mse = 0.0;
     for (i, &off_i) in offset.iter().enumerate().take(n) {
@@ -1077,15 +1083,21 @@ pub fn solve_sqrtlasso_cd(
     intercept_init: &mut f64,
     tol: f64,
     max_iter: usize,
+    n_eff: f64,
 ) -> (f64, f64) {
     let n = design.n;
     let p = design.p;
-    let mu_base = lambda / (n as f64);
+    let mu_base = lambda / n_eff.max(1.0);
     let has_off = offset.iter().any(|&v| v != 0.0);
 
+    let init_shift = if design.noconstant || !has_off {
+        0.0
+    } else {
+        *intercept_init - design.y_mean
+    };
     let mut r = vec![0.0; n];
     for i in 0..n {
-        r[i] = design.y_centered[i] - offset[i] - if design.noconstant || !has_off { 0.0 } else { *intercept_init };
+        r[i] = design.y_centered[i] - offset[i] - init_shift;
     }
     for (j, &bj) in beta_init.iter().enumerate().take(p) {
         if bj != 0.0 && design.alive[j] {
@@ -1230,10 +1242,11 @@ pub fn solve_sqrtlasso_cd(
     let b0 = if design.noconstant {
         0.0
     } else if has_off {
-        design.y_mean + *intercept_init
+        *intercept_init
     } else {
         design.y_mean
     };
+    *intercept_init = b0;
     (b0, rss)
 }
 
@@ -1687,7 +1700,7 @@ mod tests {
         let mut beta = vec![0.0, 0.0];
         let mut b0 = 0.0;
         let lam = 2.0;
-        let (_, rss) = solve_sqrtlasso_cd(&d, &off, &kappa, lam, &mut beta, &mut b0, 1e-12, 500);
+        let (_, rss) = solve_sqrtlasso_cd(&d, &off, &kappa, lam, &mut beta, &mut b0, 1e-12, 500, 8.0);
         let q = rss.sqrt();
         // Verify KKT condition for each coordinate
         for j in 0..2 {

@@ -110,3 +110,45 @@ display "SE_ROB=" %%12.8f _se[d]
   expect_manual_num_approx(res, "SE_OIM", se_oim, tol = 1e-5)
   expect_manual_num_approx(res, "SE_ROB", se_rob, tol = 1e-4)
 })
+
+test_that("dslogit: missingok expands final estimation sample when unselected noise controls are missing", {
+  set.seed(404)
+  n <- 260
+  x1 <- rnorm(n)
+  x_noise <- rnorm(n)
+  d <- 0.9 * x1 + rnorm(n)
+  eta <- -0.2 + 0.8 * d + 1.3 * x1
+  y <- rbinom(n, 1, plogis(eta))
+  x_noise[1:40] <- NA_real_
+  df <- data.frame(y = y, d = d, x1 = x1, x_noise = x_noise)
+  dta_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(dta_path), add = TRUE)
+  haven::write_dta(df, dta_path)
+
+  fit_full <- stats::glm(
+    y ~ d + x1,
+    family = stats::binomial(),
+    data = df,
+    control = list(epsilon = 1e-12, maxit = 100)
+  )
+  b_full <- unname(stats::coef(fit_full)["d"])
+  se_full <- sqrt(stats::vcov(fit_full)["d", "d"])
+
+  code <- sprintf('
+use "%s", clear
+dslogit y d, controls(x1 x_noise) vce(oim)
+display "CC_N=" e(N)
+dslogit y d, controls(x1 x_noise) vce(oim) missingok
+display "MO_N=" e(N)
+display "MO_KSEL=" e(k_controls_sel)
+display "MO_B=" %%12.8f _b[d]
+display "MO_SE=" %%12.8f _se[d]
+', dta_path)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+  expect_equal(manual_num(res, "CC_N"), n - 40)
+  expect_equal(manual_num(res, "MO_N"), n)
+  expect_equal(manual_num(res, "MO_KSEL"), 1)
+  expect_manual_num_approx(res, "MO_B", b_full, tol = 1e-5)
+  expect_manual_num_approx(res, "MO_SE", se_full, tol = 1e-5)
+})

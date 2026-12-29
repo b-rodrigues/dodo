@@ -10578,7 +10578,26 @@ impl Interpreter {
                                         let deg = want.get(idx_op).copied().unwrap_or(idx_op + 1);
                                         format!("q{deg}.{canon}")
                                     }
-                                    ContrastOp::RevAdj => format!("ar{}vs{}.{canon}", idx_op + 2, idx_op + 1),
+                                    ContrastOp::RevAdj => {
+                                        let lvls = &model_factors[fi].2;
+                                        let fmt_lvl = |v: f64| {
+                                            let nv = if v == 0.0 { 0.0 } else { v };
+                                            if nv.fract() == 0.0 {
+                                                format!("{nv:.0}")
+                                            } else {
+                                                format!("{nv}")
+                                            }
+                                        };
+                                        let hi = lvls
+                                            .get(idx_op + 1)
+                                            .map(|&v| fmt_lvl(v))
+                                            .unwrap_or_else(|| (idx_op + 2).to_string());
+                                        let lo = lvls
+                                            .get(idx_op)
+                                            .map(|&v| fmt_lvl(v))
+                                            .unwrap_or_else(|| (idx_op + 1).to_string());
+                                        format!("ar{hi}vs{lo}.{canon}")
+                                    }
                                     ContrastOp::Adj => format!("a{}.{canon}", idx_op + 1),
                                     ContrastOp::Grand => format!("g{}.{canon}", idx_op + 1),
                                     ContrastOp::GrandW => format!("gw{}.{canon}", idx_op + 1),
@@ -15197,18 +15216,7 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
-        if self.last_lasso.is_some()
-            && matches!(
-                self.e_results.get("cmd"),
-                Some(Cell::String(c)) if matches!(
-                    c.as_str(),
-                    "lasso" | "elasticnet" | "sqrtlasso"
-                        | "dsregress" | "dslogit" | "dspoisson"
-                        | "poregress" | "pologit" | "popoisson" | "poivregress"
-                        | "xporegress" | "xpologit" | "xpopoisson" | "xpoivregress"
-                )
-            )
-        {
+        if self.active_lasso().is_some() {
             return self.exec_predict_lasso(rest);
         }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "boxcox") {
@@ -18409,11 +18417,11 @@ impl Interpreter {
                         .unwrap_or(raw);
                     println!("file {display_name} saved");
                 }
-                if let Some(ref lasso_state) = self.last_lasso {
+                if let Some(lasso_state) = self.active_lasso().cloned() {
                     let mut stxer_path = path.clone();
                     stxer_path.set_extension("stxer");
                     let stxer = StxerFile {
-                        lasso: lasso_state.clone(),
+                        lasso: lasso_state,
                     };
                     let enc_ext = toml::to_string(&stxer)
                         .map_err(|err| format!("estimates save (.stxer): serialization error: {err}"))?;
@@ -18472,8 +18480,46 @@ impl Interpreter {
                 }
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
-                self.last_regression = None;
                 self.e_sample = None;
+                self.last_regression = self
+                    .active_lasso()
+                    .and_then(|ls| self.build_lasso_inference_regression(ls));
+                if self.b_coefs.is_none() {
+                    if let Some(b_mat) = self.e_matrices.get("b") {
+                        let v_mat = self.e_matrices.get("V");
+                        let mut b_map = HashMap::new();
+                        let mut se_map = HashMap::new();
+                        for (j, name) in b_mat.col_names.iter().enumerate() {
+                            if let Some(&bv) = b_mat.data.get(j) {
+                                b_map.insert(name.clone(), bv);
+                                let se = v_mat
+                                    .and_then(|vm| {
+                                        if vm.rows == vm.cols && j < vm.cols {
+                                            vm.data
+                                                .get(j * vm.cols + j)
+                                                .map(|&vv| vv.max(0.0).sqrt())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(f64::NAN);
+                                se_map.insert(name.clone(), se);
+                            }
+                        }
+                        if let Some(ls) = self.active_lasso() {
+                            if let Some(ref meta) = ls.inference {
+                                for (i, dnm) in meta.voi_display_names.iter().enumerate() {
+                                    if meta.voi_is_base.get(i).copied().unwrap_or(false) {
+                                        b_map.insert(dnm.clone(), 0.0);
+                                        se_map.insert(dnm.clone(), 0.0);
+                                    }
+                                }
+                            }
+                        }
+                        self.b_coefs = Some(b_map);
+                        self.se_coefs = Some(se_map);
+                    }
+                }
                 Ok(())
             }
             "hold" => {
@@ -18512,6 +18558,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.last_lasso = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -18550,6 +18597,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.last_lasso = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -18578,6 +18626,7 @@ impl Interpreter {
                     self.last_regression = Some(reg);
                 } else {
                     self.last_regression = None;
+                    self.last_lasso = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19119,7 +19168,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
-            lasso: self.last_lasso.clone(),
+            lasso: self.active_lasso().cloned(),
         }
     }
 

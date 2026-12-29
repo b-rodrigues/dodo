@@ -357,7 +357,55 @@ pub struct SubLasso {
     pub cox_base_h0: Vec<f64>,
     pub cox_base_cum_h0: Vec<f64>,
     pub cox_base_s0: Vec<f64>,
+    #[serde(default)]
+    pub cox_post_h0: Vec<f64>,
+    #[serde(default)]
+    pub cox_post_cum_h0: Vec<f64>,
+    #[serde(default)]
+    pub cox_post_s0: Vec<f64>,
+    #[serde(default)]
+    pub fit_n_rows: usize,
+    #[serde(default)]
+    pub fit_depvar_checksum: u64,
+    #[serde(default)]
+    pub stop: f64,
+    #[serde(default)]
+    pub crossgrid: String,
     pub est_rows: Vec<usize>,
+}
+
+/// Deterministic FNV-1a checksum of dataset shape and depvar values on `est_rows`.
+pub fn dataset_depvar_checksum(ds: &Dataset, depvar: &str, est_rows: &[usize]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    mix(&(ds.row_count() as u64).to_le_bytes());
+    mix(&(est_rows.len() as u64).to_le_bytes());
+    mix(depvar.as_bytes());
+    let col_opt = ds.variable_index(depvar);
+    if let Some(col) = col_opt {
+        for &r in est_rows {
+            if let Some(row) = ds.rows.get(r) {
+                match row[col].as_number() {
+                    Some(v) => {
+                        mix(&[1]);
+                        let norm = if v == 0.0 { 0.0 } else { v };
+                        mix(&norm.to_bits().to_le_bytes());
+                    }
+                    None => mix(&[0]),
+                }
+            } else {
+                mix(&[2]);
+            }
+        }
+    } else {
+        mix(&[255]);
+    }
+    h
 }
 
 impl SubLasso {
@@ -405,18 +453,19 @@ impl SubLasso {
             0.0
         };
         if postselection {
-            if let (Some(ref pb), Some(pi), Some(ref act)) = (
+            let (Some(ref pb), Some(pi), Some(ref act)) = (
                 &g.post_beta_raw,
                 g.post_intercept,
                 &g.post_active_indices,
-            ) {
-                eta += pi;
-                for (k, &idx) in act.iter().enumerate() {
-                    let xv = self.term_specs[idx].eval_on_dataset(ds, row_idx)?;
-                    eta += pb[k] * xv;
-                }
-                return Some(eta);
+            ) else {
+                return None;
+            };
+            eta += if self.model == LassoModel::Cox { 0.0 } else { pi };
+            for (k, &idx) in act.iter().enumerate() {
+                let xv = self.term_specs[idx].eval_on_dataset(ds, row_idx)?;
+                eta += pb[k] * xv;
             }
+            return Some(eta);
         }
         eta += if self.model == LassoModel::Cox {
             0.0
@@ -483,6 +532,12 @@ pub struct InferenceMeta {
     pub wald_p: f64,
     pub default_eform_label: Option<String>,
     pub est_rows: Vec<usize>,
+    #[serde(default)]
+    pub lasso_rows: Vec<usize>,
+    #[serde(default)]
+    pub base_rows: Vec<usize>,
+    #[serde(default)]
+    pub xpo_folds: Vec<Vec<usize>>,
     pub rseed: Option<u64>,
     pub global_cfg: LassoFitConfig,
     pub per_var_cfgs: Vec<(String, LassoFitConfig)>,
@@ -586,8 +641,25 @@ impl LassoState {
                 format!("option for() required after {}", self.cmd.as_str()),
             )
         })?;
-        let target_xf = xfold;
-        let target_res = resample.or_else(|| if self.cmd.is_xpo() { Some(1) } else { None });
+        let target_res = if self.cmd.is_xpo() {
+            let inf = self.inference.as_ref();
+            if inf.is_some_and(|i| i.k_resample > 1) {
+                Some(resample.ok_or_else(|| {
+                    crate::errors::rc_err(198, "option resample() required after xpo with resample()")
+                })?)
+            } else {
+                resample.or(Some(1))
+            }
+        } else {
+            None
+        };
+        let target_xf = if self.cmd.is_xpo() {
+            Some(xfold.ok_or_else(|| {
+                crate::errors::rc_err(198, "option xfold() required after xpo command")
+            })?)
+        } else {
+            None
+        };
         let pos = self
             .sub_lassos
             .iter()
@@ -761,6 +833,13 @@ mod tests {
             cox_base_h0: Vec::new(),
             cox_base_cum_h0: Vec::new(),
             cox_base_s0: Vec::new(),
+            cox_post_h0: Vec::new(),
+            cox_post_cum_h0: Vec::new(),
+            cox_post_s0: Vec::new(),
+            fit_n_rows: 0,
+            fit_depvar_checksum: 0,
+            stop: 1e-5,
+            crossgrid: "augmented".to_string(),
             est_rows: vec![0, 1, 2],
         };
         let state = LassoState {

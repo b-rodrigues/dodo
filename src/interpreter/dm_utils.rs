@@ -2400,6 +2400,8 @@ impl Interpreter {
                     if !joined.is_empty() || *sname != "vldummy" || get_char(ds, "vl_has_dummy").as_deref() == Some("1") {
                         set_char(ds, &format!("vl_{sname}"), &joined);
                         self.globals.insert((*sname).to_string(), joined);
+                    } else {
+                        self.globals.remove(*sname);
                     }
                 }
                 for un in &user_order {

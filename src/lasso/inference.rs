@@ -11,8 +11,8 @@ use super::solver::{
     solve_linear_system,
 };
 use super::{
-    InferenceMeta, LassoCmdKind, LassoFitConfig, LassoModel, LassoState, LassoTermSpec, PluginType,
-    SubLasso,
+    dataset_depvar_checksum, InferenceMeta, LassoCmdKind, LassoFitConfig, LassoModel, LassoState,
+    LassoTermSpec, PluginType, SubLasso,
 };
 
 type FitVceResult = (Vec<f64>, Vec<Vec<f64>>, Vec<f64>);
@@ -44,22 +44,168 @@ pub fn voi_sublasso_label(name: &str) -> String {
     name.to_string()
 }
 
+/// Return match specificity for a `lasso()`/`sqrtlasso()` pattern against a sub-lasso `(label, raw_var)`.
+/// Higher is more specific: 3 = exact label or raw var, 2 = factor stem (`q41`/`i.q41`), 1 = wildcard.
+pub fn pattern_specificity(pat: &str, label: &str, raw_var: &str) -> Option<u8> {
+    let pl = pat.trim().to_ascii_lowercase();
+    let ll = label.to_ascii_lowercase();
+    let rl = raw_var.to_ascii_lowercase();
+    if pl == "*" || pl == "all" {
+        return Some(1);
+    }
+    if pl == ll || pl == rl {
+        return Some(3);
+    }
+    // Match factor stem (`q41` or `i.q41`) for factor level VOIs (never matching `pred(...)` unless `pat` starts with `pred(`).
+    if !ll.starts_with("pred(") && !rl.contains('#') {
+        if let Some((pfx, stem)) = rl.split_once('.') {
+            if pfx.parse::<f64>().is_ok() && (pl == stem || pl == format!("i.{stem}")) {
+                return Some(2);
+            }
+        }
+    }
+    if let (Some(p_inner), Some(l_inner)) = (
+        pl.strip_prefix("pred(").and_then(|s| s.strip_suffix(')')),
+        ll.strip_prefix("pred(").and_then(|s| s.strip_suffix(')')),
+    ) {
+        let p_in = p_inner.trim();
+        let l_in = l_inner.trim();
+        if p_in == l_in || p_in == rl {
+            return Some(3);
+        }
+        if !rl.contains('#') {
+            if let Some((pfx, stem)) = rl.split_once('.') {
+                if pfx.parse::<f64>().is_ok() && (p_in == stem || p_in == format!("i.{stem}")) {
+                    return Some(2);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_cfg_for(
     label: &str,
+    raw_var: &str,
     global: &LassoFitConfig,
     per_var: &[(String, LassoFitConfig)],
 ) -> LassoFitConfig {
-    let ll = label.to_ascii_lowercase();
+    let mut best: Option<(u8, &LassoFitConfig)> = None;
     for (pat, cfg) in per_var {
-        if pat == "*" || pat.eq_ignore_ascii_case("all") {
-            return cfg.clone();
-        }
-        let pl = pat.to_ascii_lowercase();
-        if pl == ll || ll == format!("pred({pl})") {
-            return cfg.clone();
+        if let Some(spec) = pattern_specificity(pat, label, raw_var) {
+            if best.is_none_or(|(bs, _)| spec >= bs) {
+                best = Some((spec, cfg));
+            }
         }
     }
-    global.clone()
+    best.map(|(_, c)| c.clone()).unwrap_or_else(|| global.clone())
+}
+
+fn parse_cluster_ids_local(
+    ds: &Dataset,
+    rows: &[usize],
+    clustvar: &str,
+) -> Result<(Vec<usize>, usize), String> {
+    let col = ds.column_index(clustvar)?;
+    let mut map: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for &r in rows {
+        let key = match &ds.rows[r][col] {
+            crate::dataset::Cell::Number(v) => {
+                let norm = if *v == 0.0 { 0.0 } else { *v };
+                format!("N:{:016x}", norm.to_bits())
+            }
+            crate::dataset::Cell::String(s) => format!("S:{s}"),
+            _ => return Err(rc_err(498, "missing cluster value in estimation sample")),
+        };
+        let next = map.len();
+        out.push(*map.entry(key).or_insert(next));
+    }
+    Ok((out, map.len()))
+}
+
+fn build_missingok_rows(
+    ds: &Dataset,
+    base_rows: &[usize],
+    ctrl_sel: &[String],
+    inst_sel: &[String],
+    ctrl_specs: &[LassoTermSpec],
+    ctrl_name_to_idx: &HashMap<String, usize>,
+    inst_specs: &[LassoTermSpec],
+    inst_name_to_idx: &HashMap<String, usize>,
+) -> Vec<usize> {
+    let sel_c_specs: Vec<&LassoTermSpec> = ctrl_sel
+        .iter()
+        .filter_map(|nm| ctrl_name_to_idx.get(nm).map(|&i| &ctrl_specs[i]))
+        .collect();
+    let sel_i_specs: Vec<&LassoTermSpec> = inst_sel
+        .iter()
+        .filter_map(|nm| inst_name_to_idx.get(nm).map(|&i| &inst_specs[i]))
+        .collect();
+    base_rows
+        .iter()
+        .copied()
+        .filter(|&r| {
+            sel_c_specs.iter().all(|sp| sp.eval_on_dataset(ds, r).is_some())
+                && sel_i_specs.iter().all(|sp| sp.eval_on_dataset(ds, r).is_some())
+        })
+        .collect()
+}
+
+fn map_folds_to_final_rows(
+    ds: &Dataset,
+    lasso_rows: &[usize],
+    lasso_folds: &[usize],
+    final_rows: &[usize],
+    kf: usize,
+    clustvar: Option<&str>,
+) -> Vec<usize> {
+    let mut row_to_fold: HashMap<usize, usize> = HashMap::with_capacity(lasso_rows.len());
+    for (&r, &f) in lasso_rows.iter().zip(lasso_folds.iter()) {
+        row_to_fold.insert(r, f);
+    }
+    let mut extra_clust_fold: HashMap<String, usize> = HashMap::new();
+    let cl_col = clustvar.and_then(|cv| ds.variable_index(cv));
+    if let Some(cc) = cl_col {
+        for (&r, &f) in lasso_rows.iter().zip(lasso_folds.iter()) {
+            let key = match &ds.rows[r][cc] {
+                crate::dataset::Cell::Number(v) => {
+                    format!("N:{:016x}", (if *v == 0.0 { 0.0 } else { *v }).to_bits())
+                }
+                crate::dataset::Cell::String(s) => format!("S:{s}"),
+                _ => continue,
+            };
+            extra_clust_fold.entry(key).or_insert(f);
+        }
+    }
+    let mut rr = 0usize;
+    final_rows
+        .iter()
+        .map(|&r| {
+            if let Some(&f) = row_to_fold.get(&r) {
+                return f;
+            }
+            if let Some(cc) = cl_col {
+                let key = match &ds.rows[r][cc] {
+                    crate::dataset::Cell::Number(v) => {
+                        format!("N:{:016x}", (if *v == 0.0 { 0.0 } else { *v }).to_bits())
+                    }
+                    crate::dataset::Cell::String(s) => format!("S:{s}"),
+                    _ => String::new(),
+                };
+                if let Some(&f) = extra_clust_fold.get(&key) {
+                    return f;
+                }
+                let f = rr % kf.max(2);
+                rr += 1;
+                extra_clust_fold.insert(key, f);
+                return f;
+            }
+            let f = rr % kf.max(2);
+            rr += 1;
+            f
+        })
+        .collect()
 }
 
 fn eval_spec_cols(ds: &Dataset, specs: &[LassoTermSpec], rows: &[usize]) -> Vec<Vec<f64>> {
@@ -676,10 +822,11 @@ fn glm_orthogonal_vce(
                 csum[cids[i]][a] += scores[i][a];
             }
         }
+        let cl_scale = ng as f64 / (ng as f64 - 1.0).max(1.0);
         for s in &csum {
             for a in 0..j {
                 for b in a..j {
-                    omega[a][b] += s[a] * s[b] / (n as f64 * n as f64);
+                    omega[a][b] += cl_scale * s[a] * s[b] / (n as f64 * n as f64);
                 }
             }
         }
@@ -782,10 +929,11 @@ fn linear_gmm_solve(
                 csum[cids[i]][a] += w_cols[a][i] * r;
             }
         }
+        let cl_scale = ng as f64 / (ng as f64 - 1.0).max(1.0);
         for s in &csum {
             for a in 0..j {
                 for b in a..j {
-                    meat[a][b] += s[a] * s[b];
+                    meat[a][b] += cl_scale * s[a] * s[b];
                 }
             }
         }
@@ -949,11 +1097,17 @@ pub fn run_inference(
     rng: &mut Mt64,
     existing_subs: Option<Vec<SubLasso>>,
 ) -> Result<LassoState, String> {
-    let rows = &meta.est_rows;
+    let lasso_rows_buf = if meta.lasso_rows.is_empty() {
+        meta.est_rows.clone()
+    } else {
+        meta.lasso_rows.clone()
+    };
+    let rows = lasso_rows_buf.as_slice();
     let n = rows.len();
     if n < 5 {
         return Err(rc_err(2001, "insufficient observations"));
     }
+    let ds_fp = |dv: &str, rws: &[usize]| (ds.row_count(), dataset_depvar_checksum(ds, dv, rws));
     let y_col = ds.column_index(&depvar)?;
     let y: Vec<f64> = rows.iter().map(|&r| ds.rows[r][y_col].as_number().unwrap_or(0.0)).collect();
     let offset: Vec<f64> = if let Some(ref ov) = meta.offset_var {
@@ -1014,7 +1168,7 @@ pub fn run_inference(
         // ---- DS or PO (single-sample) ----
         if !reusing {
             sub_lassos.clear();
-            let mut dep_cfg = find_cfg_for(&depvar, &meta.global_cfg, &meta.per_var_cfgs);
+            let mut dep_cfg = find_cfg_for(&depvar, &depvar, &meta.global_cfg, &meta.per_var_cfgs);
             dep_cfg.model = model;
             dep_cfg.offset_var = meta.offset_var.clone();
             dep_cfg.exposure_var = meta.exposure_var.clone();
@@ -1029,6 +1183,7 @@ pub fn run_inference(
                     dep_cfg.selection.as_str()
                 );
             }
+            let (fnr, fck) = ds_fp(&depvar, rows);
             let s_dep = fit_sub_lasso(
                 depvar.clone(),
                 depvar.clone(),
@@ -1046,12 +1201,14 @@ pub fn run_inference(
                 cluster_ids,
                 meta.n_clust,
                 None,
-                rows.clone(),
+                rows.to_vec(),
                 &dep_cfg,
                 rng,
                 None,
                 None,
                 false,
+                fnr,
+                fck,
             )?;
             sub_lassos.push(s_dep);
 
@@ -1059,7 +1216,7 @@ pub fn run_inference(
                 // Exogenous vars: pred(exovar)
                 for (ex_i, ex_name) in meta.exog_vars.iter().enumerate() {
                     let lbl = format!("pred({})", voi_sublasso_label(ex_name));
-                    let mut cfg = find_cfg_for(ex_name, &meta.global_cfg, &meta.per_var_cfgs);
+                    let mut cfg = find_cfg_for(&lbl, ex_name, &meta.global_cfg, &meta.per_var_cfgs);
                     cfg.model = LassoModel::Linear;
                     if cfg.plugin_type != PluginType::Homoskedastic {
                         cfg.plugin_type = PluginType::Heteroskedastic;
@@ -1070,6 +1227,7 @@ pub fn run_inference(
                     if !meta.global_cfg.nolog {
                         println!("Estimating lasso for {lbl} using {}", cfg.selection.as_str());
                     }
+                    let (fnr, fck) = ds_fp(ex_name, rows);
                     let s = fit_sub_lasso(
                         lbl,
                         ex_name.clone(),
@@ -1087,12 +1245,14 @@ pub fn run_inference(
                         cluster_ids,
                         meta.n_clust,
                         None,
-                        rows.clone(),
+                        rows.to_vec(),
                         &cfg,
                         rng,
                         None,
                         None,
                         false,
+                        fnr,
+                        fck,
                     )?;
                     sub_lassos.push(s);
                 }
@@ -1100,7 +1260,7 @@ pub fn run_inference(
                 for (en_i, en_name) in meta.endog_vars.iter().enumerate() {
                     let col_idx = n_exog + en_i;
                     let en_lbl = voi_sublasso_label(en_name);
-                    let mut cfg = find_cfg_for(en_name, &meta.global_cfg, &meta.per_var_cfgs);
+                    let mut cfg = find_cfg_for(&en_lbl, en_name, &meta.global_cfg, &meta.per_var_cfgs);
                     cfg.model = LassoModel::Linear;
                     if cfg.plugin_type != PluginType::Homoskedastic {
                         cfg.plugin_type = PluginType::Heteroskedastic;
@@ -1117,6 +1277,7 @@ pub fn run_inference(
                     other_ci_names.extend(meta.inst_names.clone());
                     other_ci_specs.extend(meta.inst_specs.clone());
                     other_ci_cols.extend(inst_cols.clone());
+                    let (fnr, fck) = ds_fp(en_name, rows);
                     let s_e = fit_sub_lasso(
                         en_lbl.clone(),
                         en_name.clone(),
@@ -1134,12 +1295,14 @@ pub fn run_inference(
                         cluster_ids,
                         meta.n_clust,
                         None,
-                        rows.clone(),
+                        rows.to_vec(),
                         &cfg,
                         rng,
                         None,
                         None,
                         false,
+                        fnr,
+                        fck,
                     )?;
                     // Build fitted e_hat on selected controls+instruments for pred(e)
                     let mut sel_ci_cols = Vec::new();
@@ -1153,8 +1316,16 @@ pub fn run_inference(
                     let e_res_ci = residualize_linear(&voi_cols[col_idx], &sel_ci_cols, None);
                     let e_hat: Vec<f64> = (0..n).map(|i| voi_cols[col_idx][i] - e_res_ci[i]).collect();
                     let pred_lbl = format!("pred({en_lbl})");
+                    let mut pred_cfg = find_cfg_for(&pred_lbl, &pred_lbl, &meta.global_cfg, &meta.per_var_cfgs);
+                    pred_cfg.model = LassoModel::Linear;
+                    if pred_cfg.plugin_type != PluginType::Homoskedastic {
+                        pred_cfg.plugin_type = PluginType::Heteroskedastic;
+                    }
+                    pred_cfg.offset_var = None;
+                    pred_cfg.exposure_var = None;
+                    pred_cfg.nolog = true;
                     if !meta.global_cfg.nolog {
-                        println!("Estimating lasso for {pred_lbl} using {}", cfg.selection.as_str());
+                        println!("Estimating lasso for {pred_lbl} using {}", pred_cfg.selection.as_str());
                     }
                     let s_pe = fit_sub_lasso(
                         pred_lbl,
@@ -1173,24 +1344,31 @@ pub fn run_inference(
                         cluster_ids,
                         meta.n_clust,
                         None,
-                        rows.clone(),
-                        &cfg,
+                        rows.to_vec(),
+                        &pred_cfg,
                         rng,
                         None,
                         None,
                         false,
+                        fnr,
+                        fck,
                     )?;
                     sub_lassos.push(s_e);
                     sub_lassos.push(s_pe);
                 }
             } else {
                 // Non-IV DS / PO: one linear lasso per VOI
-                // For pologit/popoisson, compute BCW weights from post-selection GLM of y on [d, sel_y]
-                let glm_weights: Option<Vec<f64>> = if matches!(cmd, LassoCmdKind::Pologit | LassoCmdKind::Popoisson) {
+                // For dslogit/dspoisson/pologit/popoisson, weight each d_j lasso by G'(eta_tilde) from post-selection GLM on y
+                let glm_weights: Option<Vec<f64>> = if matches!(
+                    cmd,
+                    LassoCmdKind::Dslogit
+                        | LassoCmdKind::Dspoisson
+                        | LassoCmdKind::Pologit
+                        | LassoCmdKind::Popoisson
+                ) {
                     let mut x_all = voi_cols.clone();
                     x_all.extend(selected_cols_for_sub(&sub_lassos[0], &ctrl_cols, &ctrl_name_to_idx));
-                    let (b_glm, _, eta_glm) = glm_fit_and_vce(model, &y, &offset, &x_all, "robust", cluster_ids)?;
-                    let _ = b_glm;
+                    let (_b_glm, _, eta_glm) = glm_fit_and_vce(model, &y, &offset, &x_all, "robust", cluster_ids)?;
                     Some(
                         eta_glm
                             .iter()
@@ -1210,7 +1388,7 @@ pub fn run_inference(
 
                 for (vi, vname) in meta.voi_names.iter().enumerate() {
                     let lbl = voi_sublasso_label(vname);
-                    let mut cfg = find_cfg_for(vname, &meta.global_cfg, &meta.per_var_cfgs);
+                    let mut cfg = find_cfg_for(&lbl, vname, &meta.global_cfg, &meta.per_var_cfgs);
                     cfg.model = LassoModel::Linear;
                     if cfg.plugin_type != PluginType::Homoskedastic {
                         cfg.plugin_type = PluginType::Heteroskedastic;
@@ -1221,6 +1399,7 @@ pub fn run_inference(
                     if !meta.global_cfg.nolog {
                         println!("Estimating lasso for {lbl} using {}", cfg.selection.as_str());
                     }
+                    let (fnr, fck) = ds_fp(vname, rows);
                     let s_v = fit_sub_lasso(
                         lbl,
                         vname.clone(),
@@ -1238,12 +1417,14 @@ pub fn run_inference(
                         cluster_ids,
                         meta.n_clust,
                         None,
-                        rows.clone(),
+                        rows.to_vec(),
                         &cfg,
                         rng,
                         None,
                         None,
                         false,
+                        fnr,
+                        fck,
                     )?;
                     sub_lassos.push(s_v);
                 }
@@ -1264,28 +1445,99 @@ pub fn run_inference(
         meta.k_controls_sel = ctrl_sel_report.len();
         meta.k_inst_sel = inst_sel.len();
         meta.controls_sel_names = ctrl_sel_report;
-        meta.inst_sel_names = inst_sel;
+        meta.inst_sel_names = inst_sel.clone();
+
+        // For `missingok`, expand the final estimation sample to all `base_rows` non-missing on selected controls/instruments.
+        let final_rows_owned: Vec<usize>;
+        let (y_f, offset_f, ctrl_f, inst_f, voi_f, cids_f_owned): (
+            Vec<f64>,
+            Vec<f64>,
+            Vec<Vec<f64>>,
+            Vec<Vec<f64>>,
+            Vec<Vec<f64>>,
+            Option<Vec<usize>>,
+        );
+        let (nf, y_ref, offset_ref, ctrl_ref, inst_ref, voi_ref, cids_ref) = if meta.missingok
+            && !meta.base_rows.is_empty()
+        {
+            final_rows_owned = build_missingok_rows(
+                ds,
+                &meta.base_rows,
+                &ctrl_sel,
+                &inst_sel,
+                &meta.controls_specs,
+                &ctrl_name_to_idx,
+                &meta.inst_specs,
+                &inst_name_to_idx,
+            );
+            let fr = final_rows_owned.as_slice();
+            y_f = fr.iter().map(|&r| ds.rows[r][y_col].as_number().unwrap_or(0.0)).collect();
+            offset_f = if let Some(ref ov) = meta.offset_var {
+                let oc = ds.column_index(ov)?;
+                fr.iter().map(|&r| ds.rows[r][oc].as_number().unwrap_or(0.0)).collect()
+            } else if let Some(ref ev) = meta.exposure_var {
+                let ec = ds.column_index(ev)?;
+                fr.iter()
+                    .map(|&r| ds.rows[r][ec].as_number().unwrap_or(1.0).max(1e-300).ln())
+                    .collect()
+            } else {
+                vec![0.0; fr.len()]
+            };
+            ctrl_f = eval_spec_cols(ds, &meta.controls_specs, fr);
+            inst_f = eval_spec_cols(ds, &meta.inst_specs, fr);
+            voi_f = eval_spec_cols(ds, &meta.voi_specs, fr);
+            cids_f_owned = if let Some(ref cv) = meta.clustvar {
+                let (c, nc) = parse_cluster_ids_local(ds, fr, cv)?;
+                meta.n_clust = Some(nc);
+                Some(c)
+            } else {
+                None
+            };
+            meta.est_rows = final_rows_owned.clone();
+            meta.n_obs = fr.len();
+            (
+                fr.len(),
+                y_f.as_slice(),
+                offset_f.as_slice(),
+                ctrl_f.as_slice(),
+                inst_f.as_slice(),
+                voi_f.as_slice(),
+                cids_f_owned.as_deref(),
+            )
+        } else {
+            meta.est_rows = rows.to_vec();
+            meta.n_obs = n;
+            (
+                n,
+                y.as_slice(),
+                offset.as_slice(),
+                ctrl_cols.as_slice(),
+                inst_cols.as_slice(),
+                voi_cols.as_slice(),
+                cluster_ids,
+            )
+        };
 
         // Final inference step
         match cmd {
             LassoCmdKind::Dsregress => {
-                let mut x_final = voi_cols.clone();
+                let mut x_final = voi_ref.to_vec();
                 let mut sel_ctrl_cols: Vec<Vec<f64>> = ctrl_sel
                     .iter()
-                    .filter_map(|nm| ctrl_name_to_idx.get(nm).map(|&i| ctrl_cols[i].clone()))
+                    .filter_map(|nm| ctrl_name_to_idx.get(nm).map(|&i| ctrl_ref[i].clone()))
                     .collect();
                 // Drop collinear controls relative to [1, d]
-                let mut check = voi_cols.clone();
+                let mut check = voi_ref.to_vec();
                 let base_len = check.len();
                 check.append(&mut sel_ctrl_cols);
-                let (keep, _) = filter_collinear_always(&check, n, false);
+                let (keep, _) = filter_collinear_always(&check, nf, false);
                 for ki in keep {
                     if ki >= base_len {
                         x_final.push(check[ki].clone());
                     }
                 }
                 let (beta, vcov, _) =
-                    ols_fit_and_vce(&y, &x_final, &meta.vce_type, cluster_ids, true)?;
+                    ols_fit_and_vce(y_ref, &x_final, &meta.vce_type, cids_ref, true)?;
                 let b_sub = beta[..n_voi].to_vec();
                 let v_sub: Vec<Vec<f64>> = (0..n_voi)
                     .map(|a| vcov[a][..n_voi].to_vec())
@@ -1293,22 +1545,22 @@ pub fn run_inference(
                 (b_sub, v_sub)
             }
             LassoCmdKind::Dslogit | LassoCmdKind::Dspoisson => {
-                let mut x_final = voi_cols.clone();
+                let mut x_final = voi_ref.to_vec();
                 let mut sel_ctrl_cols: Vec<Vec<f64>> = ctrl_sel
                     .iter()
-                    .filter_map(|nm| ctrl_name_to_idx.get(nm).map(|&i| ctrl_cols[i].clone()))
+                    .filter_map(|nm| ctrl_name_to_idx.get(nm).map(|&i| ctrl_ref[i].clone()))
                     .collect();
-                let mut check = voi_cols.clone();
+                let mut check = voi_ref.to_vec();
                 let base_len = check.len();
                 check.append(&mut sel_ctrl_cols);
-                let (keep, _) = filter_collinear_always(&check, n, false);
+                let (keep, _) = filter_collinear_always(&check, nf, false);
                 for ki in keep {
                     if ki >= base_len {
                         x_final.push(check[ki].clone());
                     }
                 }
                 let (beta, vcov, _) =
-                    glm_fit_and_vce(model, &y, &offset, &x_final, &meta.vce_type, cluster_ids)?;
+                    glm_fit_and_vce(model, y_ref, offset_ref, &x_final, &meta.vce_type, cids_ref)?;
                 let b_sub = beta[..n_voi].to_vec();
                 let v_sub: Vec<Vec<f64>> = (0..n_voi)
                     .map(|a| vcov[a][..n_voi].to_vec())
@@ -1316,34 +1568,34 @@ pub fn run_inference(
                 (b_sub, v_sub)
             }
             LassoCmdKind::Poregress => {
-                let y_sel = selected_cols_for_sub(&sub_lassos[0], &ctrl_cols, &ctrl_name_to_idx);
-                let y_tilde = residualize_linear(&y, &y_sel, None);
+                let y_sel = selected_cols_for_sub(&sub_lassos[0], ctrl_ref, &ctrl_name_to_idx);
+                let y_tilde = residualize_linear(y_ref, &y_sel, None);
                 let mut d_tildes = Vec::with_capacity(n_voi);
                 for vi in 0..n_voi {
-                    let d_sel = selected_cols_for_sub(&sub_lassos[1 + vi], &ctrl_cols, &ctrl_name_to_idx);
-                    d_tildes.push(residualize_linear(&voi_cols[vi], &d_sel, None));
+                    let d_sel = selected_cols_for_sub(&sub_lassos[1 + vi], ctrl_ref, &ctrl_name_to_idx);
+                    d_tildes.push(residualize_linear(&voi_ref[vi], &d_sel, None));
                 }
-                let v_cols = if meta.semi { &voi_cols } else { &d_tildes };
-                linear_gmm_solve(&y_tilde, v_cols, &d_tildes, &meta.vce_type, cluster_ids)?
+                let v_cols = if meta.semi { voi_ref } else { d_tildes.as_slice() };
+                linear_gmm_solve(&y_tilde, v_cols, &d_tildes, &meta.vce_type, cids_ref)?
             }
             LassoCmdKind::Pologit | LassoCmdKind::Popoisson => {
-                let y_sel = selected_cols_for_sub(&sub_lassos[0], &ctrl_cols, &ctrl_name_to_idx);
-                let mut x_glm = voi_cols.clone();
+                let y_sel = selected_cols_for_sub(&sub_lassos[0], ctrl_ref, &ctrl_name_to_idx);
+                let mut x_glm = voi_ref.to_vec();
                 x_glm.extend(y_sel.clone());
                 let (b_glm, _, eta_full) =
-                    glm_fit_and_vce(model, &y, &offset, &x_glm, &meta.vce_type, cluster_ids)?;
+                    glm_fit_and_vce(model, y_ref, offset_ref, &x_glm, &meta.vce_type, cids_ref)?;
                 let d_bar: Vec<f64> = (0..n_voi)
-                    .map(|a| voi_cols[a].iter().sum::<f64>() / (n.max(1) as f64))
+                    .map(|a| voi_ref[a].iter().sum::<f64>() / (nf.max(1) as f64))
                     .collect();
                 let voi_c: Vec<Vec<f64>> = (0..n_voi)
-                    .map(|a| voi_cols[a].iter().map(|&v| v - d_bar[a]).collect())
+                    .map(|a| voi_ref[a].iter().map(|&v| v - d_bar[a]).collect())
                     .collect();
                 let shift: f64 = (0..n_voi).map(|a| d_bar[a] * b_glm[a]).sum();
                 // eta_ctrl = offset + intercept + d_bar' b_glm + X_sel_y * beta_ctrl
-                let mut eta_ctrl = vec![0.0; n];
+                let mut eta_ctrl = vec![0.0; nf];
                 let b0 = *b_glm.last().unwrap_or(&0.0);
-                for i in 0..n {
-                    let mut e = offset[i] + b0 + shift;
+                for i in 0..nf {
+                    let mut e = offset_ref[i] + b0 + shift;
                     for (k, c) in y_sel.iter().enumerate() {
                         e += b_glm[n_voi + k] * c[i];
                     }
@@ -1362,30 +1614,30 @@ pub fn run_inference(
                     .collect();
                 let mut z_tildes = Vec::with_capacity(n_voi);
                 for vi in 0..n_voi {
-                    let d_sel = selected_cols_for_sub(&sub_lassos[1 + vi], &ctrl_cols, &ctrl_name_to_idx);
-                    z_tildes.push(residualize_linear(&voi_cols[vi], &d_sel, Some(&glm_w)));
+                    let d_sel = selected_cols_for_sub(&sub_lassos[1 + vi], ctrl_ref, &ctrl_name_to_idx);
+                    z_tildes.push(residualize_linear(&voi_ref[vi], &d_sel, Some(&glm_w)));
                 }
                 solve_glm_orthogonal_gmm(
                     model,
-                    &y,
+                    y_ref,
                     &voi_c,
                     &z_tildes,
                     &eta_ctrl,
                     &b_glm[..n_voi],
                     &meta.vce_type,
-                    cluster_ids,
+                    cids_ref,
                 )?
             }
             LassoCmdKind::Poivregress => {
                 // y_tilde uses controls selected by y
-                let y_sel = selected_cols_for_sub(&sub_lassos[0], &ctrl_cols, &ctrl_name_to_idx);
-                let y_tilde = residualize_linear(&y, &y_sel, None);
+                let y_sel = selected_cols_for_sub(&sub_lassos[0], ctrl_ref, &ctrl_name_to_idx);
+                let y_tilde = residualize_linear(y_ref, &y_sel, None);
                 let mut v_tildes = Vec::with_capacity(n_exog + n_endog);
                 let mut w_tildes = Vec::with_capacity(n_exog + n_endog);
                 for ex_i in 0..n_exog {
                     let s_ex = &sub_lassos[1 + ex_i];
-                    let sel = selected_cols_for_sub(s_ex, &ctrl_cols, &ctrl_name_to_idx);
-                    let dt = residualize_linear(&voi_cols[ex_i], &sel, None);
+                    let sel = selected_cols_for_sub(s_ex, ctrl_ref, &ctrl_name_to_idx);
+                    let dt = residualize_linear(&voi_ref[ex_i], &sel, None);
                     v_tildes.push(dt.clone());
                     w_tildes.push(dt);
                 }
@@ -1395,21 +1647,21 @@ pub fn run_inference(
                     let mut sel_ci = Vec::new();
                     for vn in s_e.selected_var_names() {
                         if let Some(&idx) = ctrl_name_to_idx.get(&vn) {
-                            sel_ci.push(ctrl_cols[idx].clone());
+                            sel_ci.push(ctrl_ref[idx].clone());
                         } else if let Some(&idx) = inst_name_to_idx.get(&vn) {
-                            sel_ci.push(inst_cols[idx].clone());
+                            sel_ci.push(inst_ref[idx].clone());
                         }
                     }
-                    let e_raw = &voi_cols[n_exog + en_i];
+                    let e_raw = &voi_ref[n_exog + en_i];
                     let e_res_ci = residualize_linear(e_raw, &sel_ci, None);
-                    let e_hat: Vec<f64> = (0..n).map(|i| e_raw[i] - e_res_ci[i]).collect();
-                    let sel_pe = selected_cols_for_sub(s_pe, &ctrl_cols, &ctrl_name_to_idx);
+                    let e_hat: Vec<f64> = (0..nf).map(|i| e_raw[i] - e_res_ci[i]).collect();
+                    let sel_pe = selected_cols_for_sub(s_pe, ctrl_ref, &ctrl_name_to_idx);
                     let z_e = residualize_linear(&e_hat, &sel_pe, None);
                     let e_tilde = residualize_linear(e_raw, &sel_pe, None);
                     v_tildes.push(e_tilde);
                     w_tildes.push(z_e);
                 }
-                linear_gmm_solve(&y_tilde, &v_tildes, &w_tildes, &meta.vce_type, cluster_ids)?
+                linear_gmm_solve(&y_tilde, &v_tildes, &w_tildes, &meta.vce_type, cids_ref)?
             }
             _ => unreachable!(),
         }
@@ -1419,17 +1671,404 @@ pub fn run_inference(
         let nr = meta.k_resample.max(1);
         let use_dml1 = meta.technique.eq_ignore_ascii_case("dml1");
 
+        let find_existing = |subs: &[SubLasso], lbl: &str, k: usize, r: usize| -> Result<SubLasso, String> {
+            subs.iter()
+                .find(|s| s.label.eq_ignore_ascii_case(lbl) && s.xfold == Some(k) && s.resample == Some(r))
+                .cloned()
+                .ok_or_else(|| rc_err(498, format!("sub-lasso {lbl} (resample {r}, fold {k}) not found")))
+        };
+
+        let existing_xpo = if reusing { sub_lassos.clone() } else { Vec::new() };
+        let saved_folds = meta.xpo_folds.clone();
+        if !reusing {
+            sub_lassos.clear();
+            meta.xpo_folds.clear();
+        }
+
+        // Phase 1: obtain (fit or reuse) all fold sub-lassos on `lasso_rows`
+        let mut per_r_folds: Vec<Vec<usize>> = Vec::with_capacity(nr);
+        if !reusing {
+            for r in 1..=nr {
+                let folds = assign_folds(n, kf, cluster_ids, rng);
+                meta.xpo_folds.push(folds.clone());
+                per_r_folds.push(folds);
+                for k in 1..=kf {
+                    if !meta.global_cfg.nolog {
+                        println!("Resample {r} of {nr} ...");
+                        println!("Cross-fit fold {k} of {kf} ...");
+                    }
+                    let tr_idx: Vec<usize> = (0..n).filter(|&i| per_r_folds[r - 1][i] != k - 1).collect();
+                    let va_idx: Vec<usize> = (0..n).filter(|&i| per_r_folds[r - 1][i] == k - 1).collect();
+                    if tr_idx.len() < 4 || va_idx.is_empty() {
+                        continue;
+                    }
+                    let y_tr = slice_vec(&y, &tr_idx);
+                    let off_tr = slice_vec(&offset, &tr_idx);
+                    let cids_tr = slice_cids(&tr_idx);
+                    let n_cl_tr = cids_tr
+                        .as_ref()
+                        .map(|c| c.iter().copied().collect::<BTreeSet<_>>().len());
+                    let tr_rows_ds: Vec<usize> = tr_idx.iter().map(|&i| rows[i]).collect();
+
+                    let always_tr = slice_cols(&always_cols, &tr_idx);
+                    let other_tr = slice_cols(&other_cols, &tr_idx);
+                    let ctrl_tr = slice_cols(&ctrl_cols, &tr_idx);
+                    let inst_tr = slice_cols(&inst_cols, &tr_idx);
+                    let voi_tr = slice_cols(&voi_cols, &tr_idx);
+
+                    let mut dep_cfg = find_cfg_for(&depvar, &depvar, &meta.global_cfg, &meta.per_var_cfgs);
+                    dep_cfg.model = model;
+                    dep_cfg.offset_var = meta.offset_var.clone();
+                    dep_cfg.exposure_var = meta.exposure_var.clone();
+                    dep_cfg.nolog = true;
+                    let (fnr, fck) = ds_fp(&depvar, &tr_rows_ds);
+                    let s_dep = fit_sub_lasso(
+                        depvar.clone(),
+                        depvar.clone(),
+                        always_names.clone(),
+                        always_specs.clone(),
+                        always_tr.clone(),
+                        other_names.clone(),
+                        other_specs.clone(),
+                        other_tr.clone(),
+                        &y_tr,
+                        &off_tr,
+                        None,
+                        None,
+                        None,
+                        cids_tr.as_deref(),
+                        n_cl_tr,
+                        None,
+                        tr_rows_ds.clone(),
+                        &dep_cfg,
+                        rng,
+                        Some(k),
+                        Some(r),
+                        false,
+                        fnr,
+                        fck,
+                    )?;
+                    let glm_w_tr: Option<Vec<f64>> = if matches!(cmd, LassoCmdKind::Xpologit | LassoCmdKind::Xpopoisson) {
+                        let sel_y_tr = selected_cols_for_sub(&s_dep, &ctrl_tr, &ctrl_name_to_idx);
+                        let mut x_glm_tr = voi_tr.clone();
+                        x_glm_tr.extend(sel_y_tr);
+                        let (_b_glm, _, eta_tr) = glm_fit_and_vce(
+                            model,
+                            &y_tr,
+                            &off_tr,
+                            &x_glm_tr,
+                            "robust",
+                            cids_tr.as_deref(),
+                        )?;
+                        Some(
+                            eta_tr
+                                .iter()
+                                .map(|&ei| match model {
+                                    LassoModel::Logit => {
+                                        let p = invlogit(ei);
+                                        (p * (1.0 - p)).max(1e-6)
+                                    }
+                                    LassoModel::Poisson => ei.clamp(-25.0, 25.0).exp().max(1e-6),
+                                    _ => 1.0,
+                                })
+                                .collect(),
+                        )
+                    } else {
+                        None
+                    };
+                    sub_lassos.push(s_dep);
+
+                    if cmd.is_iv() {
+                        for (ex_i, ex_name) in meta.exog_vars.iter().enumerate() {
+                            let lbl = format!("pred({})", voi_sublasso_label(ex_name));
+                            let mut cfg = find_cfg_for(&lbl, ex_name, &meta.global_cfg, &meta.per_var_cfgs);
+                            cfg.model = LassoModel::Linear;
+                            if cfg.plugin_type != PluginType::Homoskedastic {
+                                cfg.plugin_type = PluginType::Heteroskedastic;
+                            }
+                            cfg.offset_var = None;
+                            cfg.exposure_var = None;
+                            cfg.nolog = true;
+                            let (fnr, fck) = ds_fp(ex_name, &tr_rows_ds);
+                            let s_ex = fit_sub_lasso(
+                                lbl,
+                                ex_name.clone(),
+                                always_names.clone(),
+                                always_specs.clone(),
+                                always_tr.clone(),
+                                other_names.clone(),
+                                other_specs.clone(),
+                                other_tr.clone(),
+                                &voi_tr[ex_i],
+                                &vec![0.0; tr_idx.len()],
+                                None,
+                                None,
+                                None,
+                                cids_tr.as_deref(),
+                                n_cl_tr,
+                                None,
+                                tr_rows_ds.clone(),
+                                &cfg,
+                                rng,
+                                Some(k),
+                                Some(r),
+                                false,
+                                fnr,
+                                fck,
+                            )?;
+                            sub_lassos.push(s_ex);
+                        }
+                        for (en_i, en_name) in meta.endog_vars.iter().enumerate() {
+                            let col_idx = n_exog + en_i;
+                            let en_lbl = voi_sublasso_label(en_name);
+                            let mut cfg = find_cfg_for(&en_lbl, en_name, &meta.global_cfg, &meta.per_var_cfgs);
+                            cfg.model = LassoModel::Linear;
+                            if cfg.plugin_type != PluginType::Homoskedastic {
+                                cfg.plugin_type = PluginType::Heteroskedastic;
+                            }
+                            cfg.offset_var = None;
+                            cfg.exposure_var = None;
+                            cfg.nolog = true;
+                            let mut other_ci_names = other_names.clone();
+                            let mut other_ci_specs = other_specs.clone();
+                            let mut other_ci_tr = other_tr.clone();
+                            other_ci_names.extend(meta.inst_names.clone());
+                            other_ci_specs.extend(meta.inst_specs.clone());
+                            other_ci_tr.extend(inst_tr.clone());
+                            let (fnr, fck) = ds_fp(en_name, &tr_rows_ds);
+                            let s_e = fit_sub_lasso(
+                                en_lbl.clone(),
+                                en_name.clone(),
+                                always_names.clone(),
+                                always_specs.clone(),
+                                always_tr.clone(),
+                                other_ci_names,
+                                other_ci_specs,
+                                other_ci_tr,
+                                &voi_tr[col_idx],
+                                &vec![0.0; tr_idx.len()],
+                                None,
+                                None,
+                                None,
+                                cids_tr.as_deref(),
+                                n_cl_tr,
+                                None,
+                                tr_rows_ds.clone(),
+                                &cfg,
+                                rng,
+                                Some(k),
+                                Some(r),
+                                false,
+                                fnr,
+                                fck,
+                            )?;
+                            let mut sel_ci_tr = Vec::new();
+                            for vn in s_e.selected_var_names() {
+                                if let Some(&idx) = ctrl_name_to_idx.get(&vn) {
+                                    sel_ci_tr.push(ctrl_tr[idx].clone());
+                                } else if let Some(&idx) = inst_name_to_idx.get(&vn) {
+                                    sel_ci_tr.push(inst_tr[idx].clone());
+                                }
+                            }
+                            let e_res_tr = residualize_linear(&voi_tr[col_idx], &sel_ci_tr, None);
+                            let e_hat_tr: Vec<f64> = (0..tr_idx.len()).map(|i| voi_tr[col_idx][i] - e_res_tr[i]).collect();
+
+                            let pred_lbl = format!("pred({en_lbl})");
+                            let mut pred_cfg = find_cfg_for(&pred_lbl, &pred_lbl, &meta.global_cfg, &meta.per_var_cfgs);
+                            pred_cfg.model = LassoModel::Linear;
+                            if pred_cfg.plugin_type != PluginType::Homoskedastic {
+                                pred_cfg.plugin_type = PluginType::Heteroskedastic;
+                            }
+                            pred_cfg.offset_var = None;
+                            pred_cfg.exposure_var = None;
+                            pred_cfg.nolog = true;
+                            let s_pe = fit_sub_lasso(
+                                pred_lbl,
+                                en_name.clone(),
+                                always_names.clone(),
+                                always_specs.clone(),
+                                always_tr.clone(),
+                                other_names.clone(),
+                                other_specs.clone(),
+                                other_tr.clone(),
+                                &e_hat_tr,
+                                &vec![0.0; tr_idx.len()],
+                                None,
+                                None,
+                                None,
+                                cids_tr.as_deref(),
+                                n_cl_tr,
+                                None,
+                                tr_rows_ds.clone(),
+                                &pred_cfg,
+                                rng,
+                                Some(k),
+                                Some(r),
+                                false,
+                                fnr,
+                                fck,
+                            )?;
+                            sub_lassos.push(s_e);
+                            sub_lassos.push(s_pe);
+                        }
+                    } else {
+                        for (vi, vname) in meta.voi_names.iter().enumerate() {
+                            let lbl = voi_sublasso_label(vname);
+                            let mut cfg = find_cfg_for(&lbl, vname, &meta.global_cfg, &meta.per_var_cfgs);
+                            cfg.model = LassoModel::Linear;
+                            if cfg.plugin_type != PluginType::Homoskedastic {
+                                cfg.plugin_type = PluginType::Heteroskedastic;
+                            }
+                            cfg.offset_var = None;
+                            cfg.exposure_var = None;
+                            cfg.nolog = true;
+                            let (fnr, fck) = ds_fp(vname, &tr_rows_ds);
+                            let s_v = fit_sub_lasso(
+                                lbl,
+                                vname.clone(),
+                                always_names.clone(),
+                                always_specs.clone(),
+                                always_tr.clone(),
+                                other_names.clone(),
+                                other_specs.clone(),
+                                other_tr.clone(),
+                                &voi_tr[vi],
+                                &vec![0.0; tr_idx.len()],
+                                glm_w_tr.as_deref(),
+                                None,
+                                None,
+                                cids_tr.as_deref(),
+                                n_cl_tr,
+                                None,
+                                tr_rows_ds.clone(),
+                                &cfg,
+                                rng,
+                                Some(k),
+                                Some(r),
+                                false,
+                                fnr,
+                                fck,
+                            )?;
+                            sub_lassos.push(s_v);
+                        }
+                    }
+                }
+            }
+        } else {
+            sub_lassos = existing_xpo;
+            for r in 1..=nr {
+                let folds = saved_folds
+                    .get(r - 1)
+                    .filter(|f| f.len() == n)
+                    .cloned()
+                    .unwrap_or_else(|| assign_folds(n, kf, cluster_ids, rng));
+                per_r_folds.push(folds);
+            }
+            if meta.xpo_folds.len() != nr {
+                meta.xpo_folds = per_r_folds.clone();
+            }
+        }
+
+        let ctrl_sel_plain = selected_names_set(&sub_lassos, &ctrl_name_to_idx);
+        let ctrl_sel = selected_names_set_with_omitted(&sub_lassos, &ctrl_name_to_idx);
+        let inst_sel = selected_names_set(&sub_lassos, &inst_name_to_idx);
+        meta.k_controls_sel = ctrl_sel.len();
+        meta.k_inst_sel = inst_sel.len();
+        meta.controls_sel_names = ctrl_sel;
+        meta.inst_sel_names = inst_sel.clone();
+
+        // Determine final evaluation sample (expanded under `missingok` to include rows non-missing on selected controls/instruments).
+        let final_rows_owned: Vec<usize>;
+        let (y_f, offset_f, ctrl_f, inst_f, voi_f, cids_f_owned): (
+            Vec<f64>,
+            Vec<f64>,
+            Vec<Vec<f64>>,
+            Vec<Vec<f64>>,
+            Vec<Vec<f64>>,
+            Option<Vec<usize>>,
+        );
+        let (nf, y_ref, offset_ref, ctrl_ref, inst_ref, voi_ref, cids_ref, final_folds_all) =
+            if meta.missingok && !meta.base_rows.is_empty() {
+                final_rows_owned = build_missingok_rows(
+                    ds,
+                    &meta.base_rows,
+                    &ctrl_sel_plain,
+                    &inst_sel,
+                    &meta.controls_specs,
+                    &ctrl_name_to_idx,
+                    &meta.inst_specs,
+                    &inst_name_to_idx,
+                );
+                let fr = final_rows_owned.as_slice();
+                y_f = fr.iter().map(|&r| ds.rows[r][y_col].as_number().unwrap_or(0.0)).collect();
+                offset_f = if let Some(ref ov) = meta.offset_var {
+                    let oc = ds.column_index(ov)?;
+                    fr.iter().map(|&r| ds.rows[r][oc].as_number().unwrap_or(0.0)).collect()
+                } else if let Some(ref ev) = meta.exposure_var {
+                    let ec = ds.column_index(ev)?;
+                    fr.iter()
+                        .map(|&r| ds.rows[r][ec].as_number().unwrap_or(1.0).max(1e-300).ln())
+                        .collect()
+                } else {
+                    vec![0.0; fr.len()]
+                };
+                ctrl_f = eval_spec_cols(ds, &meta.controls_specs, fr);
+                inst_f = eval_spec_cols(ds, &meta.inst_specs, fr);
+                voi_f = eval_spec_cols(ds, &meta.voi_specs, fr);
+                cids_f_owned = if let Some(ref cv) = meta.clustvar {
+                    let (c, nc) = parse_cluster_ids_local(ds, fr, cv)?;
+                    meta.n_clust = Some(nc);
+                    Some(c)
+                } else {
+                    None
+                };
+                let mapped: Vec<Vec<usize>> = per_r_folds
+                    .iter()
+                    .map(|lf| {
+                        map_folds_to_final_rows(ds, rows, lf, fr, kf, meta.clustvar.as_deref())
+                    })
+                    .collect();
+                meta.est_rows = final_rows_owned.clone();
+                meta.n_obs = fr.len();
+                (
+                    fr.len(),
+                    y_f.as_slice(),
+                    offset_f.as_slice(),
+                    ctrl_f.as_slice(),
+                    inst_f.as_slice(),
+                    voi_f.as_slice(),
+                    cids_f_owned.as_deref(),
+                    mapped,
+                )
+            } else {
+                meta.est_rows = rows.to_vec();
+                meta.n_obs = n;
+                (
+                    n,
+                    y.as_slice(),
+                    offset.as_slice(),
+                    ctrl_cols.as_slice(),
+                    inst_cols.as_slice(),
+                    voi_cols.as_slice(),
+                    cluster_ids,
+                    per_r_folds,
+                )
+            };
+
+        let slice_cids_f = |idxs: &[usize]| -> Option<Vec<usize>> {
+            cids_ref.map(|c| idxs.iter().map(|&i| c[i]).collect())
+        };
+
+        // Phase 2: compute out-of-fold nuisance predictions & DML1/DML2 estimates using `sub_lassos`
         let mut res_alphas: Vec<Vec<f64>> = Vec::with_capacity(nr);
         let mut res_vcovs: Vec<Vec<Vec<f64>>> = Vec::with_capacity(nr);
-        sub_lassos.clear();
-
-        for r in 1..=nr {
-            let folds = assign_folds(n, kf, cluster_ids, rng);
-            let mut y_tilde = vec![0.0; n];
-            let mut eta_ctrl = vec![0.0; n];
-            let mut voi_c: Vec<Vec<f64>> = vec![vec![0.0; n]; n_voi];
-            let mut d_tildes: Vec<Vec<f64>> = vec![vec![0.0; n]; n_voi];
-            let mut v_tildes: Vec<Vec<f64>> = vec![vec![0.0; n]; n_voi];
+        for (r_idx, folds) in final_folds_all.iter().enumerate() {
+            let r = r_idx + 1;
+            let mut y_tilde = vec![0.0; nf];
+            let mut eta_ctrl = vec![0.0; nf];
+            let mut voi_c: Vec<Vec<f64>> = vec![vec![0.0; nf]; n_voi];
+            let mut d_tildes: Vec<Vec<f64>> = vec![vec![0.0; nf]; n_voi];
+            let mut v_tildes: Vec<Vec<f64>> = vec![vec![0.0; nf]; n_voi];
 
             let mut fold_alphas: Vec<Vec<f64>> = Vec::new();
             let mut fold_vcovs: Vec<Vec<Vec<f64>>> = Vec::new();
@@ -1437,63 +2076,26 @@ pub fn run_inference(
             let mut n_b_glm = 0usize;
 
             for k in 1..=kf {
-                if !meta.global_cfg.nolog {
-                    println!("Resample {r} of {nr} ...");
-                    println!("Cross-fit fold {k} of {kf} ...");
-                }
-                let tr_idx: Vec<usize> = (0..n).filter(|&i| folds[i] != k - 1).collect();
-                let va_idx: Vec<usize> = (0..n).filter(|&i| folds[i] == k - 1).collect();
+                let tr_idx: Vec<usize> = (0..nf).filter(|&i| folds[i] != k - 1).collect();
+                let va_idx: Vec<usize> = (0..nf).filter(|&i| folds[i] == k - 1).collect();
                 if tr_idx.len() < 4 || va_idx.is_empty() {
                     continue;
                 }
-                let y_tr = slice_vec(&y, &tr_idx);
-                let y_va = slice_vec(&y, &va_idx);
-                let off_tr = slice_vec(&offset, &tr_idx);
-                let off_va = slice_vec(&offset, &va_idx);
-                let cids_tr = slice_cids(&tr_idx);
-                let n_cl_tr = cids_tr
-                    .as_ref()
-                    .map(|c| c.iter().copied().collect::<BTreeSet<_>>().len());
-                let tr_rows_ds: Vec<usize> = tr_idx.iter().map(|&i| rows[i]).collect();
+                let Ok(s_dep) = find_existing(&sub_lassos, &depvar, k, r) else {
+                    continue;
+                };
+                let y_tr = slice_vec(y_ref, &tr_idx);
+                let y_va = slice_vec(y_ref, &va_idx);
+                let off_tr = slice_vec(offset_ref, &tr_idx);
+                let off_va = slice_vec(offset_ref, &va_idx);
+                let cids_tr = slice_cids_f(&tr_idx);
+                let ctrl_tr = slice_cols(ctrl_ref, &tr_idx);
+                let ctrl_va = slice_cols(ctrl_ref, &va_idx);
+                let inst_tr = slice_cols(inst_ref, &tr_idx);
+                let inst_va = slice_cols(inst_ref, &va_idx);
+                let voi_tr = slice_cols(voi_ref, &tr_idx);
+                let voi_va = slice_cols(voi_ref, &va_idx);
 
-                let always_tr = slice_cols(&always_cols, &tr_idx);
-                let other_tr = slice_cols(&other_cols, &tr_idx);
-                let ctrl_tr = slice_cols(&ctrl_cols, &tr_idx);
-                let ctrl_va = slice_cols(&ctrl_cols, &va_idx);
-                let inst_tr = slice_cols(&inst_cols, &tr_idx);
-                let inst_va = slice_cols(&inst_cols, &va_idx);
-                let voi_tr = slice_cols(&voi_cols, &tr_idx);
-                let voi_va = slice_cols(&voi_cols, &va_idx);
-
-                let mut dep_cfg = find_cfg_for(&depvar, &meta.global_cfg, &meta.per_var_cfgs);
-                dep_cfg.model = model;
-                dep_cfg.offset_var = meta.offset_var.clone();
-                dep_cfg.exposure_var = meta.exposure_var.clone();
-                dep_cfg.nolog = true;
-                let s_dep = fit_sub_lasso(
-                    depvar.clone(),
-                    depvar.clone(),
-                    always_names.clone(),
-                    always_specs.clone(),
-                    always_tr.clone(),
-                    other_names.clone(),
-                    other_specs.clone(),
-                    other_tr.clone(),
-                    &y_tr,
-                    &off_tr,
-                    None,
-                    None,
-                    None,
-                    cids_tr.as_deref(),
-                    n_cl_tr,
-                    None,
-                    tr_rows_ds.clone(),
-                    &dep_cfg,
-                    rng,
-                    Some(k),
-                    Some(r),
-                    false,
-                )?;
                 let sel_y_tr = selected_cols_for_sub(&s_dep, &ctrl_tr, &ctrl_name_to_idx);
                 let sel_y_va = selected_cols_for_sub(&s_dep, &ctrl_va, &ctrl_name_to_idx);
 
@@ -1549,43 +2151,11 @@ pub fn run_inference(
                         y_tilde[gi] = yr[pos];
                     }
                 }
-                sub_lassos.push(s_dep);
 
                 if cmd.is_iv() {
                     for (ex_i, ex_name) in meta.exog_vars.iter().enumerate() {
                         let lbl = format!("pred({})", voi_sublasso_label(ex_name));
-                        let mut cfg = find_cfg_for(ex_name, &meta.global_cfg, &meta.per_var_cfgs);
-                        cfg.model = LassoModel::Linear;
-                        if cfg.plugin_type != PluginType::Homoskedastic {
-                            cfg.plugin_type = PluginType::Heteroskedastic;
-                        }
-                        cfg.offset_var = None;
-                        cfg.exposure_var = None;
-                        cfg.nolog = true;
-                        let s_ex = fit_sub_lasso(
-                            lbl,
-                            ex_name.clone(),
-                            always_names.clone(),
-                            always_specs.clone(),
-                            always_tr.clone(),
-                            other_names.clone(),
-                            other_specs.clone(),
-                            other_tr.clone(),
-                            &voi_tr[ex_i],
-                            &vec![0.0; tr_idx.len()],
-                            None,
-                            None,
-                            None,
-                            cids_tr.as_deref(),
-                            n_cl_tr,
-                            None,
-                            tr_rows_ds.clone(),
-                            &cfg,
-                            rng,
-                            Some(k),
-                            Some(r),
-                            false,
-                        )?;
+                        let s_ex = find_existing(&sub_lassos, &lbl, k, r)?;
                         let sel_tr = selected_cols_for_sub(&s_ex, &ctrl_tr, &ctrl_name_to_idx);
                         let sel_va = selected_cols_for_sub(&s_ex, &ctrl_va, &ctrl_name_to_idx);
                         let dt = predict_out_of_fold_linear(&voi_tr[ex_i], &sel_tr, &sel_va, &voi_va[ex_i], None);
@@ -1593,49 +2163,13 @@ pub fn run_inference(
                             v_tildes[ex_i][gi] = dt[pos];
                             d_tildes[ex_i][gi] = dt[pos];
                         }
-                        sub_lassos.push(s_ex);
                     }
                     for (en_i, en_name) in meta.endog_vars.iter().enumerate() {
                         let col_idx = n_exog + en_i;
                         let en_lbl = voi_sublasso_label(en_name);
-                        let mut cfg = find_cfg_for(en_name, &meta.global_cfg, &meta.per_var_cfgs);
-                        cfg.model = LassoModel::Linear;
-                        if cfg.plugin_type != PluginType::Homoskedastic {
-                            cfg.plugin_type = PluginType::Heteroskedastic;
-                        }
-                        cfg.offset_var = None;
-                        cfg.exposure_var = None;
-                        cfg.nolog = true;
-                        let mut other_ci_names = other_names.clone();
-                        let mut other_ci_specs = other_specs.clone();
-                        let mut other_ci_tr = other_tr.clone();
-                        other_ci_names.extend(meta.inst_names.clone());
-                        other_ci_specs.extend(meta.inst_specs.clone());
-                        other_ci_tr.extend(inst_tr.clone());
-                        let s_e = fit_sub_lasso(
-                            en_lbl.clone(),
-                            en_name.clone(),
-                            always_names.clone(),
-                            always_specs.clone(),
-                            always_tr.clone(),
-                            other_ci_names,
-                            other_ci_specs,
-                            other_ci_tr,
-                            &voi_tr[col_idx],
-                            &vec![0.0; tr_idx.len()],
-                            None,
-                            None,
-                            None,
-                            cids_tr.as_deref(),
-                            n_cl_tr,
-                            None,
-                            tr_rows_ds.clone(),
-                            &cfg,
-                            rng,
-                            Some(k),
-                            Some(r),
-                            false,
-                        )?;
+                        let pred_lbl = format!("pred({en_lbl})");
+                        let s_e = find_existing(&sub_lassos, &en_lbl, k, r)?;
+                        let s_pe = find_existing(&sub_lassos, &pred_lbl, k, r)?;
                         let mut sel_ci_tr = Vec::new();
                         let mut sel_ci_va = Vec::new();
                         for vn in s_e.selected_var_names() {
@@ -1652,31 +2186,6 @@ pub fn run_inference(
                         let e_res_va = predict_out_of_fold_linear(&voi_tr[col_idx], &sel_ci_tr, &sel_ci_va, &voi_va[col_idx], None);
                         let e_hat_va: Vec<f64> = (0..va_idx.len()).map(|i| voi_va[col_idx][i] - e_res_va[i]).collect();
 
-                        let pred_lbl = format!("pred({en_lbl})");
-                        let s_pe = fit_sub_lasso(
-                            pred_lbl,
-                            en_name.clone(),
-                            always_names.clone(),
-                            always_specs.clone(),
-                            always_tr.clone(),
-                            other_names.clone(),
-                            other_specs.clone(),
-                            other_tr.clone(),
-                            &e_hat_tr,
-                            &vec![0.0; tr_idx.len()],
-                            None,
-                            None,
-                            None,
-                            cids_tr.as_deref(),
-                            n_cl_tr,
-                            None,
-                            tr_rows_ds.clone(),
-                            &cfg,
-                            rng,
-                            Some(k),
-                            Some(r),
-                            false,
-                        )?;
                         let sel_pe_tr = selected_cols_for_sub(&s_pe, &ctrl_tr, &ctrl_name_to_idx);
                         let sel_pe_va = selected_cols_for_sub(&s_pe, &ctrl_va, &ctrl_name_to_idx);
                         let z_e = predict_out_of_fold_linear(&e_hat_tr, &sel_pe_tr, &sel_pe_va, &e_hat_va, None);
@@ -1685,44 +2194,11 @@ pub fn run_inference(
                             v_tildes[col_idx][gi] = e_t[pos];
                             d_tildes[col_idx][gi] = z_e[pos];
                         }
-                        sub_lassos.push(s_e);
-                        sub_lassos.push(s_pe);
                     }
                 } else {
                     for (vi, vname) in meta.voi_names.iter().enumerate() {
                         let lbl = voi_sublasso_label(vname);
-                        let mut cfg = find_cfg_for(vname, &meta.global_cfg, &meta.per_var_cfgs);
-                        cfg.model = LassoModel::Linear;
-                        if cfg.plugin_type != PluginType::Homoskedastic {
-                            cfg.plugin_type = PluginType::Heteroskedastic;
-                        }
-                        cfg.offset_var = None;
-                        cfg.exposure_var = None;
-                        cfg.nolog = true;
-                        let s_v = fit_sub_lasso(
-                            lbl,
-                            vname.clone(),
-                            always_names.clone(),
-                            always_specs.clone(),
-                            always_tr.clone(),
-                            other_names.clone(),
-                            other_specs.clone(),
-                            other_tr.clone(),
-                            &voi_tr[vi],
-                            &vec![0.0; tr_idx.len()],
-                            glm_w_tr.as_deref(),
-                            None,
-                            None,
-                            cids_tr.as_deref(),
-                            n_cl_tr,
-                            None,
-                            tr_rows_ds.clone(),
-                            &cfg,
-                            rng,
-                            Some(k),
-                            Some(r),
-                            false,
-                        )?;
+                        let s_v = find_existing(&sub_lassos, &lbl, k, r)?;
                         let sel_v_tr = selected_cols_for_sub(&s_v, &ctrl_tr, &ctrl_name_to_idx);
                         let sel_v_va = selected_cols_for_sub(&s_v, &ctrl_va, &ctrl_name_to_idx);
                         let dt = predict_out_of_fold_linear(
@@ -1736,12 +2212,11 @@ pub fn run_inference(
                             d_tildes[vi][gi] = dt[pos];
                             v_tildes[vi][gi] = if meta.semi { voi_va[vi][pos] } else { dt[pos] };
                         }
-                        sub_lassos.push(s_v);
                     }
                 }
 
                 if use_dml1 {
-                    let cids_va = slice_cids(&va_idx);
+                    let cids_va = slice_cids_f(&va_idx);
                     match cmd {
                         LassoCmdKind::Xporegress | LassoCmdKind::Xpoivregress => {
                             let yv = slice_vec(&y_tilde, &va_idx);
@@ -1787,13 +2262,13 @@ pub fn run_inference(
                 let vm = match cmd {
                     LassoCmdKind::Xpologit | LassoCmdKind::Xpopoisson => glm_orthogonal_vce(
                         model,
-                        &y,
+                        y_ref,
                         &voi_c,
                         &d_tildes,
                         &eta_ctrl,
                         &am,
                         &meta.vce_type,
-                        cluster_ids,
+                        cids_ref,
                     )?,
                     _ => {
                         let mut vm = vec![vec![0.0; n_voi]; n_voi];
@@ -1811,17 +2286,17 @@ pub fn run_inference(
             } else {
                 match cmd {
                     LassoCmdKind::Xporegress | LassoCmdKind::Xpoivregress => {
-                        linear_gmm_solve(&y_tilde, &v_tildes, &d_tildes, &meta.vce_type, cluster_ids)?
+                        linear_gmm_solve(&y_tilde, &v_tildes, &d_tildes, &meta.vce_type, cids_ref)?
                     }
                     LassoCmdKind::Xpologit | LassoCmdKind::Xpopoisson => solve_glm_orthogonal_gmm(
                         model,
-                        &y,
+                        y_ref,
                         &voi_c,
                         &d_tildes,
                         &eta_ctrl,
                         &avg_b_glm,
                         &meta.vce_type,
-                        cluster_ids,
+                        cids_ref,
                     )?,
                     _ => unreachable!(),
                 }
@@ -1829,13 +2304,6 @@ pub fn run_inference(
             res_alphas.push(a_r);
             res_vcovs.push(v_r);
         }
-
-        let ctrl_sel = selected_names_set_with_omitted(&sub_lassos, &ctrl_name_to_idx);
-        let inst_sel = selected_names_set(&sub_lassos, &inst_name_to_idx);
-        meta.k_controls_sel = ctrl_sel.len();
-        meta.k_inst_sel = inst_sel.len();
-        meta.controls_sel_names = ctrl_sel;
-        meta.inst_sel_names = inst_sel;
 
         if res_alphas.len() == 1 {
             (res_alphas.pop().unwrap(), res_vcovs.pop().unwrap())

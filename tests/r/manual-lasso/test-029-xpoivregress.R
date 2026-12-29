@@ -13,8 +13,8 @@ display "CMD=" e(cmd)
 display "N=" e(N)
 display "P=" e(k_controls)
 display "Z=" e(k_inst)
-display "KF=" e(k_folds)
-display "NR=" e(k_resample)
+display "KF=" e(n_xfolds)
+display "NR=" e(n_resample)
 display "ENDO=" e(endog)
 display "B=" %12.7f _b[educ]
 display "SE=" %12.7f _se[educ]
@@ -26,7 +26,7 @@ display "DML1_B=" %12.7f _b[educ]
 display "DML1_SE=" %12.7f _se[educ]
 
 xpoivregress lwage (educ = $iv2), controls($vars2) xfolds(3) resample(2) rseed(12345)
-display "RES_NR=" e(k_resample)
+display "RES_NR=" e(n_resample)
 display "RES_B=" %12.7f _b[educ]
 
 xpoivregress lwage (educ = $iv2), controls($vars2) xfolds(3) vce(cluster city) rseed(12345)

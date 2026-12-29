@@ -10,8 +10,8 @@ display "CMD=" e(cmd)
 display "MODEL=" e(model)
 display "N=" e(N)
 display "P=" e(k_controls)
-display "KF=" e(k_folds)
-display "NR=" e(k_resample)
+display "KF=" e(n_xfolds)
+display "NR=" e(n_resample)
 display "B_COEF=" %12.7f _b[no2_class]
 matrix T = r(table)
 display "RT_IRR=" %12.7f T[1,1]
@@ -21,11 +21,11 @@ matrix TC = r(table)
 display "RT_COEF=" %12.7f TC[1,1]
 
 xpopoisson omissions no2_class, controls($cc i.($fc)) xfolds(3) technique(dml1) rseed(12345)
-display "DML1_KF=" e(k_folds)
+display "DML1_KF=" e(n_xfolds)
 display "DML1_B=" %12.7f _b[no2_class]
 
 xpopoisson omissions no2_class, controls($cc i.($fc)) xfolds(3) resample(2) rseed(12345)
-display "RES_NR=" e(k_resample)
+display "RES_NR=" e(n_resample)
 display "RES_B=" %12.7f _b[no2_class]
 
 xpopoisson omissions no2_class, controls($cc i.($fc)) xfolds(3) vce(cluster grade) rseed(12345)

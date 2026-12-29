@@ -32,7 +32,7 @@ display "AD_STEPS=" e(n_steps)
 estimates store linearadaptive
 
 lasso linear q104 ($idemographics) $ifactors $vlcontinuous if sample == 1, selection(cv, folds(20)) rseed(1234)
-display "CV20_KF=" e(n_folds)
+display "CV20_KF=" e(n_fold)
 estimates store linearcv20
 
 lasso linear q104 ($idemographics) $ifactors $vlcontinuous if sample == 1, selection(bic)

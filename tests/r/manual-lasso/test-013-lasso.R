@@ -7,7 +7,7 @@ sysuse auto, clear
 lasso linear mpg i.foreign i.rep78 headroom weight turn gear_ratio price trunk length displacement, selection(cv, alllambdas) stop(0) rseed(12345)
 display "N=" e(N)
 display "P=" e(k_allvars)
-display "KF=" e(n_folds)
+display "KF=" e(n_fold)
 display "L1=" %12.7f e(lambda_gmax)
 display "L100=" %12.7f e(lambda_last)
 display "LSEL=" %12.7f e(lambda_sel)

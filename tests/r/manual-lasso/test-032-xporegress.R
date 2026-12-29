@@ -10,8 +10,8 @@ display "CMD=" e(cmd)
 display "MODEL=" e(model)
 display "N=" e(N)
 display "P=" e(k_controls)
-display "KF=" e(k_folds)
-display "NR=" e(k_resample)
+display "KF=" e(n_xfolds)
+display "NR=" e(n_resample)
 display "VCE=" e(vce)
 display "B=" %12.7f _b[no2_class]
 display "SE=" %12.7f _se[no2_class]
@@ -21,12 +21,12 @@ display "SEMI_B=" %12.7f _b[no2_class]
 display "SEMI_SE=" %12.7f _se[no2_class]
 
 xporegress react no2_class, controls($cc i.($fc)) xfolds(3) technique(dml1) rseed(12345)
-display "DML1_KF=" e(k_folds)
+display "DML1_KF=" e(n_xfolds)
 display "DML1_B=" %12.7f _b[no2_class]
 display "DML1_SE=" %12.7f _se[no2_class]
 
 xporegress react no2_class, controls($cc i.($fc)) xfolds(3) resample(2) rseed(12345)
-display "RES_NR=" e(k_resample)
+display "RES_NR=" e(n_resample)
 display "RES_B=" %12.7f _b[no2_class]
 display "RES_SE=" %12.7f _se[no2_class]
 

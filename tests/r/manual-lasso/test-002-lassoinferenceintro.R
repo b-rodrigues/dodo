@@ -25,7 +25,7 @@ xporegress react no2_class, controls($cc i.($fc)) rseed(12345)
 display "XPO_CMD=" e(cmd)
 display "XPO_N=" e(N)
 display "XPO_P=" e(k_controls)
-display "XPO_KF=" e(k_folds)
+display "XPO_KF=" e(n_xfolds)
 display "XPO_B=" %12.7f _b[no2_class]
 display "XPO_SE=" %12.7f _se[no2_class]
 '

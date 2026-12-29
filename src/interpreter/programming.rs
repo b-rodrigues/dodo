@@ -1090,6 +1090,7 @@ impl Interpreter {
         let clear_s = clear_all || toks.iter().any(|t| t.eq_ignore_ascii_case("s") || t.eq_ignore_ascii_case("sclass"));
         if clear_e {
             self.last_regression = None;
+            self.last_lasso = None;
             self.e_results.clear();
             self.e_matrices.clear();
             self.b_coefs = None;
@@ -3318,6 +3319,7 @@ impl Interpreter {
                 self.b_coefs = None;
                 self.se_coefs = None;
                 self.last_regression = None;
+                self.last_lasso = None;
                 self.e_sample = None;
                 Ok(())
             }
@@ -4305,6 +4307,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.last_lasso = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
