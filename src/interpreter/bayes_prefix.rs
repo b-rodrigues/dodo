@@ -336,8 +336,8 @@ impl Interpreter {
         // Route time-series & DSGE commands to bayes_ts_select.rs
         match ecmd.as_str() {
             "var" => return self.exec_bayes_var(&eargs_main, if_cond.as_deref(), eopts_raw, &bopts, clevel, seed_base, quiet),
-            "dsge" => return self.exec_bayes_dsge(&eargs_main, eopts_raw, &bopts, clevel, seed_base, quiet),
-            "dsgenl" => return self.exec_bayes_dsgenl(&eargs_main, eopts_raw, &bopts, clevel, seed_base, quiet),
+            "dsge" => return self.exec_bayes_dsge(eargs_no_opt, eopts_raw, &bopts, clevel, seed_base, quiet),
+            "dsgenl" => return self.exec_bayes_dsgenl(eargs_no_opt, eopts_raw, &bopts, clevel, seed_base, quiet),
             _ => {}
         }
 

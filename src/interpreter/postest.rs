@@ -7571,8 +7571,11 @@ impl Interpreter {
                 let mut bmap = HashMap::new();
                 for (j, name) in param_names.iter().enumerate() {
                     bmap.insert(name.clone(), b_vals[j]);
-                    if let Some((_, bare)) = name.split_once(':') {
+                    if let Some((eq, bare)) = name.split_once(':') {
                         bmap.entry(bare.to_string()).or_insert(b_vals[j]);
+                        if eq == "/" {
+                            bmap.entry(format!("/{bare}")).or_insert(b_vals[j]);
+                        }
                     }
                 }
                 let mut env = self.scalar_env();
@@ -11474,8 +11477,11 @@ impl Interpreter {
             let mut bmap = HashMap::new();
             for (j, name) in param_names.iter().enumerate() {
                 bmap.insert(name.clone(), b_vals[j]);
-                if let Some((_, bare)) = name.split_once(':') {
+                if let Some((eq, bare)) = name.split_once(':') {
                     bmap.entry(bare.to_string()).or_insert(b_vals[j]);
+                    if eq == "/" {
+                        bmap.entry(format!("/{bare}")).or_insert(b_vals[j]);
+                    }
                 }
             }
             let mut env = self.scalar_env();

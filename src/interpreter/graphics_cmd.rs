@@ -260,6 +260,48 @@ fn parse_tline_date_literal(tok: &str) -> Option<f64> {
     None
 }
 
+fn scope_svg_ids(inner: &str, prefix: &str) -> String {
+    // Rewrite id="X", url(#X), and href="#X" to avoid duplicate XML IDs in graph combine.
+    let mut out = String::with_capacity(inner.len() + 64);
+    let mut rest = inner;
+    while !rest.is_empty() {
+        let id_pos = rest.find("id=\"");
+        let url_pos = rest.find("url(#");
+        let href_pos = rest.find("href=\"#");
+        let next = [
+            id_pos.map(|p| (p, 0usize)),
+            url_pos.map(|p| (p, 1usize)),
+            href_pos.map(|p| (p, 2usize)),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|&(p, _)| p);
+        let Some((pos, kind)) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..pos]);
+        match kind {
+            0 => {
+                out.push_str("id=\"");
+                out.push_str(prefix);
+                rest = &rest[pos + 4..];
+            }
+            1 => {
+                out.push_str("url(#");
+                out.push_str(prefix);
+                rest = &rest[pos + 5..];
+            }
+            _ => {
+                out.push_str("href=\"#");
+                out.push_str(prefix);
+                rest = &rest[pos + 7..];
+            }
+        }
+    }
+    out
+}
+
 fn extract_svg_body(svg: &str) -> (f64, f64, String) {
     let Some(open_end) = svg.find('>') else {
         return (600.0, 400.0, svg.to_string());
@@ -1032,7 +1074,8 @@ impl Interpreter {
                 let ox = c as f64 * pw;
                 let oy = top_pad + r as f64 * ph;
                 // Extract inner contents of each child <svg ...>...</svg> and scale into cell
-                let (cw, ch, inner) = extract_svg_body(panel_svg);
+                let (cw, ch, raw_inner) = extract_svg_body(panel_svg);
+                let inner = scope_svg_ids(&raw_inner, &format!("gc{i}_"));
                 let sx = (pw - 12.0) / cw.max(1.0);
                 let sy = (ph - 12.0) / ch.max(1.0);
                 let sc = sx.min(sy);

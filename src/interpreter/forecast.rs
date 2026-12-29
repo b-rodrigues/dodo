@@ -1082,75 +1082,6 @@ impl Interpreter {
             }
             let n_periods = solve_rows.len();
 
-            // If the model contains a DSGE estimation, solve via the Kalman filter.
-            let dsge_est_opt = model.equations.iter().find_map(|eq| match eq {
-                ForecastEquation::Dsge(est) => Some(est.as_ref()),
-                _ => None,
-            });
-            if let Some(est) = dsge_est_opt {
-                let n_endog = model.endog.len();
-                let begin_idx = time_rows
-                    .iter()
-                    .position(|&(tv, _)| tv >= begin_t - 1e-9)
-                    .unwrap_or(time_rows.len());
-                let mut y_all: Vec<Vec<Option<f64>>> = Vec::with_capacity(time_rows.len());
-                for &(_, r) in &time_rows {
-                    let mut yrow = Vec::with_capacity(est.model.observed.len());
-                    for vname in &est.model.observed {
-                        let v = col_map
-                            .get(&vname.to_ascii_lowercase())
-                            .and_then(|&c| ds.rows[r][c].as_number())
-                            .filter(|x| x.is_finite());
-                        yrow.push(v);
-                    }
-                    y_all.push(yrow);
-                }
-                let dynamic_from = if is_static { None } else { Some(begin_idx) };
-                let kf = crate::dsge::kalman_filter(
-                    &est.model,
-                    &est.sol,
-                    &y_all,
-                    &est.means,
-                    dynamic_from,
-                    true,
-                )?;
-                let mut sim_vals: Vec<Vec<f64>> = vec![vec![f64::NAN; nrows]; n_endog];
-                for (ti, &(tv, r)) in time_rows.iter().enumerate() {
-                    if tv > end_t + 1e-9 {
-                        continue;
-                    }
-                    for (j, vname) in est.model.observed.iter().enumerate() {
-                        if let Some(ei) = model.endog.iter().position(|e| e.eq_ignore_ascii_case(vname)) {
-                            sim_vals[ei][r] = if ti < begin_idx {
-                                y_all[ti][j].unwrap_or(f64::NAN)
-                            } else {
-                                kf.y_pred[ti][j]
-                            };
-                        }
-                    }
-                }
-                let mut new_vars: Vec<(String, Vec<Cell>)> = Vec::with_capacity(n_endog);
-                for (ei, ename) in model.endog.iter().enumerate() {
-                    let out_name = format!("{prefix}{ename}");
-                    let cells: Vec<Cell> = sim_vals[ei]
-                        .iter()
-                        .enumerate()
-                        .map(|(r, &v)| {
-                            let in_range = ds.rows[r][t_col]
-                                .as_number()
-                                .map(|tv| tv <= end_t + 1e-9)
-                                .unwrap_or(false);
-                            if in_range && v.is_finite() {
-                                Cell::Number(v)
-                            } else {
-                                Cell::Missing
-                            }
-                        })
-                        .collect();
-                    new_vars.push((out_name, cells));
-                }
-                (model.name.clone(), n_endog, begin_t, end_t, n_periods, new_vars)
-            } else {
             // Map each endogenous variable (lowercase) to its index in `model.endog`.
             let n_endog = model.endog.len();
             let mut endog_map: HashMap<String, usize> = HashMap::with_capacity(n_endog);
@@ -1173,6 +1104,74 @@ impl Interpreter {
                     }
                 }
             }
+
+            // Populate any DSGE equations via the Kalman filter first, preserving them
+            // if non-DSGE equations (identities or linear equations) are also present.
+            let mut dsge_endog = vec![false; n_endog];
+            let begin_idx = time_rows
+                .iter()
+                .position(|&(tv, _)| tv >= begin_t - 1e-9)
+                .unwrap_or(time_rows.len());
+            for eq in &model.equations {
+                if let ForecastEquation::Dsge(est) = eq {
+                    let raw_pairs: Vec<(f64, Vec<Option<f64>>)> = time_rows
+                        .iter()
+                        .map(|&(tv, r)| {
+                            let yrow = est
+                                .model
+                                .observed
+                                .iter()
+                                .map(|vname| {
+                                    col_map
+                                        .get(&vname.to_ascii_lowercase())
+                                        .and_then(|&c| ds.rows[r][c].as_number())
+                                        .filter(|x| x.is_finite())
+                                })
+                                .collect();
+                            (tv, yrow)
+                        })
+                        .collect();
+                    let (y_all, kf_pos) =
+                        super::dsge_cmds::pad_ts_gaps(&raw_pairs, est.model.observed.len());
+                    let dynamic_from = if is_static {
+                        None
+                    } else {
+                        kf_pos.get(begin_idx).copied()
+                    };
+                    let kf = crate::dsge::kalman_filter(
+                        &est.model,
+                        &est.sol,
+                        &y_all,
+                        &est.means,
+                        dynamic_from,
+                        true,
+                    )?;
+                    for (ti, &(tv, r)) in time_rows.iter().enumerate() {
+                        if tv > end_t + 1e-9 {
+                            continue;
+                        }
+                        let pos = kf_pos[ti];
+                        for (j, vname) in est.model.observed.iter().enumerate() {
+                            if let Some(ei) = model
+                                .endog
+                                .iter()
+                                .position(|e| e.eq_ignore_ascii_case(vname))
+                            {
+                                sim_vals[ei][r] = if ti < begin_idx {
+                                    raw_pairs[ti].1[j].unwrap_or(f64::NAN)
+                                } else {
+                                    kf.y_pred[pos][j]
+                                };
+                                dsge_endog[ei] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let has_non_dsge = model
+                .equations
+                .iter()
+                .any(|eq| !matches!(eq, ForecastEquation::Dsge(_)));
 
             // Time-offset lookup matching Stata's `eval_ts_op`.
             let lookup_time_row = |row: usize, delta: f64| -> Option<usize> {
@@ -1226,6 +1225,7 @@ impl Interpreter {
                 }
             };
 
+            if has_non_dsge {
             // Resolve equation target indices up front.
             let eq_targets: Vec<usize> = model
                 .equations
@@ -1245,8 +1245,11 @@ impl Interpreter {
 
             // Solve period-by-period in ascending time order using Gauss-Seidel.
             for &(t_val, row) in &solve_rows {
-                // Ensure starting guesses for endogenous vars in this row are finite.
-                for vals in &mut sim_vals {
+                // Ensure starting guesses for non-DSGE endogenous vars in this row are finite.
+                for (ei, vals) in sim_vals.iter_mut().enumerate() {
+                    if dsge_endog[ei] {
+                        continue;
+                    }
                     if !vals[row].is_finite() {
                         let prev = lookup_time_row(row, -1.0)
                             .map(|pr| vals[pr])
@@ -1267,6 +1270,9 @@ impl Interpreter {
                     let mut any_nan = false;
 
                     for (eq_idx, eq) in model.equations.iter().enumerate() {
+                        if matches!(eq, ForecastEquation::Dsge(_)) {
+                            continue;
+                        }
                         let target_ei = eq_targets[eq_idx];
                         let old_val = sim_vals[target_ei][row];
 
@@ -1301,7 +1307,7 @@ impl Interpreter {
                                 acc
                             }
                             ForecastEquation::Identity { expr, .. } => eval_expr(expr, &resolve_tok),
-                            ForecastEquation::Dsge(_) => f64::NAN,
+                            ForecastEquation::Dsge(_) => continue,
                         };
 
                         if !raw_new.is_finite() {
@@ -1356,6 +1362,7 @@ impl Interpreter {
                     ));
                 }
             }
+            }
 
             // Build output variable columns:
             // - For t <= end_t: historical (t < begin_t) or solved (begin_t <= t <= end_t)
@@ -1377,7 +1384,6 @@ impl Interpreter {
             }
 
             (model.name.clone(), n_endog, begin_t, end_t, n_periods, new_vars)
-            }
         };
 
         let _ = use_double;

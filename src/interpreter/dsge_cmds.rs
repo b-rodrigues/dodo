@@ -105,7 +105,7 @@ fn expand_numlist_basic(spec: &str) -> Vec<usize> {
 }
 
 /// Split trailing qualifiers (`if ...`, `in ...`) after the last `)` of DSGE equations.
-fn split_dsge_eqs_and_qualifiers(main: &str) -> Result<(Vec<String>, String), String> {
+pub(super) fn split_dsge_eqs_and_qualifiers(main: &str) -> Result<(Vec<String>, String), String> {
     let chars: Vec<char> = main.chars().collect();
     let mut i = 0usize;
     let mut eq_end = 0usize;
@@ -163,7 +163,147 @@ fn split_dsge_comma(s: &str) -> (&str, &str) {
     (s, "")
 }
 
-/// Expand `stub*` or explicit names into `expected` variable names.
+/// Insert all-missing rows for interior time-series gaps so the Kalman filter
+/// advances the state transition matrix `H` across missing periods rather than
+/// splicing non-adjacent dates together.
+/// Returns `(padded_rows, positions_of_input_rows_in_padded)`.
+pub(super) fn pad_ts_gaps(
+    rows: &[(f64, Vec<Option<f64>>)],
+    nobs: usize,
+) -> (Vec<Vec<Option<f64>>>, Vec<usize>) {
+    if rows.len() <= 1 {
+        let data: Vec<Vec<Option<f64>>> = rows.iter().map(|(_, v)| v.clone()).collect();
+        let pos: Vec<usize> = (0..rows.len()).collect();
+        return (data, pos);
+    }
+    let mut delta = f64::INFINITY;
+    for w in rows.windows(2) {
+        let d = w[1].0 - w[0].0;
+        if d > 1e-9 && d < delta {
+            delta = d;
+        }
+    }
+    if !delta.is_finite() {
+        let data: Vec<Vec<Option<f64>>> = rows.iter().map(|(_, v)| v.clone()).collect();
+        let pos: Vec<usize> = (0..rows.len()).collect();
+        return (data, pos);
+    }
+    if (delta - 1.0).abs() < 1e-6 {
+        delta = 1.0;
+    }
+    let mut padded = Vec::with_capacity(rows.len());
+    let mut positions = Vec::with_capacity(rows.len());
+    padded.push(rows[0].1.clone());
+    positions.push(0);
+    for w in rows.windows(2) {
+        let diff = w[1].0 - w[0].0;
+        if diff > delta * 1.5 {
+            let ratio = diff / delta;
+            let rounded = ratio.round();
+            if (ratio - rounded).abs() < 1e-5 && rounded > 1.0 && rounded <= 10_000.0 {
+                let n_missing = (rounded as usize) - 1;
+                for _ in 0..n_missing {
+                    padded.push(vec![None; nobs]);
+                }
+            }
+        }
+        positions.push(padded.len());
+        padded.push(w[1].1.clone());
+    }
+    (padded, positions)
+}
+
+fn rewrite_cns_param_refs(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut i = 0usize;
+    while i < chars.len() {
+        // Keep existing `_b[...]` intact
+        if chars[i] == '_'
+            && i + 2 < chars.len()
+            && chars[i + 1] == 'b'
+            && chars[i + 2] == '['
+        {
+            out.push_str("_b[");
+            i += 3;
+            while i < chars.len() && chars[i] != ']' {
+                out.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                out.push(']');
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i] == '[' {
+            let prev_ok = i == 0
+                || chars[i - 1].is_ascii_whitespace()
+                || matches!(chars[i - 1], '+' | '-' | '*' | '/' | '(' | ',');
+            if prev_ok {
+                if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == ']') {
+                    let close = i + 1 + rel_end;
+                    let eq: String = chars[i + 1..close].iter().collect();
+                    let mut j = close + 1;
+                    let mut depth = 0usize;
+                    while j < chars.len() {
+                        let ch = chars[j];
+                        if ch == '(' {
+                            depth += 1;
+                            j += 1;
+                        } else if ch == ')' && depth > 0 {
+                            depth -= 1;
+                            j += 1;
+                        } else if depth > 0
+                            || ch.is_ascii_alphanumeric()
+                            || ch == '_'
+                            || ch == '.'
+                        {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let nm: String = chars[close + 1..j].iter().collect();
+                    if !nm.is_empty() && !eq.trim().is_empty() {
+                        out.push_str("_b[");
+                        out.push_str(eq.trim());
+                        out.push(':');
+                        out.push_str(&nm);
+                        out.push(']');
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Parse optional leading storage type (`byte|int|long|float|double`) from predict varlist.
+fn parse_predict_storage_type(spec: &str) -> (VariableType, &str) {
+    let trimmed = spec.trim();
+    let (first, rest) = split_word(trimmed);
+    if !rest.trim().is_empty() {
+        let vt = match first.to_ascii_lowercase().as_str() {
+            "byte" => Some(VariableType::Byte),
+            "int" => Some(VariableType::Int),
+            "long" => Some(VariableType::Long),
+            "float" => Some(VariableType::Float),
+            "double" => Some(VariableType::Double),
+            _ => None,
+        };
+        if let Some(t) = vt {
+            return (t, rest.trim());
+        }
+    }
+    (VariableType::Double, trimmed)
+}
+
+/// Expand `stub*` or explicit names into `1..=expected` variable names.
 fn expand_predict_names(spec: &str, expected: usize, label: &str) -> Result<Vec<String>, String> {
     let toks = split_names(spec);
     if toks.is_empty() {
@@ -173,12 +313,11 @@ fn expand_predict_names(spec: &str, expected: usize, label: &str) -> Result<Vec<
         let stub = toks[0].trim_end_matches('*');
         return Ok((1..=expected).map(|i| format!("{stub}{i}")).collect());
     }
-    if toks.len() > expected || (label != "state" && toks.len() != expected) {
+    if toks.len() > expected {
         return Err(rc_err(
-            102,
+            103,
             format!(
-                "predict expected {expected} {label} variable(s), got {}",
-                toks.len()
+                "too many variables specified; predict allows at most {expected} {label} variable(s)"
             ),
         ));
     }
@@ -482,8 +621,10 @@ impl Interpreter {
             if rows_info.is_empty() {
                 return Err(rc_err(2000, "no observations"));
             }
-            let y_data: Vec<Vec<Option<f64>>> = rows_info.iter().map(|(_, _, v)| v.clone()).collect();
+            let raw_pairs: Vec<(f64, Vec<Option<f64>>)> =
+                rows_info.iter().map(|(tv, _, v)| (*tv, v.clone())).collect();
             let t_vals: Vec<f64> = rows_info.iter().map(|(tv, _, _)| *tv).collect();
+            let (y_data, _) = pad_ts_gaps(&raw_pairs, model.observed.len());
             (y_data, t_vals, sample_mask, tsfmt)
         };
         let t_min = *t_vals.first().unwrap();
@@ -516,7 +657,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn apply_dsge_from(
+    pub(super) fn apply_dsge_from(
         &self,
         spec: &str,
         model: &DsgeModel,
@@ -582,7 +723,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn build_dsge_constraints(
+    pub(super) fn build_dsge_constraints(
         &self,
         spec: &str,
         model: &DsgeModel,
@@ -590,7 +731,7 @@ impl Interpreter {
     ) -> Result<ConstraintSystem, String> {
         let ids = expand_numlist_basic(spec);
         let p = model.n_total_param();
-        let env = self.scalar_env();
+        let stripes = model.param_stripes();
         let mut rows = Vec::new();
         for id in ids {
             let Some(raw) = self.constraints.get(&id) else {
@@ -599,31 +740,79 @@ impl Interpreter {
             let Some((lhs, rhs)) = raw.split_once('=') else {
                 return Err(rc_err(198, format!("invalid constraint {id}: {raw}")));
             };
-            let rhs_val = match evaluate(rhs.trim(), &env)? {
-                Cell::Number(v) if v.is_finite() => v,
-                _ => return Err(rc_err(198, format!("invalid RHS in constraint {id}: {raw}"))),
-            };
-            let mut coeffs = vec![0.0; p];
-            let lhs_t = lhs.trim();
-            // Handle `_b[name]` or `[/eq]name`
-            let mut pname_clean = lhs_t.to_string();
-            if let Some(rest) = lhs_t.strip_prefix("_b[") {
-                if let Some(end) = rest.find(']') {
-                    pname_clean = rest[..end].to_string();
+            let lhs_rw = rewrite_cns_param_refs(lhs.trim());
+            let rhs_rw = rewrite_cns_param_refs(rhs.trim());
+            let diff_expr = format!("({lhs_rw}) - ({rhs_rw})");
+            let eval_at = |vals: &[f64]| -> Result<f64, String> {
+                let mut bmap = HashMap::new();
+                for (j, (eq, nm)) in stripes.iter().enumerate() {
+                    bmap.insert(format!("{eq}:{nm}"), vals[j]);
+                    bmap.entry(nm.clone()).or_insert(vals[j]);
+                    if eq == "/" {
+                        bmap.insert(format!("/{nm}"), vals[j]);
+                    }
                 }
-            } else if lhs_t.starts_with('[') {
-                if let Some(end) = lhs_t.find(']') {
-                    let eq = &lhs_t[1..end];
-                    let nm = lhs_t[end + 1..].trim();
-                    pname_clean = format!("{eq}:{nm}");
+                let mut env = self.scalar_env();
+                env.b_coefs = Some(&bmap);
+                match evaluate(&diff_expr, &env) {
+                    Ok(Cell::Number(v)) if v.is_finite() => Ok(v),
+                    Ok(_) => Err(rc_err(198, format!("invalid constraint {id}: {raw}"))),
+                    Err(e) => {
+                        if e.contains("coefficient [") && e.contains("not found") {
+                            Err(rc_err(111, e))
+                        } else {
+                            Err(rc_err(198, format!("invalid constraint {id}: {e}")))
+                        }
+                    }
+                }
+            };
+            let zeros = vec![0.0; p];
+            let f0 = eval_at(&zeros)?;
+            let rhs_val = -f0;
+            let mut coeffs = vec![0.0; p];
+            for j in 0..p {
+                let mut ej = vec![0.0; p];
+                ej[j] = 1.0;
+                coeffs[j] = eval_at(&ej)? - f0;
+            }
+            if coeffs.iter().all(|c| c.abs() <= 1e-14) {
+                return Err(rc_err(
+                    198,
+                    format!("constraint {id} does not reference any model parameter: {raw}"),
+                ));
+            }
+            // Verify linearity at two independent non-zero test vectors
+            let v1: Vec<f64> = (0..p).map(|j| 1.13 + 0.17 * j as f64).collect();
+            let v2: Vec<f64> = (0..p)
+                .map(|j| -0.71 + 0.29 * j as f64 * if j % 2 == 0 { 1.0 } else { -1.0 })
+                .collect();
+            for v in [&v1, &v2] {
+                let fv = eval_at(v)?;
+                let pred = f0
+                    + coeffs
+                        .iter()
+                        .zip(v.iter())
+                        .map(|(a, b)| a * b)
+                        .sum::<f64>();
+                if (fv - pred).abs() > 1e-8 * (1.0 + fv.abs()) {
+                    return Err(rc_err(
+                        198,
+                        format!("constraint {id} is not linear in model parameters: {raw}"),
+                    ));
                 }
             }
-            let idx = resolve_param_idx(model, &pname_clean)
-                .ok_or_else(|| rc_err(111, format!("parameter '{lhs_t}' not found in model")))?;
-            coeffs[idx] = 1.0;
-            let stripes = model.param_stripes();
-            let (eq, nm) = &stripes[idx];
-            let desc = format!("[{eq}]{nm} = {}", fmt_g(rhs_val, 8));
+            let nz_idxs: Vec<usize> = coeffs
+                .iter()
+                .enumerate()
+                .filter(|(_, &c)| c.abs() > 1e-14)
+                .map(|(i, _)| i)
+                .collect();
+            let desc = if nz_idxs.len() == 1 && (coeffs[nz_idxs[0]] - 1.0).abs() < 1e-12 {
+                let (eq, nm) = &stripes[nz_idxs[0]];
+                format!("[{eq}]{nm} = {}", fmt_g(rhs_val, 8))
+            } else {
+                raw.trim().to_string()
+            };
             rows.push((coeffs, rhs_val, desc));
         }
         ConstraintSystem::from_equations(init_theta, &rows)
@@ -647,7 +836,12 @@ impl Interpreter {
         let is_sd: Vec<bool> = (0..p).map(|j| j >= np).collect();
 
         let mut e_results = HashMap::new();
-        e_results.insert("N".to_string(), Cell::Number(est.y_data.len() as f64));
+        let n_obs = est
+            .y_data
+            .iter()
+            .filter(|r| r.iter().any(Option::is_some))
+            .count();
+        e_results.insert("N".to_string(), Cell::Number(n_obs as f64));
         e_results.insert("k".to_string(), Cell::Number(p as f64));
         e_results.insert("k_eq".to_string(), Cell::Number((1 + model.n_shock()) as f64));
         e_results.insert("k_dv".to_string(), Cell::Number(model.observed.len() as f64));
@@ -695,7 +889,7 @@ impl Interpreter {
         e_results.insert("opt".to_string(), Cell::String("ml".to_string()));
         e_results.insert("method".to_string(), Cell::String("lf".to_string()));
         e_results.insert("idencheck".to_string(), Cell::String(est.idencheck.clone()));
-        e_results.insert("technique".to_string(), Cell::String("bfgs nr".to_string()));
+        e_results.insert("technique".to_string(), Cell::String(est.technique.clone()));
         e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
         e_results.insert("estat_cmd".to_string(), Cell::String("".to_string()));
         e_results.insert("predict".to_string(), Cell::String("".to_string()));
@@ -817,6 +1011,10 @@ impl Interpreter {
             b_map.insert(nm.clone(), bv);
             se_map.insert(format!("{eq}:{nm}"), sv);
             se_map.insert(nm.clone(), sv);
+            if eq == "/" {
+                b_map.insert(format!("/{nm}"), bv);
+                se_map.insert(format!("/{nm}"), sv);
+            }
         }
 
         // Store r(table)
@@ -1160,7 +1358,10 @@ impl Interpreter {
                     &vcov,
                     level,
                 );
-                println!("Note: Standard errors reported as missing for constrained transition matrix values.");
+                let has_missing_se = (0..vals.len()).any(|j| vcov[j][j] <= 1e-24);
+                if has_missing_se || !est.cns.descriptions.is_empty() || est.solve_only {
+                    println!("Note: Standard errors reported as missing for constrained transition matrix values.");
+                }
             }
         }
 
@@ -1262,11 +1463,14 @@ impl Interpreter {
         }
         let (_, opts_part) = split_comma(rest.trim());
         let mut compact = false;
+        let mut post = false;
         let mut level = self.level;
         for tok in split_option_tokens(opts_part) {
             let low = tok.to_ascii_lowercase();
             if low == "compact" || low == "comp" {
                 compact = true;
+            } else if low == "post" {
+                post = true;
             } else if let Some(inner) = parse_paren_option(&tok, &["level", "l"]) {
                 level = inner.trim().parse::<f64>().unwrap_or(self.level);
             }
@@ -1275,6 +1479,15 @@ impl Interpreter {
         names.extend(est.model.controls.iter().cloned());
         let (vals, vcov) = delta_method_vcov(&est, |_th, sol| sol.steady.clone())?;
         let eqs = vec![String::new(); names.len()];
+        let steady_mat = row_vec_to_stata(&vals, names.clone(), vec!["_".to_string(); vals.len()]);
+        let b_mat = steady_mat.clone();
+        let v_mat = mat_to_stata(
+            &vcov,
+            names.clone(),
+            vec!["_".to_string(); names.len()],
+            names.clone(),
+            vec!["_".to_string(); names.len()],
+        );
         if !quiet {
             if compact {
                 println!("Location of model steady-state");
@@ -1298,10 +1511,12 @@ impl Interpreter {
         }
         self.r_results.clear();
         self.r_matrices.clear();
-        self.r_matrices.insert(
-            "steady".to_string(),
-            row_vec_to_stata(&vals, names, vec!["_".to_string(); vals.len()]),
-        );
+        self.r_matrices.insert("steady".to_string(), steady_mat.clone());
+        self.r_matrices.insert("b".to_string(), b_mat.clone());
+        self.r_matrices.insert("V".to_string(), v_mat.clone());
+        if post {
+            self.post_dsge_estat(&eqs, &names, &vals, &vcov, b_mat, v_mat, Some(("steady", steady_mat)));
+        }
         Ok(())
     }
 
@@ -1505,6 +1720,10 @@ impl Interpreter {
             b_map.entry(col_names[j].clone()).or_insert(vals[j]);
             se_map.insert(full, se);
             se_map.entry(col_names[j].clone()).or_insert(se);
+            if col_eqs[j] == "/" {
+                b_map.insert(format!("/{}", col_names[j]), vals[j]);
+                se_map.insert(format!("/{}", col_names[j]), se);
+            }
         }
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
@@ -1566,20 +1785,21 @@ impl Interpreter {
             None
         };
 
+        let (var_type, var_spec) = parse_predict_storage_type(&var_part);
         let expected = if want_states {
             est.model.n_state()
         } else {
             est.model.observed.len()
         };
-        let target_names = expand_predict_names(&var_part, expected, if want_states { "state" } else { "observed" })?;
+        let target_names = expand_predict_names(var_spec, expected, if want_states { "state" } else { "observed" })?;
         let rmse_names = if let Some(ref rs) = rmse_spec {
-            Some(expand_predict_names(rs, expected, "rmse")?)
+            Some(expand_predict_names(rs, target_names.len(), "rmse")?)
         } else {
             None
         };
 
-        // Run Kalman filter over all dataset rows ordered by `t_var`
-        let (rows_order, y_rows, mask_q) = {
+        // Run Kalman filter over all dataset rows ordered by `t_var`, padding interior time gaps
+        let (rows_order, raw_pairs, mask_q) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -1596,19 +1816,27 @@ impl Interpreter {
                 .filter_map(|r| ds.rows[r][t_col].as_number().filter(|v| v.is_finite()).map(|v| (v, r)))
                 .collect();
             order.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let y_rows: Vec<Vec<Option<f64>>> = order
+            let raw_pairs: Vec<(f64, Vec<Option<f64>>)> = order
                 .iter()
-                .map(|&(_, r)| {
-                    obs_cols
+                .map(|&(tv, r)| {
+                    let vals = obs_cols
                         .iter()
                         .map(|&c| ds.rows[r][c].as_number().filter(|v| v.is_finite()))
-                        .collect()
+                        .collect();
+                    (tv, vals)
                 })
                 .collect();
-            (order, y_rows, mask_q)
+            (order, raw_pairs, mask_q)
         };
 
-        let dyn_idx = dyn_t.and_then(|dt| rows_order.iter().position(|&(tv, _)| tv >= dt - 1e-9));
+        let (y_rows, kf_positions) = pad_ts_gaps(&raw_pairs, est.model.observed.len());
+        let dyn_idx = dyn_t.and_then(|dt| {
+            rows_order
+                .iter()
+                .enumerate()
+                .position(|(_, &(tv, _))| tv >= dt - 1e-9)
+                .map(|i| kf_positions[i])
+        });
         let kf = kalman_filter(&est.model, &est.sol, &y_rows, &est.means, dyn_idx, true)?;
 
         let ds = self
@@ -1618,10 +1846,11 @@ impl Interpreter {
         let nrows = ds.row_count();
         for (j, nm) in target_names.iter().enumerate() {
             let mut col = vec![Cell::Missing; nrows];
-            for (pos, &(_, r)) in rows_order.iter().enumerate() {
+            for (i, &(_, r)) in rows_order.iter().enumerate() {
                 if !mask_q[r] {
                     continue;
                 }
+                let pos = kf_positions[i];
                 let val = if want_states {
                     if smethod == "filter" {
                         kf.x_filt[pos][j]
@@ -1640,7 +1869,7 @@ impl Interpreter {
             } else {
                 format!("xb prediction, {}, {smethod}", est.model.observed[j])
             };
-            ds.add_variable(nm.clone(), VariableType::Double, col)?;
+            ds.add_variable(nm.clone(), var_type, col)?;
             if let Some(ci) = ds.variable_index(nm) {
                 ds.variables[ci].label = lbl;
             }
@@ -1648,10 +1877,11 @@ impl Interpreter {
         if let Some(rnames) = rmse_names {
             for (j, nm) in rnames.iter().enumerate() {
                 let mut col = vec![Cell::Missing; nrows];
-                for (pos, &(_, r)) in rows_order.iter().enumerate() {
+                for (i, &(_, r)) in rows_order.iter().enumerate() {
                     if !mask_q[r] {
                         continue;
                     }
+                    let pos = kf_positions[i];
                     let val = if want_states {
                         if smethod == "filter" {
                             kf.x_filt_rmse[pos][j]
@@ -1665,7 +1895,7 @@ impl Interpreter {
                         col[r] = Cell::Number(val);
                     }
                 }
-                ds.add_variable(nm.clone(), VariableType::Double, col)?;
+                ds.add_variable(nm.clone(), var_type, col)?;
             }
         }
         self.data_changed = true;

@@ -37,6 +37,7 @@ pub(super) struct BayesIrfSet {
     #[allow(dead_code)]
     pub name: String,
     pub endog: Vec<String>,
+    pub impulses: Vec<String>,
     #[allow(dead_code)]
     pub order: Vec<String>,
     pub steps: usize,

@@ -462,7 +462,11 @@ fn eval_dual(
             let dv = if da == 0.0 && db == 0.0 {
                 0.0
             } else if db == 0.0 {
-                vb * va.powf(vb - 1.0) * da
+                if vb == 0.0 {
+                    0.0
+                } else {
+                    vb * va.powf(vb - 1.0) * da
+                }
             } else if va > 0.0 {
                 val * (db * va.ln() + vb * da / va)
             } else {
@@ -566,7 +570,11 @@ fn eval_ss_dual(expr: &Expr, params: &[f64], ss: &[f64], diff_slot: Option<usize
             let dv = if da == 0.0 && db == 0.0 {
                 0.0
             } else if db == 0.0 {
-                vb * va.powf(vb - 1.0) * da
+                if vb == 0.0 {
+                    0.0
+                } else {
+                    vb * va.powf(vb - 1.0) * da
+                }
             } else if va > 0.0 {
                 val * (db * va.ln() + vb * da / va)
             } else {
@@ -651,28 +659,32 @@ fn uses_restricted_domain(expr: &Expr, slot: usize) -> (bool, bool) {
         Expr::Pow(a, b) => {
             let (p1, o1) = uses_restricted_domain(a, slot);
             let (p2, o2) = uses_restricted_domain(b, slot);
-            let base_has_var = expr_mentions_slot(a, slot);
-            (p1 || p2 || base_has_var, o1 || o2)
+            let is_int_const = matches!(
+                b.as_ref(),
+                Expr::Const(c) if c.is_finite() && (c - c.round()).abs() < 1e-12
+            );
+            let base_is_var = matches!(a.as_ref(), Expr::Var { slot: s, .. } if *s == slot);
+            (p1 || p2 || (base_is_var && !is_int_const), o1 || o2)
         }
         Expr::Func { name, arg } => {
             let (p, o) = uses_restricted_domain(arg, slot);
-            let fn_pos = matches!(name.as_str(), "ln" | "log" | "log10" | "sqrt")
-                && expr_mentions_slot(arg, slot);
+            let arg_is_var = matches!(arg.as_ref(), Expr::Var { slot: s, .. } if *s == slot);
+            let fn_pos = matches!(name.as_str(), "ln" | "log" | "log10" | "sqrt") && arg_is_var;
             (p || fn_pos, o)
         }
     }
 }
 
-fn expr_mentions_slot(expr: &Expr, slot: usize) -> bool {
+fn expr_has_lead_state(expr: &Expr, nx: usize) -> bool {
     match expr {
         Expr::Const(_) | Expr::Param(_) => false,
-        Expr::Var { slot: s, .. } => *s == slot,
-        Expr::Neg(a) | Expr::Func { arg: a, .. } => expr_mentions_slot(a, slot),
+        Expr::Var { slot, lead } => *lead && *slot < nx,
+        Expr::Neg(a) | Expr::Func { arg: a, .. } => expr_has_lead_state(a, nx),
         Expr::Add(a, b)
         | Expr::Sub(a, b)
         | Expr::Mul(a, b)
         | Expr::Div(a, b)
-        | Expr::Pow(a, b) => expr_mentions_slot(a, slot) || expr_mentions_slot(b, slot),
+        | Expr::Pow(a, b) => expr_has_lead_state(a, nx) || expr_has_lead_state(b, nx),
     }
 }
 
@@ -844,11 +856,35 @@ fn split_top_equals(s: &str) -> Result<(&str, &str), String> {
     Err(format!("r(198): '=' required in DSGE equation '({s})'"))
 }
 
+fn raw_expr_has_var(raw: &RawExpr) -> bool {
+    match raw {
+        RawExpr::Const(_) | RawExpr::Param { .. } => false,
+        RawExpr::Var { .. } => true,
+        RawExpr::Neg(a) | RawExpr::Func { arg: a, .. } => raw_expr_has_var(a),
+        RawExpr::Add(a, b)
+        | RawExpr::Sub(a, b)
+        | RawExpr::Mul(a, b)
+        | RawExpr::Div(a, b)
+        | RawExpr::Pow(a, b) => raw_expr_has_var(a) || raw_expr_has_var(b),
+    }
+}
+
 fn extract_lhs_var(raw: &RawExpr) -> Option<(String, bool)> {
     match raw {
         RawExpr::Var { name, lead } => Some((name.clone(), *lead)),
-        RawExpr::Mul(a, b) => extract_lhs_var(a).or_else(|| extract_lhs_var(b)),
-        RawExpr::Div(a, _) => extract_lhs_var(a),
+        RawExpr::Neg(a) => extract_lhs_var(a),
+        RawExpr::Mul(a, b) => match (raw_expr_has_var(a), raw_expr_has_var(b)) {
+            (true, false) => extract_lhs_var(a),
+            (false, true) => extract_lhs_var(b),
+            _ => None,
+        },
+        RawExpr::Div(a, b) => {
+            if !raw_expr_has_var(b) {
+                extract_lhs_var(a)
+            } else {
+                None
+            }
+        }
         _ => None,
     }
 }
@@ -978,6 +1014,18 @@ pub fn parse_linear_dsge(eq_strs: &[String]) -> Result<DsgeModel, String> {
     for p in parsed {
         let lhs_e = compile_expr(&p.lhs, &param_map, &var_map)?;
         let rhs_e = compile_expr(&p.rhs, &param_map, &var_map)?;
+        if expr_has_lead_state(&rhs_e, nx) {
+            return Err(crate::errors::rc_err(
+                198,
+                "lead of state variable not allowed on right-hand side of equation",
+            ));
+        }
+        if !p.is_state && expr_has_lead_state(&lhs_e, nx) {
+            return Err(crate::errors::rc_err(
+                198,
+                "lead of state variable not allowed in control equation",
+            ));
+        }
         if p.is_state {
             let si = states.iter().position(|s| s == &p.lhs_var).unwrap();
             let _ = p.lhs_lead;
@@ -1599,15 +1647,8 @@ fn swap_qz_blocks(
     }
     // Re-triangularize any 2x2 diagonal block in S via right Givens rotation
     if n2 == 2 && s[p + 1][p].abs() > 0.0 {
-        let (c, sn) = givens(s[p + 1][p + 1], -s[p + 1][p]);
-        // Wait: want s[p+1][p] = 0 by mixing cols (p, p+1): col p -> c*t1 + sn*t2
-        let (c2, sn2) = givens(s[p + 1][p + 1], s[p + 1][p]);
-        let _ = (c, sn);
-        // With col1' = c2*col1 + sn2*col2, wait: we want c2*s10 + sn2*s11 = 0 => (c2, sn2) = givens(s11, -s10) then swap
-        // Direct: col0' = s11/r * col0 - s10/r * col1
-        let r = (s[p + 1][p + 1] * s[p + 1][p + 1] + s[p + 1][p] * s[p + 1][p]).sqrt();
+        let r = s[p + 1][p + 1].hypot(s[p + 1][p]);
         if r > 0.0 {
-            let _ = (c2, sn2);
             let cg = s[p + 1][p + 1] / r;
             let sg = -s[p + 1][p] / r;
             rot_cols(s, p, p + 1, 0, p + 2, cg, sg);
@@ -1694,9 +1735,7 @@ pub fn real_qz_ordered(b_in: &[Vec<f64>], a_in: &[Vec<f64>]) -> Result<QzResult,
                 rot_rows(&mut a, i - 1, i, i - 1, n, c, s);
             }
             if a[i][i - 1].abs() > 0.0 {
-                let (c, s) = givens(a[i][i], -a[i][i - 1]);
-                let _ = (c, s);
-                let r = (a[i][i] * a[i][i] + a[i][i - 1] * a[i][i - 1]).sqrt();
+                let r = a[i][i].hypot(a[i][i - 1]);
                 let cg = a[i][i] / r;
                 let sg = -a[i][i - 1] / r;
                 rot_cols(&mut a, i - 1, i, 0, i + 1, cg, sg);
@@ -1790,36 +1829,62 @@ pub fn real_qz_ordered(b_in: &[Vec<f64>], a_in: &[Vec<f64>]) -> Result<QzResult,
             let t2 = [[b[lo][lo], b[lo][lo + 1]], [b[lo + 1][lo], b[lo + 1][lo + 1]]];
             let s2 = [[a[lo][lo], a[lo][lo + 1]], [0.0, a[lo + 1][lo + 1]]];
             if let Some((l1, l2)) = eig2x2_real(t2, s2) {
-                // Single real QZ shift with shift = closer real eigenvalue
-                let shift = if (l1 - b[lo + 1][lo + 1] / a[lo + 1][lo + 1]).abs()
-                    <= (l2 - b[lo + 1][lo + 1] / a[lo + 1][lo + 1]).abs()
-                {
+                // 1-step orthogonal dlagv2-style 2x2 generalized Schur split
+                let approx = b[lo + 1][lo + 1] / a[lo + 1][lo + 1];
+                let lam = if iter > 1 {
+                    l2
+                } else if (l1 - approx).abs() <= (l2 - approx).abs() {
                     l1
                 } else {
                     l2
                 };
-                let v0 = b[lo][lo] - shift * a[lo][lo];
-                let v1 = b[lo + 1][lo];
-                let (c, s) = givens(v0, v1);
-                rot_rows(&mut b, lo, lo + 1, lo, n, c, s);
-                rot_rows(&mut a, lo, lo + 1, lo, n, c, s);
-                // Zero a[lo+1][lo] from right
-                let r = (a[lo + 1][lo + 1] * a[lo + 1][lo + 1]
-                    + a[lo + 1][lo] * a[lo + 1][lo])
-                    .sqrt();
-                if r > 0.0 {
-                    let cg = a[lo + 1][lo + 1] / r;
-                    let sg = -a[lo + 1][lo] / r;
-                    rot_cols(&mut a, lo, lo + 1, 0, lo + 2, cg, sg);
-                    a[lo + 1][lo] = 0.0;
+                let m00 = t2[0][0] - lam * s2[0][0];
+                let m01 = t2[0][1] - lam * s2[0][1];
+                let m10 = t2[1][0];
+                let m11 = t2[1][1] - lam * s2[1][1];
+                let (r0, r1) = if m00.hypot(m01) >= m10.hypot(m11) {
+                    (m00, m01)
+                } else {
+                    (m10, m11)
+                };
+                let rn = r0.hypot(r1);
+                if rn > 0.0 {
+                    // Right Givens puts nullvector [r1, -r0]/rn in column `lo`
+                    let cg = r1 / rn;
+                    let sg = -r0 / rn;
                     rot_cols(&mut b, lo, lo + 1, 0, hi, cg, sg);
+                    rot_cols(&mut a, lo, lo + 1, 0, hi, cg, sg);
                     rot_cols(&mut z, lo, lo + 1, 0, n, cg, sg);
                 }
+                // Left Givens zeroes both b[lo+1][lo] and a[lo+1][lo] using larger-norm column
+                let (u0, u1) = if b[lo][lo].hypot(b[lo + 1][lo]) >= a[lo][lo].hypot(a[lo + 1][lo])
+                {
+                    (b[lo][lo], b[lo + 1][lo])
+                } else {
+                    (a[lo][lo], a[lo + 1][lo])
+                };
+                let (cl, sl) = givens(u0, u1);
+                rot_rows(&mut b, lo, lo + 1, lo, n, cl, sl);
+                rot_rows(&mut a, lo, lo + 1, lo, n, cl, sl);
+                if a[lo + 1][lo].abs() > eps * norm_a * 4.0 {
+                    let r = a[lo + 1][lo + 1].hypot(a[lo + 1][lo]);
+                    if r > 0.0 {
+                        let cg = a[lo + 1][lo + 1] / r;
+                        let sg = -a[lo + 1][lo] / r;
+                        rot_cols(&mut a, lo, lo + 1, 0, lo + 2, cg, sg);
+                        rot_cols(&mut b, lo, lo + 1, 0, hi, cg, sg);
+                        rot_cols(&mut z, lo, lo + 1, 0, n, cg, sg);
+                    }
+                }
+                a[lo + 1][lo] = 0.0;
                 if b[lo + 1][lo].abs()
-                    <= eps * (b[lo][lo].abs() + b[lo + 1][lo + 1].abs()) * 4.0 + tol_b * 1e-2
-                    || iter > 12
+                    <= eps * (b[lo][lo].abs() + b[lo + 1][lo + 1].abs()) * 16.0 + tol_b * 1e-2
                 {
                     b[lo + 1][lo] = 0.0;
+                    hi -= 2;
+                    iter = 0;
+                } else if iter > 12 {
+                    // Near-defective real 2x2 block: keep intact to preserve orthogonality.
                     hi -= 2;
                     iter = 0;
                 }
@@ -1988,6 +2053,8 @@ pub fn real_qz_ordered(b_in: &[Vec<f64>], a_in: &[Vec<f64>]) -> Result<QzResult,
     // 4. Reorder all stable blocks to top-left via adjacent block swaps
     let sub_tol = eps * mat_inf_norm(&b).max(1.0) * 16.0 + tol_b * 1e-3;
     let norm_s = mat_inf_norm(&a).max(1.0);
+    let max_swaps = (n * n).max(1);
+    let mut n_swaps = 0usize;
     loop {
         let blks = block_sizes(&b, sub_tol);
         let mut swapped = false;
@@ -1997,6 +2064,13 @@ pub fn real_qz_ordered(b_in: &[Vec<f64>], a_in: &[Vec<f64>]) -> Result<QzResult,
             let st1 = is_block_stable(&b, &a, p1, n1, norm_s);
             let st2 = is_block_stable(&b, &a, p2, n2, norm_s);
             if !st1 && st2 {
+                n_swaps += 1;
+                if n_swaps > max_swaps {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        "QZ block reordering did not converge",
+                    ));
+                }
                 swap_qz_blocks(&mut b, &mut a, &mut z, p1, n1, n2)?;
                 swapped = true;
                 break;
@@ -2237,6 +2311,12 @@ pub fn solve_steady_state(
     starts.push(make_start(0.5, 1.0, 0.5));
     starts.push(make_start(20.0, 1.0, 1.0));
     starts.push(make_start(1.0, 1.0, 0.2));
+    // Zero-centered start for models with zero or negative steady states (e.g. net inflation)
+    starts.push(
+        (0..n)
+            .map(|k| if model.pos_vars[k] { 0.5 } else { 0.0 })
+            .collect(),
+    );
     for st in starts {
         if let Some(sol) = solve_steady_from(model, params, &st, tol) {
             return Ok(sol);
@@ -2304,21 +2384,52 @@ fn linearize_model(
             test_c[j] = 1.37 + 0.19 * (j as f64) * if j % 2 == 0 { 1.0 } else { -1.0 };
             test_l[j] = -0.83 + 0.23 * (j as f64) * if j % 2 == 0 { 1.0 } else { -1.0 };
         }
+        let neg_c: Vec<f64> = test_c.iter().map(|v| -v).collect();
+        let neg_l: Vec<f64> = test_l.iter().map(|v| -v).collect();
         for i in 0..n {
             let f0 = eval_dual(&model.eqs[i], params, &zero, &zero, None).0;
-            let ft = eval_dual(&model.eqs[i], params, &test_c, &test_l, None).0;
-            let mut lin_pred = 0.0;
-            for j in 0..nx {
-                lin_pred += f1[i][j] * test_l[j] + f3[i][j] * test_c[j];
+            let mut nonlin = !f0.is_finite() || f0.abs() > lintol;
+            for (tc, tl) in [(&test_c, &test_l), (&neg_c, &neg_l)] {
+                if nonlin {
+                    break;
+                }
+                let ft = eval_dual(&model.eqs[i], params, tc, tl, None).0;
+                let mut lin_pred = 0.0;
+                for j in 0..nx {
+                    let dl = eval_dual(&model.eqs[i], params, tc, tl, Some((j, true))).1;
+                    let dc = eval_dual(&model.eqs[i], params, tc, tl, Some((j, false))).1;
+                    if !dl.is_finite()
+                        || !dc.is_finite()
+                        || (dl - f1[i][j]).abs() > lintol * (1.0 + f1[i][j].abs())
+                        || (dc - f3[i][j]).abs() > lintol * (1.0 + f3[i][j].abs())
+                    {
+                        nonlin = true;
+                        break;
+                    }
+                    lin_pred += f1[i][j] * tl[j] + f3[i][j] * tc[j];
+                }
+                for j in 0..ny {
+                    if nonlin {
+                        break;
+                    }
+                    let slot = nx + j;
+                    let dl = eval_dual(&model.eqs[i], params, tc, tl, Some((slot, true))).1;
+                    let dc = eval_dual(&model.eqs[i], params, tc, tl, Some((slot, false))).1;
+                    if !dl.is_finite()
+                        || !dc.is_finite()
+                        || (dl - f2[i][j]).abs() > lintol * (1.0 + f2[i][j].abs())
+                        || (dc - f4[i][j]).abs() > lintol * (1.0 + f4[i][j].abs())
+                    {
+                        nonlin = true;
+                        break;
+                    }
+                    lin_pred += f2[i][j] * tl[slot] + f4[i][j] * tc[slot];
+                }
+                if !ft.is_finite() || (ft - lin_pred).abs() > lintol * (1.0 + ft.abs()) {
+                    nonlin = true;
+                }
             }
-            for j in 0..ny {
-                lin_pred += f2[i][j] * test_l[nx + j] + f4[i][j] * test_c[nx + j];
-            }
-            if !f0.is_finite()
-                || !ft.is_finite()
-                || f0.abs() > lintol * 100.0
-                || (ft - lin_pred).abs() > lintol * (1.0 + ft.abs()) * 100.0
-            {
+            if nonlin {
                 return Err(crate::errors::rc_err(
                     498,
                     format!(
@@ -2941,6 +3052,20 @@ impl ConstraintSystem {
                 *thj += coeff * vt.d[k * vt.c + j];
             }
         }
+        // Verify consistency of all constraint rows: ||A * theta0 - r|| <= tol
+        for i in 0..rows.len() {
+            let lhs_i: f64 = a[i]
+                .iter()
+                .zip(theta0.iter())
+                .map(|(aij, thj)| aij * thj)
+                .sum();
+            if (lhs_i - r[i]).abs() > 1e-7 * (1.0 + r[i].abs()) {
+                return Err(crate::errors::rc_err(
+                    412,
+                    format!("inconsistent constraints: {}", descriptions[i]),
+                ));
+            }
+        }
 
         // Null space basis: orthogonal complement of row basis via Gram-Schmidt
         let mut row_basis: Vec<Vec<f64>> = Vec::with_capacity(rank);
@@ -3017,7 +3142,7 @@ pub fn check_identification(
     }
     let psi0 = cns.project_to_psi(theta);
     let nobs = model.observed.len();
-    let max_lag = 10usize;
+    let max_lag = 20usize;
 
     let moments = |psi: &[f64]| -> Option<Vec<f64>> {
         let th = cns.project_to_theta(psi);
@@ -3052,20 +3177,51 @@ pub fn check_identification(
         return Ok(());
     };
     let nm = m0.len();
+    let np = model.n_param();
+    let m_scale = m0.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let m_norm = if m_scale > 1e-300 { m_scale } else { 1.0 };
+    let th_scale: Vec<f64> = theta
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            if i >= np {
+                v.abs().max(1e-30)
+            } else {
+                v.abs().max(1.0)
+            }
+        })
+        .collect();
+    let psi_scale: Vec<f64> = (0..d_free)
+        .map(|j| {
+            let s = cns
+                .null_basis
+                .iter()
+                .enumerate()
+                .map(|(i, row)| (row[j] * th_scale[i]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            if s > 1e-30 { s } else { 1.0 }
+        })
+        .collect();
+    let step_caps = safe_psi_step_caps(cns, &psi0, np);
     let mut jac_flat = vec![0.0; nm * d_free];
     let mut col_norms = vec![0.0; d_free];
     for j in 0..d_free {
-        let h = 1e-6 * (1.0 + psi0[j].abs());
+        let h = (1e-6 * (1.0 + psi0[j].abs())).min(step_caps[j]).max(1e-12);
         let mut pp = psi0.clone();
         let mut pm = psi0.clone();
         pp[j] += h;
         pm[j] -= h;
-        let col = match (moments(&pp), moments(&pm)) {
+        let mut col = match (moments(&pp), moments(&pm)) {
             (Some(mp), Some(mm)) => (0..nm).map(|i| (mp[i] - mm[i]) / (2.0 * h)).collect::<Vec<_>>(),
             (Some(mp), None) => (0..nm).map(|i| (mp[i] - m0[i]) / h).collect::<Vec<_>>(),
             (None, Some(mm)) => (0..nm).map(|i| (m0[i] - mm[i]) / h).collect::<Vec<_>>(),
             (None, None) => vec![0.0; nm],
         };
+        let scale = psi_scale[j] / m_norm;
+        for c in &mut col {
+            *c *= scale;
+        }
         let nrm = col.iter().map(|v| v * v).sum::<f64>().sqrt();
         col_norms[j] = nrm;
         for i in 0..nm {
@@ -3073,8 +3229,7 @@ pub fn check_identification(
         }
     }
 
-    // Column-scale Jacobian slightly only when checking rank? No, use raw SVD matching Iskrev tolerance,
-    // and also flag zero-norm columns.
+    // Check scale-normalized SVD rank and zero-norm columns.
     let mut bad_psi = vec![false; d_free];
     for (j, &cn) in col_norms.iter().enumerate() {
         if cn <= idtol {
@@ -3088,7 +3243,7 @@ pub fn check_identification(
         d: jac_flat,
     };
     if let Ok((_u, s, vt)) = svd_decomp(&jm) {
-        let s0 = s.d.first().copied().unwrap_or(0.0).max(1.0);
+        let s0 = s.d.first().copied().unwrap_or(0.0).max(1e-12);
         for (k, &sv) in s.d.iter().enumerate() {
             if sv <= idtol * s0 {
                 for j in 0..d_free {
@@ -3206,17 +3361,43 @@ pub struct DsgeEstimation {
     pub steady_tol: f64,
     pub lintol: f64,
     pub steady_init: Option<Vec<f64>>,
+    pub technique: String,
+}
+
+fn safe_psi_step_caps(cns: &ConstraintSystem, psi: &[f64], np: usize) -> Vec<f64> {
+    let th = cns.project_to_theta(psi);
+    let d = psi.len();
+    let mut caps = vec![f64::INFINITY; d];
+    for j in 0..d {
+        for (k, row) in cns.null_basis.iter().enumerate().skip(np) {
+            let tkj = row[j].abs();
+            if tkj > 1e-12 {
+                let cap = 0.25 * th[k].abs() / tkj;
+                if cap < caps[j] {
+                    caps[j] = cap;
+                }
+            }
+        }
+    }
+    caps
 }
 
 /// Central-difference Hessian of `f` at `x` (`d x d`).
-fn numeric_hessian<F>(f: &mut F, x: &[f64], f0: f64) -> Option<Vec<Vec<f64>>>
+fn numeric_hessian<F>(f: &mut F, x: &[f64], f0: f64, step_caps: &[f64]) -> Option<Vec<Vec<f64>>>
 where
     F: FnMut(&[f64]) -> Option<f64>,
 {
     let d = x.len();
     let mut h_step = vec![0.0; d];
     for j in 0..d {
-        h_step[j] = 1e-4 * (0.1 + x[j].abs());
+        let raw = 1e-4 * (0.1 + x[j].abs());
+        let cap = step_caps.get(j).copied().unwrap_or(f64::INFINITY);
+        h_step[j] = if cap.is_finite() {
+            let sd_scale = 4.0 * cap;
+            (1e-3 * sd_scale).min(raw).min(cap).max(1e-11)
+        } else {
+            raw
+        };
     }
     let mut hess = mat_zeros(d, d);
     for i in 0..d {
@@ -3253,14 +3434,20 @@ where
     Some(hess)
 }
 
-fn numeric_grad<F>(f: &mut F, x: &[f64], f0: f64) -> Option<Vec<f64>>
+fn numeric_grad<F>(f: &mut F, x: &[f64], f0: f64, step_caps: &[f64]) -> Option<Vec<f64>>
 where
     F: FnMut(&[f64]) -> Option<f64>,
 {
     let d = x.len();
     let mut g = vec![0.0; d];
     for j in 0..d {
-        let h = 1e-6 * (1.0 + x[j].abs());
+        let raw = 1e-6 * (1.0 + x[j].abs());
+        let cap = step_caps.get(j).copied().unwrap_or(f64::INFINITY);
+        let h = if cap.is_finite() {
+            (1e-5 * (4.0 * cap)).min(raw).min(cap).max(1e-12)
+        } else {
+            raw
+        };
         let mut xp = x.to_vec();
         let mut xm = x.to_vec();
         xp[j] += h;
@@ -3357,7 +3544,7 @@ pub fn eval_dsge_ll(
     lintol: f64,
 ) -> Option<(f64, SolvedDsge)> {
     for &sd in &theta[model.n_param()..] {
-        if !sd.is_finite() || sd <= 1e-8 {
+        if !sd.is_finite() || sd <= 1e-12 {
             return None;
         }
     }
@@ -3504,6 +3691,7 @@ pub fn estimate_dsge(
                 steady_tol: cfg.steady_tol,
                 lintol: cfg.lintol,
                 steady_init: cfg.steady_init.clone(),
+                technique: cfg.technique.clone(),
             });
         }
         let reason = sol0
@@ -3591,6 +3779,7 @@ pub fn estimate_dsge(
             steady_tol: cfg.steady_tol,
             lintol: cfg.lintol,
             steady_init: cfg.steady_init.clone(),
+            technique: cfg.technique.clone(),
         });
     }
 
@@ -3620,9 +3809,11 @@ pub fn estimate_dsge(
     };
 
     let show_log = !cfg.nolog && !cfg.quiet;
+    let np = model.n_param();
     if d_free > 0 {
         let mut h_inv = mat_eye(d_free);
-        let mut grad = numeric_grad(&mut obj, &psi, ll)
+        let init_caps = safe_psi_step_caps(&cns, &psi, np);
+        let mut grad = numeric_grad(&mut obj, &psi, ll, &init_caps)
             .ok_or_else(|| crate::errors::rc_err(498, "could not compute initial gradient"))?;
         let mut in_bfgs = cfg.bfgs_iters > 0;
         if show_log && in_bfgs {
@@ -3660,7 +3851,8 @@ pub fn estimate_dsge(
                     dir
                 }
             } else {
-                let h_mat = numeric_hessian(&mut obj, &psi, ll);
+                let caps = safe_psi_step_caps(&cns, &psi, np);
+                let h_mat = numeric_hessian(&mut obj, &psi, ll, &caps);
                 match h_mat {
                     Some(hm) => {
                         let neg_h: Vec<Vec<f64>> = hm
@@ -3750,7 +3942,8 @@ pub fn estimate_dsge(
                 );
             }
 
-            let Some(new_grad) = numeric_grad(&mut obj, &psi, ll) else {
+            let new_caps = safe_psi_step_caps(&cns, &psi, np);
+            let Some(new_grad) = numeric_grad(&mut obj, &psi, ll, &new_caps) else {
                 break;
             };
             grad = new_grad;
@@ -3784,7 +3977,7 @@ pub fn estimate_dsge(
             }
 
             let gnorm = vec_inf_norm(&grad);
-            if (!improved && gnorm < 1e-2)
+            if (!improved && gnorm < 1e-4 && !not_concave)
                 || (gnorm < cfg.nrtol && !not_concave)
                 || (max_dp <= cfg.tol && rel_ll <= cfg.ltol && gnorm < 1e-2)
                 || (d_ll < 1e-10 && !in_bfgs && !not_concave)
@@ -3831,10 +4024,11 @@ pub fn estimate_dsge(
             )
             .map(|(v, _)| v)
         };
-        if let Some(g) = numeric_grad(&mut obj_final, &psi, ll) {
+        let final_caps = safe_psi_step_caps(&cns, &psi, np);
+        if let Some(g) = numeric_grad(&mut obj_final, &psi, ll, &final_caps) {
             grad_psi = g;
         }
-        if let Some(hm) = numeric_hessian(&mut obj_final, &psi, ll) {
+        if let Some(hm) = numeric_hessian(&mut obj_final, &psi, ll, &final_caps) {
             let neg_h: Vec<Vec<f64>> = hm
                 .iter()
                 .map(|r| r.iter().map(|&v| -v).collect())
@@ -3860,7 +4054,13 @@ pub fn estimate_dsge(
                 let n_t = y_data.len();
                 let mut scores = mat_zeros(n_t, d_free);
                 for j in 0..d_free {
-                    let h = 1e-6 * (1.0 + psi[j].abs());
+                    let raw = 1e-6 * (1.0 + psi[j].abs());
+                    let cap = final_caps[j];
+                    let h = if cap.is_finite() {
+                        (1e-5 * (4.0 * cap)).min(raw).min(cap).max(1e-12)
+                    } else {
+                        raw
+                    };
                     let mut pp = psi.clone();
                     let mut pm = psi.clone();
                     pp[j] += h;
@@ -3933,7 +4133,7 @@ pub fn estimate_dsge(
         ilog,
         converged,
         ic,
-        rc: 0,
+        rc: if converged { 0 } else { 430 },
         rank,
         idencheck,
         vce: if cfg.robust { "robust" } else { "oim" }.to_string(),
@@ -3953,6 +4153,7 @@ pub fn estimate_dsge(
         steady_tol: cfg.steady_tol,
         lintol: cfg.lintol,
         steady_init: cfg.steady_init.clone(),
+        technique: cfg.technique.clone(),
     })
 }
 
@@ -3972,7 +4173,13 @@ where
         if est.cns.is_fixed[j] || est.vcov[j][j] <= 0.0 {
             continue;
         }
-        let h = 1e-6 * (1.0 + est.theta[j].abs());
+        let h = if j >= est.model.n_param() {
+            (1e-6 * est.theta[j].abs())
+                .max(1e-12)
+                .min(0.25 * est.theta[j].abs())
+        } else {
+            1e-6 * (1.0 + est.theta[j].abs())
+        };
         let mut tp = est.theta.clone();
         let mut tm = est.theta.clone();
         tp[j] += h;
@@ -4211,5 +4418,208 @@ mod tests {
         assert!((sol_lin.g[0][0] - 0.1075764).abs() < 1e-5, "lin g00={}", sol_lin.g[0][0]);
         assert!((sol_lin.g[0][1] - 0.6610193).abs() < 1e-5, "lin g01={}", sol_lin.g[0][1]);
         assert!((sol_lin.h[0][1] - 1.537443).abs() < 1e-4, "lin h01={}", sol_lin.h[0][1]);
+    }
+
+    #[test]
+    fn qz_2x2_real_split_preserves_orthogonality_and_handles_close_roots() {
+        // Pencil with close real roots (0.5 and 0.5 + 1e-6) plus an unstable root (1.4)
+        let a = vec![
+            vec![1.0, 0.2, 0.0],
+            vec![0.0, 1.0, 0.1],
+            vec![0.0, 0.0, 1.0],
+        ];
+        let b = vec![
+            vec![0.5, 0.3, 0.1],
+            vec![1e-4, 0.5 + 1e-6, 0.2],
+            vec![0.0, 0.0, 1.4],
+        ];
+        let qz = real_qz_ordered(&b, &a).unwrap();
+        assert_eq!(qz.k_stable, 2);
+        // Check Z is orthogonal: Z^T Z = I
+        let ztz = mat_mul(&mat_t(&qz.z), &qz.z);
+        for (i, row) in ztz.iter().enumerate() {
+            for (j, &v) in row.iter().enumerate() {
+                let want = if i == j { 1.0 } else { 0.0 };
+                assert!((v - want).abs() < 1e-12, "Z^T Z[{i},{j}] = {v}");
+            }
+        }
+        // Check singular values / Frobenius norm preserved: ||T||_F == ||B||_F, ||S||_F == ||A||_F
+        let frob = |m: &[Vec<f64>]| -> f64 {
+            m.iter().flat_map(|r| r.iter()).map(|x| x * x).sum::<f64>().sqrt()
+        };
+        assert!((frob(&qz.t) - frob(&b)).abs() < 1e-11);
+        assert!((frob(&qz.s) - frob(&a)).abs() < 1e-11);
+    }
+
+    #[test]
+    fn nonlinear_zero_and_negative_steady_state_with_compound_pow() {
+        // Zero steady state pi* = 0 with pi^2 and ln(1 + pi)
+        let eqs_zero = vec![
+            "pi = {beta}*F.pi + {kappa}*ln(z) + 0.5*pi^2 + ln(1 + pi)".to_string(),
+            "ln(F.z) = {rho}*ln(z)".to_string(),
+        ];
+        let model_zero = parse_nonlinear_dsge(
+            &eqs_zero,
+            &["pi".to_string()],
+            &[],
+            &["z".to_string()],
+            &[],
+            true,
+        )
+        .unwrap();
+        // pi is NOT forced positive; z IS forced positive (appears directly inside ln(z))
+        assert!(model_zero.pos_vars[0]); // z
+        assert!(!model_zero.pos_vars[1]); // pi
+        let theta = vec![0.96, 0.2, 0.7, 1.0];
+        let sol_zero = solve_dsge(&model_zero, &theta, None, None, 1e-17, 1e-12).unwrap();
+        assert!((sol_zero.steady[0] - 1.0).abs() < 1e-10, "z*={}", sol_zero.steady[0]);
+        assert!(sol_zero.steady[1].abs() < 1e-10, "pi*={}", sol_zero.steady[1]);
+
+        // Negative steady state pi* < 0 with pi^2 and ln(1 + pi)
+        let eqs_neg = vec![
+            "pi = {beta}*F.pi + {kappa}*z + 0.5*pi^2 + ln(1 + pi)".to_string(),
+            "ln(F.z) = {rho}*ln(z)".to_string(),
+        ];
+        let model_neg = parse_nonlinear_dsge(
+            &eqs_neg,
+            &["pi".to_string()],
+            &[],
+            &["z".to_string()],
+            &[],
+            true,
+        )
+        .unwrap();
+        assert!(model_neg.pos_vars[0]); // z
+        assert!(!model_neg.pos_vars[1]); // pi
+        let sol_neg = solve_dsge(&model_neg, &theta, None, None, 1e-17, 1e-12).unwrap();
+        let pi_s = sol_neg.steady[1];
+        assert!(pi_s < -0.1, "expected negative steady state, got pi*={pi_s}");
+        let resid = -0.04 * pi_s + 0.2 + 0.5 * pi_s * pi_s + (1.0 + pi_s).ln();
+        assert!(resid.abs() < 1e-10, "pi*={pi_s}, resid={resid}");
+
+        // Also test eval_dual/eval_ss_dual on x^0 at x=0 produces 0 (not NaN)
+        let e0 = Expr::Pow(
+            Box::new(Expr::Var { slot: 0, lead: false }),
+            Box::new(Expr::Const(0.0)),
+        );
+        let (v1, d1) = eval_dual(&e0, &[], &[0.0], &[0.0], Some((0, false)));
+        let (v2, d2) = eval_ss_dual(&e0, &[], &[0.0], Some(0));
+        assert_eq!((v1, d1), (1.0, 0.0));
+        assert_eq!((v2, d2), (1.0, 0.0));
+    }
+
+    #[test]
+    fn decimal_scaled_dsge_hessian_and_se_invariance() {
+        // AR(1) series scaled by 1e-4 so shock SD ~ 3e-4 (far below 1e-2)
+        let raw = [
+            0.0, 1.0, -0.5, 0.8, 0.2, -1.1, 0.4, 0.9, -0.3, 0.6,
+            -0.7, 0.1, 0.5, -0.2, 0.3, 0.7, -0.4, 0.2, -0.6, 0.1,
+            0.8, -0.9, 0.3, -0.1, 0.4, -0.2, 0.6, -0.5, 0.2, 0.3,
+        ];
+        let eqs = vec!["y = z".to_string(), "F.z = {rho}*z, state".to_string()];
+        let m1 = parse_linear_dsge(&eqs).unwrap();
+        let m2 = parse_linear_dsge(&eqs).unwrap();
+        let y1: Vec<Vec<Option<f64>>> = raw.iter().map(|&v| vec![Some(v)]).collect();
+        let y2: Vec<Vec<Option<f64>>> = raw.iter().map(|&v| vec![Some(v * 1e-4)]).collect();
+        let tv: Vec<f64> = (0..raw.len()).map(|i| i as f64).collect();
+        let sm = vec![true; raw.len()];
+        let cfg = DsgeConfig {
+            nolog: true,
+            quiet: true,
+            ..DsgeConfig::default()
+        };
+        let e1 = estimate_dsge(
+            m1,
+            vec![0.2, 1.0],
+            ConstraintSystem::unconstrained(&[0.2, 1.0]),
+            y1,
+            tv.clone(),
+            sm.clone(),
+            "t".into(),
+            0.0,
+            29.0,
+            "0".into(),
+            "29".into(),
+            "%9.0g".into(),
+            "dsge".into(),
+            &cfg,
+        )
+        .unwrap();
+        let e2 = estimate_dsge(
+            m2,
+            vec![0.2, 1e-4],
+            ConstraintSystem::unconstrained(&[0.2, 1e-4]),
+            y2,
+            tv,
+            sm,
+            "t".into(),
+            0.0,
+            29.0,
+            "0".into(),
+            "29".into(),
+            "%9.0g".into(),
+            "dsge".into(),
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(e2.rank, 2);
+        assert!((e1.theta[0] - e2.theta[0]).abs() < 1e-4);
+        assert!((e1.theta[1] * 1e-4 - e2.theta[1]).abs() < 1e-7);
+        let se1_rho = e1.vcov[0][0].sqrt();
+        let se2_rho = e2.vcov[0][0].sqrt();
+        let se1_sd = e1.vcov[1][1].sqrt();
+        let se2_sd = e2.vcov[1][1].sqrt();
+        assert!((se1_rho - se2_rho).abs() < 1e-3, "{se1_rho} vs {se2_rho}");
+        assert!((se1_sd * 1e-4 - se2_sd).abs() < 1e-6, "{se1_sd} vs {se2_sd}");
+    }
+
+    #[test]
+    fn linearity_check_rejects_abs_and_bad_lhs_rhs() {
+        // Reject abs(z)
+        let m_abs = parse_linear_dsge(&[
+            "y = abs(z)".to_string(),
+            "F.z = {rho}*z, state".to_string(),
+        ])
+        .unwrap();
+        let err = solve_dsge(&m_abs, &[0.5, 1.0], None, None, 1e-17, 1e-12).unwrap_err();
+        assert!(err.contains("not linear"), "unexpected err: {err}");
+
+        // Reject multi-variable LHS {a}*y*p = z
+        let err_lhs = parse_linear_dsge(&[
+            "{a}*y*p = z".to_string(),
+            "p = z".to_string(),
+            "F.z = {rho}*z, state".to_string(),
+        ])
+        .unwrap_err();
+        assert!(err_lhs.contains("LHS"), "unexpected err: {err_lhs}");
+
+        // Reject F.<state> on RHS
+        let err_rhs = parse_linear_dsge(&[
+            "y = F.z".to_string(),
+            "F.z = {rho}*z, state".to_string(),
+        ])
+        .unwrap_err();
+        assert!(err_rhs.contains("right-hand side"), "unexpected err: {err_rhs}");
+    }
+
+    #[test]
+    fn constraint_system_multi_param_and_inconsistent_error() {
+        // alpha + beta = 1, alpha - beta = 0 => alpha = 0.5, beta = 0.5
+        let rows = vec![
+            (vec![1.0, 1.0, 0.0], 1.0, "a+b=1".to_string()),
+            (vec![1.0, -1.0, 0.0], 0.0, "a-b=0".to_string()),
+        ];
+        let cns = ConstraintSystem::from_equations(&[0.2, 0.3, 1.0], &rows).unwrap();
+        assert!((cns.theta0[0] - 0.5).abs() < 1e-12);
+        assert!((cns.theta0[1] - 0.5).abs() < 1e-12);
+        assert_eq!(cns.d_free(), 1);
+
+        // Inconsistent: alpha = 0.3 and alpha = 0.5
+        let bad = vec![
+            (vec![1.0, 0.0], 0.3, "a=0.3".to_string()),
+            (vec![1.0, 0.0], 0.5, "a=0.5".to_string()),
+        ];
+        let err = ConstraintSystem::from_equations(&[0.2, 1.0], &bad).unwrap_err();
+        assert!(err.contains("inconsistent"), "unexpected err: {err}");
     }
 }

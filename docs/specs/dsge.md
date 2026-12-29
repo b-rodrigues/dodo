@@ -74,7 +74,7 @@
 - `estat steady [, compact level(#) display_options]`: `dsgenl` only; stores `r(steady)`.
 - `estat covariance [varlist] [, addcovariance(clistc) nocovariance post level(#) display_options]`: stores `r(b)`, `r(V)` (and `e()` counterparts with `post`). Note: for lagged cross-covariances `cov(y, L.c)` vs `cov(c, L.y)` in `dsgeestatcovariance.pdf` Example 4, Stata 19's published output prints the symmetrized average `1.000102` for both with transposed SEs (`0.2569841` and `0.1561667`). Dodo computes the exact analytic formulas `g_y' H Sigma_x g_c = 0.5454670 (SE 0.1561661)` and `g_c' H Sigma_x g_y = 1.4547329 (SE 0.2569833)`, independently confirmed by R (`geigen`/`KFAS`/`numDeriv` and 500k-draw Monte Carlo).
 - `predict [type] {stub* | newvars} [if] [in] [, xb | states rmse(...) dynamic(time) smethod(onestep|filter)]`: one-step, filtered, and dynamic state-space predictions plus RMSEs.
-- `irf set|create|graph|ograph|table|cgraph|ctable|dir|describe|drop`: impulse responses for `dsge`, `dsgenl`, and `var` with delta-method SEs/CIs.
+- `irf set|create|graph|ograph|table|cgraph|ctable|dir|describe|drop`: impulse responses for `dsge` and `dsgenl` with delta-method SEs/CIs.
 - `forecast estimates` / `forecast solve`: dynamic DSGE forecasts seeded by Kalman-filtered states through `begin - 1`.
 - `bayes: dsge` / `bayes: dsgenl` + `bayesirf set|create|graph`: AMH MCMC using the exact Klein + Kalman log-likelihood with required explicit priors on structural parameters and default `igamma(0.01, 0.01)` on shock SDs.
 

@@ -1768,6 +1768,10 @@ impl Interpreter {
                         self.matrices.clear();
                         self.last_regression = None;
                         self.last_dsge = None;
+                        self.named_graphs.clear();
+                        self.irf_store.clear();
+                        self.active_irf_key = None;
+                        self.active_irf_file = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -1807,6 +1811,10 @@ impl Interpreter {
                 self.matrices.clear();
                 self.last_regression = None;
                 self.last_dsge = None;
+                self.named_graphs.clear();
+                self.irf_store.clear();
+                self.active_irf_key = None;
+                self.active_irf_file = None;
                 self.panel_var = None;
                 self.time_var = None;
                 for name in self.ado_loaded_programs.drain() {

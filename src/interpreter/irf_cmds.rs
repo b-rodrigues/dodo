@@ -1,4 +1,4 @@
-//! Frequentist `irf` command suite for `dsge`, `dsgenl` (and basic `var` fallback).
+//! Frequentist `irf` command suite for `dsge` and `dsgenl`.
 //! Supports: `set`, `create`, `table`, `ctable`, `graph`, `cgraph`, `ograph`, `dir`, `describe`, `drop`.
 
 use super::*;
@@ -482,10 +482,12 @@ impl Interpreter {
     }
 
     fn exec_irf_drop(&mut self, rest: &str) -> Result<(), String> {
-        let want = rest.trim();
+        let names = split_names(rest);
         if let Some(ref key) = self.active_irf_key {
             if let Some(bucket) = self.irf_store.get_mut(key) {
-                bucket.remove(want);
+                for nm in names {
+                    bucket.remove(&nm);
+                }
             }
         }
         Ok(())

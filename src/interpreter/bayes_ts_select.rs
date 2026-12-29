@@ -1002,27 +1002,34 @@ impl Interpreter {
             if all_draws.is_empty() {
                 return Err(rc_err(498, "no posterior draws available for bayesirf"));
             }
-            let max_s = 250usize;
-            let stride = (all_draws.len() / max_s).max(1);
-            let sampled: Vec<&Vec<f64>> = all_draws.iter().step_by(stride).take(max_s).collect();
+            // Evaluate all posterior draws while caching the previous RWMH state
+            // so rejected repeats reuse the last computed IRFs without re-solving.
             let mut irf_d = vec![vec![vec![Vec::<f64>::new(); steps + 1]; m]; m];
             let mut warm_ss: Option<Vec<f64>> = None;
-            for th in sampled {
-                if let Ok(sol) = crate::dsge::solve_dsge(
-                    &ds.model,
-                    th,
-                    None,
-                    warm_ss.as_deref(),
-                    ds.steady_tol,
-                    ds.lintol,
-                ) {
-                    if !sol.stable {
-                        continue;
-                    }
-                    if ds.model.kind == crate::dsge::DsgeKind::Nonlinear {
-                        warm_ss = Some(sol.steady.clone());
-                    }
-                    let raw = crate::dsge::compute_irfs(&ds.model, &sol, steps);
+            let mut prev_th: Option<&[f64]> = None;
+            let mut prev_raw: Option<Vec<Vec<Vec<f64>>>> = None;
+            for th in &all_draws {
+                if prev_th != Some(th.as_slice()) {
+                    let solved = crate::dsge::solve_dsge(
+                        &ds.model,
+                        th,
+                        None,
+                        warm_ss.as_deref(),
+                        ds.steady_tol,
+                        ds.lintol,
+                    )
+                    .ok()
+                    .filter(|sol| sol.stable)
+                    .map(|sol| {
+                        if ds.model.kind == crate::dsge::DsgeKind::Nonlinear {
+                            warm_ss = Some(sol.steady.clone());
+                        }
+                        crate::dsge::compute_irfs(&ds.model, &sol, steps)
+                    });
+                    prev_th = Some(th.as_slice());
+                    prev_raw = solved;
+                }
+                if let Some(ref raw) = prev_raw {
                     for (si, sname) in ds.shock_names.iter().enumerate() {
                         if let Some(imp_i) = ds.var_names.iter().position(|v| v == sname) {
                             for (vi, _) in ds.var_names.iter().enumerate() {
@@ -1048,6 +1055,7 @@ impl Interpreter {
             let iset = BayesIrfSet {
                 name: irf_name.clone(),
                 endog: ds.var_names.clone(),
+                impulses: ds.shock_names.clone(),
                 order: ds.var_names.clone(),
                 steps,
                 clevel,
@@ -1166,6 +1174,7 @@ impl Interpreter {
         let iset = BayesIrfSet {
             name: irf_name.clone(),
             endog: vs.endog.clone(),
+            impulses: order.clone(),
             order,
             steps,
             clevel,
@@ -1322,7 +1331,11 @@ impl Interpreter {
         let nm = self.bayes_irf_sets.keys().next().cloned().unwrap_or_default();
         if let Some(iset) = self.bayes_irf_sets.get(&nm) {
             let imp_list: Vec<String> = if impulses.is_empty() {
-                iset.endog.iter().take(1).cloned().collect()
+                if !iset.impulses.is_empty() {
+                    iset.impulses.iter().take(1).cloned().collect()
+                } else {
+                    iset.endog.iter().take(1).cloned().collect()
+                }
             } else {
                 impulses
             };
@@ -1490,7 +1503,8 @@ impl Interpreter {
         seed_base: u64,
         quiet: bool,
     ) -> Result<(), String> {
-        let eq_strs = crate::dsge::split_parenthesized_eqs(eargs_main.trim())?;
+        let (eq_strs, qual_str) =
+            super::dsge_cmds::split_dsge_eqs_and_qualifiers(eargs_main.trim())?;
         let mut observed = Vec::new();
         let mut unobserved = Vec::new();
         let mut exostate = Vec::new();
@@ -1499,6 +1513,8 @@ impl Interpreter {
         let mut nodemean = false;
         let mut steady_tol = 1e-17_f64;
         let mut lintol = 1e-12_f64;
+        let mut cns_spec: Option<String> = None;
+        let mut from_spec: Option<String> = None;
         for tok in split_top_tokens(eopts_raw) {
             let low = tok.to_ascii_lowercase();
             if let Some(inner) = opt_paren(&tok, &["observed", "obs"]) {
@@ -1509,6 +1525,10 @@ impl Interpreter {
                 exostate = split_top_tokens(inner);
             } else if let Some(inner) = opt_paren(&tok, &["endostate", "endost"]) {
                 endostate = split_top_tokens(inner);
+            } else if let Some(inner) = opt_paren(&tok, &["constraints", "constraint", "cns", "c"]) {
+                cns_spec = Some(inner.to_string());
+            } else if let Some(inner) = opt_paren(&tok, &["from"]) {
+                from_spec = Some(inner.to_string());
             } else if low == "linearapprox" || low == "linapprox" {
                 linear_approx = true;
             } else if low == "nodemean" {
@@ -1541,11 +1561,32 @@ impl Interpreter {
             ));
         }
 
+        let mut base_theta = model.default_theta();
+        if let Some(ref fs) = from_spec {
+            self.apply_dsge_from(fs, &model, &mut base_theta)?;
+        }
+        let cns = if let Some(ref cs) = cns_spec {
+            self.build_dsge_constraints(cs, &model, &base_theta)?
+        } else {
+            crate::dsge::ConstraintSystem::unconstrained(&base_theta)
+        };
+        let p_tot = model.n_total_param();
+        let has_coupled_cns = cns
+            .cns_mat
+            .iter()
+            .any(|row| row[..p_tot].iter().filter(|&&c| c.abs() > 1e-12).count() > 1);
+        if has_coupled_cns {
+            return Err(rc_err(
+                198,
+                "coupled multi-parameter constraints are not supported in bayes: dsge",
+            ));
+        }
+
         let tvar = self
             .time_var
             .clone()
             .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
-        let y_data: Vec<Vec<Option<f64>>> = {
+        let (y_data, n): (Vec<Vec<Option<f64>>>, usize) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -1556,8 +1597,13 @@ impl Interpreter {
                 .iter()
                 .map(|nm| ds.column_index(nm))
                 .collect::<Result<Vec<_>, _>>()?;
+            let (_, quals) = split_qualifiers(&qual_str)?;
+            let mask_q = self.selected_mask(ds, &quals)?;
             let mut rows_info: Vec<(f64, Vec<Option<f64>>)> = Vec::new();
-            for r in 0..ds.row_count() {
+            for (r, &sel) in mask_q.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
                 let Some(tv) = ds.rows[r][t_col].as_number() else {
                     continue;
                 };
@@ -1576,9 +1622,10 @@ impl Interpreter {
             if rows_info.is_empty() {
                 return Err(rc_err(2000, "no observations"));
             }
-            rows_info.into_iter().map(|(_, v)| v).collect()
+            let n_obs = rows_info.len();
+            let (padded, _) = super::dsge_cmds::pad_ts_gaps(&rows_info, model.observed.len());
+            (padded, n_obs)
         };
-        let n = y_data.len();
         let nobs = model.observed.len();
         let mut means = vec![0.0; nobs];
         if !nodemean {
@@ -1635,6 +1682,24 @@ impl Interpreter {
         let mut prior_lines = Vec::with_capacity(p);
 
         for (j, nm) in model.param_names.iter().enumerate() {
+            if cns.is_fixed[j] {
+                let fv = cns.theta0[j];
+                let pr = BayesPrior::Fixed(fv);
+                prior_lines.push(format!("{{{nm}}} = {}", fmt_dsge_num(fv)));
+                params.push(BayesParam {
+                    full_name: nm.clone(),
+                    eq: Some(String::new()),
+                    short_name: nm.clone(),
+                    prior: pr.clone(),
+                    positive: false,
+                    init: Some(fv),
+                    displayed: true,
+                });
+                priors.push(pr);
+                init.push(fv);
+                positive.push(false);
+                continue;
+            }
             let pr = match_prior_for_param(nm, nm, &bopts.priors).ok_or_else(|| {
                 rc_err(198, format!("prior() required for DSGE parameter {{{nm}}}"))
             })?;
@@ -1644,8 +1709,12 @@ impl Interpreter {
                 .find(|(names, _)| names.iter().any(|x| x == nm))
                 .map(|(_, v)| *v)
                 .unwrap_or_else(|| {
-                    let di = pr.default_init();
-                    if di.is_finite() { di } else { 0.5 }
+                    if from_spec.is_some() && base_theta[j].is_finite() {
+                        base_theta[j]
+                    } else {
+                        let di = pr.default_init();
+                        if di.is_finite() { di } else { 0.5 }
+                    }
                 });
             prior_lines.push(format!("{{{nm}}} ~ {}", fmt_dsge_prior(&pr)));
             params.push(BayesParam {
@@ -1660,12 +1729,31 @@ impl Interpreter {
             priors.push(pr);
             init.push(iv);
             positive.push(false);
-            let _ = j;
         }
-        for s in &model.shocks {
+        for (sj, s) in model.shocks.iter().enumerate() {
+            let j = np + sj;
             let nm = format!("sd(e.{s})");
+            if cns.is_fixed[j] {
+                let fv = cns.theta0[j];
+                let pr = BayesPrior::Fixed(fv);
+                prior_lines.push(format!("{{{nm}}} = {}", fmt_dsge_num(fv)));
+                params.push(BayesParam {
+                    full_name: nm.clone(),
+                    eq: Some(String::new()),
+                    short_name: nm.clone(),
+                    prior: pr.clone(),
+                    positive: true,
+                    init: Some(fv),
+                    displayed: true,
+                });
+                priors.push(pr);
+                init.push(fv);
+                positive.push(true);
+                continue;
+            }
             let pr = match_prior_for_param(&nm, &nm, &bopts.priors)
                 .or_else(|| match_prior_for_param(&format!("/:{nm}"), &nm, &bopts.priors))
+                .or_else(|| match_prior_for_param(&format!("/{nm}"), &nm, &bopts.priors))
                 .unwrap_or(BayesPrior::InvGamma {
                     shape: bopts.igamma_shape,
                     scale: bopts.igamma_scale,
@@ -1675,7 +1763,13 @@ impl Interpreter {
                 .iter()
                 .find(|(names, _)| names.iter().any(|x| x == &nm))
                 .map(|(_, v)| *v)
-                .unwrap_or(1.0);
+                .unwrap_or_else(|| {
+                    if from_spec.is_some() && base_theta[j].is_finite() && base_theta[j] > 0.0 {
+                        base_theta[j]
+                    } else {
+                        1.0
+                    }
+                });
             prior_lines.push(format!("{{{nm}}} ~ {}", fmt_dsge_prior(&pr)));
             params.push(BayesParam {
                 full_name: nm.clone(),
@@ -1709,13 +1803,20 @@ impl Interpreter {
             for scale in [0.5, 0.8, 0.3, 1.0] {
                 let mut cand = init.clone();
                 for j in 0..np {
+                    if cns.is_fixed[j] {
+                        continue;
+                    }
                     if let BayesPrior::Uniform { lo, hi } = priors[j] {
                         cand[j] = 0.5 * (lo + hi) * scale;
                     } else if let BayesPrior::Beta { a, b } = priors[j] {
                         cand[j] = (a / (a + b)).clamp(0.05, 0.95);
                     }
                 }
-                cand[np..p].fill(1.0);
+                for (cj, &fixed) in cand[np..p].iter_mut().zip(&cns.is_fixed[np..p]) {
+                    if !fixed {
+                        *cj = 1.0;
+                    }
+                }
                 if crate::dsge::eval_dsge_ll(
                     &model,
                     &cand,
@@ -1752,9 +1853,9 @@ impl Interpreter {
             }
         }
 
-        // Construct parameter blocks honoring user `block(...)` specifications.
+        // Construct parameter blocks honoring user `block(...)` specs and excluding fixed params.
         let blocks: Vec<Vec<usize>> = if !bopts.custom_blocks.is_empty() {
-            let mut used = vec![false; p];
+            let mut used = cns.is_fixed.clone();
             let mut bs = Vec::new();
             for grp in &bopts.custom_blocks {
                 let mut b = Vec::new();
@@ -1781,7 +1882,7 @@ impl Interpreter {
             }
             bs
         } else {
-            (0..p).map(|i| vec![i]).collect()
+            (0..p).filter(|&i| !cns.is_fixed[i]).map(|i| vec![i]).collect()
         };
 
         let cfg = AmhConfig {
@@ -1791,10 +1892,13 @@ impl Interpreter {
             seed: seed_base,
             init_scale: 2.38,
         };
-        let mut warm_mcmc = warm_ss;
+        let warm_mcmc = warm_ss;
         let ch = run_amh(&init, &positive, &blocks, &cfg, None, |th| {
             let mut lp = 0.0_f64;
             for j in 0..p {
+                if cns.is_fixed[j] {
+                    continue;
+                }
                 if j >= np && th[j] <= 1e-6 {
                     return (f64::NEG_INFINITY, f64::NEG_INFINITY);
                 }
@@ -1804,13 +1908,15 @@ impl Interpreter {
                 }
                 lp += lj;
             }
+            // Keep `warm_mcmc` immutable so rejected proposals cannot drift steady-state branches.
+            let mut prop_warm = warm_mcmc.clone();
             match crate::dsge::eval_dsge_ll(
                 &model,
                 th,
                 &y_data,
                 &means,
                 None,
-                &mut warm_mcmc,
+                &mut prop_warm,
                 steady_tol,
                 lintol,
             ) {
