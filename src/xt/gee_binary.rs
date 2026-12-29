@@ -465,6 +465,7 @@ pub struct GeeInput {
     pub robust: bool,
     pub panel_cluster_ids: Option<Vec<usize>>,
     pub n_clusters: usize,
+    pub rgf: bool,
     pub max_iter: usize,
     pub tol: f64,
 }
@@ -1078,7 +1079,12 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
         } else {
             1.0
         };
-        sandwich_matrix(&bread, &meat, c_scale)
+        let rgf_scale = if inp.rgf && n_obs > p {
+            (n_obs.saturating_sub(1) as f64) / ((n_obs - p) as f64)
+        } else {
+            1.0
+        };
+        sandwich_matrix(&bread, &meat, c_scale * rgf_scale)
     } else {
         v_modelbased.clone()
     };

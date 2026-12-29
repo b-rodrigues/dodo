@@ -611,10 +611,12 @@ pub fn driscoll_kraay_vcov(
     let n = x.len();
     let p = x.first().map_or(0, Vec::len);
     // Group cross-sectional scores by sorted unique time values
-    let mut t_map: BTreeMap<i64, (f64, Vec<f64>)> = BTreeMap::new();
+    let mut t_map: BTreeMap<PanelKey, (f64, Vec<f64>)> = BTreeMap::new();
     for i in 0..n {
         let tv = time_vals[i];
-        let tk = (tv * 1e6).round() as i64;
+        let Some(tk) = PanelKey::from_num(tv) else {
+            continue;
+        };
         let entry = t_map.entry(tk).or_insert_with(|| (tv, vec![0.0; p]));
         let ei = resids[i];
         let row = &x[i];
@@ -1077,6 +1079,7 @@ pub enum XtregFeVce<'a> {
         kernel: HacKernel,
         lag: Option<usize>,
         use_opt: bool,
+        opt_tuning: Option<f64>,
         delta: f64,
     },
 }
@@ -1412,6 +1415,7 @@ pub fn fit_xtreg_fe_engine(
             kernel,
             lag,
             use_opt,
+            opt_tuning,
             delta,
         } => {
             let (v, chosen_lag, t_len) = driscoll_kraay_vcov(
@@ -1424,7 +1428,7 @@ pub fn fit_xtreg_fe_engine(
                 kernel,
                 lag,
                 use_opt,
-                None,
+                opt_tuning,
                 delta,
             );
             (v, t_len.saturating_sub(1).max(1), None, Some(chosen_lag))
@@ -3589,11 +3593,13 @@ pub fn fit_xtpcse_engine(
     let r2 = if tss > 0.0 { (1.0 - rss / tss).clamp(0.0, 1.0) } else { 0.0 };
 
     // Time lookup per panel for matched-period covariance
-    let mut panel_time_map: Vec<BTreeMap<i64, usize>> = Vec::with_capacity(n_g);
+    let mut panel_time_map: Vec<BTreeMap<PanelKey, usize>> = Vec::with_capacity(n_g);
     for (_, g) in &groups {
         let mut m = BTreeMap::new();
         for &i in g {
-            m.insert((time_vals[i] * 1e6).round() as i64, i);
+            if let Some(tk) = PanelKey::from_num(time_vals[i]) {
+                m.insert(tk, i);
+            }
         }
         panel_time_map.push(m);
     }
@@ -3637,8 +3643,8 @@ pub fn fit_xtpcse_engine(
         }
         XtglsPanelsMode::Correlated => {
             // Common time periods (casewise) if !pairwise && !balanced
-            let common_t: Option<Vec<i64>> = if !pairwise && !balanced {
-                let mut ts: Vec<i64> = panel_time_map[0].keys().copied().collect();
+            let common_t: Option<Vec<PanelKey>> = if !pairwise && !balanced {
+                let mut ts: Vec<PanelKey> = panel_time_map[0].keys().cloned().collect();
                 ts.retain(|t| panel_time_map.iter().all(|m| m.contains_key(t)));
                 if ts.is_empty() {
                     return Err(crate::errors::rc_err(
@@ -3673,10 +3679,10 @@ pub fn fit_xtpcse_engine(
                 }
             }
             // X' Omega X summing over all unique time periods
-            let mut all_t: BTreeMap<i64, Vec<(usize, usize)>> = BTreeMap::new();
+            let mut all_t: BTreeMap<PanelKey, Vec<(usize, usize)>> = BTreeMap::new();
             for (gi, m) in panel_time_map.iter().enumerate() {
-                for (&t, &obs) in m {
-                    all_t.entry(t).or_default().push((gi, obs));
+                for (t, &obs) in m {
+                    all_t.entry(t.clone()).or_default().push((gi, obs));
                 }
             }
             let mut meat = vec![vec![0.0; p]; p];

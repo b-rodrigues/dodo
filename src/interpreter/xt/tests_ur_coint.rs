@@ -858,6 +858,15 @@ impl Interpreter {
                 if trend && noconstant {
                     return Err(rc_err(198, "trend and noconstant may not be combined"));
                 }
+                if drift && use_pperron {
+                    return Err(rc_err(198, "option drift not allowed with pperron"));
+                }
+                if drift && (trend || noconstant) {
+                    return Err(rc_err(
+                        198,
+                        "option drift may not be combined with trend or noconstant",
+                    ));
+                }
                 let det = if noconstant {
                     DetSpec::NoConstant
                 } else if trend {
@@ -865,13 +874,14 @@ impl Interpreter {
                 } else {
                     DetSpec::Constant
                 };
+                let delta = self.resolve_xt_delta();
                 let (mut panels, _) =
                     self.extract_panel_series(&varname, &[], &qualifiers, false, false)?;
                 if demean {
                     cross_sectional_demean(&mut panels);
                 }
-                let res =
-                    run_fisher(&panels, use_pperron, det, drift, lags).map_err(|e| rc_err(498, e))?;
+                let res = run_fisher(&panels, use_pperron, det, drift, lags, delta)
+                    .map_err(|e| rc_err(498, e))?;
 
                 if !quiet {
                     println!("Fisher-type unit-root test for {varname}");

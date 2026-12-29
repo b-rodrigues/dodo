@@ -137,6 +137,8 @@ pub struct XtivregOutput {
     pub r2_o: f64,
     pub chi2: f64,
     pub chi2_p: f64,
+    pub fn_val: Option<f64>,
+    pub fn_p: Option<f64>,
     pub f_f: Option<f64>,
     pub f_fp: Option<f64>,
     pub corr: f64,
@@ -228,6 +230,7 @@ pub fn fit_xtivreg_engine(
     model: XtivregModel,
     nosa: bool,
     robust: bool,
+    small: bool,
     cluster_keys: Option<&[PanelKey]>,
 ) -> Result<XtivregOutput, String> {
     let n = y.len();
@@ -453,6 +456,12 @@ pub fn fit_xtivreg_engine(
             };
             // Note: in Stata xtivreg, fe, Header Wald chi2(k) = b' V_b^{-1} b where b is full slope vector!
             // Actually check test-027 Ex 1: Wald chi2(4) = 147926.58 (uncentered b'V^-1 b or centered? Check!).
+            let (fn_val, fn_p) = if small && df_m > 0 && df_rz > 0 {
+                let fv = chi2 / (df_m as f64);
+                (Some(fv), Some(f_sf(fv, df_m as f64, df_rz as f64)))
+            } else {
+                (None, None)
+            };
             Ok(XtivregOutput {
                 model: "fe",
                 coefs,
@@ -473,6 +482,8 @@ pub fn fit_xtivreg_engine(
                 r2_o,
                 chi2,
                 chi2_p,
+                fn_val,
+                fn_p,
                 f_f: Some(f_f),
                 f_fp: Some(f_fp),
                 corr,
@@ -489,6 +500,13 @@ pub fn fit_xtivreg_engine(
             let (r2_w, r2_b, r2_o) = r2_wbo_xtiv(y, z_reg, &coefs[..k], &groups);
             let slopes: Vec<usize> = (0..k).filter(|&j| !omitted[j]).collect();
             let (chi2, df_m, chi2_p) = wald_zero_subset(&coefs, &vcov, &slopes);
+            let df_rz_be = n_g.saturating_sub(rank);
+            let (fn_val, fn_p) = if small && df_m > 0 && df_rz_be > 0 {
+                let fv = chi2 / (df_m as f64);
+                (Some(fv), Some(f_sf(fv, df_m as f64, df_rz_be as f64)))
+            } else {
+                (None, None)
+            };
             Ok(XtivregOutput {
                 model: "be",
                 coefs,
@@ -502,13 +520,15 @@ pub fn fit_xtivreg_engine(
                 g_max,
                 df_m,
                 df_a: 0,
-                df_rz: n_g.saturating_sub(rank),
+                df_rz: df_rz_be,
                 rank,
                 r2_w,
                 r2_b,
                 r2_o,
                 chi2,
                 chi2_p,
+                fn_val,
+                fn_p,
                 f_f: None,
                 f_fp: None,
                 corr: 0.0,
@@ -626,6 +646,13 @@ pub fn fit_xtivreg_engine(
             let (r2_w, r2_b, r2_o) = r2_wbo_xtiv(y, z_reg, &coefs[..k], &groups);
             let slopes: Vec<usize> = (0..k).filter(|&j| !omitted[j]).collect();
             let (chi2, df_m, chi2_p) = wald_zero_subset(&coefs, &vcov, &slopes);
+            let df_rz_re = if small { n.saturating_sub(rank) } else { 0 };
+            let (fn_val, fn_p) = if small && df_m > 0 && df_rz_re > 0 {
+                let fv = chi2 / (df_m as f64);
+                (Some(fv), Some(f_sf(fv, df_m as f64, df_rz_re as f64)))
+            } else {
+                (None, None)
+            };
             Ok(XtivregOutput {
                 model: if matches!(model, XtivregModel::Ec2sls) {
                     "ec2sls"
@@ -643,13 +670,15 @@ pub fn fit_xtivreg_engine(
                 g_max,
                 df_m,
                 df_a: 0,
-                df_rz: 0,
+                df_rz: df_rz_re,
                 rank,
                 r2_w,
                 r2_b,
                 r2_o,
                 chi2,
                 chi2_p,
+                fn_val,
+                fn_p,
                 f_f: None,
                 f_fp: None,
                 corr: 0.0,
@@ -708,6 +737,12 @@ pub fn fit_xtivreg_engine(
             let (chi2, df_m, chi2_p) = wald_zero_subset(&coefs, &vcov, &slopes);
             let df_e = n_clust.map(|g| g.saturating_sub(1).max(1)).unwrap_or(df_r);
             let sigma_e = (rss / (df_e as f64)).sqrt();
+            let (fn_val, fn_p) = if small && df_m > 0 && df_r > 0 {
+                let fv = chi2 / (df_m as f64);
+                (Some(fv), Some(f_sf(fv, df_m as f64, df_r as f64)))
+            } else {
+                (None, None)
+            };
             Ok(XtivregOutput {
                 model: "fd",
                 coefs,
@@ -728,6 +763,8 @@ pub fn fit_xtivreg_engine(
                 r2_o: 0.0,
                 chi2,
                 chi2_p,
+                fn_val,
+                fn_p,
                 f_f: None,
                 f_fp: None,
                 corr: 0.0,

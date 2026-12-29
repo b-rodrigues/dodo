@@ -1954,6 +1954,28 @@ impl Interpreter {
         for name in names {
             dataset.drop_variable(&name)?;
         }
+        if let Some(ref tv) = self.time_var.clone() {
+            if dataset.variable_index(tv).is_none() {
+                self.time_var = None;
+                dataset.characteristics.retain(|ch| {
+                    !matches!(
+                        ch.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) || !matches!(ch.name(), "_TStvar" | "tis" | "_TSdelta")
+                });
+            }
+        }
+        if let Some(ref pv) = self.panel_var.clone() {
+            if dataset.variable_index(pv).is_none() {
+                self.panel_var = None;
+                dataset.characteristics.retain(|ch| {
+                    !matches!(
+                        ch.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) || !matches!(ch.name(), "_TSpanel" | "iis")
+                });
+            }
+        }
         Ok(())
     }
 
@@ -1991,7 +2013,30 @@ impl Interpreter {
         if keep_indices.is_empty() {
             return Err(rc_err(111, "no variables found"));
         }
-        dataset.retain_variables(&keep_indices)
+        dataset.retain_variables(&keep_indices)?;
+        if let Some(ref tv) = self.time_var.clone() {
+            if dataset.variable_index(tv).is_none() {
+                self.time_var = None;
+                dataset.characteristics.retain(|ch| {
+                    !matches!(
+                        ch.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) || !matches!(ch.name(), "_TStvar" | "tis" | "_TSdelta")
+                });
+            }
+        }
+        if let Some(ref pv) = self.panel_var.clone() {
+            if dataset.variable_index(pv).is_none() {
+                self.panel_var = None;
+                dataset.characteristics.retain(|ch| {
+                    !matches!(
+                        ch.target(),
+                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                    ) || !matches!(ch.name(), "_TSpanel" | "iis")
+                });
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn count_rows(&mut self, rest: &str) -> Result<usize, String> {
@@ -4527,7 +4572,7 @@ impl Interpreter {
                         };
                         ops.push((ch, ord));
                     }
-                    if valid_chain && !ops.is_empty() && dataset.variable_index(base_name).is_some() {
+                    if valid_chain && !ops.is_empty() && dataset.column_index(base_name).is_ok() {
                         let base_col = dataset.column_index(base_name)?;
                         let fmt = dataset.variables[base_col].format.clone();
                         let delta = self.resolve_xt_delta();

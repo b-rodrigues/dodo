@@ -2071,28 +2071,32 @@ impl Interpreter {
             })
         };
         let z_crit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0)).max(1e-9);
-        let freq_irf: Vec<Vec<Vec<(f64, f64)>>> = iset
-            .irf
-            .iter()
-            .map(|imp_v| {
-                imp_v
-                    .iter()
-                    .map(|resp_v| {
-                        resp_v
-                            .iter()
-                            .map(|&(est, lo, hi)| (est, ((hi - lo) / (2.0 * z_crit)).max(0.0)))
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect();
+        #[allow(clippy::type_complexity)]
+        let to_freq = |arr: &[Vec<Vec<(f64, f64, f64)>>]| -> irf_cmds::IrfGrid {
+            arr.iter()
+                .map(|imp_v| {
+                    imp_v
+                        .iter()
+                        .map(|resp_v| {
+                            resp_v
+                                .iter()
+                                .map(|&(est, lo, hi)| (est, ((hi - lo) / (2.0 * z_crit)).max(0.0)))
+                                .collect()
+                        })
+                        .collect()
+                })
+                .collect()
+        };
         let freq_iset = irf_cmds::FreqIrfSet {
             name: irf_name.clone(),
             impulses: iset.depvars.clone(),
             responses: iset.depvars.clone(),
             steps: iset.steps,
             clevel: self.level,
-            irf: freq_irf,
+            irf: to_freq(&iset.irf),
+            oirf: Some(to_freq(&iset.oirf)),
+            cirf: Some(to_freq(&iset.cirf)),
+            coirf: Some(to_freq(&iset.coirf)),
         };
         self.irf_store
             .entry(store_key)

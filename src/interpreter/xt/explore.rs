@@ -497,7 +497,8 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let pcol = ds.column_index(&pvar)?;
             let tcol = match &tvar {
-                Some(tv) => Some(ds.column_index(tv)?),
+                Some(tv) if tvar_opt.is_some() => Some(ds.column_index(tv)?),
+                Some(tv) => ds.variable_index(tv),
                 None => None,
             };
             let mask = self.selected_mask(ds, &qualifiers)?;
@@ -845,7 +846,8 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let pcol = ds.column_index(&pvar)?;
             let tcol = match &tvar {
-                Some(tv) => Some(ds.column_index(tv)?),
+                Some(tv) if tvar_opt.is_some() => Some(ds.column_index(tv)?),
+                Some(tv) => ds.variable_index(tv),
                 None => None,
             };
             let vcol = ds.column_index(&vars[0])?;
@@ -1169,6 +1171,29 @@ impl Interpreter {
                         }
                     })
                     .collect();
+                let mut kept_names: Vec<String> = Vec::new();
+                if !var_str.trim().is_empty() {
+                    kept_names.push(ds.variables[pcol].name.clone());
+                    if let Some(tc) = tcol {
+                        let tn = ds.variables[tc].name.clone();
+                        if !kept_names.iter().any(|n| n.eq_ignore_ascii_case(&tn)) {
+                            kept_names.push(tn);
+                        }
+                    }
+                    for &c in &target_cols {
+                        let nm = ds.variables[c].name.clone();
+                        if !kept_names.iter().any(|n| n.eq_ignore_ascii_case(&nm)) {
+                            kept_names.push(nm);
+                        }
+                    }
+                    if kept_names.iter().any(|n| n.eq_ignore_ascii_case(&constant_name)) {
+                        return Err(rc_err(
+                            110,
+                            format!("variable {constant_name} already defined"),
+                        ));
+                    }
+                    kept_names.push(constant_name.clone());
+                }
                 let _ = out.drop_variable(&constant_name);
                 out.add_variable(constant_name.clone(), VariableType::Double, const_vals)?;
                 // Keep only rows in complete sample (matching Stata's xtdata, re behavior)
@@ -1180,23 +1205,11 @@ impl Interpreter {
                         keep
                     });
                 }
-                if !var_str.trim().is_empty() {
-                    let mut keep_cols = vec![pcol];
-                    if let Some(tc) = tcol {
-                        if !keep_cols.contains(&tc) {
-                            keep_cols.push(tc);
-                        }
-                    }
-                    for &c in &target_cols {
-                        if !keep_cols.contains(&c) {
-                            keep_cols.push(c);
-                        }
-                    }
-                    if let Some(cc) = out.variable_index(&constant_name) {
-                        if !keep_cols.contains(&cc) {
-                            keep_cols.push(cc);
-                        }
-                    }
+                if !kept_names.is_empty() {
+                    let keep_cols: Vec<usize> = kept_names
+                        .iter()
+                        .filter_map(|nm| out.variable_index(nm))
+                        .collect();
                     out.retain_variables(&keep_cols)?;
                 }
                 thetas.sort_by(|a, b| a.total_cmp(b));
@@ -1204,7 +1217,16 @@ impl Interpreter {
             (out, thetas)
         };
 
-        let (new_ds, thetas) = new_ds_and_theta;
+        let (mut new_ds, thetas) = new_ds_and_theta;
+        if is_be {
+            self.time_var = None;
+            new_ds.characteristics.retain(|ch| {
+                !matches!(
+                    ch.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) || !matches!(ch.name(), "_TStvar" | "tis" | "_TSdelta")
+            });
+        }
         self.dataset = Some(new_ds);
         self.data_changed = true;
         if is_re && !quiet && !thetas.is_empty() {

@@ -315,6 +315,11 @@ fn parse_dkraay_spec(raw: &str) -> Result<(HacKernel, Option<usize>, bool, Optio
     if toks.is_empty() {
         return Ok((HacKernel::Bartlett, None, true, None));
     }
+    if toks.len() == 1 {
+        if let Ok(fixed_lag) = toks[0].parse::<usize>() {
+            return Ok((HacKernel::Bartlett, Some(fixed_lag), false, None));
+        }
+    }
     let kl = toks[0].to_ascii_lowercase();
     let kernel = if kl == "bartlett" || kl == "nwest" || kl == "nw" || kl == "neweywest" {
         HacKernel::Bartlett
@@ -694,12 +699,13 @@ impl Interpreter {
         let out = if is_be {
             fit_xtreg_be_engine(&y, &x, &pkeys, wls)?
         } else if is_fe {
-            let fe_vce = if let Some((kernel, lag, use_opt, _opt_tuning)) = dkraay_spec {
+            let fe_vce = if let Some((kernel, lag, use_opt, opt_tuning)) = dkraay_spec {
                 XtregFeVce::Dkraay {
                     time_vals: &tvals,
                     kernel,
                     lag,
                     use_opt,
+                    opt_tuning,
                     delta: self.resolve_xt_delta(),
                 }
             } else if eff_cluster_var.is_some() {
@@ -775,6 +781,9 @@ impl Interpreter {
         ];
         if let Some(ref tv) = time_var {
             extra.push(("tvar".to_string(), Cell::String(tv.clone())));
+        }
+        if is_re && use_sa {
+            extra.push(("sa".to_string(), Cell::String("sa".to_string())));
         }
         if let Some(f) = out.f_stat {
             extra.push(("F".to_string(), Cell::Number(f)));
@@ -1188,7 +1197,9 @@ impl Interpreter {
                         HacKernel::QuadraticSpectral => "Quadratic spectral",
                     };
                     println!("Driscoll-Kraay VCE: {k_name} kernel with {lag} lags");
-                    println!("Driscoll-Kraay lags: Chosen by Newey-West method");
+                    if dkraay_spec.is_some_and(|s| s.2) {
+                        println!("Driscoll-Kraay lags: Chosen by Newey-West method");
+                    }
                 }
                 if let Some((ref anames, _, ref alevels)) = abs_data {
                     println!();
@@ -1261,6 +1272,19 @@ impl Interpreter {
             .last_regression
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let active_cmd = self
+            .e_results
+            .get("cmd")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+            .unwrap_or("");
+        let active_model = self
+            .e_results
+            .get("model")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+            .unwrap_or("");
+        if active_cmd != "xtreg" || active_model != "re" {
+            return Err(rc_err(301, "xttest0 only valid after xtreg, re"));
+        }
         let ivar = self
             .e_results
             .get("ivar")
@@ -1356,6 +1380,36 @@ impl Interpreter {
             .last_regression
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let active_cmd = self
+            .e_results
+            .get("cmd")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+            .unwrap_or("");
+        let active_model = self
+            .e_results
+            .get("model")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+            .unwrap_or("");
+        if active_cmd != "xtreg" || !matches!(active_model, "re" | "cre" | "fe") {
+            return Err(rc_err(321, "estat mundlak not valid after this estimation command"));
+        }
+        let absvar_nonempty = self
+            .e_results
+            .get("absvar")
+            .and_then(|c| if let Cell::String(s) = c { Some(!s.trim().is_empty()) } else { None })
+            .unwrap_or(false);
+        if absvar_nonempty {
+            return Err(rc_err(321, "estat mundlak not allowed with absorb()"));
+        }
+        let active_vce = self
+            .e_results
+            .get("vce")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.to_ascii_lowercase()) } else { None })
+            .unwrap_or_default();
+        if matches!(active_vce.as_str(), "dkraay" | "hc2" | "hc3") {
+            return Err(rc_err(321, "estat mundlak not allowed with this VCE"));
+        }
+        let use_sa = self.e_results.contains_key("sa");
         let ivar = self
             .e_results
             .get("ivar")
@@ -1424,7 +1478,7 @@ impl Interpreter {
             } else {
                 None
             };
-            let cre = fit_xtreg_cre_engine(&y, &x, &pkeys, false, ck_opt)?;
+            let cre = fit_xtreg_cre_engine(&y, &x, &pkeys, use_sa, ck_opt)?;
             (
                 cre.chi2_mundlak.unwrap_or(0.0),
                 cre.df_mundlak.unwrap_or(0),
@@ -2718,6 +2772,7 @@ impl Interpreter {
             // Helper to materialize a single token (TS op or plain var) into a column of work_ds
             let mut ts_col_map: HashMap<String, String> = HashMap::new();
             let mut ts_disp_map: HashMap<String, String> = HashMap::new();
+            let mut tmp_col_to_base_col: HashMap<usize, usize> = HashMap::new();
             let mut ensure_token = |tok: &str, apply_d: bool| -> Result<(String, String), String> {
                 if tok.contains('#') || (tok.contains('.') && crate::dataset::parse_ts_op(tok).is_none()) {
                     return Ok((tok.to_string(), tok.to_string()));
@@ -2763,7 +2818,9 @@ impl Interpreter {
                         };
                         vals.push(v);
                     }
+                    let tmp_idx = work_ds.variables.len();
                     work_ds.add_variable(tmp.clone(), VariableType::Double, vals)?;
+                    tmp_col_to_base_col.insert(tmp_idx, bcol);
                     added_tmps.push(tmp.clone());
                     ts_col_map.insert(disp.clone(), tmp.clone());
                     ts_disp_map.insert(tmp.clone(), disp.clone());
@@ -2784,7 +2841,9 @@ impl Interpreter {
                             &work_ds, r, Some(&panel_var), tv_for_ts.as_deref(), bcol, 'D', 1,
                         )?);
                     }
+                    let tmp_idx = work_ds.variables.len();
                     work_ds.add_variable(tmp.clone(), VariableType::Double, vals)?;
+                    tmp_col_to_base_col.insert(tmp_idx, bcol);
                     added_tmps.push(tmp.clone());
                     ts_col_map.insert(disp.clone(), tmp.clone());
                     ts_disp_map.insert(tmp.clone(), disp.clone());
@@ -2929,11 +2988,36 @@ impl Interpreter {
                 fd_level_toks.push(t.clone());
             }
             let _ = (&excl_disp, &endog_disp);
+            fn remap_design_term_cols(term: &mut DesignTerm, map: &HashMap<usize, usize>) {
+                match term {
+                    DesignTerm::Continuous(c) => {
+                        if let Some(&b) = map.get(c) {
+                            *c = b;
+                        }
+                    }
+                    DesignTerm::Indicator { col, .. } => {
+                        if let Some(&b) = map.get(col) {
+                            *col = b;
+                        }
+                    }
+                    DesignTerm::Product(parts) => {
+                        for p in parts {
+                            remap_design_term_cols(p, map);
+                        }
+                    }
+                }
+            }
+            let mut z_terms_base = z_terms;
+            if !tmp_col_to_base_col.is_empty() {
+                for t in &mut z_terms_base {
+                    remap_design_term_cols(t, &tmp_col_to_base_col);
+                }
+            }
             (
                 orig_dep_col,
                 orig_dep_name,
                 z_names,
-                z_terms,
+                z_terms_base,
                 z_names_raw,
                 exp_endog,
                 exog_all_names,
@@ -2955,7 +3039,7 @@ impl Interpreter {
             None
         };
         let mut out = fit_xtivreg_engine(
-            &y, &z_reg, &x_inst, &pkeys, model, nosa, robust, ck_opt,
+            &y, &z_reg, &x_inst, &pkeys, model, nosa, robust, small, ck_opt,
         )?;
         // For `xtivreg, fd`, compute level-scale R2 (within/between/overall), sigma_u, corr(u_i, Xb), and rho.
         if matches!(model, XtivregModel::Fd) {
@@ -3053,12 +3137,20 @@ impl Interpreter {
             ("r2_o".to_string(), Cell::Number(out.r2_o)),
             ("chi2".to_string(), Cell::Number(out.chi2)),
             ("chi2_p".to_string(), Cell::Number(out.chi2_p)),
-            ("p".to_string(), Cell::Number(out.chi2_p)),
+            ("p".to_string(), Cell::Number(out.fn_p.unwrap_or(out.chi2_p))),
             ("corr".to_string(), Cell::Number(out.corr)),
             ("sigma_u".to_string(), Cell::Number(out.sigma_u)),
             ("sigma_e".to_string(), Cell::Number(out.sigma_e)),
             ("rho".to_string(), Cell::Number(out.rho)),
         ];
+        if small {
+            extra.retain(|(k, _)| k != "chi2" && k != "chi2_p");
+            extra.push(("small".to_string(), Cell::String("small".to_string())));
+            extra.push(("df_r".to_string(), Cell::Number(out.df_rz as f64)));
+            if let Some(fv) = out.fn_val {
+                extra.push(("F".to_string(), Cell::Number(fv)));
+            }
+        }
         if let Some(ref tv) = time_var {
             extra.push(("tvar".to_string(), Cell::String(tv.clone())));
         }
@@ -3127,17 +3219,25 @@ impl Interpreter {
                     coef_table::fmt_int_commas(out.g_max)
                 );
                 println!();
+                let (stat_lbl, stat_val, p_lbl, p_val) = if let (true, Some(fv), Some(fp)) = (small, out.fn_val, out.fn_p) {
+                    (format!("F({},{})", out.df_m, out.df_rz), fv, "F", fp)
+                } else {
+                    (format!("Wald chi2({})", out.df_m), out.chi2, "chi2", out.chi2_p)
+                };
                 println!(
                     "{:<48}{:<18}= {:>10.2}",
-                    "",
-                    format!("Wald chi2({})", out.df_m),
-                    out.chi2
+                    "", stat_lbl, stat_val
                 );
                 println!(
                     "{mid:<48}Prob > {:<11}= {:>10.4}",
-                    "chi2", out.chi2_p
+                    p_lbl, p_val
                 );
             } else {
+                let (stat_lbl, stat_val, p_val) = if let (true, Some(fv), Some(fp)) = (small, out.fn_val, out.fn_p) {
+                    (format!("F({},{})", out.df_m, out.df_rz), fv, fp)
+                } else {
+                    (format!("Wald chi2({})", out.df_m), out.chi2, out.chi2_p)
+                };
                 self.print_xt_r2_header(
                     title,
                     out.n_obs,
@@ -3149,10 +3249,10 @@ impl Interpreter {
                     out.g_min,
                     out.g_avg,
                     out.g_max,
-                    &format!("Wald chi2({})", out.df_m),
-                    out.chi2,
+                    &stat_lbl,
+                    stat_val,
                     &mid,
-                    out.chi2_p,
+                    p_val,
                 );
             }
             if let Some(nc) = out.n_clust {
@@ -3160,14 +3260,19 @@ impl Interpreter {
                 println!("(Std. err. adjusted for {nc} clusters in {cv})");
             }
             let alpha = 1.0 - self.level / 100.0;
-            let crit = normal_inv_cdf(1.0 - alpha / 2.0);
+            let use_t = small && out.df_rz > 0;
+            let crit = if use_t {
+                crate::regression::t_inv_cdf(1.0 - alpha / 2.0, out.df_rz as f64)
+            } else {
+                normal_inv_cdf(1.0 - alpha / 2.0)
+            };
             println!("{}", "-".repeat(78));
             println!(
                 "{dep_name_disp:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
                 "Coefficient",
                 "Std. err.",
-                "z",
-                "P>|z|",
+                if use_t { "t" } else { "z" },
+                if use_t { "P>|t|" } else { "P>|z|" },
                 coef_table::fmt_level(self.level)
             );
             println!("{}", "-".repeat(78));
@@ -3181,7 +3286,11 @@ impl Interpreter {
                 let b = out.coefs[j];
                 let se = out.ses[j];
                 let z = if se > 0.0 { b / se } else { 0.0 };
-                let pv = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
+                let pv = if use_t {
+                    crate::regression::t_two_sided_p(z.abs(), out.df_rz as f64)
+                } else {
+                    2.0 * (1.0 - crate::regression::normal_cdf(z.abs()))
+                };
                 print_coef_row(&lbl, b, se, z, pv, b - crit * se, b + crit * se);
             }
             println!("{}", "-".repeat(78));
@@ -3220,10 +3329,10 @@ impl Interpreter {
             r2: out.r2_w,
             r2_a: out.r2_w,
             rmse: out.sigma_e,
-            f_stat: out.f_f,
+            f_stat: if small { out.fn_val } else { out.f_f },
             ll: None,
             ll_0: None,
-            chi2: Some(out.chi2),
+            chi2: if small { None } else { Some(out.chi2) },
             r2_p: None,
             rank: out.rank,
             vce: if robust { VceMode::Robust } else { VceMode::Ols },
@@ -4289,8 +4398,37 @@ impl Interpreter {
         Ok(true)
     }
 
+    /// Return true when a term name (or any `#`-separated factor) carries a Stata TS operator.
+    fn term_has_ts_op(name: &str) -> bool {
+        name.split('#').any(|part| {
+            let clean = part
+                .split_once('.')
+                .and_then(|(pfx, rest)| {
+                    if pfx.eq_ignore_ascii_case("c") {
+                        Some(rest)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(part);
+            if crate::dataset::parse_ts_op(clean).is_some() {
+                return true;
+            }
+            if let Some((op, _)) = clean.split_once('.') {
+                let up = op.to_ascii_uppercase();
+                let mut bytes = up.bytes();
+                if matches!(bytes.next(), Some(b'L' | b'F' | b'D' | b'S'))
+                    && bytes.all(|b| b.is_ascii_digit() || matches!(b, b'L' | b'F' | b'D' | b'S'))
+                {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
     /// Materialize TS-operator columns on a temporary dataset clone when `margins`
-    /// runs after `xtivreg, fd` so `reg.terms` resolve against valid columns.
+    /// or `estat summarize` runs after `xtivreg`, `xtabond`/`xtdpd`/`xtdpdsys`, or `xtreg, cre`.
     pub(in crate::interpreter) fn prepare_xt_ts_dataset_for_margins(
         &self,
         reg: &mut FittedRegression,
@@ -4313,7 +4451,9 @@ impl Interpreter {
             .unwrap_or("");
         let is_cre = cmd == "xtreg" && model == "cre" && reg.coefs.len() == 2 * reg.terms.len() + 1;
         let is_dpd = matches!(cmd, "xtabond" | "xtdpd" | "xtdpdsys");
-        if !(cmd == "xtivreg" && model == "fd") && !is_dpd && !is_cre {
+        let is_xtiv_fd = cmd == "xtivreg" && model == "fd";
+        let is_xtiv_ts = cmd == "xtivreg" && reg.term_names.iter().any(|n| Self::term_has_ts_op(n));
+        if !is_xtiv_fd && !is_xtiv_ts && !is_dpd && !is_cre {
             return Ok(None);
         }
         let ivar = self
@@ -4386,6 +4526,20 @@ impl Interpreter {
             }
             reg.noconstant = false;
             return Ok(Some(ds));
+        }
+        if is_xtiv_fd {
+            if let Some((op, ord, base)) = crate::dataset::parse_ts_op(&reg.depvar_name) {
+                let bcol = ds.column_index(base)?;
+                let mut v = Vec::with_capacity(n);
+                for r in 0..n {
+                    v.push(crate::dataset::eval_ts_op(
+                        &ds, r, Some(&ivar), tvar.as_deref(), bcol, op, ord,
+                    )?);
+                }
+                let dep_idx = ds.variables.len();
+                ds.add_variable("__xtm_dep_ts".to_string(), VariableType::Double, v)?;
+                reg.depvar_col = dep_idx;
+            }
         }
         let k = reg.terms.len();
         for j in 0..k {

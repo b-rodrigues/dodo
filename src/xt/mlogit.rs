@@ -98,7 +98,7 @@ pub struct XtmlogitReResult {
     pub sigma_u: Vec<Vec<f64>>,         // r x r covariance matrix of random effects
     pub chol_l: Vec<Vec<f64>>,          // n_re_dims x n_re_dims (or r x n_re_dims) mapping psi -> u
     pub eb_u: Vec<Vec<f64>>,            // [n_panels][r] empirical Bayes posterior mean u_hat_i
-    pub obs_scores: Vec<Vec<f64>>,      // [n_obs][r * p_x + k_var]
+    pub obs_scores: Vec<Vec<f64>>,      // [n_obs][r] equation-level scores d ll_i / d eta_{it}^{(k)}
     pub ll: f64,
     pub ll_c: f64,
     pub chi2: f64,
@@ -132,7 +132,7 @@ pub struct XtmlogitFeResult {
     pub theta: Vec<f64>,           // flattened [beta_0..., beta_{r-1}...]
     pub vcov: Vec<Vec<f64>>,
     pub ses: Vec<f64>,
-    pub obs_scores: Vec<Vec<f64>>, // [n_obs][r * p_x]
+    pub obs_scores: Vec<Vec<f64>>, // [n_obs][r] equation-level scores d ll_i / d eta_{it}^{(k)}
     pub ll: f64,
     pub ll_0: f64,
     pub chi2: f64,
@@ -728,7 +728,7 @@ fn eval_xtmlogit_re_lg(
 
     // Precompute dL / d(var_theta[s]) via exact formula (or tiny central diff for exchangeable)
     let mut dl_dv: Vec<Vec<Vec<f64>>> = Vec::new();
-    if need_grad {
+    if need_grad || need_panel_scores {
         dl_dv = Vec::with_capacity(k_var);
         for s in 0..k_var {
             let h = 1e-7 * (1.0 + var_theta[s].abs());
@@ -1280,37 +1280,111 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
             }
         }
     }
-    let mut obs_scores = vec![vec![0.0_f64; p_beta]; inp.n_obs];
+    let m_tot = nodes.len();
+    let mut obs_scores = vec![vec![0.0_f64; r]; inp.n_obs];
+    let mut psi_all = vec![vec![0.0_f64; dim]; m_tot];
+    let mut u_all = vec![vec![0.0_f64; r]; m_tot];
+    let mut lterms = vec![0.0_f64; m_tot];
     let mut etas = vec![0.0_f64; r];
     for (pi, rows) in inp.panels.iter().enumerate() {
-        let um = &eb_u[pi];
-        for &row in rows {
+        let t_len = rows.len();
+        let mut row_eta0 = vec![vec![0.0_f64; r]; t_len];
+        for (li, &row) in rows.iter().enumerate() {
             let x = &inp.x_mat[row];
-            let mut mx = 0.0_f64;
             for k in 0..r {
                 let off = k * p_x;
-                let mut e = um[k];
+                let mut e = 0.0;
                 for j in 0..p_x {
                     e += x[j] * theta[off + j];
                 }
-                etas[k] = e;
-                if e > mx {
-                    mx = e;
+                row_eta0[li][k] = e;
+            }
+        }
+        let ad = &adapts[pi];
+        let ldet = if is_adapt { log_det_lower(&ad.chol) } else { 0.0 };
+        for m in 0..m_tot {
+            let am = &nodes[m];
+            let mut psi_n2 = 0.0;
+            if is_adapt {
+                for d in 0..dim {
+                    let mut v = ad.mu[d];
+                    for j in 0..=d {
+                        v += ad.chol[d][j] * am[j];
+                    }
+                    psi_all[m][d] = v;
+                    psi_n2 += v * v;
+                }
+            } else {
+                psi_all[m].copy_from_slice(am);
+            }
+            for k in 0..r {
+                let mut uk = 0.0;
+                for d in 0..dim {
+                    uk += l_mat[k][d] * psi_all[m][d];
+                }
+                u_all[m][k] = uk;
+            }
+            let mut ll_im = 0.0_f64;
+            for (li, &row) in rows.iter().enumerate() {
+                let eb = &row_eta0[li];
+                let um = &u_all[m];
+                let mut mx = 0.0_f64;
+                for k in 0..r {
+                    let ek = eb[k] + um[k];
+                    if ek > mx {
+                        mx = ek;
+                    }
+                }
+                let mut sum_e = (-mx).exp();
+                for k in 0..r {
+                    sum_e += (eb[k] + um[k] - mx).exp();
+                }
+                let lse = mx + sum_e.ln();
+                if let Some(yk) = nonbase_of[inp.y_idx[row]] {
+                    ll_im += (eb[yk] + um[yk]) - lse;
+                } else {
+                    ll_im -= lse;
                 }
             }
-            let mut sum_e = (-mx).exp();
-            for k in 0..r {
-                sum_e += (etas[k] - mx).exp();
+            lterms[m] = if is_adapt {
+                ldet + log_w[m] + half_n2[m] - 0.5 * psi_n2 + ll_im
+            } else {
+                log_w[m] + ll_im
+            };
+        }
+        let ll_i = log_sum_exp(&lterms);
+        let mut exp_p = vec![vec![0.0_f64; r]; t_len];
+        for m in 0..m_tot {
+            let pm = (lterms[m] - ll_i).exp();
+            if pm < 1e-30 {
+                continue;
             }
-            let lse = mx + sum_e.ln();
+            let um = &u_all[m];
+            for li in 0..t_len {
+                let eb = &row_eta0[li];
+                let mut mx = 0.0_f64;
+                for k in 0..r {
+                    let ek = eb[k] + um[k];
+                    etas[k] = ek;
+                    if ek > mx {
+                        mx = ek;
+                    }
+                }
+                let mut sum_e = (-mx).exp();
+                for k in 0..r {
+                    sum_e += (etas[k] - mx).exp();
+                }
+                let lse = mx + sum_e.ln();
+                for k in 0..r {
+                    exp_p[li][k] += pm * (etas[k] - lse).exp();
+                }
+            }
+        }
+        for (li, &row) in rows.iter().enumerate() {
             let yk_opt = nonbase_of[inp.y_idx[row]];
             for k in 0..r {
-                let pr = (etas[k] - lse).exp();
-                let diff = if yk_opt == Some(k) { 1.0 - pr } else { -pr };
-                let off = k * p_x;
-                for j in 0..p_x {
-                    obs_scores[row][off + j] = diff * x[j];
-                }
+                let ind = if yk_opt == Some(k) { 1.0 } else { 0.0 };
+                obs_scores[row][k] = ind - exp_p[li][k];
             }
         }
     }
@@ -1690,38 +1764,52 @@ pub fn fit_xtmlogit_fe(inp: &XtmlogitFeInput<'_>) -> Result<XtmlogitFeResult, St
     };
     let p_val = chi2_sf(chi2, df_m as f64);
 
-    // Observation-level scores (fixed-effects multinomial residual proxy for predict, scores)
+    // Exact conditional equation-level scores: 1(y_{it} = k) - sum_{m: pi_m(t)=k} w_{im}
     let n_obs = inp.x_mat.len();
-    let mut obs_scores = vec![vec![0.0_f64; dim]; n_obs];
-    let mut etas = vec![0.0_f64; r];
-    for rows in inp.panels {
-        for &row in rows {
+    let mut obs_scores = vec![vec![0.0_f64; r]; n_obs];
+    for (pi, rows) in inp.panels.iter().enumerate() {
+        let perms = &panel_perms[pi];
+        let t_len = rows.len();
+        let mut eta = vec![vec![0.0_f64; r]; t_len];
+        for (li, &row) in rows.iter().enumerate() {
             let x = &inp.x_mat[row];
-            let mut mx = 0.0_f64;
             for k in 0..r {
                 let off = k * p_x;
                 let mut e = 0.0;
                 for j in 0..p_x {
                     e += x[j] * theta[off + j];
                 }
-                etas[k] = e;
-                if e > mx {
-                    mx = e;
+                eta[li][k] = e;
+            }
+        }
+        let mut perm_s = Vec::with_capacity(perms.len());
+        for pm in perms {
+            let mut sc = 0.0;
+            for (li, &yk_opt) in pm.iter().enumerate() {
+                if let Some(yk) = yk_opt {
+                    sc += eta[li][yk];
                 }
             }
-            let mut sum_e = (-mx).exp();
-            for k in 0..r {
-                sum_e += (etas[k] - mx).exp();
+            perm_s.push(sc);
+        }
+        let lse = log_sum_exp(&perm_s);
+        let mut cond_p = vec![vec![0.0_f64; r]; t_len];
+        for (mi, pm) in perms.iter().enumerate() {
+            let w = (perm_s[mi] - lse).exp();
+            if w < 1e-30 {
+                continue;
             }
-            let lse = mx + sum_e.ln();
+            for (li, &yk_opt) in pm.iter().enumerate() {
+                if let Some(yk) = yk_opt {
+                    cond_p[li][yk] += w;
+                }
+            }
+        }
+        for (li, &row) in rows.iter().enumerate() {
             let yk_opt = nonbase_of[inp.y_idx[row]];
             for k in 0..r {
-                let pr = (etas[k] - lse).exp();
-                let diff = if yk_opt == Some(k) { 1.0 - pr } else { -pr };
-                let off = k * p_x;
-                for j in 0..p_x {
-                    obs_scores[row][off + j] = diff * x[j];
-                }
+                let ind = if yk_opt == Some(k) { 1.0 } else { 0.0 };
+                obs_scores[row][k] = ind - cond_p[li][k];
             }
         }
     }

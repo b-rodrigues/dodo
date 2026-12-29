@@ -219,20 +219,20 @@ fn interp_1d(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 
 /// Subtract cross-sectional means across panels sharing each exact time value.
 pub fn cross_sectional_demean(panels: &mut [PanelSeries]) {
-    let to_key = |t: f64| -> i64 { (t * 1e6).round() as i64 };
-    let mut y_sum: BTreeMap<i64, (f64, usize)> = BTreeMap::new();
+    let to_key = |t: f64| -> Option<crate::xt::PanelKey> { crate::xt::PanelKey::from_num(t) };
+    let mut y_sum: BTreeMap<crate::xt::PanelKey, (f64, usize)> = BTreeMap::new();
     let n_x = panels.first().map(|p| p.xs.len()).unwrap_or(0);
-    let mut x_sums: Vec<BTreeMap<i64, (f64, usize)>> = vec![BTreeMap::new(); n_x];
+    let mut x_sums: Vec<BTreeMap<crate::xt::PanelKey, (f64, usize)>> = vec![BTreeMap::new(); n_x];
 
     for p in panels.iter() {
         for (idx, &tv) in p.times.iter().enumerate() {
-            let key = to_key(tv);
-            let e = y_sum.entry(key).or_insert((0.0, 0));
+            let Some(key) = to_key(tv) else { continue };
+            let e = y_sum.entry(key.clone()).or_insert((0.0, 0));
             e.0 += p.y[idx];
             e.1 += 1;
             for (k, xcol) in p.xs.iter().enumerate() {
                 if k < n_x {
-                    let xe = x_sums[k].entry(key).or_insert((0.0, 0));
+                    let xe = x_sums[k].entry(key.clone()).or_insert((0.0, 0));
                     xe.0 += xcol[idx];
                     xe.1 += 1;
                 }
@@ -242,7 +242,7 @@ pub fn cross_sectional_demean(panels: &mut [PanelSeries]) {
 
     for p in panels.iter_mut() {
         for (idx, &tv) in p.times.iter().enumerate() {
-            let key = to_key(tv);
+            let Some(key) = to_key(tv) else { continue };
             if let Some(&(s, c)) = y_sum.get(&key) {
                 if c > 0 {
                     p.y[idx] -= s / (c as f64);
@@ -1503,27 +1503,62 @@ pub fn run_fisher(
     det: DetSpec,
     drift: bool,
     lags: usize,
+    delta: f64,
 ) -> Result<FisherResult, String> {
     let mut pvals = Vec::with_capacity(panels.len());
     let mut total_obs = 0usize;
     let mut n_valid = 0usize;
+    let step = if delta.is_finite() && delta > 0.0 { delta } else { 1.0 };
 
     for panel in panels {
-        let y = &panel.y;
-        let t_len = y.len();
+        let obs_count = panel.y.len();
+        if obs_count == 0 || panel.times.len() != obs_count {
+            continue;
+        }
+        // Align panel series onto a delta-spaced calendar grid with NaN at missing periods
+        // so differences and lags never bridge across interior gaps.
+        let t0 = panel.times[0];
+        let t_last = panel.times[obs_count - 1];
+        let span = ((t_last - t0) / step).round();
+        if !span.is_finite() || span < 0.0 || span > 200_000.0 {
+            return Err("invalid time span for xtunitroot fisher".to_string());
+        }
+        let g_len = span as usize + 1;
+        let mut grid = vec![f64::NAN; g_len];
+        for (&tv, &yv) in panel.times.iter().zip(panel.y.iter()) {
+            let idx = ((tv - t0) / step).round() as isize;
+            if idx >= 0 && (idx as usize) < g_len {
+                grid[idx as usize] = yv;
+            }
+        }
+
         if !use_pperron {
-            if t_len <= lags + 3 {
+            if g_len <= lags + 1 {
                 continue;
             }
-            let dy: Vec<f64> = (1..t_len).map(|t| y[t] - y[t - 1]).collect();
+            let dy: Vec<f64> = (1..g_len).map(|t| grid[t] - grid[t - 1]).collect();
             let start = lags + 1;
-            let n = t_len - start;
-            let mut x_mat = Vec::with_capacity(n);
-            let mut y_vec = Vec::with_capacity(n);
-            for t in start..t_len {
-                let mut row = vec![y[t - 1]];
+            let mut x_mat = Vec::new();
+            let mut y_vec = Vec::new();
+            for t in start..g_len {
+                let y_lag = grid[t - 1];
+                let dy_cur = dy[t - 1];
+                if !y_lag.is_finite() || !dy_cur.is_finite() {
+                    continue;
+                }
+                let mut ok = true;
+                let mut row = Vec::with_capacity(1 + lags + 2);
+                row.push(y_lag);
                 for l in 1..=lags {
-                    row.push(dy[t - 1 - l]);
+                    let dl = dy[t - 1 - l];
+                    if !dl.is_finite() {
+                        ok = false;
+                        break;
+                    }
+                    row.push(dl);
+                }
+                if !ok {
+                    continue;
                 }
                 if det == DetSpec::Trend {
                     row.push((t + 1) as f64);
@@ -1532,10 +1567,14 @@ pub fn run_fisher(
                     row.push(1.0);
                 }
                 x_mat.push(row);
-                y_vec.push(dy[t - 1]);
+                y_vec.push(dy_cur);
             }
+            if x_mat.is_empty() {
+                continue;
+            }
+            let n = x_mat.len();
             let ncol = x_mat[0].len();
-            if n <= ncol {
+            if n <= ncol + 1 {
                 continue;
             }
             let (beta, r_mat, rank) = solve_ols_qr(x_mat.clone(), y_vec.clone());
@@ -1558,17 +1597,22 @@ pub fn run_fisher(
                 mackinnon_df_pval(tstat, n, det)
             };
             pvals.push(pi.clamp(1e-300, 1.0 - 1e-15));
-            total_obs += t_len;
+            total_obs += obs_count;
             n_valid += 1;
         } else {
-            if t_len <= 4 {
+            if g_len <= 2 {
                 continue;
             }
-            let n = t_len - 1;
-            let mut x_mat = Vec::with_capacity(n);
-            let mut y_vec = Vec::with_capacity(n);
-            for t in 1..t_len {
-                let mut row = vec![y[t - 1]];
+            let mut x_mat = Vec::new();
+            let mut y_vec = Vec::new();
+            let mut t_idxs = Vec::new();
+            for t in 1..g_len {
+                let y_cur = grid[t];
+                let y_lag = grid[t - 1];
+                if !y_cur.is_finite() || !y_lag.is_finite() {
+                    continue;
+                }
+                let mut row = vec![y_lag];
                 if det == DetSpec::Trend {
                     row.push(t as f64);
                 }
@@ -1576,14 +1620,19 @@ pub fn run_fisher(
                     row.push(1.0);
                 }
                 x_mat.push(row);
-                y_vec.push(y[t]);
+                y_vec.push(y_cur);
+                t_idxs.push(t);
             }
+            if x_mat.is_empty() {
+                continue;
+            }
+            let n = x_mat.len();
             let ncol = x_mat[0].len();
-            if n <= ncol {
+            if n <= ncol + 1 {
                 continue;
             }
             let (beta, r_mat, rank) = solve_ols_qr(x_mat.clone(), y_vec.clone());
-            let mut u = Vec::with_capacity(n);
+            let mut e_grid: Vec<Option<f64>> = vec![None; g_len];
             let mut rss = 0.0;
             for i in 0..n {
                 let mut yhat = 0.0;
@@ -1591,7 +1640,7 @@ pub fn run_fisher(
                     yhat += x_mat[i][j] * beta[j];
                 }
                 let ui = y_vec[i] - yhat;
-                u.push(ui);
+                e_grid[t_idxs[i]] = Some(ui);
                 rss += ui * ui;
             }
             let s2 = rss / ((n - rank) as f64);
@@ -1600,12 +1649,25 @@ pub fn run_fisher(
             let t_rho = (beta[0] - 1.0) / se_rho;
             let nf = n as f64;
             let s0 = rss / nf;
-            let lam2 = lrv_1d(&u, KernelType::Bartlett, lags, nf).max(1e-30);
+            // Gap-aware Bartlett long-run variance over calendar-aligned residuals
+            let mut lam2 = s0;
+            let m = lags.min(g_len.saturating_sub(1));
+            for l in 1..=m {
+                let w = 1.0 - (l as f64) / ((lags as f64) + 1.0);
+                let mut cov = 0.0;
+                for t in l..g_len {
+                    if let (Some(a), Some(b)) = (e_grid[t], e_grid[t - l]) {
+                        cov += a * b;
+                    }
+                }
+                lam2 += 2.0 * w * (cov / nf);
+            }
+            let lam2 = lam2.max(1e-30);
             let zt = (s0 / lam2).sqrt() * t_rho
                 - 0.5 * (lam2 - s0) * (nf * se_rho) / (lam2.sqrt() * s2.sqrt());
             let pi = mackinnon_df_pval(zt, n, det);
             pvals.push(pi.clamp(1e-300, 1.0 - 1e-15));
-            total_obs += t_len;
+            total_obs += obs_count;
             n_valid += 1;
         }
     }

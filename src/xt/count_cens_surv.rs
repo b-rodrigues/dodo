@@ -1251,6 +1251,7 @@ pub fn fit_xtpoisson_re_normal(
     n_quad: usize,
     cluster_ids: Option<&[usize]>,
     n_clust: usize,
+    init_theta: Option<&[f64]>,
 ) -> Result<XtpoissonNormalResult, String> {
     let p_x = x_mat[0].len();
     let pool_ll = |b: &[f64]| -> f64 {
@@ -1280,8 +1281,14 @@ pub fn fit_xtpoisson_re_normal(
     let rule = gh_rule(n_quad);
     let mut scales_p = col_rms_scales(x_mat);
     scales_p.push(1.0);
-    let mut init = pool_b;
-    init.push(-2.0); // lnsig2u
+    let mut init = if let Some(ov) = init_theta.filter(|s| s.len() == p_x + 1 && s.iter().all(|v| v.is_finite())) {
+        ov.to_vec()
+    } else {
+        let mut v = pool_b;
+        v.push(-2.0); // lnsig2u
+        v
+    };
+    let _ = &mut init;
     let (theta, nh, ll, ads, conv) = optimize_1d_re(
         panels.len(),
         &init,
@@ -1432,6 +1439,7 @@ fn obs_cens_ll(cens: ObsCens, delta: f64, sigma_e: f64) -> f64 {
     obs_cens_ll_d1(cens, delta, sigma_e).0
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fit_xt_re_intreg(
     panels: &[Vec<usize>],
     cens: &[ObsCens],
@@ -1440,6 +1448,7 @@ pub fn fit_xt_re_intreg(
     has_cons: bool,
     method: IntMethod,
     n_quad: usize,
+    init_theta: Option<&[f64]>,
 ) -> Result<XtIntregResult, String> {
     let p_x = x_mat[0].len();
     let mut n_unc = 0usize;
@@ -1483,10 +1492,16 @@ pub fn fit_xt_re_intreg(
     let mut scales_i = col_rms_scales(x_mat);
     scales_i.push(1.0);
     scales_i.push(1.0);
-    let mut init = pool_th[..p_x].to_vec();
-    let s_pool = pool_th[p_x].exp();
-    init.push((0.6 * s_pool).max(0.05).ln());
-    init.push((0.8 * s_pool).max(0.05).ln());
+    let mut init = if let Some(ov) = init_theta.filter(|s| s.len() == p_x + 2 && s.iter().all(|v| v.is_finite())) {
+        ov.to_vec()
+    } else {
+        let mut v = pool_th[..p_x].to_vec();
+        let s_pool = pool_th[p_x].exp();
+        v.push((0.6 * s_pool).max(0.05).ln());
+        v.push((0.8 * s_pool).max(0.05).ln());
+        v
+    };
+    let _ = &mut init;
 
     let n_obs = cens.len();
     let is_adapt = matches!(method, IntMethod::Mvaghermite | IntMethod::Aghermite);

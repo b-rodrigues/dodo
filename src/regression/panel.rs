@@ -1188,6 +1188,8 @@ pub fn fit_xtpoisson_re(
     noconstant: bool,
     offset_col: Option<usize>,
     offset_is_log: bool,
+    vce: VceMode,
+    cluster_col: Option<usize>,
 ) -> Result<FittedRegression, String> {
     let p_x = terms.len();
     let p_beta = if noconstant { p_x } else { p_x + 1 };
@@ -1200,6 +1202,7 @@ pub fn fit_xtpoisson_re(
     }
     let mut group_order: Vec<String> = Vec::new();
     let mut groups_map: HashMap<String, Vec<Obs>> = HashMap::new();
+    let mut group_cluster: HashMap<String, String> = HashMap::new();
     let mut sample_mask = vec![false; dataset.rows.len()];
     let mut n_obs = 0usize;
 
@@ -1214,6 +1217,14 @@ pub fn fit_xtpoisson_re(
         let gcell = match cells.get(group_col) {
             Some(c) if !c.is_missing() => c,
             _ => continue,
+        };
+        let ckey_opt = if let Some(cc) = cluster_col {
+            match cells.get(cc) {
+                Some(c) if !c.is_missing() => Some(cell_key_string(c)),
+                _ => continue,
+            }
+        } else {
+            None
         };
         let offset = if let Some(oc) = offset_col {
             match cells.get(oc).and_then(Cell::as_number) {
@@ -1248,9 +1259,21 @@ pub fn fit_xtpoisson_re(
         if !noconstant {
             xrow.push(1.0);
         }
+        let gkey = cell_key_string(gcell);
+        if let Some(ck) = ckey_opt {
+            if let Some(prev) = group_cluster.get(&gkey) {
+                if prev != &ck {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        "panels are not nested within clusters",
+                    ));
+                }
+            } else {
+                group_cluster.insert(gkey.clone(), ck);
+            }
+        }
         sample_mask[row_idx] = true;
         n_obs += 1;
-        let gkey = cell_key_string(gcell);
         if !groups_map.contains_key(&gkey) {
             group_order.push(gkey.clone());
         }
@@ -1261,11 +1284,17 @@ pub fn fit_xtpoisson_re(
         });
     }
 
-    let kept_groups: Vec<Vec<Obs>> = group_order
-        .into_iter()
-        .filter_map(|k| groups_map.remove(&k))
-        .filter(|g| !g.is_empty())
-        .collect();
+    let mut kept_groups: Vec<Vec<Obs>> = Vec::with_capacity(group_order.len());
+    let mut kept_clusters: Vec<String> = Vec::with_capacity(group_order.len());
+    for k in group_order {
+        if let Some(g) = groups_map.remove(&k) {
+            if !g.is_empty() {
+                let ck = group_cluster.remove(&k).unwrap_or_else(|| k.clone());
+                kept_groups.push(g);
+                kept_clusters.push(ck);
+            }
+        }
+    }
     if kept_groups.is_empty() {
         return Err("xtpoisson, re: no observations".to_string());
     }
@@ -1449,8 +1478,62 @@ pub fn fit_xtpoisson_re(
 
     let ll = eval_ll(&params);
     let info = eval_neg_hess(&params);
-    let vcov = invert_matrix(&info)
+    let v_oim = invert_matrix(&info)
         .map_err(|_| "xtpoisson, re: singular information matrix".to_string())?;
+    let use_rob = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
+    let (vcov, n_clust_opt) = if use_rob {
+        let beta = &params[..p_beta];
+        let lnalpha = params[p_beta].clamp(-20.0, 20.0);
+        let theta = (-lnalpha).exp();
+        let mut c_map: HashMap<String, Vec<f64>> = HashMap::new();
+        for (gi, g) in kept_groups.iter().enumerate() {
+            let mut sum_y = 0.0;
+            let mut sum_mu = 0.0;
+            let mut sum_mu_x = vec![0.0; p_beta];
+            let mut sum_y_x = vec![0.0; p_beta];
+            for o in g {
+                let mut eta = o.offset;
+                for j in 0..p_beta {
+                    eta += o.x[j] * beta[j];
+                }
+                let mu = eta.clamp(-50.0, 50.0).exp();
+                sum_y += o.y;
+                sum_mu += mu;
+                for j in 0..p_beta {
+                    sum_mu_x[j] += mu * o.x[j];
+                    sum_y_x[j] += o.y * o.x[j];
+                }
+            }
+            let ratio = (sum_y + theta) / (theta + sum_mu);
+            let sc = c_map.entry(kept_clusters[gi].clone()).or_insert_with(|| vec![0.0; k_total]);
+            for j in 0..p_beta {
+                sc[j] += sum_y_x[j] - ratio * sum_mu_x[j];
+            }
+            let d_dtheta = digamma(sum_y + theta) - digamma(theta)
+                + theta.ln()
+                + 1.0
+                - (theta + sum_mu).ln()
+                - ratio;
+            sc[p_beta] += -theta * d_dtheta;
+        }
+        let m_c = c_map.len();
+        let mut meat = vec![vec![0.0; k_total]; k_total];
+        for sc in c_map.values() {
+            for a in 0..k_total {
+                for b in 0..k_total {
+                    meat[a][b] += sc[a] * sc[b];
+                }
+            }
+        }
+        let scale = if m_c > 1 {
+            (m_c as f64) / ((m_c - 1) as f64)
+        } else {
+            1.0
+        };
+        (sandwich_matrix(&v_oim, &meat, scale), Some(m_c))
+    } else {
+        (v_oim, None)
+    };
     let ses = diag_sqrt(&vcov);
 
     let mut full_names = term_names;
@@ -1488,7 +1571,23 @@ pub fn fit_xtpoisson_re(
     let mut extra_e = HashMap::new();
     extra_e.insert("cmd".to_string(), Cell::String("xtpoisson".to_string()));
     extra_e.insert("model".to_string(), Cell::String("re".to_string()));
-    extra_e.insert("ivar".to_string(), Cell::String(group_name));
+    extra_e.insert("ivar".to_string(), Cell::String(group_name.clone()));
+    if let Some(nc) = n_clust_opt {
+        extra_e.insert("N_clust".to_string(), Cell::Number(nc as f64));
+        extra_e.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+        match &vce {
+            VceMode::Cluster(cv) => {
+                extra_e.insert("vce".to_string(), Cell::String("cluster".to_string()));
+                extra_e.insert("clustvar".to_string(), Cell::String(cv.clone()));
+            }
+            _ => {
+                extra_e.insert("vce".to_string(), Cell::String("robust".to_string()));
+                extra_e.insert("clustvar".to_string(), Cell::String(group_name));
+            }
+        }
+    } else {
+        extra_e.insert("vce".to_string(), Cell::String("oim".to_string()));
+    }
     extra_e.insert("alpha".to_string(), Cell::Number(alpha));
     extra_e.insert("N_g".to_string(), Cell::Number(n_g as f64));
     extra_e.insert("g_min".to_string(), Cell::Number(g_min as f64));
@@ -1533,8 +1632,8 @@ pub fn fit_xtpoisson_re(
         chi2: Some(chi2),
         r2_p: None,
         rank: k_total,
-        vce: VceMode::Oim,
-        n_clust: None,
+        vce,
+        n_clust: n_clust_opt,
         offset_col,
         offset_is_log,
         categories: Vec::new(),

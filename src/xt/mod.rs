@@ -58,15 +58,20 @@ pub enum PanelKey {
 }
 
 impl PanelKey {
+    pub fn from_num(v: f64) -> Option<Self> {
+        if !v.is_finite() {
+            return None;
+        }
+        let vn = if v == 0.0 { 0.0 } else { v };
+        // Preserve numeric ordering using unsigned IEEE-754 sortable key
+        let bits = vn.to_bits();
+        let ord = if (bits >> 63) != 0 { !bits } else { bits ^ (1u64 << 63) };
+        Some(PanelKey::Num(ord, bits))
+    }
+
     pub fn from_cell(cell: &Cell) -> Option<Self> {
         match cell {
-            Cell::Number(v) if v.is_finite() => {
-                let vn = if *v == 0.0 { 0.0 } else { *v };
-                // Preserve numeric ordering using unsigned IEEE-754 sortable key
-                let bits = vn.to_bits();
-                let ord = if (bits >> 63) != 0 { !bits } else { bits ^ (1u64 << 63) };
-                Some(PanelKey::Num(ord, bits))
-            }
+            Cell::Number(v) => Self::from_num(*v),
             Cell::String(s) if !s.is_empty() => Some(PanelKey::Str(s.clone())),
             _ => None,
         }

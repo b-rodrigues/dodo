@@ -7,6 +7,8 @@ use crate::dsge::{compute_irfs, delta_method_vcov};
 use crate::interpreter::parser::{parse_paren_option, split_comma, split_names, split_option_tokens, split_word};
 use crate::regression::normal_inv_cdf;
 
+pub(super) type IrfGrid = Vec<Vec<Vec<(f64, f64)>>>;
+
 #[derive(Debug, Clone)]
 pub(super) struct FreqIrfSet {
     #[allow(dead_code)]
@@ -16,7 +18,10 @@ pub(super) struct FreqIrfSet {
     pub steps: usize,
     pub clevel: f64,
     /// `irf[imp_idx][resp_idx][step]` -> `(mean, se)`
-    pub irf: Vec<Vec<Vec<(f64, f64)>>>,
+    pub irf: IrfGrid,
+    pub oirf: Option<IrfGrid>,
+    pub cirf: Option<IrfGrid>,
+    pub coirf: Option<IrfGrid>,
 }
 
 fn ensure_irf_ext(raw: &str) -> String {
@@ -320,20 +325,44 @@ impl Interpreter {
             "table" => self.exec_irf_table(&after_owned, quiet),
             "ctable" => self.exec_irf_table(&after_owned, quiet),
             "graph" => {
-                if !self.xt_irf_sets.is_empty()
-                    && (matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
-                        || self.irf_store.values().all(HashMap::is_empty))
-                {
+                let want_xt = if !self.xt_irf_sets.is_empty() {
+                    let (_, o_raw) = split_comma(after_owned.trim());
+                    let req = split_option_tokens(o_raw)
+                        .into_iter()
+                        .find_map(|tok| parse_paren_option(&tok, &["irf"]));
+                    match req {
+                        Some(nm) => self.xt_irf_sets.contains_key(nm.trim()),
+                        None => {
+                            matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
+                                || self.irf_store.values().all(HashMap::is_empty)
+                        }
+                    }
+                } else {
+                    false
+                };
+                if want_xt {
                     self.exec_xt_irf_graph(&after_owned)
                 } else {
                     self.exec_irf_graph(&after_owned, quiet)
                 }
             }
             "cgraph" => {
-                if !self.xt_irf_sets.is_empty()
-                    && (matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
-                        || self.irf_store.values().all(HashMap::is_empty))
-                {
+                let want_xt = if !self.xt_irf_sets.is_empty() {
+                    let (_, o_raw) = split_comma(after_owned.trim());
+                    let req = split_option_tokens(o_raw)
+                        .into_iter()
+                        .find_map(|tok| parse_paren_option(&tok, &["irf"]));
+                    match req {
+                        Some(nm) => self.xt_irf_sets.contains_key(nm.trim()),
+                        None => {
+                            matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
+                                || self.irf_store.values().all(HashMap::is_empty)
+                        }
+                    }
+                } else {
+                    false
+                };
+                if want_xt {
                     self.exec_xt_irf_cgraph(&after_owned)
                 } else {
                     self.exec_irf_graph(&after_owned, quiet)
@@ -458,6 +487,9 @@ impl Interpreter {
             steps,
             clevel: level,
             irf: irf_3d,
+            oirf: None,
+            cirf: None,
+            coirf: None,
         };
         let bucket = self.irf_store.entry(key.clone()).or_default();
         if replace && !bucket.contains_key(&irf_name) && !quiet {
@@ -524,7 +556,8 @@ impl Interpreter {
     }
 
     fn exec_irf_table(&self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (_, opts_raw) = split_comma(rest.trim());
+        let (stat_raw, opts_raw) = split_comma(rest.trim());
+        let stat = stat_raw.split_whitespace().next().unwrap_or("irf").to_ascii_lowercase();
         let mut irf_names = Vec::new();
         let mut impulses = Vec::new();
         let mut responses = Vec::new();
@@ -553,17 +586,23 @@ impl Interpreter {
         if !quiet {
             for nm in &irf_names {
                 let Some(iset) = bucket.get(nm) else { continue };
+                let series = match stat.as_str() {
+                    "oirf" => iset.oirf.as_ref().unwrap_or(&iset.irf),
+                    "cirf" => iset.cirf.as_ref().unwrap_or(&iset.irf),
+                    "coirf" => iset.coirf.as_ref().unwrap_or(&iset.irf),
+                    _ => &iset.irf,
+                };
                 let imps = if impulses.is_empty() { iset.impulses.clone() } else { impulses.clone() };
                 let resps = if responses.is_empty() { iset.responses.clone() } else { responses.clone() };
                 let z = -normal_inv_cdf((1.0 - iset.clevel / 100.0) / 2.0);
                 println!("Results from {nm}");
-                println!("  step        irf      Lower      Upper");
+                println!("  step  {:>9}      Lower      Upper", stat.as_str());
                 for imp in &imps {
                     let Some(ii) = iset.impulses.iter().position(|x| x == imp) else { continue };
                     for resp in &resps {
                         let Some(ri) = iset.responses.iter().position(|x| x == resp) else { continue };
                         println!("  impulse = {imp}, response = {resp}");
-                        for (s, &(m, se)) in iset.irf[ii][ri].iter().enumerate() {
+                        for (s, &(m, se)) in series[ii][ri].iter().enumerate() {
                             println!("  {:>4}  {:>9.5}  {:>9.5}  {:>9.5}", s, m, m - z * se, m + z * se);
                         }
                     }

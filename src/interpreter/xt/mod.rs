@@ -10,6 +10,7 @@ pub mod surv_heckman;
 pub mod tests_ur_coint;
 
 use super::*;
+use std::collections::BTreeMap;
 use crate::output::println;
 use crate::regression::DesignTerm;
 use crate::xt::parse_delta_spec;
@@ -46,12 +47,278 @@ pub(super) fn eval_term_with_ovs(
     }
 }
 
-fn fmt_margin_num(v: f64) -> String {
+pub(super) fn fmt_margin_num(v: f64) -> String {
     if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{v:.0}")
     } else {
         coef_table::fmt_g(v, 9)
     }
+}
+
+/// Parsed options shared across custom `[XT]` `margins` handlers.
+#[derive(Debug, Default)]
+pub(super) struct XtMarginsOpts {
+    pub dydx_raw: Option<String>,
+    pub at_clauses: Vec<String>,
+    pub predict_raw: Option<String>,
+    pub outcome_raw: Option<String>,
+    pub atmeans: bool,
+    pub post: bool,
+    pub nose: bool,
+    pub nooffset: bool,
+    pub level: Option<f64>,
+}
+
+/// Parse and strictly validate options for custom `[XT]` `margins` handlers.
+pub(super) fn parse_xt_margins_opts(
+    options: &str,
+    allow_outcome: bool,
+    allow_nooffset: bool,
+) -> Result<XtMarginsOpts, String> {
+    let mut out = XtMarginsOpts::default();
+    for opt in split_option_tokens(options) {
+        let low = opt.to_ascii_lowercase();
+        if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
+            let trimmed = inner.trim();
+            if trimmed.is_empty() {
+                return Err(rc_err(198, "option dydx() requires a varlist"));
+            }
+            match out.dydx_raw {
+                Some(ref mut prev) => {
+                    prev.push(' ');
+                    prev.push_str(trimmed);
+                }
+                None => out.dydx_raw = Some(trimmed.to_string()),
+            }
+        } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+            out.at_clauses.push(inner);
+        } else if let Some(inner) = parse_paren_option(&opt, &["predict", "pr"]) {
+            out.predict_raw = Some(inner);
+        } else if allow_outcome && parse_paren_option(&opt, &["outcome", "out"]).is_some() {
+            out.outcome_raw = parse_paren_option(&opt, &["outcome", "out"]);
+        } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+            let lv = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            if !(10.0..=99.99).contains(&lv) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
+            }
+            out.level = Some(lv);
+        } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+            let v = inner.trim().to_ascii_lowercase();
+            if v != "delta" {
+                return Err(rc_err(
+                    198,
+                    format!("vce({inner}) not supported with margins"),
+                ));
+            }
+        } else if matches!(low.as_str(), "atmeans" | "atm") {
+            out.atmeans = true;
+        } else if low == "post" {
+            out.post = true;
+        } else if low == "nose" {
+            out.nose = true;
+        } else if allow_nooffset && matches!(low.as_str(), "nooffset" | "nooff") {
+            out.nooffset = true;
+        } else if matches!(low.as_str(), "noesample" | "asobserved" | "force") {
+            // accepted compatibility flags
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
+        }
+    }
+    Ok(out)
+}
+
+/// Enumerate sorted unique observed values of a factor column and select `(base, non_base)`.
+/// Honors an explicit `<num>b.<var>` base marker in `term_names` if present in the sample.
+pub(super) fn factor_levels_for_dydx(
+    ds: &Dataset,
+    col: usize,
+    rows: &[usize],
+    term_names: &[String],
+    var_name: &str,
+) -> (f64, Vec<f64>) {
+    let mut levels: Vec<f64> = rows
+        .iter()
+        .filter_map(|&r| ds.rows[r][col].as_number())
+        .filter(|v| v.is_finite())
+        .collect();
+    levels.sort_by(|a, b| a.total_cmp(b));
+    levels.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    if levels.len() < 2 {
+        return (levels.first().copied().unwrap_or(0.0), Vec::new());
+    }
+    let vl = var_name.to_ascii_lowercase();
+    let explicit_base = term_names.iter().find_map(|tn| {
+        tn.split('#').find_map(|pt| {
+            let (pfx, vn) = pt.split_once('.')?;
+            if !vn.eq_ignore_ascii_case(&vl) {
+                return None;
+            }
+            let num_s = pfx
+                .strip_suffix('b')
+                .or_else(|| pfx.strip_suffix('B'))?;
+            num_s.parse::<f64>().ok()
+        })
+    });
+    let base = explicit_base
+        .filter(|b| levels.iter().any(|&u| (u - *b).abs() < 1e-9))
+        .unwrap_or(levels[0]);
+    let non_base = levels
+        .into_iter()
+        .filter(|&u| (u - base).abs() > 1e-9)
+        .collect();
+    (base, non_base)
+}
+
+/// Precomputed covariate means for `margins, atmeans`.
+#[derive(Debug, Clone)]
+pub(super) struct AtmeansCtx {
+    col_means: HashMap<usize, f64>,
+    ind_means: HashMap<(usize, u64), f64>,
+    term_means: Vec<f64>,
+}
+
+impl AtmeansCtx {
+    fn collect_term_cols(term: &DesignTerm, cols: &mut Vec<usize>, inds: &mut Vec<(usize, f64)>) {
+        match term {
+            DesignTerm::Continuous(c) => {
+                if !cols.contains(c) {
+                    cols.push(*c);
+                }
+            }
+            DesignTerm::Indicator { col, level } => {
+                if !cols.contains(col) {
+                    cols.push(*col);
+                }
+                let lvl = if *level == 0.0 { 0.0 } else { *level };
+                if !inds.iter().any(|&(c, l)| c == *col && (l - lvl).abs() < 1e-9) {
+                    inds.push((*col, lvl));
+                }
+            }
+            DesignTerm::Product(parts) => {
+                for p in parts {
+                    Self::collect_term_cols(p, cols, inds);
+                }
+            }
+        }
+    }
+
+    fn term_uses_any_ov(term: &DesignTerm, ovs: &[(usize, f64)]) -> bool {
+        match term {
+            DesignTerm::Continuous(c) => ovs.iter().any(|&(oc, _)| oc == *c),
+            DesignTerm::Indicator { col, .. } => ovs.iter().any(|&(oc, _)| oc == *col),
+            DesignTerm::Product(parts) => parts.iter().any(|p| Self::term_uses_any_ov(p, ovs)),
+        }
+    }
+
+    pub(super) fn build(ds: &Dataset, terms: &[DesignTerm], rows: &[usize]) -> Self {
+        let mut cols = Vec::new();
+        let mut inds = Vec::new();
+        for t in terms {
+            Self::collect_term_cols(t, &mut cols, &mut inds);
+        }
+        let mut col_means = HashMap::new();
+        for c in cols {
+            let mut s = 0.0;
+            let mut cnt = 0usize;
+            for &r in rows {
+                if let Some(v) = ds.rows[r][c].as_number() {
+                    s += v;
+                    cnt += 1;
+                }
+            }
+            if cnt > 0 {
+                col_means.insert(c, s / (cnt as f64));
+            }
+        }
+        let mut ind_means = HashMap::new();
+        for (c, lvl) in inds {
+            let mut s = 0.0;
+            let mut cnt = 0usize;
+            for &r in rows {
+                if let Some(v) = ds.rows[r][c].as_number() {
+                    if (v - lvl).abs() < 1e-9 {
+                        s += 1.0;
+                    }
+                    cnt += 1;
+                }
+            }
+            if cnt > 0 {
+                let key_lvl = if lvl == 0.0 { 0.0 } else { lvl };
+                ind_means.insert((c, key_lvl.to_bits()), s / (cnt as f64));
+            }
+        }
+        let mut term_means = Vec::with_capacity(terms.len());
+        for t in terms {
+            let mut s = 0.0;
+            let mut cnt = 0usize;
+            for &r in rows {
+                if let Some(v) = t.eval(&ds.rows[r]) {
+                    s += v;
+                    cnt += 1;
+                }
+            }
+            term_means.push(if cnt > 0 { s / (cnt as f64) } else { 0.0 });
+        }
+        Self {
+            col_means,
+            ind_means,
+            term_means,
+        }
+    }
+
+    pub(super) fn col_mean(&self, col: usize) -> f64 {
+        self.col_means.get(&col).copied().unwrap_or(0.0)
+    }
+
+    fn eval_inner(&self, term: &DesignTerm, ovs: &[(usize, f64)]) -> f64 {
+        match term {
+            DesignTerm::Continuous(c) => ovs
+                .iter()
+                .rev()
+                .find(|&&(oc, _)| oc == *c)
+                .map(|&(_, v)| v)
+                .unwrap_or_else(|| self.col_means.get(c).copied().unwrap_or(0.0)),
+            DesignTerm::Indicator { col, level } => {
+                if let Some(&(_, v)) = ovs.iter().rev().find(|&&(oc, _)| oc == *col) {
+                    if (v - *level).abs() < 1e-9 { 1.0 } else { 0.0 }
+                } else {
+                    let key_lvl = if *level == 0.0 { 0.0 } else { *level };
+                    self.ind_means
+                        .get(&(*col, key_lvl.to_bits()))
+                        .copied()
+                        .unwrap_or(0.0)
+                }
+            }
+            DesignTerm::Product(parts) => parts.iter().map(|p| self.eval_inner(p, ovs)).product(),
+        }
+    }
+
+    pub(super) fn eval_term(&self, idx: usize, term: &DesignTerm, ovs: &[(usize, f64)]) -> f64 {
+        if !Self::term_uses_any_ov(term, ovs) {
+            self.term_means.get(idx).copied().unwrap_or(0.0)
+        } else {
+            self.eval_inner(term, ovs)
+        }
+    }
+}
+
+pub(super) fn eval_x_atmeans(
+    ctx: &AtmeansCtx,
+    terms: &[DesignTerm],
+    has_cons: bool,
+    ovs: &[(usize, f64)],
+) -> Vec<f64> {
+    let mut x = Vec::with_capacity(terms.len() + usize::from(has_cons));
+    for (j, t) in terms.iter().enumerate() {
+        x.push(ctx.eval_term(j, t, ovs));
+    }
+    if has_cons {
+        x.push(1.0);
+    }
+    x
 }
 
 /// Expand `at(age=(30(5)70) tenure =(0 5))` into Cartesian list of `(overrides, label)`.
@@ -382,16 +649,29 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let pts_toks: Vec<usize> = split_names(main)
-            .into_iter()
-            .filter_map(|s| s.parse::<usize>().ok())
-            .collect();
+        let raw_toks = split_names(main);
+        if raw_toks.len() == 1 || raw_toks.len() > 2 {
+            return Err(rc_err(
+                198,
+                "quadchk takes either zero or two integer quadrature point counts",
+            ));
+        }
+        let mut pts_toks: Vec<usize> = Vec::with_capacity(raw_toks.len());
+        for s in raw_toks {
+            let n = s
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid quadrature points '{s}'")))?;
+            if n < 2 {
+                return Err(rc_err(198, "quadrature points must be at least 2"));
+            }
+            pts_toks.push(n);
+        }
         let def_p1 = ((2 * spec.intpoints + 1) / 3).max(4);
         let def_p2 = (4 * spec.intpoints + 1) / 3;
         let (p1, p2) = match pts_toks.as_slice() {
             [] => (def_p1, def_p2),
-            [a] => (*a, def_p2),
-            [a, b, ..] => (*a, *b),
+            [a, b] => (*a, *b),
+            _ => unreachable!(),
         };
         let saved_e = self.e_results.clone();
         let saved_em = self.e_matrices.clone();
@@ -603,6 +883,142 @@ impl Interpreter {
             println!("{:-<76}", "");
         }
         Ok(())
+    }
+
+    /// Post custom `[XT]` `margins` results into `e()` (for `margins, post`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn post_xt_margins_to_eclass(
+        &mut self,
+        names: &[String],
+        vals: &[f64],
+        ses: &[f64],
+        v_out: &[Vec<f64>],
+        n_obs: usize,
+        level: f64,
+    ) {
+        let est_cmd = self
+            .e_results
+            .get("cmd2")
+            .or_else(|| self.e_results.get("cmd"))
+            .and_then(|c| match c {
+                Cell::String(s) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let saved_sample = self
+            .e_sample
+            .clone()
+            .or_else(|| self.last_regression.as_ref().map(|r| r.sample_mask.clone()))
+            .unwrap_or_default();
+        let k = names.len();
+        let mut b_mat = StataMatrix::new(1, k, vals.to_vec());
+        b_mat.row_names = vec!["y1".to_string()];
+        b_mat.col_names = names.to_vec();
+        let mut v_flat = Vec::with_capacity(k * k);
+        for row in v_out {
+            v_flat.extend_from_slice(row);
+        }
+        let mut v_mat = StataMatrix::new(k, k, v_flat);
+        v_mat.row_names = names.to_vec();
+        v_mat.col_names = names.to_vec();
+        let mut b_map = HashMap::new();
+        let mut se_map = HashMap::new();
+        for j in 0..k {
+            b_map.insert(names[j].clone(), vals[j]);
+            se_map.insert(names[j].clone(), ses[j]);
+        }
+        let posted = FittedRegression {
+            kind: ModelKind::Ols,
+            depvar_col: 0,
+            depvar_name: String::new(),
+            term_names: names.to_vec(),
+            terms: Vec::new(),
+            coefs: vals.to_vec(),
+            ses: ses.to_vec(),
+            vcov: v_out.to_vec(),
+            noconstant: true,
+            sample_mask: saved_sample.clone(),
+            n_obs,
+            df_m: k,
+            df_r: 0,
+            df_a: None,
+            absvar: None,
+            mss: 0.0,
+            rss: 0.0,
+            r2: 0.0,
+            r2_a: 0.0,
+            rmse: 0.0,
+            f_stat: None,
+            ll: None,
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            rank: k,
+            vce: VceMode::Oim,
+            n_clust: None,
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+        self.clear_xt_est_state();
+        self.e_results.clear();
+        self.e_results
+            .insert("cmd".to_string(), Cell::String("margins".to_string()));
+        self.e_results
+            .insert("est_cmd".to_string(), Cell::String(est_cmd));
+        self.e_results
+            .insert("N".to_string(), Cell::Number(n_obs as f64));
+        self.e_results
+            .insert("level".to_string(), Cell::Number(level));
+        self.e_results
+            .insert("properties".to_string(), Cell::String("b V".to_string()));
+        self.e_matrices.clear();
+        self.e_matrices.insert("b".to_string(), b_mat);
+        self.e_matrices.insert("V".to_string(), v_mat);
+        self.b_coefs = Some(b_map);
+        self.se_coefs = Some(se_map);
+        self.e_sample = Some(saved_sample);
+        self.last_regression = Some(posted);
+    }
+
+    /// Build panel-to-cluster integer IDs while enforcing that every panel is nested
+    /// within a single non-missing cluster (`r(498)` otherwise).
+    pub(super) fn build_nested_panel_clusters(
+        ds: &Dataset,
+        pmap: &BTreeMap<crate::xt::PanelKey, Vec<usize>>,
+        cl_col: Option<usize>,
+    ) -> Result<(Vec<usize>, usize), String> {
+        let mut cl_map: HashMap<crate::xt::PanelKey, usize> = HashMap::new();
+        let mut cl_ids = Vec::with_capacity(pmap.len());
+        for (pk, grp) in pmap {
+            let ck = if let Some(cc) = cl_col {
+                let first = ds
+                    .rows
+                    .get(grp[0])
+                    .and_then(|r| r.get(cc))
+                    .and_then(crate::xt::PanelKey::from_cell)
+                    .ok_or_else(|| rc_err(498, "missing cluster value"))?;
+                for &ri in &grp[1..] {
+                    let cur = ds
+                        .rows
+                        .get(ri)
+                        .and_then(|r| r.get(cc))
+                        .and_then(crate::xt::PanelKey::from_cell)
+                        .ok_or_else(|| rc_err(498, "missing cluster value"))?;
+                    if cur != first {
+                        return Err(rc_err(498, "panels are not nested within clusters"));
+                    }
+                }
+                first
+            } else {
+                pk.clone()
+            };
+            let next_id = cl_map.len();
+            cl_ids.push(*cl_map.entry(ck).or_insert(next_id));
+        }
+        Ok((cl_ids, cl_map.len()))
     }
 
     /// Re-export helper for delta parsing inside `xt/explore.rs`.

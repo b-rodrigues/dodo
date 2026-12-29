@@ -3330,7 +3330,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "q" | "tq" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, qs)) = s.split_once('q') {
-                if let (Ok(y), Ok(q)) = (ys.parse::<i64>(), qs.parse::<i64>()) {
+                if let (Ok(y), Ok(q)) = (ys.trim().parse::<i64>(), qs.trim().parse::<i64>()) {
                     if (1..=4).contains(&q) {
                         return Ok(Cell::Number(((y - 1960) * 4 + (q - 1)) as f64));
                     }
@@ -3341,7 +3341,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         "m" | "tm" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, ms)) = s.split_once('m') {
-                if let (Ok(y), Ok(m)) = (ys.parse::<i64>(), ms.parse::<i64>()) {
+                if let (Ok(y), Ok(m)) = (ys.trim().parse::<i64>(), ms.trim().parse::<i64>()) {
                     if (1..=12).contains(&m) {
                         return Ok(Cell::Number(((y - 1960) * 12 + (m - 1)) as f64));
                     }

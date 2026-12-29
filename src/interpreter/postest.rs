@@ -2451,12 +2451,38 @@ impl Interpreter {
             }
             let full_true_mask = vec![true; est_rows.len()];
             for dv in &dvars {
-                let (dv_level_filter, dv_base) = if let Some((l_s, b)) = dv.split_once('.') {
-                    (l_s.parse::<f64>().ok(), b.to_string())
+                let dv_ts = crate::dataset::parse_ts_op(dv);
+                let exact_ts_col = if dv.contains('.') {
+                    reg.term_names.iter().enumerate().find_map(|(j, tn)| {
+                        let t_no_eq = tn.split_once(':').map(|(_, r)| r).unwrap_or(tn);
+                        let matches_ts = t_no_eq.eq_ignore_ascii_case(dv)
+                            || match (dv_ts, crate::dataset::parse_ts_op(t_no_eq)) {
+                                (Some((op1, o1, b1)), Some((op2, o2, b2))) => {
+                                    op1 == op2 && o1 == o2 && b1.eq_ignore_ascii_case(b2)
+                                }
+                                _ => false,
+                            };
+                        if matches_ts {
+                            if let Some(crate::regression::DesignTerm::Continuous(c)) = reg.terms.get(j) {
+                                return Some(*c);
+                            }
+                        }
+                        None
+                    })
                 } else {
-                    (None, dv.clone())
+                    None
                 };
-                let dcol = dataset.column_index(&dv_base)?;
+                let (dv_level_filter, dv_base, dcol) = if let Some(c) = exact_ts_col {
+                    (None, dv.clone(), c)
+                } else {
+                    let (lf, b) = if let Some((l_s, b)) = dv.split_once('.') {
+                        (l_s.parse::<f64>().ok(), b.to_string())
+                    } else {
+                        (None, dv.clone())
+                    };
+                    let c = dataset.column_index(&b)?;
+                    (lf, b, c)
+                };
                 // Check if dv entered the model as an explicit factor variable (e.g. `1.SEX`, `1.HSCORE`..`12.HSCORE`)
                 let mut factor_levels: Vec<(usize, String, f64)> = Vec::new();
                 for (j, tname) in reg.term_names.iter().enumerate() {
@@ -7438,23 +7464,47 @@ impl Interpreter {
             let (eq, _) = n.split_once(':')?;
             (!eq.is_empty()).then_some(eq)
         });
+        let first_eq_m2 = m2.term_names.iter().find_map(|n| {
+            if is_ancillary_param(n) {
+                return None;
+            }
+            let (eq, _) = n.split_once(':')?;
+            (!eq.is_empty()).then_some(eq)
+        });
+        let use_full_eq_match = alleqs && first_eq_m1.is_some() && first_eq_m2.is_some();
+        let norm_param = |name: &str, feq: Option<&str>| -> Option<String> {
+            if is_ancillary_param(name) {
+                return None;
+            }
+            if use_full_eq_match {
+                if !include_cons && (name == "_cons" || name.ends_with(":_cons")) {
+                    return None;
+                }
+                return Some(name.to_string());
+            }
+            let bare = if let Some((eq, rest)) = name.split_once(':') {
+                if feq.is_some_and(|f| eq != f) {
+                    return None;
+                }
+                rest
+            } else {
+                name
+            };
+            if !include_cons && bare == "_cons" {
+                return None;
+            }
+            Some(bare.to_string())
+        };
         let mut common = Vec::new();
         for (i, n1) in m1.term_names.iter().enumerate() {
-            if is_ancillary_param(n1) {
+            let Some(key1) = norm_param(n1, first_eq_m1) else {
                 continue;
-            }
-            if !alleqs {
-                if let Some(feq) = first_eq_m1 {
-                    match n1.split_once(':') {
-                        Some((eq, _)) if eq == feq => {}
-                        _ => continue,
-                    }
-                }
-            }
-            if !include_cons && (n1 == "_cons" || n1.ends_with(":_cons")) {
-                continue;
-            }
-            if let Some(j) = m2.term_names.iter().position(|n2| n2 == n1) {
+            };
+            if let Some(j) = m2
+                .term_names
+                .iter()
+                .position(|n2| norm_param(n2, first_eq_m2).as_deref() == Some(key1.as_str()))
+            {
                 if m1.vcov.get(i).and_then(|r| r.get(i)).copied().unwrap_or(0.0) <= 0.0
                     || m2.vcov.get(j).and_then(|r| r.get(j)).copied().unwrap_or(0.0) <= 0.0
                 {
@@ -14146,13 +14196,14 @@ impl Interpreter {
                 return Ok(());
             }
         }
-        let reg = self
+        let mut reg = self
             .last_regression
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-        let ds = self
-            .dataset
+        let xt_ts_ds = self.prepare_xt_ts_dataset_for_margins(&mut reg)?;
+        let ds = xt_ts_ds
             .as_ref()
+            .or(self.dataset.as_ref())
             .ok_or_else(|| "no data in memory".to_string())?;
         let cmd_name = self
             .e_results
@@ -14167,7 +14218,8 @@ impl Interpreter {
             println!("Estimation sample {cmd_name}                Number of obs = {n_obs}");
             println!("    Variable        Mean    Std. dev.       Min        Max");
         }
-        let print_stats = |label: &str, vals: &[f64]| {
+        let mut stats_rows: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+        let mut record_stats = |disp_label: &str, mat_label: &str, vals: &[f64]| {
             if vals.is_empty() {
                 return;
             }
@@ -14180,14 +14232,17 @@ impl Interpreter {
             };
             let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
             let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            println!(
-                "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
-                label,
-                coef_table::fmt_g(mean, 9),
-                coef_table::fmt_g(sd, 9),
-                coef_table::fmt_g(min, 9),
-                coef_table::fmt_g(max, 9)
-            );
+            stats_rows.push((mat_label.to_string(), mean, sd, min, max));
+            if !quiet {
+                println!(
+                    "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
+                    disp_label,
+                    coef_table::fmt_g(mean, 9),
+                    coef_table::fmt_g(sd, 9),
+                    coef_table::fmt_g(min, 9),
+                    coef_table::fmt_g(max, 9)
+                );
+            }
         };
         let mut seen = std::collections::HashSet::new();
         let dep_vals: Vec<f64> = reg
@@ -14196,9 +14251,7 @@ impl Interpreter {
             .enumerate()
             .filter_map(|(r, &s)| if s { ds.rows[r][reg.depvar_col].as_number() } else { None })
             .collect();
-        if !quiet {
-            print_stats(&reg.depvar_name, &dep_vals);
-        }
+        record_stats(&reg.depvar_name, &reg.depvar_name, &dep_vals);
         seen.insert(reg.depvar_name.clone());
         if !reg.terms.is_empty() {
             let mut last_factor_hdr: Option<String> = None;
@@ -14236,9 +14289,7 @@ impl Interpreter {
                     .enumerate()
                     .filter_map(|(r, &s)| if s { term.eval(&ds.rows[r]) } else { None })
                     .collect();
-                if !quiet {
-                    print_stats(&disp_name, &vals);
-                }
+                record_stats(&disp_name, &tname, &vals);
             }
         } else if let Some(ref cm) = self.last_choice_model {
             let mut cm_terms: Vec<(&String, &crate::regression::DesignTerm)> = cm
@@ -14273,11 +14324,30 @@ impl Interpreter {
                     .enumerate()
                     .filter_map(|(r, &s)| if s { term.eval(&ds.rows[r]) } else { None })
                     .collect();
-                if !quiet {
-                    print_stats(nm, &vals);
-                }
+                record_stats(nm, nm, &vals);
             }
         }
+        let nr = stats_rows.len();
+        let mut flat = Vec::with_capacity(nr * 4);
+        let mut rnames = Vec::with_capacity(nr);
+        for (lbl, mean, sd, min, max) in stats_rows {
+            rnames.push(lbl);
+            flat.push(mean);
+            flat.push(sd);
+            flat.push(min);
+            flat.push(max);
+        }
+        let mut stats_mat = StataMatrix::new(nr, 4, flat);
+        stats_mat.row_names = rnames;
+        stats_mat.col_names = vec![
+            "mean".to_string(),
+            "sd".to_string(),
+            "min".to_string(),
+            "max".to_string(),
+        ];
+        self.r_results.clear();
+        self.r_matrices.clear();
+        self.r_matrices.insert("stats".to_string(), stats_mat);
         Ok(())
     }
 
