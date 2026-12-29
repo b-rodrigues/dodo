@@ -7,8 +7,9 @@ command by command. Each command entry gets one dedicated test file containing:
 1. faithful reproductions of the worked examples printed in the manual, checking
    printed output, exported graphs, datasets, and stored `r()`/`e()` results
    (the exact manual entry URL is cited in each file);
-2. independent R oracle tests (base R + `stats` + `haven`) verifying numerical
-   agreement between R and Stata/Dodo.
+2. independent R oracle tests (base R + `stats` + `haven`, plus CRAN packages
+   `FinTS`, `quadprog`, `sandwich`, and `vars`) verifying numerical agreement
+   between R and Stata/Dodo.
 
 Tests describe the manual specification, not Dodo's initial behavior, and must
 not be weakened to pass.

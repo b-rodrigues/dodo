@@ -340,7 +340,7 @@ oracle_finportfolio_maxsharpe <- function(R, noshort = FALSE, gamma = NULL, rf =
       w <- exp(u - max(u)); w <- w / sum(w)
       -(sum(w * mu_e) / sqrt(drop(t(w) %*% S_e %*% w)) + g * sum(log(w)))
     }
-    o <- stats::optim(rep(0, K), f, method = "BFGS", control = list(reltol = 1e-15, abstol = 1e-15, maxit = 5000))
+    o <- stats::nlminb(rep(0, K), f, control = list(rel.tol = 1e-13, x.tol = 1e-13, eval.max = 5000, iter.max = 2000))
     w <- exp(o$par - max(o$par)); w <- w / sum(w)
   }
   ret <- sum(w * mu)

@@ -97,4 +97,20 @@ test_that("finregress capm manual 003: examples 1-2 match Stata manual and R ora
   expect_equal(read_dodo_mat_tags(res, "UNADJ_V", 4, 4), o_u$V, tolerance = 1e-7)
   o_h <- oracle_capm(Y5[, 1:2], lnr_mkt, rf = rf, adjust_cols = 1L, vce = "hac", hac_lag = 4L)
   expect_equal(read_dodo_mat_tags(res, "HAC_V", 4, 4), o_h$V, tolerance = 1e-7)
+
+  # Independent CRAN sandwich oracles on each equation's 2x2 diagonal VCE block
+  xm <- lnr_mkt - rf
+  for (k in seq_len(5L)) {
+    mk <- stats::lm(I(Y5[, k] - rf) ~ xm)
+    idx <- ((k - 1L) * 2L + 1L):(k * 2L)
+    vhc <- unname(sandwich::vcovHC(mk, type = "HC0")[c(2, 1), c(2, 1)])
+    expect_equal(V_got[idx, idx], vhc, tolerance = 1e-7)
+  }
+  hac_got <- read_dodo_mat_tags(res, "HAC_V", 4, 4)
+  for (k in seq_len(2L)) {
+    mk <- stats::lm(I(Y5[, k] - rf) ~ xm)
+    idx <- ((k - 1L) * 2L + 1L):(k * 2L)
+    vnw <- unname(sandwich::NeweyWest(mk, lag = 4, prewhite = FALSE, adjust = FALSE)[c(2, 1), c(2, 1)])
+    expect_equal(hac_got[idx, idx], vnw, tolerance = 1e-7)
+  }
 })

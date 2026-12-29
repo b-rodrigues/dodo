@@ -77,6 +77,10 @@ test_that("finportfolio manual 002: examples 1-8 match Stata manual", {
       "finportfolio minvariance r_aaa-r_cph, sort(descending) novarlabel",
       'display "SORT_ALPHA"',
       "finportfolio minvariance r_aaa-r_cph, sort(alphabetical) novarlabel",
+      'display "QUAD_NS"',
+      "finportfolio minvariance r_aaa-r_cph, noshort gamma(1e-10)",
+      'display "QUAD_T50"',
+      "finportfolio minvariance r_aaa-r_cph, target(0.5) noshort gamma(1e-10)",
       'save "out.dta", replace'
     ),
     data = "finex"
@@ -202,12 +206,60 @@ test_that("finportfolio manual 002: examples 1-8 match Stata manual", {
   sdesc <- manual_section(res, "SORT_DESC", "SORT_ALPHA")
   expect_true(grep("r_ard", sdesc$lines)[1] < grep("r_cph", sdesc$lines)[1])
 
-  # Independent R oracle verification of generated portfolio series
+  # Independent R oracle verification of generated portfolio series, quadprog QP, minvar & maxsharpe
   df <- load_finex()
+  R3 <- sapply(c("aaa", "afh", "ard"), function(nm) oracle_finreturns(df[[nm]], "simple", mult = 100)[-1])
   R4 <- sapply(c("aaa", "afh", "ard", "cph"), function(nm) oracle_finreturns(df[[nm]], "simple", mult = 100)[-1])
+  rf_sim <- (as.numeric(df$fedfunds) / 12)[-1]
   out <- haven::read_dta(file.path(res$workdir, "out.dta"))
   o_eq <- oracle_finportfolio_equal(R4)
   o_mv <- oracle_finportfolio_minvar(R4, noshort = TRUE)
   expect_equal(as.numeric(out$p_eweight[-1]), drop(R4 %*% o_eq$w), tolerance = 1e-10)
   expect_equal(as.numeric(out$p_minvar[-1]), drop(R4 %*% o_mv$w), tolerance = 1e-4)
+
+  # quadprog::solve.QP oracles: unconstrained Ex 2, Ex 3a, Ex 4a
+  S3 <- stats::cov(R3); mu3 <- colMeans(R3)
+  qp_e2 <- quadprog::solve.QP(2 * S3, rep(0, 3), cbind(rep(1, 3), mu3), c(1, 0.5), meq = 2)$solution
+  for (j in seq_along(c("AAA", "AFH", "ARD"))) {
+    expect_manual_row_approx(e2, paste0("^\\s*", c("AAA", "AFH", "ARD")[j], "\\s+"), c(qp_e2[j]), tol = 1e-6)
+  }
+  S4 <- stats::cov(R4); mu4 <- colMeans(R4)
+  lbls4 <- c("AAA", "AFH", "ARD", "CPH")
+  qp_e3a <- quadprog::solve.QP(2 * S4, rep(0, 4), matrix(1, 4, 1), 1, meq = 1)$solution
+  qp_e4a <- quadprog::solve.QP(2 * S4, rep(0, 4), cbind(rep(1, 4), mu4), c(1, 0.5), meq = 2)$solution
+  for (j in seq_along(lbls4)) {
+    expect_manual_row_approx(e3a, paste0("^\\s*", lbls4[j], "\\s+"), c(qp_e3a[j]), tol = 1e-6)
+    expect_manual_row_approx(e4a, paste0("^\\s*", lbls4[j], "\\s+"), c(qp_e4a[j]), tol = 1e-6)
+  }
+
+  # quadprog::solve.QP oracles: noshort in the gamma -> 0 limit
+  qp_ns <- quadprog::solve.QP(2 * S4, rep(0, 4), cbind(rep(1, 4), diag(4)), c(1, rep(0, 4)), meq = 1)$solution
+  qp_t50 <- quadprog::solve.QP(2 * S4, rep(0, 4), cbind(rep(1, 4), mu4, diag(4)), c(1, 0.5, rep(0, 4)), meq = 2)$solution
+  q_ns_sec <- manual_section(res, "QUAD_NS", "QUAD_T50")
+  q_t50_sec <- manual_section(res, "QUAD_T50")
+  for (j in seq_along(lbls4)) {
+    expect_manual_row_approx(q_ns_sec, paste0("^\\s*", lbls4[j], "\\s+"), c(qp_ns[j]), tol = 1e-4)
+    expect_manual_row_approx(q_t50_sec, paste0("^\\s*", lbls4[j], "\\s+"), c(qp_t50[j]), tol = 1e-4)
+  }
+
+  # oracle_finportfolio_minvar for penalized target noshort Ex 4b and Ex 4c
+  o_4b <- oracle_finportfolio_minvar(R4, target = 0.5, noshort = TRUE)
+  o_4c <- oracle_finportfolio_minvar(R4, target = 0.62, noshort = TRUE)
+  for (j in seq_along(lbls4)) {
+    expect_manual_row_approx(e4b, paste0("^\\s*", lbls4[j], "\\s+"), c(o_4b$w[j]), tol = 1e-4)
+    expect_manual_row_approx(e4c, paste0("^\\s*", lbls4[j], "\\s+"), c(o_4c$w[j]), tol = 1e-4)
+  }
+
+  # oracle_finportfolio_maxsharpe for Ex 5a, Ex 5b, Ex 5c
+  o_5a <- oracle_finportfolio_maxsharpe(R4, noshort = FALSE)
+  o_5b <- oracle_finportfolio_maxsharpe(R4, noshort = TRUE)
+  o_5c <- oracle_finportfolio_maxsharpe(R4, noshort = TRUE, rf = rf_sim)
+  for (j in seq_along(lbls4)) {
+    expect_manual_row_approx(e5a, paste0("^\\s*", lbls4[j], "\\s+"), c(o_5a$w[j]), tol = 1e-6)
+    expect_manual_row_approx(e5b, paste0("^\\s*", lbls4[j], "\\s+"), c(o_5b$w[j]), tol = 1e-4)
+    expect_manual_row_approx(e5c, paste0("^\\s*", lbls4[j], "\\s+"), c(o_5c$w[j]), tol = 1e-4)
+  }
+  expect_manual_output_match(e5c, sprintf("Portfolio return\\s+=\\s+%.4f", round(o_5c$ret, 4)))
+  expect_manual_output_match(e5c, sprintf("Portfolio std\\. dev\\.\\s+=\\s+%.4f", round(o_5c$sd, 4)))
+  expect_manual_output_match(e5c, sprintf("Sharpe ratio\\s+=\\s+%.4f", round(o_5c$sharpe, 4)))
 })

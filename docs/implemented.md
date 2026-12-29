@@ -152,7 +152,7 @@ see `docs/specs/`.
 
 ### 4.3a Financial Statistics (`[FIN]`)
 
-Full Stata 19 Financial Statistics Reference Manual coverage is validated by [tests/r/manual-fin/](../tests/r/manual-fin/) (9/9 test files passing, 0 failed, 0 skipped, including independent base R + `stats` + `haven` oracles).
+Full Stata 19 Financial Statistics Reference Manual coverage is validated by [tests/r/manual-fin/](../tests/r/manual-fin/) (9/9 test files passing, 0 failed, 0 skipped, including independent R oracles using base R + `stats` + `haven` plus `FinTS`, `quadprog`, `sandwich`, and `vars`).
 
 | Command | Supported forms, options & stored results | Example / Test reference | Spec |
 | --- | --- | --- | --- |

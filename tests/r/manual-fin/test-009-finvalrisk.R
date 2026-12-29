@@ -158,13 +158,54 @@ test_that("finvalrisk manual 009: examples 1-8 match Stata manual and R oracles"
   expect_true(is.finite(manual_num(res, "EWMA_EST_SHAPE")) && manual_num(res, "EWMA_EST_SHAPE") > 0 && manual_num(res, "EWMA_EST_SHAPE") < 1)
   expect_true(manual_num(res, "ERR_BOTH_RC") != 0)
 
-  # Independent R oracle spot check
+  # Independent R oracle checks (stats::quantile type 2/6, ARIMA, EWMA, ARCH Normal/GED/t)
   df <- load_finex()
   r_aaa <- oracle_finreturns(df$aaa, "simple", mult = 100)[-1]
-  oa <- oracle_var_alt <- oracle_stata_pctile(r_aaa, 5, altdef = TRUE)
-  expect_manual_row_approx(manual_section(res, "OPT_ALTDEF", "OPT_T"), "^\\s*AAA\\s+", c(oa), tol = 1e-4)
+  q_t2 <- unname(stats::quantile(r_aaa, c(0.05, 0.01), type = 2))
+  q_t6 <- unname(stats::quantile(r_aaa, 0.05, type = 6))
+  expect_manual_row_approx(e2, "^\\s*AAA\\s+", c(q_t2[1], oracle_var_normal(r_aaa, 5)), tol = 1e-5)
+  expect_manual_row_approx(e3, "^\\s*AAA\\s+", c(q_t2[2], oracle_var_normal(r_aaa, 1)), tol = 1e-5)
+  expect_manual_row_approx(manual_section(res, "OPT_ALTDEF", "OPT_T"), "^\\s*AAA\\s+", c(q_t6), tol = 1e-4)
+
   o_ar <- oracle_var_arima(r_aaa, c(2, 0, 0), 5)
-  expect_manual_row_approx(e4v, "^\\s*AAA\\s+", c(oracle_stata_pctile(r_aaa, 5), oracle_var_normal(r_aaa, 5), o_ar$hist, o_ar$onestep), tol = 5e-3)
+  expect_manual_row_approx(e4v, "^\\s*AAA\\s+", c(q_t2[1], oracle_var_normal(r_aaa, 5), o_ar$hist, o_ar$onestep), tol = 5e-3)
+
   o_ew <- oracle_var_ewma(r_aaa, lambda = 0.95, p = 5)
-  expect_manual_row_approx(e5, "^\\s*AAA\\s+", c(oracle_stata_pctile(r_aaa, 5), oracle_var_normal(r_aaa, 5), o_ew$hist, o_ew$onestep), tol = 5e-3)
+  expect_manual_row_approx(e5, "^\\s*AAA\\s+", c(q_t2[1], oracle_var_normal(r_aaa, 5), o_ew$hist, o_ew$onestep), tol = 5e-3)
+  o_ew_est <- oracle_var_ewma(r_aaa, lambda = NULL, p = 5)
+  expect_equal(manual_num(res, "EWMA_EST_SHAPE"), o_ew_est$lambda, tolerance = 5e-3)
+  expect_manual_row_approx(
+    manual_section(res, "OPT_EWMA_EST"),
+    "^\\s*AAA\\s+",
+    c(q_t2[1], oracle_var_normal(r_aaa, 5), o_ew_est$hist, o_ew_est$onestep),
+    tol = 5e-3
+  )
+
+  o_arch_n <- oracle_var_arch(r_aaa, p = 5, dist = "normal")
+  expect_manual_output_match(e6a, sprintf("Log likelihood\\s*=\\s*%.1f", round(o_arch_n$ll, 1)))
+  expect_manual_row_approx(e6a, "^\\s*_cons\\s+", c(o_arch_n$par[1]), tol = 2e-3)
+  expect_manual_row_approx(e6a, "^\\s*L1\\.\\s+", c(o_arch_n$par[2]), tol = 2e-3)
+  expect_manual_row_approx(e6v, "^\\s*AAA\\s+", c(q_t2[1], oracle_var_normal(r_aaa, 5), o_arch_n$hist, o_arch_n$onestep), tol = 5e-3)
+
+  o_arch_g <- oracle_var_arch(r_aaa, p = 1, dist = "ged")
+  r4_mat <- sapply(c("aaa", "afh", "ard", "cph"), function(nm) oracle_finreturns(df[[nm]], "simple", mult = 100)[-1])
+  ged_shapes <- c(
+    o_arch_g$shape,
+    sapply(c("afh", "ard", "cph"), function(nm) oracle_var_arch(r4_mat[, nm], p = 1, dist = "ged")$shape),
+    oracle_var_arch(rowMeans(r4_mat), p = 1, dist = "ged")$shape
+  )
+  # finvalrisk reports the average GED shape parameter across all 5 series.
+  expect_equal(manual_num(res, "EX7_SHAPE"), mean(ged_shapes), tolerance = 0.01)
+  expect_manual_row_approx(e7, "^\\s*AAA\\s+", c(q_t2[2], oracle_var_normal(r_aaa, 1), o_arch_g$hist, o_arch_g$onestep), tol = 0.02)
+
+  o_arch_g12 <- oracle_var_arch(r_aaa, p = 1, dist = "ged", shape = 1.2)
+  expect_manual_row_approx(e8, "^\\s*AAA\\s+", c(q_t2[2], oracle_var_normal(r_aaa, 1), o_arch_g12$hist, o_arch_g12$onestep), tol = 0.02)
+
+  o_arch_t6 <- oracle_var_arch(r_aaa, p = 1, dist = "t", shape = 6)
+  expect_manual_row_approx(
+    manual_section(res, "OPT_T", "OPT_EWMA_EST"),
+    "^\\s*AAA\\s+",
+    c(q_t2[2], oracle_var_normal(r_aaa, 1), o_arch_t6$hist, o_arch_t6$onestep),
+    tol = 0.02
+  )
 })

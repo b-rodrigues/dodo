@@ -81,11 +81,21 @@ test_that("finsummarize manual 008: examples 1-4 match Stata manual and R GMM or
   expect_manual_row_approx(e4, "^\\s*mean\\s+", c(1.021351, 0.2349746, 4.35, 0.000, 0.5608094, 1.481893), tol = 1e-4, label = "iron mean")
   expect_manual_row_approx(e4, "^\\s*beta\\s+", c(1.852581, 0.0149286, 124.10, 0.000, 1.823322, 1.881841), tol = 1e-4, label = "iron beta")
 
-  # Independent R GMM oracle verification
+  # Independent R GMM oracle verification (Examples 1, 2, 4, nodfk, and Wald test)
   df <- load_finex()
   rf <- (df$fedfunds / 12)[-1]
   rmkt <- oracle_finreturns(df$sp500, "simple", mult = 100)[-1]
-  R2 <- sapply(c("bat", "iron"), function(nm) oracle_finreturns(df[[nm]], "simple", mult = 100)[-1])
+  R5 <- sapply(c("acme", "bat", "iron", "dune", "tyr"), function(nm) oracle_finreturns(df[[nm]], "simple", mult = 100)[-1])
+  o1 <- oracle_finsummarize(R5)
+  o2 <- oracle_finsummarize(R5, rf = rf, bench = rmkt, adjust = TRUE)
+  lbls5 <- c("ACME", "BAT", "IRON", "DUNE", "TYR")
+  for (j in seq_along(lbls5)) {
+    pat <- paste0("^\\s*", lbls5[j], "\\s+")
+    expect_manual_row_approx(e1, pat, unname(o1$est_mat[j, ]), tol = 1e-4)
+    expect_manual_row_approx(e2, pat, unname(o2$est_mat[j, ]), tol = 1e-4)
+  }
+
+  R2 <- R5[, c("bat", "iron")]
   o <- oracle_finsummarize(R2, rf = rf, bench = rmkt, adjust = TRUE)
   expect_equal(drop(read_dodo_mat_tags(res, "EX4_B", 1, 12)), as.numeric(o$b), tolerance = 1e-7)
   expect_equal(read_dodo_mat_tags(res, "EX4_V", 12, 12), unname(o$V), tolerance = 1e-6)
@@ -93,8 +103,9 @@ test_that("finsummarize manual 008: examples 1-4 match Stata manual and R GMM or
   o_nodfk <- oracle_finsummarize(R2[, 1, drop = FALSE], rf = rf, bench = rmkt, adjust = TRUE, nodfk = TRUE)
   expect_equal(drop(read_dodo_mat_tags(res, "NODFK_B", 1, 6)), as.numeric(o_nodfk$b), tolerance = 1e-7)
 
-  # test [r_bat]sharpe = [r_iron]sharpe
-  expect_true(is.finite(manual_num(res, "POST_CHI2")))
+  # test [r_bat]sharpe = [r_iron]sharpe exact GMM Wald chi2
+  wald_sh <- unname(((o$b[3] - o$b[9])^2) / (o$V[3, 3] + o$V[9, 9] - 2 * o$V[3, 9]))
+  expect_equal(manual_num(res, "POST_CHI2"), wald_sh, tolerance = 1e-5)
   expect_manual_output_match(manual_section(res, "NOVAR_SEC", "COEFLEG_SEC"), "r_acme")
   expect_manual_output_match(manual_section(res, "COEFLEG_SEC"), "_b\\[")
 })

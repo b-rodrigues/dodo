@@ -52,13 +52,17 @@
 
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
+            FinTS
             did
             dplyr
             haven
             jsonlite
             mice
+            quadprog
+            sandwich
             testthat
             tidyr
+            vars
           ] ++ [ rheaR ];
         };
 
