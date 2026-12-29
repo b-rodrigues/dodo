@@ -71,7 +71,7 @@
 - `estat policy [, compact post level(#) display_options]`: stores `r(policy)`, `r(b)`, `r(V)` (and `e(policy)`, `e(b)`, `e(V)`, `e(properties)` when `post` is specified).
 - `estat transition [, compact post level(#) display_options]`: stores `r(transition)`, `r(b)`, `r(V)` (and `e()` counterparts with `post`).
 - `estat stable`: stores `r(stable)` (`1`/`0`) and `r(eigenvalues)`.
-- `estat steady [, compact level(#) display_options]`: `dsgenl` only; stores `r(steady)`.
+- `estat steady [, compact post level(#) display_options]`: `dsgenl` only; stores `r(steady)`, `r(b)`, `r(V)` (and `e()` counterparts with `post`).
 - `estat covariance [varlist] [, addcovariance(clistc) nocovariance post level(#) display_options]`: stores `r(b)`, `r(V)` (and `e()` counterparts with `post`). Note: for lagged cross-covariances `cov(y, L.c)` vs `cov(c, L.y)` in `dsgeestatcovariance.pdf` Example 4, Stata 19's published output prints the symmetrized average `1.000102` for both with transposed SEs (`0.2569841` and `0.1561667`). Dodo computes the exact analytic formulas `g_y' H Sigma_x g_c = 0.5454670 (SE 0.1561661)` and `g_c' H Sigma_x g_y = 1.4547329 (SE 0.2569833)`, independently confirmed by R (`geigen`/`KFAS`/`numDeriv` and 500k-draw Monte Carlo).
 - `predict [type] {stub* | newvars} [if] [in] [, xb | states rmse(...) dynamic(time) smethod(onestep|filter)]`: one-step, filtered, and dynamic state-space predictions plus RMSEs.
 - `irf set|create|graph|ograph|table|cgraph|ctable|dir|describe|drop`: impulse responses for `dsge` and `dsgenl` with delta-method SEs/CIs.
@@ -80,4 +80,4 @@
 
 ## Verification test cases
 
-Maintained under `tests/r/manual-dsge/` covering all command entries (`test-001`–`test-009`), worked Intro entries (`test-010`–`test-030`), and independent R oracle cross-checks (`test-031-r-oracle.R` using `stats::arima`, `geigen`, `KFAS`, and `numDeriv`) from the Stata 19 DSGE Reference Manual, using `rates2.dta` and `usmacro2.dta` fetched on demand.
+Maintained under `tests/r/manual-dsge/` covering all command entries (`test-001`–`test-009`), worked Intro entries (`test-010`–`test-030`), independent R oracle cross-checks (`test-031-r-oracle.R` using `stats::arima`, `geigen`, `KFAS`, and `numDeriv`), and deep-audit regression tests (`test-032-audit-regressions.R`) from the Stata 19 DSGE Reference Manual, using `rates2.dta` and `usmacro2.dta` fetched on demand.

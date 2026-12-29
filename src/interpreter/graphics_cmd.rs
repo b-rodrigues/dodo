@@ -260,12 +260,24 @@ fn parse_tline_date_literal(tok: &str) -> Option<f64> {
     None
 }
 
+fn find_svg_id_attr(s: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(rel) = s[offset..].find("id=\"") {
+        let pos = offset + rel;
+        if pos == 0 || s.as_bytes()[pos - 1].is_ascii_whitespace() {
+            return Some(pos);
+        }
+        offset = pos + 4;
+    }
+    None
+}
+
 fn scope_svg_ids(inner: &str, prefix: &str) -> String {
     // Rewrite id="X", url(#X), and href="#X" to avoid duplicate XML IDs in graph combine.
     let mut out = String::with_capacity(inner.len() + 64);
     let mut rest = inner;
     while !rest.is_empty() {
-        let id_pos = rest.find("id=\"");
+        let id_pos = find_svg_id_attr(rest);
         let url_pos = rest.find("url(#");
         let href_pos = rest.find("href=\"#");
         let next = [
@@ -6294,5 +6306,20 @@ impl Interpreter {
             println!("(rocregplot rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scope_svg_ids;
+
+    #[test]
+    fn scope_svg_ids_respects_attribute_boundary() {
+        let src = r##"<g data-id="keep"><clipPath id="clip0"></clipPath><rect clip-path="url(#clip0)" xlink:href="#clip0"/></g>"##;
+        let got = scope_svg_ids(src, "gc0_");
+        assert!(got.contains(r#"data-id="keep""#), "unexpected rewrite: {got}");
+        assert!(got.contains(r#"id="gc0_clip0""#), "missing id rewrite: {got}");
+        assert!(got.contains("url(#gc0_clip0)"), "missing url rewrite: {got}");
+        assert!(got.contains(r##"xlink:href="#gc0_clip0""##), "missing href rewrite: {got}");
     }
 }

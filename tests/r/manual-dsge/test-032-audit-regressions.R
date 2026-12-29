@@ -26,7 +26,7 @@ test_that("audit 1: multi-parameter linear constraints, stale _b[] isolation, no
       # Equality constraint _b[rhou] = _b[rhog] paired with _b[beta] = 0.5 (4 free params, identified;
       # must NOT leak stale OLS _b[r] = 0.4359682)
       "constraint 3 _b[rhou] = _b[rhog]",
-      "constraint 4 _b[beta] = 0.5",
+      "constraint 4 [structural]beta = 0.5",
       "dsge (p = {beta}*F.p + {kappa}*x) ///",
       "     (x = F.x - (r - F.p - g), unobserved) ///",
       "     (r = (1/{beta})*p + u) ///",
@@ -34,6 +34,9 @@ test_that("audit 1: multi-parameter linear constraints, stale _b[] isolation, no
       "     (F.g = {rhog}*g, state), constraints(3 4) nolog",
       'display "EQ_DIFF=" %16.10g (_b[rhou] - _b[rhog])',
       'display "EQ_RHOU=" %16.10g _b[rhou]',
+      'display "B_STRUCT=" %16.10g _b[structural:beta]',
+      "nlcom _b[structural:beta]*2",
+      'display "NL_STRUCT=" %16.10g el(r(b),1,1)',
       # Nonlinear constraint rejected with r(198)
       "constraint 5 _b[rhou]*_b[rhog] = 0.5",
       "capture dsge (p = {beta}*F.p + {kappa}*x) ///",
@@ -62,6 +65,8 @@ test_that("audit 1: multi-parameter linear constraints, stale _b[] isolation, no
   expect_true(manual_num(res, "PROP_RHOU") > 0.4 && manual_num(res, "PROP_RHOU") < 0.95)
   expect_manual_num_approx(res, "EQ_DIFF", 0.0, tol = 1e-8)
   expect_true(abs(manual_num(res, "EQ_RHOU") - 0.4359682) > 0.05)
+  expect_manual_num_approx(res, "B_STRUCT", 0.5, tol = 1e-8)
+  expect_manual_num_approx(res, "NL_STRUCT", 1.0, tol = 1e-8)
   expect_equal(manual_num(res, "RC_NL"), 198)
   expect_equal(manual_num(res, "RC_INC"), 412)
 })
@@ -107,6 +112,35 @@ test_that("audit 2: decimal-scaled AR(1) DSGE matches stats::arima MLE, rank, an
   expect_manual_num_approx(res, "SD", r_sd, tol = 1e-6)
   expect_manual_num_approx(res, "SE_SD", r_se_sd, tol = 1e-5)
   expect_manual_num_approx(res, "NL_VAR", r_sd^2, tol = 1e-9)
+
+  # Mixed-scale 2-observable DSGE (ys ~ 1e-4 vs p ~ 2) must pass Iskrev identification without noidencheck
+  p_vec <- as.numeric(df$p) - mean(as.numeric(df$p))
+  fit_p <- stats::arima(p_vec, order = c(1, 0, 0), include.mean = FALSE, method = "ML")
+  res_mix <- run_manual_example(
+    c(
+      'use "usmacro2.dta", clear',
+      "generate ys = y / 10000",
+      "dsge (ys = z1) (p = z2) ///",
+      "     (F.z1 = {rho1}*z1, state) ///",
+      "     (F.z2 = {rho2}*z2, state), ///",
+      "     from(rho1=0.3 rho2=0.5 /sd(e.z1)=0.0003 /sd(e.z2)=1.0) nolog",
+      'display "MIX_ID=" e(idencheck)',
+      'display "MIX_RANK=" e(rank)',
+      'display "MIX_RHO1=" %16.10g _b[rho1]',
+      'display "MIX_RHO2=" %16.10g _b[rho2]',
+      'display "MIX_SD1=" %16.10g _b[/sd(e.z1)]',
+      'display "MIX_SD2=" %16.10g _b[/sd(e.z2)]'
+    ),
+    data = "usmacro2"
+  )
+  on.exit(unlink(res_mix$workdir, recursive = TRUE), add = TRUE)
+  expect_identical(res_mix$status, 0L, info = res_mix$output)
+  expect_equal(manual_tag(res_mix, "MIX_ID"), "passed")
+  expect_equal(manual_num(res_mix, "MIX_RANK"), 4)
+  expect_manual_num_approx(res_mix, "MIX_RHO1", r_rho, tol = 1e-4)
+  expect_manual_num_approx(res_mix, "MIX_RHO2", unname(fit_p$coef["ar1"]), tol = 1e-4)
+  expect_manual_num_approx(res_mix, "MIX_SD1", r_sd, tol = 1e-6)
+  expect_manual_num_approx(res_mix, "MIX_SD2", sqrt(fit_p$sigma2), tol = 1e-4)
 })
 
 test_that("audit 3: zero steady state dsgenl with compound Pow/ln, and estat steady, post", {
@@ -128,6 +162,8 @@ test_that("audit 3: zero steady state dsgenl with compound Pow/ln, and estat ste
   expect_manual_num_approx(res, "SS_Z", 1.0, tol = 1e-8)
   expect_manual_num_approx(res, "SS_P", 0.0, tol = 1e-8)
   expect_equal(manual_tag(res, "HAS_EV"), "2x2")
+  expect_false(grepl("(omitted)", res$output, fixed = TRUE))
+  expect_true(grepl("Note: Standard errors reported as missing for constrained steady-state values.", res$output, fixed = TRUE))
 })
 
 test_that("audit 4: mixed forecast solve (DSGE + identity), predict double/partial/r(103), and time-gap padding", {
@@ -192,6 +228,7 @@ test_that("audit 4: mixed forecast solve (DSGE + identity), predict double/parti
   y_dm <- y_all - mean(y_all[keep])
   y_dm[!keep] <- NA_real_
   expect_equal(manual_num(res_gap, "GAP_N"), sum(keep))
+  expect_true(grepl(paste0("Number of obs\\s*=\\s*", sum(keep)), res_gap$output, perl = TRUE))
   kfas_ll <- function(th) {
     rho <- th[1]; s <- th[2]
     if (abs(rho) >= 0.9999 || s <= 1e-8) return(-1e12)
@@ -262,7 +299,12 @@ test_that("audit 6: bayes: dsge qualifiers, constraints, and bayesirf graph defa
       "bayesirf set birf_def, replace",
       "bayesirf create bm, step(6)",
       "bayesirf graph irf",
-      'graph export "birf_default.svg", replace'
+      'graph export "birf_default.svg", replace',
+      'display "BEFORE_CLEAR="',
+      "bayesirf table irf, impulse(z) response(y)",
+      "clear all",
+      'display "AFTER_CLEAR="',
+      "bayesirf table irf, impulse(z) response(y)"
     ),
     data = "usmacro2"
   )
@@ -274,4 +316,20 @@ test_that("audit 6: bayes: dsge qualifiers, constraints, and bayesirf graph defa
   expect_manual_plot_saved(res, "birf_default.svg")
   svg_txt <- paste(readLines(file.path(res$workdir, "birf_default.svg"), warn = FALSE), collapse = "\n")
   expect_true(grepl("z -&gt; ", svg_txt, fixed = TRUE))
+  before_sec <- manual_section(res, "BEFORE_CLEAR=", "AFTER_CLEAR=")
+  after_sec <- manual_section(res, "AFTER_CLEAR=")
+  expect_true(grepl("Results from bm", before_sec$output, fixed = TRUE))
+  expect_false(grepl("Results from bm", after_sec$output, fixed = TRUE))
+
+  # bayesirf set must respect --sandbox
+  sb_parent <- tempfile("dodo-birf-sb-")
+  sb_dir <- file.path(sb_parent, "work")
+  dir.create(sb_dir, recursive = TRUE)
+  on.exit(unlink(sb_parent, recursive = TRUE), add = TRUE)
+  sb_script <- file.path(sb_dir, "sb.do")
+  writeLines("bayesirf set ../escape_irf, replace", sb_script)
+  sb_res <- rhea::run_dodo(script = sb_script, workdir = sb_dir, ignore_cd = FALSE, extra_args = c("--sandbox"))
+  expect_true(sb_res$status != 0L, info = sb_res$output)
+  expect_match(sb_res$output, "sandbox violation")
+  expect_false(file.exists(file.path(sb_parent, "escape_irf.irf")))
 })

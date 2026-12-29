@@ -1770,6 +1770,7 @@ impl Interpreter {
                         self.last_dsge = None;
                         self.named_graphs.clear();
                         self.irf_store.clear();
+                        self.bayes_irf_sets.clear();
                         self.active_irf_key = None;
                         self.active_irf_file = None;
                         self.panel_var = None;
@@ -1813,6 +1814,7 @@ impl Interpreter {
                 self.last_dsge = None;
                 self.named_graphs.clear();
                 self.irf_store.clear();
+                self.bayes_irf_sets.clear();
                 self.active_irf_key = None;
                 self.active_irf_file = None;
                 self.panel_var = None;

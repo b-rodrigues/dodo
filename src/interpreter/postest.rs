@@ -7575,6 +7575,8 @@ impl Interpreter {
                         bmap.entry(bare.to_string()).or_insert(b_vals[j]);
                         if eq == "/" {
                             bmap.entry(format!("/{bare}")).or_insert(b_vals[j]);
+                        } else if let Some(bare_eq) = eq.strip_prefix('/') {
+                            bmap.entry(format!("{bare_eq}:{bare}")).or_insert(b_vals[j]);
                         }
                     }
                 }
@@ -11481,6 +11483,8 @@ impl Interpreter {
                     bmap.entry(bare.to_string()).or_insert(b_vals[j]);
                     if eq == "/" {
                         bmap.entry(format!("/{bare}")).or_insert(b_vals[j]);
+                    } else if let Some(bare_eq) = eq.strip_prefix('/') {
+                        bmap.entry(format!("{bare_eq}:{bare}")).or_insert(b_vals[j]);
                     }
                 }
             }

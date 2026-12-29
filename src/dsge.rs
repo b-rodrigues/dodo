@@ -3178,8 +3178,37 @@ pub fn check_identification(
     };
     let nm = m0.len();
     let np = model.n_param();
-    let m_scale = m0.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let m_norm = if m_scale > 1e-300 { m_scale } else { 1.0 };
+    // Extract diagonal variances Gamma_0(a, a) from vech(Gamma_0) to normalize
+    // each autocovariance row by sqrt(Gamma_0(a, a) * Gamma_0(b, b)).
+    let mut diag = vec![0.0; nobs];
+    let mut idx = 0usize;
+    for (a, da) in diag.iter_mut().enumerate() {
+        for b in a..nobs {
+            if a == b {
+                *da = m0[idx];
+            }
+            idx += 1;
+        }
+    }
+    let sd_obs: Vec<f64> = diag
+        .iter()
+        .map(|&v| if v > 1e-300 { v.sqrt() } else { 1.0 })
+        .collect();
+    let mut row_scales = Vec::with_capacity(nm);
+    for a in 0..nobs {
+        for b in a..nobs {
+            let s = sd_obs[a] * sd_obs[b];
+            row_scales.push(if s > 1e-300 { s } else { 1.0 });
+        }
+    }
+    for _lag in 1..=max_lag {
+        for a in 0..nobs {
+            for b in 0..nobs {
+                let s = sd_obs[a] * sd_obs[b];
+                row_scales.push(if s > 1e-300 { s } else { 1.0 });
+            }
+        }
+    }
     let th_scale: Vec<f64> = theta
         .iter()
         .enumerate()
@@ -3207,7 +3236,7 @@ pub fn check_identification(
     let mut jac_flat = vec![0.0; nm * d_free];
     let mut col_norms = vec![0.0; d_free];
     for j in 0..d_free {
-        let h = (1e-6 * (1.0 + psi0[j].abs())).min(step_caps[j]).max(1e-12);
+        let h = (1e-6 * (1.0 + psi0[j].abs())).max(1e-12).min(step_caps[j]);
         let mut pp = psi0.clone();
         let mut pm = psi0.clone();
         pp[j] += h;
@@ -3218,9 +3247,8 @@ pub fn check_identification(
             (None, Some(mm)) => (0..nm).map(|i| (m0[i] - mm[i]) / h).collect::<Vec<_>>(),
             (None, None) => vec![0.0; nm],
         };
-        let scale = psi_scale[j] / m_norm;
-        for c in &mut col {
-            *c *= scale;
+        for i in 0..nm {
+            col[i] *= psi_scale[j] / row_scales[i];
         }
         let nrm = col.iter().map(|v| v * v).sum::<f64>().sqrt();
         col_norms[j] = nrm;
@@ -3394,7 +3422,7 @@ where
         let cap = step_caps.get(j).copied().unwrap_or(f64::INFINITY);
         h_step[j] = if cap.is_finite() {
             let sd_scale = 4.0 * cap;
-            (1e-3 * sd_scale).min(raw).min(cap).max(1e-11)
+            (1e-3 * sd_scale).min(raw).max(1e-12).min(cap)
         } else {
             raw
         };
@@ -3444,7 +3472,7 @@ where
         let raw = 1e-6 * (1.0 + x[j].abs());
         let cap = step_caps.get(j).copied().unwrap_or(f64::INFINITY);
         let h = if cap.is_finite() {
-            (1e-5 * (4.0 * cap)).min(raw).min(cap).max(1e-12)
+            (1e-5 * (4.0 * cap)).min(raw).max(1e-12).min(cap)
         } else {
             raw
         };
@@ -4057,7 +4085,7 @@ pub fn estimate_dsge(
                     let raw = 1e-6 * (1.0 + psi[j].abs());
                     let cap = final_caps[j];
                     let h = if cap.is_finite() {
-                        (1e-5 * (4.0 * cap)).min(raw).min(cap).max(1e-12)
+                        (1e-5 * (4.0 * cap)).min(raw).max(1e-12).min(cap)
                     } else {
                         raw
                     };
@@ -4621,5 +4649,53 @@ mod tests {
         ];
         let err = ConstraintSystem::from_equations(&[0.2, 1.0], &bad).unwrap_err();
         assert!(err.contains("inconsistent"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn check_identification_mixed_scale_multi_observable_and_tiny_step_caps() {
+        // Mixed-scale 2-observable identified model (variance ratio 4e8)
+        let eqs_id = vec![
+            "y1 = z1".to_string(),
+            "y2 = z2".to_string(),
+            "F.z1 = {rho1}*z1, state".to_string(),
+            "F.z2 = {rho2}*z2, state".to_string(),
+        ];
+        let m_id = parse_linear_dsge(&eqs_id).unwrap();
+        let th_id = [0.5, 0.7, 1e-4, 2.0];
+        let cns_id = ConstraintSystem::unconstrained(&th_id);
+        check_identification(&m_id, &th_id, &cns_id, None, 1e-17, 1e-12, 1e-6).unwrap();
+
+        // Mixed-scale 2-observable unidentified model: {a} and {b} only enter via {a}*{b}
+        let eqs_bad = vec![
+            "y1 = {a}*{b}*z1".to_string(),
+            "y2 = z2".to_string(),
+            "F.z1 = {rho1}*z1, state".to_string(),
+            "F.z2 = {rho2}*z2, state".to_string(),
+        ];
+        let m_bad = parse_linear_dsge(&eqs_bad).unwrap();
+        let th_bad = [0.4, 0.6, 0.5, 0.7, 1e-4, 2.0];
+        let cns_bad = ConstraintSystem::unconstrained(&th_bad);
+        let bad = check_identification(&m_bad, &th_bad, &cns_bad, None, 1e-17, 1e-12, 1e-6)
+            .unwrap_err();
+        assert!(bad.iter().any(|n| n.contains("a")), "expected a in {bad:?}");
+        assert!(bad.iter().any(|n| n.contains("b")), "expected b in {bad:?}");
+
+        // Tiny shock-SD step cap (cap = 2.5e-12 < 1e-11) must remain a hard upper bound
+        let x = [1e-11_f64];
+        let caps = [2.5e-12_f64];
+        let mut obj = |v: &[f64]| -> Option<f64> {
+            if v[0] <= 1e-12 {
+                None
+            } else {
+                Some(-(v[0] * v[0]) * 1e20)
+            }
+        };
+        let f0 = obj(&x).unwrap();
+        let g = numeric_grad(&mut obj, &x, f0, &caps).unwrap();
+        let h = numeric_hessian(&mut obj, &x, f0, &caps).unwrap();
+        let want_g = -2.0 * x[0] * 1e20;
+        let want_h = -2.0 * 1e20;
+        assert!((g[0] - want_g).abs() < 1e-3 * want_g.abs(), "g={} vs {want_g}", g[0]);
+        assert!((h[0][0] - want_h).abs() < 1e-2 * want_h.abs(), "h={} vs {want_h}", h[0][0]);
     }
 }

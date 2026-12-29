@@ -750,6 +750,8 @@ impl Interpreter {
                     bmap.entry(nm.clone()).or_insert(vals[j]);
                     if eq == "/" {
                         bmap.insert(format!("/{nm}"), vals[j]);
+                    } else if let Some(bare_eq) = eq.strip_prefix('/') {
+                        bmap.insert(format!("{bare_eq}:{nm}"), vals[j]);
                     }
                 }
                 let mut env = self.scalar_env();
@@ -1014,6 +1016,9 @@ impl Interpreter {
             if eq == "/" {
                 b_map.insert(format!("/{nm}"), bv);
                 se_map.insert(format!("/{nm}"), sv);
+            } else if let Some(bare_eq) = eq.strip_prefix('/') {
+                b_map.insert(format!("{bare_eq}:{nm}"), bv);
+                se_map.insert(format!("{bare_eq}:{nm}"), sv);
             }
         }
 
@@ -1060,11 +1065,16 @@ impl Interpreter {
             DsgeKind::Nonlinear => "First-order DSGE model",
         };
         let ll_str = crate::dsge::format_ll_stata(est.ll);
+        let n_obs = est
+            .y_data
+            .iter()
+            .filter(|r| r.iter().any(Option::is_some))
+            .count();
         println!("{title}");
         println!(
             "Sample: {:<32} Number of obs = {:>6}",
             format!("{} thru {}", est.t_mins, est.t_maxs),
-            est.y_data.len()
+            n_obs
         );
         println!("Log likelihood = {ll_str}");
         if !nocnsreport {
@@ -1266,8 +1276,10 @@ impl Interpreter {
                     &vals,
                     &vcov,
                     level,
+                    true,
                 );
-                if !est.cns.descriptions.is_empty() || est.solve_only {
+                let has_missing_se = (0..vals.len()).any(|j| vcov[j][j] <= 1e-24);
+                if has_missing_se || !est.cns.descriptions.is_empty() || est.solve_only {
                     println!("Note: Standard errors reported as missing for constrained policy matrix values.");
                 }
             }
@@ -1357,6 +1369,7 @@ impl Interpreter {
                     &vals,
                     &vcov,
                     level,
+                    true,
                 );
                 let has_missing_se = (0..vals.len()).any(|j| vcov[j][j] <= 1e-24);
                 if has_missing_se || !est.cns.descriptions.is_empty() || est.solve_only {
@@ -1503,8 +1516,10 @@ impl Interpreter {
                     &vals,
                     &vcov,
                     level,
+                    false,
                 );
-                if !est.cns.descriptions.is_empty() || est.solve_only {
+                let has_missing_se = (0..vals.len()).any(|j| vcov[j][j] <= 1e-24);
+                if has_missing_se || !est.cns.descriptions.is_empty() || est.solve_only {
                     println!("Note: Standard errors reported as missing for constrained steady-state values.");
                 }
             }
@@ -1673,6 +1688,7 @@ impl Interpreter {
                 &vals,
                 &vcov,
                 level,
+                false,
             );
         }
 
@@ -1910,6 +1926,7 @@ fn print_delta_table(
     vals: &[f64],
     vcov: &[Vec<f64>],
     level: f64,
+    omit_zeros: bool,
 ) {
     let lvl_int = if (level - level.round()).abs() < 1e-6 {
         format!("{}", level.round() as i64)
@@ -1955,7 +1972,7 @@ fn print_delta_table(
                 fmt_stata_coef(lo, 11),
                 fmt_stata_coef(hi, 11)
             );
-        } else if bj == 0.0 {
+        } else if omit_zeros && bj == 0.0 {
             println!("{:>13} | {}  (omitted)", names[j], fmt_stata_coef(0.0, 11));
         } else {
             println!(

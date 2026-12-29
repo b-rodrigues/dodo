@@ -948,7 +948,7 @@ impl Interpreter {
             format!("{base}.irf")
         };
         let replace = opts_raw.to_ascii_lowercase().contains("replace");
-        let path = self.cwd.join(&sf);
+        let path = self.resolve_path(&sf)?;
         let existed = path.exists() && !replace;
         let _ = fs::write(&path, b"bayesirf\n");
         self.active_irf_file = Some(path);
@@ -1066,7 +1066,7 @@ impl Interpreter {
             };
             self.bayes_irf_sets.insert(irf_name.clone(), iset);
             if let Some(ref sf) = set_file {
-                let path = self.cwd.join(sf);
+                let path = self.resolve_path(sf)?;
                 let existed = path.exists() && !set_replace;
                 let _ = fs::write(&path, b"bayesirf\n");
                 self.active_irf_file = Some(path);
@@ -1186,7 +1186,7 @@ impl Interpreter {
         self.bayes_irf_sets.insert(irf_name, iset);
 
         if let Some(ref sf) = set_file {
-            let path = self.cwd.join(sf);
+            let path = self.resolve_path(sf)?;
             let existed = path.exists() && !set_replace;
             let _ = fs::write(&path, b"bayesirf\n");
             self.active_irf_file = Some(path);
@@ -1835,7 +1835,15 @@ impl Interpreter {
                 }
             }
             if !found {
-                let def = model.default_theta();
+                let mut def = model.default_theta();
+                for (dj, (&fixed, &t0)) in def
+                    .iter_mut()
+                    .zip(cns.is_fixed.iter().zip(cns.theta0.iter()))
+                {
+                    if fixed {
+                        *dj = t0;
+                    }
+                }
                 if crate::dsge::eval_dsge_ll(
                     &model,
                     &def,

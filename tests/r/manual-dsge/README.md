@@ -28,7 +28,7 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r
 | 5 | `estat covariance` | <https://www.stata.com/manuals/dsgeestatcovariance.pdf> | `test-005-dsgeestatcovariance.R` | All 4 manual examples + `nocovariance`, `post`, `level(90)` (Example 4 `cov(y,L.c)`/`cov(c,L.y)` assert exact R-verified analytic values rather than Stata 19's symmetrized `1.000102`) |
 | 6 | `estat policy` | <https://www.stata.com/manuals/dsgeestatpolicy.pdf> | `test-006-dsgeestatpolicy.R` | Default, `compact`, `post`, `level(90)` |
 | 7 | `estat stable` | <https://www.stata.com/manuals/dsgeestatstable.pdf> | `test-007-dsgeestatstable.R` | Stable & unstable eigenvalues, `r(stable)`, `r(eigenvalues)` |
-| 8 | `estat steady` | <https://www.stata.com/manuals/dsgeestatsteady.pdf> | `test-008-dsgeestatsteady.R` | Default, `compact`, `level(90)`, `r(steady)` |
+| 8 | `estat steady` | <https://www.stata.com/manuals/dsgeestatsteady.pdf> | `test-008-dsgeestatsteady.R` | Default, `compact`, `post`, `level(90)`, `r(steady)`, `r(b)`, `r(V)` |
 | 9 | `estat transition` | <https://www.stata.com/manuals/dsgeestattransition.pdf> | `test-009-dsgeestattransition.R` | Default, `compact`, `post`, `level(90)` |
 | 10 | Intro 1 | <https://www.stata.com/manuals/dsgeintro1.pdf> | `test-010-dsgeintro1.R` | `rates2.dta`, nonlinear & linear NK, `nlcom`, `estat`, `irf`, `forecast`, `tsline` |
 | 11 | Intro 2 | <https://www.stata.com/manuals/dsgeintro2.pdf> | — | Syntax guide (covered by command & intro tests) |
