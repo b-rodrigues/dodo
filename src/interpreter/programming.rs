@@ -4825,6 +4825,13 @@ impl Interpreter {
                 let mut file = crate::output::open_log_file(&path, append).map_err(|err| {
                     rc_err(603, format!("file {} could not be opened: {err}", path.display()))
                 })?;
+                let canon_path = path.canonicalize().unwrap_or(canon_path);
+                if self.is_log_path_open(&canon_path) {
+                    return Err(rc_err(
+                        604,
+                        format!("log file {} already open", path.display()),
+                    ));
+                }
                 let show_msg_opt = if opt_nomsg {
                     Some(false)
                 } else if opt_msg {
@@ -5038,8 +5045,9 @@ impl Interpreter {
                                 );
                             }
                         }
-                        let _ = entry.file.flush();
                     }
+                    use std::io::Write;
+                    let _ = entry.file.flush();
                     (entry.display_name.clone(), path_str, log_type, show_banner)
                 };
                 let (display_name, path_str, log_type, show_banner) = info;
@@ -5279,6 +5287,13 @@ impl Interpreter {
                 let file = crate::output::open_log_file(&path, append).map_err(|err| {
                     rc_err(603, format!("file {} could not be opened: {err}", path.display()))
                 })?;
+                let canon_path = path.canonicalize().unwrap_or(canon_path);
+                if self.is_log_path_open(&canon_path) {
+                    return Err(rc_err(
+                        604,
+                        format!("log file {} already open", path.display()),
+                    ));
+                }
                 let path_str = path.display().to_string();
                 self.cmd_log = Some(CmdLog {
                     path,

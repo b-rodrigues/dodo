@@ -3,6 +3,25 @@ run_dodo_logging <- function(args, workdir, input = NULL, env = character()) {
   old_wd <- getwd()
   on.exit(setwd(old_wd), add = TRUE)
   setwd(workdir)
+  if (length(env) > 0L) {
+    eq_pos <- regexpr("=", env, fixed = TRUE)
+    if (any(eq_pos < 2L)) {
+      stop("env entries must be KEY=VALUE: ", paste(env, collapse = ", "))
+    }
+    keys <- substr(env, 1L, eq_pos - 1L)
+    vals <- substr(env, eq_pos + 1L, nchar(env))
+    prev <- Sys.getenv(keys, unset = NA_character_, names = TRUE)
+    on.exit({
+      for (k in names(prev)) {
+        if (is.na(prev[[k]])) {
+          Sys.unsetenv(k)
+        } else {
+          do.call(Sys.setenv, stats::setNames(list(prev[[k]]), k))
+        }
+      }
+    }, add = TRUE)
+    do.call(Sys.setenv, stats::setNames(as.list(vals), keys))
+  }
   out_file <- tempfile("dodo-out-")
   err_file <- tempfile("dodo-err-")
   on.exit(unlink(c(out_file, err_file)), add = TRUE)
@@ -11,8 +30,7 @@ run_dodo_logging <- function(args, workdir, input = NULL, env = character()) {
       bin,
       args = args,
       stdout = out_file,
-      stderr = err_file,
-      env = env
+      stderr = err_file
     ))
   } else {
     status <- suppressWarnings(system2(
@@ -20,8 +38,7 @@ run_dodo_logging <- function(args, workdir, input = NULL, env = character()) {
       args = args,
       input = input,
       stdout = out_file,
-      stderr = err_file,
-      env = env
+      stderr = err_file
     ))
   }
   stdout_lines <- if (file.exists(out_file)) readLines(out_file, warn = FALSE) else character()
@@ -637,4 +654,43 @@ test_that("review regressions: collisions, name(default), cmdlog blocks, abbrevi
   expect_equal(length(gregexpr("opened on:", app_log, fixed = TRUE)[[1]]), 2L, info = app_log)
   r_conf <- run_dodo_logging(c("run", "--no-profile", "--log-append", "--no-log", "app.do"), wd)
   expect_true(r_conf$status != 0L)
+
+  # 7. --log-append respects [runtime] log_file in dodo-config.toml
+  cfg_dir <- file.path(wd, "cfg_proj")
+  dir.create(cfg_dir, recursive = TRUE)
+  writeLines(c("[runtime]", 'log_file = "cfg_session.log"'), file.path(cfg_dir, "dodo-config.toml"))
+  writeLines('display "CFG_RUN"', file.path(cfg_dir, "script.do"))
+  r_cfg1 <- run_dodo_logging(c("run", "--no-profile", "script.do"), cfg_dir)
+  r_cfg2 <- run_dodo_logging(c("run", "--no-profile", "--log-append", "script.do"), cfg_dir)
+  expect_identical(r_cfg1$status, 0L, info = r_cfg1$output)
+  expect_identical(r_cfg2$status, 0L, info = r_cfg2$output)
+  expect_false(file.exists(file.path(cfg_dir, "script.log")))
+  cfg_log <- paste(readLines(file.path(cfg_dir, "cfg_session.log"), warn = FALSE), collapse = "\n")
+  expect_equal(length(gregexpr("opened on:", cfg_log, fixed = TRUE)[[1]]), 2L, info = cfg_log)
+
+  # 8. Compound blocks containing cmdlog controls are not written into the command log
+  writeLines(
+    c(
+      'cmdlog using "compound_blk.txt", replace',
+      'display "BEFORE_BLK"',
+      'quietly {',
+      '  cmdlog off',
+      '}',
+      'display "HIDDEN_BLK"',
+      'if 1 {',
+      '  cmdlog on',
+      '}',
+      'display "AFTER_BLK"',
+      'qui cmdlog close'
+    ),
+    file.path(wd, "cblk.do")
+  )
+  r_cblk <- run_dodo_logging(c("run", "--no-profile", "cblk.do"), wd)
+  expect_identical(r_cblk$status, 0L, info = r_cblk$output)
+  cblk_lines <- readLines(file.path(wd, "compound_blk.txt"), warn = FALSE)
+  cblk_txt <- paste(cblk_lines, collapse = "\n")
+  expect_true(grepl("BEFORE_BLK", cblk_txt, fixed = TRUE), info = cblk_txt)
+  expect_false(grepl("HIDDEN_BLK", cblk_txt, fixed = TRUE), info = cblk_txt)
+  expect_true(grepl("AFTER_BLK", cblk_txt, fixed = TRUE), info = cblk_txt)
+  expect_false(grepl("cmdlog", cblk_txt, fixed = TRUE), info = cblk_txt)
 })

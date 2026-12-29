@@ -117,6 +117,9 @@ pub(super) fn parse_top_level_with_spans(
         }
         let start = index;
         let stmts = parse_statements_inner(lines, &mut index, false, 0, true)?;
+        if index == start {
+            index += 1;
+        }
         let end = index;
         if !stmts.is_empty() {
             out.push((stmts, start..end));

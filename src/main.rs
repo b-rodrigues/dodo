@@ -425,11 +425,11 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
         None
     } else if let Some(p) = args.log_file {
         Some(p)
-    } else if args.log || args.log_append {
+    } else if args.log {
         Some(derive_default_log())
     } else if let Some(cfg_file) = cfg.runtime.log_file {
         Some(PathBuf::from(cfg_file))
-    } else if cfg.runtime.log.unwrap_or(false) {
+    } else if cfg.runtime.log.unwrap_or(false) || args.log_append {
         Some(derive_default_log())
     } else {
         None
@@ -440,6 +440,7 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
     }
 
     let t0 = Instant::now();
+    let deadline_armed = interpreter.begin_timeout_budget();
     let res = interpreter.run_profile().and_then(|_| match target {
         RunTarget::Snippet(snippet) => interpreter.exec_snippet(&snippet).map(|_| ()),
         RunTarget::Stdin => {
@@ -451,6 +452,7 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
         }
         RunTarget::Script(script_path) => interpreter.run_file(&script_path),
     });
+    interpreter.end_timeout_budget(deadline_armed);
 
     if let Err(ref err) = res {
         interpreter.log_error(err);

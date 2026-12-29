@@ -277,7 +277,7 @@ impl OutputHub {
             out.push_str(line);
         }
         if !self.partial_line.is_empty() {
-            if !out.is_empty() {
+            if !self.results_buffer.is_empty() {
                 out.push('\n');
             }
             out.push_str(&self.partial_line);
@@ -477,5 +477,13 @@ mod tests {
         assert!(canon1.is_absolute());
         assert!(canon2.is_absolute());
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn results_text_preserves_leading_blank_line_before_partial_line() {
+        let mut hub = OutputHub::new();
+        hub.record_output("\n");
+        hub.record_output("foo");
+        assert_eq!(hub.results_text(), "\nfoo");
     }
 }

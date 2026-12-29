@@ -7671,3 +7671,73 @@ fn logging_cmdlog_settings_and_profile_do() {
 
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn bannerless_log_off_flushes_partial_line() {
+    let dir = temp_dir("log_off_flush");
+    fs::create_dir_all(&dir).unwrap();
+    let mut it = classroom_interpreter(dir.clone());
+    it.options.quiet = false;
+    it.exec_snippet(
+        "log using \"partial.log\", text replace\n\
+         mata: printf(\"PARTIAL_BEFORE_OFF\")\n\
+         quietly log off\n",
+    )
+    .unwrap();
+    let before_close = fs::read_to_string(dir.join("partial.log")).unwrap();
+    assert!(
+        !before_close.contains("paused on:"),
+        "expected bannerless log off, got:\n{before_close}"
+    );
+    assert!(
+        before_close.contains("PARTIAL_BEFORE_OFF"),
+        "expected partial line flushed on bannerless log off, got:\n{before_close}"
+    );
+    it.exec_snippet("log close\n").unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn shared_timeout_budget_persists_across_profile_and_script() {
+    let dir = temp_dir("shared_timeout_budget");
+    fs::create_dir_all(&dir).unwrap();
+    let profile_path = dir.join("profile.do");
+    let main_path = dir.join("main.do");
+    fs::write(&profile_path, "global PROF_OK 1\n").unwrap();
+    fs::write(&main_path, "assert \"$PROF_OK\" == \"1\"\n").unwrap();
+
+    let mut it = classroom_interpreter(dir.clone());
+    it.options.timeout_secs = Some(5);
+    let armed = it.begin_timeout_budget();
+    assert!(armed);
+    let d0 = it.deadline;
+    assert!(d0.is_some());
+    it.run_profile_path(&profile_path).unwrap();
+    assert_eq!(it.deadline, d0);
+    it.run_file(&main_path).unwrap();
+    assert_eq!(it.deadline, d0);
+    it.end_timeout_budget(armed);
+    assert!(it.deadline.is_none());
+
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_symlink_log_collision_returns_604() {
+    let dir = temp_dir("dangling_symlink_log");
+    fs::create_dir_all(&dir).unwrap();
+    let real_path = dir.join("real.log");
+    let link_path = dir.join("a.log");
+    std::os::unix::fs::symlink(&real_path, &link_path).unwrap();
+
+    let mut it = classroom_interpreter(dir.clone());
+    it.exec_snippet(
+        "log using \"a.log\", text replace\n\
+         capture log using \"real.log\", text replace name(other)\n\
+         assert _rc == 604\n\
+         log close\n",
+    )
+    .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}

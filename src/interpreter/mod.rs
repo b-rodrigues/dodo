@@ -553,10 +553,7 @@ impl Drop for Interpreter {
     }
 }
 
-fn is_cmdlog_statement(stmts: &[Stmt]) -> bool {
-    let [Stmt::Command(line)] = stmts else {
-        return false;
-    };
+fn line_is_cmdlog(line: &str) -> bool {
     let mut rest = line.trim();
     loop {
         if let Some((_, after)) = strip_colon_prefix(rest) {
@@ -591,6 +588,25 @@ fn is_cmdlog_statement(stmts: &[Stmt]) -> bool {
     }
     let first = split_word(rest).0;
     first.split(',').next().unwrap_or("").eq_ignore_ascii_case("cmdlog")
+}
+
+fn contains_cmdlog_statement(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Command(line) => line_is_cmdlog(line),
+        Stmt::If {
+            then_body,
+            else_body,
+            ..
+        } => contains_cmdlog_statement(then_body) || contains_cmdlog_statement(else_body),
+        Stmt::ForEach { body, .. }
+        | Stmt::ForValues { body, .. }
+        | Stmt::While { body, .. }
+        | Stmt::PrefixBlock { body, .. }
+        | Stmt::MacroPrefixedBlock { body, .. }
+        | Stmt::FrameBlock { body, .. }
+        | Stmt::DyngenBlock { body, .. } => contains_cmdlog_statement(body),
+        Stmt::ProgramDefine { .. } | Stmt::Input { .. } | Stmt::MataBlock(_) => false,
+    })
 }
 
 /// Recognized Stata command families that Dodo deliberately does not implement.
@@ -780,6 +796,16 @@ impl Interpreter {
         false
     }
 
+    pub fn begin_timeout_budget(&mut self) -> bool {
+        self.arm_deadline()
+    }
+
+    pub fn end_timeout_budget(&mut self, armed: bool) {
+        if armed {
+            self.deadline = None;
+        }
+    }
+
     /// Start a cross-platform plain-text CLI tee log (writes header to file only, not stdout).
     pub fn start_tee_log(&mut self, raw_path: &str, append: bool) -> Result<PathBuf, String> {
         let path = self.resolve_path(raw_path)?;
@@ -792,6 +818,13 @@ impl Interpreter {
         }
         let mut file = crate::output::open_log_file(&path, append)
             .map_err(|err| rc_err(603, format!("file {} could not be opened: {err}", path.display())))?;
+        let canon = path.canonicalize().unwrap_or(canon);
+        if self.is_log_path_open(&canon) {
+            return Err(rc_err(
+                604,
+                format!("log file {} already open", path.display()),
+            ));
+        }
         let timestamp = crate::output::current_log_timestamp();
         let header = format!(
             "{}\n      name:  <session>\n       log:  {}\n  log type:  text\n opened on:  {timestamp}\n\n",
@@ -929,7 +962,7 @@ impl Interpreter {
         items: &[SpannedStmts],
     ) -> Result<Flow, String> {
         for (stmts, span) in items {
-            if self.depth == 0 && !is_cmdlog_statement(stmts) {
+            if self.depth == 0 && !contains_cmdlog_statement(stmts) {
                 if let Some(ref mut cl) = self.cmd_log {
                     if !cl.paused {
                         use std::io::Write;
