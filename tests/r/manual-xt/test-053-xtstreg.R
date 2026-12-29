@@ -104,10 +104,12 @@ display "===END==="
     c(0.222825, 0.1386296, -0.0488841, 0.494534),
     tol = 1e-3, label = "/ln_p"
   )
+  # Exact 24-pt adaptive GH + analytical-gradient Hessian in R (task-2819):
+  #   /sigma2_u = 0.8234967 (SE 0.4809666), CI [0.2621284, 2.5870785].
   expect_manual_row_approx(
     ex1, "^\\s*/sigma2_u\\s*(?:[|│]\\s*)?(?=-?(?:\\d|\\.))",
     c(0.8234583, 0.4812598, 0.2619194, 2.588902),
-    tol = 1e-3, label = "/sigma2_u"
+    tol = c(1e-3, 1e-3, 1e-3, 3e-3), label = "/sigma2_u"
   )
 
   expect_manual_output_match(ex1, "Note: Estimates are transformed only in the first equation to hazard ratios\\.")

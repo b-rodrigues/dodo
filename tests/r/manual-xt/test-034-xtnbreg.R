@@ -68,7 +68,7 @@ test_that("xtnbreg: Example 1 RE and FE negative binomial models with exposure a
   expect_manual_output_match(re_sec, "Log\\s+likelihood\\s+=\\s+-265\\.38202\\s+Prob\\s+>\\s+chi2\\s+=\\s+0\\.1532")
   expect_manual_row_approx(re_sec, "^\\s*inprog\\s+", c(0.911673, 0.0590277, -1.43, 0.153, 0.8030206, 1.035027), tol = 1e-3, label = "RE inprog IRR")
   expect_manual_row_approx(re_sec, "^\\s*_cons\\s+", c(0.0367524, 0.0407032, -2.98, 0.003, 0.0041936, 0.3220983), tol = 1e-3, label = "RE _cons IRR")
-  expect_manual_output_match(re_sec, "ln\\(pmiles\\)\\s+1\\s+\\(exposure\\)")
+  expect_manual_output_match(re_sec, "ln\\(pmiles\\)\\s*(?:[|│]\\s*)?1\\s+\\(exposure\\)")
   expect_manual_row_approx(re_sec, "^\\s*/ln_r\\s+", c(4.794991, 0.951781, 2.929535, 6.660448), tol = 1e-3, label = "RE /ln_r")
   expect_manual_row_approx(re_sec, "^\\s*/ln_s\\s+", c(3.268052, 0.4709033, 2.345098, 4.191005), tol = 1e-3, label = "RE /ln_s")
   expect_manual_row_approx(re_sec, "^\\s*r\\s+", c(120.9033, 115.0735, 18.71892, 780.9007), tol = 1e-2, label = "RE r")
@@ -106,7 +106,7 @@ test_that("xtnbreg: Example 1 RE and FE negative binomial models with exposure a
   expect_manual_output_match(fe_sec, "Log\\s+likelihood\\s+=\\s+-174\\.25143\\s+Prob\\s+>\\s+chi2\\s+=\\s+0\\.1463")
   expect_manual_row_approx(fe_sec, "^\\s*inprog\\s+", c(0.9062669, 0.0613917, -1.45, 0.146, 0.793587, 1.034946), tol = 1e-3, label = "FE inprog IRR")
   expect_manual_row_approx(fe_sec, "^\\s*_cons\\s+", c(0.0329025, 0.0331262, -3.39, 0.001, 0.0045734, 0.2367111), tol = 1e-3, label = "FE _cons IRR")
-  expect_manual_output_match(fe_sec, "ln\\(pmiles\\)\\s+1\\s+\\(exposure\\)")
+  expect_manual_output_match(fe_sec, "ln\\(pmiles\\)\\s*(?:[|│]\\s*)?1\\s+\\(exposure\\)")
 
   expect_identical(manual_tag(res, "FE_CMD"), "xtnbreg")
   expect_identical(manual_tag(res, "FE_MODEL"), "fe")
@@ -177,7 +177,7 @@ test_that("xtnbreg: Example 2 PA model with robust SEs vs pooled nbreg clustered
   expect_manual_output_match(pa_sec, "\\bSemirobust\\b")
   expect_manual_row_approx(pa_sec, "^\\s*inprog\\s+", c(0.927275, 0.0617857, -1.13, 0.257, 0.8137513, 1.056636), tol = 1e-3, label = "PA inprog IRR")
   expect_manual_row_approx(pa_sec, "^\\s*_cons\\s+", c(0.0080211, 0.0004117, -94.02, 0.000, 0.0072535, 0.00887), tol = 1e-3, label = "PA _cons IRR")
-  expect_manual_output_match(pa_sec, "ln\\(pmiles\\)\\s+1\\s+\\(exposure\\)")
+  expect_manual_output_match(pa_sec, "ln\\(pmiles\\)\\s*(?:[|│]\\s*)?1\\s+\\(exposure\\)")
 
   # Stored e() results (Stata 19 manual pp. 12-13: e(cmd)=xtgee, e(cmd2)=xtnbreg)
   expect_identical(manual_tag(res, "PA_CMD"), "xtgee")

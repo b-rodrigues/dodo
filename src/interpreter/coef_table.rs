@@ -411,12 +411,13 @@ pub(super) fn print_stata_coef_table_opts(
             format!("{s:.2}")
         };
         let p_str = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
-        if term_name.starts_with("/cut")
+        if (term_name.starts_with("/cut")
             && matches!(
                 fitted.kind,
                 crate::regression::ModelKind::Ologit | crate::regression::ModelKind::Oprobit
             )
-            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit")
+            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit"))
+            || (term_name == "/lnalpha" && fitted.kind == crate::regression::ModelKind::Nbreg)
         {
             println!(
                 "{display_stub:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",

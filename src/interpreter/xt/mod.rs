@@ -1,10 +1,12 @@
 //! Interpreter handlers for Stata 19 `[XT]` panel-data commands.
 
+pub mod count_cens;
 pub mod dynamic;
 pub mod explore;
 pub mod linear;
 pub mod mlogit;
 pub mod nonlinear;
+pub mod surv_heckman;
 pub mod tests_ur_coint;
 
 use super::*;

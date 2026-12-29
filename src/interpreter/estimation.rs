@@ -5888,8 +5888,18 @@ impl Interpreter {
             let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
             println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
             if is_rob {
-                println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
-                println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                let rank_def = matches!(fitted.vce, VceMode::Cluster(_))
+                    && fitted
+                        .n_clust
+                        .is_some_and(|nc| nc <= fitted.df_m + 1);
+                if rank_def {
+                    let df_show = fitted.n_clust.unwrap_or(2).saturating_sub(2);
+                    println!("{:<48}Wald chi2({df_show}) =       .", "");
+                    println!("{:<48}Prob > chi2   =       .", "");
+                } else {
+                    println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
+                    println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                }
                 println!(
                     "{:<48}Pseudo R2     = {r2_p:.4}",
                     format!("Log pseudolikelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
@@ -5902,6 +5912,15 @@ impl Interpreter {
                     format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
                 );
             }
+            if let VceMode::Cluster(ref cvar) = fitted.vce {
+                if let Some(nc) = fitted.n_clust {
+                    println!();
+                    println!(
+                        "{:>78}",
+                        format!("(Std. err. adjusted for {nc} clusters in {cvar})")
+                    );
+                }
+            }
             let ds_ref = self.dataset.as_ref();
             coef_table::print_stata_coef_table_opts(
                 &fitted,
@@ -5913,6 +5932,19 @@ impl Interpreter {
                 self.level,
                 &[],
             );
+            if let Some(ov) = &offset_var {
+                let off_lbl = if offset_is_log {
+                    format!("ln({ov})")
+                } else {
+                    ov.clone()
+                };
+                let kind = if offset_is_log {
+                    "(exposure)"
+                } else {
+                    "(offset)"
+                };
+                println!("{off_lbl:>12}   {:>11}  {kind}", "1");
+            }
         }
         self.store_fitted_regression(fitted);
         Ok(())
@@ -6961,27 +6993,92 @@ impl Interpreter {
         if !quiet {
             let chi2_val = fitted.chi2.unwrap_or(0.0);
             let chi2_p = crate::regression::chi2_sf(chi2_val, fitted.df_m as f64);
+            let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
             println!(
                 "{:<48}Number of obs = {:>9}",
                 "Negative binomial regression",
                 coef_table::fmt_int_commas(fitted.n_obs)
             );
-            println!("{:<48}LR chi2({})   = {:>9.2}", "", fitted.df_m, chi2_val);
-            println!("{:<48}Prob > chi2   = {:>9.4}", "", chi2_p);
-            println!(
-                "{:<48}Pseudo R2     = {:>9.4}",
-                format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)),
-                fitted.r2_p.unwrap_or(0.0)
-            );
-            coef_table::print_stata_coef_table(
+            if is_rob {
+                println!("{:<48}Wald chi2({}) = {:>9.2}", "", fitted.df_m, chi2_val);
+                println!(
+                    "{:<48}Prob > chi2   = {:>9.4}",
+                    "Dispersion: mean", chi2_p
+                );
+                println!(
+                    "{:<48}Pseudo R2     = {:>9.4}",
+                    format!(
+                        "Log pseudolikelihood = {}",
+                        coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)
+                    ),
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            } else {
+                println!("{:<48}LR chi2({})   = {:>9.2}", "", fitted.df_m, chi2_val);
+                println!("{:<48}Prob > chi2   = {:>9.4}", "", chi2_p);
+                println!(
+                    "{:<48}Pseudo R2     = {:>9.4}",
+                    format!(
+                        "Log likelihood = {}",
+                        coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)
+                    ),
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            }
+            if let VceMode::Cluster(ref cvar) = fitted.vce {
+                if let Some(nc) = fitted.n_clust {
+                    println!();
+                    println!(
+                        "{:>78}",
+                        format!("(Std. err. adjusted for {nc} clusters in {cvar})")
+                    );
+                }
+            }
+            coef_table::print_stata_coef_table_opts(
                 &fitted,
                 self.dataset.as_ref(),
                 &fitted.depvar_name,
                 None,
                 if irr { Some("IRR") } else { None },
+                irr,
                 self.level,
                 &[],
             );
+            if let Some(ov) = &offset_var {
+                let off_lbl = if offset_is_log {
+                    format!("ln({ov})")
+                } else {
+                    ov.clone()
+                };
+                let kind = if offset_is_log {
+                    "(exposure)"
+                } else {
+                    "(offset)"
+                };
+                println!("{off_lbl:>12}   {:>11}  {kind}", "1");
+            }
+            if let Some(last_nm) = fitted.term_names.last() {
+                if last_nm == "/lnalpha" {
+                    let lna = fitted.coefs[fitted.coefs.len() - 1];
+                    let lna_se = fitted.ses[fitted.ses.len() - 1];
+                    let z_crit = crate::regression::normal_inv_cdf(0.5 + self.level / 200.0);
+                    let alpha = lna.exp();
+                    let alpha_se = alpha * lna_se;
+                    let alpha_lo = (lna - z_crit * lna_se).exp();
+                    let alpha_hi = (lna + z_crit * lna_se).exp();
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                        "alpha",
+                        coef_table::fmt_g(alpha, 9),
+                        coef_table::fmt_g(alpha_se, 9),
+                        "",
+                        "",
+                        coef_table::fmt_g(alpha_lo, 9),
+                        coef_table::fmt_g(alpha_hi, 9)
+                    );
+                    println!("{}", "-".repeat(78));
+                }
+            }
         }
         self.store_fitted_regression(fitted);
         Ok(())

@@ -452,6 +452,9 @@ pub struct Interpreter {
     quadchk_init_override: Option<Vec<f64>>,
     last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
     last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
+    last_xt_count_cens: Option<xt::count_cens::XtCountCensMeta>,
+    last_xtstreg: Option<xt::surv_heckman::XtstregMeta>,
+    last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
     xt_irf_sets: HashMap<String, crate::xt::dynamic::XtIrfSet>,
@@ -588,6 +591,9 @@ impl Interpreter {
             quadchk_init_override: None,
             last_xt_nonlinear: None,
             last_xtmlogit: None,
+            last_xt_count_cens: None,
+            last_xtstreg: None,
+            last_xtheckman: None,
             last_dpd: None,
             last_xtvar: None,
             xt_irf_sets: HashMap::new(),
@@ -1313,7 +1319,12 @@ impl Interpreter {
                 | "xtologit"
                 | "xtoprobit"
                 | "xtmlogit"
+                | "xtnbreg"
                 | "xtpoisson"
+                | "xttobit"
+                | "xtintreg"
+                | "xtstreg"
+                | "xtheckman"
                 | "truncreg"
                 | "clogit"
                 | "zip"
@@ -3167,8 +3178,32 @@ impl Interpreter {
                 self.exec_xtmlogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "xtnbreg" => {
+                self.exec_xtnbreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "xtpoisson" => {
-                self.exec_xtpoisson(rest, quiet)?;
+                self.exec_xtpoisson_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xttobit" => {
+                self.exec_xttobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtintreg" => {
+                self.exec_xtintreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtstreg" => {
+                self.exec_xtstreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stcurve" => {
+                self.exec_stcurve(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtheckman" => {
+                self.exec_xtheckman(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "newey" => {

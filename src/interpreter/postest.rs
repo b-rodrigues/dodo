@@ -34,6 +34,12 @@ impl Interpreter {
         if self.exec_xtmlogit_margins(rest, quiet)? {
             return Ok(());
         }
+        if self.exec_xt_count_cens_margins(rest, quiet)? {
+            return Ok(());
+        }
+        if self.exec_xtheckman_margins(rest, quiet)? {
+            return Ok(());
+        }
         let (main_with_qual, options) = split_comma(rest);
         let (main_owned, qualifiers) = split_qualifiers(main_with_qual)?;
         let main = main_owned.as_str();

@@ -902,7 +902,7 @@ pub fn compute_xtx_inv(r_mat: &[Vec<f64>], p: usize) -> Vec<Vec<f64>> {
 }
 
 /// Digamma function psi(x) = d/dx ln(Gamma(x)), accurate to ~1e-14 for x > 0.
-pub(super) fn digamma(mut x: f64) -> f64 {
+pub fn digamma(mut x: f64) -> f64 {
     let mut result = 0.0;
     while x < 7.0 {
         result -= 1.0 / x;

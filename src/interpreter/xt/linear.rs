@@ -3783,6 +3783,15 @@ impl Interpreter {
         if self.exec_xtmlogit_predict(rest)? {
             return Ok(true);
         }
+        if self.exec_xt_count_cens_predict(rest)? {
+            return Ok(true);
+        }
+        if self.exec_xtstreg_predict(rest)? {
+            return Ok(true);
+        }
+        if self.exec_xtheckman_predict(rest)? {
+            return Ok(true);
+        }
         if !matches!(
             cmd.as_str(),
             "xtreg" | "xtregar" | "xtgls" | "xtpcse" | "xtrc" | "xtivreg" | "xthtaylor" | "xtfrontier"

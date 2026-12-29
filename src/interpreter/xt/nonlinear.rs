@@ -463,7 +463,12 @@ fn print_xt_nl_coef_table(
     }
 
     if let Some(on) = offset_name {
-        println!("{on:>12} | {:>11}  (offset)", "1");
+        let kind = if on.starts_with("ln(") {
+            "(exposure)"
+        } else {
+            "(offset)"
+        };
+        println!("{on:>12} | {:>11}  {kind}", "1");
     }
 
     if !extra_aux_rows.is_empty() {
@@ -629,7 +634,17 @@ fn print_xtgee_header(meta: &XtNonlinearMeta) {
     };
     println!("{:<48}Number of obs     = {:>10}", "GEE population-averaged model", obs_s);
     println!("{grp_line:<48}Number of groups  = {:>10}", ng_s);
-    println!("{:<48}Obs per group:", format!("Family: {}", fam.display_name()));
+    let fam_disp = match fam {
+        GeeFamily::NBinomial(k) => {
+            if (k - k.round()).abs() < 1e-12 {
+                format!("Negative binomial(k={})", k.round() as i64)
+            } else {
+                format!("Negative binomial(k={k})")
+            }
+        }
+        other => other.display_name().to_string(),
+    };
+    println!("{:<48}Obs per group:", format!("Family: {fam_disp}"));
     println!(
         "{:<48}              min = {:>10}",
         format!("Link:   {}", link.display_name()),
@@ -733,14 +748,17 @@ impl Interpreter {
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             if !quiet && !nodisplay {
-                let col_hdr = if eform {
-                    if meta.gee_family == Some(GeeFamily::Poisson) {
-                        "IRR"
-                    } else if meta.gee_link == Some(GeeLink::Logit) {
-                        "Odds ratio"
-                    } else {
-                        "exp(b)"
-                    }
+                let is_pois_eform = eform
+                    && matches!(
+                        meta.gee_family,
+                        Some(GeeFamily::Poisson | GeeFamily::NBinomial(_))
+                    );
+                let col_hdr = if is_pois_eform {
+                    "IRR"
+                } else if eform && meta.gee_link == Some(GeeLink::Logit) {
+                    "Odds ratio"
+                } else if eform {
+                    "exp(b)"
                 } else {
                     "Coefficient"
                 };
@@ -755,6 +773,13 @@ impl Interpreter {
                 } else {
                     Some(meta.ivar.as_str())
                 };
+                let off_disp = meta.offset_name.as_ref().map(|v| {
+                    if meta.offset_is_log && !v.starts_with("ln(") {
+                        format!("ln({v})")
+                    } else {
+                        v.clone()
+                    }
+                });
                 print_xt_nl_coef_table(
                     self.dataset.as_ref(),
                     &meta.depvar,
@@ -766,9 +791,9 @@ impl Interpreter {
                     cv,
                     self.level,
                     eform,
-                    eform && meta.gee_family == Some(GeeFamily::Poisson),
-                    meta.offset_name.as_deref(),
-                    eform && meta.gee_family == Some(GeeFamily::Poisson),
+                    is_pois_eform,
+                    off_disp.as_deref(),
+                    is_pois_eform,
                     &[],
                 );
             }
@@ -1009,7 +1034,8 @@ impl Interpreter {
                 }
             }
             print_xtgee_header(&meta);
-            let is_pois_eform = eform && family == GeeFamily::Poisson;
+            let is_pois_eform = eform
+                && matches!(family, GeeFamily::Poisson | GeeFamily::NBinomial(_));
             let col_hdr = if is_pois_eform {
                 "IRR"
             } else if eform && link == GeeLink::Logit {
@@ -1021,6 +1047,13 @@ impl Interpreter {
             };
             let vt = if robust { Some(vcetype_s.as_str()) } else { None };
             let cv = if robust { Some(panel_var.as_str()) } else { None };
+            let off_disp = offset_var.as_ref().map(|v| {
+                if offset_is_log && !v.starts_with("ln(") {
+                    format!("ln({v})")
+                } else {
+                    v.clone()
+                }
+            });
             print_xt_nl_coef_table(
                 self.dataset.as_ref(),
                 &depvar_name,
@@ -1033,7 +1066,7 @@ impl Interpreter {
                 self.level,
                 eform,
                 is_pois_eform,
-                offset_var.as_deref(),
+                off_disp.as_deref(),
                 is_pois_eform,
                 &[],
             );
@@ -1050,7 +1083,12 @@ impl Interpreter {
             extra_e.insert("tvar".to_string(), Cell::String(tv.clone()));
         }
         if let Some(ref ov) = offset_var {
-            extra_e.insert("offset".to_string(), Cell::String(ov.clone()));
+            let off_val = if offset_is_log && !ov.starts_with("ln(") {
+                format!("ln({ov})")
+            } else {
+                ov.clone()
+            };
+            extra_e.insert("offset".to_string(), Cell::String(off_val));
         }
         extra_e.insert("chi2type".to_string(), Cell::String("Wald".to_string()));
         extra_e.insert("N_g".to_string(), Cell::Number(res.n_groups as f64));
@@ -3132,11 +3170,42 @@ impl Interpreter {
         let main_vars = split_names(main_s.trim());
         let mut dydx_raw: Option<String> = None;
         let mut predict_raw: Option<String> = None;
+        let mut at_specs: Vec<(String, Vec<f64>)> = Vec::new();
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
                 dydx_raw = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["predict", "pr"]) {
                 predict_raw = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+                // Parse var=(v1 v2 ...) or var=v
+                let mut rest_at = inner.trim();
+                while !rest_at.is_empty() {
+                    let Some(eq_pos) = rest_at.find('=') else {
+                        break;
+                    };
+                    let vname = rest_at[..eq_pos].trim().to_string();
+                    let after = rest_at[eq_pos + 1..].trim_start();
+                    if let Some(inner_p) = after.strip_prefix('(') {
+                        if let Some(close) = inner_p.find(')') {
+                            let vals: Vec<f64> = inner_p[..close]
+                                .split_whitespace()
+                                .filter_map(|s| s.parse::<f64>().ok())
+                                .collect();
+                            if !vname.is_empty() && !vals.is_empty() {
+                                at_specs.push((vname, vals));
+                            }
+                            rest_at = inner_p[close + 1..].trim_start();
+                        } else {
+                            break;
+                        }
+                    } else {
+                        let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                        if let Ok(v) = after[..end].parse::<f64>() {
+                            at_specs.push((vname, vec![v]));
+                        }
+                        rest_at = after[end..].trim_start();
+                    }
+                }
             }
         }
 
@@ -3570,6 +3639,127 @@ impl Interpreter {
                 &v_out,
                 z_crit,
                 has_factor,
+                quiet,
+            );
+            return Ok(true);
+        }
+
+        // `margins, at(var=(v1 v2 ...))` predictive margins over grid
+        if !at_specs.is_empty() {
+            let mut grid: Vec<Vec<(usize, f64, String)>> = vec![Vec::new()];
+            for (vname, vals) in &at_specs {
+                let col = ds.column_index(vname)?;
+                let mut next = Vec::new();
+                for base in &grid {
+                    for &v in vals {
+                        let mut g = base.clone();
+                        g.push((col, v, format!("{vname}={v}")));
+                        next.push(g);
+                    }
+                }
+                grid = next;
+            }
+            let eval_at = |th: &[f64], overrides: &[(usize, f64, String)]| -> f64 {
+                let mut s = 0.0_f64;
+                for &r in &rows {
+                    let cells = &ds.rows[r];
+                    let p = meta.beta.len();
+                    let mut eta = 0.0_f64;
+                    for (j, t) in meta.terms.iter().enumerate() {
+                        let mut xv = t.eval(cells).unwrap_or(0.0);
+                        for &(vc, vv, _) in overrides {
+                            if let Some(ov_v) = eval_term_override(t, cells, vc, vv) {
+                                // apply only if term references vc (diff from base)
+                                if (ov_v - t.eval(cells).unwrap_or(0.0)).abs() > 0.0 {
+                                    xv = ov_v;
+                                }
+                            }
+                        }
+                        eta += xv * th[j];
+                    }
+                    if !meta.noconstant {
+                        eta += th[p - 1];
+                    }
+                    if let Some(oc) = meta.offset_col {
+                        if pred_stat != "rate" {
+                            if let Some(ov) = cells[oc].as_number() {
+                                eta += if meta.offset_is_log { ov.ln() } else { ov };
+                            }
+                        }
+                    }
+                    if pred_stat == "xb" {
+                        s += eta;
+                    } else if is_re {
+                        let blink = meta.bin_link.unwrap_or(ReBinaryLink::Logit);
+                        if pred_stat == "pu0" {
+                            s += blink.prob(eta);
+                        } else {
+                            let sigu = (0.5 * th[p]).exp();
+                            let mut sq = 0.0;
+                            for q in 0..rule.z.len() {
+                                sq += rule.log_w[q].exp() * blink.prob(eta + sigu * rule.z[q]);
+                            }
+                            s += sq;
+                        }
+                    } else {
+                        let link = meta.gee_link.unwrap_or(GeeLink::Identity);
+                        s += link.inv_link(eta);
+                    }
+                }
+                s / (n_obs as f64)
+            };
+            let mut m_names = Vec::new();
+            let mut m_vals = Vec::new();
+            let mut j_rows = Vec::new();
+            for (idx, overrides) in grid.iter().enumerate() {
+                let lbl = if grid.len() == 1 {
+                    "_cons".to_string()
+                } else {
+                    format!("{}._at", idx + 1)
+                };
+                let val = eval_at(theta_base, overrides);
+                let mut grad = vec![0.0_f64; full_dim];
+                let mut th = theta_base.to_vec();
+                for j in 0..full_dim {
+                    let h = 1e-6 * (1.0 + th[j].abs());
+                    let o = th[j];
+                    th[j] = o + h;
+                    let fp = eval_at(&th, overrides);
+                    th[j] = o - h;
+                    let fm = eval_at(&th, overrides);
+                    th[j] = o;
+                    grad[j] = (fp - fm) / (2.0 * h);
+                }
+                m_names.push(lbl);
+                m_vals.push(val);
+                j_rows.push(grad);
+            }
+            let m_len = m_vals.len();
+            let mut v_out = vec![vec![0.0_f64; m_len]; m_len];
+            for a in 0..m_len {
+                for b in 0..m_len {
+                    let mut s = 0.0;
+                    for i in 0..full_dim {
+                        for j in 0..full_dim {
+                            s += j_rows[a][i] * vcov_base[i][j] * j_rows[b][j];
+                        }
+                    }
+                    v_out[a][b] = s;
+                }
+            }
+            let ses: Vec<f64> = (0..m_len).map(|i| v_out[i][i].max(0.0).sqrt()).collect();
+            self.store_and_print_margins(
+                "Predictive margins",
+                vce_lbl,
+                &expr_str,
+                None,
+                n_obs,
+                &m_names,
+                &m_vals,
+                &ses,
+                &v_out,
+                z_crit,
+                false,
                 quiet,
             );
             return Ok(true);
