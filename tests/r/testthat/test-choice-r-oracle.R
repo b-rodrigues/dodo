@@ -881,3 +881,81 @@ test_that("ranks exclude all-tied/all-incomplete, nlogit rejects unknown opts, u
   }
   expect_true(has_pos_ci)
 })
+
+test_that("nlogit altwise drops only missing rows, and cmrologit/nlogit compute weighted e(alt_avg)", {
+  set.seed(1111)
+  aw_rows <- list()
+  for (i in 1:40) {
+    x <- rnorm(3)
+    u <- 0.8 * x + rnorm(3, sd = 0.7)
+    ch <- as.integer(1:3 == which.max(u))
+    if (i == 1) {
+      # Unchosen row missing
+      un <- which(ch == 0L)[1]
+      x[un] <- NA_real_
+    } else if (i == 2) {
+      # Chosen row missing
+      cp <- which(ch == 1L)[1]
+      x[cp] <- NA_real_
+    }
+    aw_rows[[i]] <- data.frame(id = i, alt = 1:3, choice = ch, x = x, nest = c(1L, 1L, 2L), z = rnorm(1))
+  }
+  df_aw <- do.call(rbind, aw_rows)
+
+  unb_rows <- list()
+  for (i in 1:20) {
+    k <- if (i <= 10) 3L else 4L
+    w <- if (i <= 10) 1L else 3L
+    x <- rnorm(k)
+    u <- 0.7 * x + rnorm(k, sd = 0.7)
+    ch <- as.integer(seq_len(k) == which.max(u))
+    rk <- rank(u)
+    nest <- if (k == 3L) c(1L, 1L, 2L) else c(1L, 1L, 2L, 2L)
+    unb_rows[[i]] <- data.frame(id = i, alt = seq_len(k), choice = ch, rk = rk, x = x, nest = nest, z = rnorm(1), w = w)
+  }
+  df_unb <- do.call(rbind, unb_rows)
+
+  workdir <- tempfile("cm_oracle_aw_wt_")
+  dir.create(workdir)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  dta_aw <- file.path(workdir, "aw.dta")
+  dta_unb <- file.path(workdir, "unb.dta")
+  haven::write_dta(df_aw, dta_aw)
+  haven::write_dta(df_unb, dta_unb)
+  do_file <- file.path(workdir, "run.do")
+  writeLines(c(
+    sprintf('use "%s", clear', dta_aw),
+    "nlogit choice x || nest: z, base(2) || alt:, case(id) nolog",
+    'display "CW_NC=" e(N_case)',
+    'display "CW_N=" e(N)',
+    "nlogit choice x || nest: z, base(2) || alt:, case(id) altwise nolog",
+    'display "AW_NC=" e(N_case)',
+    'display "AW_N=" e(N)',
+    sprintf('use "%s", clear', dta_unb),
+    "cmset id alt",
+    "cmrologit rk x [fw=w], nolog",
+    'display "RO_N=" e(N)',
+    'display "RO_NC=" e(N_case)',
+    'display "RO_AVG=" %16.10f e(alt_avg)',
+    "nlogit choice x [fw=w] || nest: z, base(2) || alt:, case(id) nolog",
+    'display "NL_N=" e(N)',
+    'display "NL_NC=" e(N_case)',
+    'display "NL_AVG=" %16.10f e(alt_avg)'
+  ), do_file)
+
+  res <- run_dodo(do_file, workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  grab <- function(k) as.numeric(sub(paste0(k, "=\\s*"), "", regmatches(out, regexpr(paste0(k, "=\\s*[-0-9.eE+]+"), out))))
+
+  expect_equal(grab("CW_NC"), 38)
+  expect_equal(grab("CW_N"), 38 * 3)
+  expect_equal(grab("AW_NC"), 39)
+  expect_equal(grab("AW_N"), 38 * 3 + 2)
+  expect_equal(grab("RO_N"), 150)
+  expect_equal(grab("RO_NC"), 40)
+  expect_equal(grab("RO_AVG"), 3.75, tolerance = 1e-10)
+  expect_equal(grab("NL_N"), 150)
+  expect_equal(grab("NL_NC"), 40)
+  expect_equal(grab("NL_AVG"), 3.75, tolerance = 1e-10)
+})

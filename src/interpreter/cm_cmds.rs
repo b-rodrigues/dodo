@@ -3162,11 +3162,16 @@ impl Interpreter {
         } else {
             est_rows.len()
         };
-        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let (n_cases_raw, alt_min, alt_avg_raw, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
         let n_cases = if is_fweight {
             ro_cases.iter().map(|c| c.weight.round() as usize).sum()
         } else {
             n_cases_raw
+        };
+        let alt_avg = if is_fweight && n_cases > 0 {
+            n_obs as f64 / n_cases as f64
+        } else {
+            alt_avg_raw
         };
         let ties_display = if !has_ties {
             "No ties in data".to_string()
@@ -3483,6 +3488,7 @@ impl Interpreter {
         let mut a_base_raw: Option<String> = None;
         let mut a_noconst = false;
         let mut nonnormalized = false;
+        let mut altwise = false;
         let mut cns_raw: Option<String> = None;
         let mut vce_opt: Option<VceMode> = None;
         let mut nolog = false;
@@ -3520,7 +3526,9 @@ impl Interpreter {
                 nonnormalized = true;
             } else if low == "nolog" {
                 nolog = true;
-            } else if matches!(low.as_str(), "altwise" | "log" | "notree" | "nolabel" | "nobranches" | "nocnsreport" | "noheader" | "nohead") {
+            } else if low == "altwise" {
+                altwise = true;
+            } else if matches!(low.as_str(), "log" | "notree" | "nolabel" | "nobranches" | "nocnsreport" | "noheader" | "nohead") {
                 // accepted option
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
@@ -3559,46 +3567,41 @@ impl Interpreter {
         let a_base_cols = cm_factor_base_cols(ds, &a_tokens)?;
         let qual_mask = cm_qual_mask(ds, &qualifiers, self)?;
 
-        // Casewise missing-value & valid-choice filtering for `nlogit`
+        // Casewise (default) or alternativewise missing-value & valid-choice filtering for `nlogit`
+        let row_has_miss = |r: usize| -> bool {
+            ds.rows[r][case_col].is_missing()
+                || ds.rows[r][branch_col].is_missing()
+                || ds.rows[r][alt_col].is_missing()
+                || ds.rows[r][dep_col].is_missing()
+                || cluster_col.is_some_and(|cc| ds.rows[r][cc].is_missing())
+                || w_spec.as_ref().is_some_and(|ws| ds.rows[r][ws.col].is_missing())
+                || ind_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
+                || b_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
+                || a_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
+        };
         let mut pre_mask = vec![false; ds.rows.len()];
         let pre_groups = group_rows_by_case(ds, case_col, &qual_mask);
         for (_, rows) in &pre_groups {
-            if rows.len() < 2 {
+            let active: Vec<usize> = if altwise {
+                rows.iter().copied().filter(|&r| !row_has_miss(r)).collect()
+            } else if rows.iter().any(|&r| row_has_miss(r)) {
+                continue;
+            } else {
+                rows.clone()
+            };
+            if active.len() < 2 {
                 continue;
             }
             let mut ok = true;
             let mut n_ones = 0usize;
             let mut seen_alt = BTreeSet::new();
-            let first_w_key = w_spec.as_ref().map(|ws| cell_to_key(&ds.rows[rows[0]][ws.col]));
-            for &r in rows {
-                if ds.rows[r][case_col].is_missing()
-                    || ds.rows[r][branch_col].is_missing()
-                    || ds.rows[r][alt_col].is_missing()
-                    || ds.rows[r][dep_col].is_missing()
-                {
-                    ok = false;
-                    break;
-                }
-                if let Some(cc) = cluster_col {
-                    if ds.rows[r][cc].is_missing() {
-                        ok = false;
-                        break;
-                    }
-                }
+            let first_w_key = w_spec.as_ref().map(|ws| cell_to_key(&ds.rows[active[0]][ws.col]));
+            for &r in &active {
                 if let Some(ref ws) = w_spec {
-                    if ds.rows[r][ws.col].is_missing()
-                        || Some(cell_to_key(&ds.rows[r][ws.col])) != first_w_key
-                    {
+                    if Some(cell_to_key(&ds.rows[r][ws.col])) != first_w_key {
                         ok = false;
                         break;
                     }
-                }
-                if ind_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
-                    || b_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
-                    || a_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
-                {
-                    ok = false;
-                    break;
                 }
                 if !seen_alt.insert(cell_to_key(&ds.rows[r][alt_col])) {
                     ok = false;
@@ -3614,7 +3617,7 @@ impl Interpreter {
                 }
             }
             if ok && n_ones == 1 {
-                for &r in rows {
+                for &r in &active {
                     pre_mask[r] = true;
                 }
             }
@@ -3804,11 +3807,16 @@ impl Interpreter {
         } else {
             nlogit_cases.iter().map(|c| c.rows.len()).sum()
         };
-        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let (n_cases_raw, alt_min, alt_avg_raw, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
         let n_cases = if is_fweight {
             nlogit_cases.iter().map(|c| c.weight.round() as usize).sum()
         } else {
             n_cases_raw
+        };
+        let alt_avg = if is_fweight && n_cases > 0 {
+            n_obs as f64 / n_cases as f64
+        } else {
+            alt_avg_raw
         };
 
         let _ = b_tokens;
