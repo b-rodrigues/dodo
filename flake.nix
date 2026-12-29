@@ -65,12 +65,16 @@
             haven
             jsonlite
             maxLik
+            meta
+            metafor
             mice
             mirt
+            mixmeta
             mlogit
             mvtnorm
             numDeriv
             pscl
+            psychmeta
             quadprog
             sampleSelection
             sandwich

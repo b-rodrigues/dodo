@@ -3486,7 +3486,9 @@ impl Interpreter {
             "eform".into(),
         ];
         r_table.col_names = labels.clone();
-        let use_t_tbl = reg.kind == ModelKind::Ols && reg.df_r > 0 && !df_missing;
+        let is_meta_reg_z = matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "meta regress")
+            && !self.last_meta_reg.as_ref().map(|r| r.use_t).unwrap_or(false);
+        let use_t_tbl = reg.kind == ModelKind::Ols && reg.df_r > 0 && !df_missing && !is_meta_reg_z;
         let alpha_tbl = 1.0 - self.level / 100.0;
         let crit = if use_t_tbl {
             crate::regression::t_inv_two_sided(alpha_tbl, reg.df_r as f64)
@@ -4233,7 +4235,9 @@ impl Interpreter {
                     }
                 }
             }
-            let use_t = reg.kind == ModelKind::Ols && reg.df_r > 0 && !df_missing;
+            let is_meta_reg_z = matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "meta regress")
+                && !self.last_meta_reg.as_ref().map(|r| r.use_t).unwrap_or(false);
+            let use_t = reg.kind == ModelKind::Ols && reg.df_r > 0 && !df_missing && !is_meta_reg_z;
             let stat = if use_t { "t" } else { "z" };
             let alpha = 1.0 - self.level / 100.0;
             let crit_d = if use_t {
@@ -6238,7 +6242,36 @@ impl Interpreter {
             "elasticities" | "elast" => return self.exec_estat_elasticities(&full_after, quiet),
             "bootstrap" | "bs" => return self.exec_estat_bootstrap(&full_after, quiet),
             "se" => return self.exec_estat_se(&full_after, quiet),
-            "sd" => return self.exec_estat_sd(quiet),
+            "sd" => {
+                if matches!(
+                    self.e_results.get("cmd"),
+                    Some(Cell::String(c))
+                        if c == "meta meregress" || c == "meta multilevel" || c == "meta mvregress"
+                ) {
+                    return self.exec_estat_meta_sd(&full_after, quiet);
+                }
+                return self.exec_estat_sd(quiet);
+            }
+            "bubbleplot" | "bubble" | "bubb" => {
+                return self.exec_estat_bubbleplot(&full_after, quiet)
+            }
+            "group" | "gro" | "grou" => {
+                if matches!(
+                    self.e_results.get("cmd"),
+                    Some(Cell::String(c)) if c == "meta meregress" || c == "meta multilevel"
+                ) {
+                    return self.exec_estat_meta_group(quiet);
+                }
+                return Err(format!("estat {sub} is not implemented"));
+            }
+            "heterogeneity" | "het" | "hete" | "heter" | "hetero" | "heterog" | "heteroge"
+            | "heterogen" | "heterogene" | "heterogenei" | "heterogeneit" => {
+                return self.exec_estat_meta_heterogeneity(&full_after, quiet)
+            }
+            "recovariance" | "recov" | "recova" | "recovar" | "recovari" | "recovaria"
+            | "recovarian" | "recovarianc" => {
+                return self.exec_estat_meta_recovariance(&full_after, quiet)
+            }
             "predict" => return self.exec_estat_predict(&full_after, quiet),
             "dualci" => return self.exec_estat_dualci(quiet),
             "coefplot" => return self.exec_estat_coefplot(&full_after, quiet),
@@ -15681,6 +15714,14 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if let Some(Cell::String(c)) = self.e_results.get("cmd").cloned() {
+            if matches!(
+                c.as_str(),
+                "meta regress" | "meta meregress" | "meta multilevel" | "meta mvregress"
+            ) {
+                return self.exec_predict_meta(&c, rest);
+            }
+        }
         if self.active_lasso().is_some() {
             return self.exec_predict_lasso(rest);
         }
@@ -18220,6 +18261,10 @@ impl Interpreter {
                 let (main, opts_str) = split_comma(after.trim());
                 let opts = split_option_tokens(opts_str);
                 let show_all = opts.iter().any(|o| o.eq_ignore_ascii_case("all"));
+                let n_override: Option<f64> = opts
+                    .iter()
+                    .find_map(|o| parse_paren_option(o, &["n"]))
+                    .and_then(|v| v.trim().parse::<f64>().ok());
                 let names: Vec<String> = if main.trim().is_empty() {
                     vec![".".to_string()]
                 } else {
@@ -18245,7 +18290,8 @@ impl Interpreter {
                             _ => None,
                         })
                         .unwrap_or_else(|| name.clone());
-                    let n = snap.e_results.get("N").and_then(|c| c.as_number())
+                    let n = n_override
+                        .or_else(|| snap.e_results.get("N").and_then(|c| c.as_number()))
                         .or_else(|| snap.regression.as_ref().map(|r| r.n_obs as f64))
                         .unwrap_or(f64::NAN);
                     let ll0 = snap.e_results.get("ll_0").and_then(|c| c.as_number())
@@ -18284,11 +18330,15 @@ impl Interpreter {
                     println!("Akaike's information criterion and Bayesian information criterion");
                     println!();
                     if show_all {
-                        println!("       Model        AIC        BIC       AICc       CAIC");
-                        for (disp, _, _, _, _, aic, bic, aicc, caic) in &rows {
+                        println!("       Model          N   ll(null)  ll(model)      df        AIC        BIC       AICc       CAIC");
+                        for (disp, n, ll0, ll, k, aic, bic, aicc, caic) in &rows {
                             println!(
-                                "{:>12}  {:>9}  {:>9}  {:>9}  {:>9}",
+                                "{:>12}  {:>9.0}  {:>9}  {:>9}  {:>6.0}  {:>9}  {:>9}  {:>9}  {:>9}",
                                 disp,
+                                n,
+                                coef_table::fmt_g(*ll0, 9),
+                                coef_table::fmt_g(*ll, 9),
+                                k,
                                 coef_table::fmt_g(*aic, 9),
                                 coef_table::fmt_g(*bic, 9),
                                 coef_table::fmt_g(*aicc, 9),
@@ -18450,6 +18500,7 @@ impl Interpreter {
                 let mut se_fmt: Option<String> = None;
                 let mut show_se = false;
                 let mut varlabel = false;
+                let mut eform = false;
                 let mut keep_vars: Vec<String> = Vec::new();
                 let mut drop_vars: Vec<String> = Vec::new();
                 let mut star_cutoffs: Option<[f64; 3]> = None;
@@ -18496,12 +18547,22 @@ impl Interpreter {
                         show_se = true;
                     } else if low == "varlabel" || low == "varlabels" {
                         varlabel = true;
+                    } else if low == "eform" {
+                        eform = true;
                     }
                 }
                 let raw_names: Vec<String> = if main.trim().is_empty() {
                     vec![".".to_string()]
                 } else {
-                    split_names(main.trim())
+                    let mut expanded = Vec::new();
+                    for tok in split_names(main.trim()) {
+                        if tok == "_all" || tok == "*" {
+                            expanded.extend(self.stored_eclass_order.iter().cloned());
+                        } else {
+                            expanded.push(tok);
+                        }
+                    }
+                    expanded
                 };
                 let mut regs: Vec<(String, String, FittedRegression, StoredEclass)> = Vec::new();
                 let mut out_names: Vec<String> = Vec::new();
@@ -18536,6 +18597,9 @@ impl Interpreter {
                             choice_model: None,
                             dsge: None,
                             erm: None,
+                            meta_reg: None,
+                            meta_me: None,
+                            meta_mv: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18670,8 +18734,10 @@ impl Interpreter {
                     let pnames = &reg_pnames[m];
                     for (r, v) in all_vars.iter().enumerate() {
                         if let Some(pos) = pnames.iter().position(|n| n == v) {
-                            coef_data[r * (2 * n_models) + 2 * m] = regs[m].2.coefs[pos];
-                            coef_data[r * (2 * n_models) + 2 * m + 1] = regs[m].2.ses[pos];
+                            let bv = if eform { regs[m].2.coefs[pos].exp() } else { regs[m].2.coefs[pos] };
+                            let sev = if eform { bv * regs[m].2.ses[pos] } else { regs[m].2.ses[pos] };
+                            coef_data[r * (2 * n_models) + 2 * m] = bv;
+                            coef_data[r * (2 * n_models) + 2 * m + 1] = sev;
                         }
                     }
                 }
@@ -18856,9 +18922,10 @@ impl Interpreter {
                             if let Some(pos) = pnames.iter().position(|n| n == v) {
                                 let b = reg.coefs[pos];
                                 let se = reg.ses[pos];
+                                let b_disp = if eform { b.exp() } else { b };
                                 let cell = format!(
                                     "{}{}",
-                                    fmt_val(b, &b_fmt),
+                                    fmt_val(b_disp, &b_fmt),
                                     star_for(reg, b, se)
                                 );
                                 print!(" {:>col_w$}", cell);
@@ -18873,7 +18940,12 @@ impl Interpreter {
                             for (m, (_, _, reg, _)) in regs.iter().enumerate() {
                                 let pnames = &reg_pnames[m];
                                 if let Some(pos) = pnames.iter().position(|n| n == v) {
-                                    print!(" {:>col_w$}", fmt_val(reg.ses[pos], &eff_se_fmt));
+                                    let se_disp = if eform {
+                                        reg.coefs[pos].exp() * reg.ses[pos]
+                                    } else {
+                                        reg.ses[pos]
+                                    };
+                                    print!(" {:>col_w$}", fmt_val(se_disp, &eff_se_fmt));
                                 } else {
                                     print!(" {:>col_w$}", "");
                                 }
@@ -19103,6 +19175,9 @@ impl Interpreter {
                     self.last_regression = None;
                     self.last_lasso = None;
                     self.last_erm = None;
+                    self.last_meta_reg = None;
+                    self.last_meta_me = None;
+                    self.last_meta_mv = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19143,6 +19218,9 @@ impl Interpreter {
                         self.last_regression = None;
                         self.last_lasso = None;
                         self.last_erm = None;
+                        self.last_meta_reg = None;
+                        self.last_meta_me = None;
+                        self.last_meta_mv = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -19170,10 +19248,16 @@ impl Interpreter {
                     self.se_coefs = Some(reg.se_map());
                     self.last_regression = Some(reg);
                     self.last_erm = None;
+                    self.last_meta_reg = None;
+                    self.last_meta_me = None;
+                    self.last_meta_mv = None;
                 } else {
                     self.last_regression = None;
                     self.last_lasso = None;
                     self.last_erm = None;
+                    self.last_meta_reg = None;
+                    self.last_meta_me = None;
+                    self.last_meta_mv = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19447,6 +19531,9 @@ impl Interpreter {
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
+                                meta_reg: None,
+                                meta_me: None,
+                                meta_mv: None,
                             })
                         })
                     };
@@ -19560,7 +19647,15 @@ impl Interpreter {
                 let raw_names: Vec<String> = if main.trim().is_empty() {
                     vec![".".to_string()]
                 } else {
-                    split_names(main.trim())
+                    let mut expanded = Vec::new();
+                    for tok in split_names(main.trim()) {
+                        if tok == "_all" || tok == "*" {
+                            expanded.extend(self.stored_eclass_order.iter().cloned());
+                        } else {
+                            expanded.push(tok);
+                        }
+                    }
+                    expanded
                 };
                 let mut regs: Vec<(String, FittedRegression)> = Vec::new();
                 for name in &raw_names {
@@ -19739,6 +19834,9 @@ impl Interpreter {
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
+            meta_reg: self.last_meta_reg.clone(),
+            meta_me: self.last_meta_me.clone(),
+            meta_mv: self.last_meta_mv.clone(),
         }
     }
 
@@ -19759,6 +19857,9 @@ impl Interpreter {
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
+        self.last_meta_reg = snap.meta_reg;
+        self.last_meta_me = snap.meta_me;
+        self.last_meta_mv = snap.meta_mv;
     }
 }
 
@@ -19914,6 +20015,9 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
+            meta_reg: None,
+            meta_me: None,
+            meta_mv: None,
         }
     }
 }
