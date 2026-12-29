@@ -6770,3 +6770,44 @@ fn bma_enumeration_coefsample_predict_stats_and_graphs_work() {
     assert!(ds.variable_index("hi").is_some());
 }
 
+
+#[test]
+fn h2o_commands_report_unimplemented_without_shadowing_user_programs() {
+    let target = temp_dir("h2o-commands");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "h2o init",
+        "h2oframe put, into(x)",
+        "_h2oframe dir",
+        "h2oml gbm y x",
+        "h2omlest",
+        "h2omlestat metrics",
+        "h2omlexplore",
+        "h2omlgof",
+        "h2omlgraph roc",
+        "h2omlpostestframe",
+        "h2omlselect",
+        "h2omltree",
+    ] {
+        let err = it.exec_command(cmd, true).unwrap_err();
+        assert_eq!(
+            crate::errors::error_to_rc(&err),
+            199,
+            "unexpected return code for `{cmd}`: {err}"
+        );
+        let shown = crate::errors::strip_rc(&err);
+        assert!(
+            shown.contains("Machine Learning using H2O is currently not implemented in Dodo"),
+            "unexpected message for `{cmd}`: {shown}"
+        );
+        let token = cmd.split_whitespace().next().unwrap();
+        assert!(shown.contains(token), "message should name `{token}`: {shown}");
+    }
+
+    it.exec_snippet("capture h2o init\n").unwrap();
+    assert_eq!(it.last_rc, 199);
+
+    it.exec_snippet("program define h2o\n    display \"mock h2o ran\"\nend\nh2o init\n")
+        .unwrap();
+    fs::remove_dir_all(&target).ok();
+}
