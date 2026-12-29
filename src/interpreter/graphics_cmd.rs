@@ -272,7 +272,7 @@ fn find_svg_id_attr(s: &str) -> Option<usize> {
     None
 }
 
-fn scope_svg_ids(inner: &str, prefix: &str) -> String {
+pub(super) fn scope_svg_ids(inner: &str, prefix: &str) -> String {
     // Rewrite id="X", url(#X), and href="#X" to avoid duplicate XML IDs in graph combine.
     let mut out = String::with_capacity(inner.len() + 64);
     let mut rest = inner;
@@ -314,6 +314,7 @@ fn scope_svg_ids(inner: &str, prefix: &str) -> String {
     out
 }
 
+#[allow(dead_code)]
 fn extract_svg_body(svg: &str) -> (f64, f64, String) {
     let Some(open_end) = svg.find('>') else {
         return (600.0, 400.0, svg.to_string());
@@ -379,6 +380,8 @@ impl Interpreter {
                 gopts.hist_mode = crate::graphics::HistMode::Percent;
             } else if low == "discrete" || low == "disc" {
                 gopts.discrete = true;
+            } else if low == "normal" || low == "norm" {
+                gopts.show_normal = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["bin", "bins"]) {
                 if let Ok(b) = inner.trim().parse::<usize>() {
                     gopts.bins = Some(b);
@@ -438,6 +441,13 @@ impl Interpreter {
                 if let Ok(v) = inner.trim().parse::<f64>() {
                     gopts.base = Some(v);
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["color", "fcolor", "fc"]) {
+                let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                if gopts.series_styles.is_empty() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
+                gopts.series_styles[0].color = c;
+                gopts.series_styles[0].fill_opacity = op;
             } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
                 let (fname, sopts) = split_comma(&inner);
                 let replace = sopts.to_ascii_lowercase().contains("replace");
@@ -494,6 +504,34 @@ impl Interpreter {
         Ok(())
     }
 
+    fn parse_graph_name_opt(opts_str: &str) -> (Option<String>, bool) {
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                let (nm, nopts) = split_comma(&inner);
+                let gname = strip_quotes(nm.trim()).to_string();
+                let replace = split_option_tokens(nopts)
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case("replace"));
+                if !gname.is_empty() {
+                    return (Some(gname), replace);
+                }
+            }
+        }
+        (None, false)
+    }
+
+    fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
+        let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
+        if let Some(gn) = name_opt {
+            if self.named_graphs.contains_key(&gn) && !replace {
+                return Err(format!("graph {gn} already exists"));
+            }
+            self.named_graphs.insert(gn, svg.clone());
+        }
+        self.last_graph_svg = Some(svg);
+        Ok(())
+    }
+
     pub(super) fn exec_histogram(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
         let (var_str, qualifiers) = split_qualifiers(main)?;
@@ -501,17 +539,68 @@ impl Interpreter {
         let Some(var) = tokens.first() else {
             return Err("histogram requires a variable name".to_string());
         };
-        let (gopts, saving) = self.parse_graph_options(opts_str);
+        let (mut gopts, saving) = self.parse_graph_options(opts_str);
+        let mut addplot_specs: Vec<String> = Vec::new();
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["addplot"]) {
+                addplot_specs.push(inner);
+            }
+        }
         let (svg, meta) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
+            for ap in &addplot_specs {
+                let (ap_main, _ap_opts) = split_comma(ap);
+                let (ap_type, ap_rest) = split_word(ap_main.trim());
+                let ap_kind = match ap_type.to_ascii_lowercase().as_str() {
+                    "line" => Some(crate::graphics::PlotKind::Line),
+                    "scatter" | "sc" => Some(crate::graphics::PlotKind::Scatter),
+                    "connected" | "con" | "conn" => Some(crate::graphics::PlotKind::Connected),
+                    _ => None,
+                };
+                if let Some(kind) = ap_kind {
+                    let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
+                    if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                        if cols.len() >= 2 {
+                            let x_col = *cols.last().unwrap();
+                            let mask = self.selected_mask(ds, &ap_quals)?;
+                            for &y_col in &cols[..cols.len() - 1] {
+                                let mut axs = Vec::new();
+                                let mut ays = Vec::new();
+                                for (r, &sel) in mask.iter().enumerate() {
+                                    if sel {
+                                        if let (Some(xv), Some(yv)) = (
+                                            ds.rows[r][x_col].as_number(),
+                                            ds.rows[r][y_col].as_number(),
+                                        ) {
+                                            axs.push(xv);
+                                            ays.push(yv);
+                                        }
+                                    }
+                                }
+                                let lbl = if ds.variables[y_col].label.is_empty() {
+                                    ds.variables[y_col].name.clone()
+                                } else {
+                                    ds.variables[y_col].label.clone()
+                                };
+                                gopts.addplot_series.push(crate::graphics::Series {
+                                    label: lbl,
+                                    kind,
+                                    xs: axs,
+                                    ys: ays,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             let mask = self.selected_mask(ds, &qualifiers)?;
             crate::graphics::render_histogram_svg(ds, var, &mask, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts_str)?;
         if !quiet {
             if meta.discrete {
                 println!(
@@ -572,7 +661,7 @@ impl Interpreter {
             crate::graphics::render_twoway_svg(&series, &tvar, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts_str)?;
         if !quiet {
             println!("(tsline rendered; use `graph export file.svg, replace` to save)");
         }
@@ -795,6 +884,114 @@ impl Interpreter {
                 has_kdensity = true;
                 continue;
             }
+            if ptype_low == "histogram" || ptype_low == "hist" {
+                has_non_kdensity = true;
+                let (var_str, qualifiers) = split_qualifiers(l_rest)?;
+                let lnames = split_names(&var_str);
+                let Some(vname) = lnames.first() else {
+                    return Err("twoway histogram requires a variable name".to_string());
+                };
+                let mut width_opt: Option<f64> = None;
+                let mut bins_opt: Option<usize> = None;
+                let mut hist_mode = crate::graphics::HistMode::Density;
+                let mut discrete = false;
+                let mut style = crate::graphics::SeriesStyle::default();
+                for opt in split_option_tokens(l_opts) {
+                    let low = opt.trim().to_ascii_lowercase();
+                    if matches!(low.as_str(), "frequency" | "freq") {
+                        hist_mode = crate::graphics::HistMode::Frequency;
+                    } else if matches!(low.as_str(), "fraction" | "frac") {
+                        hist_mode = crate::graphics::HistMode::Fraction;
+                    } else if matches!(low.as_str(), "percent" | "perc") {
+                        hist_mode = crate::graphics::HistMode::Percent;
+                    } else if matches!(low.as_str(), "density" | "dens") {
+                        hist_mode = crate::graphics::HistMode::Density;
+                    } else if matches!(low.as_str(), "discrete" | "disc") {
+                        discrete = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["width", "w"]) {
+                        width_opt = inner.trim().parse::<f64>().ok();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["bin", "bins"]) {
+                        bins_opt = inner.trim().parse::<usize>().ok();
+                    } else if let Some(inner) = parse_paren_option(&opt, &["color", "fcolor", "fc", "lcolor", "lc"]) {
+                        let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                        if c.is_some() {
+                            style.color = c;
+                        }
+                        if op.is_some() {
+                            style.fill_opacity = op;
+                        }
+                    }
+                }
+                let vals = {
+                    let ds = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
+                    let vc = ds.column_index(vname)?;
+                    let mask = self.selected_mask(ds, &qualifiers)?;
+                    let mut v = Vec::new();
+                    for (r, &sel) in mask.iter().enumerate() {
+                        if sel {
+                            if let Some(x) = ds.rows[r][vc].as_number() {
+                                v.push(x);
+                            }
+                        }
+                    }
+                    v
+                };
+                if !vals.is_empty() {
+                    let xmin = vals.iter().cloned().fold(f64::INFINITY, f64::min);
+                    let xmax = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                    let span = (xmax - xmin).max(1e-9);
+                    let (nb, w) = if discrete {
+                        let mut sorted = vals.clone();
+                        sorted.sort_by(|a, b| a.total_cmp(b));
+                        sorted.dedup();
+                        let mut min_gap = f64::INFINITY;
+                        for win in sorted.windows(2) {
+                            let g = win[1] - win[0];
+                            if g > 1e-12 && g < min_gap {
+                                min_gap = g;
+                            }
+                        }
+                        let dw = if min_gap.is_finite() { min_gap } else { 1.0 };
+                        let dnb = (((xmax - xmin) / dw).round() as usize).saturating_add(1).clamp(1, 200);
+                        (dnb, dw)
+                    } else if let Some(wo) = width_opt.filter(|&w| w > 0.0) {
+                        (((span / wo).ceil() as usize).clamp(1, 200), wo)
+                    } else {
+                        let nb = bins_opt.unwrap_or_else(|| ((vals.len() as f64).sqrt().round() as usize).clamp(5, 50));
+                        (nb, span / nb as f64)
+                    };
+                    let mut counts = vec![0.0_f64; nb];
+                    for &x in &vals {
+                        let idx = (((x - xmin) / w).floor() as isize).clamp(0, nb as isize - 1) as usize;
+                        counts[idx] += 1.0;
+                    }
+                    let n_f = vals.len() as f64;
+                    let xs: Vec<f64> = (0..nb).map(|b| xmin + (b as f64 + 0.5) * w).collect();
+                    let ys: Vec<f64> = counts
+                        .into_iter()
+                        .map(|c| match hist_mode {
+                            crate::graphics::HistMode::Frequency => c,
+                            crate::graphics::HistMode::Fraction => c / n_f,
+                            crate::graphics::HistMode::Percent => 100.0 * c / n_f,
+                            crate::graphics::HistMode::Density => c / (n_f * w),
+                        })
+                        .collect();
+                    if x_label.is_empty() {
+                        x_label = vname.clone();
+                    }
+                    while gopts.series_styles.len() < all_series.len() {
+                        gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                    }
+                    all_series.push(crate::graphics::Series {
+                        label: vname.clone(),
+                        kind: crate::graphics::PlotKind::Bar,
+                        xs,
+                        ys,
+                    });
+                    gopts.series_styles.push(style);
+                }
+                continue;
+            }
             if ptype_low == "lpoly" {
                 has_non_kdensity = true;
                 let (var_str, qualifiers) = split_qualifiers(l_rest)?;
@@ -894,6 +1091,7 @@ impl Interpreter {
                 "line" => crate::graphics::PlotKind::Line,
                 "connected" | "con" | "conn" => crate::graphics::PlotKind::Connected,
                 "bar" => crate::graphics::PlotKind::Bar,
+                "rarea" => crate::graphics::PlotKind::RArea,
                 _ => {
                     if self.options.allow_gui_noop {
                         if !quiet {
@@ -902,7 +1100,7 @@ impl Interpreter {
                         return Ok(());
                     }
                     return Err(format!(
-                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar; pass --allow-gui-noop to skip)"
+                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea; pass --allow-gui-noop to skip)"
                     ));
                 }
             };
@@ -923,6 +1121,60 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let cols = expand_varlist_columns(ds, &var_str)?;
+            if kind == crate::graphics::PlotKind::RArea {
+                if cols.len() < 3 {
+                    return Err("twoway rarea requires y1var y2var xvar".to_string());
+                }
+                let y1_col = cols[0];
+                let y2_col = cols[1];
+                let x_col = cols[2];
+                if x_label.is_empty() {
+                    let xv = &ds.variables[x_col];
+                    x_label = if !xv.label.is_empty() { xv.label.clone() } else { xv.name.clone() };
+                }
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut layer_style = crate::graphics::SeriesStyle::default();
+                for opt in split_option_tokens(l_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color", "fcolor", "fc"]) {
+                        let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                        layer_style.color = c;
+                        layer_style.fill_opacity = op;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["fintensity", "fi"]) {
+                        if let Ok(v) = inner.trim().parse::<f64>() {
+                            layer_style.fill_opacity = Some((v / 100.0).clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                let mut xs = Vec::new();
+                let mut y1s = Vec::new();
+                let mut y2s = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if let (Some(xv), Some(v1), Some(v2)) = (
+                        ds.rows[r][x_col].as_number(),
+                        ds.rows[r][y1_col].as_number(),
+                        ds.rows[r][y2_col].as_number(),
+                    ) {
+                        xs.push(xv);
+                        y1s.push(v1);
+                        y2s.push(v2);
+                    }
+                }
+                layer_style.rarea_hi = Some(y2s);
+                while gopts.series_styles.len() < all_series.len() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
+                all_series.push(crate::graphics::Series {
+                    label: format!("{} / {}", ds.variables[y1_col].name, ds.variables[y2_col].name),
+                    kind: crate::graphics::PlotKind::RArea,
+                    xs,
+                    ys: y1s,
+                });
+                gopts.series_styles.push(layer_style);
+                continue;
+            }
             if cols.len() < 2 {
                 return Err(format!("twoway {ptype} requires at least yvar and xvar"));
             }
@@ -935,7 +1187,9 @@ impl Interpreter {
             let mut layer_style = crate::graphics::SeriesStyle::default();
             for opt in split_option_tokens(l_opts) {
                 if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color", "mcolor", "mc"]) {
-                    layer_style.color = crate::graphics::parse_stata_color(&inner);
+                    let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                    layer_style.color = c;
+                    layer_style.fill_opacity = op;
                 } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
                     if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
                         layer_style.dasharray = da;
@@ -979,7 +1233,7 @@ impl Interpreter {
         Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, &trailing_opts)?;
         if !quiet {
             println!("(twoway graph rendered; use `graph export file.svg, replace` to save)");
         }
@@ -1027,87 +1281,7 @@ impl Interpreter {
         } else if low == "twoway" || low == "tw" {
             return self.exec_twoway(subrest, quiet);
         } else if low == "combine" || low == "comb" {
-            let (names_raw, opts_str) = split_comma(subrest);
-            let names = split_names(names_raw.trim());
-            if names.is_empty() {
-                return Err(rc_err(198, "graph combine requires at least one graph name"));
-            }
-            let mut panels: Vec<String> = Vec::new();
-            for nm in &names {
-                if let Some(svg) = self.named_graphs.get(nm) {
-                    panels.push(svg.clone());
-                } else {
-                    return Err(rc_err(111, format!("graph {nm} not found")));
-                }
-            }
-            let mut out_name: Option<String> = None;
-            let mut cols_opt: Option<usize> = None;
-            let mut title_opt: Option<String> = None;
-            let mut saving: Option<(String, bool)> = None;
-            for opt in split_option_tokens(opts_str) {
-                if let Some(inner) = parse_paren_option(&opt, &["name"]) {
-                    let (nm, _) = split_comma(&inner);
-                    if !nm.trim().is_empty() {
-                        out_name = Some(nm.trim().to_string());
-                    }
-                } else if let Some(inner) = parse_paren_option(&opt, &["cols", "col"]) {
-                    cols_opt = inner.trim().parse::<usize>().ok().filter(|&c| c > 0);
-                } else if let Some(inner) = parse_paren_option(&opt, &["title", "ti"]) {
-                    title_opt = Some(strip_quotes(inner.trim()).to_string());
-                } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
-                    let (fnm, so) = split_comma(&inner);
-                    saving = Some((
-                        strip_quotes(fnm.trim()).to_string(),
-                        so.to_ascii_lowercase().contains("replace"),
-                    ));
-                }
-            }
-            let n = panels.len();
-            let cols = cols_opt.unwrap_or_else(|| (n as f64).sqrt().ceil() as usize).max(1);
-            let rows = n.div_ceil(cols);
-            let pw = 420.0_f64;
-            let ph = 300.0_f64;
-            let top_pad = if title_opt.is_some() { 34.0 } else { 8.0 };
-            let total_w = (cols as f64 * pw).round() as usize;
-            let total_h = (rows as f64 * ph + top_pad).round() as usize;
-            let mut svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"{total_h}\" viewBox=\"0 0 {total_w} {total_h}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#eaf2f3\"/>\n"
-            );
-            if let Some(ref t) = title_opt {
-                svg.push_str(&format!(
-                    "<text x=\"{:.1}\" y=\"22\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"bold\" fill=\"#1a1a1a\">{}</text>\n",
-                    total_w as f64 / 2.0,
-                    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-                ));
-            }
-            for (i, panel_svg) in panels.iter().enumerate() {
-                let r = i / cols;
-                let c = i % cols;
-                let ox = c as f64 * pw;
-                let oy = top_pad + r as f64 * ph;
-                // Extract inner contents of each child <svg ...>...</svg> and scale into cell
-                let (cw, ch, raw_inner) = extract_svg_body(panel_svg);
-                let inner = scope_svg_ids(&raw_inner, &format!("gc{i}_"));
-                let sx = (pw - 12.0) / cw.max(1.0);
-                let sy = (ph - 12.0) / ch.max(1.0);
-                let sc = sx.min(sy);
-                svg.push_str(&format!(
-                    "<g transform=\"translate({:.1},{:.1}) scale({:.4})\">{inner}</g>\n",
-                    ox + 6.0,
-                    oy + 6.0,
-                    sc
-                ));
-            }
-            svg.push_str("</svg>\n");
-            self.maybe_save_svg(&svg, saving)?;
-            if let Some(nm) = out_name {
-                self.named_graphs.insert(nm, svg.clone());
-            }
-            self.last_graph_svg = Some(svg);
-            if !quiet {
-                println!("(combined {} graphs)", names.len());
-            }
-            return Ok(());
+            return self.exec_graph_combine(subrest, quiet);
         }
 
         if self.options.allow_gui_noop {
@@ -1274,7 +1448,7 @@ impl Interpreter {
                 }
                 if let Ok(svg) = crate::graphics::render_twoway_svg(&series, vname, &gopts) {
                     self.maybe_save_svg(&svg, saving)?;
-                    self.last_graph_svg = Some(svg);
+                    self.store_rendered_graph(svg, opts_str)?;
                 }
             }
         }
@@ -1471,7 +1645,7 @@ impl Interpreter {
             };
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
+            self.store_rendered_graph(svg, opts_str)?;
         }
         if !quiet {
             println!("bandwidth = {}", coef_table::fmt_g(bw, 8));
@@ -1736,7 +1910,7 @@ impl Interpreter {
             Self::apply_legend_labels(&mut series, opts_str);
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
+            self.store_rendered_graph(svg, opts_str)?;
         }
         if !quiet {
             if ci_opt && pw.is_finite() {
@@ -3580,7 +3754,7 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["xdimension", "xdim"]) {
                 let (vars_part, _) = split_comma(&inner);
                 xdim_req.extend(split_names(vars_part));
-            } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["plotdimension", "plotdim", "plot"]) {
                 let (vars_part, _) = split_comma(&inner);
                 plotdim_req.extend(split_names(vars_part));
             } else if let Some(inner) = parse_paren_option(&opt, &["bydimension", "bydim", "by"]) {

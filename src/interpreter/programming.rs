@@ -1091,6 +1091,7 @@ impl Interpreter {
         if clear_e {
             self.last_regression = None;
             self.last_lasso = None;
+            self.last_erm = None;
             self.e_results.clear();
             self.e_matrices.clear();
             self.b_coefs = None;
@@ -3320,6 +3321,10 @@ impl Interpreter {
                 self.se_coefs = None;
                 self.last_regression = None;
                 self.last_lasso = None;
+                self.last_capm = None;
+                self.last_arima = None;
+                self.last_arch = None;
+                self.last_erm = None;
                 self.e_sample = None;
                 Ok(())
             }
@@ -4308,6 +4313,7 @@ impl Interpreter {
                     } else {
                         self.last_regression = None;
                         self.last_lasso = None;
+                        self.last_erm = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;

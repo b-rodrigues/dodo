@@ -1049,6 +1049,9 @@ impl Interpreter {
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
         self.last_regression = None;
+        self.last_capm = None;
+        self.last_arima = None;
+        self.last_arch = None;
         self.last_dsge = Some(est.clone());
     }
 
@@ -1744,6 +1747,9 @@ impl Interpreter {
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
         self.last_regression = None;
+        self.last_capm = None;
+        self.last_arima = None;
+        self.last_arch = None;
     }
 
     // -----------------------------------------------------------------------

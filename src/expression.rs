@@ -486,6 +486,56 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
     let mut center_date: Option<f64> = None;
     let mut omit_dows: Vec<i64> = Vec::new();
     let mut omit_dates: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    type OmitDateRule = (i32, i32, Option<i32>, Vec<(i64, Vec<i64>)>);
+    let mut omit_date_rules: Vec<OmitDateRule> = Vec::new();
+    let mut omit_dow_in_month: Vec<(i32, i64, i32)> = Vec::new();
+
+    let parse_dow = |tok: &str| -> Option<i64> {
+        match tok.trim().to_ascii_lowercase().as_str() {
+            "su" | "sun" | "sunday" => Some(0),
+            "mo" | "mon" | "monday" => Some(1),
+            "tu" | "tue" | "tuesday" => Some(2),
+            "we" | "wed" | "wednesday" => Some(3),
+            "th" | "thu" | "thursday" => Some(4),
+            "fr" | "fri" | "friday" => Some(5),
+            "sa" | "sat" | "saturday" => Some(6),
+            _ => None,
+        }
+    };
+    let parse_month = |tok: &str| -> Option<i32> {
+        match tok.trim().to_ascii_lowercase().as_str() {
+            "jan" | "january" => Some(1),
+            "feb" | "february" => Some(2),
+            "mar" | "march" => Some(3),
+            "apr" | "april" => Some(4),
+            "may" => Some(5),
+            "jun" | "june" => Some(6),
+            "jul" | "july" => Some(7),
+            "aug" | "august" => Some(8),
+            "sep" | "sept" | "september" => Some(9),
+            "oct" | "october" => Some(10),
+            "nov" | "november" => Some(11),
+            "dec" | "december" => Some(12),
+            _ => None,
+        }
+    };
+    let parse_dmy_or_wild = |spec: &str| -> Option<(i32, i32, Option<i32>)> {
+        let sl = spec.trim().to_ascii_lowercase();
+        let alpha_start = sl.find(|c: char| c.is_ascii_alphabetic())?;
+        let alpha_end = sl[alpha_start..]
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .map(|off| alpha_start + off)
+            .unwrap_or(sl.len());
+        let d: i32 = sl[..alpha_start].trim().parse().ok()?;
+        let mnum = parse_month(&sl[alpha_start..alpha_end])?;
+        let ypart = sl[alpha_end..].trim();
+        let y = if ypart == "*" {
+            None
+        } else {
+            Some(ypart.parse::<i32>().ok()?)
+        };
+        Some((mnum, d, y))
+    };
 
     for raw_line in text.lines() {
         let line = raw_line.trim();
@@ -508,27 +558,51 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
         } else if let Some(rest) = low.strip_prefix("omit dayofweek") {
             let inner = rest.trim().trim_start_matches('(').trim_end_matches(')');
             for tok in inner.split_whitespace() {
-                let d = match tok.to_ascii_lowercase().as_str() {
-                    "su" | "sun" | "sunday" => Some(0),
-                    "mo" | "mon" | "monday" => Some(1),
-                    "tu" | "tue" | "tuesday" => Some(2),
-                    "we" | "wed" | "wednesday" => Some(3),
-                    "th" | "thu" | "thursday" => Some(4),
-                    "fr" | "fri" | "friday" => Some(5),
-                    "sa" | "sat" | "saturday" => Some(6),
-                    _ => None,
-                };
-                if let Some(dw) = d {
+                if let Some(dw) = parse_dow(tok) {
                     omit_dows.push(dw);
                 }
             }
         } else if let Some(rest) = low.strip_prefix("omit date ") {
             let rest_t = rest.trim();
-            if rest_t.contains(" and ") {
+            let mut parts = rest_t.split(" and ");
+            let date_part = parts.next()?.trim();
+            let mut shift_rules = Vec::new();
+            for ap in parts {
+                let ap_t = ap.trim();
+                let (off_part, cond_part) = ap_t.split_once(" if ")?;
+                let off_s = off_part.trim().trim_start_matches('(').trim_end_matches(')').trim();
+                let offset: i64 = off_s.parse().ok()?;
+                let cond_t = cond_part.trim();
+                let after_dow = cond_t.strip_prefix("dow")?.trim();
+                let inner = after_dow
+                    .strip_prefix('(')
+                    .and_then(|s| s.strip_suffix(')'))?;
+                let mut dows = Vec::new();
+                for tok in inner
+                    .split(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .filter(|s| !s.is_empty())
+                {
+                    dows.push(parse_dow(tok)?);
+                }
+                if dows.is_empty() {
+                    return None;
+                }
+                shift_rules.push((offset, dows));
+            }
+            let (m, d, y) = parse_dmy_or_wild(date_part)?;
+            omit_date_rules.push((m, d, y, shift_rules));
+        } else if let Some(rest) = low.strip_prefix("omit dowinmonth ") {
+            let toks: Vec<&str> = rest.split_whitespace().collect();
+            if toks.len() != 4 || toks[2] != "of" {
                 return None;
             }
-            let d = parse_stata_td(rest_t)?;
-            omit_dates.insert(d.floor() as i64);
+            let nth: i32 = toks[0].parse().ok()?;
+            let dw = parse_dow(toks[1])?;
+            let mon = parse_month(toks[3])?;
+            if nth == 0 {
+                return None;
+            }
+            omit_dow_in_month.push((nth, dw, mon));
         } else if low.starts_with("version ") {
             // accepted metadata line
         } else {
@@ -542,6 +616,52 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
     let re = range_end?.floor() as i64;
     if re < rs || re.saturating_sub(rs) > MAX_BCAL_DAYS {
         return None;
+    }
+    let (y_start, _, _) = stata_days_to_ymd(rs);
+    let (y_end, _, _) = stata_days_to_ymd(re);
+    let y_lo = y_start - 1;
+    let y_hi = y_end + 1;
+
+    for (m, d, y_opt, shift_rules) in omit_date_rules {
+        let years: Vec<i32> = match y_opt {
+            Some(y) => vec![y],
+            None => (y_lo..=y_hi).collect(),
+        };
+        for y in years {
+            if let Some(df) = stata_mdy(m, d, y) {
+                let day = df.floor() as i64;
+                omit_dates.insert(day);
+                let dow = (day + 5).rem_euclid(7);
+                for (offset, req_dows) in &shift_rules {
+                    if req_dows.contains(&dow) {
+                        omit_dates.insert(day + offset);
+                    }
+                }
+            }
+        }
+    }
+    for (nth, req_dow, mon) in omit_dow_in_month {
+        for y in y_lo..=y_hi {
+            let mut matches = Vec::new();
+            for d in 1..=31 {
+                let Some(df) = stata_mdy(mon, d, y) else {
+                    break;
+                };
+                let day = df.floor() as i64;
+                if (day + 5).rem_euclid(7) == req_dow {
+                    matches.push(day);
+                }
+            }
+            let picked = if nth > 0 {
+                matches.get((nth - 1) as usize).copied()
+            } else {
+                let from_end = (-nth) as usize;
+                matches.len().checked_sub(from_end).and_then(|i| matches.get(i).copied())
+            };
+            if let Some(day) = picked {
+                omit_dates.insert(day);
+            }
+        }
     }
     let mut included_days = Vec::new();
     let mut omitted_count = 0usize;
@@ -1542,9 +1662,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             let map = if *is_se { env.se_coefs } else { env.b_coefs };
             // Normalize Stata `/eqname` shorthand (e.g. `_b[/atanrho]`) to `eqname:_cons`.
             let raw_term = term.trim();
-            let slash_norm = raw_term
-                .strip_prefix('/')
-                .map(|eq| format!("{eq}:_cons"));
+            let slash_norm = if !raw_term.contains(':') && !raw_term.contains('#') {
+                raw_term.strip_prefix('/').map(|eq| format!("{eq}:_cons"))
+            } else {
+                None
+            };
             let lookup = slash_norm.as_deref().unwrap_or(raw_term);
             let canon_target = canonicalize_est_term(lookup);
             let val = map.and_then(|m| {
@@ -7900,7 +8022,25 @@ pub(crate) fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
 }
 
 fn canonicalize_est_term(term: &str) -> Vec<String> {
-    let mut parts: Vec<String> = term
+    let trimmed_term = term.trim();
+    let (eq_opt, body) = if let Some((eq, rest)) = trimmed_term.split_once(':') {
+        (Some(eq.trim().to_ascii_lowercase()), rest.trim())
+    } else if let Some(rest) = trimmed_term.strip_prefix('[') {
+        if let Some((eq, body)) = rest.split_once(']') {
+            (Some(eq.trim().to_ascii_lowercase()), body.trim())
+        } else {
+            (None, trimmed_term)
+        }
+    } else if trimmed_term.starts_with('/') {
+        if let Some((eq, body)) = trimmed_term.split_once('#') {
+            (Some(eq.trim().to_ascii_lowercase()), body.trim())
+        } else {
+            (None, trimmed_term)
+        }
+    } else {
+        (None, trimmed_term)
+    };
+    let mut parts: Vec<String> = body
         .split('#')
         .filter(|s| !s.is_empty())
         .map(|part| {
@@ -7909,10 +8049,24 @@ fn canonicalize_est_term(term: &str) -> Vec<String> {
                 .strip_prefix("c.")
                 .or_else(|| trimmed.strip_prefix("C."))
                 .unwrap_or(trimmed);
-            stripped.to_ascii_lowercase()
+            let low = stripped.to_ascii_lowercase();
+            // Normalize Stata base-level aliases (e.g., 1bn.Class -> 1.Class, 0b.sex -> 0.sex)
+            if let Some((lvl, var)) = low.split_once('.') {
+                let norm_lvl = lvl
+                    .strip_suffix("bn")
+                    .or_else(|| lvl.strip_suffix('b'))
+                    .unwrap_or(lvl);
+                if !norm_lvl.is_empty() && norm_lvl.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+                    return format!("{norm_lvl}.{var}");
+                }
+            }
+            low
         })
         .collect();
     parts.sort();
+    if let Some(eq) = eq_opt {
+        parts.insert(0, format!("@{eq}:"));
+    }
     parts
 }
 

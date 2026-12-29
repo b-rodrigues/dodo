@@ -1850,6 +1850,7 @@ impl Interpreter {
         self.e_results.insert("vce".to_string(), Cell::String("jackknife".to_string()));
         self.e_results.insert("vcetype".to_string(), Cell::String("Jackknife".to_string()));
         self.e_results.insert("prefix".to_string(), Cell::String("jackknife".to_string()));
+        self.last_irt = None;
         self.e_results.insert("cmdname".to_string(), Cell::String(cmdname.clone()));
         self.e_results.insert(
             "cmd".to_string(),
@@ -4368,8 +4369,14 @@ impl Interpreter {
                     e_sample: Some(full_mask.clone()),
                     bayes: None,
                     lasso: None,
+                    arima: None,
+                    capm: None,
+                    arch: None,
+                    irt: None,
+                    fmm: None,
                     choice_model: None,
                     dsge: None,
+                    erm: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

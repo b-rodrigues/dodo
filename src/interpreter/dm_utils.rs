@@ -4184,6 +4184,122 @@ impl Interpreter {
                     .ok_or_else(|| rc_err(601, format!("business calendar {cname} not found")))?;
                 Ok(())
             }
+            "webcopy" => {
+                if self.options.sandbox {
+                    return Err(rc_err(603, "bcal webcopy is disabled in sandbox mode"));
+                }
+                let (main, options) = split_comma(after);
+                let raw_name = strip_quotes(main.trim()).to_string();
+                if raw_name.is_empty() {
+                    return Err(rc_err(198, "bcal webcopy requires a calendar name"));
+                }
+                let stem_raw = raw_name.strip_suffix(".stbcal").unwrap_or(&raw_name);
+                let base_stem = stem_raw.strip_prefix('_').unwrap_or(stem_raw);
+                if !crate::expression::is_safe_bcal_name(base_stem) {
+                    return Err(rc_err(198, format!("invalid business calendar name '{raw_name}'")));
+                }
+                let mut replace = false;
+                let mut target_dir = self.cwd.clone();
+                for opt in split_option_tokens(options) {
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if opt.eq_ignore_ascii_case("public") {
+                        // accepted
+                    } else if let Some(inner) = parse_paren_option(&opt, &["dir"]) {
+                        let d = strip_quotes(inner.trim());
+                        if !d.is_empty() {
+                            target_dir = self.resolve_path(d)?;
+                        }
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed in bcal webcopy")));
+                    }
+                }
+                let candidates: Vec<String> = if stem_raw.starts_with('_') {
+                    vec![format!("{stem_raw}.stbcal"), format!("{base_stem}.stbcal")]
+                } else {
+                    vec![format!("_{base_stem}.stbcal"), format!("{base_stem}.stbcal")]
+                };
+                let base_url = "https://www.stata.com/businesscals/r19/files/";
+                fs::create_dir_all(&target_dir)
+                    .map_err(|e| rc_err(603, format!("could not create directory {}: {e}", target_dir.display())))?;
+                let mut chosen: Option<(String, String, PathBuf)> = None;
+                let mut last_err = String::new();
+                for cand in candidates {
+                    let url = format!("{base_url}{cand}");
+                    let tmp_path = loop {
+                        let candidate = target_dir.join(format!(
+                            ".dodo-bcal-tmp-{}-{}.stbcal",
+                            std::process::id(),
+                            self.temp_counter
+                        ));
+                        self.temp_counter += 1;
+                        match fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&candidate)
+                        {
+                            Ok(_) => break candidate,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                            Err(e) => {
+                                return Err(rc_err(
+                                    603,
+                                    format!("could not create temp file in {}: {e}", target_dir.display()),
+                                ));
+                            }
+                        }
+                    };
+                    let output = std::process::Command::new("curl")
+                        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "60", "-o"])
+                        .arg(&tmp_path)
+                        .arg(&url)
+                        .output()
+                        .map_err(|err| {
+                            let _ = fs::remove_file(&tmp_path);
+                            rc_err(603, format!("bcal webcopy: failed to run curl for {url}: {err}"))
+                        })?;
+                    if output.status.success() {
+                        chosen = Some((cand, url, tmp_path));
+                        break;
+                    } else {
+                        let _ = fs::remove_file(&tmp_path);
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        last_err = format!("failed to download {url}: {}", stderr.trim());
+                    }
+                }
+                let Some((fname, url, tmp_path)) = chosen else {
+                    return Err(rc_err(601, format!("bcal webcopy: {last_err}")));
+                };
+                let dest = validate_safe_zip_target(&target_dir, Path::new(&fname))?;
+                if fs::symlink_metadata(&dest).is_ok() && !replace {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(rc_err(602, format!("file {fname} already exists")));
+                }
+                let data = fs::read(&tmp_path).map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    rc_err(603, format!("could not read downloaded {fname}: {e}"))
+                })?;
+                let _ = fs::remove_file(&tmp_path);
+                if let Some(parent) = dest.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                }
+                fs::write(&dest, &data)
+                    .map_err(|e| rc_err(603, format!("could not write {}: {e}", dest.display())))?;
+                let cal_stem = fname.strip_suffix(".stbcal").unwrap_or(&fname);
+                let _ = crate::expression::load_stbcal_from_dir(cal_stem, &target_dir);
+                self.r_results.clear();
+                self.r_results
+                    .insert("webfrom".to_string(), Cell::String(url));
+                self.r_results
+                    .insert("webcalfile".to_string(), Cell::String(fname.clone()));
+                self.r_results
+                    .insert("webcalname".to_string(), Cell::String(cal_stem.to_string()));
+                if !quiet && !self.options.quiet {
+                    println!("(business calendar {fname} copied to working directory)");
+                }
+                Ok(())
+            }
             "create" => {
                 let (main, options) = split_comma(after);
                 let cname = strip_quotes(main.trim()).to_string();
