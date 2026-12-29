@@ -45,6 +45,7 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod erm_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -283,6 +284,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) erm: Option<crate::erm::ErmFittedModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -422,6 +424,7 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_erm: Option<crate::erm::ErmFittedModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -548,6 +551,7 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_erm: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -2950,6 +2954,15 @@ impl Interpreter {
             }
             "teffects" => {
                 self.exec_teffects(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "eregress" | "xteregress" | "eintreg" | "xteintreg" | "eprobit" | "xteprobit"
+            | "eoprobit" | "xteoprobit" => {
+                self.exec_erm_cmd(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "erm_estat" => {
+                self.exec_erm_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "didregress" => {

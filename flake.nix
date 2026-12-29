@@ -57,6 +57,9 @@
             haven
             jsonlite
             mice
+            mvtnorm
+            sampleSelection
+            sandwich
             testthat
             tidyr
           ] ++ [ rheaR ];

@@ -202,50 +202,26 @@ pub(super) fn logistic(x: f64) -> f64 {
     }
 }
 
-pub(super) fn normal_pdf(x: f64) -> f64 {
+pub fn normal_pdf(x: f64) -> f64 {
     const INV_SQRT_2PI: f64 = 0.3989422804014327;
     INV_SQRT_2PI * (-0.5 * x * x).exp()
 }
 
 pub fn normal_cdf(x: f64) -> f64 {
-    // Double-precision standard normal CDF (~1e-15 absolute): Taylor series near
-    // the centre and a continued fraction for the tails, instead of the ~1e-7
-    // Abramowitz-Stegun approximation (Stata's normal(0) is exactly 0.5).
+    // Double-precision standard normal CDF (~1e-15) via Cody's rational Chebyshev erfc.
     if x.is_nan() {
         return f64::NAN;
     }
-    let ax = x.abs();
-    if ax > 38.0 {
-        return if x > 0.0 { 1.0 } else { 0.0 };
+    if x == 0.0 {
+        return 0.5;
     }
-    if ax <= 3.0 {
-        // Phi(a) = 1/2 + phi(a) * sum_{n>=0} a^(2n+1) / (1*3*5*...*(2n+1))
-        let x2 = ax * ax;
-        let mut term = ax;
-        let mut sum = ax;
-        let mut k = 1.0;
-        for _ in 0..200 {
-            k += 2.0;
-            term *= x2 / k;
-            sum += term;
-            if term <= 1e-17 * sum {
-                break;
-            }
-        }
-        let upper = 0.5 + normal_pdf(ax) * sum;
-        return if x >= 0.0 { upper } else { 1.0 - upper };
+    if x > 38.0 {
+        return 1.0;
     }
-    // Upper tail Q(a) = phi(a) / (a + 1/(a + 2/(a + 3/(a + ...))))
-    let mut f = 0.0;
-    for n in (1..=300).rev() {
-        f = n as f64 / (ax + f);
+    if x < -38.0 {
+        return 0.0;
     }
-    let q = normal_pdf(ax) / (ax + f);
-    if x > 0.0 {
-        1.0 - q
-    } else {
-        q
-    }
+    crate::gs::math::norm_cdf(x)
 }
 
 // Acklam's rational approximation for standard normal quantile.
