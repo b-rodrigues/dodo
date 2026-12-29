@@ -17,16 +17,17 @@ use dta::stata::dta::variable_type::VariableType;
 
 use super::*;
 use crate::choice::{
-    build_logit_param_layout, build_probit_cov_matrix, cell_to_key, clear_cm_settings,
-    collect_alt_levels, compute_model_wald, count_mix_cov_params, default_mixlogit_burn,
-    default_mixlogit_intpoints, default_probit_intpoints, eval_cmclogit, eval_mixlogit_case_probs,
-    eval_mixlogit_fg, eval_mprobit_choice_prob, eval_nlogit_case, eval_roprobit_strict_prob,
-    expand_rank_orders, fit_cmclogit, fit_cmmprobit, fit_cmrologit, fit_cmroprobit, fit_mixlogit,
-    fit_nlogit, generate_draws, generate_probit_case_draws, get_cm_settings, group_rows_by_case, mixlogit_transform_params,
-    precompute_mix_eta_draws, probit_cov_param_names, set_cm_settings, set_dataset_char,
-    structural_cov_and_cor, AltLevel, AntitheticMode, ChoiceCase, ChoiceModelKind,
-    ChoiceModelState, CmSettings, IntMethod, MixDist, MixGroupSpec, MixLogitState, MixPanel,
-    NlogitCase, NlogitLevelSpec, NlogitState, ProbitCovSpec, ProbitState, RoCase,
+    build_logit_param_layout, build_probit_cov_matrix, build_probit_factor_matrix, cell_to_key,
+    clear_cm_settings, collect_alt_levels, compute_model_wald, count_mix_cov_params,
+    default_mixlogit_burn, default_mixlogit_intpoints, default_probit_intpoints, eval_cmclogit,
+    eval_mixlogit_case_probs, eval_mixlogit_fg, eval_mprobit_choice_prob, eval_nlogit_case,
+    eval_roprobit_strict_prob, expand_rank_orders, fit_cmclogit, fit_cmmprobit, fit_cmrologit,
+    fit_cmroprobit, fit_mixlogit, fit_nlogit, generate_draws, generate_probit_case_draws,
+    get_cm_settings, group_rows_by_case, mixlogit_transform_scores, precompute_mix_eta_draws,
+    probit_cov_param_names, set_cm_settings, set_dataset_char, structural_cov_and_cor, AltLevel,
+    AntitheticMode, ChoiceCase, ChoiceModelKind, ChoiceModelState, CmSettings, ConstraintBasis,
+    IntMethod, MixCorrMetric, MixDist, MixGroupSpec, MixLogitState, MixPanel, NlogitCase,
+    NlogitLevelSpec, NlogitState, ProbitCovSpec, ProbitState, RoCase, RoProbitCaseOrders,
 };
 use crate::regression::{
     chi2_sf, expand_rhs_design_with_cons, normal_cdf, normal_inv_cdf, DesignTerm,
@@ -65,8 +66,97 @@ fn parse_cm_weight(ds: &Dataset, weight_raw: Option<&(WeightKind, String)>) -> R
     let Some((kind, expr)) = weight_raw else {
         return Ok(None);
     };
+    if *kind == WeightKind::AWeight {
+        return Err(rc_err(101, "aweights not allowed"));
+    }
     let col = ds.column_index(expr.trim())?;
     Ok(Some(WeightSpec { kind: *kind, col }))
+}
+
+fn cm_weight_meta(weight_raw: Option<&(WeightKind, String)>) -> (Option<String>, Option<String>) {
+    let Some((kind, expr)) = weight_raw else {
+        return (None, None);
+    };
+    let wtype = match kind {
+        WeightKind::FWeight => "fweight",
+        WeightKind::PWeight => "pweight",
+        WeightKind::IWeight => "iweight",
+        WeightKind::AWeight => "aweight",
+    };
+    (Some(wtype.to_string()), Some(format!("= {}", expr.trim())))
+}
+
+fn validate_cm_weights_and_vce(
+    ds: &Dataset,
+    w_spec: Option<&WeightSpec>,
+    sample_mask: &[bool],
+    case_col: usize,
+    panel_col: Option<usize>,
+    vce_opt: Option<VceMode>,
+    default_vce: VceMode,
+) -> Result<(VceMode, bool, Vec<bool>), String> {
+    let mut out_mask = sample_mask.to_vec();
+    let mut is_fweight = false;
+    if let Some(ws) = w_spec {
+        if ws.kind == WeightKind::AWeight {
+            return Err(rc_err(101, "aweights not allowed"));
+        }
+        is_fweight = ws.kind == WeightKind::FWeight;
+        let groups = group_rows_by_case(ds, case_col, &out_mask);
+        let mut panel_w: HashMap<String, f64> = HashMap::new();
+        for (_, rows) in &groups {
+            let Some(wv) = ds.rows[rows[0]][ws.col].as_number() else {
+                for &r in rows {
+                    out_mask[r] = false;
+                }
+                continue;
+            };
+            if !wv.is_finite() || wv < 0.0 {
+                return Err(rc_err(402, "negative weights encountered"));
+            }
+            if is_fweight && (wv - wv.round()).abs() > 1e-9 {
+                return Err(rc_err(401, "may not use noninteger frequency weights"));
+            }
+            if wv == 0.0 {
+                for &r in rows {
+                    out_mask[r] = false;
+                }
+                continue;
+            }
+            if let Some(pc) = panel_col {
+                let pk = cell_to_key(&ds.rows[rows[0]][pc]);
+                if let Some(&prev) = panel_w.get(&pk) {
+                    if (prev - wv).abs() > 1e-12 {
+                        return Err(rc_err(407, "weights must be constant within panel"));
+                    }
+                } else {
+                    panel_w.insert(pk, wv);
+                }
+            }
+        }
+        if ws.kind == WeightKind::PWeight && matches!(vce_opt, Some(VceMode::Oim)) {
+            return Err(rc_err(198, "vce(oim) not allowed with pweights"));
+        }
+    }
+    let vce = match (w_spec.map(|w| w.kind), vce_opt) {
+        (Some(WeightKind::PWeight), Some(VceMode::Oim)) => unreachable!(),
+        (Some(WeightKind::PWeight), Some(v)) => v,
+        (Some(WeightKind::PWeight), None) => match default_vce {
+            VceMode::Cluster(c) => VceMode::Cluster(c),
+            _ => VceMode::Robust,
+        },
+        (_, Some(v)) => v,
+        (_, None) => default_vce,
+    };
+    Ok((vce, is_fweight, out_mask))
+}
+
+fn cm_vce_label(vce: &VceMode) -> &'static str {
+    match vce {
+        VceMode::Robust => "Robust",
+        VceMode::Cluster(_) => "Cluster",
+        _ => "OIM",
+    }
 }
 
 fn split_top_level_comma(s: &str) -> (&str, &str) {
@@ -390,6 +480,7 @@ fn build_cm_fitted_regression(
     df_m: usize,
     vce: VceMode,
     n_clust: Option<usize>,
+    rank: usize,
     extra_e: HashMap<String, Cell>,
 ) -> FittedRegression {
     let p = coefs.len();
@@ -422,7 +513,7 @@ fn build_cm_fitted_regression(
         ll_0,
         chi2: Some(chi2),
         r2_p: ll_0.map(|l0| if l0 != 0.0 { 1.0 - ll / l0 } else { 0.0 }),
-        rank: p,
+        rank,
         vce,
         n_clust,
         offset_col: None,
@@ -883,6 +974,7 @@ fn build_choice_cases(
     case_terms: &[DesignTerm],
     offset_col: Option<usize>,
     cluster_col: Option<usize>,
+    weight_col: Option<usize>,
     require_choice: bool,
 ) -> Result<Vec<ChoiceCase>, String> {
     let case_col = ds.column_index(&cm.caseid)?;
@@ -897,18 +989,42 @@ fn build_choice_cases(
     let groups = group_rows_by_case(ds, case_col, sample_mask);
     let mut cases = Vec::with_capacity(groups.len());
     for (ck, rows) in groups {
-        let mut alt_indices = Vec::with_capacity(rows.len());
-        let mut chosen_pos = None;
-        let mut x_ind = Vec::with_capacity(rows.len());
-        let mut x_rand = Vec::with_capacity(rows.len());
-        let mut offsets = Vec::with_capacity(rows.len());
+        // Resolve alternative indices and sort rows within case by `alt_idx` so GHK/nopivot
+        // is invariant to input row order.
+        let mut pairs: Vec<(usize, usize)> = Vec::with_capacity(rows.len());
         let mut ok = true;
-        for (pos, &r) in rows.iter().enumerate() {
+        for &r in &rows {
             let a_cell = &ds.rows[r][alt_col];
             let Some(aidx) = alts.iter().position(|a| a.matches_cell(a_cell)) else {
                 ok = false;
                 break;
             };
+            pairs.push((aidx, r));
+        }
+        if !ok || pairs.is_empty() {
+            continue;
+        }
+        pairs.sort_by_key(|&(a, _)| a);
+        let sorted_rows: Vec<usize> = pairs.iter().map(|&(_, r)| r).collect();
+        let first_r = sorted_rows[0];
+        if let Some(cc) = cluster_col {
+            if ds.rows[first_r][cc].is_missing() {
+                continue;
+            }
+        }
+        let case_weight = match weight_col {
+            Some(wc) => match ds.rows[first_r][wc].as_number() {
+                Some(w) if w.is_finite() && w > 0.0 => w,
+                _ => continue,
+            },
+            None => 1.0,
+        };
+        let mut alt_indices = Vec::with_capacity(sorted_rows.len());
+        let mut chosen_pos = None;
+        let mut x_ind = Vec::with_capacity(sorted_rows.len());
+        let mut x_rand = Vec::with_capacity(sorted_rows.len());
+        let mut offsets = Vec::with_capacity(sorted_rows.len());
+        for (pos, &(aidx, r)) in pairs.iter().enumerate() {
             alt_indices.push(aidx);
             if let Some(dv) = ds.rows[r][dep_col].as_number() {
                 if (dv - 1.0).abs() < 1e-12 {
@@ -934,7 +1050,10 @@ fn build_choice_cases(
             if !ok { break; }
             x_rand.push(xr);
             let off = match offset_col {
-                Some(oc) => ds.rows[r][oc].as_number().unwrap_or(0.0),
+                Some(oc) => match ds.rows[r][oc].as_number() {
+                    Some(v) if v.is_finite() => v,
+                    _ => { ok = false; break; }
+                },
                 None => 0.0,
             };
             offsets.push(off);
@@ -942,12 +1061,11 @@ fn build_choice_cases(
         if !ok || (require_choice && chosen_pos.is_none()) {
             continue;
         }
-        let first_r = rows[0];
         let mut z_case = Vec::with_capacity(case_terms.len());
         let mut z_ok = true;
         for t in case_terms {
             let mut val_opt = None;
-            for &r in &rows {
+            for &r in &sorted_rows {
                 match t.eval(&ds.rows[r]) {
                     Some(v) => {
                         if val_opt.is_none() {
@@ -977,14 +1095,14 @@ fn build_choice_cases(
         let panel_key = panel_col.map(|pc| cell_to_key(&ds.rows[first_r][pc]));
         cases.push(ChoiceCase {
             case_key: ck,
-            rows,
+            rows: sorted_rows,
             alt_indices,
             chosen_pos,
             x_ind,
             x_rand,
             z_case,
             offsets,
-            weight: 1.0,
+            weight: case_weight,
             cluster_key,
             panel_key,
         });
@@ -1039,7 +1157,19 @@ impl Interpreter {
         }
 
         let mut panel_gen_note = Vec::new();
-        let cm = if toks.len() == 1 || (toks.len() == 2 && !noalternatives) {
+        let cm = if toks.len() == 1 && !noalternatives {
+            return Err(rc_err(
+                198,
+                "alternatives variable required unless option noalternatives is specified",
+            ));
+        } else if toks.len() == 3 && noalternatives {
+            return Err(rc_err(
+                198,
+                "option noalternatives not allowed when alternatives variable is specified",
+            ));
+        } else if toks.len() > 3 {
+            return Err(rc_err(103, "too many variables specified"));
+        } else if toks.len() == 1 || (toks.len() == 2 && !noalternatives) {
             // Cross-sectional: `cmset caseid [altvar]`
             let case_col = ds.column_index(&toks[0])?;
             let case_name = ds.variables[case_col].name.clone();
@@ -2456,16 +2586,43 @@ impl Interpreter {
             Some(raw) => cm_expand_fv_tokens(ds, raw)?,
             None => Vec::new(),
         };
-        let ind_base_cols = cm_factor_base_cols(ds, &ind_tokens)?;
-        let case_base_cols = cm_factor_base_cols(ds, &case_tokens)?;
+        let mut ind_base_cols = cm_factor_base_cols(ds, &ind_tokens)?;
+        let mut case_base_cols = cm_factor_base_cols(ds, &case_tokens)?;
         let offset_col = offset_var.as_deref().map(|v| ds.column_index(v)).transpose()?;
-        let _w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        if let Some(oc) = offset_col {
+            if !ind_base_cols.contains(&oc) {
+                ind_base_cols.push(oc);
+            }
+        }
+        let w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let (wtype, wexp) = cm_weight_meta(weight_raw.as_ref());
+        let panel_default_note = vce_opt.is_none() && cm.panelvar.is_some();
+        let default_vce = if let Some(ref pv) = cm.panelvar {
+            VceMode::Cluster(pv.clone())
+        } else {
+            VceMode::Oim
+        };
+        let vce_pre = vce_opt.clone().unwrap_or_else(|| default_vce.clone());
+        let cluster_col = match &vce_pre {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+        if let Some(cc) = cluster_col {
+            if !case_base_cols.contains(&cc) {
+                case_base_cols.push(cc);
+            }
+        }
+        let panel_col = cm.panelvar.as_deref().map(|pv| ds.column_index(pv)).transpose()?;
 
         let qual_mask = cm_qual_mask(ds, &qualifiers, self)?;
         let (flags, _, _) = compute_cmsample_flags(
-            ds, &cm, &qual_mask, &ind_base_cols, &case_base_cols, None, Some(dep_col), altwise, false,
+            ds, &cm, &qual_mask, &ind_base_cols, &case_base_cols,
+            w_spec.as_ref().map(|w| w.col), Some(dep_col), altwise, false,
         )?;
-        let sample_mask: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let sample_mask_0: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let (vce, is_fweight, sample_mask) = validate_cm_weights_and_vce(
+            ds, w_spec.as_ref(), &sample_mask_0, case_col, panel_col, vce_opt, default_vce,
+        )?;
         let est_rows: Vec<usize> = (0..ds.rows.len()).filter(|&r| sample_mask[r]).collect();
         if est_rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
@@ -2497,30 +2654,14 @@ impl Interpreter {
         let (ind_term_names, ind_terms) = expand_rhs_design_with_cons(ds, &ind_tokens, &est_rows, false)?;
         let (case_term_names, case_terms) = expand_rhs_design_with_cons(ds, &case_tokens, &est_rows, false)?;
 
-        // Determine VCE: panel data defaults to vce(cluster panelvar)!
-        let mut panel_default_note = false;
-        let vce = match vce_opt {
-            Some(v) => v,
-            None => {
-                if let Some(ref pv) = cm.panelvar {
-                    panel_default_note = true;
-                    VceMode::Cluster(pv.clone())
-                } else {
-                    VceMode::Oim
-                }
-            }
-        };
-        let cluster_col = match &vce {
-            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
-            _ => None,
-        };
-
         let cases = build_choice_cases(
-            ds, &cm, &sample_mask, dep_col, &alts, &ind_terms, &[], &case_terms, offset_col, cluster_col, true,
+            ds, &cm, &sample_mask, dep_col, &alts, &ind_terms, &[], &case_terms,
+            offset_col, cluster_col, w_spec.as_ref().map(|w| w.col), true,
         )?;
         let (eqs, names, full_names) =
             build_logit_param_layout(&alt_name, &ind_term_names, &alts, base_idx, &case_term_names, noconstant);
         let (c_rows, r_vals) = parse_cm_constraints(&self.constraints, cns_raw.as_deref(), &full_names)?;
+        let free_rank = ConstraintBasis::from_constraints(full_names.len(), &c_rows, &r_vals)?.d;
 
         if !quiet && panel_default_note {
             let pv = cm.panelvar.as_deref().unwrap_or("");
@@ -2539,6 +2680,7 @@ impl Interpreter {
             base_idx,
             noconstant,
             &vce,
+            is_fweight,
             &c_rows,
             &r_vals,
             &mut log_cb,
@@ -2546,8 +2688,17 @@ impl Interpreter {
 
         let test_indices: Vec<usize> = (0..names.len()).filter(|&i| names[i] != "_cons").collect();
         let (chi2, df_m, p_val) = compute_model_wald(&theta, &vcov, &test_indices);
-        let n_obs: usize = cases.iter().map(|c| c.rows.len()).sum();
-        let (n_cases, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_obs: usize = if is_fweight {
+            cases.iter().map(|c| (c.weight.round() as usize) * c.rows.len()).sum()
+        } else {
+            cases.iter().map(|c| c.rows.len()).sum()
+        };
+        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_cases = if is_fweight {
+            cases.iter().map(|c| c.weight.round() as usize).sum()
+        } else {
+            n_cases_raw
+        };
         let n_panels = cm.panelvar.as_deref().map(|pv| {
             ds.column_index(pv).ok().map(|pc| {
                 est_rows.iter().map(|&r| cell_to_key(&ds.rows[r][pc])).collect::<BTreeSet<_>>().len()
@@ -2598,6 +2749,9 @@ impl Interpreter {
             p_c: None,
             vce: vce.clone(),
             n_clust,
+            rank: free_rank,
+            wtype,
+            wexp,
             ic,
             converged,
             alt_min,
@@ -2660,8 +2814,14 @@ impl Interpreter {
         if let Some(pc) = state.p_c {
             self.e_results.insert("p_c".to_string(), Cell::Number(pc));
         }
-        self.e_results.insert("rank".to_string(), Cell::Number(state.display_b.len() as f64));
-        self.e_results.insert("k".to_string(), Cell::Number(state.display_b.len() as f64));
+        self.e_results.insert("rank".to_string(), Cell::Number(state.rank as f64));
+        self.e_results.insert("k".to_string(), Cell::Number(state.rank as f64));
+        if let Some(ref wt) = state.wtype {
+            self.e_results.insert("wtype".to_string(), Cell::String(wt.clone()));
+        }
+        if let Some(ref we) = state.wexp {
+            self.e_results.insert("wexp".to_string(), Cell::String(we.clone()));
+        }
         self.e_results.insert("converged".to_string(), Cell::Number(if state.converged { 1.0 } else { 0.0 }));
         self.e_results.insert("ic".to_string(), Cell::Number(state.ic as f64));
         let (vce_s, vcetype_s) = match &state.vce {
@@ -2699,6 +2859,7 @@ impl Interpreter {
             state.df_m,
             state.vce.clone(),
             state.n_clust,
+            state.rank,
             self.e_results.clone(),
         );
         self.b_coefs = Some(fitted.coef_map());
@@ -2758,6 +2919,7 @@ impl Interpreter {
         let mut notestrhs = false;
         let mut vce_opt: Option<VceMode> = None;
         let mut nolog = false;
+        let mut noheader = false;
         let mut offset_var: Option<String> = None;
 
         for opt in cm_opt_tokens(options) {
@@ -2788,6 +2950,8 @@ impl Interpreter {
                 notestrhs = true;
             } else if low == "nolog" {
                 nolog = true;
+            } else if low == "noheader" || low == "nohead" {
+                noheader = true;
             } else if cm_opt_paren(&opt, &["level", "l"]).is_some() {
                 // handled outside
             } else {
@@ -2803,7 +2967,7 @@ impl Interpreter {
                 return Err(rc_err(301, "last estimates not found"));
             }
             if !quiet {
-                self.print_cmrologit(&cm_state, false, self.level);
+                self.print_cmrologit(&cm_state, noheader, self.level);
             }
             return Ok(());
         }
@@ -2818,14 +2982,34 @@ impl Interpreter {
         let depvar_name = all_toks[0].clone();
         let dep_col = ds.column_index(&depvar_name)?;
         let rhs_tokens = all_toks[1..].to_vec();
-        let rhs_base_cols = cm_factor_base_cols(ds, &rhs_tokens)?;
-        let _w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let mut rhs_base_cols = cm_factor_base_cols(ds, &rhs_tokens)?;
+        let offset_col = offset_var.as_deref().map(|v| ds.column_index(v)).transpose()?;
+        if let Some(oc) = offset_col {
+            if !rhs_base_cols.contains(&oc) {
+                rhs_base_cols.push(oc);
+            }
+        }
+        let w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let (wtype, wexp) = cm_weight_meta(weight_raw.as_ref());
+        let vce_pre = vce_opt.clone().unwrap_or(VceMode::Oim);
+        let cluster_col = match &vce_pre {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+        let mut casevar_cols = Vec::new();
+        if let Some(cc) = cluster_col {
+            casevar_cols.push(cc);
+        }
         let qual_mask = cm_qual_mask(ds, &qualifiers, self)?;
 
         let (flags, _, _) = compute_cmsample_flags(
-            ds, &cm, &qual_mask, &rhs_base_cols, &[], None, Some(dep_col), false, true,
+            ds, &cm, &qual_mask, &rhs_base_cols, &casevar_cols,
+            w_spec.as_ref().map(|w| w.col), Some(dep_col), false, true,
         )?;
-        let sample_mask: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let sample_mask_0: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let (vce, is_fweight, sample_mask) = validate_cm_weights_and_vce(
+            ds, w_spec.as_ref(), &sample_mask_0, case_col, None, vce_opt, VceMode::Oim,
+        )?;
         let est_rows: Vec<usize> = (0..ds.rows.len()).filter(|&r| sample_mask[r]).collect();
         if est_rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
@@ -2855,15 +3039,10 @@ impl Interpreter {
             }
         }
 
-        let vce = vce_opt.unwrap_or(VceMode::Oim);
         let is_rob = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
         let ties = match ties_opt {
             Some(t) => t,
             None => if is_rob { "efron".to_string() } else { "exactm".to_string() },
-        };
-        let cluster_col = match &vce {
-            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
-            _ => None,
         };
 
         // Build RoCase list sorted best-to-worst (default higher value = more preferred)
@@ -2872,6 +3051,7 @@ impl Interpreter {
         let inc_val = incomplete.unwrap_or(0.0);
         for (ck, rows) in &groups {
             let mut x_mat = Vec::with_capacity(rows.len());
+            let mut offsets = Vec::with_capacity(rows.len());
             let mut ranked: Vec<(usize, f64)> = Vec::new();
             let mut unranked = Vec::new();
             for (pos, &r) in rows.iter().enumerate() {
@@ -2881,6 +3061,7 @@ impl Interpreter {
                     xrow.push(t.eval(&ds.rows[r]).unwrap_or(0.0));
                 }
                 x_mat.push(xrow);
+                offsets.push(offset_col.and_then(|oc| ds.rows[r][oc].as_number()).unwrap_or(0.0));
                 if incomplete.is_some() && (rv - inc_val).abs() < 1e-12 {
                     unranked.push(pos);
                 } else {
@@ -2908,12 +3089,17 @@ impl Interpreter {
                 blocks.push(vec![pos]);
             }
             let cluster_key = cluster_col.map(|cc| cell_to_key(&ds.rows[rows[0]][cc]));
+            let weight = w_spec
+                .as_ref()
+                .and_then(|ws| ds.rows[rows[0]][ws.col].as_number())
+                .unwrap_or(1.0);
             ro_cases.push(RoCase {
                 case_key: ck.clone(),
                 blocks,
                 unranked,
                 x: x_mat,
-                weight: 1.0,
+                offsets,
+                weight,
                 cluster_key,
             });
         }
@@ -2924,7 +3110,7 @@ impl Interpreter {
             }
         };
         let (beta, vcov, ll, ll_0, ic, converged, n_clust) =
-            fit_cmrologit(&ro_cases, kept_terms.len(), &ties, &vce, &mut log_cb)?;
+            fit_cmrologit(&ro_cases, kept_terms.len(), &ties, &vce, is_fweight, &mut log_cb)?;
 
         let p = beta.len();
         let (chi2, df_m, p_val) = if is_rob {
@@ -2935,8 +3121,17 @@ impl Interpreter {
             (lr, p, chi2_sf(lr, p as f64))
         };
 
-        let n_obs = est_rows.len();
-        let (n_cases, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_obs = if is_fweight {
+            ro_cases.iter().map(|c| (c.weight.round() as usize) * c.x.len()).sum()
+        } else {
+            est_rows.len()
+        };
+        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_cases = if is_fweight {
+            ro_cases.iter().map(|c| c.weight.round() as usize).sum()
+        } else {
+            n_cases_raw
+        };
         let ties_display = if !has_ties {
             "No ties in data".to_string()
         } else {
@@ -2958,7 +3153,7 @@ impl Interpreter {
             alts: Vec::new(),
             base_idx: 0,
             noconstant: true,
-            offset_col: offset_var.as_deref().and_then(|v| ds.column_index(v).ok()),
+            offset_col,
             reverse,
             incomplete_code: incomplete,
             ties_method: ties_display,
@@ -2989,6 +3184,9 @@ impl Interpreter {
             p_c: None,
             vce,
             n_clust,
+            rank: p,
+            wtype,
+            wexp,
             ic,
             converged,
             alt_min,
@@ -3005,7 +3203,7 @@ impl Interpreter {
         self.e_matrices.insert("b".to_string(), b_mat);
         self.e_matrices.insert("V".to_string(), v_mat);
         if !quiet {
-            self.print_cmrologit(&state, false, self.level);
+            self.print_cmrologit(&state, noheader, self.level);
         }
         Ok(())
     }
@@ -3137,7 +3335,6 @@ impl Interpreter {
         let alts = collect_alt_levels(ds, alt_col, &all_rows);
 
         if !quiet {
-            println!("\ntree structure specified for the nested logit model");
             println!("\nTree structure specified for the nested logit model");
             let hdr_k = if c_col.is_some() { "       k" } else { "" };
             println!("{:<12} {:>6}   {:<15} {:>6}{hdr_k}", toks[1], "N", toks[0], "N");
@@ -3187,14 +3384,29 @@ impl Interpreter {
     }
 
     pub(super) fn exec_nlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        // Replay mode when no `||` and empty main varlist
+        if !rest.contains("||") {
+            let (main_r, _opts_r) = split_top_level_comma(rest);
+            if main_r.trim().is_empty() {
+                let Some(cm_state) = self.last_choice_model.clone() else {
+                    return Err(rc_err(301, "last estimates not found"));
+                };
+                if cm_state.kind != ChoiceModelKind::Nlogit {
+                    return Err(rc_err(301, "last estimates not found"));
+                }
+                if !quiet {
+                    self.print_nlogit(&cm_state, self.level);
+                }
+                return Ok(());
+            }
+        }
         // Parse `||` equation blocks
         let blocks: Vec<&str> = rest.split("||").map(str::trim).collect();
         if blocks.len() != 3 {
             return Err(rc_err(198, "nlogit requires two-level syntax: depvar [indep] || branch: [z] || alt: [w], case(id)"));
         }
-        // Bottom block contains global options after its comma? Wait: in Stata,
-        // `nlogit chosen cost rating distance || type: income kids, base(family) || restaurant:, noconstant case(family_id)`
         let (top_main, _) = split_top_level_comma(blocks[0]);
+        let (top_no_w, weight_raw) = split_weight_clause(top_main)?;
         let (b_main, b_opts) = split_top_level_comma(blocks[1]);
         let (a_main, a_opts) = split_top_level_comma(blocks[2]);
 
@@ -3257,16 +3469,97 @@ impl Interpreter {
         let alt_name = a_var_s.trim().to_string();
         let alt_col = ds.column_index(&alt_name)?;
 
-        let (top_vl, qualifiers) = split_qualifiers(top_main)?;
+        let (top_vl, qualifiers) = split_qualifiers(&top_no_w)?;
         let top_toks = cm_expand_fv_tokens(ds, &top_vl)?;
+        if top_toks.is_empty() {
+            return Err(rc_err(102, "depvar required"));
+        }
         let depvar_name = top_toks[0].clone();
         let dep_col = ds.column_index(&depvar_name)?;
         let ind_tokens = top_toks[1..].to_vec();
         let b_tokens = cm_expand_fv_tokens(ds, b_rhs_s)?;
         let a_tokens = cm_expand_fv_tokens(ds, a_rhs_s)?;
 
+        let w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let (wtype, wexp) = cm_weight_meta(weight_raw.as_ref());
+        let vce_pre = vce_opt.clone().unwrap_or(VceMode::Oim);
+        let cluster_col = match &vce_pre {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+
+        let ind_base_cols = cm_factor_base_cols(ds, &ind_tokens)?;
+        let b_base_cols = cm_factor_base_cols(ds, &b_tokens)?;
+        let a_base_cols = cm_factor_base_cols(ds, &a_tokens)?;
         let qual_mask = cm_qual_mask(ds, &qualifiers, self)?;
-        let est_rows: Vec<usize> = (0..ds.rows.len()).filter(|&r| qual_mask[r]).collect();
+
+        // Casewise missing-value & valid-choice filtering for `nlogit`
+        let mut pre_mask = vec![false; ds.rows.len()];
+        let pre_groups = group_rows_by_case(ds, case_col, &qual_mask);
+        for (_, rows) in &pre_groups {
+            if rows.len() < 2 {
+                continue;
+            }
+            let mut ok = true;
+            let mut n_ones = 0usize;
+            let mut seen_alt = BTreeSet::new();
+            let first_w_key = w_spec.as_ref().map(|ws| cell_to_key(&ds.rows[rows[0]][ws.col]));
+            for &r in rows {
+                if ds.rows[r][case_col].is_missing()
+                    || ds.rows[r][branch_col].is_missing()
+                    || ds.rows[r][alt_col].is_missing()
+                    || ds.rows[r][dep_col].is_missing()
+                {
+                    ok = false;
+                    break;
+                }
+                if let Some(cc) = cluster_col {
+                    if ds.rows[r][cc].is_missing() {
+                        ok = false;
+                        break;
+                    }
+                }
+                if let Some(ref ws) = w_spec {
+                    if ds.rows[r][ws.col].is_missing()
+                        || Some(cell_to_key(&ds.rows[r][ws.col])) != first_w_key
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ind_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
+                    || b_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
+                    || a_base_cols.iter().any(|&c| ds.rows[r][c].is_missing())
+                {
+                    ok = false;
+                    break;
+                }
+                if !seen_alt.insert(cell_to_key(&ds.rows[r][alt_col])) {
+                    ok = false;
+                    break;
+                }
+                match ds.rows[r][dep_col].as_number() {
+                    Some(v) if (v - 1.0).abs() < 1e-12 => n_ones += 1,
+                    Some(v) if v.abs() < 1e-12 => {}
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && n_ones == 1 {
+                for &r in rows {
+                    pre_mask[r] = true;
+                }
+            }
+        }
+        let (vce, is_fweight, sample_mask) = validate_cm_weights_and_vce(
+            ds, w_spec.as_ref(), &pre_mask, case_col, None, vce_opt, VceMode::Oim,
+        )?;
+        let est_rows: Vec<usize> = (0..ds.rows.len()).filter(|&r| sample_mask[r]).collect();
+        if est_rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
         let branches = collect_alt_levels(ds, branch_col, &est_rows);
         let alts = collect_alt_levels(ds, alt_col, &est_rows);
         let n_branches = branches.len();
@@ -3283,30 +3576,11 @@ impl Interpreter {
             0
         };
 
-        // Map each bottom alt to its branch index
-        let mut alt_to_branch = vec![0usize; n_alts];
-        for (aidx, alt) in alts.iter().enumerate() {
-            for &r in &est_rows {
-                if alt.matches_cell(&ds.rows[r][alt_col]) {
-                    if let Some(t) = branches.iter().position(|b| b.matches_cell(&ds.rows[r][branch_col])) {
-                        alt_to_branch[aidx] = t;
-                        break;
-                    }
-                }
-            }
-        }
-
         let (ind_names, ind_terms) = expand_rhs_design_with_cons(ds, &ind_tokens, &est_rows, false)?;
         let (b_names, b_terms) = expand_rhs_design_with_cons(ds, &b_tokens, &est_rows, false)?;
         let (a_names, a_terms) = expand_rhs_design_with_cons(ds, &a_tokens, &est_rows, false)?;
 
-        let vce = vce_opt.unwrap_or(VceMode::Oim);
-        let cluster_col = match &vce {
-            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
-            _ => None,
-        };
-
-        let groups = group_rows_by_case(ds, case_col, &qual_mask);
+        let groups = group_rows_by_case(ds, case_col, &sample_mask);
         let mut nlogit_cases = Vec::with_capacity(groups.len());
         for (ck, rows) in groups {
             let mut alt_indices = Vec::with_capacity(rows.len());
@@ -3315,22 +3589,56 @@ impl Interpreter {
             let mut x_ind = Vec::with_capacity(rows.len());
             let mut w_alt = Vec::with_capacity(rows.len());
             let mut z_branch = vec![vec![0.0; b_terms.len()]; n_branches];
+            let mut case_ok = true;
             for (pos, &r) in rows.iter().enumerate() {
-                let aidx = alts.iter().position(|a| a.matches_cell(&ds.rows[r][alt_col])).unwrap_or(0);
-                let bidx = branches.iter().position(|b| b.matches_cell(&ds.rows[r][branch_col])).unwrap_or(0);
+                let Some(aidx) = alts.iter().position(|a| a.matches_cell(&ds.rows[r][alt_col])) else {
+                    case_ok = false;
+                    break;
+                };
+                let Some(bidx) = branches.iter().position(|b| b.matches_cell(&ds.rows[r][branch_col])) else {
+                    case_ok = false;
+                    break;
+                };
                 alt_indices.push(aidx);
                 branch_indices.push(bidx);
                 if ds.rows[r][dep_col].as_number().map(|v| (v - 1.0).abs() < 1e-12).unwrap_or(false) {
                     chosen_pos = Some(pos);
                 }
-                x_ind.push(ind_terms.iter().map(|t| t.eval(&ds.rows[r]).unwrap_or(0.0)).collect());
-                w_alt.push(a_terms.iter().map(|t| t.eval(&ds.rows[r]).unwrap_or(0.0)).collect());
-                for (j, bt) in b_terms.iter().enumerate() {
-                    z_branch[bidx][j] = bt.eval(&ds.rows[r]).unwrap_or(0.0);
+                let mut xi = Vec::with_capacity(ind_terms.len());
+                for t in &ind_terms {
+                    match t.eval(&ds.rows[r]) {
+                        Some(v) => xi.push(v),
+                        None => { case_ok = false; break; }
+                    }
                 }
+                if !case_ok { break; }
+                x_ind.push(xi);
+                let mut wa = Vec::with_capacity(a_terms.len());
+                for t in &a_terms {
+                    match t.eval(&ds.rows[r]) {
+                        Some(v) => wa.push(v),
+                        None => { case_ok = false; break; }
+                    }
+                }
+                if !case_ok { break; }
+                w_alt.push(wa);
+                for (j, bt) in b_terms.iter().enumerate() {
+                    match bt.eval(&ds.rows[r]) {
+                        Some(v) => z_branch[bidx][j] = v,
+                        None => { case_ok = false; break; }
+                    }
+                }
+                if !case_ok { break; }
+            }
+            if !case_ok {
+                continue;
             }
             if let Some(cp) = chosen_pos {
                 let cluster_key = cluster_col.map(|cc| cell_to_key(&ds.rows[rows[0]][cc]));
+                let weight = w_spec
+                    .as_ref()
+                    .and_then(|ws| ds.rows[rows[0]][ws.col].as_number())
+                    .unwrap_or(1.0);
                 nlogit_cases.push(NlogitCase {
                     case_key: ck,
                     rows,
@@ -3340,10 +3648,13 @@ impl Interpreter {
                     x_ind,
                     z_branch,
                     w_alt,
-                    weight: 1.0,
+                    weight,
                     cluster_key,
                 });
             }
+        }
+        if nlogit_cases.is_empty() {
+            return Err(rc_err(2000, "no observations"));
         }
 
         // Build parameter names matching Stata `nlogit`
@@ -3392,6 +3703,7 @@ impl Interpreter {
         }
 
         let (c_rows, r_vals) = parse_cm_constraints(&self.constraints, cns_raw.as_deref(), &full_names)?;
+        let free_rank = ConstraintBasis::from_constraints(full_names.len(), &c_rows, &r_vals)?.d;
         let mut log_cb = |iter: usize, ll: f64| {
             if !quiet && !nolog {
                 println!("Iteration {iter}:  Log likelihood = {:>12.5}", ll);
@@ -3412,6 +3724,7 @@ impl Interpreter {
             &c_rows,
             &r_vals,
             &vce,
+            is_fweight,
             &mut log_cb,
         )?;
 
@@ -3420,10 +3733,19 @@ impl Interpreter {
         let chi2_c = 2.0 * (ll - ll_c);
         let df_c = n_branches;
         let p_c = chi2_sf(chi2_c.max(0.0), df_c as f64);
-        let n_obs: usize = nlogit_cases.iter().map(|c| c.rows.len()).sum();
-        let (n_cases, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &qual_mask);
+        let n_obs: usize = if is_fweight {
+            nlogit_cases.iter().map(|c| (c.weight.round() as usize) * c.rows.len()).sum()
+        } else {
+            nlogit_cases.iter().map(|c| c.rows.len()).sum()
+        };
+        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_cases = if is_fweight {
+            nlogit_cases.iter().map(|c| c.weight.round() as usize).sum()
+        } else {
+            n_cases_raw
+        };
 
-        let _ = (b_tokens, a_names);
+        let _ = b_tokens;
         let nstate = NlogitState {
             level1: NlogitLevelSpec {
                 var_name: branch_name,
@@ -3437,6 +3759,7 @@ impl Interpreter {
             level2_var_name: alt_name.clone(),
             level2_var_col: alt_col,
             level2_levels: alts.clone(),
+            alt_byalt_term_names: a_names,
             alt_byalt_terms: a_terms,
             alt_base_idx: a_base_idx,
             alt_noconstant: a_noconst,
@@ -3475,7 +3798,7 @@ impl Interpreter {
             vcov: vcov.clone(),
             display_b: theta,
             display_vcov: vcov,
-            sample_mask: qual_mask,
+            sample_mask,
             n_obs,
             n_cases,
             n_panels: None,
@@ -3489,6 +3812,9 @@ impl Interpreter {
             p_c: Some(p_c),
             vce,
             n_clust,
+            rank: free_rank,
+            wtype,
+            wexp,
             ic,
             converged,
             alt_min,
@@ -3549,38 +3875,77 @@ impl Interpreter {
             println!("{}+{}", "-".repeat(16), "-".repeat(61));
         }
         // Branch equations
-        println!("{} equations", ns.level1.var_name);
-        println!("{}+{}", "-".repeat(16), "-".repeat(61));
         let mut idx = ns.branch_param_start;
-        let mut printed_b = false;
-        for (t, br) in ns.level1.levels.iter().enumerate() {
-            if t == ns.level1.base_idx {
-                if !printed_b {
-                    println!("{}", br.eq_name);
-                    for nm in &ns.level1.byalt_term_names {
+        if !ns.level1.byalt_terms.is_empty() || !ns.level1.noconstant {
+            println!("{} equations", ns.level1.var_name);
+            println!("{}+{}", "-".repeat(16), "-".repeat(61));
+            let mut printed_b = false;
+            for (t, br) in ns.level1.levels.iter().enumerate() {
+                if t == ns.level1.base_idx {
+                    if !printed_b {
+                        println!("{}", br.eq_name);
+                        for nm in &ns.level1.byalt_term_names {
+                            println!("{:>15} | {:>11}    (base)", cm_term_display_label(ds, nm), 0);
+                        }
+                        if !ns.level1.noconstant {
+                            println!("{:>15} | {:>11}    (base)", "_cons", 0);
+                        }
+                        println!("{}+{}", "-".repeat(16), "-".repeat(61));
+                        printed_b = true;
+                    }
+                    continue;
+                }
+                println!("{:<15} |", br.eq_name);
+                let count = ns.level1.byalt_terms.len() + if ns.level1.noconstant { 0 } else { 1 };
+                for _ in 0..count {
+                    let b = state.display_b[idx];
+                    let se = state.display_vcov[idx][idx].max(0.0).sqrt();
+                    let z = if se > 0.0 { b / se } else { f64::NAN };
+                    let pv = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
+                    println!(
+                        "{:>15} | {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
+                        cm_term_display_label(ds, &state.param_names[idx]),
+                        cm_fmt_g(b, 9), cm_fmt_g(se, 9), z, pv,
+                        cm_fmt_g(b - crit * se, 9), cm_fmt_g(b + crit * se, 9)
+                    );
+                    idx += 1;
+                }
+                println!("{}+{}", "-".repeat(16), "-".repeat(61));
+            }
+        }
+        // Bottom-level alternative equations
+        if !ns.alt_byalt_terms.is_empty() || !ns.alt_noconstant {
+            println!("{} equations", ns.level2_var_name);
+            println!("{}+{}", "-".repeat(16), "-".repeat(61));
+            for (a, al) in ns.level2_levels.iter().enumerate() {
+                if a == ns.alt_base_idx {
+                    println!("{}", al.eq_name);
+                    for nm in &ns.alt_byalt_term_names {
                         println!("{:>15} | {:>11}    (base)", cm_term_display_label(ds, nm), 0);
                     }
+                    if !ns.alt_noconstant {
+                        println!("{:>15} | {:>11}    (base)", "_cons", 0);
+                    }
                     println!("{}+{}", "-".repeat(16), "-".repeat(61));
-                    printed_b = true;
+                    continue;
                 }
-                continue;
+                println!("{:<15} |", al.eq_name);
+                let count = ns.alt_byalt_terms.len() + if ns.alt_noconstant { 0 } else { 1 };
+                for _ in 0..count {
+                    let b = state.display_b[idx];
+                    let se = state.display_vcov[idx][idx].max(0.0).sqrt();
+                    let z = if se > 0.0 { b / se } else { f64::NAN };
+                    let pv = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
+                    println!(
+                        "{:>15} | {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
+                        cm_term_display_label(ds, &state.param_names[idx]),
+                        cm_fmt_g(b, 9), cm_fmt_g(se, 9), z, pv,
+                        cm_fmt_g(b - crit * se, 9), cm_fmt_g(b + crit * se, 9)
+                    );
+                    idx += 1;
+                }
+                println!("{}+{}", "-".repeat(16), "-".repeat(61));
             }
-            println!("{:<15} |", br.eq_name);
-            let count = ns.level1.byalt_terms.len() + if ns.level1.noconstant { 0 } else { 1 };
-            for _ in 0..count {
-                let b = state.display_b[idx];
-                let se = state.display_vcov[idx][idx].max(0.0).sqrt();
-                let z = if se > 0.0 { b / se } else { f64::NAN };
-                let pv = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
-                println!(
-                    "{:>15} | {:>11} {:>10} {:>7.2} {:>8.3} {:>11} {:>11}",
-                    cm_term_display_label(ds, &state.param_names[idx]),
-                    cm_fmt_g(b, 9), cm_fmt_g(se, 9), z, pv,
-                    cm_fmt_g(b - crit * se, 9), cm_fmt_g(b + crit * se, 9)
-                );
-                idx += 1;
-            }
-            println!("{}+{}", "-".repeat(16), "-".repeat(61));
         }
         // Dissimilarity parameters
         println!("dissimilarity parameters");
@@ -3636,6 +4001,7 @@ impl Interpreter {
         let mut int_points_opt: Option<usize> = None;
         let mut int_burn_opt: Option<usize> = None;
         let mut int_seed: u64 = 123456789;
+        let mut corr_metric = MixCorrMetric::Correlation;
 
         for opt in cm_opt_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -3686,7 +4052,12 @@ impl Interpreter {
             } else if let Some(inner) = cm_opt_paren(&opt, &["intseed", "ints"]) {
                 int_seed = inner.trim().parse::<u64>().map_err(|_| rc_err(198, format!("invalid intseed({inner})")))?;
             } else if let Some(inner) = cm_opt_paren(&opt, &["corrmetric", "corrm"]) {
-                let _ = inner;
+                corr_metric = match inner.trim().to_ascii_lowercase().as_str() {
+                    "correlation" | "correlat" | "corr" | "cor" => MixCorrMetric::Correlation,
+                    "covariance" | "covar" | "cov" => MixCorrMetric::Covariance,
+                    "cholesky" | "cholesk" | "chol" | "cho" => MixCorrMetric::Cholesky,
+                    other => return Err(rc_err(198, format!("invalid corrmetric({other})"))),
+                };
             } else if let Some(inner) = cm_opt_paren(&opt, &["vce"]) {
                 let mut toks = inner.split_whitespace();
                 let kind = toks.next().unwrap_or("").to_ascii_lowercase();
@@ -3781,15 +4152,39 @@ impl Interpreter {
                 alt_var_cols.push(c);
             }
         }
-        let case_base_cols = cm_factor_base_cols(ds, &case_tokens)?;
+        let mut case_base_cols = cm_factor_base_cols(ds, &case_tokens)?;
         let offset_col = offset_var.as_deref().map(|v| ds.column_index(v)).transpose()?;
-        let _w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        if let Some(oc) = offset_col {
+            if !alt_var_cols.contains(&oc) {
+                alt_var_cols.push(oc);
+            }
+        }
+        let w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let (wtype, wexp) = cm_weight_meta(weight_raw.as_ref());
+        let default_vce = VceMode::Oim;
+        let vce_pre = vce_opt.clone().unwrap_or_else(|| default_vce.clone());
+        let cluster_col = match &vce_pre {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+        if let Some(cc) = cluster_col {
+            if !case_base_cols.contains(&cc) {
+                case_base_cols.push(cc);
+            }
+        }
+        let panel_col = cm.panelvar.as_deref().map(|pv| ds.column_index(pv)).transpose()?;
 
         let qual_mask = cm_qual_mask(ds, &qualifiers, self)?;
         let (flags, _, _) = compute_cmsample_flags(
-            ds, &cm, &qual_mask, &alt_var_cols, &case_base_cols, None, Some(dep_col), altwise, false,
+            ds, &cm, &qual_mask, &alt_var_cols, &case_base_cols,
+            w_spec.as_ref().map(|w| w.col), Some(dep_col), altwise, false,
         )?;
-        let sample_mask: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let sample_mask_0: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let (vce, is_fweight, sample_mask) = validate_cm_weights_and_vce(
+            ds, w_spec.as_ref(), &sample_mask_0, case_col,
+            if is_panel_cmd { panel_col } else { None },
+            vce_opt, default_vce,
+        )?;
         let est_rows: Vec<usize> = (0..ds.rows.len()).filter(|&r| sample_mask[r]).collect();
         if est_rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
@@ -3867,14 +4262,9 @@ impl Interpreter {
             }
         }
 
-        let vce = vce_opt.unwrap_or(VceMode::Oim);
-        let cluster_col = match &vce {
-            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
-            _ => None,
-        };
         let cases = build_choice_cases(
             ds, &cm, &sample_mask, dep_col, &alts, &ind_terms, &rand_terms, &case_terms,
-            offset_col, cluster_col, true,
+            offset_col, cluster_col, w_spec.as_ref().map(|w| w.col), true,
         )?;
 
         // Group cases into panels (panel mode: by panelvar; cross-sectional: 1 case per panel)
@@ -3935,7 +4325,7 @@ impl Interpreter {
         let mut noop = |_i: usize, _l: f64| {};
         let (fixed_b, _, ll_c, _, _, _) = fit_cmclogit(
             &fixed_cases, k_ind + k_rand, k_case, n_alts, base_idx, noconstant,
-            &VceMode::Oim, &[], &[], &mut noop,
+            &VceMode::Oim, is_fweight, &[], &[], &mut noop,
         )?;
 
         // Initial parameter vector in optimization scale
@@ -4015,16 +4405,50 @@ impl Interpreter {
             match g.dist {
                 MixDist::Correlated => {
                     let d = g.term_indices.len();
-                    for i in 0..d {
-                        let vi = &rand_term_names[g.term_indices[i]];
-                        eqs.push(eq_lbl.to_string());
-                        names.push(format!("sd({vi})"));
-                        full_names.push(format!("{eq_lbl}:sd({vi})"));
-                        for j in (i + 1)..d {
-                            let vj = &rand_term_names[g.term_indices[j]];
-                            eqs.push(eq_lbl.to_string());
-                            names.push(format!("corr({vi},{vj})"));
-                            full_names.push(format!("{eq_lbl}:corr({vi},{vj})"));
+                    match corr_metric {
+                        MixCorrMetric::Cholesky => {
+                            for r in 0..d {
+                                let vr = &rand_term_names[g.term_indices[r]];
+                                for c in 0..=r {
+                                    let vc = &rand_term_names[g.term_indices[c]];
+                                    eqs.push(eq_lbl.to_string());
+                                    let nm = if r == c {
+                                        format!("l({vr})")
+                                    } else {
+                                        format!("l({vc},{vr})")
+                                    };
+                                    full_names.push(format!("{eq_lbl}:{nm}"));
+                                    names.push(nm);
+                                }
+                            }
+                        }
+                        MixCorrMetric::Covariance => {
+                            for i in 0..d {
+                                let vi = &rand_term_names[g.term_indices[i]];
+                                eqs.push(eq_lbl.to_string());
+                                names.push(format!("var({vi})"));
+                                full_names.push(format!("{eq_lbl}:var({vi})"));
+                                for j in (i + 1)..d {
+                                    let vj = &rand_term_names[g.term_indices[j]];
+                                    eqs.push(eq_lbl.to_string());
+                                    names.push(format!("cov({vi},{vj})"));
+                                    full_names.push(format!("{eq_lbl}:cov({vi},{vj})"));
+                                }
+                            }
+                        }
+                        MixCorrMetric::Correlation => {
+                            for i in 0..d {
+                                let vi = &rand_term_names[g.term_indices[i]];
+                                eqs.push(eq_lbl.to_string());
+                                names.push(format!("sd({vi})"));
+                                full_names.push(format!("{eq_lbl}:sd({vi})"));
+                                for j in (i + 1)..d {
+                                    let vj = &rand_term_names[g.term_indices[j]];
+                                    eqs.push(eq_lbl.to_string());
+                                    names.push(format!("corr({vi},{vj})"));
+                                    full_names.push(format!("{eq_lbl}:corr({vi},{vj})"));
+                                }
+                            }
                         }
                     }
                 }
@@ -4040,16 +4464,16 @@ impl Interpreter {
         }
 
         let (c_rows, r_vals) = parse_cm_constraints(&self.constraints, cns_raw.as_deref(), &full_names)?;
+        let free_rank = ConstraintBasis::from_constraints(p_total, &c_rows, &r_vals)?.d;
         let mut log_cb = |iter: usize, ll: f64| {
             if !quiet && !nolog {
                 println!("Iteration {iter}:  Log simulated-likelihood = {:>12.5}", ll);
             }
         };
-        let (theta, vcov, ll, ic, converged, n_clust) = fit_mixlogit(
+        let (theta, vcov, display_b, display_vcov, ll, ic, converged, n_clust) = fit_mixlogit(
             &panels, &theta_init, k_ind, k_rand, k_case, n_alts, base_idx, noconstant,
-            &groups, &draws, &vce, &c_rows, &r_vals, &mut log_cb,
+            &groups, corr_metric, &draws, &vce, is_fweight, &c_rows, &r_vals, &mut log_cb,
         )?;
-        let (display_b, display_vcov) = mixlogit_transform_params(&theta, &vcov, cov_start, &groups);
         let test_idx: Vec<usize> = (0..cov_start).filter(|&i| names[i] != "_cons").collect();
         let (chi2, df_m, p_val) = compute_model_wald(&display_b, &display_vcov, &test_idx);
         let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
@@ -4061,9 +4485,26 @@ impl Interpreter {
         } else {
             chi2_sf(chi2_c, v_cov as f64)
         };
-        let n_obs: usize = cases.iter().map(|c| c.rows.len()).sum();
-        let (n_cases, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
-        let n_panels = if is_panel_cmd { Some(panels.len()) } else { None };
+        let n_obs: usize = if is_fweight {
+            cases.iter().map(|c| (c.weight.round() as usize) * c.rows.len()).sum()
+        } else {
+            cases.iter().map(|c| c.rows.len()).sum()
+        };
+        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_cases = if is_fweight {
+            cases.iter().map(|c| c.weight.round() as usize).sum()
+        } else {
+            n_cases_raw
+        };
+        let n_panels = if is_panel_cmd {
+            Some(if is_fweight {
+                panels.iter().map(|pn| pn.cases.first().map(|c| c.weight.round() as usize).unwrap_or(0)).sum()
+            } else {
+                panels.len()
+            })
+        } else {
+            None
+        };
 
         let state = ChoiceModelState {
             kind: expected_kind,
@@ -4109,14 +4550,19 @@ impl Interpreter {
             p_c: Some(p_c),
             vce,
             n_clust,
+            rank: free_rank,
+            wtype,
+            wexp,
             ic,
             converged,
             alt_min,
             alt_avg,
             alt_max,
             mix: Some(MixLogitState {
+                rand_term_names,
                 rand_terms,
                 groups,
+                corr_metric,
                 cov_param_start: cov_start,
                 int_method,
                 int_points,
@@ -4185,6 +4631,7 @@ impl Interpreter {
         let base_pos = state.base_idx;
         let mut case_eq_seen = 0usize;
         let mut first_eq = true;
+        let alt_spec_count = state.ind_terms.len() + ms.rand_terms.len();
         for i in 0..p {
             let eq = state.param_eqs[i].as_str();
             let is_cov = i >= ms.cov_param_start;
@@ -4193,7 +4640,7 @@ impl Interpreter {
                     println!("{}+{}", "-".repeat(16), "-".repeat(61));
                 }
                 first_eq = false;
-                if !is_cov && i > 0 && eq != state.altvar_name.as_deref().unwrap_or("") && !eq.starts_with('/') {
+                if !is_cov && i >= alt_spec_count && eq != state.altvar_name.as_deref().unwrap_or("") && !eq.starts_with('/') {
                     if !printed_base && case_eq_seen == base_pos {
                         println!("{:>15}   (base alternative)", base_lbl);
                         println!("{}+{}", "-".repeat(16), "-".repeat(61));
@@ -4430,14 +4877,29 @@ impl Interpreter {
             None => Vec::new(),
         };
         let ind_base_cols = cm_factor_base_cols(ds, &ind_tokens)?;
-        let case_base_cols = cm_factor_base_cols(ds, &case_tokens)?;
-        let _w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let mut case_base_cols = cm_factor_base_cols(ds, &case_tokens)?;
+        let w_spec = parse_cm_weight(ds, weight_raw.as_ref())?;
+        let (wtype, wexp) = cm_weight_meta(weight_raw.as_ref());
+        let vce_pre = vce_opt.clone().unwrap_or(VceMode::Oim);
+        let cluster_col = match &vce_pre {
+            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+            _ => None,
+        };
+        if let Some(cc) = cluster_col {
+            if !case_base_cols.contains(&cc) {
+                case_base_cols.push(cc);
+            }
+        }
 
         let qual_mask = cm_qual_mask(ds, &qualifiers, self)?;
         let (flags, _, _) = compute_cmsample_flags(
-            ds, &cm, &qual_mask, &ind_base_cols, &case_base_cols, None, Some(dep_col), altwise, is_ro,
+            ds, &cm, &qual_mask, &ind_base_cols, &case_base_cols,
+            w_spec.as_ref().map(|w| w.col), Some(dep_col), altwise, is_ro,
         )?;
-        let sample_mask: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let sample_mask_0: Vec<bool> = flags.iter().map(|&f| f == 0).collect();
+        let (vce, is_fweight, sample_mask) = validate_cm_weights_and_vce(
+            ds, w_spec.as_ref(), &sample_mask_0, case_col, None, vce_opt, VceMode::Oim,
+        )?;
         let est_rows: Vec<usize> = (0..ds.rows.len()).filter(|&r| sample_mask[r]).collect();
         if est_rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
@@ -4475,14 +4937,9 @@ impl Interpreter {
         let (ind_term_names, ind_terms) = expand_rhs_design_with_cons(ds, &ind_tokens, &est_rows, false)?;
         let (case_term_names, case_terms) = expand_rhs_design_with_cons(ds, &case_tokens, &est_rows, false)?;
 
-        let vce = vce_opt.unwrap_or(VceMode::Oim);
-        let cluster_col = match &vce {
-            VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
-            _ => None,
-        };
         let cases = build_choice_cases(
             ds, &cm, &sample_mask, dep_col, &alts, &ind_terms, &[], &case_terms,
-            None, cluster_col, !is_ro,
+            None, cluster_col, w_spec.as_ref().map(|w| w.col), !is_ro,
         )?;
 
         let k_ind = ind_terms.len();
@@ -4515,56 +4972,66 @@ impl Interpreter {
 
         let (theta, vcov, ll, ic, converged, n_clust) = if is_ro {
             let inc_val = incomplete.unwrap_or(0.0);
-            let orders_by_case: Vec<Vec<Vec<usize>>> = cases
-                .iter()
-                .map(|c| {
-                    let mut ranked: Vec<(usize, f64)> = Vec::new();
-                    for (pos, &r) in c.rows.iter().enumerate() {
-                        let rv = ds.rows[r][dep_col].as_number().unwrap_or(f64::NAN);
-                        if incomplete.is_some() && (rv - inc_val).abs() < 1e-12 {
+            let mut orders_by_case: Vec<RoProbitCaseOrders> = Vec::with_capacity(cases.len());
+            for c in &cases {
+                let mut ranked: Vec<(usize, f64)> = Vec::new();
+                let mut unranked: Vec<usize> = Vec::new();
+                for (pos, &r) in c.rows.iter().enumerate() {
+                    let rv = ds.rows[r][dep_col].as_number().unwrap_or(f64::NAN);
+                    if incomplete.is_some() && (rv - inc_val).abs() < 1e-12 {
+                        unranked.push(pos);
+                        continue;
+                    }
+                    ranked.push((pos, rv));
+                }
+                if reverse {
+                    ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
+                } else {
+                    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+                }
+                let mut blocks: Vec<Vec<usize>> = Vec::new();
+                for (pos, rv) in ranked {
+                    if let Some(last) = blocks.last_mut() {
+                        let prev_v = ds.rows[c.rows[last[0]]][dep_col].as_number().unwrap_or(f64::NAN);
+                        if (rv - prev_v).abs() < 1e-12 {
+                            last.push(pos);
                             continue;
                         }
-                        ranked.push((pos, rv));
                     }
-                    if reverse {
-                        ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
-                    } else {
-                        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    }
-                    let mut blocks: Vec<Vec<usize>> = Vec::new();
-                    for (pos, rv) in ranked {
-                        if let Some(last) = blocks.last_mut() {
-                            let prev_v = ds.rows[c.rows[last[0]]][dep_col].as_number().unwrap_or(f64::NAN);
-                            if (rv - prev_v).abs() < 1e-12 {
-                                last.push(pos);
-                                continue;
-                            }
-                        }
-                        blocks.push(vec![pos]);
-                    }
-                    expand_rank_orders(&blocks)
-                })
-                .collect();
+                    blocks.push(vec![pos]);
+                }
+                let orders = expand_rank_orders(&blocks)?;
+                orders_by_case.push(RoProbitCaseOrders { orders, unranked });
+            }
             fit_cmroprobit(
                 &cases, &orders_by_case, k_ind, k_case, n_alts, base_idx, scale_idx, noconstant,
-                &cov_spec, structural, &case_draws, draw_dim, int_points, antithetics, use_pivot, &vce, &c_rows, &r_vals, &mut log_cb,
+                &cov_spec, structural, &case_draws, draw_dim, int_points, antithetics, use_pivot,
+                &vce, is_fweight, &c_rows, &r_vals, &mut log_cb,
             )?
         } else {
             fit_cmmprobit(
                 &cases, k_ind, k_case, n_alts, base_idx, scale_idx, noconstant,
-                &cov_spec, structural, &case_draws, draw_dim, int_points, antithetics, use_pivot, &vce, &c_rows, &r_vals, &mut log_cb,
+                &cov_spec, structural, &case_draws, draw_dim, int_points, antithetics, use_pivot,
+                &vce, is_fweight, &c_rows, &r_vals, &mut log_cb,
             )?
         };
 
         let test_idx: Vec<usize> = (0..cov_start).filter(|&i| names[i] != "_cons").collect();
         let (chi2, df_m, p_val) = compute_model_wald(&theta, &vcov, &test_idx);
-        let n_obs: usize = cases.iter().map(|c| c.rows.len()).sum();
-        let (n_cases, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_obs: usize = if is_fweight {
+            cases.iter().map(|c| (c.weight.round() as usize) * c.rows.len()).sum()
+        } else {
+            cases.iter().map(|c| c.rows.len()).sum()
+        };
+        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let n_cases = if is_fweight {
+            cases.iter().map(|c| c.weight.round() as usize).sum()
+        } else {
+            n_cases_raw
+        };
 
         // Free parameter count after constraints (used by `lrtest`)
-        let free_rank = crate::choice::ConstraintBasis::from_constraints(theta.len(), &c_rows, &r_vals)
-            .map(|b| b.d)
-            .unwrap_or(theta.len());
+        let free_rank = ConstraintBasis::from_constraints(theta.len(), &c_rows, &r_vals)?.d;
 
         let state = ChoiceModelState {
             kind: expected_kind,
@@ -4610,6 +5077,9 @@ impl Interpreter {
             p_c: None,
             vce,
             n_clust,
+            rank: free_rank,
+            wtype,
+            wexp,
             ic,
             converged,
             alt_min,
@@ -4633,8 +5103,6 @@ impl Interpreter {
 
         self.store_choice_model_eclass(&state, cmd_name);
         self.e_results.insert("mc_points".to_string(), Cell::Number(int_points as f64));
-        self.e_results.insert("rank".to_string(), Cell::Number(free_rank as f64));
-        self.e_results.insert("k".to_string(), Cell::Number(free_rank as f64));
         if is_ro {
             self.e_results.insert("reverse".to_string(), Cell::Number(if reverse { 1.0 } else { 0.0 }));
         }
@@ -4698,7 +5166,7 @@ impl Interpreter {
                     println!("{}+{}", "-".repeat(16), "-".repeat(61));
                 }
                 first_eq = false;
-                if i > 0 && eq != state.altvar_name.as_deref().unwrap_or("") {
+                if i >= state.ind_terms.len() && eq != state.altvar_name.as_deref().unwrap_or("") {
                     if !printed_base && case_eq_seen == state.base_idx {
                         println!("{:>15}   (base alternative)", base_lbl);
                         println!("{}+{}", "-".repeat(16), "-".repeat(61));
@@ -4831,6 +5299,9 @@ impl Interpreter {
                 c.as_str(),
                 "cmclogit" | "cmmixlogit" | "cmxtmixlogit" | "cmmprobit" | "cmroprobit"
             ) => c.clone(),
+            Some(Cell::String(c)) if matches!(c.as_str(), "cmrologit" | "nlogit") => {
+                return Err(rc_err(321, format!("margins not appropriate after {c}")));
+            }
             _ => return Ok(false),
         };
         let state = self
@@ -4974,6 +5445,7 @@ impl Interpreter {
             rand_terms_slice,
             &state.case_terms,
             state.offset_col,
+            None,
             None,
             false,
         )?;
@@ -5125,13 +5597,102 @@ impl Interpreter {
         }
         let n_scen = at_scenarios.len();
 
-        // Determine whether this is dydx() mode
+        // Determine dydx() targets (supports casevars, multiple vars, and factor discrete differences)
         let is_dydx = !dydx_vars.is_empty();
-        let dydx_col: Option<usize> = if let Some(dv) = dydx_vars.first() {
-            Some(ds.column_index(dv)?)
-        } else {
-            None
-        };
+        let mut dydx_targets: Vec<CmDydxTarget> = Vec::new();
+        if is_dydx {
+            let mut expanded_dv: Vec<String> = Vec::new();
+            for dv in &dydx_vars {
+                if dv == "*" || dv.eq_ignore_ascii_case("_all") {
+                    for tok in &state.ind_tokens {
+                        if !expanded_dv.contains(tok) {
+                            expanded_dv.push(tok.clone());
+                        }
+                    }
+                    for tok in &state.case_tokens {
+                        if !expanded_dv.contains(tok) {
+                            expanded_dv.push(tok.clone());
+                        }
+                    }
+                } else {
+                    expanded_dv.push(dv.clone());
+                }
+            }
+            for dv in &expanded_dv {
+                let (force_disc, force_cont, vn) = if let Some(rest_v) = dv.strip_prefix("i.").or_else(|| dv.strip_prefix("I.")) {
+                    (true, false, rest_v.to_string())
+                } else if let Some(rest_v) = dv.strip_prefix("c.").or_else(|| dv.strip_prefix("C.")) {
+                    (false, true, rest_v.to_string())
+                } else {
+                    (false, false, dv.clone())
+                };
+                let col = ds.column_index(&vn)?;
+                let in_alt = state.ind_terms.iter().any(|t| cm_term_uses_col(t, col))
+                    || rand_terms_slice.iter().any(|t| cm_term_uses_col(t, col));
+                let in_case = state.case_terms.iter().any(|t| cm_term_uses_col(t, col));
+                let has_ind = state.ind_terms.iter().chain(rand_terms_slice.iter()).chain(state.case_terms.iter())
+                    .any(|t| cm_term_uses_col_as_indicator(t, col));
+                let has_cont = state.ind_terms.iter().chain(rand_terms_slice.iter()).chain(state.case_terms.iter())
+                    .any(|t| cm_term_uses_col_as_continuous(t, col));
+                let treat_discrete = force_disc || (!force_cont && has_ind && !has_cont);
+                if treat_discrete {
+                    let mut lvls: Vec<f64> = Vec::new();
+                    for c in &cases {
+                        for &r in &c.rows {
+                            if let Some(v) = ds.rows[r][col].as_number() {
+                                if v.is_finite() && !lvls.iter().any(|&u| (u - v).abs() < 1e-12) {
+                                    lvls.push(v);
+                                }
+                            }
+                        }
+                    }
+                    lvls.sort_by(|a, b| a.total_cmp(b));
+                    if lvls.len() >= 2 {
+                        let mut model_levels: Vec<f64> = Vec::new();
+                        for t in state.ind_terms.iter().chain(rand_terms_slice.iter()).chain(state.case_terms.iter()) {
+                            cm_collect_indicator_levels(t, col, &mut model_levels);
+                        }
+                        let base_val = lvls
+                            .iter()
+                            .copied()
+                            .find(|lv| !model_levels.iter().any(|ml| (ml - lv).abs() < 1e-12))
+                            .unwrap_or(lvls[0]);
+                        for &lv in &lvls {
+                            if (lv - base_val).abs() < 1e-12 {
+                                continue;
+                            }
+                            let lv_s = if lv.fract() == 0.0 { format!("{}", lv as i64) } else { format!("{lv}") };
+                            dydx_targets.push(CmDydxTarget::Discrete {
+                                col,
+                                base_val,
+                                level_val: lv,
+                                label: format!("{lv_s}.{vn}"),
+                                in_alt,
+                                in_case,
+                            });
+                        }
+                    } else {
+                        dydx_targets.push(CmDydxTarget::Continuous {
+                            col,
+                            name: vn,
+                            in_alt,
+                            in_case,
+                        });
+                    }
+                } else {
+                    dydx_targets.push(CmDydxTarget::Continuous {
+                        col,
+                        name: vn,
+                        in_alt,
+                        in_case,
+                    });
+                }
+            }
+        }
+        let n_dydx = if is_dydx { dydx_targets.len().max(1) } else { 1 };
+        let show_dydx_label = is_dydx
+            && (dydx_targets.len() > 1
+                || matches!(dydx_targets.first(), Some(CmDydxTarget::Discrete { .. })));
 
         // Determine alt iteration axis
         let alt_iter: Vec<Option<usize>> = if let Some(a) = explicit_alt_idx {
@@ -5164,36 +5725,39 @@ impl Interpreter {
             })
             .collect();
 
-        // Build ordered margin cell descriptors: (outcome_pos, alt_iter_pos, scen_idx, mlvl_pos, over_pos)
-        let mut cells: Vec<CmMarginCell> = Vec::with_capacity(n_out * n_alt_iter * n_scen * n_mlvl * n_over);
-        for o_pos in 0..n_out {
-            let o_alt = outcomes[o_pos];
-            for ai_pos in 0..n_alt_iter {
-                for s_idx in 0..n_scen {
-                    for lv_pos in 0..n_mlvl {
-                        for ov_pos in 0..n_over {
-                            let mut n_cases_ov = 0usize;
-                            let mut n_present = 0usize;
-                            for (ci, c) in cases.iter().enumerate() {
-                                if !case_in_subpop[ci] || case_over_idx[ci] != Some(ov_pos) {
-                                    continue;
+        // Build ordered margin cell descriptors: (dydx_idx, outcome_pos, alt_iter_pos, scen_idx, mlvl_pos, over_pos)
+        let mut cells: Vec<CmMarginCell> = Vec::with_capacity(n_dydx * n_out * n_alt_iter * n_scen * n_mlvl * n_over);
+        for d_idx in 0..n_dydx {
+            for o_pos in 0..n_out {
+                let o_alt = outcomes[o_pos];
+                for ai_pos in 0..n_alt_iter {
+                    for s_idx in 0..n_scen {
+                        for lv_pos in 0..n_mlvl {
+                            for ov_pos in 0..n_over {
+                                let mut n_cases_ov = 0usize;
+                                let mut n_present = 0usize;
+                                for (ci, c) in cases.iter().enumerate() {
+                                    if !case_in_subpop[ci] || case_over_idx[ci] != Some(ov_pos) {
+                                        continue;
+                                    }
+                                    n_cases_ov += 1;
+                                    if c.alt_indices.contains(&o_alt) {
+                                        n_present += 1;
+                                    }
                                 }
-                                n_cases_ov += 1;
-                                if c.alt_indices.contains(&o_alt) {
-                                    n_present += 1;
-                                }
+                                let estimable = n_cases_ov > 0 && n_present > 0;
+                                cells.push(CmMarginCell {
+                                    d_idx,
+                                    o_pos,
+                                    o_alt,
+                                    ai_pos,
+                                    alt_target: alt_iter[ai_pos],
+                                    s_idx,
+                                    lv_pos,
+                                    ov_pos,
+                                    estimable,
+                                });
                             }
-                            let estimable = n_cases_ov > 0 && n_present > 0;
-                            cells.push(CmMarginCell {
-                                o_pos,
-                                o_alt,
-                                ai_pos,
-                                alt_target: alt_iter[ai_pos],
-                                s_idx,
-                                lv_pos,
-                                ov_pos,
-                                estimable,
-                            });
                         }
                     }
                 }
@@ -5222,7 +5786,7 @@ impl Interpreter {
         let k_ind = state.ind_terms.len();
         let k_rand = rand_terms_slice.len();
         let k_case = state.case_terms.len();
-        let eval_margins_for_theta = |th: &[f64]| -> Vec<f64> {
+        let eval_margins_for_theta = |th: &[f64], allow_par: bool| -> Vec<f64> {
             let cov_mat_opt = state.probit.as_ref().map(|ps| {
                 build_probit_cov_matrix(
                     &ps.cov_spec,
@@ -5233,27 +5797,28 @@ impl Interpreter {
                 )
             });
             let mut out = vec![f64::NAN; m_len];
-            // Group cells by (ai_pos, s_idx, lv_pos) so each case probability vector is computed ONCE
-            let mut by_cfg: BTreeMap<(usize, usize, usize), Vec<usize>> = BTreeMap::new();
+            // Group cells by (d_idx, ai_pos, s_idx, lv_pos) so each case probability vector is computed ONCE
+            let mut by_cfg: BTreeMap<(usize, usize, usize, usize), Vec<usize>> = BTreeMap::new();
             for (mi, mc) in cells.iter().enumerate() {
                 if mc.estimable {
-                    by_cfg.entry((mc.ai_pos, mc.s_idx, mc.lv_pos)).or_default().push(mi);
+                    by_cfg.entry((mc.d_idx, mc.ai_pos, mc.s_idx, mc.lv_pos)).or_default().push(mi);
                 }
             }
-            for ((ai_pos, s_idx, lv_pos), cell_idxs) in by_cfg {
+            for ((d_idx, ai_pos, s_idx, lv_pos), cell_idxs) in by_cfg {
                 let alt_target = alt_iter[ai_pos];
                 let scen_items = &at_scenarios[s_idx];
                 let mvar_ov = mvar_col.map(|col| (col, mvar_levels[lv_pos]));
+                let dydx_target = if is_dydx { dydx_targets.get(d_idx) } else { None };
 
                 // Evaluate per-case outcome probability vector (length n_alts)
-                let eval_case_probs = |ci: usize, delta_col: Option<(usize, f64)>| -> Vec<f64> {
+                let eval_case_probs = |ci: usize, delta_ov: Option<(usize, CmOvOp, bool, bool)>| -> Vec<f64> {
                     let c = &cases[ci];
                     let m_c = c.rows.len();
                     let mut x_ind = Vec::with_capacity(m_c);
                     let mut x_rand = Vec::with_capacity(m_c);
                     let mut z_case = vec![0.0; k_case];
                     let first_r = c.rows[0];
-                    // Case-level overrides (const/gen from at() + case-specific mvar)
+                    // Case-level overrides (const/gen from at() + case-specific mvar + case-specific dydx)
                     let mut case_ovs: Vec<(usize, f64)> = Vec::new();
                     for item in scen_items {
                         if let Some(v) = item.val_at(first_r) {
@@ -5267,6 +5832,17 @@ impl Interpreter {
                     if let Some((mc_col, mv)) = mvar_ov {
                         if !mvar_is_alt_spec || alt_target.is_none() {
                             cm_set_ov(&mut case_ovs, mc_col, mv);
+                        }
+                    }
+                    if let Some((dc, op, _, in_case)) = delta_ov {
+                        if in_case {
+                            let new_v = match op {
+                                CmOvOp::Add(dv) => cm_get_ov(&case_ovs, dc)
+                                    .or_else(|| ds.rows[first_r][dc].as_number())
+                                    .unwrap_or(0.0) + dv,
+                                CmOvOp::Set(sv) => sv,
+                            };
+                            cm_set_ov(&mut case_ovs, dc, new_v);
                         }
                     }
                     for j in 0..k_case {
@@ -5289,11 +5865,16 @@ impl Interpreter {
                                     cm_set_ov(&mut row_ovs, mc_col, mv);
                                 }
                             }
-                            if let Some((dc, dv)) = delta_col {
-                                let base_v = cm_get_ov(&row_ovs, dc)
-                                    .or_else(|| ds.rows[r][dc].as_number())
-                                    .unwrap_or(0.0);
-                                cm_set_ov(&mut row_ovs, dc, base_v + dv);
+                            if let Some((dc, op, in_alt, _)) = delta_ov {
+                                if in_alt {
+                                    let new_v = match op {
+                                        CmOvOp::Add(dv) => cm_get_ov(&row_ovs, dc)
+                                            .or_else(|| ds.rows[r][dc].as_number())
+                                            .unwrap_or(0.0) + dv,
+                                        CmOvOp::Set(sv) => sv,
+                                    };
+                                    cm_set_ov(&mut row_ovs, dc, new_v);
+                                }
                             }
                         }
                         if row_ovs.is_empty() {
@@ -5390,31 +5971,45 @@ impl Interpreter {
                 };
 
                 let eval_one_case = |ci: usize| -> Vec<f64> {
-                    if let Some(dc) = dydx_col {
-                        let scale_h = 1e-5 * (1.0 + cases[ci].rows.iter()
-                            .filter_map(|&r| ds.rows[r][dc].as_number())
-                            .map(f64::abs)
-                            .fold(0.0_f64, f64::max));
-                        let pp = eval_case_probs(ci, Some((dc, scale_h)));
-                        let pm = eval_case_probs(ci, Some((dc, -scale_h)));
-                        (0..n_alts)
-                            .map(|a| {
-                                if pp[a].is_finite() && pm[a].is_finite() {
-                                    (pp[a] - pm[a]) / (2.0 * scale_h)
-                                } else {
-                                    f64::NAN
-                                }
-                            })
-                            .collect()
-                    } else {
-                        eval_case_probs(ci, None)
+                    match dydx_target {
+                        Some(&CmDydxTarget::Continuous { col: dc, in_alt, in_case, .. }) => {
+                            let scale_h = 1e-5 * (1.0 + cases[ci].rows.iter()
+                                .filter_map(|&r| ds.rows[r][dc].as_number())
+                                .map(f64::abs)
+                                .fold(0.0_f64, f64::max));
+                            let pp = eval_case_probs(ci, Some((dc, CmOvOp::Add(scale_h), in_alt, in_case)));
+                            let pm = eval_case_probs(ci, Some((dc, CmOvOp::Add(-scale_h), in_alt, in_case)));
+                            (0..n_alts)
+                                .map(|a| {
+                                    if pp[a].is_finite() && pm[a].is_finite() {
+                                        (pp[a] - pm[a]) / (2.0 * scale_h)
+                                    } else {
+                                        f64::NAN
+                                    }
+                                })
+                                .collect()
+                        }
+                        Some(&CmDydxTarget::Discrete { col: dc, base_val, level_val, in_alt, in_case, .. }) => {
+                            let p1 = eval_case_probs(ci, Some((dc, CmOvOp::Set(level_val), in_alt, in_case)));
+                            let p0 = eval_case_probs(ci, Some((dc, CmOvOp::Set(base_val), in_alt, in_case)));
+                            (0..n_alts)
+                                .map(|a| {
+                                    if p1[a].is_finite() && p0[a].is_finite() {
+                                        p1[a] - p0[a]
+                                    } else {
+                                        f64::NAN
+                                    }
+                                })
+                                .collect()
+                        }
+                        None => eval_case_probs(ci, None),
                     }
                 };
 
-                // Parallelize across cases for probit/mixlogit when >= 32 cases
+                // Parallelize across cases for probit/mixlogit when allowed and large enough
                 let n_cases = cases.len();
                 let active_idxs: Vec<usize> = (0..n_cases).filter(|&ci| case_in_subpop[ci]).collect();
-                let case_probs: Vec<(usize, Vec<f64>)> = if matches!(
+                let case_probs: Vec<(usize, Vec<f64>)> = if allow_par && matches!(
                     state.kind,
                     ChoiceModelKind::CmMprobit | ChoiceModelKind::CmRoprobit | ChoiceModelKind::CmMixlogit | ChoiceModelKind::CmXtMixlogit
                 ) && active_idxs.len() >= 32
@@ -5475,19 +6070,73 @@ impl Interpreter {
             out
         };
 
-        let m_vals = eval_margins_for_theta(&state.theta);
+        let m_vals = eval_margins_for_theta(&state.theta, true);
         let p_theta = state.theta.len();
         let mut m_vcov = vec![vec![0.0; m_len]; m_len];
         if !nose {
             let mut jac = vec![vec![0.0; p_theta]; m_len];
-            let mut th_p = state.theta.clone();
+            let n_evals = 2 * p_theta;
+            let n_threads = if matches!(
+                state.kind,
+                ChoiceModelKind::CmMprobit | ChoiceModelKind::CmRoprobit | ChoiceModelKind::CmMixlogit | ChoiceModelKind::CmXtMixlogit
+            ) && n_evals > 1
+            {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1)
+                    .min(8)
+                    .min(n_evals)
+            } else {
+                1
+            };
+            let pert_results: Vec<Vec<f64>> = if n_threads <= 1 {
+                let mut th_p = state.theta.clone();
+                (0..n_evals)
+                    .map(|idx| {
+                        let j = idx / 2;
+                        let h = 1e-5 * (1.0 + state.theta[j].abs());
+                        th_p[j] = if idx % 2 == 0 { state.theta[j] + h } else { state.theta[j] - h };
+                        let r = eval_margins_for_theta(&th_p, false);
+                        th_p[j] = state.theta[j];
+                        r
+                    })
+                    .collect()
+            } else {
+                let chunk = n_evals.div_ceil(n_threads);
+                std::thread::scope(|s| {
+                    let mut handles = Vec::with_capacity(n_threads);
+                    for t in 0..n_threads {
+                        let st = t * chunk;
+                        if st >= n_evals {
+                            break;
+                        }
+                        let en = (st + chunk).min(n_evals);
+                        let base_th = &state.theta;
+                        let eval_fn = &eval_margins_for_theta;
+                        handles.push(s.spawn(move || {
+                            let mut th_p = base_th.clone();
+                            let mut out = Vec::with_capacity(en - st);
+                            for idx in st..en {
+                                let j = idx / 2;
+                                let h = 1e-5 * (1.0 + base_th[j].abs());
+                                th_p[j] = if idx % 2 == 0 { base_th[j] + h } else { base_th[j] - h };
+                                out.push(eval_fn(&th_p, false));
+                                th_p[j] = base_th[j];
+                            }
+                            out
+                        }));
+                    }
+                    let mut all = Vec::with_capacity(n_evals);
+                    for h in handles {
+                        all.extend(h.join().unwrap_or_default());
+                    }
+                    all
+                })
+            };
             for j in 0..p_theta {
                 let h = 1e-5 * (1.0 + state.theta[j].abs());
-                th_p[j] = state.theta[j] + h;
-                let fp = eval_margins_for_theta(&th_p);
-                th_p[j] = state.theta[j] - h;
-                let fm = eval_margins_for_theta(&th_p);
-                th_p[j] = state.theta[j];
+                let fp = &pert_results[2 * j];
+                let fm = &pert_results[2 * j + 1];
                 for i in 0..m_len {
                     if fp[i].is_finite() && fm[i].is_finite() {
                         jac[i][j] = (fp[i] - fm[i]) / (2.0 * h);
@@ -5532,6 +6181,11 @@ impl Interpreter {
             .iter()
             .map(|mc| {
                 let mut parts = Vec::new();
+                if show_dydx_label {
+                    if let Some(dt) = dydx_targets.get(mc.d_idx) {
+                        parts.push(dt.stripe_label().to_string());
+                    }
+                }
                 if n_out > 1 || mvar_is_alt_spec {
                     parts.push(format!("{}._outcome", alt_code_str(mc.o_alt)));
                 }
@@ -5580,6 +6234,11 @@ impl Interpreter {
             .iter()
             .map(|mc| {
                 let mut parts = Vec::new();
+                if show_dydx_label {
+                    if let Some(dt) = dydx_targets.get(mc.d_idx) {
+                        parts.push(dt.stripe_label().to_string());
+                    }
+                }
                 if n_out > 1 || (explicit_alt_idx.is_some() && !is_dydx && mvar_col.is_none()) || (!has_at && mvar_col.is_none()) {
                     parts.push(state.alts[mc.o_alt].label.clone());
                 }
@@ -5979,7 +6638,7 @@ impl Interpreter {
                 if let Some(ns) = subpop_n_obs {
                     println!("{:<46} Subpop. no. obs = {:>8}", "", fmt_int_comma(ns));
                 }
-                println!("Model VCE: OIM");
+                println!("Model VCE: {}", cm_vce_label(&state.vce));
                 println!("Expression: {expr_label}");
                 if let Some(a) = explicit_alt_idx {
                     println!("Alternative: {}", state.alts[a].label);
@@ -6074,7 +6733,7 @@ impl Interpreter {
             if let Some(ns) = subpop_n_obs {
                 println!("{:<46} Subpop. no. obs = {:>8}", "", fmt_int_comma(ns));
             }
-            println!("Model VCE: OIM");
+            println!("Model VCE: {}", cm_vce_label(&state.vce));
             println!("Expression: {expr_label}");
             if let Some(a) = explicit_alt_idx {
                 println!("Alternative: {}", state.alts[a].label);
@@ -6217,7 +6876,7 @@ impl Interpreter {
             self.e_matrices.insert("b".to_string(), e_b);
             self.e_matrices.insert("V".to_string(), e_v);
             self.last_choice_model = None;
-            self.last_regression = Some(build_cm_fitted_regression(
+            let fitted = build_cm_fitted_regression(
                 state.depvar_col,
                 state.depvar_name.clone(),
                 post_stripes,
@@ -6229,10 +6888,14 @@ impl Interpreter {
                 None,
                 f64::NAN,
                 0,
-                VceMode::Oim,
-                None,
+                state.vce.clone(),
+                state.n_clust,
+                m_len,
                 self.e_results.clone(),
-            ));
+            );
+            self.b_coefs = Some(fitted.coef_map());
+            self.se_coefs = Some(fitted.se_map());
+            self.last_regression = Some(fitted);
         }
 
         Ok(true)
@@ -6277,27 +6940,14 @@ impl Interpreter {
             if sub.starts_with("fac") {
                 if let ProbitCovSpec::Factor { dim, structural } = ps.cov_spec {
                     let rows_m = if structural { state.alts.len() } else { state.alts.len() - 1 };
-                    let mut c_mat = vec![vec![0.0; dim]; rows_m];
-                    let mut idx = 0usize;
-                    let scale_d = if structural || ps.scale_idx < ps.base_idx {
-                        ps.scale_idx
-                    } else {
-                        ps.scale_idx.saturating_sub(1)
-                    };
-                    for col in 0..dim {
-                        for row in col..rows_m {
-                            if (structural && (row == ps.base_idx || row == ps.scale_idx))
-                                || (!structural && row == scale_d && col == 0)
-                            {
-                                if !structural && row == scale_d && col == 0 {
-                                    c_mat[row][col] = 1.0;
-                                }
-                                continue;
-                            }
-                            c_mat[row][col] = state.theta[ps.cov_param_start + idx];
-                            idx += 1;
-                        }
-                    }
+                    let c_mat = build_probit_factor_matrix(
+                        dim,
+                        structural,
+                        state.alts.len(),
+                        ps.base_idx,
+                        ps.scale_idx,
+                        &state.theta[ps.cov_param_start..],
+                    );
                     let sm = StataMatrix {
                         rows: rows_m,
                         cols: dim,
@@ -6472,7 +7122,7 @@ impl Interpreter {
                 };
                 let cases = build_choice_cases(
                     ds, &cm, &qual_mask, state.depvar_col, &state.alts,
-                    &state.ind_terms, &[], &state.case_terms, state.offset_col, None, false,
+                    &state.ind_terms, &[], &state.case_terms, state.offset_col, None, None, false,
                 )?;
                 let k_ind = state.ind_terms.len();
                 let k_case = state.case_terms.len();
@@ -6561,7 +7211,7 @@ impl Interpreter {
                 };
                 let cases = build_choice_cases(
                     ds, &cm, &qual_mask, state.depvar_col, &state.alts,
-                    &state.ind_terms, &ms.rand_terms, &state.case_terms, state.offset_col, None, false,
+                    &state.ind_terms, &ms.rand_terms, &state.case_terms, state.offset_col, None, None, false,
                 )?;
                 let eta_draws = precompute_mix_eta_draws(&ms.draws, &ms.groups, ms.rand_terms.len());
                 if st == "scores" {
@@ -6581,11 +7231,14 @@ impl Interpreter {
                             .map(|c| MixPanel { panel_key: c.case_key.clone(), cases: vec![c.clone()], cluster_key: None })
                             .collect()
                     };
-                    let mut scores = Vec::new();
+                    let mut raw_scores = Vec::new();
                     let _ = eval_mixlogit_fg(
                         &panels, &state.theta, state.ind_terms.len(), ms.rand_terms.len(),
                         state.case_terms.len(), state.alts.len(), state.base_idx, state.noconstant,
-                        &ms.groups, &eta_draws, Some(&mut scores),
+                        &ms.groups, &eta_draws, Some(&mut raw_scores),
+                    );
+                    let scores = mixlogit_transform_scores(
+                        &state.theta, &raw_scores, ms.cov_param_start, &ms.groups, ms.corr_metric,
                     );
                     let p = state.theta.len();
                     let pref = out_vars[0].trim_end_matches('*');
@@ -6641,7 +7294,7 @@ impl Interpreter {
                 };
                 let cases = build_choice_cases(
                     ds, &cm, &qual_mask, state.depvar_col, &state.alts,
-                    &state.ind_terms, &[], &state.case_terms, None, None, false,
+                    &state.ind_terms, &[], &state.case_terms, None, None, None, false,
                 )?;
                 let cov_mat = build_probit_cov_matrix(
                     &ps.cov_spec, state.alts.len(), ps.base_idx, ps.scale_idx,
@@ -6688,9 +7341,11 @@ impl Interpreter {
                     } else if is_ro && st == "pr" {
                         let inc_val = state.incomplete_code.unwrap_or(0.0);
                         let mut ranked: Vec<(usize, f64)> = Vec::new();
+                        let mut unranked: Vec<usize> = Vec::new();
                         for (pos, &r) in c.rows.iter().enumerate() {
                             let rv = ds.rows[r][state.depvar_col].as_number().unwrap_or(f64::NAN);
                             if state.incomplete_code.is_some() && (rv - inc_val).abs() < 1e-12 {
+                                unranked.push(pos);
                                 continue;
                             }
                             ranked.push((pos, rv));
@@ -6711,11 +7366,11 @@ impl Interpreter {
                             }
                             blocks.push(vec![pos]);
                         }
-                        let orders = expand_rank_orders(&blocks);
+                        let orders = expand_rank_orders(&blocks)?;
                         let mut pr_sum = 0.0;
                         for ord in &orders {
                             pr_sum += eval_roprobit_strict_prob(
-                                c, ord, &state.theta, k_ind, k_case, state.alts.len(),
+                                c, ord, &unranked, &state.theta, k_ind, k_case, state.alts.len(),
                                 state.base_idx, state.noconstant, &cov_mat, ps.structural,
                                 &case_draws[ci], draw_dim, ps.int_points, ps.antithetics, None,
                             );
@@ -6747,12 +7402,26 @@ impl Interpreter {
                 let p = state.theta.len();
                 for (_, rows) in &groups {
                     let mut etas = Vec::with_capacity(rows.len());
+                    let mut ok = true;
                     for &r in rows {
-                        let mut s = 0.0;
+                        let mut s = match state.offset_col {
+                            Some(oc) => match ds.rows[r][oc].as_number() {
+                                Some(v) if v.is_finite() => v,
+                                _ => { ok = false; break; }
+                            },
+                            None => 0.0,
+                        };
                         for (j, t) in state.ind_terms.iter().enumerate() {
-                            s += t.eval(&ds.rows[r]).unwrap_or(0.0) * state.theta[j];
+                            match t.eval(&ds.rows[r]) {
+                                Some(v) => s += v * state.theta[j],
+                                None => { ok = false; break; }
+                            }
                         }
+                        if !ok { break; }
                         etas.push(s);
+                    }
+                    if !ok {
+                        continue;
                     }
                     let lse = crate::choice::log_sum_exp(&etas);
                     for (pos, &r) in rows.iter().enumerate() {
@@ -6797,16 +7466,46 @@ impl Interpreter {
                     let mut x_ind = Vec::with_capacity(rows.len());
                     let mut w_alt = Vec::with_capacity(rows.len());
                     let mut z_branch = vec![vec![0.0; ns.level1.byalt_terms.len()]; ns.level1.levels.len()];
+                    let mut case_ok = true;
                     for &r in &rows {
-                        let aidx = ns.level2_levels.iter().position(|a| a.matches_cell(&ds.rows[r][ns.level2_var_col])).unwrap_or(0);
-                        let bidx = ns.level1.levels.iter().position(|b| b.matches_cell(&ds.rows[r][ns.level1.var_col])).unwrap_or(0);
+                        let Some(aidx) = ns.level2_levels.iter().position(|a| a.matches_cell(&ds.rows[r][ns.level2_var_col])) else {
+                            case_ok = false;
+                            break;
+                        };
+                        let Some(bidx) = ns.level1.levels.iter().position(|b| b.matches_cell(&ds.rows[r][ns.level1.var_col])) else {
+                            case_ok = false;
+                            break;
+                        };
                         alt_indices.push(aidx);
                         branch_indices.push(bidx);
-                        x_ind.push(state.ind_terms.iter().map(|t| t.eval(&ds.rows[r]).unwrap_or(0.0)).collect());
-                        w_alt.push(ns.alt_byalt_terms.iter().map(|t| t.eval(&ds.rows[r]).unwrap_or(0.0)).collect());
-                        for (j, bt) in ns.level1.byalt_terms.iter().enumerate() {
-                            z_branch[bidx][j] = bt.eval(&ds.rows[r]).unwrap_or(0.0);
+                        let mut xi = Vec::with_capacity(state.ind_terms.len());
+                        for t in &state.ind_terms {
+                            match t.eval(&ds.rows[r]) {
+                                Some(v) => xi.push(v),
+                                None => { case_ok = false; break; }
+                            }
                         }
+                        if !case_ok { break; }
+                        x_ind.push(xi);
+                        let mut wa = Vec::with_capacity(ns.alt_byalt_terms.len());
+                        for t in &ns.alt_byalt_terms {
+                            match t.eval(&ds.rows[r]) {
+                                Some(v) => wa.push(v),
+                                None => { case_ok = false; break; }
+                            }
+                        }
+                        if !case_ok { break; }
+                        w_alt.push(wa);
+                        for (j, bt) in ns.level1.byalt_terms.iter().enumerate() {
+                            match bt.eval(&ds.rows[r]) {
+                                Some(v) => z_branch[bidx][j] = v,
+                                None => { case_ok = false; break; }
+                            }
+                        }
+                        if !case_ok { break; }
+                    }
+                    if !case_ok {
+                        continue;
                     }
                     let nc = NlogitCase {
                         case_key: ck,
@@ -7089,7 +7788,41 @@ impl CmAtItem {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum CmOvOp {
+    Add(f64),
+    Set(f64),
+}
+
+#[derive(Debug, Clone)]
+enum CmDydxTarget {
+    Continuous {
+        col: usize,
+        name: String,
+        in_alt: bool,
+        in_case: bool,
+    },
+    Discrete {
+        col: usize,
+        base_val: f64,
+        level_val: f64,
+        label: String,
+        in_alt: bool,
+        in_case: bool,
+    },
+}
+
+impl CmDydxTarget {
+    fn stripe_label(&self) -> &str {
+        match self {
+            CmDydxTarget::Continuous { name, .. } => name.as_str(),
+            CmDydxTarget::Discrete { label, .. } => label.as_str(),
+        }
+    }
+}
+
 struct CmMarginCell {
+    d_idx: usize,
     o_pos: usize,
     o_alt: usize,
     ai_pos: usize,
@@ -7104,6 +7837,38 @@ fn cm_term_uses_col(term: &DesignTerm, col: usize) -> bool {
     match term {
         DesignTerm::Continuous(c) | DesignTerm::Indicator { col: c, .. } => *c == col,
         DesignTerm::Product(parts) => parts.iter().any(|p| cm_term_uses_col(p, col)),
+    }
+}
+
+fn cm_term_uses_col_as_indicator(term: &DesignTerm, col: usize) -> bool {
+    match term {
+        DesignTerm::Indicator { col: c, .. } => *c == col,
+        DesignTerm::Continuous(_) => false,
+        DesignTerm::Product(parts) => parts.iter().any(|p| cm_term_uses_col_as_indicator(p, col)),
+    }
+}
+
+fn cm_term_uses_col_as_continuous(term: &DesignTerm, col: usize) -> bool {
+    match term {
+        DesignTerm::Continuous(c) => *c == col,
+        DesignTerm::Indicator { .. } => false,
+        DesignTerm::Product(parts) => parts.iter().any(|p| cm_term_uses_col_as_continuous(p, col)),
+    }
+}
+
+fn cm_collect_indicator_levels(term: &DesignTerm, col: usize, out: &mut Vec<f64>) {
+    match term {
+        DesignTerm::Indicator { col: c, level } if *c == col => {
+            if !out.iter().any(|&v| (v - *level).abs() < 1e-12) {
+                out.push(*level);
+            }
+        }
+        DesignTerm::Product(parts) => {
+            for p in parts {
+                cm_collect_indicator_levels(p, col, out);
+            }
+        }
+        _ => {}
     }
 }
 

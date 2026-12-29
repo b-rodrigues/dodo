@@ -280,6 +280,13 @@ pub enum MixDist {
     Correlated,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixCorrMetric {
+    Correlation,
+    Covariance,
+    Cholesky,
+}
+
 #[derive(Debug, Clone)]
 pub struct MixGroupSpec {
     pub dist: MixDist,
@@ -323,8 +330,10 @@ pub struct ProbitState {
 
 #[derive(Debug, Clone)]
 pub struct MixLogitState {
+    pub rand_term_names: Vec<String>,
     pub rand_terms: Vec<DesignTerm>,
     pub groups: Vec<MixGroupSpec>,
+    pub corr_metric: MixCorrMetric,
     pub cov_param_start: usize,
     pub int_method: IntMethod,
     pub int_points: usize,
@@ -348,6 +357,7 @@ pub struct NlogitState {
     pub level2_var_name: String,
     pub level2_var_col: usize,
     pub level2_levels: Vec<AltLevel>,
+    pub alt_byalt_term_names: Vec<String>,
     pub alt_byalt_terms: Vec<DesignTerm>,
     pub alt_base_idx: usize,
     pub alt_noconstant: bool,
@@ -405,6 +415,9 @@ pub struct ChoiceModelState {
     pub p_c: Option<f64>,
     pub vce: VceMode,
     pub n_clust: Option<usize>,
+    pub rank: usize,
+    pub wtype: Option<String>,
+    pub wexp: Option<String>,
     pub ic: usize,
     pub converged: bool,
     pub alt_min: usize,
@@ -751,6 +764,7 @@ pub fn sym_avg(a: &[Vec<f64>]) -> Vec<Vec<f64>> {
 }
 
 /// Parameterization `theta = c0 + T * z` for linear equality constraints `C * theta = r`.
+#[derive(Debug, Clone)]
 pub struct ConstraintBasis {
     pub c0: Vec<f64>,
     pub t_mat: Vec<Vec<f64>>, // p x d
@@ -806,6 +820,12 @@ impl ConstraintBasis {
                 for i in 0..p {
                     c0[i] += coeff * evecs[i][k];
                 }
+            }
+        }
+        for (row, &rv) in c_rows.iter().zip(r_vals.iter()) {
+            let lhs: f64 = row.iter().zip(c0.iter()).map(|(&a, &b)| a * b).sum();
+            if (lhs - rv).abs() > 1e-6 * (1.0 + rv.abs()) {
+                return Err(crate::errors::rc_err(412, "inconsistent constraints"));
             }
         }
         let null_cols: Vec<usize> = evals
@@ -1380,6 +1400,142 @@ where
     Some(g)
 }
 
+/// Parallel central finite-difference gradient using up to `min(8, 2*p)` threads.
+fn grad_from_obj_par<F>(x: &[f64], eval_f: &F, rel_step: f64) -> Option<Vec<f64>>
+where
+    F: Fn(&[f64]) -> Option<f64> + Sync,
+{
+    let p = x.len();
+    if p == 0 {
+        return Some(Vec::new());
+    }
+    let n_evals = 2 * p;
+    let n_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8)
+        .min(n_evals);
+    if n_threads <= 1 {
+        return grad_from_obj(x, |v| eval_f(v), rel_step);
+    }
+    let chunk = n_evals.div_ceil(n_threads);
+    let vals: Vec<Option<f64>> = std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(n_threads);
+        for t in 0..n_threads {
+            let st = t * chunk;
+            if st >= n_evals {
+                break;
+            }
+            let en = (st + chunk).min(n_evals);
+            handles.push(s.spawn(move || {
+                let mut xp = x.to_vec();
+                let mut out = Vec::with_capacity(en - st);
+                for idx in st..en {
+                    let j = idx / 2;
+                    let h = rel_step * (1.0 + x[j].abs());
+                    xp[j] = if idx % 2 == 0 { x[j] + h } else { x[j] - h };
+                    let fv = eval_f(&xp);
+                    xp[j] = x[j];
+                    out.push(fv);
+                }
+                out
+            }));
+        }
+        let mut all = Vec::with_capacity(n_evals);
+        for h in handles {
+            all.extend(h.join().unwrap_or_default());
+        }
+        all
+    });
+    if vals.len() != n_evals {
+        return None;
+    }
+    let mut g = vec![0.0; p];
+    for j in 0..p {
+        let fp = vals[2 * j]?;
+        let fm = vals[2 * j + 1]?;
+        if !fp.is_finite() || !fm.is_finite() {
+            return None;
+        }
+        let h = rel_step * (1.0 + x[j].abs());
+        g[j] = (fp - fm) / (2.0 * h);
+    }
+    Some(g)
+}
+
+/// Shared Huber/White sandwich variance estimator supporting `fweight` replication scaling.
+/// `unit_scores` must already include each unit's weight (`w_i * g_i`).
+fn compute_robust_vcov(
+    bread: &[Vec<f64>],
+    unit_scores: &[Vec<f64>],
+    unit_keys: &[String],
+    unit_weights: &[f64],
+    vce: &VceMode,
+    is_fweight: bool,
+) -> (Vec<Vec<f64>>, Option<usize>) {
+    let d = bread.len();
+    match vce {
+        VceMode::Robust => {
+            let mut meat = vec![vec![0.0; d]; d];
+            let g_cnt: usize = if is_fweight {
+                let mut tot = 0usize;
+                for (sc, &w) in unit_scores.iter().zip(unit_weights.iter()) {
+                    if w > 0.0 {
+                        let inv_w = 1.0 / w;
+                        for i in 0..d {
+                            for j in 0..d {
+                                meat[i][j] += inv_w * sc[i] * sc[j];
+                            }
+                        }
+                        tot += w.round() as usize;
+                    }
+                }
+                tot
+            } else {
+                for sc in unit_scores {
+                    for i in 0..d {
+                        for j in 0..d {
+                            meat[i][j] += sc[i] * sc[j];
+                        }
+                    }
+                }
+                unit_scores.len()
+            };
+            let scale = if g_cnt > 1 {
+                (g_cnt as f64) / ((g_cnt - 1) as f64)
+            } else {
+                1.0
+            };
+            (sandwich_matrix(bread, &meat, scale), None)
+        }
+        VceMode::Cluster(_) => {
+            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
+            for (key, sc) in unit_keys.iter().zip(unit_scores.iter()) {
+                let entry = by_clust.entry(key.clone()).or_insert_with(|| vec![0.0; d]);
+                for i in 0..d {
+                    entry[i] += sc[i];
+                }
+            }
+            let g_cnt = by_clust.len();
+            let scale = if g_cnt > 1 {
+                (g_cnt as f64) / ((g_cnt - 1) as f64)
+            } else {
+                1.0
+            };
+            let mut meat = vec![vec![0.0; d]; d];
+            for sc in by_clust.values() {
+                for i in 0..d {
+                    for j in 0..d {
+                        meat[i][j] += sc[i] * sc[j];
+                    }
+                }
+            }
+            (sandwich_matrix(bread, &meat, scale), Some(g_cnt))
+        }
+        _ => (bread.to_vec(), None),
+    }
+}
+
 /// Compute Wald chi2 test of all non-constant, non-covariance parameters.
 pub fn compute_model_wald(
     theta: &[f64],
@@ -1714,6 +1870,7 @@ pub fn fit_cmclogit(
     base_idx: usize,
     noconstant: bool,
     vce: &VceMode,
+    is_fweight: bool,
     constraints_c: &[Vec<f64>],
     constraints_r: &[f64],
     log_cb: &mut dyn FnMut(usize, f64),
@@ -1822,52 +1979,17 @@ pub fn fit_cmclogit(
     };
     let bread_z = invert_sym_safe(&nh_z);
 
-    let (vcov_z, n_clust) = match vce {
-        VceMode::Robust => {
-            let g_cnt = scores.len();
-            let scale = if g_cnt > 1 {
-                (g_cnt as f64) / ((g_cnt - 1) as f64)
-            } else {
-                1.0
-            };
-            let mut meat = vec![vec![0.0; d]; d];
-            for sc in &scores {
-                let sz = basis.grad_to_z(sc);
-                for i in 0..d {
-                    for j in 0..d {
-                        meat[i][j] += sz[i] * sz[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread_z, &meat, scale), Some(g_cnt))
-        }
-        VceMode::Cluster(_) => {
-            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
-            for (c, sc) in cases.iter().filter(|c| c.chosen_pos.is_some()).zip(scores.iter()) {
-                let key = c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone());
-                let entry = by_clust.entry(key).or_insert_with(|| vec![0.0; d]);
-                let sz = basis.grad_to_z(sc);
-                for i in 0..d {
-                    entry[i] += sz[i];
-                }
-            }
-            let g_cnt = by_clust.len();
-            let scale = if g_cnt > 1 {
-                (g_cnt as f64) / ((g_cnt - 1) as f64)
-            } else {
-                1.0
-            };
-            let mut meat = vec![vec![0.0; d]; d];
-            for sz in by_clust.values() {
-                for i in 0..d {
-                    for j in 0..d {
-                        meat[i][j] += sz[i] * sz[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread_z, &meat, scale), Some(g_cnt))
-        }
-        _ => (bread_z, None),
+    let (vcov_z, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+        let unit_scores: Vec<Vec<f64>> = scores.iter().map(|sc| basis.grad_to_z(sc)).collect();
+        let active_cases: Vec<&ChoiceCase> = cases.iter().filter(|c| c.chosen_pos.is_some()).collect();
+        let unit_keys: Vec<String> = active_cases
+            .iter()
+            .map(|c| c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone()))
+            .collect();
+        let unit_weights: Vec<f64> = active_cases.iter().map(|c| c.weight).collect();
+        compute_robust_vcov(&bread_z, &unit_scores, &unit_keys, &unit_weights, vce, is_fweight)
+    } else {
+        (bread_z, None)
     };
 
     let vcov = basis.vcov_to_theta(&vcov_z);
@@ -1885,6 +2007,7 @@ pub struct RoCase {
     pub blocks: Vec<Vec<usize>>, // indices into `x`
     pub unranked: Vec<usize>,    // indices into `x` (incomplete preferences at bottom)
     pub x: Vec<Vec<f64>>,        // [n_alts_i][k]
+    pub offsets: Vec<f64>,       // [n_alts_i]
     pub weight: f64,
     pub cluster_key: Option<String>,
 }
@@ -1913,15 +2036,16 @@ fn exact_marginal_block_ll(eta_d: &[f64], s0: f64) -> f64 {
         let mut wsum = vec![0.0_f64; size];
         dp[0] = 1.0;
         wsum[0] = s0_s;
+        #[allow(clippy::manual_isolate_lowest_one)]
         for mask in 1..size {
-            let lsb = mask.isolate_lowest_one();
+            let lsb = mask & mask.wrapping_neg();
             let bit = lsb.trailing_zeros() as usize;
             let prev_w = wsum[mask ^ lsb] + e_s[bit];
             wsum[mask] = prev_w;
             let mut acc = 0.0;
             let mut rem = mask;
             while rem != 0 {
-                let b = rem.isolate_lowest_one();
+                let b = rem & rem.wrapping_neg();
                 acc += dp[mask ^ b];
                 rem ^= b;
             }
@@ -1962,7 +2086,7 @@ pub fn eval_cmrologit(
                 let m = c.x.len();
                 let mut eta = vec![0.0; m];
                 for i in 0..m {
-                    let mut s = 0.0;
+                    let mut s = c.offsets.get(i).copied().unwrap_or(0.0);
                     for j in 0..p {
                         s += c.x[i][j] * b[j];
                     }
@@ -1994,7 +2118,7 @@ pub fn eval_cmrologit(
                     let m = c.x.len();
                     let mut eta = vec![0.0; m];
                     for i in 0..m {
-                        let mut s = 0.0;
+                        let mut s = c.offsets.get(i).copied().unwrap_or(0.0);
                         for j in 0..p {
                             s += c.x[i][j] * b[j];
                         }
@@ -2043,7 +2167,7 @@ pub fn eval_cmrologit(
         let mut eta = vec![0.0; m];
         let mut exp_eta = vec![0.0; m];
         for i in 0..m {
-            let mut s = 0.0;
+            let mut s = c.offsets.get(i).copied().unwrap_or(0.0);
             for j in 0..p {
                 s += c.x[i][j] * beta[j];
             }
@@ -2194,6 +2318,7 @@ pub fn fit_cmrologit(
     p: usize,
     ties: &str,
     vce: &VceMode,
+    is_fweight: bool,
     log_cb: &mut dyn FnMut(usize, f64),
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64, usize, bool, Option<usize>), String> {
     let zeros = vec![0.0; p];
@@ -2270,50 +2395,15 @@ pub fn fit_cmrologit(
         },
     );
     let bread = invert_sym_safe(&nh);
-    let (vcov, n_clust) = match vce {
-        VceMode::Robust => {
-            let g_cnt = scores.len();
-            let scale = if g_cnt > 1 {
-                (g_cnt as f64) / ((g_cnt - 1) as f64)
-            } else {
-                1.0
-            };
-            let mut meat = vec![vec![0.0; p]; p];
-            for sc in &scores {
-                for i in 0..p {
-                    for j in 0..p {
-                        meat[i][j] += sc[i] * sc[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread, &meat, scale), Some(g_cnt))
-        }
-        VceMode::Cluster(_) => {
-            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
-            for (c, sc) in cases.iter().zip(scores.iter()) {
-                let key = c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone());
-                let entry = by_clust.entry(key).or_insert_with(|| vec![0.0; p]);
-                for i in 0..p {
-                    entry[i] += sc[i];
-                }
-            }
-            let g_cnt = by_clust.len();
-            let scale = if g_cnt > 1 {
-                (g_cnt as f64) / ((g_cnt - 1) as f64)
-            } else {
-                1.0
-            };
-            let mut meat = vec![vec![0.0; p]; p];
-            for sc in by_clust.values() {
-                for i in 0..p {
-                    for j in 0..p {
-                        meat[i][j] += sc[i] * sc[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread, &meat, scale), Some(g_cnt))
-        }
-        _ => (bread, None),
+    let (vcov, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+        let unit_keys: Vec<String> = cases
+            .iter()
+            .map(|c| c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone()))
+            .collect();
+        let unit_weights: Vec<f64> = cases.iter().map(|c| c.weight).collect();
+        compute_robust_vcov(&bread, &scores, &unit_keys, &unit_weights, vce, is_fweight)
+    } else {
+        (bread, None)
     };
     Ok((beta, vcov, final_ll, ll_0, iter_count, converged, n_clust))
 }
@@ -2456,6 +2546,7 @@ pub fn fit_nlogit(
     constraints_c: &[Vec<f64>],
     constraints_r: &[f64],
     vce: &VceMode,
+    is_fweight: bool,
     log_cb: &mut dyn FnMut(usize, f64),
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>, f64, f64, usize, bool, Option<usize>), String> {
     let b_stride = k_branch + if branch_noconst { 0 } else { 1 };
@@ -2571,56 +2662,36 @@ pub fn fit_nlogit(
             bread_z[i][j] = bread_u[i][j] * z_scale[i] * z_scale[j];
         }
     }
-    let (vcov_z, n_clust) = match vce {
-        VceMode::Robust | VceMode::Cluster(_) => {
-            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
-            for c in cases {
-                let ci_ll = |th: &[f64]| -> Option<f64> {
-                    let (li, _, _, _, _, _, _) = eval_nlogit_case(
-                        c,
-                        th,
-                        k_ind,
-                        n_branches,
-                        k_branch,
-                        branch_base,
-                        branch_noconst,
-                        n_alts,
-                        k_alt,
-                        alt_base,
-                        alt_noconst,
-                        nonnormalized,
-                    );
-                    if li.is_finite() { Some(li) } else { None }
-                };
-                let sc_t = grad_from_obj(&theta, ci_ll, 1e-6).unwrap_or_else(|| vec![0.0; p]);
-                let sc_z = basis.grad_to_z(&sc_t);
-                let key = if matches!(vce, VceMode::Cluster(_)) {
-                    c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone())
-                } else {
-                    c.case_key.clone()
-                };
-                let entry = by_clust.entry(key).or_insert_with(|| vec![0.0; d]);
-                for i in 0..d {
-                    entry[i] += sc_z[i];
-                }
-            }
-            let g_cnt = by_clust.len();
-            let scale = if g_cnt > 1 {
-                (g_cnt as f64) / ((g_cnt - 1) as f64)
-            } else {
-                1.0
+    let (vcov_z, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+        let mut unit_scores = Vec::with_capacity(cases.len());
+        let mut unit_keys = Vec::with_capacity(cases.len());
+        let mut unit_weights = Vec::with_capacity(cases.len());
+        for c in cases {
+            let ci_ll = |th: &[f64]| -> Option<f64> {
+                let (li, _, _, _, _, _, _) = eval_nlogit_case(
+                    c,
+                    th,
+                    k_ind,
+                    n_branches,
+                    k_branch,
+                    branch_base,
+                    branch_noconst,
+                    n_alts,
+                    k_alt,
+                    alt_base,
+                    alt_noconst,
+                    nonnormalized,
+                );
+                if li.is_finite() { Some(li) } else { None }
             };
-            let mut meat = vec![vec![0.0; d]; d];
-            for sz in by_clust.values() {
-                for i in 0..d {
-                    for j in 0..d {
-                        meat[i][j] += sz[i] * sz[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread_z, &meat, scale), Some(g_cnt))
+            let sc_t = grad_from_obj(&theta, ci_ll, 1e-6).unwrap_or_else(|| vec![0.0; p]);
+            unit_scores.push(basis.grad_to_z(&sc_t));
+            unit_keys.push(c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone()));
+            unit_weights.push(c.weight);
         }
-        _ => (bread_z, None),
+        compute_robust_vcov(&bread_z, &unit_scores, &unit_keys, &unit_weights, vce, is_fweight)
+    } else {
+        (bread_z, None)
     };
     let vcov = basis.vcov_to_theta(&vcov_z);
     Ok((theta, vcov, final_ll, ll_c, iter_log, converged, n_clust))
@@ -2926,91 +2997,304 @@ pub fn eval_mixlogit_fg(
     Some((ll, grad))
 }
 
+/// Compute display-scale parameter vector and exact analytical Jacobian `d phi / d theta`
+/// for mixed logit.
+///
+/// For `Correlated` groups (`d` terms, `d*(d+1)/2` params starting at `c_off`):
+/// - `Cholesky`: identity (lower-triangular row-by-row `L`).
+/// - `Covariance`: `var(i), cov(i,j)` with `V = L L'`.
+/// - `Correlation`: `sd(i), corr(i,j)` with `V = L L'`.
+///
+/// For uncorrelated distributions: `sd = |sigma|`, exact derivative `±1` (no FD bias near 0).
+pub fn mixlogit_transform_and_jacobian(
+    theta: &[f64],
+    cov_start: usize,
+    groups: &[MixGroupSpec],
+    metric: MixCorrMetric,
+) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let p = theta.len();
+    let mut disp_b = theta.to_vec();
+    let mut jac = vec![vec![0.0; p]; p];
+    for j in 0..cov_start {
+        jac[j][j] = 1.0;
+    }
+    let mut c_off = cov_start;
+    for g in groups {
+        match g.dist {
+            MixDist::Correlated => {
+                let d = g.term_indices.len();
+                let start = c_off;
+                let n_c = d * (d + 1) / 2;
+                c_off += n_c;
+                if metric == MixCorrMetric::Cholesky {
+                    for k in 0..n_c {
+                        jac[start + k][start + k] = 1.0;
+                    }
+                    continue;
+                }
+                let mut l = vec![vec![0.0; d]; d];
+                let mut idx = start;
+                for r in 0..d {
+                    for c in 0..=r {
+                        l[r][c] = theta[idx];
+                        idx += 1;
+                    }
+                }
+                let mut v = vec![vec![0.0; d]; d];
+                for i in 0..d {
+                    for j in 0..d {
+                        let mut s = 0.0;
+                        for k in 0..d {
+                            s += l[i][k] * l[j][k];
+                        }
+                        v[i][j] = s;
+                    }
+                }
+                let sds: Vec<f64> = (0..d).map(|i| v[i][i].max(0.0).sqrt()).collect();
+                let mut pos = start;
+                for i in 0..d {
+                    match metric {
+                        MixCorrMetric::Covariance => {
+                            disp_b[pos] = v[i][i];
+                            let mut l_pos = start;
+                            for r in 0..d {
+                                for c in 0..=r {
+                                    if r == i {
+                                        jac[pos][l_pos] = 2.0 * l[i][c];
+                                    }
+                                    l_pos += 1;
+                                }
+                            }
+                            pos += 1;
+                            for j in (i + 1)..d {
+                                disp_b[pos] = v[i][j];
+                                let mut l_pos2 = start;
+                                for r in 0..d {
+                                    for c in 0..=r {
+                                        let mut dv = 0.0;
+                                        if i == r {
+                                            dv += l[j][c];
+                                        }
+                                        if j == r {
+                                            dv += l[i][c];
+                                        }
+                                        jac[pos][l_pos2] = dv;
+                                        l_pos2 += 1;
+                                    }
+                                }
+                                pos += 1;
+                            }
+                        }
+                        MixCorrMetric::Correlation => {
+                            let si = sds[i];
+                            disp_b[pos] = si;
+                            let mut l_pos = start;
+                            for r in 0..d {
+                                for c in 0..=r {
+                                    let ds = if i == r {
+                                        if si > 1e-15 {
+                                            l[i][c] / si
+                                        } else if c == r {
+                                            1.0
+                                        } else {
+                                            0.0
+                                        }
+                                    } else {
+                                        0.0
+                                    };
+                                    jac[pos][l_pos] = ds;
+                                    l_pos += 1;
+                                }
+                            }
+                            pos += 1;
+                            for j in (i + 1)..d {
+                                let sj = sds[j];
+                                let denom = si * sj;
+                                let rho_raw = if denom > 1e-15 { v[i][j] / denom } else { 0.0 };
+                                disp_b[pos] = if denom > 1e-15 {
+                                    rho_raw.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                let mut l_pos2 = start;
+                                for r in 0..d {
+                                    for c in 0..=r {
+                                        let dr = if si > 1e-15 && sj > 1e-15 {
+                                            let mut dv = 0.0;
+                                            let mut dsi = 0.0;
+                                            let mut dsj = 0.0;
+                                            if i == r {
+                                                dv += l[j][c];
+                                                dsi = l[i][c] / si;
+                                            }
+                                            if j == r {
+                                                dv += l[i][c];
+                                                dsj = l[j][c] / sj;
+                                            }
+                                            dv / denom - rho_raw * (dsi / si + dsj / sj)
+                                        } else {
+                                            0.0
+                                        };
+                                        jac[pos][l_pos2] = dr;
+                                        l_pos2 += 1;
+                                    }
+                                }
+                                pos += 1;
+                            }
+                        }
+                        MixCorrMetric::Cholesky => unreachable!(),
+                    }
+                }
+            }
+            _ => {
+                for _ in &g.term_indices {
+                    disp_b[c_off] = theta[c_off].abs();
+                    jac[c_off][c_off] = if theta[c_off] < 0.0 { -1.0 } else { 1.0 };
+                    c_off += 1;
+                }
+            }
+        }
+    }
+    (disp_b, jac)
+}
+
 /// Transform optimization `(mu, L)` / `(mu, sigma)` vector of mixed logit to Stata's
-/// display parameterization (`sd = |sigma|`, `corr = cov / (sd_i * sd_j)`).
+/// requested display parameterization using the exact analytical delta-method Jacobian.
 pub fn mixlogit_transform_params(
     theta: &[f64],
     vcov: &[Vec<f64>],
     cov_start: usize,
     groups: &[MixGroupSpec],
+    metric: MixCorrMetric,
 ) -> (Vec<f64>, Vec<Vec<f64>>) {
-    let p = theta.len();
-    let map_fn = |th: &[f64]| -> Vec<f64> {
-        let mut out = th.to_vec();
-        let mut c_off = cov_start;
-        for g in groups {
-            match g.dist {
-                MixDist::Correlated => {
-                    let d = g.term_indices.len();
-                    // Reconstruct lower-triangular L and V = L * L'
-                    let mut l = vec![vec![0.0; d]; d];
-                    let start = c_off;
-                    for r in 0..d {
-                        for c in 0..=r {
-                            l[r][c] = th[c_off];
-                            c_off += 1;
-                        }
-                    }
-                    let mut v = vec![vec![0.0; d]; d];
-                    for i in 0..d {
-                        for j in 0..d {
-                            let mut s = 0.0;
-                            for k in 0..d {
-                                s += l[i][k] * l[j][k];
-                            }
-                            v[i][j] = s;
-                        }
-                    }
-                    let sds: Vec<f64> = (0..d).map(|i| v[i][i].max(0.0).sqrt()).collect();
-                    // Output in Stata order: sd(1), corr(1,2), ..., corr(1,d), sd(2), corr(2,3), ..., sd(d)
-                    let mut pos = start;
-                    for i in 0..d {
-                        out[pos] = sds[i];
-                        pos += 1;
-                        for j in (i + 1)..d {
-                            let denom = sds[i] * sds[j];
-                            out[pos] = if denom > 1e-15 {
-                                (v[i][j] / denom).clamp(-1.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            pos += 1;
-                        }
-                    }
-                }
-                _ => {
-                    for _ in &g.term_indices {
-                        out[c_off] = th[c_off].abs();
-                        c_off += 1;
-                    }
-                }
-            }
-        }
-        out
-    };
-    let disp_b = map_fn(theta);
-    // Delta-method Jacobian J (p x p)
-    let mut jac = vec![vec![0.0; p]; p];
-    let mut th_p = theta.to_vec();
-    for j in 0..p {
-        let h = if j < cov_start {
-            jac[j][j] = 1.0;
-            continue;
-        } else {
-            1e-6 * (1.0 + theta[j].abs())
-        };
-        th_p[j] = theta[j] + h;
-        let fp = map_fn(&th_p);
-        th_p[j] = theta[j] - h;
-        let fm = map_fn(&th_p);
-        th_p[j] = theta[j];
-        for i in 0..p {
-            jac[i][j] = (fp[i] - fm[i]) / (2.0 * h);
-        }
-    }
+    let (disp_b, jac) = mixlogit_transform_and_jacobian(theta, cov_start, groups, metric);
     let jv = mat_mul(&jac, vcov);
     let disp_v = sym_avg(&mat_mul(&jv, &mat_transpose(&jac)));
     (disp_b, disp_v)
+}
+
+/// Transform per-panel scores w.r.t. `theta` (Cholesky/signed `sigma`) into scores w.r.t.
+/// the displayed parameter vector `phi` (`g_phi = (J^T)^{-1} g_theta`).
+pub fn mixlogit_transform_scores(
+    theta: &[f64],
+    scores_theta: &[Vec<f64>],
+    cov_start: usize,
+    groups: &[MixGroupSpec],
+    metric: MixCorrMetric,
+) -> Vec<Vec<f64>> {
+    let p = theta.len();
+    let (_, jac) = mixlogit_transform_and_jacobian(theta, cov_start, groups, metric);
+    let jt = mat_transpose(&jac);
+    let jt_inv = match invert_matrix(&jt) {
+        Ok(m) if m.iter().flatten().all(|v| v.is_finite()) => m,
+        _ => return scores_theta.to_vec(),
+    };
+    scores_theta
+        .iter()
+        .map(|gt| {
+            let mut gp = vec![0.0; p];
+            for i in 0..p {
+                let mut s = 0.0;
+                for j in 0..p {
+                    s += jt_inv[i][j] * gt[j];
+                }
+                gp[i] = s;
+            }
+            gp
+        })
+        .collect()
+}
+
+/// Map a display-metric parameter vector `phi` back to Cholesky `theta` and return
+/// `(theta_chol, J_chol_wrt_phi)`. Returns `None` if a correlated block is not positive definite.
+pub fn mixlogit_metric_to_chol(
+    phi: &[f64],
+    cov_start: usize,
+    groups: &[MixGroupSpec],
+    metric: MixCorrMetric,
+) -> Option<(Vec<f64>, Vec<Vec<f64>>)> {
+    let mut theta = phi.to_vec();
+    let mut c_off = cov_start;
+    for g in groups {
+        match g.dist {
+            MixDist::Correlated => {
+                let d = g.term_indices.len();
+                let start = c_off;
+                let n_c = d * (d + 1) / 2;
+                c_off += n_c;
+                if metric == MixCorrMetric::Cholesky {
+                    continue;
+                }
+                let mut v = vec![vec![0.0; d]; d];
+                let mut pos = start;
+                match metric {
+                    MixCorrMetric::Covariance => {
+                        for i in 0..d {
+                            let vi = phi[pos];
+                            if !vi.is_finite() || vi <= 1e-12 {
+                                return None;
+                            }
+                            v[i][i] = vi;
+                            pos += 1;
+                            for j in (i + 1)..d {
+                                let cv = phi[pos];
+                                if !cv.is_finite() {
+                                    return None;
+                                }
+                                v[i][j] = cv;
+                                v[j][i] = cv;
+                                pos += 1;
+                            }
+                        }
+                    }
+                    MixCorrMetric::Correlation => {
+                        let mut sds = vec![0.0; d];
+                        let mut pos_sd = start;
+                        for i in 0..d {
+                            let s = phi[pos_sd];
+                            if !s.is_finite() || s <= 1e-12 {
+                                return None;
+                            }
+                            sds[i] = s;
+                            v[i][i] = s * s;
+                            pos_sd += d - i;
+                        }
+                        for i in 0..d {
+                            pos += 1; // skip sd(i)
+                            for j in (i + 1)..d {
+                                let rho = phi[pos];
+                                if !rho.is_finite() || rho.abs() >= 1.0 - 1e-10 {
+                                    return None;
+                                }
+                                let cv = rho * sds[i] * sds[j];
+                                v[i][j] = cv;
+                                v[j][i] = cv;
+                                pos += 1;
+                            }
+                        }
+                    }
+                    MixCorrMetric::Cholesky => unreachable!(),
+                }
+                let l = cholesky_lower(&v)?;
+                let mut idx = start;
+                for r in 0..d {
+                    for c in 0..=r {
+                        theta[idx] = l[r][c];
+                        idx += 1;
+                    }
+                }
+            }
+            _ => {
+                c_off += g.term_indices.len();
+            }
+        }
+    }
+    let (_, j_phi_wrt_chol) = mixlogit_transform_and_jacobian(&theta, cov_start, groups, metric);
+    let j_chol_wrt_phi = invert_matrix(&j_phi_wrt_chol).ok()?;
+    if !j_chol_wrt_phi.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some((theta, j_chol_wrt_phi))
 }
 
 pub fn eval_mixlogit_case_probs(
@@ -3084,16 +3368,119 @@ pub fn fit_mixlogit(
     base_idx: usize,
     noconstant: bool,
     groups: &[MixGroupSpec],
+    metric: MixCorrMetric,
     draws: &[Vec<f64>],
     vce: &VceMode,
+    is_fweight: bool,
     constraints_c: &[Vec<f64>],
     constraints_r: &[f64],
     log_cb: &mut dyn FnMut(usize, f64),
-) -> Result<(Vec<f64>, Vec<Vec<f64>>, f64, usize, bool, Option<usize>), String> {
+) -> Result<(Vec<f64>, Vec<Vec<f64>>, Vec<f64>, Vec<Vec<f64>>, f64, usize, bool, Option<usize>), String> {
     let p = theta_init.len();
+    let cov_start = k_ind + k_rand + n_alts.saturating_sub(1) * (k_case + if noconstant { 0 } else { 1 });
     let eta_draws = precompute_mix_eta_draws(draws, groups, k_rand);
+
+    // Check whether any constraint references a Correlated covariance parameter under a non-Cholesky metric
+    let mut corr_constrained = false;
+    if metric != MixCorrMetric::Cholesky && !constraints_c.is_empty() {
+        let mut c_off = cov_start;
+        for g in groups {
+            match g.dist {
+                MixDist::Correlated => {
+                    let d = g.term_indices.len();
+                    let n_c = d * (d + 1) / 2;
+                    for row in constraints_c {
+                        if row[c_off..c_off + n_c].iter().any(|&v| v.abs() > 1e-12) {
+                            corr_constrained = true;
+                        }
+                    }
+                    c_off += n_c;
+                }
+                _ => c_off += g.term_indices.len(),
+            }
+        }
+    }
+
+    let unit_keys: Vec<String> = panels
+        .iter()
+        .map(|pn| pn.cluster_key.clone().unwrap_or_else(|| pn.panel_key.clone()))
+        .collect();
+    let unit_weights: Vec<f64> = panels
+        .iter()
+        .map(|pn| pn.cases.first().map(|c| c.weight).unwrap_or(1.0))
+        .collect();
+
+    if corr_constrained {
+        // Optimize directly in displayed metric `phi` so linear constraints match `e(b)` stripes!
+        let (phi_init, _) = mixlogit_transform_and_jacobian(theta_init, cov_start, groups, metric);
+        let basis = ConstraintBasis::from_constraints(p, constraints_c, constraints_r)?;
+        let z0 = basis.project_z(&phi_init);
+        let mut iter_log = 0usize;
+        let eval_z_fg = |z: &[f64]| -> Option<(f64, Vec<f64>)> {
+            let phi = basis.to_theta(z);
+            let (th_chol, j_chol_phi) = mixlogit_metric_to_chol(&phi, cov_start, groups, metric)?;
+            let (f, gt) = eval_mixlogit_fg(
+                panels, &th_chol, k_ind, k_rand, k_case, n_alts, base_idx, noconstant,
+                groups, &eta_draws, None,
+            )?;
+            let mut g_phi = vec![0.0; p];
+            for j in 0..p {
+                let mut s = 0.0;
+                for i in 0..p {
+                    s += j_chol_phi[i][j] * gt[i];
+                }
+                g_phi[j] = s;
+            }
+            Some((f, basis.grad_to_z(&g_phi)))
+        };
+        let (z_opt, final_ll, _g, _iters, converged) = maximize_bfgs(
+            &z0,
+            |z| {
+                let res = eval_z_fg(z)?;
+                log_cb(iter_log, res.0);
+                iter_log += 1;
+                Some(res)
+            },
+            250,
+            1e-6,
+            1e-11,
+        );
+        let disp_b = basis.to_theta(&z_opt);
+        let (theta, j_chol_phi) = mixlogit_metric_to_chol(&disp_b, cov_start, groups, metric)
+            .ok_or_else(|| crate::errors::rc_err(430, "constrained covariance matrix is not positive definite"))?;
+        let nh_z = neg_hessian_from_grad(&z_opt, |z| eval_z_fg(z).map(|(_, g)| g), 1e-5);
+        let bread_z = invert_sym_safe(&nh_z);
+        let (vcov_z, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+            let mut scores_chol = Vec::new();
+            let _ = eval_mixlogit_fg(
+                panels, &theta, k_ind, k_rand, k_case, n_alts, base_idx, noconstant,
+                groups, &eta_draws, Some(&mut scores_chol),
+            );
+            let unit_scores: Vec<Vec<f64>> = scores_chol
+                .iter()
+                .map(|gt| {
+                    let mut gp = vec![0.0; p];
+                    for j in 0..p {
+                        let mut s = 0.0;
+                        for i in 0..p {
+                            s += j_chol_phi[i][j] * gt[i];
+                        }
+                        gp[j] = s;
+                    }
+                    basis.grad_to_z(&gp)
+                })
+                .collect();
+            compute_robust_vcov(&bread_z, &unit_scores, &unit_keys, &unit_weights, vce, is_fweight)
+        } else {
+            (bread_z, None)
+        };
+        let disp_vcov = basis.vcov_to_theta(&vcov_z);
+        let jv = mat_mul(&j_chol_phi, &disp_vcov);
+        let vcov_chol = sym_avg(&mat_mul(&jv, &mat_transpose(&j_chol_phi)));
+        return Ok((theta, vcov_chol, disp_b, disp_vcov, final_ll, iter_log, converged, n_clust));
+    }
+
     let basis = ConstraintBasis::from_constraints(p, constraints_c, constraints_r)?;
-    let d = basis.d;
     let z0 = basis.project_z(theta_init);
     let mut iter_log = 0usize;
     let (z_opt, final_ll, _g, _iters, converged) = maximize_bfgs(
@@ -3146,55 +3533,29 @@ pub fn fit_mixlogit(
     );
     let bread_z = invert_sym_safe(&nh_z);
 
-    let (vcov_z, n_clust) = match vce {
-        VceMode::Robust | VceMode::Cluster(_) => {
-            let mut scores = Vec::new();
-            let _ = eval_mixlogit_fg(
-                panels,
-                &theta,
-                k_ind,
-                k_rand,
-                k_case,
-                n_alts,
-                base_idx,
-                noconstant,
-                groups,
-                &eta_draws,
-                Some(&mut scores),
-            );
-            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
-            for (pn, sc) in panels.iter().zip(scores.iter()) {
-                let key = if matches!(vce, VceMode::Cluster(_)) {
-                    pn.cluster_key.clone().unwrap_or_else(|| pn.panel_key.clone())
-                } else {
-                    pn.panel_key.clone()
-                };
-                let sz = basis.grad_to_z(sc);
-                let entry = by_clust.entry(key).or_insert_with(|| vec![0.0; d]);
-                for i in 0..d {
-                    entry[i] += sz[i];
-                }
-            }
-            let g_cnt = by_clust.len();
-            let scale = if g_cnt > 1 {
-                (g_cnt as f64) / ((g_cnt - 1) as f64)
-            } else {
-                1.0
-            };
-            let mut meat = vec![vec![0.0; d]; d];
-            for sz in by_clust.values() {
-                for i in 0..d {
-                    for j in 0..d {
-                        meat[i][j] += sz[i] * sz[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread_z, &meat, scale), Some(g_cnt))
-        }
-        _ => (bread_z, None),
+    let (vcov_z, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+        let mut scores = Vec::new();
+        let _ = eval_mixlogit_fg(
+            panels,
+            &theta,
+            k_ind,
+            k_rand,
+            k_case,
+            n_alts,
+            base_idx,
+            noconstant,
+            groups,
+            &eta_draws,
+            Some(&mut scores),
+        );
+        let unit_scores: Vec<Vec<f64>> = scores.iter().map(|sc| basis.grad_to_z(sc)).collect();
+        compute_robust_vcov(&bread_z, &unit_scores, &unit_keys, &unit_weights, vce, is_fweight)
+    } else {
+        (bread_z, None)
     };
     let vcov = basis.vcov_to_theta(&vcov_z);
-    Ok((theta, vcov, final_ll, iter_log, converged, n_clust))
+    let (disp_b, disp_vcov) = mixlogit_transform_params(&theta, &vcov, cov_start, groups, metric);
+    Ok((theta, vcov, disp_b, disp_vcov, final_ll, iter_log, converged, n_clust))
 }
 
 // ---------------------------------------------------------------------------
@@ -3385,32 +3746,9 @@ pub fn build_probit_cov_matrix(
             omega
         }
         ProbitCovSpec::Factor { dim, structural } => {
-            let m = if *structural { n_alts } else { n_alts - 1 };
-            let mut c_mat = vec![vec![0.0; *dim]; m];
-            let mut idx = 0usize;
-            let scale_d = if *structural || scale_idx < _base_idx {
-                scale_idx
-            } else {
-                scale_idx.saturating_sub(1)
-            };
-            // Stata factor parameterization: Sigma = I + C*C' (differenced has diag[scale]=2 => C[0,0]=1 or fixed).
-            // In cmmprobit Example 2 (J=4, dim=1, base=0, scale=1):
-            //   c1_1 fixed to 1 => var(Train)=2; free params are /c1_2, /c1_3!
-            //   cov(Train,Bus) = 1 * c1_2, var(Bus) = 1 + c1_2^2, cov(Bus,Car) = c1_2 * c1_3!
-            for col in 0..*dim {
-                for row in col..m {
-                    if (*structural && (row == _base_idx || row == scale_idx))
-                        || (!*structural && row == scale_d && col == 0)
-                    {
-                        if !*structural && row == scale_d && col == 0 {
-                            c_mat[row][col] = 1.0;
-                        }
-                        continue;
-                    }
-                    c_mat[row][col] = cov_params[idx];
-                    idx += 1;
-                }
-            }
+            let c_mat = build_probit_factor_matrix(
+                *dim, *structural, n_alts, _base_idx, scale_idx, cov_params,
+            );
             let mut sig = mat_mul(&c_mat, &mat_transpose(&c_mat));
             for (i, row) in sig.iter_mut().enumerate() {
                 row[i] += 1.0;
@@ -3450,6 +3788,43 @@ pub fn build_probit_cov_matrix(
             omega
         }
     }
+}
+
+/// Build the `m x dim` factor loading matrix `C` for `cmmprobit` / `cmroprobit` (`I + C C'`).
+/// - Under `structural`, row `base_idx` is all zeros and row `scale_idx` is `(1, 0, ..., 0)`.
+/// - Under differenced, row `scale_d` is `(1, 0, ..., 0)`.
+pub fn build_probit_factor_matrix(
+    dim: usize,
+    structural: bool,
+    n_alts: usize,
+    base_idx: usize,
+    scale_idx: usize,
+    cov_params: &[f64],
+) -> Vec<Vec<f64>> {
+    let m = if structural { n_alts } else { n_alts - 1 };
+    let scale_d = if structural || scale_idx < base_idx {
+        scale_idx
+    } else {
+        scale_idx.saturating_sub(1)
+    };
+    let mut c_mat = vec![vec![0.0; dim]; m];
+    let mut idx = 0usize;
+    for col in 0..dim {
+        for row in col..m {
+            if structural && row == base_idx {
+                continue;
+            }
+            if row == scale_d {
+                if col == 0 {
+                    c_mat[row][0] = 1.0;
+                }
+                continue;
+            }
+            c_mat[row][col] = cov_params[idx];
+            idx += 1;
+        }
+    }
+    c_mat
 }
 
 /// Build the parameter names for `cmmprobit` / `cmroprobit` covariance parameters.
@@ -3510,9 +3885,7 @@ pub fn probit_cov_param_names(
             let mut names = Vec::new();
             for col in 0..*dim {
                 for row in col..m {
-                    if (*structural && (row == base_idx || row == scale_idx))
-                        || (!*structural && row == scale_d && col == 0)
-                    {
+                    if (*structural && row == base_idx) || row == scale_d {
                         continue;
                     }
                     names.push(format!("/c{}_{}:_cons", col + 1, row + 1));
@@ -3655,6 +4028,7 @@ pub fn fit_cmmprobit(
     antithetics: bool,
     use_pivot: bool,
     vce: &VceMode,
+    is_fweight: bool,
     constraints_c: &[Vec<f64>],
     constraints_r: &[f64],
     log_cb: &mut dyn FnMut(usize, f64),
@@ -3677,6 +4051,7 @@ pub fn fit_cmmprobit(
         base_idx,
         noconstant,
         &VceMode::Oim,
+        false,
         &[],
         &[],
         &mut noop,
@@ -3758,7 +4133,7 @@ pub fn fit_cmmprobit(
             .collect()
     };
 
-    let eval_ll_with_pivots = |th: &[f64], pivots: &[Option<Vec<usize>>]| -> Option<f64> {
+    let eval_ll_mode = |th: &[f64], pivots: &[Option<Vec<usize>>], allow_par: bool| -> Option<f64> {
         let cov_mat = build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &th[cov_start..]);
         if !cov_mat.iter().flatten().all(|v| v.is_finite()) {
             return None;
@@ -3767,7 +4142,7 @@ pub fn fit_cmmprobit(
             return None;
         }
         let n_cases = cases.len();
-        let n_threads = if n_cases >= 32 {
+        let n_threads = if allow_par && n_cases >= 32 && n_cases * n_pts >= 8_000 {
             std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(1)
@@ -3831,6 +4206,8 @@ pub fn fit_cmmprobit(
         };
         if tot.is_finite() { Some(tot) } else { None }
     };
+    let eval_ll_with_pivots = |th: &[f64], pivots: &[Option<Vec<usize>>]| eval_ll_mode(th, pivots, true);
+    let eval_ll_seq = |th: &[f64], pivots: &[Option<Vec<usize>>]| eval_ll_mode(th, pivots, false);
 
     // Fast diagonal-Hessian scaling so BFGS handles mixed covariate & Cholesky scales cleanly
     let mut z_scale = vec![1.0; d];
@@ -3866,7 +4243,7 @@ pub fn fit_cmmprobit(
         |u| eval_ll_with_pivots(&u_to_theta(u), &piv_cur),
         |u| {
             let th = u_to_theta(u);
-            let gt = grad_from_obj(&th, |t| eval_ll_with_pivots(t, &piv_cur), 1e-5)?;
+            let gt = grad_from_obj_par(&th, &|t| eval_ll_seq(t, &piv_cur), 1e-5)?;
             Some(gt_to_gu(&gt))
         },
         150,
@@ -3886,7 +4263,7 @@ pub fn fit_cmmprobit(
             |u| eval_ll_with_pivots(&u_to_theta(u), &piv_cur),
             |u| {
                 let th = u_to_theta(u);
-                let gt = grad_from_obj(&th, |t| eval_ll_with_pivots(t, &piv_cur), 1e-5)?;
+                let gt = grad_from_obj_par(&th, &|t| eval_ll_seq(t, &piv_cur), 1e-5)?;
                 Some(gt_to_gu(&gt))
             },
             30,
@@ -3912,47 +4289,31 @@ pub fn fit_cmmprobit(
         1e-4,
     );
     let bread_u = invert_sym_safe(&nh_u);
-    let (vcov_u, n_clust) = match vce {
-        VceMode::Robust | VceMode::Cluster(_) => {
-            let cov_mat = build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &theta[cov_start..]);
-            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
-            for (idx, c) in cases.iter().enumerate() {
-                let Some(chosen) = c.chosen_pos else { continue };
-                let p_opt = piv_final[idx].as_deref();
-                let ci_ll = |th: &[f64]| -> Option<f64> {
-                    let cm = if th[cov_start..] == theta[cov_start..] {
-                        std::borrow::Cow::Borrowed(&cov_mat)
-                    } else {
-                        std::borrow::Cow::Owned(build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &th[cov_start..]))
-                    };
-                    let pr = eval_mprobit_choice_prob(c, chosen, th, k_ind, k_case, n_alts, base_idx, noconstant, &cm, structural, &case_draws[idx], draw_dim, n_pts, antithetics, p_opt);
-                    if pr.is_finite() && pr > 0.0 { Some(c.weight * pr.max(1e-300).ln()) } else { None }
-                };
-                let sc_t = grad_from_obj(&theta, ci_ll, 1e-5).unwrap_or_else(|| vec![0.0; p]);
-                let sc_u = gt_to_gu(&sc_t);
-                let key = if matches!(vce, VceMode::Cluster(_)) {
-                    c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone())
+    let (vcov_u, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+        let cov_mat = build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &theta[cov_start..]);
+        let mut unit_scores = Vec::with_capacity(cases.len());
+        let mut unit_keys = Vec::with_capacity(cases.len());
+        let mut unit_weights = Vec::with_capacity(cases.len());
+        for (idx, c) in cases.iter().enumerate() {
+            let Some(chosen) = c.chosen_pos else { continue };
+            let p_opt = piv_final[idx].as_deref();
+            let ci_ll = |th: &[f64]| -> Option<f64> {
+                let cm = if th[cov_start..] == theta[cov_start..] {
+                    std::borrow::Cow::Borrowed(&cov_mat)
                 } else {
-                    c.case_key.clone()
+                    std::borrow::Cow::Owned(build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &th[cov_start..]))
                 };
-                let entry = by_clust.entry(key).or_insert_with(|| vec![0.0; d]);
-                for i in 0..d {
-                    entry[i] += sc_u[i];
-                }
-            }
-            let g_cnt = by_clust.len();
-            let scale = if g_cnt > 1 { (g_cnt as f64) / ((g_cnt - 1) as f64) } else { 1.0 };
-            let mut meat = vec![vec![0.0; d]; d];
-            for su in by_clust.values() {
-                for i in 0..d {
-                    for j in 0..d {
-                        meat[i][j] += su[i] * su[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread_u, &meat, scale), Some(g_cnt))
+                let pr = eval_mprobit_choice_prob(c, chosen, th, k_ind, k_case, n_alts, base_idx, noconstant, &cm, structural, &case_draws[idx], draw_dim, n_pts, antithetics, p_opt);
+                if pr.is_finite() && pr > 0.0 { Some(c.weight * pr.max(1e-300).ln()) } else { None }
+            };
+            let sc_t = grad_from_obj(&theta, ci_ll, 1e-5).unwrap_or_else(|| vec![0.0; p]);
+            unit_scores.push(gt_to_gu(&sc_t));
+            unit_keys.push(c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone()));
+            unit_weights.push(c.weight);
         }
-        _ => (bread_u, None),
+        compute_robust_vcov(&bread_u, &unit_scores, &unit_keys, &unit_weights, vce, is_fweight)
+    } else {
+        (bread_u, None)
     };
     let mut vcov_z = vec![vec![0.0; d]; d];
     for i in 0..d {
@@ -3964,11 +4325,91 @@ pub fn fit_cmmprobit(
     Ok((theta, vcov, final_ll, iter_log, converged, n_clust))
 }
 
-/// Evaluate rank-ordered probit probability of a strict ordering `order` (best-to-worst positions in `c.alt_indices`).
+/// Per-case expanded strict rank orderings plus any `incomplete()` unranked alternatives.
+/// Every unranked alternative `u` satisfies `U_{order[r-1]} >= U_u` without ordering among `unranked`.
+#[derive(Debug, Clone)]
+pub struct RoProbitCaseOrders {
+    pub orders: Vec<Vec<usize>>,
+    pub unranked: Vec<usize>,
+}
+
+/// Build the linear-difference MVN orthant system `(upper, sigma)` for a strict ordering
+/// `order` (best-to-worst) plus optional `unranked` alternatives bounded below `order[r - 1]`.
+/// Returns `None` when there are no inequalities (`r == 0` or `r == 1 && unranked.is_empty()`).
+fn roprobit_diff_system(
+    c: &ChoiceCase,
+    order: &[usize],
+    unranked: &[usize],
+    theta: &[f64],
+    k_ind: usize,
+    k_case: usize,
+    base_idx: usize,
+    noconstant: bool,
+    cov_mat: &[Vec<f64>],
+    structural: bool,
+) -> Option<(Vec<f64>, Vec<Vec<f64>>)> {
+    let r = order.len();
+    let u = unranked.len();
+    if r == 0 || (r == 1 && u == 0) {
+        return None;
+    }
+    let dm = (r - 1) + u;
+    let mut pairs: Vec<(usize, usize)> = Vec::with_capacity(dm);
+    for k in 0..(r - 1) {
+        pairs.push((order[k], order[k + 1]));
+    }
+    let last_ranked = order[r - 1];
+    for &up in unranked {
+        pairs.push((last_ranked, up));
+    }
+    let eta_at = |pos: usize| {
+        case_alt_eta(
+            &c.x_ind[pos],
+            &c.z_case,
+            c.alt_indices[pos],
+            base_idx,
+            c.offsets[pos],
+            theta,
+            k_ind,
+            k_case,
+            noconstant,
+        )
+    };
+    let upper: Vec<f64> = pairs.iter().map(|&(hi, lo)| eta_at(hi) - eta_at(lo)).collect();
+    let omega_at = |a: usize, b: usize| -> f64 {
+        if structural {
+            cov_mat[a][b]
+        } else if a == base_idx || b == base_idx {
+            0.0
+        } else {
+            let ia = if a < base_idx { a } else { a - 1 };
+            let ib = if b < base_idx { b } else { b - 1 };
+            cov_mat[ia][ib]
+        }
+    };
+    let mut sig = vec![vec![0.0; dm]; dm];
+    for i in 0..dm {
+        let ai_hi = c.alt_indices[pairs[i].0];
+        let ai_lo = c.alt_indices[pairs[i].1];
+        for j in i..dm {
+            let aj_hi = c.alt_indices[pairs[j].0];
+            let aj_lo = c.alt_indices[pairs[j].1];
+            let v = omega_at(ai_lo, aj_lo) - omega_at(ai_lo, aj_hi)
+                - omega_at(ai_hi, aj_lo) + omega_at(ai_hi, aj_hi);
+            sig[i][j] = v;
+            sig[j][i] = v;
+        }
+    }
+    Some((upper, sig))
+}
+
+/// Evaluate rank-ordered probit probability of a strict ordering `order` (best-to-worst positions
+/// in `c.alt_indices`) plus any `unranked` alternatives bounded below `order[r - 1]`.
 #[allow(clippy::too_many_arguments)]
 pub fn eval_roprobit_strict_prob(
     c: &ChoiceCase,
     order: &[usize],
+    unranked: &[usize],
     theta: &[f64],
     k_ind: usize,
     k_case: usize,
@@ -3983,58 +4424,43 @@ pub fn eval_roprobit_strict_prob(
     antithetics: bool,
     pivot_order: Option<&[usize]>,
 ) -> f64 {
-    let r = order.len();
-    if r <= 1 {
-        return 1.0;
-    }
-    let dm = r - 1;
-    let etas: Vec<f64> = order
-        .iter()
-        .map(|&pos| {
-            case_alt_eta(
-                &c.x_ind[pos],
-                &c.z_case,
-                c.alt_indices[pos],
-                base_idx,
-                c.offsets[pos],
-                theta,
-                k_ind,
-                k_case,
-                noconstant,
-            )
-        })
-        .collect();
-    // Best-to-worst: eta[k] >= eta[k+1] => eta[k+1] - eta[k] <= 0 => eps_{k+1} - eps_k <= eta[k] - eta[k+1]
-    let upper: Vec<f64> = (0..dm).map(|k| etas[k] - etas[k + 1]).collect();
-    let omega_at = |a: usize, b: usize| -> f64 {
-        if structural {
-            cov_mat[a][b]
-        } else if a == base_idx || b == base_idx {
-            0.0
-        } else {
-            let ia = if a < base_idx { a } else { a - 1 };
-            let ib = if b < base_idx { b } else { b - 1 };
-            cov_mat[ia][ib]
-        }
-    };
-    let mut sig = vec![vec![0.0; dm]; dm];
-    for i in 0..dm {
-        let ai1 = c.alt_indices[order[i + 1]];
-        let ai0 = c.alt_indices[order[i]];
-        for j in i..dm {
-            let aj1 = c.alt_indices[order[j + 1]];
-            let aj0 = c.alt_indices[order[j]];
-            let v = omega_at(ai1, aj1) - omega_at(ai1, aj0) - omega_at(ai0, aj1) + omega_at(ai0, aj0);
-            sig[i][j] = v;
-            sig[j][i] = v;
-        }
-    }
     let _ = n_alts;
+    let Some((upper, sig)) = roprobit_diff_system(
+        c, order, unranked, theta, k_ind, k_case, base_idx, noconstant, cov_mat, structural,
+    ) else {
+        return 1.0;
+    };
     ghk_orthant_prob(&upper, &sig, draws, draw_dim, n_pts, antithetics, pivot_order)
 }
 
 /// Generate all strict orderings consistent with tied rank blocks (each block is a slice of positions).
-pub fn expand_rank_orders(blocks: &[Vec<usize>]) -> Vec<Vec<usize>> {
+/// Guards against factorial explosion (`blk.len() > 8` or total permutations `> 40,320`).
+pub fn expand_rank_orders(blocks: &[Vec<usize>]) -> Result<Vec<Vec<usize>>, String> {
+    let mut total: usize = 1;
+    for blk in blocks {
+        let k = blk.len();
+        if k > 8 {
+            return Err(crate::errors::rc_err(
+                459,
+                format!("too many tied ranks ({k}) in a single case for cmroprobit (max 8)"),
+            ));
+        }
+        let mut fact: usize = 1;
+        for f in 2..=k {
+            fact = fact.checked_mul(f).ok_or_else(|| {
+                crate::errors::rc_err(459, "too many tied ranks in a single case for cmroprobit")
+            })?;
+        }
+        total = total.checked_mul(fact).ok_or_else(|| {
+            crate::errors::rc_err(459, "too many tied ranks in a single case for cmroprobit")
+        })?;
+        if total > 40_320 {
+            return Err(crate::errors::rc_err(
+                459,
+                format!("too many tied rank permutations ({total}) in a single case for cmroprobit"),
+            ));
+        }
+    }
     let mut results = vec![Vec::new()];
     for blk in blocks {
         let mut perms = Vec::new();
@@ -4050,7 +4476,7 @@ pub fn expand_rank_orders(blocks: &[Vec<usize>]) -> Vec<Vec<usize>> {
         }
         results = next;
     }
-    results
+    Ok(results)
 }
 
 fn permute_indices(arr: &mut [usize], start: usize, out: &mut Vec<Vec<usize>>) {
@@ -4069,7 +4495,7 @@ fn permute_indices(arr: &mut [usize], start: usize, out: &mut Vec<Vec<usize>>) {
 #[allow(clippy::too_many_arguments)]
 pub fn fit_cmroprobit(
     cases: &[ChoiceCase],
-    rank_orders_by_case: &[Vec<Vec<usize>>],
+    rank_orders_by_case: &[RoProbitCaseOrders],
     k_ind: usize,
     k_case: usize,
     n_alts: usize,
@@ -4084,6 +4510,7 @@ pub fn fit_cmroprobit(
     antithetics: bool,
     use_pivot: bool,
     vce: &VceMode,
+    is_fweight: bool,
     constraints_c: &[Vec<f64>],
     constraints_r: &[f64],
     log_cb: &mut dyn FnMut(usize, f64),
@@ -4133,41 +4560,18 @@ pub fn fit_cmroprobit(
         cases
             .iter()
             .zip(rank_orders_by_case.iter())
-            .map(|(c, orders)| {
-                orders
+            .map(|(c, ro)| {
+                ro.orders
                     .iter()
                     .map(|ord| {
-                        if !use_pivot || ord.len() <= 2 {
+                        if !use_pivot {
                             return None;
                         }
-                        let dm = ord.len() - 1;
-                        let etas: Vec<f64> = ord
-                            .iter()
-                            .map(|&pos| case_alt_eta(&c.x_ind[pos], &c.z_case, c.alt_indices[pos], base_idx, c.offsets[pos], th, k_ind, k_case, noconstant))
-                            .collect();
-                        let upper: Vec<f64> = (0..dm).map(|k| etas[k] - etas[k + 1]).collect();
-                        let omega_at = |a: usize, b: usize| -> f64 {
-                            if structural {
-                                cov_mat[a][b]
-                            } else if a == base_idx || b == base_idx {
-                                0.0
-                            } else {
-                                let ia = if a < base_idx { a } else { a - 1 };
-                                let ib = if b < base_idx { b } else { b - 1 };
-                                cov_mat[ia][ib]
-                            }
-                        };
-                        let mut sig = vec![vec![0.0; dm]; dm];
-                        for i in 0..dm {
-                            let ai1 = c.alt_indices[ord[i + 1]];
-                            let ai0 = c.alt_indices[ord[i]];
-                            for j in i..dm {
-                                let aj1 = c.alt_indices[ord[j + 1]];
-                                let aj0 = c.alt_indices[ord[j]];
-                                let v = omega_at(ai1, aj1) - omega_at(ai1, aj0) - omega_at(ai0, aj1) + omega_at(ai0, aj0);
-                                sig[i][j] = v;
-                                sig[j][i] = v;
-                            }
+                        let (upper, sig) = roprobit_diff_system(
+                            c, ord, &ro.unranked, th, k_ind, k_case, base_idx, noconstant, &cov_mat, structural,
+                        )?;
+                        if upper.len() <= 1 {
+                            return None;
                         }
                         Some(compute_ghk_pivot(&upper, &sig))
                     })
@@ -4176,7 +4580,7 @@ pub fn fit_cmroprobit(
             .collect()
     };
 
-    let eval_ll = |th: &[f64], pivots: &[Vec<Option<Vec<usize>>>]| -> Option<f64> {
+    let eval_ll_mode = |th: &[f64], pivots: &[Vec<Option<Vec<usize>>>], allow_par: bool| -> Option<f64> {
         let cov_mat = build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &th[cov_start..]);
         if !cov_mat.iter().flatten().all(|v| v.is_finite()) {
             return None;
@@ -4185,7 +4589,7 @@ pub fn fit_cmroprobit(
             return None;
         }
         let n_cases = cases.len();
-        let n_threads = if n_cases >= 32 {
+        let n_threads = if allow_par && n_cases >= 32 && n_cases * n_pts >= 8_000 {
             std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(1)
@@ -4198,15 +4602,16 @@ pub fn fit_cmroprobit(
             let mut sum = 0.0;
             for idx in start..end {
                 let c = &cases[idx];
-                let orders = &rank_orders_by_case[idx];
-                if orders.is_empty() {
+                let ro = &rank_orders_by_case[idx];
+                if ro.orders.is_empty() {
                     continue;
                 }
                 let mut pr = 0.0;
-                for (oidx, ord) in orders.iter().enumerate() {
+                for (oidx, ord) in ro.orders.iter().enumerate() {
                     let p_o = eval_roprobit_strict_prob(
                         c,
                         ord,
+                        &ro.unranked,
                         th,
                         k_ind,
                         k_case,
@@ -4257,6 +4662,8 @@ pub fn fit_cmroprobit(
         };
         if tot.is_finite() { Some(tot) } else { None }
     };
+    let eval_ll = |th: &[f64], pivots: &[Vec<Option<Vec<usize>>>]| eval_ll_mode(th, pivots, true);
+    let eval_ll_seq = |th: &[f64], pivots: &[Vec<Option<Vec<usize>>>]| eval_ll_mode(th, pivots, false);
 
     // Fast diagonal-Hessian preconditioning so BFGS handles mixed covariate & Cholesky scales cleanly
     let mut z_scale = vec![1.0; d];
@@ -4292,7 +4699,7 @@ pub fn fit_cmroprobit(
         |u| eval_ll(&u_to_theta(u), &piv_cur),
         |u| {
             let th = u_to_theta(u);
-            let gt = grad_from_obj(&th, |t| eval_ll(t, &piv_cur), 1e-5)?;
+            let gt = grad_from_obj_par(&th, &|t| eval_ll_seq(t, &piv_cur), 1e-5)?;
             Some(gt_to_gu(&gt))
         },
         150,
@@ -4312,7 +4719,7 @@ pub fn fit_cmroprobit(
             |u| eval_ll(&u_to_theta(u), &piv_cur),
             |u| {
                 let th = u_to_theta(u);
-                let gt = grad_from_obj(&th, |t| eval_ll(t, &piv_cur), 1e-5)?;
+                let gt = grad_from_obj_par(&th, &|t| eval_ll_seq(t, &piv_cur), 1e-5)?;
                 Some(gt_to_gu(&gt))
             },
             30,
@@ -4337,45 +4744,29 @@ pub fn fit_cmroprobit(
         1e-4,
     );
     let bread_u = invert_sym_safe(&nh_u);
-    let (vcov_u, n_clust) = match vce {
-        VceMode::Robust | VceMode::Cluster(_) => {
-            let mut by_clust: HashMap<String, Vec<f64>> = HashMap::new();
-            for (idx, c) in cases.iter().enumerate() {
-                let orders = &rank_orders_by_case[idx];
-                if orders.is_empty() { continue; }
-                let ci_ll = |th: &[f64]| -> Option<f64> {
-                    let cm = build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &th[cov_start..]);
-                    let mut pr = 0.0;
-                    for (oidx, ord) in orders.iter().enumerate() {
-                        pr += eval_roprobit_strict_prob(c, ord, th, k_ind, k_case, n_alts, base_idx, noconstant, &cm, structural, &case_draws[idx], draw_dim, n_pts, antithetics, piv_final[idx][oidx].as_deref());
-                    }
-                    if pr.is_finite() && pr > 0.0 { Some(c.weight * pr.max(1e-300).ln()) } else { None }
-                };
-                let sc_t = grad_from_obj(&theta, ci_ll, 1e-5).unwrap_or_else(|| vec![0.0; p]);
-                let sc_u = gt_to_gu(&sc_t);
-                let key = if matches!(vce, VceMode::Cluster(_)) {
-                    c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone())
-                } else {
-                    c.case_key.clone()
-                };
-                let entry = by_clust.entry(key).or_insert_with(|| vec![0.0; d]);
-                for i in 0..d {
-                    entry[i] += sc_u[i];
+    let (vcov_u, n_clust) = if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+        let mut unit_scores = Vec::with_capacity(cases.len());
+        let mut unit_keys = Vec::with_capacity(cases.len());
+        let mut unit_weights = Vec::with_capacity(cases.len());
+        for (idx, c) in cases.iter().enumerate() {
+            let ro = &rank_orders_by_case[idx];
+            if ro.orders.is_empty() { continue; }
+            let ci_ll = |th: &[f64]| -> Option<f64> {
+                let cm = build_probit_cov_matrix(cov_spec, n_alts, base_idx, scale_idx, &th[cov_start..]);
+                let mut pr = 0.0;
+                for (oidx, ord) in ro.orders.iter().enumerate() {
+                    pr += eval_roprobit_strict_prob(c, ord, &ro.unranked, th, k_ind, k_case, n_alts, base_idx, noconstant, &cm, structural, &case_draws[idx], draw_dim, n_pts, antithetics, piv_final[idx][oidx].as_deref());
                 }
-            }
-            let g_cnt = by_clust.len();
-            let scale = if g_cnt > 1 { (g_cnt as f64) / ((g_cnt - 1) as f64) } else { 1.0 };
-            let mut meat = vec![vec![0.0; d]; d];
-            for su in by_clust.values() {
-                for i in 0..d {
-                    for j in 0..d {
-                        meat[i][j] += su[i] * su[j];
-                    }
-                }
-            }
-            (sandwich_matrix(&bread_u, &meat, scale), Some(g_cnt))
+                if pr.is_finite() && pr > 0.0 { Some(c.weight * pr.max(1e-300).ln()) } else { None }
+            };
+            let sc_t = grad_from_obj(&theta, ci_ll, 1e-5).unwrap_or_else(|| vec![0.0; p]);
+            unit_scores.push(gt_to_gu(&sc_t));
+            unit_keys.push(c.cluster_key.clone().unwrap_or_else(|| c.case_key.clone()));
+            unit_weights.push(c.weight);
         }
-        _ => (bread_u, None),
+        compute_robust_vcov(&bread_u, &unit_scores, &unit_keys, &unit_weights, vce, is_fweight)
+    } else {
+        (bread_u, None)
     };
     let mut vcov_z = vec![vec![0.0; d]; d];
     for i in 0..d {
@@ -4543,7 +4934,7 @@ mod tests {
             })
             .collect();
         let (theta, _vcov, ll, _iters, conv, _) =
-            fit_cmclogit(&cases, 1, 0, 2, 0, true, &VceMode::Oim, &[], &[], &mut |_, _| {}).unwrap();
+            fit_cmclogit(&cases, 1, 0, 2, 0, true, &VceMode::Oim, false, &[], &[], &mut |_, _| {}).unwrap();
         assert!(conv);
         assert!(theta[0] > 0.5 && theta[0] < 3.0);
         // Verify zero gradient at optimum
@@ -4561,6 +4952,7 @@ mod tests {
             blocks,
             unranked: Vec::new(),
             x: vec![vec![x0], vec![x1], vec![x2]],
+            offsets: vec![0.0, 0.0, 0.0],
             weight: 1.0,
             cluster_key: None,
         };
@@ -4570,9 +4962,9 @@ mod tests {
             make_case("3", -1.0, 0.0, 1.2, vec![vec![2], vec![0], vec![1]]),
             make_case("4", 1.2, 0.2, -0.4, vec![vec![0], vec![2], vec![1]]),
         ];
-        let (b_ex, _, ll_ex, _, _, _, _) = fit_cmrologit(&untied, 1, "exactm", &VceMode::Oim, &mut |_, _| {}).unwrap();
-        let (b_ef, _, ll_ef, _, _, _, _) = fit_cmrologit(&untied, 1, "efron", &VceMode::Oim, &mut |_, _| {}).unwrap();
-        let (b_br, _, ll_br, _, _, _, _) = fit_cmrologit(&untied, 1, "breslow", &VceMode::Oim, &mut |_, _| {}).unwrap();
+        let (b_ex, _, ll_ex, _, _, _, _) = fit_cmrologit(&untied, 1, "exactm", &VceMode::Oim, false, &mut |_, _| {}).unwrap();
+        let (b_ef, _, ll_ef, _, _, _, _) = fit_cmrologit(&untied, 1, "efron", &VceMode::Oim, false, &mut |_, _| {}).unwrap();
+        let (b_br, _, ll_br, _, _, _, _) = fit_cmrologit(&untied, 1, "breslow", &VceMode::Oim, false, &mut |_, _| {}).unwrap();
         assert!((b_ex[0] - b_ef[0]).abs() < 1e-7);
         assert!((b_ex[0] - b_br[0]).abs() < 1e-7);
         assert!((ll_ex - ll_ef).abs() < 1e-7);
@@ -4584,9 +4976,9 @@ mod tests {
             make_case("3", -1.0, 0.2, 1.2, vec![vec![2], vec![1], vec![0]]),
             make_case("4", 1.2, 0.2, 0.8, vec![vec![0, 2], vec![1]]),
         ];
-        let (_, _, ll_tex, _, _, conv_ex, _) = fit_cmrologit(&tied, 1, "exactm", &VceMode::Oim, &mut |_, _| {}).unwrap();
-        let (_, _, ll_tef, _, _, conv_ef, _) = fit_cmrologit(&tied, 1, "efron", &VceMode::Oim, &mut |_, _| {}).unwrap();
-        let (_, _, ll_tbr, _, _, conv_br, _) = fit_cmrologit(&tied, 1, "breslow", &VceMode::Oim, &mut |_, _| {}).unwrap();
+        let (_, _, ll_tex, _, _, conv_ex, _) = fit_cmrologit(&tied, 1, "exactm", &VceMode::Oim, false, &mut |_, _| {}).unwrap();
+        let (_, _, ll_tef, _, _, conv_ef, _) = fit_cmrologit(&tied, 1, "efron", &VceMode::Oim, false, &mut |_, _| {}).unwrap();
+        let (_, _, ll_tbr, _, _, conv_br, _) = fit_cmrologit(&tied, 1, "breslow", &VceMode::Oim, false, &mut |_, _| {}).unwrap();
         assert!(conv_ex && conv_ef && conv_br);
         assert!(ll_tex.is_finite() && ll_tef.is_finite() && ll_tbr.is_finite());
         assert!(ll_tex > ll_tbr, "exactm ({ll_tex}) should exceed breslow ({ll_tbr}) on tied ranks");
@@ -4647,7 +5039,7 @@ mod tests {
         let c_rows = vec![vec![0.0, 1.0, 0.0], vec![0.0, 0.0, 1.0]];
         let r_vals = vec![1.0, 1.0];
         let (th_nl, _, ll_nl, ll_c, _, _, _) =
-            fit_nlogit(&cases, 1, 2, 0, 1, true, 3, 0, 2, true, false, &c_rows, &r_vals, &VceMode::Oim, &mut |_, _| {}).unwrap();
+            fit_nlogit(&cases, 1, 2, 0, 1, true, 3, 0, 2, true, false, &c_rows, &r_vals, &VceMode::Oim, false, &mut |_, _| {}).unwrap();
         assert!((ll_nl - ll_c).abs() < 1e-8);
         let cl_cases: Vec<ChoiceCase> = cases
             .iter()
@@ -4666,8 +5058,139 @@ mod tests {
             })
             .collect();
         let (th_cl, _, ll_cl, _, _, _) =
-            fit_cmclogit(&cl_cases, 1, 0, 3, 0, true, &VceMode::Oim, &[], &[], &mut |_, _| {}).unwrap();
+            fit_cmclogit(&cl_cases, 1, 0, 3, 0, true, &VceMode::Oim, false, &[], &[], &mut |_, _| {}).unwrap();
         assert!((th_nl[0] - th_cl[0]).abs() < 1e-5, "nl={} cl={}", th_nl[0], th_cl[0]);
         assert!((ll_nl - ll_cl).abs() < 1e-7, "nl={ll_nl} cl={ll_cl}");
+    }
+
+    #[test]
+    fn cmroprobit_top1_incomplete_matches_cmmprobit() {
+        let c = ChoiceCase {
+            case_key: "1".to_string(),
+            rows: vec![0, 1, 2, 3],
+            alt_indices: vec![0, 1, 2, 3],
+            chosen_pos: Some(2),
+            x_ind: vec![vec![0.4], vec![-0.2], vec![1.1], vec![0.1]],
+            x_rand: vec![Vec::new(); 4],
+            z_case: vec![0.7],
+            offsets: vec![0.0; 4],
+            weight: 1.0,
+            cluster_key: None,
+            panel_key: None,
+        };
+        let th = vec![0.8, 0.3, -0.1, -0.4, 0.2, 0.5, 0.1];
+        let cov = vec![
+            vec![2.0, 0.8, 0.9],
+            vec![0.8, 2.5, 1.0],
+            vec![0.9, 1.0, 2.2],
+        ];
+        let draws = generate_probit_case_draws(1, 2, 1000, IntMethod::Hammersley, 0, 0);
+        let p_mp = eval_mprobit_choice_prob(
+            &c, 2, &th, 1, 1, 4, 0, false, &cov, false, &draws[0], 2, 1000, false, None,
+        );
+        let p_ro = eval_roprobit_strict_prob(
+            &c, &[2], &[0, 1, 3], &th, 1, 1, 4, 0, false, &cov, false, &draws[0], 2, 1000, false, None,
+        );
+        assert!((p_mp - p_ro).abs() < 1e-12, "mp={p_mp} ro={p_ro}");
+    }
+
+    #[test]
+    fn expand_rank_orders_guards_factorial_explosion() {
+        let too_big = vec![(0..9).collect::<Vec<_>>()];
+        assert!(expand_rank_orders(&too_big).is_err());
+        let ok = vec![vec![0, 1], vec![2, 3]];
+        assert_eq!(expand_rank_orders(&ok).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn constraint_basis_rejects_inconsistent_constraints() {
+        let c_rows = vec![vec![1.0, 0.0], vec![1.0, 0.0]];
+        let r_vals = vec![1.0, 2.0];
+        let err = ConstraintBasis::from_constraints(2, &c_rows, &r_vals).unwrap_err();
+        assert!(err.contains("inconsistent constraints"), "err={err}");
+    }
+
+    #[test]
+    fn mixlogit_transform_analytical_jacobian_and_zero_sd() {
+        // Uncorrelated near zero: exact ±1 derivative (no bias toward 0)
+        let g_unc = vec![MixGroupSpec { dist: MixDist::Normal, term_indices: vec![0] }];
+        let (b0, j0) = mixlogit_transform_and_jacobian(&[0.5, 0.0], 1, &g_unc, MixCorrMetric::Correlation);
+        assert_eq!(b0[1], 0.0);
+        assert_eq!(j0[1][1], 1.0);
+        let (bn, jn) = mixlogit_transform_and_jacobian(&[0.5, -1e-9], 1, &g_unc, MixCorrMetric::Correlation);
+        assert!((bn[1] - 1e-9).abs() < 1e-18);
+        assert_eq!(jn[1][1], -1.0);
+
+        // Correlated d=3: compare analytical Jacobian against central FD for Correlation & Covariance
+        let g_cor = vec![MixGroupSpec { dist: MixDist::Correlated, term_indices: vec![0, 1, 2] }];
+        let th = vec![0.1, -0.2, 0.3, 0.8, 0.3, 0.9, -0.2, 0.4, 0.7];
+        for metric in [MixCorrMetric::Correlation, MixCorrMetric::Covariance] {
+            let (b_an, j_an) = mixlogit_transform_and_jacobian(&th, 3, &g_cor, metric);
+            let p = th.len();
+            for col in 0..p {
+                let h = 1e-6 * (1.0 + th[col].abs());
+                let mut tp = th.clone();
+                tp[col] += h;
+                let mut tm = th.clone();
+                tm[col] -= h;
+                let (bp, _) = mixlogit_transform_and_jacobian(&tp, 3, &g_cor, metric);
+                let (bm, _) = mixlogit_transform_and_jacobian(&tm, 3, &g_cor, metric);
+                for row in 0..p {
+                    let fd = (bp[row] - bm[row]) / (2.0 * h);
+                    assert!(
+                        (j_an[row][col] - fd).abs() < 1e-7,
+                        "metric={metric:?} ({row},{col}): an={} fd={fd}",
+                        j_an[row][col]
+                    );
+                }
+            }
+            let (th_rt, _) = mixlogit_metric_to_chol(&b_an, 3, &g_cor, metric).unwrap();
+            for k in 0..p {
+                assert!((th_rt[k] - th[k]).abs() < 1e-10, "metric={metric:?} k={k}: rt={} th={}", th_rt[k], th[k]);
+            }
+        }
+    }
+
+    #[test]
+    fn mixlogit_distributions_match_stata19_moments() {
+        let n = 40_000usize;
+        let draws = generate_draws(3, n, IntMethod::Hammersley, 0, 0, AntitheticMode::None);
+        let groups = vec![
+            MixGroupSpec { dist: MixDist::Tnormal, term_indices: vec![0] },
+            MixGroupSpec { dist: MixDist::Uniform, term_indices: vec![1] },
+            MixGroupSpec { dist: MixDist::Triangular, term_indices: vec![2] },
+        ];
+        let eta = precompute_mix_eta_draws(&draws, &groups, 3);
+        let var_of = |col: usize| -> (f64, f64, f64) {
+            let vals: Vec<f64> = eta.iter().map(|r| r[col]).collect();
+            let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mean = vals.iter().sum::<f64>() / (vals.len() as f64);
+            let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (vals.len() as f64);
+            (lo, hi, var)
+        };
+        let (t_lo, t_hi, _) = var_of(0);
+        assert!(t_lo >= -1.96 - 1e-9 && t_hi <= 1.96 + 1e-9, "tnorm bounds ({t_lo}, {t_hi})");
+        let (u_lo, u_hi, u_var) = var_of(1);
+        assert!(u_lo >= -1.0 && u_hi <= 1.0 && (u_var - 1.0 / 3.0).abs() < 1e-3, "unif ({u_lo}, {u_hi}, var={u_var})");
+        let (tr_lo, tr_hi, tr_var) = var_of(2);
+        assert!(tr_lo >= -1.0 && tr_hi <= 1.0 && (tr_var - 1.0 / 6.0).abs() < 1e-3, "tri ({tr_lo}, {tr_hi}, var={tr_var})");
+    }
+
+    #[test]
+    fn probit_factor_structural_sets_scale_loading_one() {
+        // J=4, dim=1, structural=true, base=0, scale=1 => free loadings for rows 2 and 3
+        let names = probit_cov_param_names(&ProbitCovSpec::Factor { dim: 1, structural: true }, 4, 0, 1);
+        assert_eq!(names, vec!["/c1_3:_cons", "/c1_4:_cons"]);
+        let cov = build_probit_cov_matrix(
+            &ProbitCovSpec::Factor { dim: 1, structural: true },
+            4, 0, 1, &[0.5, -0.4],
+        );
+        assert!((cov[0][0] - 1.0).abs() < 1e-12);
+        assert!(cov[0][1].abs() < 1e-12 && cov[0][2].abs() < 1e-12 && cov[0][3].abs() < 1e-12);
+        assert!((cov[1][1] - 2.0).abs() < 1e-12);
+        assert!((cov[1][2] - 0.5).abs() < 1e-12);
+        assert!((cov[1][3] + 0.4).abs() < 1e-12);
+        assert!((cov[2][3] + 0.2).abs() < 1e-12);
     }
 }

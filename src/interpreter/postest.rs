@@ -12726,6 +12726,9 @@ impl Interpreter {
                         let lhs = tok[..pos].trim();
                         let inner = tok[pos + op.len()..end].trim();
                         let op_sym = if op == "##(" { "##" } else { "#" };
+                        if op_sym == "##" {
+                            raw_tokens.push(lhs.to_string());
+                        }
                         for item in inner.split_whitespace() {
                             if op_sym == "##" {
                                 raw_tokens.push(item.to_string());
@@ -13738,12 +13741,29 @@ impl Interpreter {
                 }
             }
         } else if let Some(ref cm) = self.last_choice_model {
-            for (nm, term) in cm
+            let mut cm_terms: Vec<(&String, &crate::regression::DesignTerm)> = cm
                 .ind_term_names
                 .iter()
                 .zip(cm.ind_terms.iter())
                 .chain(cm.case_term_names.iter().zip(cm.case_terms.iter()))
-            {
+                .collect();
+            if let Some(ref ms) = cm.mix {
+                cm_terms.extend(ms.rand_term_names.iter().zip(ms.rand_terms.iter()));
+            }
+            if let Some(ref ns) = cm.nlogit {
+                cm_terms.extend(
+                    ns.level1
+                        .byalt_term_names
+                        .iter()
+                        .zip(ns.level1.byalt_terms.iter()),
+                );
+                cm_terms.extend(
+                    ns.alt_byalt_term_names
+                        .iter()
+                        .zip(ns.alt_byalt_terms.iter()),
+                );
+            }
+            for (nm, term) in cm_terms {
                 if nm == "_cons" || !seen.insert(nm.clone()) {
                     continue;
                 }

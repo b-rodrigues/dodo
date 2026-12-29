@@ -33,7 +33,7 @@ test_that("cmset, cmchoiceset, cmsummarize, cmtab agree with base R", {
   writeLines(c(
     sprintf('use "%s", clear', dta_path),
     "cmset id alt",
-    'display "CS_N=" r(N_cases)',
+    'display "CS_N=" r(n_cases)',
     "cmchoiceset",
     'display "CSS_N=" r(N)',
     "cmsummarize price, choice(choice)",
@@ -49,6 +49,8 @@ test_that("cmset, cmchoiceset, cmsummarize, cmtab agree with base R", {
 
   ch <- df[df$choice == 1, ]
   ct <- suppressWarnings(chisq.test(table(ch$alt, ch$grp), correct = FALSE))
+  expect_equal(grab("CS_N"), 60)
+  expect_equal(grab("CSS_N"), 60)
   expect_equal(grab("TAB_CHI2"), unname(ct$statistic), tolerance = 1e-6)
   expect_equal(grab("TAB_P"), unname(ct$p.value), tolerance = 1e-6)
   expect_match(out, "1 2 3\\s*\\|\\s*20\\s+33\\.33")
@@ -271,4 +273,292 @@ test_that("nlogit RUM matches mlogit::mlogit(..., nests=..., un.nest.el=FALSE)",
   expect_equal(grab("B_X2"), unname(co_r["x2"]), tolerance = 1e-3)
   expect_equal(grab("TAU1"), unname(co_r["iv:N1"]), tolerance = 5e-3)
   expect_equal(grab("TAU2"), unname(co_r["iv:N2"]), tolerance = 5e-3)
+})
+
+test_that("cmclogit fweight matches replicated mlogit and pweight enforces robust", {
+  skip_if_not_installed("mlogit")
+  set.seed(404)
+  rows <- list()
+  rep_rows <- list()
+  rep_id <- 1L
+  for (i in 1:60) {
+    w <- sample(1:4, 1)
+    x <- rnorm(3)
+    z <- rnorm(1)
+    u <- -0.6 * x + c(0, 0.3, -0.2) + c(0, 0.25, -0.15) * z
+    pr <- exp(u - max(u)) / sum(exp(u - max(u)))
+    ch <- as.integer(1:3 == sample.int(3, 1, prob = pr))
+    rows[[i]] <- data.frame(id = i, alt = 1:3, choice = ch, x = x, z = z, w = w)
+    for (k in seq_len(w)) {
+      rep_rows[[rep_id]] <- data.frame(id = rep_id, alt = 1:3, choice = ch, x = x, z = z)
+      rep_id <- rep_id + 1L
+    }
+  }
+  df <- do.call(rbind, rows)
+  df_rep <- do.call(rbind, rep_rows)
+  df_rep$alt_f <- factor(df_rep$alt, levels = 1:3, labels = c("A1", "A2", "A3"))
+  df_rep$ch_l <- as.logical(df_rep$choice == 1)
+  m_data <- mlogit::dfidx(df_rep, choice = "ch_l", idx = list("id", "alt_f"), drop.index = FALSE)
+  fit_r <- mlogit::mlogit(ch_l ~ x | z, data = m_data, reflevel = "A1")
+  ct_r <- summary(fit_r)$CoefTable
+
+  workdir <- tempfile("cm_oracle_wt_")
+  dir.create(workdir)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  dta_path <- file.path(workdir, "wt.dta")
+  haven::write_dta(df, dta_path)
+  do_file <- file.path(workdir, "run.do")
+  writeLines(c(
+    sprintf('use "%s", clear', dta_path),
+    "cmset id alt",
+    "cmclogit choice x [fw=w], casevars(z) basealternative(1)",
+    'display "LL=" %18.10f e(ll)',
+    'display "N=" %12.0f e(N)',
+    'display "NC=" %12.0f e(N_case)',
+    'display "B_X=" %16.10f _b[alt:x]',
+    'display "SE_X=" %16.10f _se[alt:x]',
+    "cmclogit choice x [fw=w], casevars(z) basealternative(1) vce(robust)",
+    'display "R_SE_X=" %16.10f _se[alt:x]',
+    "cmclogit choice x [pw=w], casevars(z) basealternative(1)",
+    'display "PW_VCE=" e(vce)',
+    "capture cmclogit choice x [pw=w], casevars(z) basealternative(1) vce(oim)",
+    'display "PW_OIM_RC=" _rc'
+  ), do_file)
+
+  res <- run_dodo(do_file, workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  grab <- function(k) as.numeric(sub(paste0(k, "=\\s*"), "", regmatches(out, regexpr(paste0(k, "=\\s*[-0-9.eE+]+"), out))))
+  expect_equal(grab("LL"), as.numeric(logLik(fit_r)), tolerance = 1e-6)
+  expect_equal(grab("N"), nrow(df_rep))
+  expect_equal(grab("NC"), rep_id - 1L)
+  expect_equal(grab("B_X"), unname(ct_r["x", "Estimate"]), tolerance = 1e-5)
+  expect_equal(grab("SE_X"), unname(ct_r["x", "Std. Error"]), tolerance = 1e-5)
+  expect_true(is.finite(grab("R_SE_X")) && grab("R_SE_X") > 0)
+  expect_match(out, "PW_VCE=robust")
+  expect_equal(grab("PW_OIM_RC"), 198)
+})
+
+test_that("cmrologit supports fweight and offset matching survival::coxph", {
+  set.seed(505)
+  rows <- list()
+  for (i in 1:40) {
+    w <- sample(1:3, 1)
+    x1 <- rnorm(4)
+    x2 <- rnorm(4)
+    off <- rnorm(4, sd = 0.4)
+    u <- 0.7 * x1 - 0.5 * x2 + off - log(-log(runif(4)))
+    rk <- rank(-u)
+    rows[[i]] <- data.frame(caseid = i, alt = 1:4, rk = rk, x1 = x1, x2 = x2, off = off, w = w)
+  }
+  df <- do.call(rbind, rows)
+  rep_rows <- list()
+  rid <- 1L
+  for (i in 1:40) {
+    wi <- rows[[i]]$w[1]
+    for (k in seq_len(wi)) {
+      r <- rows[[i]]
+      r$caseid <- rid
+      rep_rows[[rid]] <- r
+      rid <- rid + 1L
+    }
+  }
+  df_rep <- do.call(rbind, rep_rows)
+  fit_r <- survival::coxph(
+    survival::Surv(rk, rep(1, nrow(df_rep))) ~ x1 + x2 + offset(off) + strata(caseid),
+    data = df_rep, ties = "exact"
+  )
+
+  workdir <- tempfile("cm_oracle_rowt_")
+  dir.create(workdir)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  dta_path <- file.path(workdir, "rowt.dta")
+  haven::write_dta(df, dta_path)
+  do_file <- file.path(workdir, "run.do")
+  writeLines(c(
+    sprintf('use "%s", clear', dta_path),
+    "cmset caseid alt",
+    "cmrologit rk x1 x2 [fw=w], reverse offset(off) noheader",
+    'display "LL=" %18.10f e(ll)',
+    'display "B1=" %16.10f _b[x1]',
+    'display "SE1=" %16.10f _se[x1]',
+    'display "B2=" %16.10f _b[x2]',
+    "predict xb, xb",
+    'display "XB1=" %16.10f xb[1]'
+  ), do_file)
+
+  res <- run_dodo(do_file, workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  grab <- function(k) as.numeric(sub(paste0(k, "=\\s*"), "", regmatches(out, regexpr(paste0(k, "=\\s*[-0-9.eE+]+"), out))))
+  expect_equal(grab("LL"), f_ll <- fit_r$loglik[2], tolerance = 1e-6)
+  expect_equal(grab("B1"), unname(coef(fit_r)["x1"]), tolerance = 1e-5)
+  expect_equal(grab("SE1"), unname(sqrt(vcov(fit_r)["x1", "x1"])), tolerance = 1e-5)
+  expect_equal(grab("B2"), unname(coef(fit_r)["x2"]), tolerance = 1e-5)
+  xb1_exp <- df$off[1] + df$x1[1] * coef(fit_r)["x1"] + df$x2[1] * coef(fit_r)["x2"]
+  expect_equal(grab("XB1"), unname(xb1_exp), tolerance = 1e-5)
+})
+
+test_that("CM margins dydx handles casevars, factor vars, multi-var dydx, and _b[1._outcome#2._at]", {
+  set.seed(606)
+  n_cases <- 150
+  rows <- list()
+  for (i in seq_len(n_cases)) {
+    x <- rnorm(3)
+    z <- rnorm(1)
+    grp <- as.integer(i %% 2 == 0)
+    u <- -0.5 * x + c(0, 0.3, -0.2) + c(0, 0.4, -0.3) * z + c(0, 0.5, -0.4) * grp
+    pr <- exp(u - max(u)) / sum(exp(u - max(u)))
+    ch <- as.integer(1:3 == sample.int(3, 1, prob = pr))
+    rows[[i]] <- data.frame(id = i, alt = 1:3, choice = ch, x = x, z = z, grp = grp)
+  }
+  df <- do.call(rbind, rows)
+
+  workdir <- tempfile("cm_oracle_mfx_")
+  dir.create(workdir)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  dta_path <- file.path(workdir, "mfx.dta")
+  haven::write_dta(df, dta_path)
+  do_file <- file.path(workdir, "run.do")
+  writeLines(c(
+    sprintf('use "%s", clear', dta_path),
+    "cmset id alt",
+    "cmclogit choice x, casevars(z i.grp) basealternative(1)",
+    'display "BX=" %16.10f _b[alt:x]',
+    'display "GZ2=" %16.10f _b[2:z]',
+    'display "GZ3=" %16.10f _b[3:z]',
+    'display "GG2=" %16.10f _b[2:1.grp]',
+    'display "GG3=" %16.10f _b[3:1.grp]',
+    'display "C2=" %16.10f _b[2:_cons]',
+    'display "C3=" %16.10f _b[3:_cons]',
+    "margins, dydx(z) outcome(2)",
+    'display "AME_Z2=" %16.10f el(r(b),1,1)',
+    "margins, dydx(grp) outcome(2)",
+    'display "AME_G2=" %16.10f el(r(b),1,1)',
+    "margins, dydx(z grp) outcome(2)",
+    'display "M_Z2=" %16.10f el(r(b),1,1)',
+    'display "M_G2=" %16.10f el(r(b),1,2)',
+    "margins, at(z=(-1 1)) outcome(1) post",
+    'display "B_AT2=" %16.10f _b[2._at]',
+    "nlcom _b[2._at] - _b[1._at]",
+    'display "NL_D=" %16.10f el(r(b),1,1)',
+    "cmclogit choice x, casevars(z i.grp) basealternative(1)",
+    "margins, at(z=(-1 1)) outcome(1 2) post",
+    'display "B_O1A2=" %16.10f _b[1._outcome#2._at]'
+  ), do_file)
+
+  res <- run_dodo(do_file, workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  grab <- function(k) as.numeric(sub(paste0(k, "=\\s*"), "", regmatches(out, regexpr(paste0(k, "=\\s*[-0-9.eE+]+"), out))))
+
+  bx <- grab("BX"); gz <- c(0, grab("GZ2"), grab("GZ3")); gg <- c(0, grab("GG2"), grab("GG3")); cc <- c(0, grab("C2"), grab("C3"))
+  p_fn <- function(z_vec, g_vec) {
+    mat <- matrix(0, nrow = n_cases, ncol = 3)
+    for (i in seq_len(n_cases)) {
+      idx <- ((i - 1) * 3 + 1):(i * 3)
+      u <- bx * df$x[idx] + cc + gz * z_vec[i] + gg * g_vec[i]
+      mat[i, ] <- exp(u - max(u)) / sum(exp(u - max(u)))
+    }
+    mat
+  }
+  z0 <- df$z[seq(1, nrow(df), by = 3)]
+  g0 <- df$grp[seq(1, nrow(df), by = 3)]
+  pm <- p_fn(z0, g0)
+  gbar <- pm %*% gz
+  ame_z2 <- mean(pm[, 2] * (gz[2] - gbar))
+  ame_g2 <- mean(p_fn(z0, rep(1, n_cases))[, 2] - p_fn(z0, rep(0, n_cases))[, 2])
+  p_m1 <- mean(p_fn(rep(-1, n_cases), g0)[, 1])
+  p_p1 <- mean(p_fn(rep(1, n_cases), g0)[, 1])
+
+  expect_equal(grab("AME_Z2"), ame_z2, tolerance = 1e-5)
+  expect_equal(grab("AME_G2"), ame_g2, tolerance = 1e-5)
+  expect_equal(grab("M_Z2"), ame_z2, tolerance = 1e-5)
+  expect_equal(grab("M_G2"), ame_g2, tolerance = 1e-5)
+  expect_equal(grab("B_AT2"), p_p1, tolerance = 1e-5)
+  expect_equal(grab("NL_D"), p_p1 - p_m1, tolerance = 1e-5)
+  expect_equal(grab("B_O1A2"), p_p1, tolerance = 1e-5)
+})
+
+test_that("cmroprobit top-1 incomplete matches cmmprobit, and misc parity checks hold", {
+  set.seed(707)
+  rows <- list()
+  for (i in 1:80) {
+    x <- rnorm(3)
+    u <- 0.8 * x + rnorm(3, sd = 0.8)
+    ch <- as.integer(seq_len(3) == which.max(u))
+    rows[[i]] <- data.frame(id = i, alt = 1:3, choice = ch, x = x, nest = c(1L, 1L, 2L), z = rnorm(1))
+  }
+  df <- do.call(rbind, rows)
+  df$x2 <- rnorm(nrow(df))
+  df_miss <- df
+  df_miss$x[1] <- NA_real_
+
+  workdir <- tempfile("cm_oracle_misc_")
+  dir.create(workdir)
+  on.exit(unlink(workdir, recursive = TRUE), add = TRUE)
+  dta_p <- file.path(workdir, "p.dta")
+  dta_m <- file.path(workdir, "m.dta")
+  haven::write_dta(df, dta_p)
+  haven::write_dta(df_miss, dta_m)
+  do_file <- file.path(workdir, "run.do")
+  writeLines(c(
+    sprintf('use "%s", clear', dta_p),
+    "capture cmset id",
+    'display "CS1_RC=" _rc',
+    "capture cmset id nest alt, noalternatives",
+    'display "CS3_RC=" _rc',
+    "cmset id alt",
+    "cmmprobit choice x, intpoints(120) nolog",
+    'display "MP_LL=" %16.8f e(ll)',
+    'display "MP_B=" %16.8f _b[alt:x]',
+    "cmroprobit choice x, incomplete(0) intpoints(120) nolog",
+    'display "RP_LL=" %16.8f e(ll)',
+    'display "RP_B=" %16.8f _b[alt:x]',
+    "constraint 1 [alt]x = 1",
+    "cmclogit choice x, constraints(1) nolog",
+    'display "CL_RANK=" e(rank)',
+    "capture margins",
+    sprintf('use "%s", clear', dta_p),
+    "cmset id alt",
+    "cmrologit choice x, nolog",
+    "capture margins",
+    'display "RO_MAR_RC=" _rc',
+    sprintf('use "%s", clear', dta_m),
+    "nlogit choice x || nest: z, base(2) || alt:, case(id) nolog",
+    'display "NL_N=" e(N)',
+    "nlogit",
+    "capture margins",
+    'display "NL_MAR_RC=" _rc',
+    "estat summarize",
+    sprintf('use "%s", clear', dta_p),
+    "cmset id alt",
+    "constraint 2 [/Normal]corr(x,x2) = 0",
+    "cmmixlogit choice, random(x x2, correlated) constraints(2) intpoints(40) nolog",
+    'display "MX_RANK=" e(rank)',
+    'display "MX_CORR=" %12.6f _b[/Normal:corr(x,x2)]',
+    "predict sc*, scores",
+    "estat summarize",
+    "cmmixlogit choice, random(x x2, correlated) corrmetric(covariance) intpoints(40) nolog",
+    'display "MX_COV_K=" e(k)'
+  ), do_file)
+
+  res <- run_dodo(do_file, workdir, quiet = FALSE)
+  expect_identical(res$status, 0L, info = paste(res$output, collapse = "\n"))
+  out <- paste(res$output, collapse = "\n")
+  grab <- function(k) as.numeric(sub(paste0(k, "=\\s*"), "", regmatches(out, regexpr(paste0(k, "=\\s*[-0-9.eE+]+"), out))))
+  expect_equal(grab("CS1_RC"), 198)
+  expect_equal(grab("CS3_RC"), 198)
+  expect_equal(grab("RP_LL"), grab("MP_LL"), tolerance = 1e-4)
+  expect_equal(grab("RP_B"), grab("MP_B"), tolerance = 1e-3)
+  expect_equal(grab("CL_RANK"), 2)
+  expect_equal(grab("RO_MAR_RC"), 321)
+  expect_equal(grab("NL_MAR_RC"), 321)
+  expect_equal(grab("NL_N"), (80 - 1) * 3)
+  expect_match(out, "alt equations")
+  expect_match(out, "\\bz\\b")
+  expect_equal(grab("MX_RANK"), 6)
+  expect_equal(grab("MX_CORR"), 0, tolerance = 1e-10)
+  expect_match(out, "\\bx2\\b")
+  expect_equal(grab("MX_COV_K"), 7)
 })
