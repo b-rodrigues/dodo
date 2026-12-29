@@ -512,6 +512,18 @@ impl Drop for Interpreter {
     }
 }
 
+/// Recognized Stata command families that Dodo deliberately does not implement.
+/// Checked only after user programs and .ado files fail to resolve, so users can
+/// still define their own programs with these names.
+fn unimplemented_subsystem_hint(cmd: &str) -> Option<&'static str> {
+    match cmd {
+        "h2o" | "h2oframe" | "_h2oframe" | "h2oml" | "h2omlest" | "h2omlestat"
+        | "h2omlexplore" | "h2omlgof" | "h2omlgraph" | "h2omlpostestframe"
+        | "h2omlpredict" | "h2omlselect" | "h2omltree" => Some("Machine Learning using H2O"),
+        _ => None,
+    }
+}
+
 impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
@@ -5026,6 +5038,13 @@ impl Interpreter {
                             format!("ado-file for '{eff_cmd}' did not define program '{eff_cmd}'")
                         })?;
                     self.call_user_program(&prog, eff_rest, quiet)
+                } else if let Some(subsystem) = unimplemented_subsystem_hint(&eff_cmd) {
+                    Err(rc_err(
+                        199,
+                        format!(
+                            "{subsystem} is currently not implemented in Dodo (command: {eff_cmd})"
+                        ),
+                    ))
                 } else {
                     Err(rc_err(199, format!("command {command} is unrecognized")))
                 }
