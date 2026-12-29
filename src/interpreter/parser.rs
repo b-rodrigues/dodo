@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::println;
 
 
 pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
@@ -5327,6 +5328,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "loc"
             | "local"
             | "log"
+            | "cmdlog"
             | "logit"
             | "loneway"
             | "joinby"

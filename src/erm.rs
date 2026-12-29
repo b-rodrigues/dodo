@@ -23,6 +23,7 @@ use std::collections::{HashMap, VecDeque};
 use crate::dataset::Dataset;
 use crate::distributions::lnnormal;
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::regression::{
     invert_matrix, jacobi_eigen_symmetric, normal_cdf, normal_inv_cdf, normal_pdf,
     solve_linear_system,

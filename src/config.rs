@@ -45,6 +45,9 @@ pub struct RuntimeSection {
     pub max_obs: Option<usize>,
     pub max_loop_iters: Option<usize>,
     pub timeout_secs: Option<u64>,
+    pub log: Option<bool>,
+    pub log_file: Option<String>,
+    pub no_profile: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -166,6 +169,9 @@ allow_gui_noop = false
 sandbox = false
 max_obs = 10000000
 max_loop_iters = 1000000
+log = false
+# log_file = "output/session.log"
+no_profile = false
 
 [packages]
 # Directories searched automatically for .ado files (relative to project root)

@@ -54,7 +54,7 @@ pub const STATA_COMMANDS: &[&str] = &[
     "isid", "istdize", "ivfprobit", "ivpoisson", "ivprobit", "ivqregress", "ivregress", "ivtobit",
     "jackknife", "joinby", "kappa", "kapwgt", "kdensity", "keep", "ksmirnov", "ktau", "kwallis",
     "label", "labelbook", "ladder", "lcstats", "levelsof", "lincom", "line", "linktest", "list", "lmbuild", "lnskew0",
-    "local", "log", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "ls", "lsens",
+    "local", "log", "cmdlog", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "ls", "lsens",
     "lv", "lvr2plot", "macro", "makespline", "margins", "marginsplot", "mark", "markout",
     "marksample", "mata", "mat_capp", "matlist", "matrix", "mcc", "mcci", "mean", "median",
     "melogit", "mepoisson", "merge", "mfp", "mhodds", "mi", "misstable", "mkdir", "mkf", "mkmat",
@@ -194,7 +194,7 @@ fn file_extensions_for(cmd: &str, sub: Option<&str>) -> &'static [&'static str] 
             &["csv", "tsv", "txt"]
         }
         ("import" | "export", Some("excel")) => &["xlsx", "xls", "ods"],
-        ("log", Some("using")) => &["log", "smcl", "txt"],
+        ("log" | "cmdlog", Some("using")) => &["log", "smcl", "txt", "do"],
         ("graph", Some("export")) => &["svg", "png", "pdf"],
         _ => &[],
     }
@@ -235,7 +235,7 @@ fn is_file_command(cmd: &str, sub: Option<&str>) -> bool {
                 | "print",
             _
         ) | ("import" | "export", Some("delimited" | "excel"))
-            | ("log", Some("using"))
+            | ("log" | "cmdlog", Some("using"))
             | ("graph", Some("export" | "save" | "use"))
     )
 }
@@ -246,7 +246,7 @@ pub fn default_history_path() -> Option<PathBuf> {
             return Some(PathBuf::from(custom));
         }
     }
-    env::var_os("HOME").map(|h| PathBuf::from(h).join(".dodo_history"))
+    crate::output::home_dir().map(|h| h.join(".dodo_history"))
 }
 
 struct DodoHelper {
@@ -1330,6 +1330,11 @@ fn handle_dot_command(
             println!("  adopath:   {} dir(s)", snap.adopath_count);
             println!("  limits:    max_obs={}, max_loop_iters={}", snap.max_obs, snap.max_loop_iters);
             println!(
+                "  logs:      {} open, cmdlog {}",
+                snap.open_logs_count,
+                if snap.cmdlog_open { "on" } else { "off" }
+            );
+            println!(
                 "  display:   color={}, timing={}",
                 if opts.color { "on" } else { "off" },
                 if opts.timing { "on" } else { "off" }
@@ -1342,6 +1347,7 @@ fn handle_dot_command(
             }
             let t0 = Instant::now();
             if let Err(err) = interp.run_repl_do(arg) {
+                interp.log_error(&err);
                 print_repl_error(&err, opts.color);
             } else if opts.timing {
                 print_timing(t0.elapsed().as_secs_f64(), opts.color);
@@ -1449,6 +1455,20 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
         );
     }
 
+    // Automatically execute profile.do if present (matching Stata interactive startup)
+    match interp.run_profile() {
+        Ok(Some(path)) => {
+            if !opts.no_banner {
+                println!("running {}", path.display());
+            }
+        }
+        Ok(None) => {}
+        Err(err) => {
+            interp.log_error(&err);
+            print_repl_error(&err, opts.color);
+        }
+    }
+
     // Run optional startup snippet (-e) before entering the prompt
     if let Some(snippet) = opts.initial_snippet.take() {
         let t0 = Instant::now();
@@ -1459,7 +1479,10 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
                     print_timing(t0.elapsed().as_secs_f64(), opts.color);
                 }
             }
-            Err(err) => print_repl_error(&err, opts.color),
+            Err(err) => {
+                interp.log_error(&err);
+                print_repl_error(&err, opts.color);
+            }
         }
     }
 
@@ -1526,6 +1549,7 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
         let Some(line) = line_opt else {
             if !buffer.trim().is_empty() {
                 if let Err(err) = interp.exec_snippet(&buffer) {
+                    interp.log_error(&err);
                     print_repl_error(&err, opts.color);
                 }
             }
@@ -1570,7 +1594,10 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
                         print_timing(t0.elapsed().as_secs_f64(), opts.color);
                     }
                 }
-                Err(err) => print_repl_error(&err, opts.color),
+                Err(err) => {
+                    interp.log_error(&err);
+                    print_repl_error(&err, opts.color);
+                }
             }
             buffer.clear();
             ml_state.reset();

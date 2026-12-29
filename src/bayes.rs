@@ -4,6 +4,8 @@
 //! (DIC, Laplace-Metropolis log ML, Bayes factors), companion-matrix
 //! eigenvalue solver for `bayesvarstable`, and SVG graph rendering.
 
+#![allow(clippy::needless_range_loop)]
+
 use crate::rng::Mt64;
 use std::f64::consts::PI;
 
@@ -126,7 +128,7 @@ impl BayesPrior {
             BayesPrior::Beta { a, b } => format!("beta({},{})", fmt_compact(*a), fmt_compact(*b)),
             BayesPrior::Exponential { scale } => format!("exponential({})", fmt_compact(*scale)),
             BayesPrior::Gamma { shape, scale } => format!("gamma({},{})", fmt_compact(*shape), fmt_compact(*scale)),
-            BayesPrior::Fixed(v) => format!("{}", fmt_compact(*v)),
+            BayesPrior::Fixed(v) => fmt_compact(*v),
             BayesPrior::Custom(s) => s.clone(),
         }
     }
@@ -1259,7 +1261,7 @@ where
             }
         }
 
-        if !in_burn && (it - cfg.burnin) % cfg.thinning == 0 && draws.len() < total_saved {
+        if !in_burn && (it - cfg.burnin).is_multiple_of(cfg.thinning) && draws.len() < total_saved {
             draws.push(cur.clone());
             log_lik.push(cur_ll);
             log_prior.push(cur_lp);
@@ -1471,7 +1473,7 @@ pub fn render_bayes_diagnostics_svg(
 ) -> String {
     let n = panels.len().max(1);
     let cols = if n == 1 { 1 } else { 2 };
-    let rows = (n + cols - 1) / cols;
+    let rows = n.div_ceil(cols);
     let pw = 360.0_f64;
     let ph = 220.0_f64;
     let total_w = (cols as f64 * pw).round() as usize;
@@ -1563,15 +1565,18 @@ pub fn render_bayes_diagnostics_svg(
     svg
 }
 
+type BandChartSeries<'a> = (String, Vec<f64>, Vec<f64>, Option<(Vec<f64>, Vec<f64>)>, &'a str);
+pub type BandChartPanel<'a> = (String, Vec<BandChartSeries<'a>>);
+
 /// Render a line/band SVG chart for forecasts and IRFs.
 /// Each series has `(label, xs, ys, optional_band (lo, hi), color)`.
 pub fn render_band_chart_svg(
     title: &str,
-    panels: &[(String, Vec<(String, Vec<f64>, Vec<f64>, Option<(Vec<f64>, Vec<f64>)>, &str)>)],
+    panels: &[BandChartPanel<'_>],
 ) -> String {
     let n = panels.len().max(1);
     let cols = if n == 1 { 1 } else { 2 };
-    let rows = (n + cols - 1) / cols;
+    let rows = n.div_ceil(cols);
     let pw = 380.0_f64;
     let ph = 240.0_f64;
     let total_w = (cols as f64 * pw).round() as usize;

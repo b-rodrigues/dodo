@@ -17,6 +17,7 @@ use crate::fmm::{
     ParamTransform, StartValuesSpec,
 };
 use crate::matrix::{resolve_matrix, StataMatrix};
+use crate::output::{print, println};
 use crate::regression::{
     chi2_sf, expand_rhs_design_with_cons, normal_inv_cdf, DesignTerm,
     FittedRegression, ModelKind, VceMode,

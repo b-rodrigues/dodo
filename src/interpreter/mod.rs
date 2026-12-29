@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use calamine::{open_workbook_auto, Data, Reader};
@@ -14,6 +15,7 @@ use crate::errors::{error_to_rc, rc_err, subcommand_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
+use crate::output::{println, LogFormat, OutputHub, TeeLog};
 use crate::mi::{
     impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
     impute_pmm_draws, impute_poisson_draws, impute_regress_draws, rubin_combine, sq_to_matrix,
@@ -145,6 +147,7 @@ pub struct RunOptions {
     pub max_loop_iters: usize,
     pub timeout_secs: Option<u64>,
     pub adopath: Vec<PathBuf>,
+    pub no_profile: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -194,6 +197,8 @@ pub struct ReplSnapshot {
     pub adopath_count: usize,
     pub max_obs: usize,
     pub max_loop_iters: usize,
+    pub open_logs_count: usize,
+    pub cmdlog_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -425,7 +430,10 @@ pub struct Interpreter {
     staged_e_matrices: Option<HashMap<String, StataMatrix>>,
     staged_sreturn: Option<HashMap<String, Cell>>,
     program_raw_args: Option<String>,
-    open_logs: HashMap<String, PathBuf>,
+    output: Rc<RefCell<OutputHub>>,
+    cmd_log: Option<CmdLog>,
+    default_logtype: LogFormat,
+    logmsg: bool,
     open_files: HashMap<String, fs::File>,
     rng_state: RefCell<crate::rng::Mt64>,
     b_coefs: Option<HashMap<String, f64>>,
@@ -520,14 +528,24 @@ pub struct Interpreter {
     rng_stream_base_seed: u64,
     rngseed_mt64s: String,
     command_history: Vec<String>,
-    results_buffer: Vec<String>,
     forecast_models: forecast::ForecastState,
     collections: table_collect::CollectionStore,
     collect_settings: table_collect::CollectSettings,
 }
 
+struct CmdLog {
+    path: PathBuf,
+    file: fs::File,
+    paused: bool,
+}
+
 impl Drop for Interpreter {
     fn drop(&mut self) {
+        self.output.borrow_mut().flush_all();
+        if let Some(ref mut cl) = self.cmd_log {
+            use std::io::Write;
+            let _ = cl.file.flush();
+        }
         for path in &self.temp_files {
             let _ = fs::remove_file(path);
         }
@@ -577,7 +595,10 @@ impl Interpreter {
             staged_e_matrices: None,
             staged_sreturn: None,
             program_raw_args: None,
-            open_logs: HashMap::new(),
+            output: Rc::new(RefCell::new(OutputHub::new())),
+            cmd_log: None,
+            default_logtype: LogFormat::Smcl,
+            logmsg: true,
             open_files: HashMap::new(),
             rng_state: RefCell::new(crate::rng::Mt64::default()),
             b_coefs: None,
@@ -672,14 +693,146 @@ impl Interpreter {
             rng_stream_base_seed: crate::rng::DEFAULT_SEED,
             rngseed_mt64s: String::new(),
             command_history: Vec::new(),
-            results_buffer: Vec::new(),
             forecast_models: forecast::ForecastState::default(),
             collections: table_collect::CollectionStore::default(),
             collect_settings: table_collect::CollectSettings::default(),
         }
     }
 
+    /// Record an error message and return code into active logs, tee log, and `@Results`
+    /// without duplicating it to stdout (callers print to stderr).
+    pub fn log_error(&self, err: &str) {
+        let rc = error_to_rc(err);
+        let msg = crate::errors::strip_rc(err);
+        self.output
+            .borrow_mut()
+            .record_logs_only(&format!("{msg}\nr({rc});\n"));
+    }
+
+    /// Start a cross-platform plain-text CLI tee log (writes header to file only, not stdout).
+    pub fn start_tee_log(&mut self, raw_path: &str, append: bool) -> Result<PathBuf, String> {
+        let path = self.resolve_path(raw_path)?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(append)
+            .truncate(!append)
+            .open(&path)
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        let timestamp = crate::output::current_log_timestamp();
+        let header = format!(
+            "{}\n      name:  <session>\n       log:  {}\n  log type:  text\n opened on:  {timestamp}\n\n",
+            "-".repeat(79),
+            path.display()
+        );
+        use std::io::Write;
+        file.write_all(header.as_bytes())
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        file.flush()
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        self.output.borrow_mut().tee_log = Some(TeeLog {
+            path: path.clone(),
+            file,
+        });
+        Ok(path)
+    }
+
+    /// Close and flush any active CLI tee log, writing a plain-text footer to the file only.
+    pub fn finish_tee_log(&mut self) {
+        let tee_opt = self.output.borrow_mut().tee_log.take();
+        if let Some(mut tee) = tee_opt {
+            let timestamp = crate::output::current_log_timestamp();
+            use std::io::Write;
+            let _ = write!(
+                tee.file,
+                "\n      name:  <session>\n       log:  {}\n  log type:  text\n closed on:  {timestamp}\n{}\n",
+                tee.path.display(),
+                "-".repeat(79)
+            );
+            let _ = tee.file.flush();
+        }
+    }
+
+    /// Locate `profile.do` if startup loading is enabled.
+    pub fn find_profile_do(&self) -> Option<PathBuf> {
+        if self.options.no_profile {
+            return None;
+        }
+        if let Some(val) = std::env::var_os("DODO_NO_PROFILE") {
+            let s = val.to_string_lossy();
+            if !s.is_empty() && s != "0" {
+                return None;
+            }
+        }
+        let workdir_canon = self.options.workdir.canonicalize().ok();
+        let allowed_in_sandbox = |p: &Path| -> bool {
+            if !self.options.sandbox {
+                return true;
+            }
+            match (&workdir_canon, p.canonicalize().ok()) {
+                (Some(wd), Some(cp)) => cp.starts_with(wd),
+                _ => false,
+            }
+        };
+        if let Some(custom) = std::env::var_os("DODO_PROFILE") {
+            if !custom.is_empty() {
+                let p = PathBuf::from(custom);
+                if p.is_file() && allowed_in_sandbox(&p) {
+                    return Some(p);
+                }
+            }
+        }
+        let local = self.options.workdir.join("profile.do");
+        if local.is_file() && allowed_in_sandbox(&local) {
+            return Some(local);
+        }
+        if !self.options.sandbox {
+            for dir in &self.options.adopath {
+                let candidate = dir.join("profile.do");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            if let Some(home) = crate::output::home_dir() {
+                let dodo_prof = home.join(".dodo").join("profile.do");
+                if dodo_prof.is_file() {
+                    return Some(dodo_prof);
+                }
+                let home_prof = home.join("profile.do");
+                if home_prof.is_file() {
+                    return Some(home_prof);
+                }
+            }
+        }
+        None
+    }
+
+    /// Execute `profile.do` if found, preserving globals, settings, open logs, dataset, and programs.
+    pub fn run_profile(&mut self) -> Result<Option<PathBuf>, String> {
+        let Some(path) = self.find_profile_do() else {
+            return Ok(None);
+        };
+        let _out_guard = crate::output::activate(Rc::clone(&self.output));
+        let bytes = fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let lines = prepare_lines(&text);
+        let mut index = 0usize;
+        let statements = parse_statements(&lines, &mut index, false, 0)?;
+        let saved_locals = std::mem::take(&mut self.locals);
+        self.depth += 1;
+        let res = self.exec_block(&statements);
+        self.depth -= 1;
+        self.locals = saved_locals;
+        match res? {
+            Flow::Normal | Flow::Exit(0) => Ok(Some(path)),
+            Flow::Exit(code) => Err(rc_err(code, format!("profile.do exited with status {code}"))),
+            Flow::Break => Err("break is only allowed inside a loop".to_string()),
+            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+        }
+    }
+
     pub fn run_file(&mut self, path: &Path) -> Result<(), String> {
+        let _out_guard = crate::output::activate(Rc::clone(&self.output));
         if let Some(secs) = self.options.timeout_secs {
             self.deadline = Some(Instant::now() + Duration::from_secs(secs));
         }
@@ -701,6 +854,7 @@ impl Interpreter {
     /// matrices, frames, and programs alive across turns. Returns `Ok(true)` if
     /// the user invoked `exit`.
     pub fn exec_snippet(&mut self, text: &str) -> Result<bool, String> {
+        let _out_guard = crate::output::activate(Rc::clone(&self.output));
         let lines = prepare_lines(text);
         let mut index = 0usize;
         let statements = parse_statements(&lines, &mut index, false, 0)?;
@@ -889,6 +1043,8 @@ impl Interpreter {
             adopath_count: self.options.adopath.len(),
             max_obs: self.options.max_obs,
             max_loop_iters: self.options.max_loop_iters,
+            open_logs_count: self.output.borrow().open_logs.len(),
+            cmdlog_open: self.cmd_log.is_some(),
         }
     }
 
@@ -1065,6 +1221,7 @@ impl Interpreter {
                             Err(msg) => {
                                 if *quiet == Some(false) {
                                     eprintln!("{}", crate::errors::strip_rc(msg));
+                                    self.log_error(msg);
                                 }
                                 error_to_rc(msg)
                             }
@@ -1103,6 +1260,7 @@ impl Interpreter {
                             Err(msg) => {
                                 if quiet == Some(false) {
                                     eprintln!("{}", crate::errors::strip_rc(msg));
+                                    self.log_error(msg);
                                 }
                                 error_to_rc(msg)
                             }
@@ -1277,6 +1435,29 @@ impl Interpreter {
             break;
         }
 
+        let raw_trimmed = line.trim();
+        if !raw_trimmed.is_empty()
+            && self.depth == 0
+            && self.active_ado_ns.is_empty()
+            && self.caller_locals_stack.is_empty()
+        {
+            let raw_first = split_word(&rest).0;
+            let under_cmd = raw_first
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if under_cmd != "cmdlog" {
+                if let Some(ref mut cl) = self.cmd_log {
+                    if !cl.paused {
+                        use std::io::Write;
+                        let _ = writeln!(cl.file, "{raw_trimmed}");
+                        let _ = cl.file.flush();
+                    }
+                }
+            }
+        }
+
         let result = self.exec_command(&rest, quiet);
         if capture {
             self.last_rc = match &result {
@@ -1372,32 +1553,16 @@ impl Interpreter {
         let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
         self.options.quiet = quiet;
-        if !quiet && self.active_ado_ns.is_empty() {
+        if !quiet && self.active_ado_ns.is_empty() && self.caller_locals_stack.is_empty() {
             let trimmed_cmd = line.trim();
             if !trimmed_cmd.is_empty() {
-                self.results_buffer.push(format!(". {trimmed_cmd}"));
-            }
-            if !self.open_logs.is_empty() {
-                self.echo_to_open_logs(line);
+                self.output.borrow_mut().record_command_echo(trimmed_cmd);
             }
         }
         let result = self.exec_command_inner(line, quiet);
         self.options.quiet = saved_quiet;
         self.level = saved;
         result
-    }
-
-    #[inline(never)]
-    fn echo_to_open_logs(&self, line: &str) {
-        let trimmed_cmd = line.trim();
-        if !trimmed_cmd.is_empty() {
-            for path in self.open_logs.values() {
-                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-                    use std::io::Write;
-                    let _ = writeln!(f, ". {trimmed_cmd}");
-                }
-            }
-        }
     }
 
     fn exec_command_inner(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
@@ -4614,13 +4779,6 @@ impl Interpreter {
                 if !quiet {
                     let line = render_smcl(&rendered);
                     println!("{line}");
-                    self.results_buffer.push(line.clone());
-                    for path in self.open_logs.values() {
-                        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-                            use std::io::Write;
-                            let _ = writeln!(f, "{line}");
-                        }
-                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -4784,6 +4942,10 @@ impl Interpreter {
             }
             "log" => {
                 self.exec_log(rest)?;
+                Ok(Flow::Normal)
+            }
+            "cmdlog" => {
+                self.exec_cmdlog(rest)?;
                 Ok(Flow::Normal)
             }
             "notes" | "note" | "notes:" | "note:" => {
@@ -5467,6 +5629,9 @@ impl Interpreter {
         env.level = self.default_level;
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
+        env.linesize = self.linesize;
+        env.logtype = self.default_logtype.as_str();
+        env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
         env.allow_file_io = true;
@@ -5577,6 +5742,9 @@ impl Interpreter {
         env.level = self.default_level;
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
+        env.linesize = self.linesize;
+        env.logtype = self.default_logtype.as_str();
+        env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
         env.allow_file_io = true;
@@ -5764,6 +5932,8 @@ impl Interpreter {
             println!("    set dp              period");
             println!("    set linesize        {}", self.linesize);
             println!("    set pagesize        {}", self.pagesize);
+            println!("    set logtype         {}", self.default_logtype.as_str());
+            println!("    set logmsg          {}", if self.logmsg { "on" } else { "off" });
             println!("    set level           {}", coef_table::fmt_level(self.default_level));
             if let Some(cf) = coef_table::get_cformat() {
                 println!("    set cformat         {cf}");
@@ -5834,6 +6004,8 @@ impl Interpreter {
                     self.pagesize = 24;
                     self.linesize = 80;
                     self.default_level = 95.0;
+                    self.default_logtype = LogFormat::Smcl;
+                    self.logmsg = true;
                     coef_table::reset_display_settings();
                     println!("-> set more off");
                     println!("-> set linesize 80");
@@ -6160,7 +6332,7 @@ impl Interpreter {
             return Err(format!("file {} already exists", dst.display()));
         }
         let content = if src_raw.eq_ignore_ascii_case("@results") {
-            self.results_buffer.join("\n")
+            self.output.borrow().results_text()
         } else if src_raw.starts_with('@') {
             String::new()
         } else {
@@ -6221,7 +6393,7 @@ impl Interpreter {
             Some(ext)
         };
         let content = if raw.eq_ignore_ascii_case("@results") {
-            self.results_buffer.join("\n")
+            self.output.borrow().results_text()
         } else if raw.starts_with('@') {
             String::new()
         } else {
@@ -6361,7 +6533,32 @@ impl Interpreter {
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid set linesize value '{value}'")))?;
+                if !(40..=255).contains(&sz) {
+                    return Err(rc_err(198, "linesize must be between 40 and 255"));
+                }
                 self.linesize = sz;
+                Ok(())
+            }
+            "logtype" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "text" | "t" => self.default_logtype = LogFormat::Text,
+                    "smcl" | "s" => self.default_logtype = LogFormat::Smcl,
+                    _ => return Err(rc_err(198, format!("invalid set logtype value '{value}'"))),
+                }
+                Ok(())
+            }
+            "logmsg" => {
+                let (val, opts) = split_comma(value);
+                if !opts.trim().is_empty() {
+                    return Err(rc_err(198, format!("option {opts} not allowed")));
+                }
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "on" => self.logmsg = true,
+                    "off" => self.logmsg = false,
+                    _ => return Err(rc_err(198, format!("invalid set logmsg value '{value}'"))),
+                }
                 Ok(())
             }
             "httpproxy" => {
@@ -6587,7 +6784,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "trace" | "mem" | "memory" | "logtype"
+            "trace" | "mem" | "memory"
             | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
                 Ok(())

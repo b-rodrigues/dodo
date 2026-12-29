@@ -18,6 +18,7 @@ use crate::erm::{
 use crate::errors::rc_err;
 use crate::expression::evaluate;
 use crate::matrix::StataMatrix;
+use crate::output::println;
 use crate::regression::{
     chi2_sf, normal_cdf, normal_inv_cdf, FittedRegression, ModelKind, VceMode,
 };

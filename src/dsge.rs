@@ -20,6 +20,7 @@
 use std::collections::HashMap;
 
 use crate::mata::{svd_decomp, Mat};
+use crate::output::println;
 use crate::regression::{normal_cdf, normal_inv_cdf, solve_linear_system};
 
 // ---------------------------------------------------------------------------

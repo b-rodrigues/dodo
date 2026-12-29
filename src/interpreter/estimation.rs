@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 
 type GnbFitResult = Result<(Vec<f64>, f64, Vec<Vec<f64>>), String>;
 type GlsResult = Result<(Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>), String>;

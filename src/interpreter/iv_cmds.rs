@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::output::println;
 use crate::regression::{
     jacobi_eigen_symmetric, ln_normal_cdf, sandwich_matrix, solve_linear_system,
     t_inv_two_sided, t_two_sided_p, DesignTerm,

@@ -603,6 +603,22 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         syntax: "difmh varlist [if] [in], group(varname) [noyates maxp(#) items(varlist) level(#) ...]",
         manual_slug: "irtdifmh",
     },
+    HelpEntry {
+        name: "log",
+        aliases: &[],
+        section: "[R] log",
+        summary: "Echo session commands and output to a plain-text (or SMCL-banner) log file",
+        syntax: "log [query [name|_all]] | log using file [, replace append text smcl name(n) nomsg msg] | log off|on|close [name|_all]",
+        manual_slug: "rlog",
+    },
+    HelpEntry {
+        name: "cmdlog",
+        aliases: &[],
+        section: "[R] log",
+        summary: "Record only typed top-level commands to a plain-text file",
+        syntax: "cmdlog [query] | cmdlog using file [, replace append] | cmdlog off|on|close",
+        manual_slug: "rlog",
+    },
 ];
 
 pub fn lookup(topic: &str) -> Option<&'static HelpEntry> {
@@ -681,7 +697,7 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         ]),
         "set" => Some(&[
             "cformat", "checksum", "collect", "dp", "emptycells", "fvlabel", "fvwrap", "fvwrapon",
-            "graphics", "level", "linesize", "matafavor", "matadebug", "matalnum", "mataoptimize",
+            "graphics", "level", "linesize", "logmsg", "logtype", "matafavor", "matadebug", "matalnum", "mataoptimize",
             "matastrict", "matsize", "maxiter", "mem", "more", "niceness", "obs", "pagesize",
             "pformat", "processors", "rmsg", "rng", "rngstate", "rngstream", "scheme", "seed",
             "sformat", "showbaselevels", "showemptycells", "showomitted", "sortseed", "trace",
@@ -724,6 +740,7 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "teffects" => Some(&["aipw", "ipw", "ipwra", "nnmatch", "psmatch", "ra"]),
         "sts" => Some(&["generate", "graph", "list", "test"]),
         "log" => Some(&["close", "off", "on", "query", "using"]),
+        "cmdlog" => Some(&["close", "off", "on", "query", "using"]),
         "adopath" => Some(&["+", "++", "-", "describe"]),
         _ => None,
     }

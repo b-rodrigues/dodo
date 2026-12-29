@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 
 impl Interpreter {
 

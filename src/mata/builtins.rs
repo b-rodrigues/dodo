@@ -6,6 +6,7 @@ use super::interp::{Host, Mata};
 use super::ops;
 use super::value::{fix, is_miss, Mat, SMat, Value, MISSING};
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::regression::{chi2_sf, normal_cdf, normal_inv_cdf, t_inv_two_sided, t_two_sided_p};
 
 type R<T> = Result<T, String>;
@@ -3783,7 +3784,9 @@ impl Mata {
                 let fmt = text(name, v, 0)?;
                 let s = c_sprintf(&fmt, &vals[1..])?;
                 if !h.quiet() {
-                    eprint!("{}", crate::interpreter::render_smcl_pub(&s));
+                    let rendered = crate::interpreter::render_smcl_pub(&s);
+                    eprint!("{rendered}");
+                    crate::output::record_to_logs_only(&rendered);
                 }
                 Ok(Value::Void)
             }

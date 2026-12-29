@@ -3,6 +3,7 @@
 //! `bayesstats summary` after `bmacoefsample`.
 
 use super::*;
+use crate::output::{print, println};
 use crate::bma::{
     compute_ess_single, draw_coef_samples, fit_bma, fmt_commas_usize, fmt_stata_g,
     hpd_interval_sorted, quantile_sorted, render_bma_coefdensity_svg, render_bma_msize_svg,
@@ -203,7 +204,7 @@ fn get_row_mask(
     if let Some(in_s) = in_expr {
         let (lo, hi) = parse_in_range(in_s, n)?;
         for (i, m) in mask.iter_mut().enumerate() {
-            *m = i + 1 >= lo && i + 1 <= hi;
+            *m = i + 1 >= lo && i < hi;
         }
     }
     if let Some(cond) = if_expr {
@@ -298,12 +299,14 @@ fn eval_bma_design_on_rows(
     Ok((x_cols, ok_row))
 }
 
+type ExpandedBmaTerms = (Vec<BmaPredictor>, Vec<Vec<f64>>, Vec<f64>, Vec<usize>, bool);
+
 fn expand_bma_terms(
     interp: &Interpreter,
     raw_tokens: &[String],
     base_rows: &[usize],
     depvar: &str,
-) -> Result<(Vec<BmaPredictor>, Vec<Vec<f64>>, Vec<f64>, Vec<usize>, bool), String> {
+) -> Result<ExpandedBmaTerms, String> {
     let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(3, "no dataset loaded"))?;
     let dep_col = ds.column_index(depvar).map_err(|_| rc_err(111, format!("variable {depvar} not found")))?;
 
@@ -1352,8 +1355,8 @@ impl Interpreter {
                 continue;
             }
             let mut mu = res.b_mean[p];
-            for k in 0..p {
-                mu += res.b_mean[k] * x_cols[k][ri];
+            for (b, col) in res.b_mean.iter().zip(x_cols.iter()).take(p) {
+                mu += b * col[ri];
             }
             out_col[row_idx] = Cell::Number(mu);
         }

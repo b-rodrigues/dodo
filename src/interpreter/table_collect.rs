@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::coef_table::{fmt_g, fmt_int_commas, lookup_value_label};
 use super::*;
+use crate::output::println;
 
 // ---------------------------------------------------------------------------
 // Interpreter-scoped collection storage

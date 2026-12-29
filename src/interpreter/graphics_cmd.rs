@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::println;
 
 pub(super) type KdensityResult = Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String>;
 type ChartResult = Result<(String, usize, f64, f64, f64, usize, usize, usize), String>;

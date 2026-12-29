@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::dataset::Dataset;
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::regression::chi2_sf;
 use crate::rng::Mt64;
 
@@ -16,6 +17,14 @@ use super::{
 };
 
 type FitVceResult = (Vec<f64>, Vec<Vec<f64>>, Vec<f64>);
+type MissingOkSample = (
+    Vec<f64>,
+    Vec<f64>,
+    Vec<Vec<f64>>,
+    Vec<Vec<f64>>,
+    Vec<Vec<f64>>,
+    Option<Vec<usize>>,
+);
 
 fn symmetrize_lower(mat: &mut [Vec<f64>]) {
     for a in 1..mat.len() {
@@ -172,6 +181,7 @@ fn parse_cluster_ids_local(
     Ok((out, map.len()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_missingok_rows(
     ds: &Dataset,
     base_rows: &[usize],
@@ -1509,14 +1519,7 @@ pub fn run_inference(
 
         // For `missingok`, expand the final estimation sample to all `base_rows` non-missing on selected controls/instruments.
         let final_rows_owned: Vec<usize>;
-        let (y_f, offset_f, ctrl_f, inst_f, voi_f, cids_f_owned): (
-            Vec<f64>,
-            Vec<f64>,
-            Vec<Vec<f64>>,
-            Vec<Vec<f64>>,
-            Vec<Vec<f64>>,
-            Option<Vec<usize>>,
-        );
+        let (y_f, offset_f, ctrl_f, inst_f, voi_f, cids_f_owned): MissingOkSample;
         let (nf, y_ref, offset_ref, ctrl_ref, inst_ref, voi_ref, cids_ref) = if meta.missingok
             && !meta.base_rows.is_empty()
         {
@@ -2028,14 +2031,7 @@ pub fn run_inference(
 
         // Determine final evaluation sample (expanded under `missingok` to include rows non-missing on selected controls/instruments).
         let final_rows_owned: Vec<usize>;
-        let (y_f, offset_f, ctrl_f, inst_f, voi_f, cids_f_owned): (
-            Vec<f64>,
-            Vec<f64>,
-            Vec<Vec<f64>>,
-            Vec<Vec<f64>>,
-            Vec<Vec<f64>>,
-            Option<Vec<usize>>,
-        );
+        let (y_f, offset_f, ctrl_f, inst_f, voi_f, cids_f_owned): MissingOkSample;
         let (nf, y_ref, offset_ref, ctrl_ref, inst_ref, voi_ref, cids_ref, final_folds_all) =
             if meta.missingok && !meta.base_rows.is_empty() {
                 final_rows_owned = build_missingok_rows(

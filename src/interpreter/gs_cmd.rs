@@ -13,6 +13,7 @@ use crate::gs::svg::render_bounds_svg;
 use crate::gs::GsReturnBundle;
 use super::parse_paren_option;
 use crate::interpreter::{split_comma, split_option_tokens, split_word, Interpreter};
+use crate::output::println;
 
 struct CommonGsOpts {
     alpha: f64,
@@ -956,6 +957,7 @@ mod tests {
             max_loop_iters: 1_000_000,
             timeout_secs: None,
             adopath: Vec::new(),
+            no_profile: false,
         })
     }
 

@@ -7,6 +7,8 @@
 //! (`bmastats lps`), jointness measures (`bmastats jointness`), and SVG
 //! renderers for `bmagraph`.
 
+#![allow(clippy::needless_range_loop)]
+
 use crate::rng::Mt64;
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -63,7 +65,7 @@ pub fn fmt_commas_usize(n: usize) -> String {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, &b) in bytes.iter().enumerate() {
-        if i > 0 && (bytes.len() - i) % 3 == 0 {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(b as char);
@@ -627,6 +629,7 @@ pub fn heredity_valid(mask: u128, predictors: &[BmaPredictor], heredity: BmaHere
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_submodel(
     mask: u128,
     n: usize,
@@ -904,7 +907,7 @@ pub fn fit_bma(
                     }
                 }
             }
-            if !in_burn && (it - opts.burnin) % opts.thinning == 0 {
+            if !in_burn && (it - opts.burnin).is_multiple_of(opts.thinning) {
                 *freqs.entry(cur_mask).or_insert(0) += 1;
             }
         }
@@ -1170,7 +1173,7 @@ pub fn render_bma_coefdensity_svg(
 ) -> String {
     let k = indices.len().max(1);
     let cols = if k <= 1 { 1 } else if k <= 4 { 2 } else { 3 };
-    let rows = (k + cols - 1) / cols;
+    let rows = k.div_ceil(cols);
     let pw = 360.0;
     let ph = 240.0;
     let w = pw * cols as f64;

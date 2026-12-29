@@ -15,6 +15,7 @@ use crate::fin::{
     std_t_quantile, CapmResult, FinVceSpec, FinWeightKind, HacKernel, PortfolioMethod, ReturnKind,
 };
 use crate::matrix::{resolve_matrix, StataMatrix};
+use crate::output::println;
 use crate::regression::{expand_rhs_design_with_cons, normal_cdf, normal_inv_cdf, t_inv_cdf, t_two_sided_p, DesignTerm};
 use crate::ts_models::{diff_grid, fit_arch, fit_arima, fit_ewma, integrate_grid, var_normal_z, ArchDist};
 

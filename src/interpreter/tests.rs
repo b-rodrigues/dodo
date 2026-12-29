@@ -379,6 +379,7 @@ fn recursive_do_file_fails_with_nesting_error() {
         max_loop_iters: 1_000_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     let error = interpreter
         .run_file(&target.join("rec.do"))
@@ -424,6 +425,7 @@ fn runs_intro_cleaning_script_and_preserves_cleaning_rules() {
         max_loop_iters: 1_000_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     interpreter
         .run_file(&target.join("code/02_cleaning_missings.do"))
@@ -473,6 +475,7 @@ fn classroom_interpreter(workdir: PathBuf) -> Interpreter {
         max_loop_iters: 1_000_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     interpreter.dataset = Some(dataset);
     interpreter
@@ -1311,6 +1314,7 @@ fn fuzz_interpreter() -> Interpreter {
         max_loop_iters: 1_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     })
 }
 
@@ -4410,6 +4414,7 @@ fn snapshot_dta_preserves_dirty_flag_and_state() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
 
     let snap = dir.join("snap.dta");
@@ -4470,6 +4475,7 @@ fn pr11_review_regression_fixes() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
 
     // 1. `input` with existing variable name must error with r(110) and preserve data.
@@ -4799,6 +4805,7 @@ assert v_direct == 200 in 1
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     small_interp
         .exec_snippet("clear\ninput a b\n1 10\n2 20\n3 30\n4 40\nend\nsave u_cross.dta, replace\n")
@@ -4859,6 +4866,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         ia_sym
             .exec_snippet("clear\ninput td\n20000\n20001\nend\n")
@@ -4901,6 +4909,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         let mut iy = Interpreter::new(RunOptions {
             workdir: dir_y.clone(),
@@ -4914,6 +4923,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         ix.exec_snippet("bcal load sharedcal\n").unwrap();
         iy.exec_snippet("bcal load sharedcal\n").unwrap();
@@ -4952,6 +4962,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         ib.exec_snippet("clear\ninput td\n0\n300000\nend\n").unwrap();
         let e_rng = ib
@@ -4978,6 +4989,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         ib.exec_snippet("clear\ninput td\n20000\n20001\nend\n").unwrap();
         let e_gen = ib
@@ -5068,6 +5080,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 10000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         ic.exec_snippet(
             "clear\nset obs 5000\ngen td = td(01jan2020) + mod(_n - 1, 1000)\ngen bd = bofd(\"perfcal\", td)\n",
@@ -5125,6 +5138,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         let err = iu.exec_snippet("unzipfile corrupt.zip, replace\n").unwrap_err();
         assert!(err.contains("zip") || err.contains("checksum") || err.contains("CRC"), "unexpected error: {err}");
@@ -5151,6 +5165,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         icb.exec_snippet("clear\nset obs 15000\ngen cont = _n * 1.25\ncodebook cont\n")
             .unwrap();
@@ -5170,6 +5185,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         im.exec_snippet(
             "clear\ninput id x\n1 .\nend\nsave extmiss_using.dta, replace\nclear\ninput id x\n1 .a\nend\nmerge 1:1 id using extmiss_using.dta, update\n",
@@ -5206,6 +5222,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         ivl.exec_snippet(
             "clear\ninput a\n1\n2\n3\nend\nvl set, categorical(10)\nreplace a = 1.5 in 1\ngen b = _n\nvl set, update\n",
@@ -5229,6 +5246,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         im.exec_snippet(
             "clear\ninput id seq\n1 1\n1 2\n2 1\n2 2\n10 1\nend\nsave m1m_using.dta, replace\nclear\ninput id bar\n1 11\n2 12\n20 18\nend\nmerge 1:m id using m1m_using.dta\n",
@@ -5257,6 +5275,7 @@ assert v_direct == 200 in 1
             max_loop_iters: 1000,
             timeout_secs: None,
             adopath: Vec::new(),
+        no_profile: false,
         });
         // 1:1 _n with using longer and overlapping column update (x1 overlaps and conflicts; ov updates)
         im.exec_snippet(
@@ -5876,6 +5895,7 @@ fn review_round_premerge_fixes() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     assert!(sandboxed.run_repl_do(outside.to_str().unwrap()).is_err());
     assert!(!sandboxed.scalars.contains_key("leaked"));
@@ -6048,6 +6068,7 @@ fn review_round_deep_pass_fixes() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     let err_dct = sandboxed.exec_snippet("infile using escape.dct, clear\n").unwrap_err();
     assert_eq!(crate::errors::split_rc(&err_dct).1, Some(603));
@@ -6148,6 +6169,7 @@ fn deep_review_pr12_final_regressions() {
         max_loop_iters: 100_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     i1.exec_snippet("collect create c1\nset collect_double off\n").unwrap();
     let mut i2 = Interpreter::new(RunOptions {
@@ -6162,6 +6184,7 @@ fn deep_review_pr12_final_regressions() {
         max_loop_iters: 100_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     i2.exec_snippet("assert c(collect_double) == \"on\"\n").unwrap();
     i1.exec_snippet("collect set c1\nassert c(collect_double) == \"off\"\n").unwrap();
@@ -6310,6 +6333,7 @@ fn post_pr12_review_regressions() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
 
     // 1. `dyngen` expands local/global macros in `by_prefix`, body `update`, and `} if ...`.
@@ -6486,6 +6510,7 @@ fn expr_file_io_sandbox_and_modes() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
 
     // Relative write, read, append, overwrite protection
@@ -6565,6 +6590,7 @@ fn batch3_string_unicode_regex_functions() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     it.exec_snippet(
         r#"
@@ -6634,6 +6660,7 @@ fn fn_pr_review_regressions() {
         max_loop_iters: 1000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
 
     it.exec_snippet(
@@ -7189,6 +7216,7 @@ fn fin_review_bcal_sandbox_and_lower_severity_polish() {
         max_loop_iters: 10_000,
         timeout_secs: None,
         adopath: Vec::new(),
+        no_profile: false,
     });
     assert!(its.exec_snippet("bcal webcopy _nyse").unwrap_err().contains("603"));
 
@@ -7564,4 +7592,82 @@ fn h2o_commands_report_unimplemented_without_shadowing_user_programs() {
     .unwrap();
 
     fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn logging_cmdlog_settings_and_profile_do() {
+    let dir = temp_dir("logging_unit");
+    fs::create_dir_all(&dir).unwrap();
+    let mut it = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: false,
+        username: "tester".to_string(),
+        quiet: false,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 1000,
+        max_loop_iters: 1000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+        no_profile: false,
+    });
+
+    it.exec_snippet(
+        "assert c(linesize) == 80\n\
+         assert c(logtype) == \"smcl\"\n\
+         assert c(logmsg) == \"on\"\n\
+         set linesize 100\n\
+         assert c(linesize) == 100\n\
+         capture set linesize 10\n\
+         assert _rc == 198\n\
+         set logtype text, permanently\n\
+         assert c(logtype) == \"text\"\n\
+         set logmsg off\n\
+         assert c(logmsg) == \"off\"\n\
+         set logmsg on\n\
+         assert strlen(c(current_date)) >= 10\n\
+         assert strlen(c(current_time)) == 8\n",
+    )
+    .unwrap();
+
+    it.exec_snippet(
+        "log using myrun, replace\n\
+         assert r(type) == \"text\"\n\
+         assert r(status) == \"on\"\n\
+         set obs 3\n\
+         gen x = _n * 10\n\
+         summarize x\n\
+         log off\n\
+         assert r(status) == \"off\"\n\
+         display \"HIDDEN_WHILE_PAUSED\"\n\
+         log on\n\
+         assert r(status) == \"on\"\n\
+         display \"VISIBLE_AFTER_RESUME\"\n\
+         log query\n\
+         assert r(status) == \"on\"\n\
+         log close\n\
+         assert r(status) == \"off\"\n\
+         capture log close\n\
+         assert _rc == 606\n",
+    )
+    .unwrap();
+
+    let log_text = fs::read_to_string(dir.join("myrun.log")).unwrap();
+    assert!(log_text.contains("log type:  text"));
+    assert!(log_text.contains(". summarize x"));
+    assert!(log_text.contains("Variable        Obs        Mean"), "got:\n{log_text}");
+    assert!(log_text.contains("paused on:"));
+    assert!(log_text.contains("resumed on:"));
+    assert!(!log_text.contains("HIDDEN_WHILE_PAUSED"));
+    assert!(log_text.contains("VISIBLE_AFTER_RESUME"));
+    assert!(log_text.contains("closed on:"));
+    assert!(!log_text.contains("{smcl}"));
+
+    fs::write(dir.join("profile.do"), "global FROM_PROFILE 123\n").unwrap();
+    let found = it.run_profile().unwrap();
+    assert_eq!(found, Some(dir.join("profile.do")));
+    it.exec_snippet("assert \"$FROM_PROFILE\" == \"123\"\n").unwrap();
+
+    fs::remove_dir_all(&dir).ok();
 }

@@ -2,6 +2,7 @@
 //! `_coef_table`, `_coef_table_header`, and `ereturn post/matrix`.
 
 use super::*;
+use crate::output::println;
 use std::cell::RefCell;
 
 thread_local! {

@@ -3,8 +3,11 @@
 //! - `bayes: var`, `bayesvarstable`, `bayesfcast compute|graph`, `bayesirf create|table|ctable|graph|cgraph|ograph`
 //! - `bayes: dsge`, `bayes: dsgenl`
 
+#![allow(clippy::needless_range_loop)]
+
 use super::bayes_cmds::*;
 use super::*;
+use crate::output::println;
 use crate::bayes::*;
 use crate::rng::Mt64;
 

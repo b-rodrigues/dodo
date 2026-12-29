@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::regression::{
     chi2_sf, invert_matrix, normal_cdf, normal_inv_cdf, sandwich_matrix, solve_linear_system,
     t_inv_cdf, t_two_sided_p,

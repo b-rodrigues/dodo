@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dta::stata::dta::variable_type::VariableType;
 
 use super::*;
+use crate::output::println;
 use crate::choice::{
     build_logit_param_layout, build_probit_cov_matrix, build_probit_factor_matrix, cell_to_key,
     clear_cm_settings, collect_alt_levels, compute_model_wald, count_mix_cov_params,

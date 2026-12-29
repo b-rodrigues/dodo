@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use crate::distributions::{gammaptail, ibetatail};
+use crate::output::println;
 use crate::regression::{
     digamma, inv_mills, invert_matrix, jacobi_eigen_symmetric, ln_gamma, ln_normal_cdf, normal_cdf,
     solve_linear_system, solve_ols_qr, DesignTerm, VceMode,
