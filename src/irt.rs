@@ -346,10 +346,14 @@ pub struct IrtFittedModel {
     #[allow(dead_code)]
     pub full_ilog: Vec<(f64, bool)>,
     pub sample_mask: Vec<bool>, // length = total_rows
+    #[allow(dead_code)]
     pub obs_rows: Vec<usize>,
+    #[allow(dead_code)]
     pub obs_group: Vec<usize>,
     /// Encoded responses `obs_idx -> item_idx -> Option<usize>` (0..n_cats-1).
+    #[allow(dead_code)]
     pub obs_resp: Vec<Vec<Option<usize>>>,
+    #[allow(dead_code)]
     pub obs_weights: Vec<f64>,
     pub level: f64,
     #[allow(dead_code)]
@@ -857,9 +861,18 @@ fn adapt_patterns(
                 pat.adapt_sd = (1.0 / neg_hz).sqrt().clamp(0.05, 5.0);
             }
             IrtIntMethod::MvagHermite => {
-                let mut amu = 0.0;
-                let mut asd = 1.0;
-                // First few iterations start from prior (0, 1), matching Stata's MVAGHQ.
+                // Warm-start from previous (adapt_mu, adapt_sd), falling back to (0, 1) if non-finite.
+                let mut amu = if pat.adapt_mu.is_finite() {
+                    pat.adapt_mu.clamp(-10.0, 10.0)
+                } else {
+                    0.0
+                };
+                let mut asd = if pat.adapt_sd.is_finite() && (0.05..=5.0).contains(&pat.adapt_sd) {
+                    pat.adapt_sd
+                } else {
+                    1.0
+                };
+                let mut did_reset = false;
                 for _ in 0..30 {
                     for k in 0..q {
                         let xk = gh_x[k];
@@ -881,6 +894,15 @@ fn adapt_patterns(
                         let z = amu + asd * gh_x[k];
                         let dz = z - nmu;
                         nvar += wk * dz * dz;
+                    }
+                    if !lse.is_finite() || !nmu.is_finite() || !nvar.is_finite() {
+                        amu = 0.0;
+                        asd = 1.0;
+                        if !did_reset {
+                            did_reset = true;
+                            continue;
+                        }
+                        break;
                     }
                     let nsd = nvar.max(1e-6).sqrt().clamp(0.05, 5.0);
                     let diff = (nmu - amu).abs() + (nsd - asd).abs();
@@ -920,12 +942,20 @@ fn eval_objective(
     let mut hess = if need_hess { vec![vec![0.0; n_free]; n_free] } else { Vec::new() };
 
     let mut lterms = vec![0.0; q];
-    let mut z_nodes = vec![0.0; q];
-    let mut gq_list: Vec<Vec<(usize, f64)>> = Vec::with_capacity(q);
-    let mut hq_list: Vec<Vec<(usize, usize, f64)>> = Vec::with_capacity(q);
-    let mut touched = vec![false; n_free];
-    let mut touched_idx = Vec::new();
-    let mut eg = vec![0.0; n_free];
+    let mut gq_list: Vec<Vec<(usize, f64)>> = if need_grad {
+        (0..q).map(|_| Vec::new()).collect()
+    } else {
+        Vec::new()
+    };
+    let mut hq_list: Vec<Vec<(usize, usize, f64)>> = if need_grad && need_hess {
+        (0..q).map(|_| Vec::new()).collect()
+    } else {
+        Vec::new()
+    };
+    let mut slot_pos: Vec<usize> = vec![usize::MAX; n_free];
+    let mut touched_idx: Vec<usize> = Vec::with_capacity(n_free);
+    let mut eg: Vec<f64> = vec![0.0; n_free];
+    let mut g_node: Vec<f64> = Vec::with_capacity(n_free);
 
     for pat in patterns {
         if pat.weight == 0.0 || pat.obs_items.is_empty() {
@@ -948,16 +978,11 @@ fn eval_objective(
         let asd = pat.adapt_sd;
         let log_asd = asd.ln();
 
-        if need_grad {
-            gq_list.clear();
-            hq_list.clear();
-        }
         touched_idx.clear();
 
         for k in 0..q {
             let xk = gh_x[k];
             let z = amu + asd * xk;
-            z_nodes[k] = z;
             let th = mu_g + sd_g * z;
             let mut ll_k = 0.0;
             if !need_grad {
@@ -965,12 +990,15 @@ fn eval_objective(
                     ll_k += eval_item_derivs(&instances[inst_idx], y, th, psi, false).ll;
                 }
             } else {
-                let mut g_map: Vec<(usize, f64)> = Vec::new();
-                let mut h_map: Vec<(usize, usize, f64)> = Vec::new();
+                let g_map = &mut gq_list[k];
+                g_map.clear();
                 let mut g_th_sum = 0.0;
                 let mut h_th_sum = 0.0;
                 let dth_dlv = 0.5 * sd_g * z;
                 let d2th_dlv2 = 0.25 * sd_g * z;
+                if need_hess {
+                    hq_list[k].clear();
+                }
                 for &(inst_idx, y) in &pat.obs_items {
                     let dr = eval_item_derivs(&instances[inst_idx], y, th, psi, true);
                     ll_k += dr.ll;
@@ -979,13 +1007,14 @@ fn eval_objective(
                     for &(sl, val) in &dr.grad_slots {
                         if let SlotState::Free(d) = slots[sl].state {
                             g_map.push((d, val));
-                            if !touched[d] {
-                                touched[d] = true;
+                            if slot_pos[d] == usize::MAX {
+                                slot_pos[d] = touched_idx.len();
                                 touched_idx.push(d);
                             }
                         }
                     }
                     if need_hess {
+                        let h_map = &mut hq_list[k];
                         for &(sa, sb, val) in &dr.hess_ss {
                             if let (SlotState::Free(da), SlotState::Free(db)) =
                                 (slots[sa].state, slots[sb].state)
@@ -1007,30 +1036,26 @@ fn eval_objective(
                 }
                 if let Some(dmu) = mu_free {
                     g_map.push((dmu, g_th_sum));
-                    if !touched[dmu] {
-                        touched[dmu] = true;
+                    if slot_pos[dmu] == usize::MAX {
+                        slot_pos[dmu] = touched_idx.len();
                         touched_idx.push(dmu);
                     }
                     if need_hess {
-                        h_map.push((dmu, dmu, h_th_sum));
+                        hq_list[k].push((dmu, dmu, h_th_sum));
                     }
                 }
                 if let Some(dlv) = lv_free {
                     g_map.push((dlv, g_th_sum * dth_dlv));
-                    if !touched[dlv] {
-                        touched[dlv] = true;
+                    if slot_pos[dlv] == usize::MAX {
+                        slot_pos[dlv] = touched_idx.len();
                         touched_idx.push(dlv);
                     }
                     if need_hess {
-                        h_map.push((dlv, dlv, h_th_sum * dth_dlv * dth_dlv + g_th_sum * d2th_dlv2));
+                        hq_list[k].push((dlv, dlv, h_th_sum * dth_dlv * dth_dlv + g_th_sum * d2th_dlv2));
                         if let Some(dmu) = mu_free {
-                            h_map.push((dmu, dlv, h_th_sum * dth_dlv));
+                            hq_list[k].push((dmu, dlv, h_th_sum * dth_dlv));
                         }
                     }
-                }
-                gq_list.push(g_map);
-                if need_hess {
-                    hq_list.push(h_map);
                 }
             }
             lterms[k] = log_w[k] + log_asd + 0.5 * xk * xk - 0.5 * z * z + ll_k;
@@ -1055,23 +1080,25 @@ fn eval_objective(
             if need_hess {
                 // Louis identity: H_u = E[H_q] + E[g_q g_q^T] - E[g_q] E[g_q]^T
                 let w_pat = pat.weight;
+                let n_touched = touched_idx.len();
                 for k in 0..q {
                     let wk = (lterms[k] - lse).exp();
                     let w_k = w_pat * wk;
-                    // Consolidate g_q for this node into dense slice over touched_idx
-                    let mut g_node = vec![0.0; touched_idx.len()];
+                    g_node.clear();
+                    g_node.resize(n_touched, 0.0);
                     for &(d, val) in &gq_list[k] {
-                        if let Some(pos) = touched_idx.iter().position(|&x| x == d) {
+                        let pos = slot_pos[d];
+                        if pos != usize::MAX {
                             g_node[pos] += val;
                         }
                     }
-                    for i in 0..touched_idx.len() {
+                    for i in 0..n_touched {
                         let di = touched_idx[i];
                         let gi = g_node[i];
                         if gi == 0.0 {
                             continue;
                         }
-                        for j in i..touched_idx.len() {
+                        for j in i..n_touched {
                             let dj = touched_idx[j];
                             let gj = g_node[j];
                             if gj == 0.0 {
@@ -1092,10 +1119,10 @@ fn eval_objective(
                         }
                     }
                 }
-                for i in 0..touched_idx.len() {
+                for i in 0..n_touched {
                     let di = touched_idx[i];
                     let egi = eg[di];
-                    for j in i..touched_idx.len() {
+                    for j in i..n_touched {
                         let dj = touched_idx[j];
                         let egj = eg[dj];
                         let dec = w_pat * egi * egj;
@@ -1107,23 +1134,20 @@ fn eval_objective(
                 }
             }
             for &d in &touched_idx {
-                touched[d] = false;
+                slot_pos[d] = usize::MAX;
             }
         }
     }
     (total_ll, grad, hess)
 }
 
-/// Evaluate per-observation score vectors (`n_obs x n_free`) at optimum.
+/// Evaluate unweighted per-observation free-parameter score vectors (`n_rows x n_free`) at optimum.
 #[allow(clippy::too_many_arguments)]
 fn eval_obs_scores(
     obs_group: &[usize],
-    obs_resp: &[Vec<Option<usize>>],
-    obs_weights: &[f64],
     obs_to_pat: &[usize],
     patterns: &[UniquePattern],
     instances: &[IrtInstance],
-    inst_lookup: &HashMap<(usize, usize), usize>,
     slots: &[IrtParamSlot],
     n_free: usize,
     psi: &[f64],
@@ -1132,12 +1156,12 @@ fn eval_obs_scores(
     gh_x: &[f64],
     gh_w: &[f64],
 ) -> Vec<Vec<f64>> {
-    // Compute score per unique pattern, then scatter weighted by obs_weight / pat_weight
+    // Compute unweighted score per unique pattern, then scatter to observations.
     let q = gh_x.len();
     let log_w: Vec<f64> = gh_w.iter().map(|&w| w.max(1e-300).ln()).collect();
     let mut pat_scores: Vec<Vec<f64>> = Vec::with_capacity(patterns.len());
     let mut lterms = vec![0.0; q];
-    let mut gq_list: Vec<Vec<(usize, f64)>> = Vec::with_capacity(q);
+    let mut gq_list: Vec<Vec<(usize, f64)>> = (0..q).map(|_| Vec::new()).collect();
 
     for pat in patterns {
         let mut sc = vec![0.0; n_free];
@@ -1161,13 +1185,13 @@ fn eval_obs_scores(
         let amu = pat.adapt_mu;
         let asd = pat.adapt_sd;
         let log_asd = asd.ln();
-        gq_list.clear();
         for k in 0..q {
             let xk = gh_x[k];
             let z = amu + asd * xk;
             let th = mu_g + sd_g * z;
             let mut ll_k = 0.0;
-            let mut g_map = Vec::new();
+            let g_map = &mut gq_list[k];
+            g_map.clear();
             let mut g_th_sum = 0.0;
             for &(inst_idx, y) in &pat.obs_items {
                 let dr = eval_item_derivs(&instances[inst_idx], y, th, psi, true);
@@ -1185,7 +1209,6 @@ fn eval_obs_scores(
             if let Some(dlv) = lv_free {
                 g_map.push((dlv, g_th_sum * 0.5 * sd_g * z));
             }
-            gq_list.push(g_map);
             lterms[k] = log_w[k] + log_asd + 0.5 * xk * xk - 0.5 * z * z + ll_k;
         }
         let lse = logsumexp(&lterms);
@@ -1198,15 +1221,8 @@ fn eval_obs_scores(
         pat_scores.push(sc);
     }
 
-    let _ = (obs_resp, inst_lookup);
-    obs_group
-        .iter()
-        .enumerate()
-        .map(|(r, _)| {
-            let pid = obs_to_pat[r];
-            let w = obs_weights[r];
-            pat_scores[pid].iter().map(|&v| w * v).collect()
-        })
+    (0..obs_group.len())
+        .map(|r| pat_scores[obs_to_pat[r]].clone())
         .collect()
 }
 
@@ -1382,10 +1398,16 @@ fn parse_cns_param(raw: &str) -> Result<(String, usize), String> {
 // ---------------------------------------------------------------------------
 
 pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
-    let n_obs = opts.obs_rows.len();
-    if n_obs == 0 {
+    let n_rows = opts.obs_rows.len();
+    if n_rows == 0 {
         return Err("no observations".to_string());
     }
+    let is_fw = opts.wtype == "fweight";
+    let n_obs: usize = if is_fw {
+        opts.weights.iter().sum::<f64>().round() as usize
+    } else {
+        n_rows
+    };
     let n_groups = opts.group_values.len().max(1);
     let n_items = opts.item_names.len();
     if n_items == 0 {
@@ -1394,13 +1416,13 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
 
     // 1. Collect sorted categories and response counts for each item.
     let mut items: Vec<IrtItemMeta> = Vec::with_capacity(n_items);
-    let mut obs_resp: Vec<Vec<Option<usize>>> = vec![vec![None; n_items]; n_obs];
+    let mut obs_resp: Vec<Vec<Option<usize>>> = vec![vec![None; n_items]; n_rows];
     for i in 0..n_items {
         let mut uniq = Vec::new();
-        let mut count = 0usize;
-        for r in 0..n_obs {
+        let mut count_w = 0.0_f64;
+        for r in 0..n_rows {
             if let Some(v) = opts.raw_responses[r][i] {
-                count += 1;
+                count_w += if is_fw { opts.weights[r] } else { 1.0 };
                 if !uniq.iter().any(|&u: &f64| (u - v).abs() < 1e-12) {
                     uniq.push(v);
                 }
@@ -1413,7 +1435,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                 opts.item_names[i]
             ));
         }
-        for r in 0..n_obs {
+        for r in 0..n_rows {
             if let Some(v) = opts.raw_responses[r][i] {
                 if let Some(k) = uniq.iter().position(|&u| (u - v).abs() < 1e-12) {
                     obs_resp[r][i] = Some(k);
@@ -1423,7 +1445,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
         items.push(IrtItemMeta {
             name: opts.item_names[i].clone(),
             categories: uniq,
-            n_obs: count,
+            n_obs: count_w.round() as usize,
         });
     }
 
@@ -1465,12 +1487,13 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
     }
 
     // Group observation counts
-    let mut n_group_obs = vec![0usize; n_groups];
-    for &g in &opts.obs_group {
+    let mut n_group_obs_f = vec![0.0_f64; n_groups];
+    for (r, &g) in opts.obs_group.iter().enumerate() {
         if g < n_groups {
-            n_group_obs[g] += 1;
+            n_group_obs_f[g] += if is_fw { opts.weights[r] } else { 1.0 };
         }
     }
+    let n_group_obs: Vec<usize> = n_group_obs_f.into_iter().map(|v| v.round() as usize).collect();
 
     // 2. Build parameter slots & instances.
     let mut slots: Vec<IrtParamSlot> = Vec::new();
@@ -1987,6 +2010,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
     let (mut patterns, obs_to_pat) =
         build_unique_patterns(&opts.obs_group, &obs_resp, &opts.weights, &inst_lookup);
     let (gh_x, gh_w) = gauss_hermite_standard_normal(opts.intpoints);
+    let tot_w: f64 = opts.weights.iter().sum::<f64>().max(1.0);
 
     // 4. Starting values.
     let mut psi = vec![0.0; p_total];
@@ -2004,7 +2028,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
             for inst in &instances {
                 let mut counts = vec![0.0; inst.n_cats];
                 let mut total_w = 0.0;
-                for r in 0..n_obs {
+                for r in 0..n_rows {
                     if opts.obs_group[r] == inst.group_idx {
                         if let Some(y) = obs_resp[r][inst.item_idx] {
                             counts[y] += opts.weights[r];
@@ -2143,7 +2167,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                 }
                 for it in 1..=max_fe_it {
                     let gnorm = cur_g.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-                    if gnorm < 1e-6 {
+                    if gnorm / tot_w < 1e-8 {
                         break;
                     }
                     let mut neg_h = vec![vec![0.0; n_fe]; n_fe];
@@ -2191,7 +2215,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                             &patterns, &instances, &fe_slots, n_fe, &trial_psi,
                             &group_mean_slots, &group_lnvar_slots, &gh0_x, &gh0_w, false, false,
                         );
-                        if tll.is_finite() && tll >= cur_ll - 1e-9 {
+                        if tll.is_finite() && tll >= cur_ll - 1e-11 * (1.0 + cur_ll.abs()) {
                             best_ll = tll;
                             best_phi = tp;
                             best_psi = trial_psi.clone();
@@ -2226,11 +2250,10 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
 
             // Initialize slopes (`alpha_slots`) via standardized total-score covariance (ivloadings).
             if matches!(opts.startvalues, IrtStartValues::IvLoadings { .. }) {
-                let tot_w: f64 = opts.weights.iter().sum::<f64>().max(1.0);
                 let has_nrm = instances.iter().any(|inst| inst.model == IrtModelKind::Nrm);
                 let z_scores: Vec<f64> = if !has_nrm {
-                    let mut scores = vec![0.0; n_obs];
-                    for r in 0..n_obs {
+                    let mut scores = vec![0.0; n_rows];
+                    for r in 0..n_rows {
                         let mut s = 0.0;
                         let mut c = 0.0;
                         for i in 0..n_items {
@@ -2254,10 +2277,10 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         if is_item_nrm {
                             let k_cats = item.categories.len();
                             for k in 1..k_cats {
-                                let mut col = vec![0.0; n_obs];
+                                let mut col = vec![0.0; n_rows];
                                 let mut sw = 0.0;
                                 let mut sum_x = 0.0;
-                                for r in 0..n_obs {
+                                for r in 0..n_rows {
                                     if let Some(y) = obs_resp[r][i] {
                                         let w = opts.weights[r];
                                         let xv = if y == k { 1.0 } else { 0.0 };
@@ -2271,7 +2294,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                                 }
                                 let mu = sum_x / sw;
                                 let mut var = 0.0;
-                                for r in 0..n_obs {
+                                for r in 0..n_rows {
                                     if obs_resp[r][i].is_some() {
                                         let d = col[r] - mu;
                                         var += opts.weights[r] * d * d;
@@ -2281,7 +2304,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                                 if sd < 1e-8 {
                                     continue;
                                 }
-                                for r in 0..n_obs {
+                                for r in 0..n_rows {
                                     if obs_resp[r][i].is_some() {
                                         col[r] = (col[r] - mu) / sd;
                                     } else {
@@ -2291,10 +2314,10 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                                 x_cols.push(col);
                             }
                         } else {
-                            let mut col = vec![0.0; n_obs];
+                            let mut col = vec![0.0; n_rows];
                             let mut sw = 0.0;
                             let mut sum_x = 0.0;
-                            for r in 0..n_obs {
+                            for r in 0..n_rows {
                                 if let Some(y) = obs_resp[r][i] {
                                     let w = opts.weights[r];
                                     let xv = y as f64;
@@ -2308,7 +2331,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                             }
                             let mu = sum_x / sw;
                             let mut var = 0.0;
-                            for r in 0..n_obs {
+                            for r in 0..n_rows {
                                 if obs_resp[r][i].is_some() {
                                     let d = col[r] - mu;
                                     var += opts.weights[r] * d * d;
@@ -2318,7 +2341,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                             if sd < 1e-8 {
                                 continue;
                             }
-                            for r in 0..n_obs {
+                            for r in 0..n_rows {
                                 if obs_resp[r][i].is_some() {
                                     col[r] = (col[r] - mu) / sd;
                                 } else {
@@ -2329,13 +2352,13 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         }
                     }
                     let m = x_cols.len();
-                    let mut z = vec![0.0; n_obs];
+                    let mut z = vec![0.0; n_rows];
                     if m > 0 {
                         let mut c_mat = vec![vec![0.0; m]; m];
                         for a in 0..m {
                             for b in a..m {
                                 let mut s = 0.0;
-                                for r in 0..n_obs {
+                                for r in 0..n_rows {
                                     s += opts.weights[r] * x_cols[a][r] * x_cols[b][r];
                                 }
                                 let v = s / tot_w;
@@ -2350,8 +2373,8 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                                 best_k = k;
                             }
                         }
-                        let mut scores = vec![0.0; n_obs];
-                        for r in 0..n_obs {
+                        let mut scores = vec![0.0; n_rows];
+                        for r in 0..n_rows {
                             let mut acc = 0.0;
                             for a in 0..m {
                                 acc += x_cols[a][r] * evecs[a][best_k];
@@ -2360,7 +2383,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         }
                         let mean_s: f64 = scores.iter().zip(opts.weights.iter()).map(|(s, w)| s * w).sum::<f64>() / tot_w;
                         let sd_s: f64 = (scores.iter().zip(opts.weights.iter()).map(|(s, w)| w * (s - mean_s).powi(2)).sum::<f64>() / tot_w).sqrt().max(1e-6);
-                        for r in 0..n_obs {
+                        for r in 0..n_rows {
                             z[r] = (scores[r] - mean_s) / sd_s;
                         }
                         let has_non_nrm = instances.iter().any(|inst| inst.model != IrtModelKind::Nrm);
@@ -2371,7 +2394,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                                     let mut sw = 0.0;
                                     let mut sy = 0.0;
                                     let mut syz = 0.0;
-                                    for r in 0..n_obs {
+                                    for r in 0..n_rows {
                                         if opts.obs_group[r] == inst.group_idx {
                                             if let Some(y) = obs_resp[r][inst.item_idx] {
                                                 let w = opts.weights[r];
@@ -2394,7 +2417,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                             for inst in &instances {
                                 let mut m_z = vec![0.0; inst.n_cats];
                                 let mut w_c = vec![0.0; inst.n_cats];
-                                for r in 0..n_obs {
+                                for r in 0..n_rows {
                                     if opts.obs_group[r] == inst.group_idx {
                                         if let Some(y) = obs_resp[r][inst.item_idx] {
                                             m_z[y] += opts.weights[r] * z[r];
@@ -2426,7 +2449,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         // Estimate per-category log-odds slope vs base category 0 using weighted correlation with z_scores
                         let mut m_z = vec![0.0; inst.n_cats];
                         let mut w_c = vec![0.0; inst.n_cats];
-                        for r in 0..n_obs {
+                        for r in 0..n_rows {
                             if opts.obs_group[r] == inst.group_idx {
                                 if let Some(y) = obs_resp[r][inst.item_idx] {
                                     m_z[y] += opts.weights[r] * z_scores[r];
@@ -2451,7 +2474,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         let mut syz = 0.0;
                         let mut syy = 0.0;
                         let mut szz = 0.0;
-                        for r in 0..n_obs {
+                        for r in 0..n_rows {
                             if opts.obs_group[r] == inst.group_idx {
                                 if let Some(y) = obs_resp[r][inst.item_idx] {
                                     let w = opts.weights[r];
@@ -2643,7 +2666,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                     &trial_patterns, &instances, &slots, n_free, &trial_psi,
                     &group_mean_slots, &group_lnvar_slots, &gh_x, &gh_w, false, false,
                 );
-                if tll.is_finite() && tll >= cur_ll - 1e-9 {
+                if tll.is_finite() && tll >= cur_ll - 1e-10 * (1.0 + cur_ll.abs()) {
                     best_ll = tll;
                     best_phi = tp;
                     best_psi = trial_psi.clone();
@@ -2655,8 +2678,44 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
             }
 
             if !accepted {
-                // If already very close to stationary point, treat as converged!
-                if g_inf < 1e-3 || newton_dec.abs() < 1e-4 {
+                // Near stationarity, MVAGHQ re-adaptation noise can reject tiny steps.
+                // Try a frozen-node backtracking pass and accept if re-adapted LL holds.
+                let mut f_alpha = 1.0_f64;
+                for _ in 0..10 {
+                    let mut tp: Vec<f64> = phi.iter().zip(step.iter()).map(|(p, s)| p + f_alpha * s).collect();
+                    clamp_free_bounds(&slots, &instances, &mut tp);
+                    fill_psi_from_free(&slots, &tp, &mut trial_psi);
+                    if !check_grm_ordered(&instances, &trial_psi) {
+                        f_alpha *= 0.5;
+                        continue;
+                    }
+                    let (fll, _, _) = eval_objective(
+                        &patterns, &instances, &slots, n_free, &trial_psi,
+                        &group_mean_slots, &group_lnvar_slots, &gh_x, &gh_w, false, false,
+                    );
+                    if fll.is_finite() && fll > cur_ll {
+                        let mut trial_patterns = patterns.clone();
+                        adapt_patterns(&mut trial_patterns, &instances, &trial_psi, &group_mean_slots, &group_lnvar_slots, &gh_x, &gh_w, opts.intmethod);
+                        let (tll_re, _, _) = eval_objective(
+                            &trial_patterns, &instances, &slots, n_free, &trial_psi,
+                            &group_mean_slots, &group_lnvar_slots, &gh_x, &gh_w, false, false,
+                        );
+                        if tll_re.is_finite() && tll_re >= cur_ll - 1e-7 * (1.0 + cur_ll.abs()) {
+                            best_ll = tll_re;
+                            best_phi = tp;
+                            best_psi = trial_psi.clone();
+                            best_patterns = trial_patterns;
+                            accepted = true;
+                            break;
+                        }
+                    }
+                    f_alpha *= 0.5;
+                }
+            }
+
+            if !accepted {
+                // If already very close to stationary point (scale-invariant), treat as converged.
+                if (g_inf / tot_w) < 1e-6 || (newton_dec.abs() / tot_w) < 1e-7 || g_inf < 1e-3 || newton_dec.abs() < 1e-4 {
                     converged = true;
                 }
                 break;
@@ -2686,9 +2745,13 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
             }
 
             let ng_inf = cur_grad.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            let ng_scaled = ng_inf / tot_w;
+            let nr_scaled = newton_dec.abs() / tot_w;
             if (step_rel <= opts.tolerance && dll_rel <= opts.ltolerance)
-                || (dll_rel <= 1e-10 && ng_inf <= 1e-4)
-                || (newton_dec.abs() <= opts.nrtolerance && !not_concave && ng_inf <= 1e-3)
+                || (dll_rel <= 1e-10 && ng_scaled <= 1e-7)
+                || (!not_concave
+                    && (nr_scaled <= opts.nrtolerance * 1e-3 || newton_dec.abs() <= opts.nrtolerance)
+                    && ng_scaled <= 1e-6)
             {
                 // One final MVAGHQ re-adaptation polish to ensure stationary fixed point
                 adapt_patterns(&mut patterns, &instances, &psi, &group_mean_slots, &group_lnvar_slots, &gh_x, &gh_w, opts.intmethod);
@@ -2768,12 +2831,9 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
     } else {
         let scores = eval_obs_scores(
             &opts.obs_group,
-            &obs_resp,
-            &opts.weights,
             &obs_to_pat,
             &patterns,
             &instances,
-            &inst_lookup,
             &slots,
             n_free,
             &psi,
@@ -2785,28 +2845,52 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
         let mut meat = vec![vec![0.0; n_free]; n_free];
         match opts.vce_mode.as_str() {
             "robust" => {
-                for sc in &scores {
-                    for i in 0..n_free {
-                        for j in i..n_free {
-                            let add = sc[i] * sc[j];
-                            meat[i][j] += add;
-                            if i != j {
-                                meat[j][i] += add;
+                if is_fw {
+                    // Frequency weights represent w_r independent identical observations:
+                    // meat = sum_r w_r g_r g_r^T with scale N_f / (N_f - 1).
+                    for (r, gr) in scores.iter().enumerate() {
+                        let w = opts.weights[r];
+                        for i in 0..n_free {
+                            let wi = w * gr[i];
+                            for j in i..n_free {
+                                let add = wi * gr[j];
+                                meat[i][j] += add;
+                                if i != j {
+                                    meat[j][i] += add;
+                                }
                             }
                         }
                     }
+                    let scale = if n_obs > 1 { (n_obs as f64) / ((n_obs - 1) as f64) } else { 1.0 };
+                    sandwich_matrix(&v_free_oim, &meat, scale)
+                } else {
+                    for (r, gr) in scores.iter().enumerate() {
+                        let w = opts.weights[r];
+                        for i in 0..n_free {
+                            let si = w * gr[i];
+                            for j in i..n_free {
+                                let sj = w * gr[j];
+                                let add = si * sj;
+                                meat[i][j] += add;
+                                if i != j {
+                                    meat[j][i] += add;
+                                }
+                            }
+                        }
+                    }
+                    let scale = if n_rows > 1 { (n_rows as f64) / ((n_rows - 1) as f64) } else { 1.0 };
+                    sandwich_matrix(&v_free_oim, &meat, scale)
                 }
-                let scale = if n_obs > 1 { (n_obs as f64) / ((n_obs - 1) as f64) } else { 1.0 };
-                sandwich_matrix(&v_free_oim, &meat, scale)
             }
             "cluster" => {
                 let cids = opts.cluster_ids.as_deref().unwrap_or(&[]);
                 let mut sums: HashMap<i64, Vec<f64>> = HashMap::new();
-                for (r, sc) in scores.iter().enumerate() {
+                for (r, gr) in scores.iter().enumerate() {
+                    let w = opts.weights[r];
                     let cid = cids.get(r).copied().unwrap_or(r as i64);
                     let entry = sums.entry(cid).or_insert_with(|| vec![0.0; n_free]);
                     for d in 0..n_free {
-                        entry[d] += sc[d];
+                        entry[d] += w * gr[d];
                     }
                 }
                 let g_cnt = sums.len();
@@ -2830,13 +2914,14 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                 let psu_opt = opts.svy.as_ref().and_then(|s| s.psu.as_deref());
                 // Group scores by (stratum, psu)
                 let mut by_strata: BTreeMap<i64, HashMap<i64, Vec<f64>>> = BTreeMap::new();
-                for (r, sc) in scores.iter().enumerate() {
+                for (r, gr) in scores.iter().enumerate() {
+                    let w = opts.weights[r];
                     let st = strata_opt.and_then(|v| v.get(r).copied()).unwrap_or(1);
                     let pu = psu_opt.and_then(|v| v.get(r).copied()).unwrap_or(r as i64);
                     let psu_map = by_strata.entry(st).or_default();
                     let entry = psu_map.entry(pu).or_insert_with(|| vec![0.0; n_free]);
                     for d in 0..n_free {
-                        entry[d] += sc[d];
+                        entry[d] += w * gr[d];
                     }
                 }
                 for psu_map in by_strata.values() {
@@ -3630,6 +3715,7 @@ pub struct LatentPred {
     pub se: Vec<f64>,
 }
 
+#[allow(dead_code)]
 pub fn predict_latent(
     model: &IrtFittedModel,
     ebmodes: bool,
@@ -3637,11 +3723,38 @@ pub fn predict_latent(
     maxiter: usize,
     tol: f64,
 ) -> LatentPred {
+    predict_latent_for_data(
+        model,
+        &model.obs_group,
+        &model.obs_resp,
+        ebmodes,
+        intpoints,
+        maxiter,
+        tol,
+    )
+}
+
+pub fn predict_latent_for_data(
+    model: &IrtFittedModel,
+    obs_group: &[usize],
+    obs_resp: &[Vec<Option<usize>>],
+    ebmodes: bool,
+    intpoints: Option<usize>,
+    maxiter: usize,
+    tol: f64,
+) -> LatentPred {
+    if obs_group.is_empty() {
+        return LatentPred {
+            theta: Vec::new(),
+            se: Vec::new(),
+        };
+    }
     let q = intpoints.unwrap_or(model.n_quad).max(1);
     let (gh_x, gh_w) = gauss_hermite_standard_normal(q);
     let log_w: Vec<f64> = gh_w.iter().map(|&w| w.max(1e-300).ln()).collect();
+    let unit_w = vec![1.0; obs_group.len()];
     let (mut patterns, obs_to_pat) =
-        build_unique_patterns(&model.obs_group, &model.obs_resp, &model.obs_weights, &model.inst_lookup);
+        build_unique_patterns(obs_group, obs_resp, &unit_w, &model.inst_lookup);
     if !ebmodes {
         adapt_patterns(
             &mut patterns, &model.instances, &model.psi,
@@ -3861,43 +3974,86 @@ pub fn solve_tcc_theta(
     Some(0.5 * (lo + hi))
 }
 
-/// Compute per-observation parameter scores (`n_obs x P` matching `e(b)` columns).
+/// Compute unweighted per-observation parameter scores (`n_rows x P` matching `e(b)` columns).
+#[allow(dead_code)]
 pub fn predict_scores(model: &IrtFittedModel) -> Vec<Vec<f64>> {
+    predict_scores_for_data(model, &model.obs_group, &model.obs_resp)
+}
+
+/// Compute unweighted per-observation per-slot parameter scores (`n_rows x P` matching `e(b)` columns).
+/// For `var(Theta)` slots (`is_ln_var == true`), applies chain rule `d ell / d sigma^2 = (1 / sigma^2) * d ell / d ln(sigma^2)`.
+pub fn predict_scores_for_data(
+    model: &IrtFittedModel,
+    obs_group: &[usize],
+    obs_resp: &[Vec<Option<usize>>],
+) -> Vec<Vec<f64>> {
+    let p_total = model.slots.len();
+    if obs_group.is_empty() {
+        return Vec::new();
+    }
+    let unit_w = vec![1.0; obs_group.len()];
     let (mut patterns, obs_to_pat) =
-        build_unique_patterns(&model.obs_group, &model.obs_resp, &model.obs_weights, &model.inst_lookup);
-    let (gh_x, gh_w) = gauss_hermite_standard_normal(model.n_quad);
+        build_unique_patterns(obs_group, obs_resp, &unit_w, &model.inst_lookup);
+    let q = model.n_quad.max(1);
+    let (gh_x, gh_w) = gauss_hermite_standard_normal(q);
+    let log_w: Vec<f64> = gh_w.iter().map(|&w| w.max(1e-300).ln()).collect();
     adapt_patterns(
         &mut patterns, &model.instances, &model.psi,
         &model.group_mean_slots, &model.group_lnvar_slots, &gh_x, &gh_w, model.intmethod,
     );
-    let free_scores = eval_obs_scores(
-        &model.obs_group,
-        &model.obs_resp,
-        &model.obs_weights,
-        &obs_to_pat,
-        &patterns,
-        &model.instances,
-        &model.inst_lookup,
-        &model.slots,
-        model.n_free,
-        &model.psi,
-        &model.group_mean_slots,
-        &model.group_lnvar_slots,
-        &gh_x,
-        &gh_w,
-    );
-    let p_total = model.slots.len();
-    free_scores
-        .into_iter()
-        .map(|sc| {
-            let mut row = vec![0.0; p_total];
-            for (s, sl) in model.slots.iter().enumerate() {
-                if let SlotState::Free(d) = sl.state {
-                    row[s] = sc[d];
+
+    let mut pat_scores: Vec<Vec<f64>> = Vec::with_capacity(patterns.len());
+    let mut lterms = vec![0.0; q];
+    let mut gq_slots: Vec<Vec<(usize, f64)>> = (0..q).map(|_| Vec::new()).collect();
+
+    for pat in &patterns {
+        let mut sc_slot = vec![0.0; p_total];
+        if pat.obs_items.is_empty() {
+            pat_scores.push(sc_slot);
+            continue;
+        }
+        let g = pat.group_idx;
+        let smu = model.group_mean_slots[g];
+        let slv = model.group_lnvar_slots[g];
+        let mu_g = model.psi[smu];
+        let sd_g = (0.5 * model.psi[slv]).exp();
+        let amu = pat.adapt_mu;
+        let asd = pat.adapt_sd;
+        let log_asd = asd.ln();
+        for k in 0..q {
+            let xk = gh_x[k];
+            let z = amu + asd * xk;
+            let th = mu_g + sd_g * z;
+            let mut ll_k = 0.0;
+            let g_map = &mut gq_slots[k];
+            g_map.clear();
+            let mut g_th_sum = 0.0;
+            for &(inst_idx, y) in &pat.obs_items {
+                let dr = eval_item_derivs(&model.instances[inst_idx], y, th, &model.psi, true);
+                ll_k += dr.ll;
+                g_th_sum += dr.g_theta;
+                for &(sl, val) in &dr.grad_slots {
+                    g_map.push((sl, val));
                 }
             }
-            row
-        })
+            // Group latent mean and variance (chain rule from ln(sigma_g^2) to sigma_g^2):
+            // d ell / d sigma_g^2 = (1 / sigma_g^2) * (g_th_sum * 0.5 * sd_g * z) = g_th_sum * 0.5 * z / sd_g
+            g_map.push((smu, g_th_sum));
+            g_map.push((slv, g_th_sum * 0.5 * z / sd_g.max(1e-12)));
+            lterms[k] = log_w[k] + log_asd + 0.5 * xk * xk - 0.5 * z * z + ll_k;
+        }
+        let lse = logsumexp(&lterms);
+        for k in 0..q {
+            let wk = (lterms[k] - lse).exp();
+            for &(sl, val) in &gq_slots[k] {
+                sc_slot[sl] += wk * val;
+            }
+        }
+        pat_scores.push(sc_slot);
+    }
+
+    (0..obs_group.len())
+        .map(|r| pat_scores[obs_to_pat[r]].clone())
         .collect()
 }
 
@@ -3988,6 +4144,39 @@ fn fit_binary_logit_ll(x: &[Vec<f64>], y: &[f64], w: &[f64]) -> Result<f64, Stri
     Ok(ll_prev)
 }
 
+fn validate_dif_binary(
+    item_names: &[String],
+    y_cols: &[Vec<f64>],
+    grp: &[f64],
+    item_valid_masks: &[Vec<bool>],
+) -> Result<(), String> {
+    let mut has_0 = false;
+    let mut has_1 = false;
+    for &g in grp {
+        if (g - 0.0).abs() <= 1e-12 {
+            has_0 = true;
+        } else if (g - 1.0).abs() <= 1e-12 {
+            has_1 = true;
+        } else {
+            return Err("group variable must take values 0 and 1".to_string());
+        }
+    }
+    if !(has_0 && has_1) {
+        return Err("group variable must contain both 0 and 1".to_string());
+    }
+    for (i, nm) in item_names.iter().enumerate() {
+        for r in 0..grp.len() {
+            if item_valid_masks[i][r] {
+                let y = y_cols[i][r];
+                if (y - 0.0).abs() > 1e-12 && (y - 1.0).abs() > 1e-12 {
+                    return Err(format!("item variable {nm} must take values 0 and 1"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_diflogistic(
     cmdline: String,
@@ -4003,6 +4192,7 @@ pub fn run_diflogistic(
     item_valid_masks: &[Vec<bool>],
     n_total: usize,
 ) -> Result<DifResult, String> {
+    validate_dif_binary(&item_names, y_cols, grp, item_valid_masks)?;
     let mut rows = Vec::with_capacity(item_names.len());
     let mut n_per_item = Vec::with_capacity(item_names.len());
     for i in 0..item_names.len() {
@@ -4071,6 +4261,7 @@ pub fn run_difmh(
     yates: bool,
     level: f64,
 ) -> Result<DifResult, String> {
+    validate_dif_binary(&item_names, y_cols, grp, item_valid_masks)?;
     let alpha = (1.0 - level / 100.0).clamp(1e-6, 0.999999);
     let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
     let mut rows = Vec::with_capacity(item_names.len());
@@ -4269,6 +4460,236 @@ mod tests {
                         - eval_item_derivs(&inst, y, th, &pm, false).ll) / (2.0 * eps);
                     assert!((gval - fd).abs() < 1e-6, "{kind:?} y={y} slot={sl} g={gval} vs {fd}");
                 }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_synthetic_opts(
+        model: IrtModelKind,
+        groupvar: Option<String>,
+        group_values: Vec<f64>,
+        obs_group: Vec<usize>,
+        raw_responses: Vec<Vec<Option<f64>>>,
+        weights: Vec<f64>,
+        wtype: &str,
+        vce_mode: &str,
+    ) -> IrtFitOptions {
+        let n_rows = raw_responses.len();
+        let n_items = raw_responses[0].len();
+        let item_names: Vec<String> = (1..=n_items).map(|i| format!("q{i}")).collect();
+        let group_labels = if groupvar.is_some() {
+            group_values.iter().map(|v| format!("g{v}")).collect()
+        } else {
+            vec![String::new()]
+        };
+        IrtFitOptions {
+            is_hybrid: false,
+            equations: vec![IrtEquationSpec {
+                group_value: None,
+                model,
+                items: item_names.clone(),
+                constraints: Vec::new(),
+                sepguessing: false,
+                gsepguessing: false,
+            }],
+            groupvar,
+            group_values,
+            group_labels,
+            obs_group,
+            listwise: false,
+            intmethod: IrtIntMethod::MvagHermite,
+            intpoints: 11,
+            startvalues: IrtStartValues::IvLoadings { iterate: None },
+            noestimate: false,
+            dnumerical: false,
+            maxiter: 100,
+            tolerance: 1e-7,
+            ltolerance: 1e-8,
+            nrtolerance: 1e-6,
+            log: false,
+            vce_mode: vce_mode.to_string(),
+            cluster_ids: None,
+            clustvar: None,
+            svy: None,
+            weights,
+            wtype: wtype.to_string(),
+            wexp: String::new(),
+            from_overrides: HashMap::new(),
+            from_vec: None,
+            item_names,
+            raw_responses,
+            obs_rows: (0..n_rows).collect(),
+            total_rows: n_rows,
+            level: 95.0,
+            quiet: true,
+            cmdline: String::new(),
+        }
+    }
+
+    fn synthetic_binary_patterns() -> (Vec<Vec<Option<f64>>>, Vec<usize>, Vec<f64>) {
+        // 16 distinct 4-item response patterns across 2 groups with varied frequencies
+        let mut resp = Vec::new();
+        let mut grp = Vec::new();
+        let mut fw = Vec::new();
+        let freqs: [f64; 16] = [
+            6.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 5.0,
+            4.0, 1.0, 2.0, 3.0, 2.0, 3.0, 4.0, 7.0,
+        ];
+        for (idx, &f) in freqs.iter().enumerate() {
+            let r: Vec<Option<f64>> = (0..4)
+                .map(|b| Some(((idx >> b) & 1) as f64))
+                .collect();
+            resp.push(r.clone());
+            grp.push(0);
+            fw.push(f);
+            resp.push(r);
+            grp.push(1);
+            fw.push((freqs[(idx + 5) % 16] + 1.0).max(1.0));
+        }
+        (resp, grp, fw)
+    }
+
+    #[test]
+    fn predict_scores_matches_finite_diff_1pl_and_multigroup() {
+        let (resp_all, grp_all, fw_all) = synthetic_binary_patterns();
+        // Single-group 1PL: verify per-item slope scores are distinct and match per-slot FD
+        let resp_1g: Vec<_> = resp_all.iter().step_by(2).cloned().collect();
+        let grp_1g = vec![0usize; resp_1g.len()];
+        let fw_1g: Vec<_> = fw_all.iter().step_by(2).copied().collect();
+        let opts_1pl = make_synthetic_opts(
+            IrtModelKind::OnePl, None, vec![0.0], grp_1g, resp_1g, fw_1g.clone(), "fweight", "oim",
+        );
+        let m1 = fit_irt(&opts_1pl).expect("1PL fit");
+        let sc1 = predict_scores_for_data(&m1, &m1.obs_group, &m1.obs_resp);
+        let (gh_x, gh_w) = gauss_hermite_standard_normal(m1.n_quad);
+        let (mut pats, obs_to_pat) = build_unique_patterns(
+            &m1.obs_group, &m1.obs_resp, &vec![1.0; m1.obs_group.len()], &m1.inst_lookup,
+        );
+        adapt_patterns(&mut pats, &m1.instances, &m1.psi, &m1.group_mean_slots, &m1.group_lnvar_slots, &gh_x, &gh_w, m1.intmethod);
+        let log_w: Vec<f64> = gh_w.iter().map(|&w| w.max(1e-300).ln()).collect();
+        let obs_ll_at = |pid: usize, psi: &[f64]| -> f64 {
+            let pat = &pats[pid];
+            let g = pat.group_idx;
+            let mu_g = psi[m1.group_mean_slots[g]];
+            let sd_g = (0.5 * psi[m1.group_lnvar_slots[g]]).exp();
+            let mut lterms = vec![0.0; gh_x.len()];
+            for k in 0..gh_x.len() {
+                let xk = gh_x[k];
+                let z = pat.adapt_mu + pat.adapt_sd * xk;
+                let th = mu_g + sd_g * z;
+                let (ll_k, _, _) = eval_pattern_theta(pat, &m1.instances, psi, th, false);
+                lterms[k] = log_w[k] + pat.adapt_sd.ln() + 0.5 * xk * xk - 0.5 * z * z + ll_k;
+            }
+            logsumexp(&lterms)
+        };
+        let eps = 1e-6;
+        // Pick row 0 (0,0,0,0) and row 15 (1,1,1,1): alpha slots must match FD and differ across items
+        let a_slots: Vec<usize> = m1.instances.iter().map(|x| x.alpha_slots[0]).collect();
+        let mut weighted_a_sum = 0.0;
+        for (r, sc) in sc1.iter().enumerate() {
+            for &sa in &a_slots {
+                weighted_a_sum += fw_1g[r] * sc[sa];
+            }
+        }
+        assert!(weighted_a_sum.abs() < 1e-3, "1PL weighted slope score sum = {weighted_a_sum}");
+        let mut saw_distinct = false;
+        for r in [1usize, 3usize] {
+            let pid = obs_to_pat[r];
+            let vals: Vec<f64> = a_slots.iter().map(|&sa| sc1[r][sa]).collect();
+            if vals.iter().any(|&v| (v - vals[0]).abs() > 1e-4) {
+                saw_distinct = true;
+            }
+            for s in 0..m1.slots.len() {
+                if m1.slots[s].is_ln_var {
+                    continue;
+                }
+                let mut pp = m1.psi.clone(); pp[s] += eps;
+                let mut pm = m1.psi.clone(); pm[s] -= eps;
+                let fd = (obs_ll_at(pid, &pp) - obs_ll_at(pid, &pm)) / (2.0 * eps);
+                assert!((sc1[r][s] - fd).abs() < 1e-5, "1PL r={r} slot={s}: {} vs fd={fd}", sc1[r][s]);
+            }
+        }
+        assert!(saw_distinct, "1PL per-item slope scores should not all be identical");
+
+        // Multi-group 2PL: verify focal var(Theta) score matches FD wrt sigma_1^2 (chain rule!)
+        let opts_mg = make_synthetic_opts(
+            IrtModelKind::TwoPl, Some("grp".to_string()), vec![0.0, 1.0], grp_all, resp_all, fw_all, "fweight", "oim",
+        );
+        let mg = fit_irt(&opts_mg).expect("MG 2PL fit");
+        let sc_mg = predict_scores_for_data(&mg, &mg.obs_group, &mg.obs_resp);
+        let (mut pats_g, obs_to_pat_g) = build_unique_patterns(
+            &mg.obs_group, &mg.obs_resp, &vec![1.0; mg.obs_group.len()], &mg.inst_lookup,
+        );
+        adapt_patterns(&mut pats_g, &mg.instances, &mg.psi, &mg.group_mean_slots, &mg.group_lnvar_slots, &gh_x, &gh_w, mg.intmethod);
+        let slv1 = mg.group_lnvar_slots[1];
+        let var1 = mg.psi[slv1].exp();
+        let r_focal = mg.obs_group.iter().position(|&g| g == 1).unwrap();
+        let pid_g = obs_to_pat_g[r_focal];
+        let eval_var = |v: f64| -> f64 {
+            let mut psi = mg.psi.clone();
+            psi[slv1] = v.ln();
+            let pat = &pats_g[pid_g];
+            let mu_g = psi[mg.group_mean_slots[1]];
+            let sd_g = (0.5 * psi[slv1]).exp();
+            let mut lterms = vec![0.0; gh_x.len()];
+            for k in 0..gh_x.len() {
+                let xk = gh_x[k];
+                let z = pat.adapt_mu + pat.adapt_sd * xk;
+                let th = mu_g + sd_g * z;
+                let (ll_k, _, _) = eval_pattern_theta(pat, &mg.instances, &psi, th, false);
+                lterms[k] = log_w[k] + pat.adapt_sd.ln() + 0.5 * xk * xk - 0.5 * z * z + ll_k;
+            }
+            logsumexp(&lterms)
+        };
+        let eps_v = 1e-6 * var1.max(1.0);
+        let fd_v = (eval_var(var1 + eps_v) - eval_var(var1 - eps_v)) / (2.0 * eps_v);
+        assert!(
+            (sc_mg[r_focal][slv1] - fd_v).abs() < 1e-5,
+            "MG var(Theta) score {} vs fd_v={fd_v} (var1={var1})",
+            sc_mg[r_focal][slv1]
+        );
+    }
+
+    #[test]
+    fn fweight_replication_equivalence() {
+        let (resp_all, _, fw_all) = synthetic_binary_patterns();
+        let resp_fw: Vec<_> = resp_all.iter().step_by(2).cloned().collect();
+        let fw: Vec<_> = fw_all.iter().step_by(2).copied().collect();
+        let grp_fw = vec![0usize; resp_fw.len()];
+
+        // Expanded unweighted dataset
+        let mut resp_exp = Vec::new();
+        let mut grp_exp = Vec::new();
+        let mut w_exp = Vec::new();
+        for (r, &f) in fw.iter().enumerate() {
+            for _ in 0..(f.round() as usize) {
+                resp_exp.push(resp_fw[r].clone());
+                grp_exp.push(0);
+                w_exp.push(1.0);
+            }
+        }
+        let expected_n = resp_exp.len();
+
+        for vce in ["oim", "robust"] {
+            let m_fw = fit_irt(&make_synthetic_opts(
+                IrtModelKind::TwoPl, None, vec![0.0], grp_fw.clone(), resp_fw.clone(), fw.clone(), "fweight", vce,
+            )).expect("fw fit");
+            let m_ex = fit_irt(&make_synthetic_opts(
+                IrtModelKind::TwoPl, None, vec![0.0], grp_exp.clone(), resp_exp.clone(), w_exp.clone(), "", vce,
+            )).expect("expanded fit");
+            assert_eq!(m_fw.n_obs, expected_n);
+            assert_eq!(m_ex.n_obs, expected_n);
+            assert_eq!(m_fw.n_group_obs, vec![expected_n]);
+            for i in 0..4 {
+                assert_eq!(m_fw.items[i].n_obs, expected_n);
+            }
+            assert!((m_fw.ll - m_ex.ll).abs() < 1e-6, "vce={vce} ll {} vs {}", m_fw.ll, m_ex.ll);
+            for s in 0..m_fw.eb.len() {
+                assert!((m_fw.eb[s] - m_ex.eb[s]).abs() < 1e-5, "vce={vce} eb[{s}] {} vs {}", m_fw.eb[s], m_ex.eb[s]);
+            }
+            for s in 0..m_fw.ev.len() {
+                assert!((m_fw.ev[s] - m_ex.ev[s]).abs() < 1e-5, "vce={vce} ev[{s}] {} vs {}", m_fw.ev[s], m_ex.ev[s]);
             }
         }
     }

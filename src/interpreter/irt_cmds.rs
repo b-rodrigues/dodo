@@ -16,16 +16,16 @@ use crate::graphics::{parse_stata_color, parse_stata_lpattern, parse_stata_lwidt
 use crate::irt::{
     build_r_table_data, eval_instance_bcc, eval_instance_expected_score, eval_instance_info,
     eval_instance_prob, eval_instance_xb, fit_irt, format_cat, gauss_hermite_standard_normal,
-    predict_latent, predict_scores, run_diflogistic, run_difmh, solve_tcc_theta, DifResult,
-    IrtConstraint, IrtEquationSpec, IrtFitOptions, IrtFittedModel, IrtIntMethod, IrtModelKind,
-    IrtParamKind, IrtReportRow, IrtStartValues, IrtSvySpec, SlotState,
+    predict_latent_for_data, predict_scores_for_data, run_diflogistic, run_difmh, solve_tcc_theta,
+    DifResult, IrtConstraint, IrtEquationSpec, IrtFitOptions, IrtFittedModel, IrtIntMethod,
+    IrtModelKind, IrtParamKind, IrtReportRow, IrtStartValues, IrtSvySpec, SlotState,
 };
 use crate::matrix::StataMatrix;
 use crate::regression::{normal_cdf, normal_inv_cdf, FittedRegression, ModelKind, VceMode};
 
 use super::parser::{
-    parse_paren_option, split_comma, split_names, split_option_tokens, split_qualifiers,
-    split_word, strip_quotes,
+    parse_numlist, parse_paren_option, split_comma, split_names, split_option_tokens,
+    split_qualifiers, split_word, strip_quotes,
 };
 use super::Interpreter;
 
@@ -202,24 +202,49 @@ fn extract_paren_groups(s: &str) -> Result<(Vec<String>, String), String> {
     Ok((groups, s[i..].trim().to_string()))
 }
 
+fn normalize_leading_dots(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    let mut in_q = false;
+    let mut prev: Option<char> = None;
+    for ch in raw.chars() {
+        if ch == '"' {
+            in_q = !in_q;
+            out.push(ch);
+            prev = Some(ch);
+            continue;
+        }
+        if !in_q && ch == '.' && !prev.is_some_and(|p| p.is_ascii_digit()) {
+            out.push('0');
+        }
+        out.push(ch);
+        prev = Some(ch);
+    }
+    out
+}
+
 /// Parse a numlist like `-3/3`, `-1.96 0 1.96`, `0(0.5)2`, `2 4 6 7.5`.
 fn parse_irt_numlist(raw: &str) -> Vec<f64> {
+    let norm = normalize_leading_dots(raw);
+    if let Ok(elems) = parse_numlist(&norm) {
+        return elems
+            .into_iter()
+            .filter_map(|e| e.parse::<f64>().ok().filter(|v| v.is_finite()))
+            .collect();
+    }
     let mut out = Vec::new();
-    for tok in raw.split_whitespace() {
-        if let Some((a_s, b_s)) = tok.split_once('/') {
-            if let (Ok(a), Ok(b)) = (a_s.trim().parse::<f64>(), b_s.trim().parse::<f64>()) {
-                let step = if b >= a { 1.0 } else { -1.0 };
-                let mut cur = a;
-                let mut guard = 0;
-                while ((step > 0.0 && cur <= b + 1e-9) || (step < 0.0 && cur >= b - 1e-9)) && guard < 1000 {
-                    out.push(cur);
-                    cur += step;
-                    guard += 1;
-                }
-                continue;
-            }
+    for tok in norm.split_whitespace() {
+        if tok.starts_with('"') {
+            continue;
         }
-        if let Ok(v) = tok.parse::<f64>() {
+        if let Ok(elems) = parse_numlist(tok) {
+            for e in elems {
+                if let Ok(v) = e.parse::<f64>() {
+                    if v.is_finite() {
+                        out.push(v);
+                    }
+                }
+            }
+        } else if let Ok(v) = tok.parse::<f64>() {
             if v.is_finite() {
                 out.push(v);
             }
@@ -308,24 +333,56 @@ fn glob_match(pat: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-/// Extract optional `[fw|iw|pw=expr]` weight clause from main command string.
+/// Extract optional `[fw|iw|pw|aw=expr]` weight clause from main command string.
 fn extract_weight_clause(main: &str) -> (String, Option<(String, String)>) {
-    if let (Some(lb), Some(rb)) = (main.find('['), main.rfind(']')) {
-        if rb > lb {
+    let bytes = main.as_bytes();
+    let mut i = 0usize;
+    let mut in_q = false;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_q = !in_q;
+            i += 1;
+            continue;
+        }
+        if !in_q && bytes[i] == b'[' {
+            let lb = i;
+            let Some(rel_rb) = main[lb + 1..].find(']') else {
+                break;
+            };
+            let rb = lb + 1 + rel_rb;
             let inside = main[lb + 1..rb].trim();
             if let Some((wt, we)) = inside.split_once('=') {
                 let wt_l = wt.trim().to_ascii_lowercase();
-                if matches!(wt_l.as_str(), "fw" | "fweight" | "fweights" | "iw" | "iweight" | "iweights" | "pw" | "pweight" | "pweights") {
+                if matches!(
+                    wt_l.as_str(),
+                    "fw" | "fweight"
+                        | "fweights"
+                        | "iw"
+                        | "iweight"
+                        | "iweights"
+                        | "pw"
+                        | "pweight"
+                        | "pweights"
+                        | "aw"
+                        | "aweight"
+                        | "aweights"
+                ) {
                     let norm_wt = match &wt_l[..2] {
                         "fw" => "fweight",
                         "iw" => "iweight",
+                        "aw" => "aweight",
                         _ => "pweight",
                     };
-                    let cleaned = format!("{} {}", main[..lb].trim(), main[rb + 1..].trim()).trim().to_string();
+                    let cleaned = format!("{} {}", main[..lb].trim(), main[rb + 1..].trim())
+                        .trim()
+                        .to_string();
                     return (cleaned, Some((norm_wt.to_string(), we.trim().to_string())));
                 }
             }
+            i = rb + 1;
+            continue;
         }
+        i += 1;
     }
     (main.to_string(), None)
 }
@@ -504,12 +561,12 @@ fn print_irt_table(
                     println!("{}", sl.eq);
                     prev_eq = sl.eq.clone();
                 }
-                let disp_name = if sl.name.contains("c.Theta") || sl.name == "Theta" {
+                let disp_name = if sl.eq == "/" {
+                    sl.name.split_once('#').map(|(head, _)| head).unwrap_or(sl.name.as_str())
+                } else if sl.name.contains("c.Theta") || sl.name == "Theta" {
                     "Theta"
-                } else if sl.name.ends_with(".female") || sl.name.contains("bn.") || sl.name == "_cons" {
-                    "_cons"
                 } else {
-                    sl.name.as_str()
+                    "_cons"
                 };
                 let b = model.eb[s];
                 let vdiag = model.ev[s * p + s];
@@ -762,6 +819,7 @@ impl Interpreter {
         let mut nrtolerance = 1e-5_f64;
         let mut log = true;
         let mut vce_mode = "oim".to_string();
+        let mut vce_explicit = false;
         let mut clustvar: Option<String> = None;
         let mut from_spec: Option<String> = None;
         let (noheader, notable, estmetric, coeflegend, noci, lv_opt) = parse_display_opts(&opts);
@@ -811,6 +869,7 @@ impl Interpreter {
             } else if low == "log" {
                 log = true;
             } else if let Some(inner) = parse_paren_option(opt, &["vce"]) {
+                vce_explicit = true;
                 let (vk, vr) = split_word(&inner);
                 match vk.to_ascii_lowercase().as_str() {
                     "oim" => vce_mode = "oim".to_string(),
@@ -939,6 +998,16 @@ impl Interpreter {
         } else {
             (String::new(), String::new(), None)
         };
+        if wtype == "aweight" {
+            return Err(rc_err(101, "aweights not allowed"));
+        }
+        if svy_ctx.is_none() && wtype == "pweight" {
+            if !vce_explicit {
+                vce_mode = "robust".to_string();
+            } else if vce_mode == "oim" {
+                return Err(rc_err(198, "pweight not allowed with vce(oim)"));
+            }
+        }
 
         // Unique item names in order of first appearance
         let mut item_names: Vec<String> = Vec::new();
@@ -1030,7 +1099,14 @@ impl Interpreter {
                 let Some(w) = ds.rows[r][wc].as_number() else {
                     continue;
                 };
-                if w <= 0.0 {
+                if wtype == "fweight" {
+                    if w < 0.0 || (w - w.round()).abs() > 1e-9 {
+                        return Err(rc_err(401, "may not use noninteger or negative frequency weights"));
+                    }
+                } else if w < 0.0 {
+                    return Err(rc_err(402, "negative weights encountered"));
+                }
+                if w == 0.0 {
                     continue;
                 }
                 w
@@ -1079,13 +1155,29 @@ impl Interpreter {
         let mut from_vec = None;
         let mut from_overrides = HashMap::new();
         if let Some(ref fs) = from_spec {
-            let ftrim = fs.trim();
+            let (fmain, fopts_str) = split_comma(fs);
+            let fopts = split_option_tokens(fopts_str);
+            let from_copy = fopts.iter().any(|o| o.eq_ignore_ascii_case("copy"));
+            let ftrim = fmain.trim();
             if let Some(mat) = self.matrices.get(ftrim) {
-                from_vec = Some(mat.data.clone());
-                for (c, cn) in mat.col_names.iter().enumerate() {
-                    let ce = mat.col_eqs.get(c).cloned().unwrap_or_default();
-                    if let Some(&v) = mat.data.get(c) {
-                        from_overrides.insert((ce, cn.clone()), v);
+                if from_copy {
+                    from_vec = Some(mat.data.clone());
+                } else {
+                    for (c, cn) in mat.col_names.iter().enumerate() {
+                        let ce = mat.col_eqs.get(c).cloned().unwrap_or_default();
+                        if let Some(&v) = mat.data.get(c) {
+                            from_overrides.insert((ce, cn.clone()), v);
+                        }
+                    }
+                }
+            } else if from_copy {
+                let vals: Result<Vec<f64>, _> = ftrim
+                    .split_whitespace()
+                    .map(|t| t.parse::<f64>())
+                    .collect();
+                if let Ok(v) = vals {
+                    if !v.is_empty() {
+                        from_vec = Some(v);
                     }
                 }
             } else {
@@ -1817,7 +1909,7 @@ impl Interpreter {
             .last_irt
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-        let (_, opts_str) = split_comma_outside_parens(rest);
+        let (main, opts_str) = split_comma_outside_parens(rest);
         let opts = split_option_tokens(opts_str);
 
         let mut sort_p: Option<(String, bool)> = None;
@@ -1825,11 +1917,15 @@ impl Interpreter {
         let mut alabel = "Discrim".to_string();
         let mut blabel = "Diff".to_string();
         let mut clabel = "Guess".to_string();
+        let mut seqlabel = false;
         let mut post = false;
         let mut show_se = false;
         let mut show_t = false;
         let mut show_p = false;
         let mut b_fmt: Option<String> = None;
+        let mut se_fmt: Option<String> = None;
+        let mut t_fmt: Option<String> = None;
+        let mut p_fmt: Option<String> = None;
         let mut parm_w = 12usize;
         let mut gr_w = 12usize;
         let mut style = "oneline".to_string();
@@ -1841,7 +1937,11 @@ impl Interpreter {
             if let Some(inner) = parse_paren_option(opt, &["sort"]) {
                 let (sp, so) = split_comma(&inner);
                 let desc = split_option_tokens(so).iter().any(|x| x.to_ascii_lowercase().starts_with("desc"));
-                sort_p = Some((sp.trim().to_ascii_lowercase(), desc));
+                let pk = sp.trim().to_ascii_lowercase();
+                if !matches!(pk.as_str(), "a" | "b" | "c") {
+                    return Err(rc_err(198, format!("invalid sort({inner})")));
+                }
+                sort_p = Some((pk, desc));
             } else if low == "byparm" || low == "bypar" {
                 byparm = true;
             } else if let Some(s) = parse_paren_option(opt, &["alabel", "alab"]) {
@@ -1850,16 +1950,39 @@ impl Interpreter {
                 blabel = strip_quotes(s.trim()).to_string();
             } else if let Some(s) = parse_paren_option(opt, &["clabel", "clab"]) {
                 clabel = strip_quotes(s.trim()).to_string();
+            } else if low == "seqlabel" || low == "seqlab" {
+                seqlabel = true;
             } else if low == "post" {
                 post = true;
-            } else if low == "se" || parse_paren_option(opt, &["se"]).is_some() {
+            } else if low == "se" {
                 show_se = true;
-            } else if low == "t" || parse_paren_option(opt, &["t"]).is_some() {
+            } else if let Some(s) = parse_paren_option(opt, &["se"]) {
+                show_se = true;
+                let st = strip_quotes(s.trim());
+                if !st.is_empty() {
+                    se_fmt = Some(st.to_string());
+                }
+            } else if low == "t" {
                 show_t = true;
-            } else if low == "p" || parse_paren_option(opt, &["p"]).is_some() {
+            } else if let Some(s) = parse_paren_option(opt, &["t"]) {
+                show_t = true;
+                let st = strip_quotes(s.trim());
+                if !st.is_empty() {
+                    t_fmt = Some(st.to_string());
+                }
+            } else if low == "p" {
                 show_p = true;
+            } else if let Some(s) = parse_paren_option(opt, &["p"]) {
+                show_p = true;
+                let st = strip_quotes(s.trim());
+                if !st.is_empty() {
+                    p_fmt = Some(st.to_string());
+                }
             } else if let Some(s) = parse_paren_option(opt, &["b"]) {
-                b_fmt = Some(s);
+                let st = strip_quotes(s.trim());
+                if !st.is_empty() {
+                    b_fmt = Some(st.to_string());
+                }
             } else if let Some(s) = parse_paren_option(opt, &["parmwidth", "parmw"]) {
                 parm_w = s.trim().parse::<usize>().unwrap_or(12).max(6);
             } else if let Some(s) = parse_paren_option(opt, &["grwidth", "grw"]) {
@@ -1873,6 +1996,58 @@ impl Interpreter {
             }
         }
 
+        // Optional item subset `[varlist]` supporting names, `a-b` ranges, and `*`/`?` globs
+        let filter_items: Option<Vec<String>> = if !main.trim().is_empty() {
+            let mut list = Vec::new();
+            for tok in split_names(main) {
+                if let Some((a, b)) = tok.split_once('-') {
+                    if !a.is_empty() && !b.is_empty() {
+                        let ia = model
+                            .items
+                            .iter()
+                            .position(|it| it.name == a)
+                            .ok_or_else(|| rc_err(111, format!("variable {a} not found in model")))?;
+                        let ib = model
+                            .items
+                            .iter()
+                            .position(|it| it.name == b)
+                            .ok_or_else(|| rc_err(111, format!("variable {b} not found in model")))?;
+                        let (lo, hi) = if ia <= ib { (ia, ib) } else { (ib, ia) };
+                        for it in &model.items[lo..=hi] {
+                            if !list.contains(&it.name) {
+                                list.push(it.name.clone());
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if tok.contains('*') || tok.contains('?') {
+                    let mut matched = false;
+                    for it in &model.items {
+                        if glob_match(&tok, &it.name) {
+                            matched = true;
+                            if !list.contains(&it.name) {
+                                list.push(it.name.clone());
+                            }
+                        }
+                    }
+                    if !matched {
+                        return Err(rc_err(111, format!("no items match '{tok}'")));
+                    }
+                } else {
+                    if !model.items.iter().any(|it| it.name == tok) {
+                        return Err(rc_err(111, format!("variable {tok} not found in model")));
+                    }
+                    if !list.contains(&tok) {
+                        list.push(tok);
+                    }
+                }
+            }
+            Some(list)
+        } else {
+            None
+        };
+
         let headers: Vec<String> = grlabels.unwrap_or_else(|| {
             if model.groupvar.is_some() {
                 model.group_labels.clone()
@@ -1881,7 +2056,12 @@ impl Interpreter {
             }
         });
 
-        let mut item_order: Vec<String> = model.items.iter().map(|i| i.name.clone()).collect();
+        let mut item_order: Vec<String> = model
+            .items
+            .iter()
+            .map(|i| i.name.clone())
+            .filter(|nm| filter_items.as_ref().is_none_or(|fl| fl.contains(nm)))
+            .collect();
         if let Some((ref pk, desc)) = sort_p {
             let key_val = |nm: &str| -> f64 {
                 model
@@ -1909,11 +2089,11 @@ impl Interpreter {
         };
         let hdr_sep = if style == "columns" { " | " } else { "  " };
 
-        let fmt_cell = |v: Option<f64>| -> String {
+        let fmt_stat = |v: Option<f64>, fmt: Option<&str>, default_dec: usize| -> String {
             match v {
                 Some(x) => {
-                    if let Some(ref bf) = b_fmt {
-                        fmt_with_pct_fmt(x, bf, 4, gr_w)
+                    if let Some(f) = fmt {
+                        fmt_with_pct_fmt(x, f, default_dec, gr_w)
                     } else {
                         fmt_g(x, gr_w)
                     }
@@ -1924,6 +2104,42 @@ impl Interpreter {
 
         let find_cell = |item: &str, kind: IrtParamKind, cat: Option<usize>, g: usize| -> Option<&IrtReportRow> {
             model.irt_rows.iter().find(|r| r.group_idx == g && r.item_name == item && r.param_kind == kind && r.cat_idx == cat)
+        };
+
+        let print_stat_rows = |row_lbl: &str, rows_by_g: &[Option<&IrtReportRow>]| {
+            let cells: Vec<String> = rows_by_g
+                .iter()
+                .map(|ro| fmt_stat(ro.map(|r| r.value), b_fmt.as_deref(), 4))
+                .collect();
+            println!("{row_lbl:>parm_w$}{hdr_sep}{}", cells.join(sep));
+            if show_se {
+                let se_cells: Vec<String> = rows_by_g
+                    .iter()
+                    .map(|ro| fmt_stat(ro.filter(|r| r.se > 0.0).map(|r| r.se), se_fmt.as_deref(), 4))
+                    .collect();
+                println!("{:>parm_w$}{hdr_sep}{}", "", se_cells.join(sep));
+            }
+            if show_t {
+                let t_cells: Vec<String> = rows_by_g
+                    .iter()
+                    .map(|ro| fmt_stat(ro.filter(|r| !r.omit_z && r.se > 0.0).map(|r| r.value / r.se), t_fmt.as_deref(), 2))
+                    .collect();
+                println!("{:>parm_w$}{hdr_sep}{}", "", t_cells.join(sep));
+            }
+            if show_p {
+                let p_cells: Vec<String> = rows_by_g
+                    .iter()
+                    .map(|ro| {
+                        fmt_stat(
+                            ro.filter(|r| !r.omit_z && r.se > 0.0)
+                                .map(|r| 2.0 * (1.0 - normal_cdf((r.value / r.se).abs()))),
+                            p_fmt.as_deref(),
+                            4,
+                        )
+                    })
+                    .collect();
+                println!("{:>parm_w$}{hdr_sep}{}", "", p_cells.join(sep));
+            }
         };
 
         if !quiet {
@@ -1937,17 +2153,44 @@ impl Interpreter {
 
             if byparm {
                 for (kind, klbl) in [(IrtParamKind::Discrim, &alabel), (IrtParamKind::Diff, &blabel), (IrtParamKind::Guess, &clabel)] {
-                    let has_any = model.irt_rows.iter().any(|r| r.param_kind == kind);
+                    let has_any = model
+                        .irt_rows
+                        .iter()
+                        .any(|r| r.param_kind == kind && item_order.contains(&r.item_name));
                     if !has_any {
                         continue;
                     }
                     println!("{klbl}");
                     for nm in &item_order {
-                        let cells: Vec<String> = (0..model.n_groups)
-                            .map(|g| fmt_cell(find_cell(nm, kind, None, g).map(|r| r.value)))
-                            .collect();
-                        if cells.iter().any(|c| !c.trim().is_empty()) {
-                            println!("{nm:>parm_w$}{hdr_sep}{}", cells.join(sep));
+                        let mut cats: Vec<Option<usize>> = Vec::new();
+                        for r in model.irt_rows.iter().filter(|r| r.item_name == *nm && r.param_kind == kind) {
+                            if !cats.contains(&r.cat_idx) {
+                                cats.push(r.cat_idx);
+                            }
+                        }
+                        for copt in cats {
+                            let rows_by_g: Vec<Option<&IrtReportRow>> = (0..model.n_groups)
+                                .map(|g| find_cell(nm, kind, copt, g))
+                                .collect();
+                            if rows_by_g.iter().all(|r| r.is_none()) {
+                                continue;
+                            }
+                            let row_lbl = if let Some(ci) = copt {
+                                if seqlabel {
+                                    format!("{nm}:{ci}")
+                                } else {
+                                    let lbl = rows_by_g
+                                        .iter()
+                                        .flatten()
+                                        .next()
+                                        .map(|r| r.label.as_str())
+                                        .unwrap_or("");
+                                    format!("{nm}:{lbl}")
+                                }
+                            } else {
+                                nm.clone()
+                            };
+                            print_stat_rows(&row_lbl, &rows_by_g);
                         }
                     }
                 }
@@ -1955,44 +2198,28 @@ impl Interpreter {
                 for nm in &item_order {
                     println!("{nm}");
                     for (kind, klbl) in [(IrtParamKind::Discrim, &alabel), (IrtParamKind::Diff, &blabel), (IrtParamKind::Guess, &clabel)] {
-                        let cats: Vec<Option<usize>> = {
-                            let mut cs = Vec::new();
-                            for r in model.irt_rows.iter().filter(|r| r.item_name == *nm && r.param_kind == kind) {
-                                if !cs.contains(&r.cat_idx) {
-                                    cs.push(r.cat_idx);
-                                }
+                        let mut cats: Vec<Option<usize>> = Vec::new();
+                        for r in model.irt_rows.iter().filter(|r| r.item_name == *nm && r.param_kind == kind) {
+                            if !cats.contains(&r.cat_idx) {
+                                cats.push(r.cat_idx);
                             }
-                            cs
-                        };
+                        }
                         for copt in cats {
-                            let row_lbl = model
-                                .irt_rows
-                                .iter()
-                                .find(|r| r.item_name == *nm && r.param_kind == kind && r.cat_idx == copt)
-                                .map(|r| if r.cat_idx.is_some() { r.label.clone() } else { klbl.clone() })
-                                .unwrap_or_else(|| klbl.clone());
-                            let cells: Vec<String> = (0..model.n_groups)
-                                .map(|g| fmt_cell(find_cell(nm, kind, copt, g).map(|r| r.value)))
+                            let rows_by_g: Vec<Option<&IrtReportRow>> = (0..model.n_groups)
+                                .map(|g| find_cell(nm, kind, copt, g))
                                 .collect();
-                            println!("{row_lbl:>parm_w$}{hdr_sep}{}", cells.join(sep));
-                            if show_se {
-                                let se_cells: Vec<String> = (0..model.n_groups)
-                                    .map(|g| fmt_cell(find_cell(nm, kind, copt, g).filter(|r| r.se > 0.0).map(|r| r.se)))
-                                    .collect();
-                                println!("{:>parm_w$}{hdr_sep}{}", "", se_cells.join(sep));
-                            }
-                            if show_t {
-                                let t_cells: Vec<String> = (0..model.n_groups)
-                                    .map(|g| fmt_cell(find_cell(nm, kind, copt, g).filter(|r| !r.omit_z && r.se > 0.0).map(|r| r.value / r.se)))
-                                    .collect();
-                                println!("{:>parm_w$}{hdr_sep}{}", "", t_cells.join(sep));
-                            }
-                            if show_p {
-                                let p_cells: Vec<String> = (0..model.n_groups)
-                                    .map(|g| fmt_cell(find_cell(nm, kind, copt, g).filter(|r| !r.omit_z && r.se > 0.0).map(|r| 2.0 * (1.0 - normal_cdf((r.value / r.se).abs())))))
-                                    .collect();
-                                println!("{:>parm_w$}{hdr_sep}{}", "", p_cells.join(sep));
-                            }
+                            let row_lbl = match (kind, copt) {
+                                (IrtParamKind::Discrim, Some(ci)) if seqlabel => format!("a{ci}"),
+                                (IrtParamKind::Diff, Some(ci)) if seqlabel => format!("b{ci}"),
+                                (_, Some(_)) => rows_by_g
+                                    .iter()
+                                    .flatten()
+                                    .next()
+                                    .map(|r| r.label.clone())
+                                    .unwrap_or_else(|| klbl.clone()),
+                                _ => klbl.clone(),
+                            };
+                            print_stat_rows(&row_lbl, &rows_by_g);
                         }
                     }
                 }
@@ -2001,32 +2228,96 @@ impl Interpreter {
             if model.groupvar.is_some() {
                 println!();
                 for (kind, lbl) in [(IrtParamKind::MeanTheta, "mean(Theta)"), (IrtParamKind::VarTheta, "var(Theta)")] {
-                    let cells: Vec<String> = (0..model.n_groups)
-                        .map(|g| fmt_cell(model.irt_rows.iter().find(|r| r.group_idx == g && r.param_kind == kind).map(|r| r.value)))
+                    let rows_by_g: Vec<Option<&IrtReportRow>> = (0..model.n_groups)
+                        .map(|g| model.irt_rows.iter().find(|r| r.group_idx == g && r.param_kind == kind))
                         .collect();
-                    println!("{lbl:>parm_w$}{hdr_sep}{}", cells.join(sep));
+                    print_stat_rows(lbl, &rows_by_g);
                 }
             }
             println!("{:-<line_len$}", "");
         }
 
-        // Store r(names), r(b), r(b_pclass), r(V)
-        let m = model.irt_b.len();
-        let r_eqs: Vec<String> = model.irt_names.iter().map(|(e, _)| e.clone()).collect();
-        let r_nms: Vec<String> = model.irt_names.iter().map(|(_, n)| n.clone()).collect();
+        // Build filtered & sorted out_rows for r(b), r(V), r(b_pclass)
+        let mut out_rows: Vec<&IrtReportRow> = Vec::new();
+        for g in 0..model.n_groups {
+            if byparm {
+                for kind in [IrtParamKind::Discrim, IrtParamKind::Diff, IrtParamKind::Guess] {
+                    for nm in &item_order {
+                        for r in model
+                            .irt_rows
+                            .iter()
+                            .filter(|r| r.group_idx == g && r.item_name == *nm && r.param_kind == kind)
+                        {
+                            out_rows.push(r);
+                        }
+                    }
+                }
+            } else {
+                for nm in &item_order {
+                    for kind in [IrtParamKind::Discrim, IrtParamKind::Diff, IrtParamKind::Guess] {
+                        for r in model
+                            .irt_rows
+                            .iter()
+                            .filter(|r| r.group_idx == g && r.item_name == *nm && r.param_kind == kind)
+                        {
+                            out_rows.push(r);
+                        }
+                    }
+                }
+            }
+            for kind in [IrtParamKind::MeanTheta, IrtParamKind::VarTheta] {
+                if let Some(r) = model
+                    .irt_rows
+                    .iter()
+                    .find(|r| r.group_idx == g && r.param_kind == kind)
+                {
+                    out_rows.push(r);
+                }
+            }
+        }
+
+        let k = out_rows.len();
+        let m_full = model.irt_b.len();
+        let mut rb_data = Vec::with_capacity(k);
+        let mut r_ses = Vec::with_capacity(k);
+        let mut r_eqs = Vec::with_capacity(k);
+        let mut r_nms = Vec::with_capacity(k);
+        let mut r_pclass = Vec::with_capacity(k);
+        for r in &out_rows {
+            let (orig_eq, orig_nm) = &model.irt_names[r.irt_idx];
+            rb_data.push(r.value);
+            r_ses.push(r.se);
+            let cname = match r.param_kind {
+                IrtParamKind::Discrim => if r.cat_idx.is_some() { orig_nm.clone() } else { alabel.clone() },
+                IrtParamKind::Diff => if r.cat_idx.is_some() { orig_nm.clone() } else { blabel.clone() },
+                IrtParamKind::Guess => clabel.clone(),
+                IrtParamKind::MeanTheta | IrtParamKind::VarTheta => orig_nm.clone(),
+            };
+            r_eqs.push(orig_eq.clone());
+            r_nms.push(cname);
+            r_pclass.push(model.irt_pclass[r.irt_idx] as f64);
+        }
+        let mut rv_data = vec![0.0; k * k];
+        for i in 0..k {
+            let ri = out_rows[i].irt_idx;
+            for j in 0..k {
+                let rj = out_rows[j].irt_idx;
+                rv_data[i * k + j] = model.irt_v[ri * m_full + rj];
+            }
+        }
         let rb_mat = StataMatrix {
             rows: 1,
-            cols: m,
-            data: model.irt_b.clone(),
+            cols: k,
+            data: rb_data.clone(),
             row_names: vec!["y1".to_string()],
             col_names: r_nms.clone(),
             row_eqs: vec![String::new()],
             col_eqs: r_eqs.clone(),
         };
         let rv_mat = StataMatrix {
-            rows: m,
-            cols: m,
-            data: model.irt_v.clone(),
+            rows: k,
+            cols: k,
+            data: rv_data.clone(),
             row_names: r_nms.clone(),
             col_names: r_nms.clone(),
             row_eqs: r_eqs.clone(),
@@ -2034,8 +2325,8 @@ impl Interpreter {
         };
         let rpc_mat = StataMatrix {
             rows: 1,
-            cols: m,
-            data: model.irt_pclass.iter().map(|&c| c as f64).collect(),
+            cols: k,
+            data: r_pclass,
             row_names: vec!["pclass".to_string()],
             col_names: r_nms.clone(),
             row_eqs: vec![String::new()],
@@ -2047,11 +2338,7 @@ impl Interpreter {
         self.r_matrices.insert("b_pclass".to_string(), rpc_mat);
 
         if post {
-            let ses: Vec<f64> = (0..m).map(|i| {
-                let d = model.irt_v[i * m + i];
-                if d > 0.0 && d.is_finite() { d.sqrt() } else { 0.0 }
-            }).collect();
-            self.post_irt_report_to_e(rb_mat, rv_mat, &r_eqs, &r_nms, &model.irt_b, &model.irt_v, &ses, model.n_obs, model.ll, model.level);
+            self.post_irt_report_to_e(rb_mat, rv_mat, &r_eqs, &r_nms, &rb_data, &rv_data, &r_ses, model.n_obs, model.ll, model.level);
         }
         Ok(())
     }
@@ -2072,6 +2359,10 @@ impl Interpreter {
     ) {
         let k = b.len();
         self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
+        self.e_results.remove("cmd");
+        self.e_results.remove("cmd2");
+        self.e_results.remove("estat_cmd");
+        self.e_results.remove("predict");
         self.e_matrices.insert("b".to_string(), rb_mat);
         self.e_matrices.insert("V".to_string(), rv_mat);
         let mut bm = HashMap::new();
@@ -2087,14 +2378,19 @@ impl Interpreter {
         self.se_coefs = Some(sm);
         let vcov_2d: Vec<Vec<f64>> = (0..k).map(|i| v[i * k..(i + 1) * k].to_vec()).collect();
         let term_names: Vec<String> = (0..k).map(|i| format!("{}:{}", eqs[i], nms[i])).collect();
+        let rank = ses.iter().filter(|&&s| s > 0.0 && s.is_finite()).count();
         if let Some(ref mut reg) = self.last_regression {
             reg.term_names = term_names;
             reg.coefs = b.to_vec();
+            reg.ses = ses.to_vec();
             reg.vcov = vcov_2d;
+            reg.rank = rank;
+            reg.df_m = rank;
             reg.n_obs = n_obs;
             reg.ll = Some(ll);
             let _ = level;
         }
+        self.last_irt = None;
     }
 
     // -----------------------------------------------------------------------
@@ -2180,12 +2476,77 @@ impl Interpreter {
         let q_used = intpoints.unwrap_or(model.n_quad);
 
         let mut new_cols: Vec<(String, Vec<Cell>)> = Vec::new();
-        let mut obs_map: HashMap<usize, usize> = HashMap::with_capacity(model.obs_rows.len());
-        for (idx, &orig_r) in model.obs_rows.iter().enumerate() {
-            obs_map.insert(orig_r, idx);
+        let fixed_only = is_marginal || ctype.starts_with("fix");
+        let need_live_resp = is_latent || is_scores || !fixed_only;
+
+        let g_col = match model.groupvar {
+            Some(ref gn) => Some(ds.column_index(gn)?),
+            None => None,
+        };
+        let item_cols: Vec<usize> = if need_live_resp {
+            model
+                .items
+                .iter()
+                .map(|it| ds.column_index(&it.name))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
+
+        let mut row_group: Vec<Option<usize>> = vec![None; nrows];
+        for r in 0..nrows {
+            if !sel_mask[r] {
+                continue;
+            }
+            row_group[r] = if let Some(gc) = g_col {
+                ds.rows[r][gc]
+                    .as_number()
+                    .and_then(|gv| model.group_values.iter().position(|&u| (u - gv).abs() < 1e-12))
+            } else {
+                Some(0)
+            };
+        }
+
+        let mut live_rows: Vec<usize> = Vec::new();
+        let mut live_group: Vec<usize> = Vec::new();
+        let mut live_resp: Vec<Vec<Option<usize>>> = Vec::new();
+        if need_live_resp {
+            let n_items = model.items.len();
+            for (r, &g_opt) in row_group.iter().enumerate() {
+                let Some(g) = g_opt else {
+                    continue;
+                };
+                let mut resp = vec![None; n_items];
+                let mut any_obs = false;
+                for (i, &ic) in item_cols.iter().enumerate() {
+                    if let Some(v) = ds.rows[r][ic].as_number() {
+                        if let Some(cat_k) = model.items[i]
+                            .categories
+                            .iter()
+                            .position(|&u| (u - v).abs() < 1e-12)
+                        {
+                            resp[i] = Some(cat_k);
+                            if model.inst_lookup.contains_key(&(g, i)) {
+                                any_obs = true;
+                            }
+                        }
+                    }
+                }
+                if any_obs {
+                    live_rows.push(r);
+                    live_group.push(g);
+                    live_resp.push(resp);
+                }
+            }
         }
 
         if is_latent {
+            if newvar_tokens.len() != 1 {
+                return Err(rc_err(
+                    198,
+                    "predict ..., latent requires one new variable name",
+                ));
+            }
             if !self.options.quiet {
                 let mlabel = if ebmodes { "ebmodes" } else { "ebmeans" };
                 println!("(option {mlabel} assumed)");
@@ -2193,45 +2554,60 @@ impl Interpreter {
                     println!("(using {q_used} quadrature points)");
                 }
             }
-            let pred = predict_latent(&model, ebmodes, intpoints, maxiter, tol);
+            let pred = predict_latent_for_data(
+                &model,
+                &live_group,
+                &live_resp,
+                ebmodes,
+                intpoints,
+                maxiter,
+                tol,
+            );
             let mut th_cells = vec![Cell::Missing; nrows];
             let mut se_cells = vec![Cell::Missing; nrows];
-            for r in 0..nrows {
-                if sel_mask[r] {
-                    if let Some(&idx) = obs_map.get(&r) {
-                        th_cells[r] = Cell::Number(pred.theta[idx]);
-                        se_cells[r] = Cell::Number(pred.se[idx]);
-                    }
-                }
+            for (k, &r) in live_rows.iter().enumerate() {
+                th_cells[r] = Cell::Number(pred.theta[k]);
+                se_cells[r] = Cell::Number(pred.se[k]);
             }
             new_cols.push((newvar_tokens[0].clone(), th_cells));
             if let Some(sv) = se_var {
                 new_cols.push((sv, se_cells));
             }
         } else if is_scores {
-            let scores = predict_scores(&model);
             let p = model.slots.len();
             let vnames: Vec<String> = if newvar_tokens.len() == 1 && newvar_tokens[0].ends_with('*') {
                 let stub = newvar_tokens[0].trim_end_matches('*');
                 (1..=p).map(|i| format!("{stub}{i}")).collect()
+            } else if newvar_tokens.len() != p {
+                return Err(rc_err(
+                    198,
+                    format!(
+                        "{p} variable(s) required for scores, {} specified",
+                        newvar_tokens.len()
+                    ),
+                ));
             } else {
-                newvar_tokens.iter().take(p).cloned().collect()
+                newvar_tokens.to_vec()
             };
+            let scores = predict_scores_for_data(&model, &live_group, &live_resp);
             for (c, vn) in vnames.into_iter().enumerate() {
                 let mut cells = vec![Cell::Missing; nrows];
-                for r in 0..nrows {
-                    if sel_mask[r] {
-                        if let Some(&idx) = obs_map.get(&r) {
-                            cells[r] = Cell::Number(scores[idx][c]);
-                        }
-                    }
+                for (k, &r) in live_rows.iter().enumerate() {
+                    cells[r] = Cell::Number(scores[k][c]);
                 }
                 new_cols.push((vn, cells));
             }
         } else {
-            let fixed_only = is_marginal || ctype.starts_with("fix");
             let lat_opt = if !fixed_only {
-                Some(predict_latent(&model, ebmodes, intpoints, maxiter, tol))
+                Some(predict_latent_for_data(
+                    &model,
+                    &live_group,
+                    &live_resp,
+                    ebmodes,
+                    intpoints,
+                    maxiter,
+                    tol,
+                ))
             } else {
                 None
             };
@@ -2239,13 +2615,16 @@ impl Interpreter {
 
             // Build list of `(item_idx, cat_idx)` targets
             let targets: Vec<(usize, usize)> = if let Some(ref out_s) = outcome_opt {
-                parse_outcome_target(&model, out_s)?
+                parse_outcome_target(&model, out_s, is_xb)?
             } else {
                 let mut t = Vec::new();
                 for (i, it) in model.items.iter().enumerate() {
                     let is_bin = model.instances.iter().any(|x| x.item_idx == i && x.model.is_binary());
+                    let is_grm = model.instances.iter().any(|x| x.item_idx == i && x.model == IrtModelKind::Grm);
                     if is_bin {
                         t.push((i, 1));
+                    } else if is_xb && is_grm {
+                        t.push((i, 0));
                     } else {
                         for k in 0..it.categories.len() {
                             t.push((i, k));
@@ -2258,45 +2637,62 @@ impl Interpreter {
             let vnames: Vec<String> = if newvar_tokens.len() == 1 && newvar_tokens[0].ends_with('*') {
                 let stub = newvar_tokens[0].trim_end_matches('*');
                 (1..=targets.len()).map(|i| format!("{stub}{i}")).collect()
-            } else if newvar_tokens.len() == 1 && targets.len() > 1 && is_xb {
-                vec![newvar_tokens[0].clone()]
+            } else if newvar_tokens.len() != targets.len() {
+                return Err(rc_err(
+                    198,
+                    format!(
+                        "{} variable(s) required, {} specified; specify stub* or outcome()",
+                        targets.len(),
+                        newvar_tokens.len()
+                    ),
+                ));
             } else {
                 newvar_tokens.to_vec()
             };
 
-            let n_gen = vnames.len().min(targets.len());
-            for t_i in 0..n_gen {
-                let (item_idx, cat_idx) = targets[t_i];
+            for (t_i, &(item_idx, cat_idx)) in targets.iter().enumerate() {
                 let mut cells = vec![Cell::Missing; nrows];
-                for r in 0..nrows {
-                    if !sel_mask[r] {
-                        continue;
+                if fixed_only {
+                    for (r, &g_opt) in row_group.iter().enumerate() {
+                        let Some(g) = g_opt else {
+                            continue;
+                        };
+                        let Some(&inst_idx) = model.inst_lookup.get(&(g, item_idx)) else {
+                            continue;
+                        };
+                        let inst = &model.instances[inst_idx];
+                        let val = if is_xb {
+                            eval_instance_xb(inst, cat_idx, 0.0, &model.psi, true)
+                        } else if is_marginal {
+                            let mu_g = model.psi[model.group_mean_slots[g]];
+                            let sd_g = (0.5 * model.psi[model.group_lnvar_slots[g]]).exp();
+                            let mut acc = 0.0;
+                            for (xk, wk) in gh_x.iter().zip(gh_w.iter()) {
+                                let th = mu_g + sd_g * xk;
+                                acc += wk * eval_instance_prob(inst, cat_idx, th, &model.psi);
+                            }
+                            acc
+                        } else {
+                            eval_instance_prob(inst, cat_idx, 0.0, &model.psi)
+                        };
+                        cells[r] = Cell::Number(val);
                     }
-                    let Some(&idx) = obs_map.get(&r) else {
-                        continue;
-                    };
-                    let g = model.obs_group[idx];
-                    let Some(&inst_idx) = model.inst_lookup.get(&(g, item_idx)) else {
-                        continue;
-                    };
-                    let inst = &model.instances[inst_idx];
-                    let val = if is_xb {
-                        let th = lat_opt.as_ref().map(|lp| lp.theta[idx]).unwrap_or(0.0);
-                        eval_instance_xb(inst, cat_idx, th, &model.psi, fixed_only)
-                    } else if is_marginal {
-                        let mu_g = model.psi[model.group_mean_slots[g]];
-                        let sd_g = (0.5 * model.psi[model.group_lnvar_slots[g]]).exp();
-                        let mut acc = 0.0;
-                        for (xk, wk) in gh_x.iter().zip(gh_w.iter()) {
-                            let th = mu_g + sd_g * xk;
-                            acc += wk * eval_instance_prob(inst, cat_idx, th, &model.psi);
-                        }
-                        acc
-                    } else {
-                        let th = lat_opt.as_ref().map(|lp| lp.theta[idx]).unwrap_or(0.0);
-                        eval_instance_prob(inst, cat_idx, th, &model.psi)
-                    };
-                    cells[r] = Cell::Number(val);
+                } else {
+                    let lat = lat_opt.as_ref().unwrap();
+                    for (k, &r) in live_rows.iter().enumerate() {
+                        let g = live_group[k];
+                        let Some(&inst_idx) = model.inst_lookup.get(&(g, item_idx)) else {
+                            continue;
+                        };
+                        let inst = &model.instances[inst_idx];
+                        let th = lat.theta[k];
+                        let val = if is_xb {
+                            eval_instance_xb(inst, cat_idx, th, &model.psi, false)
+                        } else {
+                            eval_instance_prob(inst, cat_idx, th, &model.psi)
+                        };
+                        cells[r] = Cell::Number(val);
+                    }
                 }
                 new_cols.push((vnames[t_i].clone(), cells));
             }
@@ -2698,7 +3094,15 @@ impl Interpreter {
                             dash: sp.dash.clone(),
                             width: sp.width.unwrap_or(2.0),
                         });
-                        data_cols.push((format!("iif_{}", item.name), ys));
+                        let mut cname = if model.n_groups > 1 {
+                            format!("iif{cidx}_{}", item.name)
+                        } else {
+                            format!("iif_{}", item.name)
+                        };
+                        if data_cols.iter().any(|(n, _)| n == &cname) {
+                            cname = format!("iif{cidx}_{}", item.name);
+                        }
+                        data_cols.push((cname, ys));
                     }
                 }
             }
@@ -2732,18 +3136,23 @@ impl Interpreter {
                         label: lbl,
                         xs: thetas.clone(),
                         ys: ys.clone(),
-                        color: col,
+                        color: col.clone(),
                         dash: global_dash.clone(),
                         width: global_width.unwrap_or(2.0),
                     });
                     data_cols.push((format!("tif{g}"), ys.clone()));
                     if show_se {
                         let se_ys: Vec<f64> = ys.iter().map(|&v| 1.0 / v.max(1e-12).sqrt()).collect();
+                        let se_color = if model.n_groups > 1 {
+                            col.clone()
+                        } else {
+                            "#90353b".to_string()
+                        };
                         y2_curves.push(IrtCurve {
                             label: if model.n_groups > 1 { format!("Standard error, {}", model.group_labels[g]) } else { "Standard error".to_string() },
                             xs: thetas.clone(),
                             ys: se_ys.clone(),
-                            color: "#90353b".to_string(),
+                            color: se_color,
                             dash: Some("6,3".to_string()),
                             width: 1.8,
                         });
@@ -2937,13 +3346,10 @@ impl Interpreter {
             let c = idx % n_cols;
             let x = (c as f64) * pw;
             let y = title_h + (r as f64) * ph;
-            // Embed child SVG cleanly inside a positioned <svg> viewport
-            let inner = p_svg
-                .replace("<svg ", &format!("<svg x=\"{x:.1}\" y=\"{y:.1}\" width=\"{pw:.1}\" height=\"{ph:.1}\" "));
-            // Remove duplicate fixed width/height attributes from embedded root if needed by wrapping in <g>
-            let cleaned = strip_outer_svg_tag(&inner);
+            let vb = extract_svg_viewbox(p_svg);
+            let cleaned = strip_outer_svg_tag(p_svg);
             svg.push_str(&format!(
-                "<svg x=\"{x:.1}\" y=\"{y:.1}\" width=\"{pw:.1}\" height=\"{ph:.1}\" viewBox=\"0 0 640 420\">\n{cleaned}\n</svg>\n"
+                "<svg x=\"{x:.1}\" y=\"{y:.1}\" width=\"{pw:.1}\" height=\"{ph:.1}\" viewBox=\"{vb}\" preserveAspectRatio=\"xMidYMid meet\">\n{cleaned}\n</svg>\n"
             ));
         }
         svg.push_str("</svg>\n");
@@ -3046,6 +3452,12 @@ impl Interpreter {
             None => None,
         };
         let (wtype, wexp, w_col) = if let Some((wt, we)) = w_opt {
+            if wt != "fweight" {
+                return Err(rc_err(
+                    101,
+                    format!("{cmdname}: {wt}s not allowed; only fweights are allowed"),
+                ));
+            }
             (wt, format!("= {we}"), Some(ds.column_index(&we)?))
         } else {
             (String::new(), String::new(), None)
@@ -3060,6 +3472,8 @@ impl Interpreter {
         let mut y_cols: Vec<Vec<f64>> = vec![Vec::new(); tgt_cols.len()];
         let mut item_valid_masks: Vec<Vec<bool>> = vec![Vec::new(); tgt_cols.len()];
         let mut n_total_w = 0.0;
+        let mut has_g0 = false;
+        let mut has_g1 = false;
 
         for (r, &sel) in mask.iter().enumerate() {
             if !sel {
@@ -3070,7 +3484,10 @@ impl Interpreter {
             };
             let wv = if let Some(wc) = w_col {
                 let Some(w) = ds.rows[r][wc].as_number() else { continue; };
-                if w <= 0.0 { continue; }
+                if w < 0.0 || (w - w.round()).abs() > 1e-9 {
+                    return Err(rc_err(401, "may not use noninteger or negative frequency weights"));
+                }
+                if w == 0.0 { continue; }
                 w
             } else {
                 1.0
@@ -3079,6 +3496,36 @@ impl Interpreter {
             let all_missing_all = all_cols.iter().all(|&c| ds.rows[r][c].as_number().is_none());
             if all_missing_all || (!nolistwise && any_missing_all) {
                 continue;
+            }
+            for (nm, &c) in all_items.iter().zip(all_cols.iter()) {
+                if let Some(yv) = ds.rows[r][c].as_number() {
+                    if (yv - 0.0).abs() > 1e-12 && (yv - 1.0).abs() > 1e-12 {
+                        return Err(rc_err(
+                            198,
+                            format!("{cmdname}: item variable '{nm}' must take values 0 and 1"),
+                        ));
+                    }
+                }
+            }
+            for (nm, &c) in target_items.iter().zip(tgt_cols.iter()) {
+                if let Some(yv) = ds.rows[r][c].as_number() {
+                    if (yv - 0.0).abs() > 1e-12 && (yv - 1.0).abs() > 1e-12 {
+                        return Err(rc_err(
+                            198,
+                            format!("{cmdname}: item variable '{nm}' must take values 0 and 1"),
+                        ));
+                    }
+                }
+            }
+            if (gv - 0.0).abs() <= 1e-12 {
+                has_g0 = true;
+            } else if (gv - 1.0).abs() <= 1e-12 {
+                has_g1 = true;
+            } else {
+                return Err(rc_err(
+                    198,
+                    format!("{cmdname}: group() variable '{groupvar}' must take values 0 and 1"),
+                ));
             }
             let tv = if let Some(tc) = t_col {
                 let Some(t) = ds.rows[r][tc].as_number() else { continue; };
@@ -3099,6 +3546,12 @@ impl Interpreter {
                     item_valid_masks[i].push(false);
                 }
             }
+        }
+        if !(has_g0 && has_g1) {
+            return Err(rc_err(
+                198,
+                format!("{cmdname}: group() variable '{groupvar}' must contain both 0 and 1"),
+            ));
         }
 
         let res = if is_mh {
@@ -3201,7 +3654,7 @@ fn split_comma_outside_parens(s: &str) -> (&str, &str) {
     (s.trim(), "")
 }
 
-fn parse_outcome_target(model: &IrtFittedModel, spec: &str) -> Result<Vec<(usize, usize)>, String> {
+fn parse_outcome_target(model: &IrtFittedModel, spec: &str, is_xb: bool) -> Result<Vec<(usize, usize)>, String> {
     let t = spec.trim();
     // Format: `#.item`
     if let Some((cat_s, item_s)) = t.split_once('.') {
@@ -3228,8 +3681,12 @@ fn parse_outcome_target(model: &IrtFittedModel, spec: &str) -> Result<Vec<(usize
     let cr = cat_rest.trim();
     if cr.is_empty() {
         let is_bin = model.instances.iter().any(|x| x.item_idx == item_idx && x.model.is_binary());
+        let is_grm = model.instances.iter().any(|x| x.item_idx == item_idx && x.model == IrtModelKind::Grm);
         if is_bin {
             return Ok(vec![(item_idx, 1)]);
+        }
+        if is_xb && is_grm {
+            return Ok(vec![(item_idx, 0)]);
         }
         return Ok((0..model.items[item_idx].categories.len()).map(|k| (item_idx, k)).collect());
     }
@@ -3434,12 +3891,21 @@ fn render_irt_svg(
     yticks: Option<&[f64]>,
     show_legend: bool,
 ) -> String {
+    let need_legend = show_legend && (curves.len() + y2_curves.len() > 1);
+    let legend_below = need_legend && y2_title.is_some();
+    let legend_items: Vec<&IrtCurve> = if legend_below {
+        curves.iter().chain(y2_curves.iter()).take(12).collect()
+    } else {
+        Vec::new()
+    };
+    let n_leg_rows = if legend_below { legend_items.len().div_ceil(2) } else { 0 };
     let w = 640.0_f64;
-    let h = 420.0_f64;
+    let extra_h = if legend_below { (n_leg_rows as f64) * 18.0 + 10.0 } else { 0.0 };
+    let h = 420.0_f64 + extra_h;
     let ml = 62.0_f64;
     let mr = if y2_title.is_some() { 64.0 } else if show_legend && curves.len() > 1 { 128.0 } else { 24.0 };
     let mt = 42.0_f64;
-    let mb = 52.0_f64;
+    let mb = 52.0_f64 + extra_h;
     let pw = w - ml - mr;
     let ph = h - mt - mb;
 
@@ -3554,7 +4020,7 @@ fn render_irt_svg(
     svg.push_str(&format!(
         "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" fill=\"#111111\">{}</text>\n\
          <text x=\"18\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" fill=\"#111111\" transform=\"rotate(-90 18 {:.1})\">{}</text>\n",
-        ml + pw / 2.0, h - 14.0, xml_esc(x_title), mt + ph / 2.0, mt + ph / 2.0, xml_esc(y_title)
+        ml + pw / 2.0, mt + ph + 38.0, xml_esc(x_title), mt + ph / 2.0, mt + ph / 2.0, xml_esc(y_title)
     ));
 
     // Reference droplines
@@ -3608,7 +4074,7 @@ fn render_irt_svg(
     }
 
     // Legend
-    if show_legend && (curves.len() + y2_curves.len() > 1) && y2_title.is_none() {
+    if need_legend && !legend_below {
         let lx = ml + pw + 10.0;
         let mut ly = mt + 14.0;
         for c in curves.iter().take(12) {
@@ -3620,10 +4086,53 @@ fn render_irt_svg(
             ));
             ly += 15.0;
         }
+    } else if legend_below {
+        let ly0 = mt + ph + 58.0;
+        let col_w = pw / 2.0;
+        for (idx, c) in legend_items.iter().enumerate() {
+            let row = idx / 2;
+            let col = idx % 2;
+            let lx = ml + (col as f64) * col_w;
+            let ly = ly0 + (row as f64) * 18.0;
+            let da = c.dash.as_ref().map(|d| format!(" stroke-dasharray=\"{d}\"")).unwrap_or_default();
+            svg.push_str(&format!(
+                "<line x1=\"{lx:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\" stroke-width=\"2\"{da}/>\n\
+                 <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"9.5\" fill=\"#222222\">{}</text>\n",
+                ly - 3.0, lx + 18.0, ly - 3.0, c.color, lx + 22.0, ly, xml_esc(&c.label)
+            ));
+        }
     }
 
     svg.push_str("</svg>\n");
     svg
+}
+
+fn extract_svg_attr(tag: &str, attr: &str) -> Option<String> {
+    let needle = format!("{attr}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')?;
+    Some(tag[start..start + end].to_string())
+}
+
+fn extract_svg_viewbox(s: &str) -> String {
+    let Some(tag_start) = s.find("<svg") else {
+        return "0 0 640 420".to_string();
+    };
+    let Some(rel_end) = s[tag_start..].find('>') else {
+        return "0 0 640 420".to_string();
+    };
+    let tag = &s[tag_start..tag_start + rel_end];
+    if let Some(vb) = extract_svg_attr(tag, "viewBox") {
+        return vb;
+    }
+    if let (Some(w), Some(h)) = (extract_svg_attr(tag, "width"), extract_svg_attr(tag, "height")) {
+        let wn = w.trim_end_matches("px").trim();
+        let hn = h.trim_end_matches("px").trim();
+        if !wn.is_empty() && !hn.is_empty() {
+            return format!("0 0 {wn} {hn}");
+        }
+    }
+    "0 0 640 420".to_string()
 }
 
 fn strip_outer_svg_tag(s: &str) -> &str {

@@ -359,6 +359,34 @@ impl Interpreter {
         Ok(())
     }
 
+    fn parse_graph_name_opt(opts_str: &str) -> (Option<String>, bool) {
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                let (nm, nopts) = split_comma(&inner);
+                let gname = strip_quotes(nm.trim()).to_string();
+                let replace = split_option_tokens(nopts)
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case("replace"));
+                if !gname.is_empty() {
+                    return (Some(gname), replace);
+                }
+            }
+        }
+        (None, false)
+    }
+
+    fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
+        let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
+        if let Some(gn) = name_opt {
+            if self.named_graphs.contains_key(&gn) && !replace {
+                return Err(format!("graph {gn} already exists"));
+            }
+            self.named_graphs.insert(gn, svg.clone());
+        }
+        self.last_graph_svg = Some(svg);
+        Ok(())
+    }
+
     pub(super) fn exec_histogram(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
         let (var_str, qualifiers) = split_qualifiers(main)?;
@@ -376,7 +404,7 @@ impl Interpreter {
             crate::graphics::render_histogram_svg(ds, var, &mask, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts_str)?;
         if !quiet {
             if meta.discrete {
                 println!(
@@ -437,7 +465,7 @@ impl Interpreter {
             crate::graphics::render_twoway_svg(&series, &tvar, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts_str)?;
         if !quiet {
             println!("(tsline rendered; use `graph export file.svg, replace` to save)");
         }
@@ -784,7 +812,7 @@ impl Interpreter {
         Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, &trailing_opts)?;
         if !quiet {
             println!("(twoway graph rendered; use `graph export file.svg, replace` to save)");
         }
@@ -999,7 +1027,7 @@ impl Interpreter {
                 }
                 if let Ok(svg) = crate::graphics::render_twoway_svg(&series, vname, &gopts) {
                     self.maybe_save_svg(&svg, saving)?;
-                    self.last_graph_svg = Some(svg);
+                    self.store_rendered_graph(svg, opts_str)?;
                 }
             }
         }
@@ -1196,7 +1224,7 @@ impl Interpreter {
             };
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
+            self.store_rendered_graph(svg, opts_str)?;
         }
         if !quiet {
             println!("bandwidth = {}", coef_table::fmt_g(bw, 8));
@@ -1461,7 +1489,7 @@ impl Interpreter {
             Self::apply_legend_labels(&mut series, opts_str);
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
+            self.store_rendered_graph(svg, opts_str)?;
         }
         if !quiet {
             if ci_opt && pw.is_finite() {
