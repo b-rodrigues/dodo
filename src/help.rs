@@ -93,6 +93,14 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         manual_slug: "causaldidregress",
     },
     HelpEntry {
+        name: "eregress",
+        aliases: &["xteregress", "eintreg", "xteintreg", "eprobit", "xteprobit", "eoprobit", "xteoprobit"],
+        section: "[ERM] eregress",
+        summary: "Extended regression models with endogenous covariates, treatment, selection, and random effects",
+        syntax: "(eregress|eintreg|eprobit|eoprobit) depvar [indepvars] [, endogenous(...) entreat(...) extreat(...) select(...) tobitselect(...)]",
+        manual_slug: "ermeregress",
+    },
+    HelpEntry {
         name: "svyset",
         aliases: &[],
         section: "[SVY] svyset",

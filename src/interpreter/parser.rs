@@ -3718,7 +3718,7 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     let target = normalized.as_deref().unwrap_or(cleaned);
     let alt_target = if let Some(eq) = target.strip_prefix('/') {
         let eq = eq.trim();
-        (!eq.is_empty()).then(|| format!("{eq}:_cons"))
+        (!eq.is_empty() && !eq.contains(':') && !eq.contains('#')).then(|| format!("{eq}:_cons"))
     } else if let Some((eq, var)) = target.split_once(':') {
         let eq = eq.trim();
         let var = var.trim();
@@ -3727,9 +3727,23 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let canon_factor = |s: &str| -> String {
-        s.split('#')
+        let st = s.trim();
+        let (eq_opt, body) = if let Some((e, b)) = st.split_once(':') {
+            (Some(e.trim().to_ascii_lowercase()), b.trim())
+        } else if st.starts_with('/') {
+            if let Some((e, b)) = st.split_once('#') {
+                (Some(e.trim().to_ascii_lowercase()), b.trim())
+            } else {
+                (None, st)
+            }
+        } else {
+            (None, st)
+        };
+        let mut parts: Vec<String> = body
+            .split('#')
             .map(|part| {
-                if let Some((op, v)) = part.split_once('.') {
+                let p = part.trim();
+                if let Some((op, v)) = p.split_once('.') {
                     let ol = op.to_ascii_lowercase();
                     if let Some(num) = ol.strip_suffix("bn").or_else(|| ol.strip_suffix('b')).or_else(|| ol.strip_suffix('o')) {
                         if !num.is_empty() && num.parse::<f64>().is_ok() {
@@ -3737,10 +3751,16 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                         }
                     }
                 }
-                part.to_ascii_lowercase()
+                p.to_ascii_lowercase()
             })
-            .collect::<Vec<_>>()
-            .join("#")
+            .collect();
+        parts.sort();
+        let joined = parts.join("#");
+        if let Some(eq) = eq_opt {
+            format!("{eq}:{joined}")
+        } else {
+            joined
+        }
     };
     let target_canon = canon_factor(target);
     if let Some(pos) = param_names
@@ -3759,26 +3779,64 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         }
     }
     // Also match `#` interactions regardless of part order and optional `c.` prefix
-    // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`).
-    if target.contains('#') {
-        let sorted_parts = |s: &str| -> Vec<String> {
-            let mut v: Vec<String> = canon_factor(s)
+    // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`), preserving equation prefix.
+    if target_canon.contains('#') {
+        let sorted_eq_parts = |s: &str| -> (Option<String>, Vec<String>) {
+            let cf = canon_factor(s);
+            let (eq_opt, body) = match cf.split_once(':') {
+                Some((e, b)) => (Some(e.to_string()), b),
+                None => (None, cf.as_str()),
+            };
+            let mut v: Vec<String> = body
                 .split('#')
-                .map(|part| {
-                    part.strip_prefix("c.")
-                        .unwrap_or(part)
-                        .to_string()
-                })
+                .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
                 .collect();
             v.sort();
-            v
+            (eq_opt, v)
         };
-        let t_parts = sorted_parts(target);
+        let t_parts = sorted_eq_parts(target);
         if let Some(pos) = param_names
             .iter()
-            .position(|p| p.contains('#') && sorted_parts(p) == t_parts)
+            .position(|p| sorted_eq_parts(p) == t_parts)
         {
             return Ok(pos);
+        }
+    }
+    // For multi-equation models (e.g. ERM), allow unqualified references to equation #1.
+    if !target.contains(':') {
+        if let Some(first_eq) = param_names
+            .first()
+            .and_then(|p| p.split_once(':').map(|(e, _)| e))
+        {
+            let q_target = format!("{first_eq}:{target}");
+            let q_canon = canon_factor(&q_target);
+            if let Some(pos) = param_names
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(&q_target) || canon_factor(p) == q_canon)
+            {
+                return Ok(pos);
+            }
+            if target.contains('#') {
+                let eq_lc = first_eq.to_ascii_lowercase();
+                let norm_parts = |s: &str| -> Vec<String> {
+                    let mut v: Vec<String> = canon_factor(s)
+                        .split('#')
+                        .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
+                        .collect();
+                    v.sort();
+                    v
+                };
+                let t_parts = norm_parts(target);
+                if let Some(pos) = param_names.iter().position(|p| {
+                    p.split_once(':').is_some_and(|(pe, pb)| {
+                        pe.to_ascii_lowercase() == eq_lc
+                            && pb.contains('#')
+                            && norm_parts(pb) == t_parts
+                    })
+                }) {
+                    return Ok(pos);
+                }
+            }
         }
     }
     // Support Stata `var@lvl.overvar` syntax (e.g. `heartatk@1.sex` after `total ..., over(sex)`).

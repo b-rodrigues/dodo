@@ -47,6 +47,7 @@ mod base_cmds;
 mod bma_cmds;
 mod irt_cmds;
 mod cm_cmds;
+mod erm_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -60,6 +61,7 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod fmm_cmds;
 mod dsge_cmds;
 mod irf_cmds;
 mod bayes_cmds;
@@ -288,8 +290,10 @@ pub(super) struct StoredEclass {
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
     pub(super) irt: Option<crate::irt::IrtFittedModel>,
+    pub(super) fmm: Option<crate::fmm::FmmResult>,
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
+    pub(super) erm: Option<crate::erm::ErmFittedModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -435,7 +439,9 @@ pub struct Interpreter {
     last_bma: Option<crate::bma::BmaResult>,
     last_irt: Option<crate::irt::IrtFittedModel>,
     last_dif: Option<crate::irt::DifResult>,
+    last_fmm: Option<crate::fmm::FmmResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
+    last_erm: Option<crate::erm::ErmFittedModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -444,6 +450,7 @@ pub struct Interpreter {
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
     stored_eclass: HashMap<String, StoredEclass>,
+    stored_eclass_order: Vec<String>,
     held_eclass: HashMap<String, Option<StoredEclass>>,
     held_restore_stack: Vec<Vec<String>>,
     postfiles: HashMap<String, PostFileHandle>,
@@ -580,7 +587,9 @@ impl Interpreter {
             last_bma: None,
             last_irt: None,
             last_dif: None,
+            last_fmm: None,
             last_choice_model: None,
+            last_erm: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -593,6 +602,7 @@ impl Interpreter {
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
             stored_eclass: HashMap::new(),
+            stored_eclass_order: Vec::new(),
             held_eclass: HashMap::new(),
             held_restore_stack: Vec::new(),
             postfiles: HashMap::new(),
@@ -1855,7 +1865,9 @@ impl Interpreter {
                         self.last_regression = None;
                         self.last_irt = None;
                         self.last_dif = None;
+                        self.last_fmm = None;
                         self.last_dsge = None;
+                        self.last_erm = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1885,8 +1897,10 @@ impl Interpreter {
                         self.last_regression = None;
                         self.last_irt = None;
                         self.last_dif = None;
+                        self.last_fmm = None;
                         self.last_choice_model = None;
                         self.last_dsge = None;
+                        self.last_erm = None;
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -1932,8 +1946,10 @@ impl Interpreter {
                 self.last_regression = None;
                 self.last_irt = None;
                 self.last_dif = None;
+                self.last_fmm = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
+                self.last_erm = None;
                 self.named_graphs.clear();
                 self.irf_store.clear();
                 self.bayes_irf_sets.clear();
@@ -1969,8 +1985,10 @@ impl Interpreter {
                 self.last_regression = None;
                 self.last_irt = None;
                 self.last_dif = None;
+                self.last_fmm = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
+                self.last_erm = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -2713,6 +2731,22 @@ impl Interpreter {
                 self.exec_bayesvarstable(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "fmm" => {
+                self.exec_fmm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm:" => {
+                self.exec_fmm(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm," => {
+                self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lcstats" => {
+                self.exec_lcstats(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "bayesfcast" => {
                 self.exec_bayesfcast(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3112,6 +3146,15 @@ impl Interpreter {
             }
             "teffects" => {
                 self.exec_teffects(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "eregress" | "xteregress" | "eintreg" | "xteintreg" | "eprobit" | "xteprobit"
+            | "eoprobit" | "xteoprobit" => {
+                self.exec_erm_cmd(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "erm_estat" => {
+                self.exec_erm_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "didregress" => {
