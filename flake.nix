@@ -54,6 +54,7 @@
           packages = with pkgs.rPackages; [
             did
             dplyr
+            glmnet
             haven
             jsonlite
             mice

@@ -2303,6 +2303,7 @@ impl Interpreter {
     /// `[D] vl` suite: `set`, `dir`, `list`, `create`, `modify`, `label`, `move`, `drop`, `clear`, `substitute`, `rebuild`.
     pub(super) fn exec_vl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         const SYS_VLS: &[(&str, &str)] = &[
+            ("vldummy", "0/1 variables"),
             ("vlcategorical", "categorical variables"),
             ("vlcontinuous", "continuous variables"),
             ("vluncertain", "perhaps continuous, perhaps categorical variables"),
@@ -2322,6 +2323,12 @@ impl Interpreter {
             ds.characteristics
                 .iter()
                 .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == key)
+                .map(|c| c.value().to_string())
+        };
+        let get_var_char = |ds: &Dataset, var: &str, key: &str| -> Option<String> {
+            ds.characteristics
+                .iter()
+                .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Variable(v) if v == var) && c.name() == key)
                 .map(|c| c.value().to_string())
         };
         let get_vl_list = |ds: &Dataset, name: &str| -> Vec<String> {
@@ -2346,6 +2353,74 @@ impl Interpreter {
                     && c.name() == key)
             });
         };
+
+        // Hydrate legacy Dodo `_dta[vl_*]` metadata from native Stata `.dta` vl characteristics once.
+        if let Some(ds) = self.dataset.as_mut() {
+            let has_dodo_vl = get_char(ds, "vl_sys_set").is_some() || get_char(ds, "vl_user").is_some();
+            let has_stata_vl = get_char(ds, "_vl_version_1").is_some()
+                || get_char(ds, "_vlsysnames").is_some()
+                || get_char(ds, "_vlusernames").is_some()
+                || get_char(ds, "_vlfvnames").is_some();
+            if !has_dodo_vl && has_stata_vl {
+                if get_char(ds, "_vlsys_has_dummy").as_deref() == Some("1") {
+                    set_char(ds, "vl_has_dummy", "1");
+                }
+                let mut sys_map: HashMap<String, Vec<String>> = HashMap::new();
+                let mut user_map: HashMap<String, Vec<String>> = HashMap::new();
+                let mut user_order: Vec<String> = get_char(ds, "_vlusernames")
+                    .map(|s| split_names(&s))
+                    .unwrap_or_default();
+                let fv_order: Vec<String> = get_char(ds, "_vlfvnames")
+                    .map(|s| split_names(&s))
+                    .unwrap_or_default();
+                for (sname, _) in SYS_VLS {
+                    sys_map.insert((*sname).to_string(), Vec::new());
+                }
+                let var_names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
+                for vn in &var_names {
+                    if let Some(sname) = get_var_char(ds, vn, "_vlsysname") {
+                        let st = sname.trim();
+                        if !st.is_empty() {
+                            sys_map.entry(st.to_string()).or_default().push(vn.clone());
+                        }
+                    }
+                    if let Some(unames) = get_var_char(ds, vn, "_vlusernames") {
+                        for un in split_names(&unames) {
+                            if !user_order.contains(&un) {
+                                user_order.push(un.clone());
+                            }
+                            user_map.entry(un).or_default().push(vn.clone());
+                        }
+                    }
+                }
+                set_char(ds, "vl_sys_set", "1");
+                for (sname, _) in SYS_VLS {
+                    let list = sys_map.remove(*sname).unwrap_or_default();
+                    let joined = list.join(" ");
+                    if !joined.is_empty() || *sname != "vldummy" || get_char(ds, "vl_has_dummy").as_deref() == Some("1") {
+                        set_char(ds, &format!("vl_{sname}"), &joined);
+                        self.globals.insert((*sname).to_string(), joined);
+                    }
+                }
+                for un in &user_order {
+                    let joined = user_map.remove(un).unwrap_or_default().join(" ");
+                    set_char(ds, &format!("vl_{un}"), &joined);
+                    self.globals.insert(un.clone(), joined);
+                }
+                for fv in &fv_order {
+                    if let Some(def) = get_char(ds, &format!("_vl__{fv}")) {
+                        set_char(ds, &format!("vl_def_{fv}"), &def);
+                        set_char(ds, &format!("vl_label_{fv}"), "factor-variable list");
+                    }
+                    if !user_order.contains(fv) {
+                        user_order.push(fv.clone());
+                    }
+                }
+                if !user_order.is_empty() {
+                    set_char(ds, "vl_user", &user_order.join(" "));
+                }
+            }
+        }
 
         let eval_vl_expr = |ds: &Dataset, expr: &str| -> Result<Vec<String>, String> {
             let mut result: Vec<String> = Vec::new();
@@ -2445,6 +2520,19 @@ impl Interpreter {
                     .collect()
             };
             let mut out: Vec<String> = Vec::new();
+            let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut push_dedup = |term: String| {
+                let key = if term.contains('#') {
+                    let mut parts: Vec<String> = term.split('#').map(|s| s.to_ascii_lowercase()).collect();
+                    parts.sort();
+                    parts.join("#")
+                } else {
+                    term.to_ascii_lowercase()
+                };
+                if seen_keys.insert(key) {
+                    out.push(term);
+                }
+            };
             let mut pos = 0usize;
             let bytes = rhs.as_bytes();
             let mut tokens: Vec<String> = Vec::new();
@@ -2479,14 +2567,14 @@ impl Interpreter {
                         None,
                     );
                     for a in &lhs_i {
-                        out.push(a.clone());
+                        push_dedup(a.clone());
                     }
                     for b in &rhs_plain {
-                        out.push(b.clone());
+                        push_dedup(b.clone());
                     }
                     for a in &lhs_i {
                         for b in &rhs_i {
-                            out.push(format!("{a}#{b}"));
+                            push_dedup(format!("{a}#{b}"));
                         }
                     }
                 } else if let Some((lhs_raw, rhs_raw)) = tok.split_once('#') {
@@ -2494,11 +2582,13 @@ impl Interpreter {
                     let rhs_i = expand_atom(rhs_raw, None);
                     for a in &lhs_i {
                         for b in &rhs_i {
-                            out.push(format!("{a}#{b}"));
+                            push_dedup(format!("{a}#{b}"));
                         }
                     }
                 } else {
-                    out.extend(expand_atom(&tok, None));
+                    for term in expand_atom(&tok, None) {
+                        push_dedup(term);
+                    }
                 }
             }
             out
@@ -2509,7 +2599,11 @@ impl Interpreter {
             println!("                  Macro  Values  Description");
             println!("-------------------------------------------------------------------------------");
             let sys_set = get_char(ds, "vl_sys_set").is_some();
+            let has_dummy = get_char(ds, "vl_has_dummy").as_deref() == Some("1") || has_vl(ds, "vldummy");
             for (sname, sdesc) in SYS_VLS {
+                if *sname == "vldummy" && !has_dummy {
+                    continue;
+                }
                 if sys_set || has_vl(ds, sname) {
                     let cnt = get_vl_list(ds, sname).len();
                     println!("{:>23}  {:>6}  {}", format!("${sname}"), cnt, sdesc);
@@ -2589,6 +2683,7 @@ impl Interpreter {
                 let mut nonotes = false;
                 let mut clear_lists = false;
                 let mut update_only = false;
+                let mut use_dummy = false;
                 let mut cat_thresh = 10usize;
                 let mut unc_thresh = 100usize;
                 for opt in split_option_tokens(options) {
@@ -2599,6 +2694,8 @@ impl Interpreter {
                         clear_lists = true;
                     } else if low == "update" {
                         update_only = true;
+                    } else if low == "dummy" {
+                        use_dummy = true;
                     } else if low == "redo" {
                         // reclassifies specified (or all) variables
                     } else if let Some(inner) = parse_paren_option(&opt, &["categorical", "cat"]) {
@@ -2612,20 +2709,21 @@ impl Interpreter {
                     }
                 }
                 let has_varlist = !main.trim().is_empty();
-                let (mut v_cat, mut v_cont, mut v_unc, mut v_oth) =
+                let (mut v_dum, mut v_cat, mut v_cont, mut v_unc, mut v_oth) =
                     if (has_varlist || update_only) && !clear_lists {
                         let ds = self
                             .dataset
                             .as_ref()
                             .ok_or_else(|| rc_err(3, "no data in memory"))?;
                         (
+                            get_vl_list(ds, "vldummy"),
                             get_vl_list(ds, "vlcategorical"),
                             get_vl_list(ds, "vlcontinuous"),
                             get_vl_list(ds, "vluncertain"),
                             get_vl_list(ds, "vlother"),
                         )
                     } else {
-                        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
                     };
                 {
                     let ds = self
@@ -2647,7 +2745,8 @@ impl Interpreter {
                         }
                         if update_only
                             && !clear_lists
-                            && (v_cat.contains(&vm.name)
+                            && (v_dum.contains(&vm.name)
+                                || v_cat.contains(&vm.name)
                                 || v_cont.contains(&vm.name)
                                 || v_unc.contains(&vm.name)
                                 || v_oth.contains(&vm.name))
@@ -2655,6 +2754,7 @@ impl Interpreter {
                             continue;
                         }
                         if has_varlist && !clear_lists {
+                            v_dum.retain(|n| n != &vm.name);
                             v_cat.retain(|n| n != &vm.name);
                             v_cont.retain(|n| n != &vm.name);
                             v_unc.retain(|n| n != &vm.name);
@@ -2663,6 +2763,8 @@ impl Interpreter {
                         let (kind, n_uniq, min_v, _, n_obs) = var_vl_info(ds, c);
                         if n_obs == 0 || n_uniq <= 1 {
                             v_oth.push(vm.name.clone());
+                        } else if use_dummy && kind == "0 and 1" {
+                            v_dum.push(vm.name.clone());
                         } else if kind == "noninteger" || min_v < 0.0 {
                             v_cont.push(vm.name.clone());
                         } else if n_uniq <= cat_thresh {
@@ -2676,6 +2778,16 @@ impl Interpreter {
                 }
                 let ds = self.dataset.as_mut().unwrap();
                 set_char(ds, "vl_sys_set", "1");
+                if use_dummy {
+                    set_char(ds, "vl_has_dummy", "1");
+                    let joined = v_dum.join(" ");
+                    set_char(ds, "vl_vldummy", &joined);
+                    self.globals.insert("vldummy".to_string(), joined);
+                } else if clear_lists {
+                    remove_char(ds, "vl_has_dummy");
+                    remove_char(ds, "vl_vldummy");
+                    self.globals.remove("vldummy");
+                }
                 for (name, vals) in [
                     ("vlcategorical", &v_cat),
                     ("vlcontinuous", &v_cont),
@@ -3143,6 +3255,9 @@ impl Interpreter {
                         set_char(ds, &format!("vl_{uname}"), &expanded);
                         self.globals.insert(uname.clone(), expanded);
                     }
+                }
+                if !quiet && !self.options.quiet {
+                    print_vl_dir(ds);
                 }
                 Ok(())
             }

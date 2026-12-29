@@ -287,12 +287,16 @@ pub(super) fn expand_rhs_token(
             let op = &token[op_start..dot_lp + 1]; // includes trailing '.'
             let inner = &token[dot_lp + 2..rp];
             let suffix = &token[rp + 1..];
+            let raw_items: Vec<String> = inner
+                .split_whitespace()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            let expanded_items = expand_wildcard_tokens(dataset, &raw_items)?;
             let mut out = Vec::new();
-            for item in inner.split_whitespace() {
-                if !item.is_empty() {
-                    let sub_tok = format!("{prefix}{op}{item}{suffix}");
-                    out.extend(expand_rhs_token(dataset, &sub_tok, est_rows)?);
-                }
+            for item in expanded_items {
+                let sub_tok = format!("{prefix}{op}{item}{suffix}");
+                out.extend(expand_rhs_token(dataset, &sub_tok, est_rows)?);
             }
             return Ok(out);
         }
@@ -660,6 +664,120 @@ pub fn expand_rhs_design_with_cons(
         };
         for (name, term) in expanded {
             if !term_names.contains(&name) {
+                term_names.push(name);
+                terms.push(term);
+            }
+        }
+    }
+    Ok((term_names, terms))
+}
+
+/// Expand RHS design tokens keeping ALL factor levels (ignoring base levels),
+/// as required by Stata `[LASSO] Collinear covariates` for `othervars`, `controls()`,
+/// and high-dimensional instruments. Also expands parenthesized lists/ranges such as
+/// `i.(f1-f30)` and deduplicates symmetric interactions (`c.a#c.b` vs `c.b#c.a`).
+pub fn expand_rhs_design_all_levels(
+    dataset: &Dataset,
+    rhs_tokens: &[String],
+    est_rows: &[usize],
+) -> Result<(Vec<String>, Vec<DesignTerm>), String> {
+    fn force_all_levels_part(part: &str) -> String {
+        let low = part.to_ascii_lowercase();
+        if low.starts_with("c.") || low.starts_with("i(") || low.starts_with("ibn(") {
+            return part.to_string();
+        }
+        if let Some((prefix, _)) = part.split_once('.') {
+            let pl = prefix.to_ascii_lowercase();
+            let stripped = pl
+                .trim_end_matches("bn")
+                .trim_end_matches('b')
+                .trim_end_matches('o');
+            if pl == "o" || stripped.parse::<f64>().is_ok() {
+                return part.to_string();
+            }
+        }
+        let (is_fac, _, var_name) = strip_factor_prefix(part);
+        if is_fac {
+            format!("ibn.{var_name}")
+        } else {
+            part.to_string()
+        }
+    }
+
+    fn expand_all_tokens(dataset: &Dataset, raw: &[String]) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for tok in raw {
+            if let Some(dot_lp) = tok.find(".(") {
+                if let Some(rp_rel) = tok[dot_lp + 2..].find(')') {
+                    let rp = dot_lp + 2 + rp_rel;
+                    let op_start = tok[..dot_lp].rfind('#').map(|i| i + 1).unwrap_or(0);
+                    let prefix = &tok[..op_start];
+                    let op = &tok[op_start..dot_lp + 1];
+                    let inner = &tok[dot_lp + 2..rp];
+                    let suffix = &tok[rp + 1..];
+                    let raw_items: Vec<String> = inner
+                        .split_whitespace()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                    let expanded = expand_wildcard_tokens(dataset, &raw_items)?;
+                    for item in expanded {
+                        let sub = format!("{prefix}{op}{item}{suffix}");
+                        out.extend(expand_all_tokens(dataset, &[sub])?);
+                    }
+                    continue;
+                }
+            }
+            if (tok.contains('*') || tok.contains('-')) && !tok.contains('#') && !tok.contains('.') {
+                out.extend(expand_wildcard_tokens(dataset, std::slice::from_ref(tok))?);
+                continue;
+            }
+            if tok.contains("##") {
+                let parts: Vec<String> = tok
+                    .split("##")
+                    .map(|p| force_all_levels_part(p.trim()))
+                    .collect();
+                out.push(parts.join("##"));
+            } else if tok.contains('#') {
+                let parts: Vec<String> = tok
+                    .split('#')
+                    .map(|p| {
+                        let p = p.trim();
+                        if p.contains('.') {
+                            force_all_levels_part(p)
+                        } else {
+                            format!("ibn.{p}")
+                        }
+                    })
+                    .collect();
+                out.push(parts.join("#"));
+            } else {
+                out.push(force_all_levels_part(tok));
+            }
+        }
+        Ok(out)
+    }
+
+    let forced_tokens = expand_all_tokens(dataset, rhs_tokens)?;
+    let mut term_names: Vec<String> = Vec::new();
+    let mut terms: Vec<DesignTerm> = Vec::new();
+    let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for token in &forced_tokens {
+        let expanded = if token.contains('#') && !token.contains("##") {
+            let parts: Vec<&str> = token.split('#').collect();
+            expand_hash_token(dataset, &parts, est_rows, true)?
+        } else {
+            expand_rhs_token(dataset, token, est_rows)?
+        };
+        for (name, term) in expanded {
+            let key = if name.contains('#') {
+                let mut ps: Vec<String> = name.split('#').map(|s| s.to_ascii_lowercase()).collect();
+                ps.sort();
+                ps.join("#")
+            } else {
+                name.to_ascii_lowercase()
+            };
+            if seen_keys.insert(key) {
                 term_names.push(name);
                 terms.push(term);
             }

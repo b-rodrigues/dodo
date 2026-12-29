@@ -28,3 +28,7 @@
 
 # Stata Press Bayesian manual example datasets (downloaded on demand)
 /tests/r/manual-bayes/data/*.dta
+
+# Stata Press Lasso manual example datasets and helper do-files (downloaded on demand)
+/tests/r/manual-lasso/data/*
+!/tests/r/manual-lasso/data/README.md
