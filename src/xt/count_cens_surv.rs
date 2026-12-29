@@ -12,7 +12,7 @@ use crate::regression::{
     chi2_sf, digamma, invert_matrix, normal_cdf, sandwich_matrix, solve_linear_system,
 };
 use crate::xt::gee_binary::{normal_log_cdf_and_mills, normal_log_pdf};
-use crate::xt::mlogit::build_nd_gh_grid;
+use crate::xt::mlogit::try_build_nd_gh_grid;
 use crate::xt::{gh_rule, log_sum_exp, GhRule, IntMethod};
 
 // ---------------------------------------------------------------------------
@@ -1240,6 +1240,7 @@ pub struct XtpoissonNormalResult {
     pub converged: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fit_xtpoisson_re_normal(
     panels: &[Vec<usize>],
     y: &[f64],
@@ -1248,6 +1249,8 @@ pub fn fit_xtpoisson_re_normal(
     has_cons: bool,
     method: IntMethod,
     n_quad: usize,
+    cluster_ids: Option<&[usize]>,
+    n_clust: usize,
 ) -> Result<XtpoissonNormalResult, String> {
     let p_x = x_mat[0].len();
     let pool_ll = |b: &[f64]| -> f64 {
@@ -1279,7 +1282,7 @@ pub fn fit_xtpoisson_re_normal(
     scales_p.push(1.0);
     let mut init = pool_b;
     init.push(-2.0); // lnsig2u
-    let (theta, nh, ll, _ads, conv) = optimize_1d_re(
+    let (theta, nh, ll, ads, conv) = optimize_1d_re(
         panels.len(),
         &init,
         &scales_p,
@@ -1305,7 +1308,34 @@ pub fn fit_xtpoisson_re_normal(
             s
         },
     );
-    let vcov = safe_invert_sym(&nh)?;
+    let oim_v = safe_invert_sym(&nh)?;
+    let vcov = if let Some(cids) = cluster_ids {
+        let mut pscores = Vec::with_capacity(panels.len());
+        for pi in 0..panels.len() {
+            let ad_one = [ads[pi]];
+            pscores.push(fd_grad(
+                &|th| {
+                    let su = (0.5 * th[p_x].clamp(-20.0, 10.0)).exp();
+                    eval_panels_1d_ll(1, &rule, method, &ad_one, |_, u| {
+                        let u_val = su * u;
+                        panels[pi]
+                            .iter()
+                            .map(|&row| {
+                                let eta: f64 = off[row]
+                                    + (0..p_x).map(|j| x_mat[row][j] * th[j]).sum::<f64>();
+                                let ec = (eta + u_val).clamp(-30.0, 30.0);
+                                y[row] * ec - ec.exp() - ln_gamma(y[row] + 1.0)
+                            })
+                            .sum()
+                    })
+                },
+                &theta,
+            ));
+        }
+        cluster_sandwich(&oim_v, &pscores, cids, n_clust)
+    } else {
+        oim_v
+    };
     let ses: Vec<f64> = (0..theta.len()).map(|i| vcov[i][i].max(0.0).sqrt()).collect();
     let p_slope = if has_cons { p_x.saturating_sub(1) } else { p_x };
     let slope_idx: Vec<usize> = (0..p_slope).collect();
@@ -1967,6 +1997,8 @@ pub fn fit_xtheckman(
     norecorr: bool,
     method: IntMethod,
     n_quad: usize,
+    cluster_ids: Option<&[usize]>,
+    n_clust: usize,
 ) -> Result<XtheckmanResult, String> {
     let n_obs = y.len();
     let p_w = x_mat[0].len();
@@ -2014,7 +2046,7 @@ pub fn fit_xtheckman(
 
     // 2. Build 2D GH rule
     let rule = gh_rule(n_quad);
-    let (nodes, log_w, half_n2) = build_nd_gh_grid(&rule, 2);
+    let (nodes, log_w, half_n2) = try_build_nd_gh_grid(&rule, 2)?;
     let m_tot = nodes.len();
     let is_adapt = matches!(method, IntMethod::Mvaghermite | IntMethod::Aghermite);
 
@@ -2311,7 +2343,61 @@ pub fn fit_xtheckman(
         &theta,
         &scales_h,
     );
-    let raw_v = safe_invert_sym(&nh)?;
+    let oim_v = safe_invert_sym(&nh)?;
+    let raw_v = if let Some(cids) = cluster_ids {
+        let panel_ll = |th: &[f64], pi: usize| -> f64 {
+            let (sig1, rho, l11, l21, l22, _, _, _) = unpack(th);
+            let ad = &ads_snap[pi];
+            let ldet = if is_adapt {
+                (ad.c00 * ad.c11).max(1e-300).ln()
+            } else {
+                0.0
+            };
+            let mut lt = vec![0.0; m_tot];
+            for m in 0..m_tot {
+                let (a0, a1) = (nodes[m][0], nodes[m][1]);
+                let (z0, z1) = if is_adapt {
+                    (ad.mu0 + ad.c00 * a0, ad.mu1 + ad.c10 * a0 + ad.c11 * a1)
+                } else {
+                    (a0, a1)
+                };
+                let (nu1, nu2) = (l11 * z0, l21 * z0 + l22 * z1);
+                let acc: f64 = panels[pi]
+                    .iter()
+                    .map(|&row| {
+                        let xb: f64 = (0..p_w).map(|c| x_mat[row][c] * th[c]).sum();
+                        let zb: f64 = (0..p_s).map(|c| z_mat[row][c] * th[p_w + c]).sum();
+                        heckman_obs_ll(y[row], sel[row], xb, zb, nu1, nu2, sig1, rho)
+                    })
+                    .sum();
+                lt[m] = if is_adapt {
+                    ldet + log_w[m] + half_n2[m] - 0.5 * (z0 * z0 + z1 * z1) + acc
+                } else {
+                    log_w[m] + acc
+                };
+            }
+            log_sum_exp(&lt)
+        };
+        let mut pscores = Vec::with_capacity(panels.len());
+        for pi in 0..panels.len() {
+            let mut g_pi = vec![0.0; total_p];
+            let mut t_tmp = theta.clone();
+            for j in 0..total_p {
+                let o = t_tmp[j];
+                let hj = 1e-6 * (1.0 + o.abs());
+                t_tmp[j] = o + hj;
+                let lp = panel_ll(&t_tmp, pi);
+                t_tmp[j] = o - hj;
+                let lm = panel_ll(&t_tmp, pi);
+                t_tmp[j] = o;
+                g_pi[j] = (lp - lm) / (2.0 * hj);
+            }
+            pscores.push(g_pi);
+        }
+        cluster_sandwich(&oim_v, &pscores, cids, n_clust)
+    } else {
+        oim_v
+    };
 
     let map_nat = |th: &[f64]| -> Vec<f64> {
         let mut out = th[..aux_off].to_vec();

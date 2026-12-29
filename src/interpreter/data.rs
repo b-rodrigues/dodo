@@ -1983,7 +1983,11 @@ impl Interpreter {
             .dataset
             .as_mut()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let keep_indices = expand_varlist_columns(dataset, &main)?;
+        let mut seen = std::collections::HashSet::new();
+        let keep_indices: Vec<usize> = expand_varlist_columns(dataset, &main)?
+            .into_iter()
+            .filter(|c| seen.insert(*c))
+            .collect();
         if keep_indices.is_empty() {
             return Err(rc_err(111, "no variables found"));
         }
@@ -4528,15 +4532,17 @@ impl Interpreter {
                         let fmt = dataset.variables[base_col].format.clone();
                         let delta = self.resolve_xt_delta();
                         let pcol = self
-                            .panel_var
-                            .as_ref()
-                            .and_then(|pv| dataset.variable_index(pv));
-                        let tcol = self
-                            .time_var
-                            .as_ref()
-                            .and_then(|tv| dataset.variable_index(tv));
+                            .resolve_xt_panel_var(None)
+                            .ok()
+                            .and_then(|pv| dataset.variable_index(&pv));
+                        let tvar_name = self
+                            .resolve_xt_time_var(None)
+                            .ok_or_else(|| rc_err(111, "time variable not set"))?;
+                        let tc = dataset
+                            .variable_index(&tvar_name)
+                            .ok_or_else(|| rc_err(111, "time variable not set"))?;
                         let mut vals = vec![Cell::Missing; dataset.row_count()];
-                        if let Some(tc) = tcol {
+                        {
                             let all_true = vec![true; dataset.row_count()];
                             let groups: Vec<Vec<usize>> = if let Some(pc) = pcol {
                                 crate::xt::build_panel_index(dataset, pc, Some(tc), &all_true)
@@ -6500,301 +6506,6 @@ impl Interpreter {
 
     pub(super) fn exec_xtset(&mut self, rest: &str, quiet: bool, is_xtset: bool) -> Result<(), String> {
         self.exec_xtset_v2(rest, quiet, is_xtset)
-    }
-
-    #[allow(dead_code)]
-    fn exec_xtset_legacy_unused(&mut self, rest: &str, quiet: bool, is_xtset: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let clear_opt = split_option_tokens(options)
-            .iter()
-            .any(|o| o.eq_ignore_ascii_case("clear"));
-        if clear_opt {
-            self.panel_var = None;
-            self.time_var = None;
-            if let Some(ds) = self.dataset.as_mut() {
-                ds.characteristics.retain(|c| {
-                    !(matches!(
-                        c.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) && matches!(c.name(), "_TSpanel" | "_TStvar" | "_TSdelta"))
-                });
-            }
-            return Ok(());
-        }
-        let names = split_names(main.trim());
-        if names.is_empty() {
-            let panel_name = self.panel_var.clone().or_else(|| {
-                self.dataset.as_ref().and_then(|ds| {
-                    ds.characteristics
-                        .iter()
-                        .find(|c| {
-                            matches!(
-                                c.target(),
-                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                            ) && c.name() == "_TSpanel"
-                        })
-                        .map(|c| c.value().trim().to_string())
-                        .filter(|s| !s.is_empty())
-                })
-            });
-            let time_name = self.time_var.clone().or_else(|| {
-                self.dataset.as_ref().and_then(|ds| {
-                    ds.characteristics
-                        .iter()
-                        .find(|c| {
-                            matches!(
-                                c.target(),
-                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                            ) && c.name() == "_TStvar"
-                        })
-                        .map(|c| c.value().trim().to_string())
-                        .filter(|s| !s.is_empty())
-                })
-            });
-            if is_xtset && panel_name.is_none() {
-                return Err(crate::errors::rc_err(459, "panel variable not set"));
-            }
-            if !is_xtset && time_name.is_none() {
-                return Err(crate::errors::rc_err(459, "time variable not set"));
-            }
-            self.r_results.clear();
-            if let Some(ref pv) = panel_name {
-                self.r_results
-                    .insert("panelvar".to_string(), Cell::String(pv.clone()));
-            }
-            let mut disp_bal: Option<String> = None;
-            let mut disp_tmin: Option<f64> = None;
-            let mut disp_tmax: Option<f64> = None;
-            if let Some(ref tv) = time_name {
-                self.r_results
-                    .insert("timevar".to_string(), Cell::String(tv.clone()));
-                self.r_results
-                    .insert("tdelta".to_string(), Cell::Number(super::fin_cmds::get_ts_delta(self)));
-                if let Some(ds) = &self.dataset {
-                    if let Ok(tcol) = ds.column_index(tv) {
-                        let unit1 = stata_time_unit_from_fmt(&ds.variables[tcol].format);
-                        self.r_results
-                            .insert("unit1".to_string(), Cell::String(unit1.to_string()));
-                        let mut tmin = f64::INFINITY;
-                        let mut tmax = f64::NEG_INFINITY;
-                        for row in &ds.rows {
-                            if let Some(v) = row[tcol].as_number() {
-                                if v < tmin {
-                                    tmin = v;
-                                }
-                                if v > tmax {
-                                    tmax = v;
-                                }
-                            }
-                        }
-                        if tmin.is_finite() {
-                            self.r_results.insert("tmin".to_string(), Cell::Number(tmin));
-                            self.r_results.insert("tmax".to_string(), Cell::Number(tmax));
-                            disp_tmin = Some(tmin);
-                            disp_tmax = Some(tmax);
-                        }
-                        if let Some(ref pv) = panel_name {
-                            if let Ok(pcol) = ds.column_index(pv) {
-                                let (bal, imin, imax) = compute_panel_balance(ds, pcol, tcol);
-                                self.r_results
-                                    .insert("balanced".to_string(), Cell::String(bal.to_string()));
-                                disp_bal = Some(bal.to_string());
-                                if imin.is_finite() {
-                                    self.r_results.insert("imin".to_string(), Cell::Number(imin));
-                                    self.r_results.insert("imax".to_string(), Cell::Number(imax));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if !quiet {
-                match (&panel_name, &time_name) {
-                    (Some(pv), Some(tv)) => {
-                        if let Some(bal) = &disp_bal {
-                            println!("Panel variable: {pv} ({bal})");
-                        } else {
-                            println!("Panel variable: {pv}");
-                        }
-                        if let (Some(lo), Some(hi)) = (disp_tmin, disp_tmax) {
-                            println!("Time variable: {tv}, {} to {}", coef_table::fmt_g(lo, 9), coef_table::fmt_g(hi, 9));
-                        } else {
-                            println!("Time variable: {tv}");
-                        }
-                    }
-                    (Some(pv), None) => println!("Panel variable: {pv}"),
-                    (None, Some(tv)) => println!("Time variable: {tv}"),
-                    (None, None) => {}
-                }
-            }
-            return Ok(());
-        }
-        let mut tdelta_val = 1.0f64;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["delta"]) {
-                if let Ok(d) = inner.trim().parse::<f64>() {
-                    if d > 0.0 && d.is_finite() {
-                        tdelta_val = d;
-                    }
-                }
-            }
-        }
-        let (panel_name, time_name, time_unit1, tmin, tmax, panel_balance) = {
-            let dataset = self
-                .dataset
-                .as_mut()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let (pcol, tcol) = if names.len() == 1 {
-                if is_xtset {
-                    (Some(dataset.column_index(&names[0])?), None)
-                } else {
-                    (None, Some(dataset.column_index(&names[0])?))
-                }
-            } else {
-                (
-                    Some(dataset.column_index(&names[0])?),
-                    Some(dataset.column_index(&names[1])?),
-                )
-            };
-            let mut keys = Vec::new();
-            if let Some(pc) = pcol {
-                keys.push((pc, true));
-            }
-            if let Some(tc) = tcol {
-                keys.push((tc, true));
-            }
-            dataset.sort_rows(&keys);
-            let mut tmin = f64::INFINITY;
-            let mut tmax = f64::NEG_INFINITY;
-            let mut unit1 = ".";
-            if let Some(tc) = tcol {
-                unit1 = stata_time_unit_from_fmt(&dataset.variables[tc].format);
-                for row in &dataset.rows {
-                    if let Some(v) = row[tc].as_number() {
-                        if v < tmin {
-                            tmin = v;
-                        }
-                        if v > tmax {
-                            tmax = v;
-                        }
-                    }
-                }
-            }
-            let bal_info = match (pcol, tcol) {
-                (Some(pc), Some(tc)) => Some(compute_panel_balance(dataset, pc, tc)),
-                _ => None,
-            };
-            (
-                pcol.map(|c| dataset.variables[c].name.clone()),
-                tcol.map(|c| dataset.variables[c].name.clone()),
-                unit1.to_string(),
-                tmin,
-                tmax,
-                bal_info,
-            )
-        };
-        self.r_results.clear();
-        self.panel_var = panel_name.clone();
-        self.time_var = time_name.clone();
-        // Keep dataset `_dta[_TSpanel]`/`_dta[_TStvar]`/`_dta[_TSdelta]`/`_dta[iis]`/`_dta[tis]` synchronized with tsset/xtset
-        if let Some(ds) = self.dataset.as_mut() {
-            ds.characteristics.retain(|c| {
-                !(matches!(
-                    c.target(),
-                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                ) && matches!(c.name(), "iis" | "tis" | "_TSpanel" | "_TStvar" | "_TSdelta"))
-            });
-            if let Some(ref pv) = panel_name {
-                for cname in ["iis", "_TSpanel"] {
-                    if let Ok(ch) = crate::dataset::make_characteristic(
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
-                        cname,
-                        pv,
-                    ) {
-                        ds.characteristics.push(ch);
-                    }
-                }
-            }
-            if let Some(ref tv) = time_name {
-                for cname in ["tis", "_TStvar"] {
-                    if let Ok(ch) = crate::dataset::make_characteristic(
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
-                        cname,
-                        tv,
-                    ) {
-                        ds.characteristics.push(ch);
-                    }
-                }
-                if let Ok(ch) = crate::dataset::make_characteristic(
-                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
-                    "_TSdelta",
-                    &tdelta_val.to_string(),
-                ) {
-                    ds.characteristics.push(ch);
-                }
-            }
-        }
-        if let Some(ref pv) = panel_name {
-            self.r_results
-                .insert("panelvar".to_string(), Cell::String(pv.clone()));
-        }
-        if let Some(ref tv) = time_name {
-            self.r_results
-                .insert("timevar".to_string(), Cell::String(tv.clone()));
-            self.r_results
-                .insert("tdelta".to_string(), Cell::Number(tdelta_val));
-            self.r_results
-                .insert("unit1".to_string(), Cell::String(time_unit1.clone()));
-        }
-        if tmin.is_finite() {
-            self.r_results
-                .insert("tmin".to_string(), Cell::Number(tmin));
-            self.r_results
-                .insert("tmax".to_string(), Cell::Number(tmax));
-        }
-        if let Some((bal, imin, imax)) = panel_balance {
-            self.r_results
-                .insert("balanced".to_string(), Cell::String(bal.to_string()));
-            if imin.is_finite() {
-                self.r_results
-                    .insert("imin".to_string(), Cell::Number(imin));
-                self.r_results
-                    .insert("imax".to_string(), Cell::Number(imax));
-            }
-        }
-        if !quiet {
-            let bal_str = panel_balance
-                .map(|(b, _, _)| format!(" ({b})"))
-                .unwrap_or_default();
-            if let Some(pv) = &panel_name {
-                println!("Panel variable: {pv}{bal_str}");
-            }
-            if let Some(tv) = &time_name {
-                if tmin.is_finite() && tmax.is_finite() {
-                    println!(
-                        "Time variable: {tv}, {} to {}",
-                        format_cell_for_display(&Cell::Number(tmin)),
-                        format_cell_for_display(&Cell::Number(tmax))
-                    );
-                } else {
-                    println!("Time variable: {tv}");
-                }
-                let unit_word = match time_unit1.as_str() {
-                    "y" => "year",
-                    "q" => "quarter",
-                    "m" => "month",
-                    "w" => "week",
-                    "d" => "day",
-                    _ => "unit",
-                };
-                let plural = if (tdelta_val - 1.0).abs() < 1e-12 { "" } else { "s" };
-                println!(
-                    "Delta: {} {unit_word}{plural}",
-                    format_cell_for_display(&Cell::Number(tdelta_val))
-                );
-            }
-        }
-        Ok(())
     }
 
     /// `[TS] tsappend`: append future time-series observations (per panel if panelvar set).
@@ -8972,86 +8683,6 @@ fn find_running_sum_call(expr: &str) -> Option<(usize, usize, String)> {
         i += 1;
     }
     found
-}
-
-/// Classify panel balance (`"strongly balanced"`, `"weakly balanced"`, `"unbalanced"`)
-/// and panel min/max matching Stata `[XT] xtset`.
-fn compute_panel_balance(ds: &Dataset, pcol: usize, tcol: usize) -> (&'static str, f64, f64) {
-    let mut by_panel: std::collections::BTreeMap<String, Vec<u64>> =
-        std::collections::BTreeMap::new();
-    let mut imin = f64::INFINITY;
-    let mut imax = f64::NEG_INFINITY;
-    for row in &ds.rows {
-        let pkey = match &row[pcol] {
-            Cell::Number(v) if v.is_finite() => {
-                if *v < imin {
-                    imin = *v;
-                }
-                if *v > imax {
-                    imax = *v;
-                }
-                format!("N:{:016x}", if *v == 0.0 { 0u64 } else { v.to_bits() })
-            }
-            Cell::String(s) if !s.is_empty() => format!("S:{s}"),
-            _ => continue,
-        };
-        let Some(tv) = row[tcol].as_number() else {
-            continue;
-        };
-        let tbits = if tv == 0.0 { 0u64 } else { tv.to_bits() };
-        by_panel.entry(pkey).or_default().push(tbits);
-    }
-    if by_panel.is_empty() {
-        return ("unbalanced", imin, imax);
-    }
-    let mut iter = by_panel.values_mut();
-    let first = iter.next().unwrap();
-    first.sort_unstable();
-    let first_len = first.len();
-    let mut same_len = true;
-    let mut same_times = true;
-    for times in iter {
-        times.sort_unstable();
-        if times.len() != first_len {
-            same_len = false;
-            same_times = false;
-            break;
-        }
-        if times.as_slice() != first.as_slice() {
-            same_times = false;
-        }
-    }
-    let bal = if same_times {
-        "strongly balanced"
-    } else if same_len {
-        "weakly balanced"
-    } else {
-        "unbalanced"
-    };
-    (bal, imin, imax)
-}
-
-/// Map a Stata time display format (e.g., `%tm`, `%tq`, `%td`, `%tw`, `%th`, `%ty`)
-/// to the single-character `r(unit1)` returned by `tsset` / `xtset`.
-fn stata_time_unit_from_fmt(fmt: &str) -> &'static str {
-    let f = fmt.trim().to_ascii_lowercase();
-    if f.starts_with("%tm") {
-        "m"
-    } else if f.starts_with("%tq") {
-        "q"
-    } else if f.starts_with("%td") || f.starts_with("%d") {
-        "d"
-    } else if f.starts_with("%tw") {
-        "w"
-    } else if f.starts_with("%th") {
-        "h"
-    } else if f.starts_with("%ty") {
-        "y"
-    } else if f.starts_with("%tc") {
-        "c"
-    } else {
-        "."
-    }
 }
 
 fn is_valid_stata_varname(name: &str) -> bool {

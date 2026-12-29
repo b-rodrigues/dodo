@@ -78,8 +78,31 @@ impl Interpreter {
             return Err("bootstrap requires at least 2 observations".to_string());
         }
 
+        // Pre-create sequential idcluster variable before initial command run if needed
+        if let (Some(ref cvar), Some(ref idc)) = (&cluster_var, &idcluster_var) {
+            if orig_ds.variable_index(idc).is_none() {
+                let ccol = orig_ds.column_index(cvar)?;
+                let mut cmap: std::collections::BTreeMap<crate::xt::PanelKey, i64> =
+                    std::collections::BTreeMap::new();
+                let mut id_cells = Vec::with_capacity(n_orig);
+                for row in &orig_ds.rows {
+                    if let Some(pk) = crate::xt::PanelKey::from_cell(&row[ccol]) {
+                        let next_id = (cmap.len() + 1) as i64;
+                        let cid = *cmap.entry(pk).or_insert(next_id);
+                        id_cells.push(Cell::Number(cid as f64));
+                    } else {
+                        id_cells.push(Cell::Missing);
+                    }
+                }
+                let mut init_ds = orig_ds.clone();
+                init_ds.add_variable(idc.clone(), VariableType::Long, id_cells)?;
+                self.dataset = Some(init_ds);
+            }
+        }
         // Run command once on original data to get observed statistics
-        self.exec_command(cmd, true)?;
+        let init_res = self.exec_command(cmd, true);
+        self.dataset = Some(orig_ds.clone());
+        init_res?;
         let orig_reg = self.last_regression.clone();
         let orig_e_results = self.e_results.clone();
         let exp_trimmed = exp_str.trim();

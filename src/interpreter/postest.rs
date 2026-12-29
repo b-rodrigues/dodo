@@ -144,6 +144,9 @@ impl Interpreter {
         if self.exec_xt_count_cens_margins(rest, quiet)? {
             return Ok(());
         }
+        if self.exec_xtstreg_margins(rest, quiet)? {
+            return Ok(());
+        }
         if self.exec_xtheckman_margins(rest, quiet)? {
             return Ok(());
         }
@@ -7364,6 +7367,7 @@ impl Interpreter {
         let mut sigmamore = false;
         let mut sigmaless = false;
         let mut include_cons = false;
+        let mut alleqs = false;
         let mut df_override: Option<usize> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -7371,7 +7375,8 @@ impl Interpreter {
                 "sigmamore" => sigmamore = true,
                 "sigmaless" => sigmaless = true,
                 "constant" | "cons" => include_cons = true,
-                "alleqs" | "force" | "df" => {}
+                "alleqs" => alleqs = true,
+                "force" | "df" => {}
                 _ if parse_paren_option(&opt, &["df"]).is_some() => {
                     let inner = parse_paren_option(&opt, &["df"]).unwrap();
                     let d = inner
@@ -7418,8 +7423,34 @@ impl Interpreter {
         };
         let cmd1 = resolve_cmd(&names[0], m1);
         let cmd2 = resolve_cmd(&names[1], m2);
+        let is_ancillary_param = |name: &str| -> bool {
+            let nl = name.to_ascii_lowercase();
+            nl.starts_with('/')
+                || nl.starts_with("var(")
+                || nl.starts_with("cov(")
+                || nl.starts_with("lnsig")
+                || nl.starts_with("lnalpha")
+        };
+        let first_eq_m1 = m1.term_names.iter().find_map(|n| {
+            if is_ancillary_param(n) {
+                return None;
+            }
+            let (eq, _) = n.split_once(':')?;
+            (!eq.is_empty()).then_some(eq)
+        });
         let mut common = Vec::new();
         for (i, n1) in m1.term_names.iter().enumerate() {
+            if is_ancillary_param(n1) {
+                continue;
+            }
+            if !alleqs {
+                if let Some(feq) = first_eq_m1 {
+                    match n1.split_once(':') {
+                        Some((eq, _)) if eq == feq => {}
+                        _ => continue,
+                    }
+                }
+            }
             if !include_cons && (n1 == "_cons" || n1.ends_with(":_cons")) {
                 continue;
             }
@@ -18657,6 +18688,7 @@ impl Interpreter {
                             choice_model: None,
                             dsge: None,
                             erm: None,
+                            xt_state: XtEstState::default(),
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -19568,6 +19600,7 @@ impl Interpreter {
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
+                                xt_state: XtEstState::default(),
                             })
                         })
                     };
@@ -19860,6 +19893,7 @@ impl Interpreter {
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
+            xt_state: self.snapshot_xt_est_state(),
         }
     }
 
@@ -19880,6 +19914,7 @@ impl Interpreter {
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
+        self.restore_xt_est_state(snap.xt_state);
     }
 }
 
@@ -20035,6 +20070,7 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
+            xt_state: XtEstState::default(),
         }
     }
 }

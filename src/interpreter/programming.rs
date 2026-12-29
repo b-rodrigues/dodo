@@ -3366,6 +3366,7 @@ impl Interpreter {
                 self.last_arima = None;
                 self.last_arch = None;
                 self.last_erm = None;
+                self.clear_xt_est_state();
                 self.e_sample = None;
                 Ok(())
             }

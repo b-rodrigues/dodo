@@ -252,11 +252,25 @@ fn wald_chi2_subset(beta: &[f64], vcov: &[Vec<f64>], idxs: &[usize]) -> (f64, us
     (q.max(0.0), df)
 }
 
+pub type NdGhGrid = (Vec<Vec<f64>>, Vec<f64>, Vec<f64>);
+
 /// Build tensor-product standard-normal Gauss-Hermite nodes `a_m` (`dim`-vec),
-/// `log_w_m`, and `0.5 * ||a_m||^2`.
-pub fn build_nd_gh_grid(rule: &GhRule, dim: usize) -> (Vec<Vec<f64>>, Vec<f64>, Vec<f64>) {
+/// `log_w_m`, and `0.5 * ||a_m||^2`, rejecting grids that overflow or exceed
+/// `MAX_ND_GH_NODES`.
+pub fn try_build_nd_gh_grid(rule: &GhRule, dim: usize) -> Result<NdGhGrid, String> {
+    const MAX_ND_GH_NODES: usize = 250_000;
     let q = rule.z.len();
-    let total = q.pow(dim as u32);
+    let total = q
+        .checked_pow(dim as u32)
+        .filter(|&t| t <= MAX_ND_GH_NODES)
+        .ok_or_else(|| {
+            crate::errors::rc_err(
+                498,
+                format!(
+                    "quadrature grid too large ({q}^{dim} exceeds {MAX_ND_GH_NODES} nodes); reduce intpoints() or outcome categories"
+                ),
+            )
+        })?;
     let mut nodes = Vec::with_capacity(total);
     let mut log_w = Vec::with_capacity(total);
     let mut half_norm2 = Vec::with_capacity(total);
@@ -277,7 +291,7 @@ pub fn build_nd_gh_grid(rule: &GhRule, dim: usize) -> (Vec<Vec<f64>>, Vec<f64>, 
         log_w.push(lw);
         half_norm2.push(0.5 * n2);
     }
-    (nodes, log_w, half_norm2)
+    Ok((nodes, log_w, half_norm2))
 }
 
 /// Build mapping matrix `L` of shape `[r][dim]` from unconstrained `var_theta`
@@ -903,7 +917,7 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
 
     // 2. Build tensor-product Gauss-Hermite rule
     let rule = crate::xt::gh_rule(inp.n_quad);
-    let (nodes, log_w, half_n2) = build_nd_gh_grid(&rule, dim);
+    let (nodes, log_w, half_n2) = try_build_nd_gh_grid(&rule, dim)?;
 
     // 3. Initial parameter vector: pooled beta + mild initial variance
     let mut theta = Vec::with_capacity(total_p);
@@ -1407,42 +1421,76 @@ pub fn fit_xtmlogit_fe(inp: &XtmlogitFeInput<'_>) -> Result<XtmlogitFeResult, St
     let mut panel_perms: Vec<Vec<Vec<Option<usize>>>> = Vec::with_capacity(n_panels);
     let mut ll_0 = 0.0_f64;
 
+    const MAX_ENUM_PERMS: u64 = 2_000_000;
     for rows in inp.panels {
         let obs_y: Vec<usize> = rows.iter().map(|&row| inp.y_idx[row]).collect();
         let k_i = multinomial_count(&obs_y, inp.k_out);
-        n_perm_total += k_i;
+        n_perm_total = n_perm_total.saturating_add(k_i);
         let obs_perm: Vec<Option<usize>> = obs_y.iter().map(|&y| nonbase_of[y]).collect();
 
         let perms_i = if let Some(pct) = inp.rsample_pct {
             let l_i = ((pct / 100.0) * ((k_i.saturating_sub(1)) as f64)).ceil() as usize;
             let l_i = l_i.min(k_i.saturating_sub(1) as usize);
-            let mut sorted = obs_y.clone();
-            sorted.sort_unstable();
-            let mut others: Vec<Vec<Option<usize>>> = Vec::new();
-            loop {
-                if sorted != obs_y {
-                    others.push(sorted.iter().map(|&y| nonbase_of[y]).collect());
+            if k_i <= 10_000 {
+                let mut sorted = obs_y.clone();
+                sorted.sort_unstable();
+                let mut others: Vec<Vec<Option<usize>>> = Vec::new();
+                loop {
+                    if sorted != obs_y {
+                        others.push(sorted.iter().map(|&y| nonbase_of[y]).collect());
+                    }
+                    if !next_permutation(&mut sorted) {
+                        break;
+                    }
                 }
-                if !next_permutation(&mut sorted) {
-                    break;
+                let n_oth = others.len();
+                let mut chosen = Vec::with_capacity(l_i + 1);
+                chosen.push(obs_perm);
+                // Partial Fisher-Yates without replacement using Mt64
+                let take = l_i.min(n_oth);
+                for a in 0..take {
+                    let pick = rng
+                        .uniform_int(a as i64, (n_oth - 1) as i64)
+                        .unwrap_or(a as f64) as usize;
+                    others.swap(a, pick);
+                    chosen.push(others[a].clone());
                 }
+                n_perm_sampled += chosen.len() as u64;
+                ll_0 -= (chosen.len() as f64).ln();
+                chosen
+            } else {
+                let take = l_i.min(MAX_ENUM_PERMS as usize);
+                let mut seen: std::collections::HashSet<Vec<usize>> =
+                    std::collections::HashSet::with_capacity(take + 1);
+                seen.insert(obs_y.clone());
+                let mut chosen = Vec::with_capacity(take + 1);
+                chosen.push(obs_perm);
+                let mut cand = obs_y.clone();
+                let max_attempts = take.saturating_mul(20).max(10_000);
+                let mut attempts = 0usize;
+                while chosen.len() <= take && attempts < max_attempts {
+                    attempts += 1;
+                    for i in (1..cand.len()).rev() {
+                        let j = rng
+                            .uniform_int(0, i as i64)
+                            .unwrap_or(0.0) as usize;
+                        cand.swap(i, j);
+                    }
+                    if seen.insert(cand.clone()) {
+                        chosen.push(cand.iter().map(|&y| nonbase_of[y]).collect());
+                    }
+                }
+                n_perm_sampled += chosen.len() as u64;
+                ll_0 -= (chosen.len() as f64).ln();
+                chosen
             }
-            let n_oth = others.len();
-            let mut chosen = Vec::with_capacity(l_i + 1);
-            chosen.push(obs_perm);
-            // Partial Fisher-Yates without replacement using Mt64
-            let take = l_i.min(n_oth);
-            for a in 0..take {
-                let pick = rng
-                    .uniform_int(a as i64, (n_oth - 1) as i64)
-                    .unwrap_or(a as f64) as usize;
-                others.swap(a, pick);
-                chosen.push(others[a].clone());
-            }
-            n_perm_sampled += chosen.len() as u64;
-            ll_0 -= (chosen.len() as f64).ln();
-            chosen
         } else {
+            if k_i > MAX_ENUM_PERMS {
+                return Err(crate::errors::rc_err(
+                    498,
+                    "too many permutations for exact xtmlogit, fe; specify rsample()",
+                ));
+            }
             let mut sorted = obs_y.clone();
             sorted.sort_unstable();
             let mut all = Vec::with_capacity(k_i as usize);

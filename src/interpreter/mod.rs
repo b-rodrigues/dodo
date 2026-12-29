@@ -289,6 +289,18 @@ pub(super) struct Qualifiers {
 
 const MAX_NESTING_DEPTH: usize = 32;
 
+#[derive(Debug, Clone, Default)]
+struct XtEstState {
+    last_quadchk: Option<crate::xt::QuadchkSpec>,
+    last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
+    last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
+    last_xt_count_cens: Option<xt::count_cens::XtCountCensMeta>,
+    last_xtstreg: Option<xt::surv_heckman::XtstregMeta>,
+    last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
+    last_dpd: Option<crate::xt::dynamic::DpdResult>,
+    last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct StoredEclass {
     pub(super) e_results: HashMap<String, Cell>,
@@ -307,6 +319,7 @@ pub(super) struct StoredEclass {
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
+    xt_state: XtEstState,
 }
 
 #[derive(Debug, Clone)]
@@ -2220,6 +2233,9 @@ impl Interpreter {
                 match rest.trim().to_ascii_lowercase().as_str() {
                     "" => {
                         self.dataset = None;
+                        self.panel_var = None;
+                        self.time_var = None;
+                        self.data_changed = false;
                     }
                     "mata" => {
                         if let Some(m) = self.mata.as_mut() {
@@ -2242,6 +2258,7 @@ impl Interpreter {
                         self.last_fmm = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.clear_xt_est_state();
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -2279,6 +2296,8 @@ impl Interpreter {
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.clear_xt_est_state();
+                        self.xt_irf_sets.clear();
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -5890,6 +5909,41 @@ impl Interpreter {
         result
     }
 
+    fn clear_xt_est_state(&mut self) {
+        self.last_quadchk = None;
+        self.last_xt_nonlinear = None;
+        self.last_xtmlogit = None;
+        self.last_xt_count_cens = None;
+        self.last_xtstreg = None;
+        self.last_xtheckman = None;
+        self.last_dpd = None;
+        self.last_xtvar = None;
+    }
+
+    fn snapshot_xt_est_state(&self) -> XtEstState {
+        XtEstState {
+            last_quadchk: self.last_quadchk.clone(),
+            last_xt_nonlinear: self.last_xt_nonlinear.clone(),
+            last_xtmlogit: self.last_xtmlogit.clone(),
+            last_xt_count_cens: self.last_xt_count_cens.clone(),
+            last_xtstreg: self.last_xtstreg.clone(),
+            last_xtheckman: self.last_xtheckman.clone(),
+            last_dpd: self.last_dpd.clone(),
+            last_xtvar: self.last_xtvar.clone(),
+        }
+    }
+
+    fn restore_xt_est_state(&mut self, st: XtEstState) {
+        self.last_quadchk = st.last_quadchk;
+        self.last_xt_nonlinear = st.last_xt_nonlinear;
+        self.last_xtmlogit = st.last_xtmlogit;
+        self.last_xt_count_cens = st.last_xt_count_cens;
+        self.last_xtstreg = st.last_xtstreg;
+        self.last_xtheckman = st.last_xtheckman;
+        self.last_dpd = st.last_dpd;
+        self.last_xtvar = st.last_xtvar;
+    }
+
     pub(super) fn store_fitted_regression(&mut self, fitted: FittedRegression) {
         self.e_matrices.clear();
         self.e_sample = None;
@@ -5898,6 +5952,7 @@ impl Interpreter {
         self.last_regression = Some(fitted);
         self.last_lasso = None;
         self.last_test_rq = None;
+        self.clear_xt_est_state();
     }
 
     fn scalar_env(&self) -> EvalEnv<'_> {

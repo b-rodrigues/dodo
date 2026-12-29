@@ -191,16 +191,40 @@ impl Interpreter {
         let saved_se = self.se_coefs.clone();
         let saved_reg = self.last_regression.clone();
         let saved_es = self.e_sample.clone();
-        let saved_nl = self.last_xt_nonlinear.clone();
+        let saved_xt = self.snapshot_xt_est_state();
+        let saved_rm = self.r_matrices.clone();
+        let saved_dc = self.data_changed;
 
-        let refit = |interp: &mut Interpreter, nq: usize| -> Result<(f64, Vec<f64>), String> {
+        let sample_var = if let Some(ds) = self.dataset.as_mut() {
+            if spec.mask.len() == ds.row_count() && spec.mask.iter().any(|&k| !k) {
+                let vname = format!("__quadchk_s_{}", self.temp_counter);
+                self.temp_counter += 1;
+                let col: Vec<Cell> = spec
+                    .mask
+                    .iter()
+                    .map(|&k| Cell::Number(if k { 1.0 } else { 0.0 }))
+                    .collect();
+                ds.add_variable(vname.clone(), VariableType::Byte, col)?;
+                Some(vname)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let refit = |interp: &mut Interpreter, nq: usize, svar: Option<&str>| -> Result<(f64, Vec<f64>), String> {
             let mut cmd = format!(
                 "{} {} {}",
                 spec.cmd,
                 spec.depvar,
                 spec.rhs_tokens.join(" ")
             );
+            if let Some(sv) = svar {
+                cmd.push_str(&format!(" if {sv} == 1"));
+            }
             let mut opts_parts: Vec<String> = Vec::new();
+            opts_parts.push(format!("i({})", spec.panel_var));
             opts_parts.push(format!("intmethod({})", spec.intmethod.as_str()));
             opts_parts.push(format!("intpoints({nq})"));
             if nooutput {
@@ -222,6 +246,7 @@ impl Interpreter {
                     || k.eq_ignore_ascii_case("vce")
                     || k.eq_ignore_ascii_case("or")
                     || k.eq_ignore_ascii_case("irr")
+                    || k.eq_ignore_ascii_case("i")
                 {
                     continue;
                 }
@@ -260,9 +285,17 @@ impl Interpreter {
             Ok((ll, coefs))
         };
 
-        let r1 = refit(self, p1);
-        let r2 = if r1.is_ok() { refit(self, p2) } else { Ok((f64::NAN, Vec::new())) };
+        let r1 = refit(self, p1, sample_var.as_deref());
+        let r2 = if r1.is_ok() {
+            refit(self, p2, sample_var.as_deref())
+        } else {
+            Ok((f64::NAN, Vec::new()))
+        };
 
+        if let (Some(sv), Some(ds)) = (&sample_var, self.dataset.as_mut()) {
+            let _ = ds.drop_variable(sv);
+        }
+        self.data_changed = saved_dc;
         // Restore original estimation results
         self.e_results = saved_e;
         self.e_matrices = saved_em;
@@ -270,8 +303,8 @@ impl Interpreter {
         self.se_coefs = saved_se;
         self.last_regression = saved_reg;
         self.e_sample = saved_es;
-        self.last_xt_nonlinear = saved_nl;
-        self.last_quadchk = Some(spec.clone());
+        self.restore_xt_est_state(saved_xt);
+        self.r_matrices = saved_rm;
         self.quadchk_init_override = None;
 
         let (ll1, b1) = r1?;

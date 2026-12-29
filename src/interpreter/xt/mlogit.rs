@@ -15,7 +15,7 @@ use crate::regression::{
     FittedRegression, ModelKind, VceMode,
 };
 use crate::xt::mlogit::{
-    build_nd_gh_grid, fit_xtmlogit_fe, fit_xtmlogit_re, XtmlogitCov, XtmlogitFeInput,
+    fit_xtmlogit_fe, fit_xtmlogit_re, try_build_nd_gh_grid, XtmlogitCov, XtmlogitFeInput,
     XtmlogitReInput,
 };
 use crate::xt::{gh_rule, value_label_text, IntMethod, PanelKey};
@@ -1085,6 +1085,7 @@ impl Interpreter {
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
         self.e_sample = Some(meta.sample_mask.clone());
+        self.clear_xt_est_state();
         self.last_regression = Some(fitted);
         self.r_matrices.insert("table".to_string(), r_tbl);
         self.last_xtmlogit = Some(meta.clone());
@@ -1160,12 +1161,18 @@ impl Interpreter {
             if !meta.var_nat_is_var[s] {
                 let ic = v_off + s;
                 // Parse pair indices from "cov(u1,u2)"
-                let (i1, i2) = (0usize, 1usize.min(var_idxs.len().saturating_sub(1)));
-                let (iv1, iv2) = if var_idxs.len() >= 2 {
-                    (var_idxs[i1], var_idxs[i2])
-                } else {
-                    (var_idxs[0], var_idxs[0])
-                };
+                let (i1, i2) = vn
+                    .strip_prefix("cov(")
+                    .and_then(|t| t.strip_suffix(')'))
+                    .and_then(|t| t.split_once(','))
+                    .and_then(|(a, b)| {
+                        let u1 = a.trim().strip_prefix('u')?.parse::<usize>().ok()?.checked_sub(1)?;
+                        let u2 = b.trim().strip_prefix('u')?.parse::<usize>().ok()?.checked_sub(1)?;
+                        Some((u1, u2))
+                    })
+                    .unwrap_or((0, 1));
+                let iv1 = var_idxs.get(i1).or_else(|| var_idxs.first()).copied().unwrap_or(v_off);
+                let iv2 = var_idxs.get(i2).or_else(|| var_idxs.first()).copied().unwrap_or(v_off);
                 let v1 = meta.theta_full[iv1];
                 let v2 = meta.theta_full[iv2];
                 let cv = meta.theta_full[ic];
@@ -1352,7 +1359,7 @@ impl Interpreter {
             let rule = gh_rule(meta.n_quad);
             let dim = if is_re { meta.cov.n_re_dims(r) } else { 0 };
             let (nodes, log_w, _) = if is_re && stat == "pr" {
-                build_nd_gh_grid(&rule, dim)
+                try_build_nd_gh_grid(&rule, dim)?
             } else {
                 (Vec::new(), Vec::new(), Vec::new())
             };
@@ -1592,7 +1599,7 @@ impl Interpreter {
         let rule = gh_rule(meta.n_quad);
         let dim_re = if is_re { meta.cov.n_re_dims(r) } else { 0 };
         let (nodes, log_w, _) = if is_re && pred_stat == "pr" {
-            build_nd_gh_grid(&rule, dim_re)
+            try_build_nd_gh_grid(&rule, dim_re)?
         } else {
             (Vec::new(), Vec::new(), Vec::new())
         };
@@ -2036,14 +2043,48 @@ impl Interpreter {
         // Plain predictive margins without marginlist
         let vals = eval_avg_vec(&meta.theta_full, None);
         let m_len = vals.len();
-        let ses = vec![0.0; m_len];
+        let mut jac = vec![vec![0.0_f64; full_dim]; m_len];
+        let mut th = meta.theta_full.clone();
+        for j in 0..full_dim {
+            let h = 1e-6 * (1.0 + th[j].abs());
+            let o = th[j];
+            th[j] = o + h;
+            let fp = eval_avg_vec(&th, None);
+            th[j] = o - h;
+            let fm = eval_avg_vec(&th, None);
+            th[j] = o;
+            for a in 0..m_len {
+                jac[a][j] = (fp[a] - fm[a]) / (2.0 * h);
+            }
+        }
+        let mut v_out = vec![vec![0.0_f64; m_len]; m_len];
+        for a in 0..m_len {
+            for b in 0..m_len {
+                let mut s = 0.0;
+                for i in 0..full_dim {
+                    for j in 0..full_dim {
+                        s += jac[a][i] * meta.vcov_full[i][j] * jac[b][j];
+                    }
+                }
+                v_out[a][b] = s;
+            }
+        }
+        let ses: Vec<f64> = (0..m_len).map(|i| v_out[i][i].max(0.0).sqrt()).collect();
         let m_names: Vec<String> = target_outcomes.iter().map(|&oi| format!("outcome{}", oi + 1)).collect();
         let mut b_mat = StataMatrix::new(1, m_len, vals.clone());
         b_mat.col_names = m_names.clone();
+        let mut v_flat = Vec::with_capacity(m_len * m_len);
+        for row in &v_out {
+            v_flat.extend_from_slice(row);
+        }
+        let mut v_mat = StataMatrix::new(m_len, m_len, v_flat);
+        v_mat.row_names = m_names.clone();
+        v_mat.col_names = m_names.clone();
         self.r_results.clear();
         self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
         self.r_results.insert("N".to_string(), Cell::Number(n_obs as f64));
         self.r_matrices.insert("b".to_string(), b_mat);
+        self.r_matrices.insert("V".to_string(), v_mat);
         self.r_matrices.insert(
             "table".to_string(),
             build_r_table_ml(&m_names, &vals, &ses, self.level, false),

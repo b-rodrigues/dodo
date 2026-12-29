@@ -136,13 +136,13 @@ impl Interpreter {
             ("st_bd", fail_var.as_deref()),
             ("st_t0", enter_var.as_deref()),
         ] {
+            ds.characteristics.retain(|c| {
+                !(matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && c.name() == cname)
+            });
             if let Some(val) = cval {
-                ds.characteristics.retain(|c| {
-                    !(matches!(
-                        c.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) && c.name() == cname)
-                });
                 if let Ok(ch) = crate::dataset::make_characteristic(
                     dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
                     cname,

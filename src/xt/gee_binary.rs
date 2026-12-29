@@ -463,6 +463,8 @@ pub struct GeeInput {
     pub nmp: bool,
     pub scale_opt: GeeScaleOpt,
     pub robust: bool,
+    pub panel_cluster_ids: Option<Vec<usize>>,
+    pub n_clusters: usize,
     pub max_iter: usize,
     pub tol: f64,
 }
@@ -739,23 +741,55 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                 alpha_corr = if r_dim > 1 { r_mat[1][0] } else { 0.0 };
             }
             GeeCorr::Ar(lag) => {
-                let mut num = 0.0_f64;
-                let mut den = 0.0_f64;
-                let _ = lag;
-                for grp in &panels {
-                    for w in grp.windows(2) {
-                        num += r_all[w[0]] * r_all[w[1]];
-                        den += 1.0;
+                let m_ord = lag.max(1).min(r_dim.saturating_sub(1).max(1));
+                let mut r_hat = vec![0.0_f64; r_dim.max(m_ord + 1)];
+                r_hat[0] = 1.0;
+                for d in 1..=m_ord {
+                    let mut num = 0.0_f64;
+                    let mut den = 0.0_f64;
+                    for grp in &panels {
+                        let ni = grp.len();
+                        for a in 0..ni {
+                            for b in (a + 1)..ni {
+                                if t_slot[grp[b]].abs_diff(t_slot[grp[a]]) == d {
+                                    num += r_all[grp[a]] * r_all[grp[b]];
+                                    den += 1.0;
+                                }
+                            }
+                        }
                     }
+                    r_hat[d] = if den > 0.0 {
+                        (num / (phi_r * den)).clamp(-0.99, 0.99)
+                    } else {
+                        0.0
+                    };
                 }
-                alpha_corr = if den > 0.0 {
-                    (num / (phi_r * den)).clamp(-0.99, 0.99)
+                if m_ord == 1 {
+                    alpha_corr = r_hat[1];
+                    for d in 1..r_dim {
+                        r_hat[d] = alpha_corr.powi(d as i32);
+                    }
                 } else {
-                    0.0
-                };
+                    let mut yw = vec![vec![0.0_f64; m_ord]; m_ord];
+                    for i in 0..m_ord {
+                        for j in 0..m_ord {
+                            yw[i][j] = r_hat[i.abs_diff(j)];
+                        }
+                    }
+                    let phi_ar = solve_linear_system(&yw, &r_hat[1..=m_ord])
+                        .unwrap_or_else(|_| vec![0.0; m_ord]);
+                    for d in (m_ord + 1)..r_dim {
+                        let mut s = 0.0;
+                        for j in 1..=m_ord {
+                            s += phi_ar[j - 1] * r_hat[d - j];
+                        }
+                        r_hat[d] = s.clamp(-0.99, 0.99);
+                    }
+                    alpha_corr = r_hat[1];
+                }
                 for a in 0..r_dim {
                     for b in (a + 1)..r_dim {
-                        let v = alpha_corr.powi((b - a) as i32);
+                        let v = r_hat[b - a];
                         r_mat[a][b] = v;
                         r_mat[b][a] = v;
                     }
@@ -831,7 +865,11 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
             row.fill(0.0);
         }
 
-        for grp in &panels {
+        let mut c_scores = inp
+            .panel_cluster_ids
+            .as_ref()
+            .map(|_| vec![vec![0.0_f64; p]; inp.n_clusters.max(1)]);
+        for (pi, grp) in panels.iter().enumerate() {
             let ni = grp.len();
             let mut rg = vec![0.0_f64; ni];
             let mut dg = vec![vec![0.0_f64; p]; ni];
@@ -963,8 +1001,21 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
             }
             for a in 0..p {
                 g[a] += gi[a];
-                for b in a..p {
-                    meat[a][b] += gi[a] * gi[b];
+                if let (Some(cids), Some(cs)) = (&inp.panel_cluster_ids, &mut c_scores) {
+                    cs[cids[pi]][a] += gi[a];
+                } else {
+                    for b in a..p {
+                        meat[a][b] += gi[a] * gi[b];
+                    }
+                }
+            }
+        }
+        if let Some(cs) = c_scores {
+            for row_s in &cs {
+                for a in 0..p {
+                    for b in a..p {
+                        meat[a][b] += row_s[a] * row_s[b];
+                    }
                 }
             }
         }
@@ -1017,8 +1068,13 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
         .map(|r| r.iter().map(|&v| v * scale_phi).collect())
         .collect();
     let vcov = if inp.robust {
-        let c_scale = if n_groups > 1 {
-            (n_groups as f64) / ((n_groups - 1) as f64)
+        let g_eff = if inp.panel_cluster_ids.is_some() {
+            inp.n_clusters.max(1)
+        } else {
+            n_groups
+        };
+        let c_scale = if g_eff > 1 {
+            (g_eff as f64) / ((g_eff - 1) as f64)
         } else {
             1.0
         };

@@ -487,9 +487,12 @@ impl Interpreter {
         let intm_raw = opts.value(&["intmethod", "intm"]);
         let intpts_raw = opts.value(&["intpoints", "intp"]);
         let off_raw = opts.value(&["offset", "off"]);
-        let _vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_value(&["level", "l", "startgrid"]);
         opts.finish()?;
+        if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
+            return Err(rc_err(198, "vce(robust)/vce(cluster) not allowed with xtstreg"));
+        }
 
         let dist = match dist_raw {
             Some(ref s) => SurvDist::parse(s)?,
@@ -603,6 +606,7 @@ impl Interpreter {
         e_map.insert("df_m".to_string(), Cell::Number(meta.df_m as f64));
         e_map.insert("n_quad".to_string(), Cell::Number(meta.n_quad as f64));
         e_map.insert("converged".to_string(), Cell::Number(if meta.converged { 1.0 } else { 0.0 }));
+        e_map.insert("vce".to_string(), Cell::String("oim".to_string()));
         e_map.insert("ll".to_string(), Cell::Number(meta.ll));
         e_map.insert("ll_c".to_string(), Cell::Number(meta.ll_c));
         e_map.insert("chi2".to_string(), Cell::Number(meta.chi2));
@@ -644,6 +648,7 @@ impl Interpreter {
             offset_col: meta.offset_col, offset_is_log: meta.offset_is_log,
             categories: Vec::new(), base_outcome: None, extra_e: e_map.clone(),
         };
+        self.clear_xt_est_state();
         self.e_results = e_map;
         self.e_matrices.clear();
         self.e_matrices.insert("b".to_string(), b_mat);
@@ -728,11 +733,14 @@ impl Interpreter {
         let (main_raw, options) = split_comma(rest.trim());
         let (vars_raw, qualifiers) = split_qualifiers(main_raw)?;
         let mut stat = "xb".to_string();
+        let mut nooffset = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
-            if matches!(low.as_str(), "xb" | "mean" | "mean0" | "median0" | "surv" | "surv0" | "hazard" | "hazard0" | "stdp") {
+            if matches!(low.as_str(), "xb" | "mean" | "mean0" | "median" | "median0" | "surv" | "surv0" | "hazard" | "hazard0" | "stdp") {
                 stat = low;
-            } else if low != "nooffset" {
+            } else if low == "nooffset" || low == "nooff" {
+                nooffset = true;
+            } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
@@ -758,6 +766,12 @@ impl Interpreter {
                 let Some(x) = eval_x_sh(&meta.terms, cells, has_cons, &[]) else { continue; };
                 let mut xb: f64 = 0.0;
                 for j in 0..p_x { xb += x[j] * meta.theta_full[j]; }
+                if !nooffset {
+                    if let Some(oc) = meta.offset_col {
+                        let Some(ov) = cells.get(oc).and_then(Cell::as_number) else { continue; };
+                        xb += ov;
+                    }
+                }
                 let t_obs = t_col.and_then(|c| cells[c].as_number()).unwrap_or(1.0);
                 let v = match stat.as_str() {
                     "xb" => xb,
@@ -783,9 +797,36 @@ impl Interpreter {
                             (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
                             (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
                             (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
+                            (SurvDist::Loglogistic, _) if p_w < 1.0 => {
+                                xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
+                            }
                             _ => f64::NAN,
                         };
                         m0 * (0.5 * meta.sigma2_u).exp()
+                    }
+                    "median" => {
+                        let med0 = match (meta.dist, meta.aft) {
+                            (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
+                            (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
+                            (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
+                            (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
+                            (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
+                        };
+                        let s_marg = |t: f64| -> f64 {
+                            (0..rule.z.len())
+                                .map(|m| rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t, xb + meta.sigma_u * rule.z[m], aux))
+                                .sum()
+                        };
+                        let mut lo = 0.0_f64;
+                        let mut hi = med0.max(1e-6);
+                        while s_marg(hi) > 0.5 && hi < 1e15 {
+                            hi *= 2.0;
+                        }
+                        for _ in 0..60 {
+                            let mid = 0.5 * (lo + hi);
+                            if s_marg(mid) > 0.5 { lo = mid; } else { hi = mid; }
+                        }
+                        0.5 * (lo + hi)
                     }
                     "median0" => match (meta.dist, meta.aft) {
                         (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
@@ -877,15 +918,22 @@ impl Interpreter {
 
         // Compute overall means of covariates as defaults
         let mut x_mean = vec![0.0_f64; p_x];
+        let mut off_mean = 0.0_f64;
         let mut cnt = 0usize;
         for r in 0..ds.row_count() {
             if !meta.sample_mask[r] { continue; }
             if let Some(x) = eval_x_sh(&meta.terms, &ds.rows[r], has_cons, &[]) {
                 for j in 0..p_x { x_mean[j] += x[j]; }
+                if let Some(oc) = meta.offset_col {
+                    off_mean += ds.rows[r][oc].as_number().unwrap_or(0.0);
+                }
                 cnt += 1;
             }
         }
-        if cnt > 0 { for v in &mut x_mean { *v /= cnt as f64; } }
+        if cnt > 0 {
+            for v in &mut x_mean { *v /= cnt as f64; }
+            off_mean /= cnt as f64;
+        }
 
         let mut curves: Vec<(String, Vec<f64>)> = Vec::new();
         for (_tag, spec) in &at_specs {
@@ -900,6 +948,7 @@ impl Interpreter {
             let mut xb = 0.0_f64;
             if ovs.is_empty() {
                 for j in 0..p_x { xb += x_mean[j] * meta.theta_full[j]; }
+                xb += off_mean;
             } else {
                 // Average xb over sample with specified overrides applied
                 let mut sum_xb = 0.0;
@@ -907,7 +956,10 @@ impl Interpreter {
                 for r in 0..ds.row_count() {
                     if !meta.sample_mask[r] { continue; }
                     if let Some(x) = eval_x_sh(&meta.terms, &ds.rows[r], has_cons, &ovs) {
-                        let e: f64 = (0..p_x).map(|j| x[j] * meta.theta_full[j]).sum();
+                        let mut e: f64 = (0..p_x).map(|j| x[j] * meta.theta_full[j]).sum();
+                        if let Some(oc) = meta.offset_col {
+                            e += ds.rows[r][oc].as_number().unwrap_or(0.0);
+                        }
                         sum_xb += e;
                         nc += 1;
                     }
@@ -997,7 +1049,7 @@ impl Interpreter {
         opts.accept_flag(&["nolog", "log", "noheader", "notable", "collinear", "coeflegend"]);
         let intm_raw = opts.value(&["intmethod", "intm"]);
         let intpts_raw = opts.value(&["intpoints", "intp"]);
-        let _vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_value(&["level", "l", "technique"]);
         opts.finish()?;
 
@@ -1028,13 +1080,23 @@ impl Interpreter {
             None => 7,
         };
 
-        let meta = {
+        let (meta, n_clust_opt, clust_var_opt) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
             let dep_col = ds.column_index(&depvar_in)?;
             let depvar = ds.variables[dep_col].name.clone();
             let sel_col = ds.column_index(&sel_dep_in)?;
             let selvar = ds.variables[sel_col].name.clone();
             let pcol = ds.column_index(&ivar)?;
+            let use_rob = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
+            let cl_col = match &vce {
+                VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+                _ => None,
+            };
+            let clust_var_opt = match &vce {
+                VceMode::Cluster(cv) => Some(cv.clone()),
+                VceMode::Robust => Some(ivar.clone()),
+                _ => None,
+            };
             let mask = self.selected_mask(ds, &qualifiers)?;
             let raw_rows: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &k)| if k { Some(i) } else { None }).collect();
             let (w_bare, w_terms) = expand_rhs_design(ds, w_rhs_toks, &raw_rows)?;
@@ -1065,7 +1127,9 @@ impl Interpreter {
             let mut x_mat = Vec::new();
             let mut z_mat = Vec::new();
             let mut n_sel = 0usize;
-            for grp in pmap.values() {
+            let mut cl_map: HashMap<PanelKey, usize> = HashMap::new();
+            let mut cl_ids = Vec::new();
+            for (pk, grp) in &pmap {
                 let mut pl = Vec::with_capacity(grp.len());
                 for &r in grp {
                     sample_mask[r] = true;
@@ -1078,6 +1142,13 @@ impl Interpreter {
                     x_mat.push(eval_x_sh(&w_terms, &ds.rows[r], has_cons_w, &[]).unwrap());
                     z_mat.push(eval_x_sh(&s_terms, &ds.rows[r], has_cons_s, &[]).unwrap());
                 }
+                if use_rob {
+                    let ckey = cl_col
+                        .and_then(|cc| PanelKey::from_cell(&ds.rows[grp[0]][cc]))
+                        .unwrap_or_else(|| pk.clone());
+                    let next_id = cl_map.len();
+                    cl_ids.push(*cl_map.entry(ckey).or_insert(next_id));
+                }
                 panels_loc.push(pl);
             }
             let n_obs = orig_rows.len();
@@ -1085,7 +1156,12 @@ impl Interpreter {
             let g_min = panels_loc.iter().map(|g| g.len()).min().unwrap_or(0);
             let g_max = panels_loc.iter().map(|g| g.len()).max().unwrap_or(0);
             let g_avg = n_obs as f64 / n_groups as f64;
-            let res = fit_xtheckman(&panels_loc, &y_vec, &sel_vec, &x_mat, &z_mat, has_cons_w, has_cons_s, norecorr, intmethod, n_quad)?;
+            let n_clust_opt = if use_rob { Some(cl_map.len()) } else { None };
+            let res = fit_xtheckman(
+                &panels_loc, &y_vec, &sel_vec, &x_mat, &z_mat,
+                has_cons_w, has_cons_s, norecorr, intmethod, n_quad,
+                if use_rob { Some(&cl_ids) } else { None }, cl_map.len(),
+            )?;
             let mut full_param_names = Vec::new();
             for tn in &w_term_names { full_param_names.push(format!("{depvar}:{tn}")); }
             for tn in &s_term_names { full_param_names.push(format!("{selvar}:{tn}")); }
@@ -1100,7 +1176,7 @@ impl Interpreter {
             for (loc, &or) in orig_rows.iter().enumerate() {
                 row_scores.insert(or, res.obs_scores[loc].clone());
             }
-            XtheckmanMeta {
+            let meta = XtheckmanMeta {
                 depvar, depvar_col: dep_col, selvar, ivar,
                 w_term_names, w_terms, s_term_names, s_terms,
                 has_cons_w, has_cons_s, norecorr, full_param_names,
@@ -1111,7 +1187,8 @@ impl Interpreter {
                 n_groups, g_min, g_avg, g_max,
                 ll: res.ll, chi2: res.chi2, df_m: res.df_m, p_val: res.p_val,
                 intmethod, n_quad, converged: res.converged,
-            }
+            };
+            (meta, n_clust_opt, clust_var_opt)
         };
 
         let k_tot = meta.full_param_names.len();
@@ -1138,6 +1215,25 @@ impl Interpreter {
         e_map.insert("k".to_string(), Cell::Number(k_tot as f64));
         e_map.insert("rank".to_string(), Cell::Number(k_tot as f64));
         e_map.insert("converged".to_string(), Cell::Number(if meta.converged { 1.0 } else { 0.0 }));
+        match &vce {
+            VceMode::Robust => {
+                e_map.insert("vce".to_string(), Cell::String("robust".to_string()));
+                e_map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+            }
+            VceMode::Cluster(_) => {
+                e_map.insert("vce".to_string(), Cell::String("cluster".to_string()));
+                e_map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+            }
+            _ => {
+                e_map.insert("vce".to_string(), Cell::String("oim".to_string()));
+            }
+        }
+        if let Some(nc) = n_clust_opt {
+            e_map.insert("N_clust".to_string(), Cell::Number(nc as f64));
+        }
+        if let Some(ref cv) = clust_var_opt {
+            e_map.insert("clustvar".to_string(), Cell::String(cv.clone()));
+        }
 
         let mut b_mat = StataMatrix::new(1, k_tot, meta.theta_full.clone());
         let mut col_eqs = Vec::with_capacity(k_tot);
@@ -1181,10 +1277,11 @@ impl Interpreter {
             df_r: 0, df_a: None, absvar: None,
             mss: 0.0, rss: 0.0, r2: 0.0, r2_a: 0.0, rmse: 0.0, f_stat: None,
             ll: Some(meta.ll), ll_0: None, chi2: Some(meta.chi2), r2_p: None,
-            rank: k_tot, vce: VceMode::Oim, n_clust: None,
+            rank: k_tot, vce, n_clust: n_clust_opt,
             offset_col: None, offset_is_log: false,
             categories: Vec::new(), base_outcome: None, extra_e: e_map.clone(),
         };
+        self.clear_xt_est_state();
         self.e_results = e_map;
         self.e_matrices.clear();
         self.e_matrices.insert("b".to_string(), b_mat);
@@ -1368,71 +1465,191 @@ impl Interpreter {
         let n_obs = rows.len();
         let p_w = meta.w_term_names.len();
         let p_s = meta.s_term_names.len();
-        let sd_y = (meta.var_u1 + meta.var_e).sqrt();
-        let sd_s = (meta.var_u2 + 1.0).sqrt();
-        let cov_ys = meta.corr_u * meta.var_u1.sqrt() * meta.var_u2.sqrt() + meta.corr_e * meta.var_e.sqrt();
+        let aux_off = p_w + p_s;
+        let full_dim = meta.theta_full.len();
 
-        let eval_avg = |ovs: &[(usize, f64)]| -> f64 {
-            let mut sum = 0.0;
-            for &r in &rows {
-                let cells = &ds.rows[r];
-                let (Some(x), Some(z)) = (eval_x_sh(&meta.w_terms, cells, meta.has_cons_w, ovs), eval_x_sh(&meta.s_terms, cells, meta.has_cons_s, ovs)) else { continue; };
-                let xb: f64 = (0..p_w).map(|j| x[j] * meta.theta_full[j]).sum();
-                let zb: f64 = (0..p_s).map(|j| z[j] * meta.theta_full[p_w + j]).sum();
-                let v = match stat.as_str() {
-                    "xb" => xb,
-                    "xbsel" => zb,
-                    "psel" => normal_cdf(zb / sd_s),
-                    "ycond" => {
-                        let arg = zb / sd_s;
-                        let mills = (normal_log_pdf(arg) - normal_cdf(arg).max(1e-300).ln()).exp();
-                        xb + (cov_ys / sd_s) * mills
-                    }
-                    "pr" | "e" | "ystar" => trunc_cens_sh(&stat, xb, sd_y, b_lo, b_hi),
-                    _ => xb,
-                };
-                sum += v;
-            }
-            sum / (n_obs.max(1) as f64)
+        let is_fac_var = |vname: &str| -> bool {
+            let vl = vname.to_ascii_lowercase();
+            meta.w_term_names.iter().chain(meta.s_term_names.iter()).any(|tn| {
+                tn.split('#').any(|pt| {
+                    pt.split_once('.').is_some_and(|(pfx, vn)| {
+                        !pfx.eq_ignore_ascii_case("c") && vn.eq_ignore_ascii_case(&vl)
+                    })
+                })
+            })
         };
 
-        let (names, vals): (Vec<String>, Vec<f64>) = if let Some(ref dv_raw) = dydx_raw {
-            let dvs = split_names(dv_raw.trim());
-            let mut nms = Vec::new();
-            let mut vs = Vec::new();
-            for dv in dvs {
-                let col = ds.column_index(&dv)?;
-                let h = 1e-4;
-                let mut f_plus = 0.0; let mut f_minus = 0.0;
-                for &r in &rows {
-                    let Some(cv) = ds.rows[r][col].as_number() else { continue; };
-                    let (xp, zp) = (eval_x_sh(&meta.w_terms, &ds.rows[r], meta.has_cons_w, &[(col, cv + h)]), eval_x_sh(&meta.s_terms, &ds.rows[r], meta.has_cons_s, &[(col, cv + h)]));
-                    let (xm, zm) = (eval_x_sh(&meta.w_terms, &ds.rows[r], meta.has_cons_w, &[(col, cv - h)]), eval_x_sh(&meta.s_terms, &ds.rows[r], meta.has_cons_s, &[(col, cv - h)]));
-                    if let (Some(xp), Some(zp), Some(xm), Some(zm)) = (xp, zp, xm, zm) {
-                        let xbp: f64 = (0..p_w).map(|j| xp[j] * meta.theta_full[j]).sum();
-                        let xbm: f64 = (0..p_w).map(|j| xm[j] * meta.theta_full[j]).sum();
-                        let _ = (zp, zm);
-                        f_plus += xbp; f_minus += xbm;
+        let eval_obs = |th: &[f64], r: usize, ovs: &[(usize, f64)]| -> Option<f64> {
+            let var_e = th[aux_off].max(1e-15);
+            let corr_e = th[aux_off + 1].clamp(-0.999999, 0.999999);
+            let var_u1 = th[aux_off + 2].max(0.0);
+            let var_u2 = th[aux_off + 3].max(0.0);
+            let corr_u = if meta.norecorr {
+                0.0
+            } else {
+                th[aux_off + 4].clamp(-0.999999, 0.999999)
+            };
+            let sd_y = (var_u1 + var_e).sqrt();
+            let sd_s = (var_u2 + 1.0).sqrt();
+            let cov_ys = corr_u * var_u1.sqrt() * var_u2.sqrt() + corr_e * var_e.sqrt();
+            let cells = &ds.rows[r];
+            let x = eval_x_sh(&meta.w_terms, cells, meta.has_cons_w, ovs)?;
+            let z = eval_x_sh(&meta.s_terms, cells, meta.has_cons_s, ovs)?;
+            let xb: f64 = (0..p_w).map(|j| x[j] * th[j]).sum();
+            let zb: f64 = (0..p_s).map(|j| z[j] * th[p_w + j]).sum();
+            Some(match stat.as_str() {
+                "xb" => xb,
+                "xbsel" => zb,
+                "psel" => normal_cdf(zb / sd_s),
+                "ycond" => {
+                    let arg = zb / sd_s;
+                    let mills = (normal_log_pdf(arg) - normal_cdf(arg).max(1e-300).ln()).exp();
+                    xb + (cov_ys / sd_s) * mills
+                }
+                "pr" | "e" | "ystar" => trunc_cens_sh(&stat, xb, sd_y, b_lo, b_hi),
+                _ => xb,
+            })
+        };
+
+        let eval_avg = |th: &[f64], ovs: &[(usize, f64)]| -> f64 {
+            let mut sum = 0.0;
+            let mut cnt = 0usize;
+            for &r in &rows {
+                if let Some(v) = eval_obs(th, r, ovs) {
+                    sum += v;
+                    cnt += 1;
+                }
+            }
+            sum / (cnt.max(1) as f64)
+        };
+
+        enum HkSpec {
+            At(Vec<(usize, f64)>, String),
+            DydxCont(usize, String),
+            DydxFac(usize, f64, f64, String),
+        }
+        let mut specs: Vec<HkSpec> = Vec::new();
+        if let Some(ref dv_raw) = dydx_raw {
+            let rt = dv_raw.trim();
+            let dvs = if rt == "*" || rt.eq_ignore_ascii_case("_all") {
+                let mut seen: Vec<String> = Vec::new();
+                for tn in meta.w_term_names.iter().chain(meta.s_term_names.iter()) {
+                    if tn == "_cons" {
+                        continue;
+                    }
+                    for pt in tn.split('#') {
+                        let vn = pt.split_once('.').map(|(_, v)| v).unwrap_or(pt).trim();
+                        if !vn.is_empty() && !seen.iter().any(|s| s.eq_ignore_ascii_case(vn)) {
+                            seen.push(vn.to_string());
+                        }
                     }
                 }
-                nms.push(dv);
-                vs.push((f_plus - f_minus) / (2.0 * h * n_obs.max(1) as f64));
+                seen
+            } else {
+                split_names(rt)
+            };
+            for dv in dvs {
+                let col = ds.column_index(&dv)?;
+                if is_fac_var(&dv) {
+                    let mut lvls: Vec<f64> = rows
+                        .iter()
+                        .filter_map(|&r| ds.rows[r][col].as_number())
+                        .collect();
+                    lvls.sort_by(|a, b| a.total_cmp(b));
+                    lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+                    if let Some(&base) = lvls.first() {
+                        for &lv in &lvls[1..] {
+                            let ls = if lv.fract() == 0.0 { format!("{lv:.0}") } else { format!("{lv}") };
+                            specs.push(HkSpec::DydxFac(col, base, lv, format!("{ls}.{dv}")));
+                        }
+                    }
+                } else {
+                    specs.push(HkSpec::DydxCont(col, dv));
+                }
             }
-            (nms, vs)
         } else if let Some(ref ar) = at_raw {
-            let grid = expand_at_grid(ds, ar)?;
-            let nms: Vec<String> = grid.iter().map(|(_, l)| l.clone()).collect();
-            let vs: Vec<f64> = grid.iter().map(|(ov, _)| eval_avg(ov)).collect();
-            (nms, vs)
+            for (ov, lbl) in expand_at_grid(ds, ar)? {
+                specs.push(HkSpec::At(ov, lbl));
+            }
         } else {
-            (vec!["_cons".to_string()], vec![eval_avg(&[])])
+            specs.push(HkSpec::At(Vec::new(), "_cons".to_string()));
+        }
+
+        let eval_vec = |th: &[f64]| -> Vec<f64> {
+            specs
+                .iter()
+                .map(|sp| match sp {
+                    HkSpec::At(ov, _) => eval_avg(th, ov),
+                    HkSpec::DydxFac(col, b0, b1, _) => {
+                        eval_avg(th, &[(*col, *b1)]) - eval_avg(th, &[(*col, *b0)])
+                    }
+                    HkSpec::DydxCont(col, _) => {
+                        let mut sum = 0.0;
+                        let mut cnt = 0usize;
+                        for &r in &rows {
+                            let Some(cv) = ds.rows[r][*col].as_number() else { continue };
+                            let h = 1e-5 * (1.0 + cv.abs());
+                            if let (Some(fp), Some(fm)) = (
+                                eval_obs(th, r, &[(*col, cv + h)]),
+                                eval_obs(th, r, &[(*col, cv - h)]),
+                            ) {
+                                sum += (fp - fm) / (2.0 * h);
+                                cnt += 1;
+                            }
+                        }
+                        sum / (cnt.max(1) as f64)
+                    }
+                })
+                .collect()
         };
 
+        let names: Vec<String> = specs
+            .iter()
+            .map(|sp| match sp {
+                HkSpec::At(_, l) | HkSpec::DydxCont(_, l) | HkSpec::DydxFac(_, _, _, l) => l.clone(),
+            })
+            .collect();
+        let vals = eval_vec(&meta.theta_full);
         let m_len = vals.len();
-        let ses = vec![0.0; m_len];
+        let mut jac = vec![vec![0.0; full_dim]; m_len];
+        let mut th = meta.theta_full.clone();
+        for j in 0..full_dim {
+            let o = th[j];
+            let h = 1e-6 * (1.0 + o.abs());
+            let hm = if j >= aux_off && !matches!(j - aux_off, 1 | 4) && o - h <= 1e-12 {
+                0.5 * o.max(1e-10)
+            } else {
+                h
+            };
+            th[j] = o + h;
+            let fp = eval_vec(&th);
+            th[j] = o - hm;
+            let fm = eval_vec(&th);
+            th[j] = o;
+            for a in 0..m_len {
+                jac[a][j] = (fp[a] - fm[a]) / (h + hm);
+            }
+        }
+        let mut v_out = vec![vec![0.0; m_len]; m_len];
+        for a in 0..m_len {
+            for b in 0..m_len {
+                let mut s = 0.0;
+                for i in 0..full_dim {
+                    for j in 0..full_dim {
+                        s += jac[a][i] * meta.vcov_full[i][j] * jac[b][j];
+                    }
+                }
+                v_out[a][b] = s;
+            }
+        }
+        let ses: Vec<f64> = (0..m_len).map(|i| v_out[i][i].max(0.0).sqrt()).collect();
         let mut b_mat = StataMatrix::new(1, m_len, vals.clone());
         b_mat.col_names = names.clone();
-        let mut v_mat = StataMatrix::new(m_len, m_len, vec![0.0; m_len * m_len]);
+        let mut v_flat = Vec::with_capacity(m_len * m_len);
+        for r in &v_out {
+            v_flat.extend_from_slice(r);
+        }
+        let mut v_mat = StataMatrix::new(m_len, m_len, v_flat);
         v_mat.row_names = names.clone();
         v_mat.col_names = names.clone();
         self.r_results.clear();
@@ -1445,6 +1662,300 @@ impl Interpreter {
             println!("{:<48}Number of obs = {:>10}", "Predictive margins", coef_table::fmt_int_commas(n_obs));
             for (nm, v) in names.iter().zip(vals.iter()) {
                 println!("{nm:>24} | {:>11}", fmt_sh(*v));
+            }
+        }
+        Ok(true)
+    }
+
+    pub(in crate::interpreter) fn exec_xtstreg_margins(&mut self, rest: &str, quiet: bool) -> Result<bool, String> {
+        let cmd2 = self.e_results.get("cmd2").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
+        if cmd2 != "xtstreg" { return Ok(false); }
+        let Some(meta) = self.last_xtstreg.clone() else { return Ok(false); };
+        let (main_raw, options) = split_comma(rest.trim());
+        let (main_s, qualifiers) = split_qualifiers(main_raw)?;
+        let mut predict_raw: Option<String> = None;
+        let mut at_raw: Option<String> = None;
+        let mut dydx_raw: Option<String> = None;
+        let mut nooffset = false;
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if let Some(inner) = parse_paren_option(&opt, &["predict", "pr"]) {
+                predict_raw = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["at"]) {
+                at_raw = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
+                dydx_raw = Some(inner);
+            } else if low == "nooffset" || low == "nooff" {
+                nooffset = true;
+            }
+        }
+        let stat = predict_raw
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| "mean".to_string());
+        if matches!(stat.as_str(), "hazard0" | "surv0" | "stdp") {
+            return Err(rc_err(198, format!("option predict({stat}) not allowed with margins after xtstreg")));
+        }
+        if !matches!(stat.as_str(), "mean" | "mean0" | "median" | "median0" | "xb" | "surv" | "hazard") {
+            return Err(rc_err(198, format!("option predict({stat}) not allowed")));
+        }
+
+        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
+        let qual_mask = self.selected_mask(ds, &qualifiers)?;
+        let rows: Vec<usize> = (0..ds.row_count()).filter(|&r| qual_mask[r] && meta.sample_mask[r]).collect();
+        let n_obs = rows.len();
+        if n_obs == 0 { return Err(rc_err(2000, "no observations")); }
+        let p_x = meta.term_names.len();
+        let has_cons = !meta.noconstant;
+        let has_aux = meta.aux_val.is_some();
+        let s2_idx = p_x + usize::from(has_aux);
+        let full_dim = meta.theta_full.len();
+        let t_col = ds.variable_index("_t");
+        let rule = gh_rule(meta.n_quad);
+
+        let eval_obs = |th: &[f64], r: usize, ovs: &[(usize, f64)]| -> Option<f64> {
+            let cells = &ds.rows[r];
+            let x = eval_x_sh(&meta.terms, cells, has_cons, ovs)?;
+            let mut xb: f64 = (0..p_x).map(|j| x[j] * th[j]).sum();
+            if !nooffset {
+                if let Some(oc) = meta.offset_col {
+                    xb += cells.get(oc).and_then(Cell::as_number)?;
+                }
+            }
+            let aux = if has_aux { th[p_x] } else { 0.0 };
+            let p_w = aux.exp();
+            let s2u = if s2_idx < th.len() { th[s2_idx].max(0.0) } else { meta.sigma2_u };
+            let su = s2u.sqrt();
+            let t_obs = t_col.and_then(|c| cells[c].as_number()).unwrap_or(1.0);
+            Some(match stat.as_str() {
+                "xb" => xb,
+                "mean0" => match (meta.dist, meta.aft) {
+                    (SurvDist::Exponential, false) => (-xb).exp(),
+                    (SurvDist::Exponential, true) => xb.exp(),
+                    (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
+                    (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
+                    (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
+                    (SurvDist::Loglogistic, _) if p_w < 1.0 => {
+                        xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
+                    }
+                    _ => f64::NAN,
+                },
+                "mean" => {
+                    let m0 = match (meta.dist, meta.aft) {
+                        (SurvDist::Exponential, false) => (-xb).exp(),
+                        (SurvDist::Exponential, true) => xb.exp(),
+                        (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
+                        (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
+                        (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
+                        (SurvDist::Loglogistic, _) if p_w < 1.0 => {
+                            xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
+                        }
+                        _ => f64::NAN,
+                    };
+                    m0 * (0.5 * s2u).exp()
+                }
+                "median0" => match (meta.dist, meta.aft) {
+                    (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
+                    (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
+                    (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
+                    (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
+                    (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
+                },
+                "median" => {
+                    let med0 = match (meta.dist, meta.aft) {
+                        (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
+                        (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
+                        (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
+                        (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
+                        (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
+                    };
+                    let s_marg = |t: f64| -> f64 {
+                        (0..rule.z.len())
+                            .map(|m| rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t, xb + su * rule.z[m], aux))
+                            .sum()
+                    };
+                    let mut lo = 0.0_f64;
+                    let mut hi = med0.max(1e-6);
+                    while s_marg(hi) > 0.5 && hi < 1e15 { hi *= 2.0; }
+                    for _ in 0..60 {
+                        let mid = 0.5 * (lo + hi);
+                        if s_marg(mid) > 0.5 { lo = mid; } else { hi = mid; }
+                    }
+                    0.5 * (lo + hi)
+                }
+                "surv" => (0..rule.z.len()).map(|m| rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t_obs, xb + su * rule.z[m], aux)).sum(),
+                "hazard" => (0..rule.z.len()).map(|m| rule.log_w[m].exp() * surv_h_at(meta.dist, meta.aft, t_obs, xb + su * rule.z[m], aux)).sum(),
+                _ => xb,
+            })
+        };
+
+        let eval_avg = |th: &[f64], ovs: &[(usize, f64)]| -> f64 {
+            let mut s = 0.0;
+            let mut c = 0usize;
+            for &r in &rows {
+                if let Some(v) = eval_obs(th, r, ovs) {
+                    if v.is_finite() { s += v; c += 1; }
+                }
+            }
+            if c > 0 { s / (c as f64) } else { f64::NAN }
+        };
+
+        let is_fac = |vn: &str| -> bool {
+            let vl = vn.to_ascii_lowercase();
+            meta.term_names.iter().any(|tn| {
+                tn.split('#').any(|pt| {
+                    pt.split_once('.').is_some_and(|(pfx, v)| !pfx.eq_ignore_ascii_case("c") && v.eq_ignore_ascii_case(&vl))
+                })
+            })
+        };
+
+        enum StSpec {
+            At(Vec<(usize, f64)>, String),
+            DydxCont(usize, String),
+            DydxFac(usize, f64, f64, String),
+        }
+        let mut specs: Vec<StSpec> = Vec::new();
+        let mlist = split_names(main_s.trim());
+        if let Some(ref dv_raw) = dydx_raw {
+            let rt = dv_raw.trim();
+            let dvs = if rt == "*" || rt.eq_ignore_ascii_case("_all") {
+                let mut seen: Vec<String> = Vec::new();
+                for tn in &meta.term_names {
+                    if tn == "_cons" { continue; }
+                    for pt in tn.split('#') {
+                        let vn = pt.split_once('.').map(|(_, v)| v).unwrap_or(pt).trim();
+                        if !vn.is_empty() && !seen.iter().any(|s| s.eq_ignore_ascii_case(vn)) {
+                            seen.push(vn.to_string());
+                        }
+                    }
+                }
+                seen
+            } else {
+                split_names(rt)
+            };
+            for dv in dvs {
+                let col = ds.column_index(&dv)?;
+                if is_fac(&dv) {
+                    let mut lvls: Vec<f64> = rows.iter().filter_map(|&r| ds.rows[r][col].as_number()).collect();
+                    lvls.sort_by(|a, b| a.total_cmp(b));
+                    lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+                    if let Some(&b0) = lvls.first() {
+                        for &lv in &lvls[1..] {
+                            let ls = if lv.fract() == 0.0 { format!("{lv:.0}") } else { format!("{lv}") };
+                            specs.push(StSpec::DydxFac(col, b0, lv, format!("{ls}.{dv}")));
+                        }
+                    }
+                } else {
+                    specs.push(StSpec::DydxCont(col, dv));
+                }
+            }
+        } else if !mlist.is_empty() {
+            let mut grids: Vec<Vec<(usize, f64, String)>> = Vec::new();
+            for mv in &mlist {
+                let col = ds.column_index(mv)?;
+                let mut lvls: Vec<f64> = rows.iter().filter_map(|&r| ds.rows[r][col].as_number()).collect();
+                lvls.sort_by(|a, b| a.total_cmp(b));
+                lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+                grids.push(lvls.into_iter().map(|v| {
+                    let ls = if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
+                    (col, v, format!("{ls}.{mv}"))
+                }).collect());
+            }
+            let mut combos: Vec<(Vec<(usize, f64)>, String)> = vec![(Vec::new(), String::new())];
+            for g in grids {
+                let mut nxt = Vec::new();
+                for (ovs, lbl) in &combos {
+                    for (c, v, l) in &g {
+                        let mut no = ovs.clone();
+                        no.push((*c, *v));
+                        let nl = if lbl.is_empty() { l.clone() } else { format!("{lbl}#{l}") };
+                        nxt.push((no, nl));
+                    }
+                }
+                combos = nxt;
+            }
+            for (ov, l) in combos { specs.push(StSpec::At(ov, l)); }
+        } else if let Some(ref ar) = at_raw {
+            for (ov, l) in expand_at_grid(ds, ar)? {
+                specs.push(StSpec::At(ov, l));
+            }
+        } else {
+            specs.push(StSpec::At(Vec::new(), "_cons".to_string()));
+        }
+
+        let eval_vec = |th: &[f64]| -> Vec<f64> {
+            specs.iter().map(|sp| match sp {
+                StSpec::At(ov, _) => eval_avg(th, ov),
+                StSpec::DydxFac(col, b0, b1, _) => eval_avg(th, &[(*col, *b1)]) - eval_avg(th, &[(*col, *b0)]),
+                StSpec::DydxCont(col, _) => {
+                    let mut sum = 0.0;
+                    let mut cnt = 0usize;
+                    for &r in &rows {
+                        let Some(cv) = ds.rows[r][*col].as_number() else { continue };
+                        let h = 1e-5 * (1.0 + cv.abs());
+                        if let (Some(fp), Some(fm)) = (
+                            eval_obs(th, r, &[(*col, cv + h)]),
+                            eval_obs(th, r, &[(*col, cv - h)]),
+                        ) {
+                            sum += (fp - fm) / (2.0 * h);
+                            cnt += 1;
+                        }
+                    }
+                    if cnt > 0 { sum / (cnt as f64) } else { f64::NAN }
+                }
+            }).collect()
+        };
+
+        let names: Vec<String> = specs.iter().map(|sp| match sp {
+            StSpec::At(_, l) | StSpec::DydxCont(_, l) | StSpec::DydxFac(_, _, _, l) => l.clone(),
+        }).collect();
+        let vals = eval_vec(&meta.theta_full);
+        let m_len = vals.len();
+        let mut jac = vec![vec![0.0; full_dim]; m_len];
+        let mut th = meta.theta_full.clone();
+        for j in 0..full_dim {
+            let o = th[j];
+            let h = 1e-6 * (1.0 + o.abs());
+            let hm = if j == s2_idx && o - h <= 0.0 { 0.5 * o.max(1e-10) } else { h };
+            th[j] = o + h; let fp = eval_vec(&th);
+            th[j] = o - hm; let fm = eval_vec(&th);
+            th[j] = o;
+            for a in 0..m_len {
+                jac[a][j] = (fp[a] - fm[a]) / (h + hm);
+            }
+        }
+        let mut v_out = vec![vec![0.0; m_len]; m_len];
+        for a in 0..m_len {
+            for b in 0..m_len {
+                let mut s = 0.0;
+                for i in 0..full_dim {
+                    for j in 0..full_dim {
+                        s += jac[a][i] * meta.vcov_full[i][j] * jac[b][j];
+                    }
+                }
+                v_out[a][b] = s;
+            }
+        }
+        let ses: Vec<f64> = (0..m_len).map(|i| v_out[i][i].max(0.0).sqrt()).collect();
+        let mut b_mat = StataMatrix::new(1, m_len, vals.clone());
+        b_mat.col_names = names.clone();
+        let mut v_flat = Vec::with_capacity(m_len * m_len);
+        for r in &v_out { v_flat.extend_from_slice(r); }
+        let mut v_mat = StataMatrix::new(m_len, m_len, v_flat);
+        v_mat.row_names = names.clone();
+        v_mat.col_names = names.clone();
+        self.r_results.clear();
+        self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
+        self.r_results.insert("N".to_string(), Cell::Number(n_obs as f64));
+        self.r_matrices.insert("b".to_string(), b_mat);
+        self.r_matrices.insert("V".to_string(), v_mat);
+        self.r_matrices.insert("table".to_string(), build_r_table_sh(&names, &vals, &ses, self.level, 0));
+        if !quiet {
+            let title = if dydx_raw.is_some() { "Average marginal effects" } else { "Predictive margins" };
+            println!("{title:<48}Number of obs = {:>10}", coef_table::fmt_int_commas(n_obs));
+            println!("Expression: predict({stat})");
+            for ((nm, v), se) in names.iter().zip(vals.iter()).zip(ses.iter()) {
+                println!("{nm:>24} | {:>11} {:>10}", fmt_sh(*v), fmt_sh(*se));
             }
         }
         Ok(true)

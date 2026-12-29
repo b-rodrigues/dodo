@@ -606,10 +606,22 @@ pub fn fit_xtivreg_engine(
             } else {
                 &x_g2
             };
-            let (coefs, bread, omitted, rank, res) = two_sls_core(&y_star, &z_star, inst_mat);
+            let (coefs, bread, omitted, rank, res, z_hat_re) =
+                two_sls_core_with_xhat(&y_star, &z_star, inst_mat);
             let rss: f64 = res.iter().map(|e| e * e).sum();
-            let s2 = rss / (n.saturating_sub(p).max(1) as f64);
-            let vcov = scale_mat(&bread, s2);
+            let df_r = n.saturating_sub(rank).max(1);
+            let (vcov, n_clust) = if let Some(ckeys) = cluster_keys {
+                let (v_raw, g) = cluster_sandwich_2sls(&z_hat_re, &res, ckeys, &bread, 1.0);
+                let scale = if g > 1 {
+                    (g as f64 / (g - 1) as f64) * (n.saturating_sub(1) as f64 / df_r as f64)
+                } else {
+                    1.0
+                };
+                (scale_mat(&v_raw, scale), Some(g))
+            } else {
+                let s2 = rss / (n.saturating_sub(p).max(1) as f64);
+                (scale_mat(&bread, s2), None)
+            };
             let ses = diag_sqrt(&vcov);
             let (r2_w, r2_b, r2_o) = r2_wbo_xtiv(y, z_reg, &coefs[..k], &groups);
             let slopes: Vec<usize> = (0..k).filter(|&j| !omitted[j]).collect();
@@ -644,7 +656,7 @@ pub fn fit_xtivreg_engine(
                 sigma_u,
                 sigma_e,
                 rho,
-                n_clust: None,
+                n_clust,
                 panel_u: Vec::new(),
             })
         }

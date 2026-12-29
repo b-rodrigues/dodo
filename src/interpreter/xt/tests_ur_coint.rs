@@ -196,6 +196,9 @@ impl Interpreter {
                 "syntax is xtunitroot {llc|ht|breitung|ips|fisher|hadri} varname [if] [in] [, options]",
             ));
         }
+        if toks.len() > 2 {
+            return Err(rc_err(103, "too many variables specified"));
+        }
         let sub = toks[0].to_ascii_lowercase();
         let varname = toks[1].clone();
 
@@ -1135,7 +1138,20 @@ impl Interpreter {
         }
         let sub = toks[0].to_ascii_lowercase();
         let depvar = toks[1].clone();
-        let indepvars = toks[2..].to_vec();
+        let indepvars = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let indep_raw = toks[2..].join(" ");
+            let cols = expand_varlist_columns(ds, &indep_raw)?;
+            if cols.is_empty() {
+                return Err(rc_err(111, "no independent variables found"));
+            }
+            cols.into_iter()
+                .map(|c| ds.variables[c].name.clone())
+                .collect::<Vec<_>>()
+        };
 
         self.r_results.clear();
         self.r_matrices.clear();

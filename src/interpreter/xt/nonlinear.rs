@@ -828,7 +828,14 @@ impl Interpreter {
         };
         let panel_var = self.resolve_xt_panel_var(ivar_opt.as_deref())?;
         let tvar_name = self.resolve_xt_time_var(tvar_opt.as_deref());
+        if corr.uses_time_var() && tvar_name.is_none() {
+            return Err(rc_err(459, "time variable not set; use xtset panelvar timevar or t()"));
+        }
         let robust = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
+        let clust_var_opt = match &vce {
+            VceMode::Cluster(cv) => Some(cv.clone()),
+            _ => None,
+        };
 
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtgee requires a dependent variable"));
@@ -842,6 +849,7 @@ impl Interpreter {
             offset_col,
             sample_mask,
             res,
+            n_clusters_opt,
         ) = {
             let ds = self
                 .dataset
@@ -857,6 +865,10 @@ impl Interpreter {
             let depvar_name = ds.variables[depvar_col].name.clone();
             let ivar_col = ds.column_index(&panel_var)?;
             let tvar_col = tvar_name.as_deref().and_then(|nm| ds.variable_index(nm));
+            let cl_col = match &clust_var_opt {
+                Some(cv) => Some(ds.column_index(cv)?),
+                None => None,
+            };
             let offset_col = match &offset_var {
                 Some(ov) => Some(ds.column_index(ov)?),
                 None => None,
@@ -871,6 +883,8 @@ impl Interpreter {
             let mut pmap: BTreeMap<PanelKey, usize> = BTreeMap::new();
             let mut pkeys = Vec::new();
             let mut tvals = Vec::new();
+            let mut cl_map: HashMap<PanelKey, usize> = HashMap::new();
+            let mut panel_cl_ids: Vec<usize> = Vec::new();
             let mut sample_mask = vec![false; ds.row_count()];
 
             for &r in &row_indices {
@@ -915,6 +929,17 @@ impl Interpreter {
                 }
                 let next_id = pmap.len();
                 let pid = *pmap.entry(pk).or_insert(next_id);
+                if let Some(cc) = cl_col {
+                    let ckey = PanelKey::from_cell(&cells[cc])
+                        .ok_or_else(|| rc_err(459, "missing cluster value"))?;
+                    let next_cid = cl_map.len();
+                    let cid = *cl_map.entry(ckey).or_insert(next_cid);
+                    if pid == panel_cl_ids.len() {
+                        panel_cl_ids.push(cid);
+                    } else if panel_cl_ids[pid] != cid {
+                        return Err(rc_err(498, "panels are not nested within clusters"));
+                    }
+                }
                 let tv = tvar_col
                     .and_then(|tc| cells[tc].as_number())
                     .unwrap_or(y.len() as f64);
@@ -929,6 +954,12 @@ impl Interpreter {
                 pkeys.push(pid);
                 tvals.push(tv);
             }
+            let (panel_cluster_ids, n_clusters, n_clusters_opt) = if cl_col.is_some() {
+                let nc = cl_map.len();
+                (Some(panel_cl_ids), nc, Some(nc))
+            } else {
+                (None, 0, if robust { Some(pmap.len()) } else { None })
+            };
             let inp = GeeInput {
                 y,
                 x,
@@ -941,11 +972,13 @@ impl Interpreter {
                 nmp,
                 scale_opt,
                 robust,
+                panel_cluster_ids,
+                n_clusters,
                 max_iter,
                 tol,
             };
             let res = fit_xtgee_engine(&inp, k_x)?;
-            (depvar_col, depvar_name, term_names, terms, offset_col, sample_mask, res)
+            (depvar_col, depvar_name, term_names, terms, offset_col, sample_mask, res, n_clusters_opt)
         };
 
         let mut param_names = term_names.clone();
@@ -1114,9 +1147,17 @@ impl Interpreter {
         if nmp {
             extra_e.insert("nmp".to_string(), Cell::String("nmp".to_string()));
         }
-        if robust {
+        if let Some(ref cv) = clust_var_opt {
+            extra_e.insert("vce".to_string(), Cell::String("cluster".to_string()));
+            extra_e.insert("vcetype".to_string(), Cell::String(vcetype_s));
+            extra_e.insert("clustvar".to_string(), Cell::String(cv.clone()));
+            if let Some(nc) = n_clusters_opt {
+                extra_e.insert("N_clust".to_string(), Cell::Number(nc as f64));
+            }
+        } else if robust {
             extra_e.insert("vce".to_string(), Cell::String("robust".to_string()));
             extra_e.insert("vcetype".to_string(), Cell::String(vcetype_s));
+            extra_e.insert("N_clust".to_string(), Cell::Number(res.n_groups as f64));
         } else {
             extra_e.insert("vce".to_string(), Cell::String("conventional".to_string()));
         }
@@ -1150,7 +1191,7 @@ impl Interpreter {
             r2_p: None,
             rank: param_names.len(),
             vce,
-            n_clust: if robust { Some(res.n_groups) } else { None },
+            n_clust: n_clusters_opt,
             offset_col,
             offset_is_log,
             categories: Vec::new(),
@@ -1175,8 +1216,8 @@ impl Interpreter {
             build_r_table_raw(&param_names, &res.beta, &res.ses, self.level, eform),
         );
         self.e_sample = Some(fitted.sample_mask.clone());
+        self.clear_xt_est_state();
         self.last_regression = Some(fitted);
-        self.last_quadchk = None;
         self.last_xt_nonlinear = Some(meta);
         Ok(())
     }
@@ -1605,6 +1646,7 @@ impl Interpreter {
                 build_r_table_raw(&fitted.term_names, &fitted.coefs, &fitted.ses, self.level, show_or),
             );
             self.e_sample = Some(fitted.sample_mask.clone());
+            self.clear_xt_est_state();
             self.last_xt_nonlinear = Some(XtNonlinearMeta {
                 cmd: "clogit".to_string(),
                 cmd2: Some("xtlogit".to_string()),
@@ -1665,7 +1707,6 @@ impl Interpreter {
                 sigma2_u: 0.0,
                 sigma2_u_se: 0.0,
             });
-            self.last_quadchk = None;
             self.last_regression = Some(fitted);
             return Ok(());
         }
@@ -2014,6 +2055,7 @@ impl Interpreter {
                 }
             })
             .collect();
+        self.clear_xt_est_state();
         self.last_quadchk = Some(QuadchkSpec {
             cmd: cmd_name.to_string(),
             depvar: depvar_name.clone(),
@@ -2464,6 +2506,7 @@ impl Interpreter {
             build_r_table_raw(&full_names, &res.coefs, &res.ses, self.level, show_or),
         );
         self.e_sample = Some(sample_mask.clone());
+        self.clear_xt_est_state();
         self.last_quadchk = Some(QuadchkSpec {
             cmd: cmd_name.to_string(),
             depvar: depvar_name,

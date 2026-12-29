@@ -988,7 +988,11 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                     scan += 1;
                 }
                 if chars.get(scan).is_some_and(|c| c.is_ascii_digit()) {
-                    if let Some(rel_close) = chars[index + 1..].iter().position(|&c| c == ')') {
+                    let rel_close_opt = chars[index + 1..]
+                        .iter()
+                        .take_while(|&&c| c != '(' && c != '"')
+                        .position(|&c| c == ')');
+                    if let Some(rel_close) = rel_close_opt {
                         let inner: String = chars[index + 1..index + 1 + rel_close]
                             .iter()
                             .collect();
@@ -996,11 +1000,15 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                         let allow = match raw.as_str() {
                             "m" | "q" | "w" | "h" => {
                                 let sep = raw.as_bytes()[0] as char;
-                                !trimmed.contains(',')
-                                    && trimmed
-                                        .bytes()
-                                        .skip_while(|b| b.is_ascii_digit())
-                                        .any(|b| b.to_ascii_lowercase() as char == sep)
+                                let low = trimmed.to_ascii_lowercase();
+                                low.split_once(sep).is_some_and(|(lhs, rhs)| {
+                                    let l = lhs.trim();
+                                    let r = rhs.trim();
+                                    !l.is_empty()
+                                        && !r.is_empty()
+                                        && l.bytes().all(|b| b.is_ascii_digit())
+                                        && r.bytes().all(|b| b.is_ascii_digit())
+                                })
                             }
                             _ => true,
                         };
@@ -5195,10 +5203,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 _ => Ok(Cell::Missing),
             }
         }
-        "th" => {
+        "h" | "th" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, hs)) = s.split_once('h') {
-                if let (Ok(y), Ok(h)) = (ys.parse::<i64>(), hs.parse::<i64>()) {
+                if let (Ok(y), Ok(h)) = (ys.trim().parse::<i64>(), hs.trim().parse::<i64>()) {
                     if (1..=2).contains(&h) {
                         return Ok(Cell::Number(((y - 1960) * 2 + (h - 1)) as f64));
                     }
@@ -5206,10 +5214,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::Missing)
         }
-        "tw" => {
+        "w" | "tw" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, ws)) = s.split_once('w') {
-                if let (Ok(y), Ok(w)) = (ys.parse::<i64>(), ws.parse::<i64>()) {
+                if let (Ok(y), Ok(w)) = (ys.trim().parse::<i64>(), ws.trim().parse::<i64>()) {
                     if (1..=52).contains(&w) {
                         return Ok(Cell::Number(((y - 1960) * 52 + (w - 1)) as f64));
                     }
@@ -9169,5 +9177,25 @@ mod tests {
         assert_eq!(parse_term("_b[1_tau:_cons]"), "1_tau:_cons");
         assert_eq!(parse_term("_b[1b.foreign]"), "1b.foreign");
         assert_eq!(parse_term("_b[1e_tau]"), "1e_tau");
+    }
+
+    #[test]
+    fn date_literals_and_single_letter_arith_tokenization() {
+        assert_eq!(eval_num("w(2020w1)"), eval_num("tw(2020w1)"));
+        assert_eq!(eval_num("h(2020h1)"), eval_num("th(2020h1)"));
+        assert_eq!(eval_num("m(2020m3)"), eval_num("tm(2020m3)"));
+        assert_eq!(eval_num("q(2020q2)"), eval_num("tq(2020q2)"));
+        assert_eq!(eval_num("w(2020w1)"), (2020.0 - 1960.0) * 52.0);
+        assert_eq!(eval_num("h(2020h1)"), (2020.0 - 1960.0) * 2.0);
+        assert_eq!(eval_num("h(2020h2)"), (2020.0 - 1960.0) * 2.0 + 1.0);
+
+        // Single-letter arithmetic expressions must not be rewritten into date string literals.
+        for src in ["m(2 * myvar)", "q(1 + q_val)", "w(a + w1)", "h(h1 * 2)"] {
+            let tokens = tokenize(src).unwrap();
+            assert!(
+                tokens.iter().all(|t| !matches!(t, Token::String(_))),
+                "unexpected date-literal string token in {src}: {tokens:?}"
+            );
+        }
     }
 }

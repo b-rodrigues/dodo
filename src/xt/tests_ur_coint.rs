@@ -269,7 +269,11 @@ pub fn lrv_1d(x: &[f64], kernel: KernelType, m: usize, div: f64) -> f64 {
     }
     let g0: f64 = x.iter().map(|&v| v * v).sum::<f64>() / div;
     let mut acc = g0;
-    let max_j = m.min(n.saturating_sub(1));
+    let max_j = if kernel == KernelType::QuadraticSpectral && m > 0 {
+        n.saturating_sub(1)
+    } else {
+        m.min(n.saturating_sub(1))
+    };
     for j in 1..=max_j {
         let w = kernel.weight(j, m);
         if w == 0.0 {
@@ -301,7 +305,11 @@ pub fn matrix_lrv(w: &[Vec<f64>], kernel: KernelType, m: usize) -> (Vec<Vec<f64>
         }
     }
     let mut omega = sigma.clone();
-    let max_j = m.min(n.saturating_sub(1));
+    let max_j = if kernel == KernelType::QuadraticSpectral && m > 0 {
+        n.saturating_sub(1)
+    } else {
+        m.min(n.saturating_sub(1))
+    };
     for j in 1..=max_j {
         let kw = kernel.weight(j, m);
         if kw == 0.0 {

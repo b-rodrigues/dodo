@@ -512,10 +512,13 @@ impl Interpreter {
         let names = split_names(rest);
         if let Some(ref key) = self.active_irf_key {
             if let Some(bucket) = self.irf_store.get_mut(key) {
-                for nm in names {
-                    bucket.remove(&nm);
+                for nm in &names {
+                    bucket.remove(nm);
                 }
             }
+        }
+        for nm in &names {
+            self.xt_irf_sets.remove(nm);
         }
         Ok(())
     }

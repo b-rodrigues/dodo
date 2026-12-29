@@ -4424,6 +4424,7 @@ impl Interpreter {
                     choice_model: None,
                     dsge: None,
                     erm: None,
+                    xt_state: XtEstState::default(),
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

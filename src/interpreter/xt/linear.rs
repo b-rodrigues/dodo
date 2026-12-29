@@ -496,6 +496,7 @@ impl Interpreter {
         let mut cluster_var: Option<String> = None;
         let mut dkraay_spec: Option<(HacKernel, Option<usize>, bool, Option<f64>)> = None;
         let mut pa_passthrough: Vec<String> = Vec::new();
+        let mut pa_only_seen: Vec<String> = Vec::new();
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -521,8 +522,10 @@ impl Interpreter {
                 nouitest = true;
             } else if low == "nosigmau" {
                 nosigmau = true;
-            } else if low == "dfabsorb" || low == "nolog" || low == "nomeans" || low == "nonest" {
+            } else if low == "nolog" || low == "nonest" {
                 pa_passthrough.push(opt);
+            } else if low == "dfabsorb" || low == "nomeans" {
+                return Err(rc_err(198, format!("option {opt} is not yet implemented")));
             } else if low == "robust" || low == "r" {
                 vce_mode = VceMode::Robust;
                 vce_is_robust = true;
@@ -561,7 +564,10 @@ impl Interpreter {
                         dkraay_spec = Some(parse_dkraay_spec(vr)?);
                     }
                     other => {
-                        pa_passthrough.push(format!("vce({other} {vr})"));
+                        let vopt = format!("vce({})", inner.trim());
+                        let _ = other;
+                        pa_only_seen.push(vopt.clone());
+                        pa_passthrough.push(vopt);
                     }
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
@@ -571,6 +577,7 @@ impl Interpreter {
                 || opt.to_ascii_lowercase().starts_with("corr(")
                 || opt.to_ascii_lowercase().starts_with("offset(")
             {
+                pa_only_seen.push(opt.clone());
                 pa_passthrough.push(opt);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
@@ -617,6 +624,22 @@ impl Interpreter {
             self.e_results
                 .insert("cmdline".to_string(), Cell::String(format!("xtreg {rest}")));
             return Ok(());
+        }
+
+        if let Some(bad) = pa_only_seen.first() {
+            return Err(rc_err(198, format!("option {bad} not allowed")));
+        }
+        if (is_be || is_mle) && (vce_is_robust || cluster_var.is_some() || dkraay_spec.is_some()) {
+            return Err(rc_err(
+                198,
+                format!(
+                    "option vce() robust/cluster/dkraay not allowed with {}",
+                    if is_be { "be" } else { "mle" }
+                ),
+            ));
+        }
+        if !is_fe && dkraay_spec.is_some() {
+            return Err(rc_err(198, "vce(dkraay) is only allowed with xtreg, fe"));
         }
 
         let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
@@ -1747,6 +1770,7 @@ impl Interpreter {
         let mut corr_str = "independent".to_string();
         let mut igls = false;
         let mut nmk = false;
+        let mut force = false;
         let mut noconstant = false;
         let mut rhotype = "regress".to_string();
         let mut max_iter = 16000usize;
@@ -1761,7 +1785,9 @@ impl Interpreter {
                 nmk = true;
             } else if low == "noconstant" || low == "nocons" || low == "nocon" {
                 noconstant = true;
-            } else if low == "force" || low == "nolog" {
+            } else if low == "force" {
+                force = true;
+            } else if low == "nolog" {
             } else if let Some(inner) = parse_paren_option(&opt, &["panels", "p"]) {
                 panels_str = inner.trim().to_ascii_lowercase();
             } else if let Some(inner) = parse_paren_option(&opt, &["corr", "c"]) {
@@ -1831,6 +1857,7 @@ impl Interpreter {
         } else {
             None
         };
+        let delta = self.resolve_xt_delta();
         let out = fit_xtgls_engine(
             &y,
             &x,
@@ -1844,6 +1871,8 @@ impl Interpreter {
             noconstant,
             max_iter,
             tol,
+            delta,
+            force,
         )?;
         let mut pnames = term_names.clone();
         if !noconstant {
@@ -2058,6 +2087,7 @@ impl Interpreter {
         let mut pairwise = false;
         let mut nmk = false;
         let mut np1 = false;
+        let mut force = false;
         let mut noconstant = false;
         let mut rhotype = "regress".to_string();
         let mut panel_opt: Option<String> = None;
@@ -2078,6 +2108,8 @@ impl Interpreter {
                 nmk = true;
             } else if low == "np1" {
                 np1 = true;
+            } else if low == "force" {
+                force = true;
             } else if low == "noconstant" || low == "nocons" || low == "nocon" {
                 noconstant = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["correlation", "corr", "c"]) {
@@ -2133,6 +2165,7 @@ impl Interpreter {
                 row.push(1.0);
             }
         }
+        let delta = self.resolve_xt_delta();
         let out = fit_xtpcse_engine(
             &y,
             &x,
@@ -2145,6 +2178,8 @@ impl Interpreter {
             np1,
             &rhotype,
             noconstant,
+            delta,
+            force,
         )?;
         let mut pnames = term_names.clone();
         if !noconstant {
@@ -2581,12 +2616,13 @@ impl Interpreter {
                     "robust" | "r" => robust = true,
                     "cluster" | "cl" => {
                         let cv = vr.trim().trim_start_matches(',').trim();
-                        if !cv.is_empty() {
-                            cluster_var = Some(cv.to_string());
+                        if cv.is_empty() {
+                            return Err(rc_err(198, "vce(cluster) requires a variable name"));
                         }
+                        cluster_var = Some(cv.to_string());
                     }
                     "conventional" | "ols" => {}
-                    _ => {}
+                    other => return Err(rc_err(198, format!("vcetype '{other}' not allowed"))),
                 }
             } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
             } else {
@@ -2605,6 +2641,9 @@ impl Interpreter {
             let _ = is_re;
             XtivregModel::G2sls
         };
+        if matches!(model, XtivregModel::Be) && (robust || cluster_var.is_some()) {
+            return Err(rc_err(198, "vce(robust)/vce(cluster) not allowed with xtivreg, be"));
+        }
 
         let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
         let time_var = self.resolve_xt_time_var(None);
@@ -3866,15 +3905,12 @@ impl Interpreter {
         }
 
         let k = reg.terms.len();
+        let is_cre = cmd == "xtreg" && model == "cre" && reg.coefs.len() == 2 * k + 1;
         let has_cons = reg.coefs.len() > k && !reg.noconstant
             || (reg.term_names.len() > k && reg.term_names[k] == "_cons")
-            || (cmd == "xtreg" && model == "cre" && reg.coefs.len() == 2 * k + 1)
+            || is_cre
             || (cmd == "xtfrontier" && reg.coefs.len() > k);
-        let cons_idx = if cmd == "xtreg" && model == "cre" {
-            2 * k
-        } else {
-            k
-        };
+        let cons_idx = if is_cre { 2 * k } else { k };
         let cons = if has_cons && cons_idx < reg.coefs.len() {
             reg.coefs[cons_idx]
         } else {
@@ -3934,11 +3970,64 @@ impl Interpreter {
                 reg.terms.get(j).and_then(|t| t.eval(&ds.rows[r]))
             };
 
+            // For xtreg, cre: precompute panel means xbar_i (from e(sample), fallback for out-of-sample panels)
+            let cre_xbar: BTreeMap<PanelKey, Vec<f64>> = if is_cre {
+                let pc = pcol.ok_or_else(|| rc_err(459, "panel variable not found"))?;
+                let mut acc_es: BTreeMap<PanelKey, (Vec<f64>, usize)> = BTreeMap::new();
+                let mut acc_all: BTreeMap<PanelKey, (Vec<f64>, usize)> = BTreeMap::new();
+                for r in 0..n {
+                    let Some(pk) = PanelKey::from_cell(&ds.rows[r][pc]) else { continue };
+                    let mut xr = Vec::with_capacity(k);
+                    let mut ok = true;
+                    for j in 0..k {
+                        if let Some(v) = eval_term_xt(r, j) {
+                            xr.push(v);
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok {
+                        continue;
+                    }
+                    if reg.sample_mask.get(r).copied().unwrap_or(false) {
+                        let e = acc_es.entry(pk.clone()).or_insert_with(|| (vec![0.0; k], 0));
+                        for j in 0..k {
+                            e.0[j] += xr[j];
+                        }
+                        e.1 += 1;
+                    }
+                    let ea = acc_all.entry(pk).or_insert_with(|| (vec![0.0; k], 0));
+                    for j in 0..k {
+                        ea.0[j] += xr[j];
+                    }
+                    ea.1 += 1;
+                }
+                let mut out_m = BTreeMap::new();
+                for (pk, (sums, cnt)) in acc_all {
+                    let (s, c) = acc_es.remove(&pk).unwrap_or((sums, cnt));
+                    if c > 0 {
+                        out_m.insert(pk, s.into_iter().map(|v| v / (c as f64)).collect());
+                    }
+                }
+                out_m
+            } else {
+                BTreeMap::new()
+            };
+
             // Helper: evaluate xb at row r (or with override coef vector b)
             let eval_xb = |r: usize, b: &[f64], c0: f64| -> Option<f64> {
                 let mut s = c0;
                 for j in 0..k {
                     s += eval_term_xt(r, j)? * b[j];
+                }
+                if is_cre {
+                    let pc = pcol?;
+                    let pk = PanelKey::from_cell(&ds.rows[r][pc])?;
+                    let xm = cre_xbar.get(&pk)?;
+                    for j in 0..k {
+                        s += xm[j] * b[k + j];
+                    }
                 }
                 Some(s)
             };
@@ -3973,12 +4062,22 @@ impl Interpreter {
                         if !mask[r] {
                             return Cell::Missing;
                         }
-                        let mut x = Vec::with_capacity(k + 1);
+                        let mut x = Vec::with_capacity(if is_cre { 2 * k + 1 } else { k + 1 });
                         for j in 0..k {
                             let Some(v) = eval_term_xt(r, j) else {
                                 return Cell::Missing;
                             };
                             x.push(v);
+                        }
+                        if is_cre {
+                            let Some(pc) = pcol else { return Cell::Missing };
+                            let Some(pk) = PanelKey::from_cell(&ds.rows[r][pc]) else {
+                                return Cell::Missing;
+                            };
+                            let Some(xm) = cre_xbar.get(&pk) else {
+                                return Cell::Missing;
+                            };
+                            x.extend_from_slice(xm);
                         }
                         if has_cons && x.len() < reg.vcov.len() {
                             x.push(1.0);
@@ -4203,8 +4302,9 @@ impl Interpreter {
                 _ => None,
             })
             .unwrap_or("");
+        let is_cre = cmd == "xtreg" && model == "cre" && reg.coefs.len() == 2 * reg.terms.len() + 1;
         let is_dpd = matches!(cmd, "xtabond" | "xtdpd" | "xtdpdsys");
-        if !(cmd == "xtivreg" && model == "fd") && !is_dpd {
+        if !(cmd == "xtivreg" && model == "fd") && !is_dpd && !is_cre {
             return Ok(None);
         }
         let ivar = self
@@ -4224,6 +4324,60 @@ impl Interpreter {
         };
         let mut ds = ds_ro.clone();
         let n = ds.row_count();
+        if is_cre {
+            let pc = ds.column_index(&ivar)?;
+            let k = reg.terms.len();
+            let mut acc_es: BTreeMap<PanelKey, (Vec<f64>, usize)> = BTreeMap::new();
+            let mut acc_all: BTreeMap<PanelKey, (Vec<f64>, usize)> = BTreeMap::new();
+            for r in 0..n {
+                let Some(pk) = PanelKey::from_cell(&ds.rows[r][pc]) else { continue };
+                let mut xr = Vec::with_capacity(k);
+                let mut ok = true;
+                for t in &reg.terms {
+                    if let Some(v) = t.eval(&ds.rows[r]) {
+                        xr.push(v);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    if reg.sample_mask.get(r).copied().unwrap_or(false) {
+                        let e = acc_es.entry(pk.clone()).or_insert_with(|| (vec![0.0; k], 0));
+                        for j in 0..k {
+                            e.0[j] += xr[j];
+                        }
+                        e.1 += 1;
+                    }
+                    let ea = acc_all.entry(pk).or_insert_with(|| (vec![0.0; k], 0));
+                    for j in 0..k {
+                        ea.0[j] += xr[j];
+                    }
+                    ea.1 += 1;
+                }
+            }
+            let mut acc: BTreeMap<PanelKey, (Vec<f64>, usize)> = BTreeMap::new();
+            for (pk, (sums, cnt)) in acc_all {
+                acc.insert(pk.clone(), acc_es.remove(&pk).unwrap_or((sums, cnt)));
+            }
+            for j in 0..k {
+                let mut col_vals = vec![Cell::Missing; n];
+                for r in 0..n {
+                    if let Some(pk) = PanelKey::from_cell(&ds.rows[r][pc]) {
+                        if let Some((sums, cnt)) = acc.get(&pk) {
+                            if *cnt > 0 {
+                                col_vals[r] = Cell::Number(sums[j] / (*cnt as f64));
+                            }
+                        }
+                    }
+                }
+                let col_idx = ds.variables.len();
+                ds.add_variable(format!("__xtm_cre_{j}"), VariableType::Double, col_vals)?;
+                reg.terms.push(DesignTerm::Continuous(col_idx));
+            }
+            reg.noconstant = false;
+            return Ok(Some(ds));
+        }
         let k = reg.terms.len();
         for j in 0..k {
             let Some(tname) = reg.term_names.get(j).cloned() else {

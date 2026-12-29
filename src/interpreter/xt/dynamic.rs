@@ -1053,9 +1053,9 @@ impl Interpreter {
         self.r_results.clear();
         self.r_matrices.clear();
         self.r_matrices.insert("table".to_string(), r_table);
+        self.clear_xt_est_state();
         self.last_regression = Some(fitted);
         self.last_dpd = Some(res);
-        self.last_xtvar = None;
         Ok(())
     }
 
@@ -1551,9 +1551,9 @@ impl Interpreter {
         self.r_results.clear();
         self.r_matrices.clear();
         self.r_matrices.insert("table".to_string(), r_table);
+        self.clear_xt_est_state();
         self.last_regression = Some(fitted);
         self.last_xtvar = Some(res);
-        self.last_dpd = None;
         Ok(())
     }
 
@@ -1664,7 +1664,9 @@ impl Interpreter {
             let min_t_all = ds
                 .rows
                 .iter()
-                .filter_map(|r| r[base.spec.time_col].as_number())
+                .enumerate()
+                .filter(|(ri, _)| base.spec.if_mask.get(*ri).copied().unwrap_or(true))
+                .filter_map(|(_, r)| r[base.spec.time_col].as_number())
                 .fold(f64::INFINITY, f64::min);
             let min_eval_time = min_t_all + ((p_max + 1) as f64) * base.spec.delta;
             for p in minlag..=p_max {
@@ -2045,7 +2047,45 @@ impl Interpreter {
             }
         }
         let iset = compute_xtvar_irf(&res, irf_name.clone(), steps, order.as_deref(), self.level);
-        self.xt_irf_sets.insert(irf_name, iset);
+        self.xt_irf_sets.insert(irf_name.clone(), iset.clone());
+        let store_key = if let Some((ref fname, _)) = set_file {
+            self.active_irf_key = Some(fname.clone());
+            fname.clone()
+        } else {
+            self.active_irf_key.clone().unwrap_or_else(|| {
+                let k = "__xtvar__.irf".to_string();
+                self.active_irf_key = Some(k.clone());
+                k
+            })
+        };
+        let z_crit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0)).max(1e-9);
+        let freq_irf: Vec<Vec<Vec<(f64, f64)>>> = iset
+            .irf
+            .iter()
+            .map(|imp_v| {
+                imp_v
+                    .iter()
+                    .map(|resp_v| {
+                        resp_v
+                            .iter()
+                            .map(|&(est, lo, hi)| (est, ((hi - lo) / (2.0 * z_crit)).max(0.0)))
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let freq_iset = irf_cmds::FreqIrfSet {
+            name: irf_name.clone(),
+            impulses: iset.depvars.clone(),
+            responses: iset.depvars.clone(),
+            steps: iset.steps,
+            clevel: self.level,
+            irf: freq_irf,
+        };
+        self.irf_store
+            .entry(store_key)
+            .or_default()
+            .insert(irf_name, freq_iset);
         if let Some((fname, replace)) = set_file {
             let path = self.cwd.join(&fname);
             let existed = path.exists() && !replace;
@@ -2156,9 +2196,15 @@ impl Interpreter {
         let (stat_raw, opts_raw) = split_comma(rest.trim());
         let stat = stat_raw.split_whitespace().next().unwrap_or("irf");
         let mut irf_name: Option<String> = None;
+        let mut impulses: Vec<String> = Vec::new();
+        let mut responses: Vec<String> = Vec::new();
         for opt in split_top_options(opts_raw) {
             if let Some(inner) = parse_nested_paren(&opt, &["irf"]) {
                 irf_name = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_nested_paren(&opt, &["impulse", "imp"]) {
+                impulses = split_names(inner);
+            } else if let Some(inner) = parse_nested_paren(&opt, &["response", "res"]) {
+                responses = split_names(inner);
             }
         }
         let iset = match irf_name {
@@ -2166,17 +2212,52 @@ impl Interpreter {
                 .xt_irf_sets
                 .get(&nm)
                 .ok_or_else(|| rc_err(111, format!("irf result {nm} not found")))?,
-            None => self
-                .xt_irf_sets
-                .values()
-                .next()
-                .ok_or_else(|| rc_err(301, "no irf results found"))?,
+            None => {
+                let first_key = self
+                    .xt_irf_sets
+                    .keys()
+                    .min()
+                    .cloned()
+                    .ok_or_else(|| rc_err(301, "no irf results found"))?;
+                self.xt_irf_sets.get(&first_key).unwrap()
+            }
+        };
+        let imp_idxs: Vec<usize> = if impulses.is_empty() {
+            (0..iset.depvars.len()).collect()
+        } else {
+            let mut v = Vec::with_capacity(impulses.len());
+            for nm in &impulses {
+                let idx = iset
+                    .depvars
+                    .iter()
+                    .position(|d| d.eq_ignore_ascii_case(nm))
+                    .ok_or_else(|| rc_err(111, format!("variable {nm} not found in irf")))?;
+                v.push(idx);
+            }
+            v
+        };
+        let resp_idxs: Vec<usize> = if responses.is_empty() {
+            (0..iset.depvars.len()).collect()
+        } else {
+            let mut v = Vec::with_capacity(responses.len());
+            for nm in &responses {
+                let idx = iset
+                    .depvars
+                    .iter()
+                    .position(|d| d.eq_ignore_ascii_case(nm))
+                    .ok_or_else(|| rc_err(111, format!("variable {nm} not found in irf")))?;
+                v.push(idx);
+            }
+            v
         };
         let mut panels = Vec::new();
-        for (imp, imp_nm) in iset.depvars.iter().enumerate() {
-            for (resp, resp_nm) in iset.depvars.iter().enumerate() {
+        for &imp in &imp_idxs {
+            for &resp in &resp_idxs {
                 let series = Self::irf_series(iset, stat, imp, resp).to_vec();
-                panels.push((format!("{}, {imp_nm}, {resp_nm}", iset.name), series));
+                panels.push((
+                    format!("{}, {}, {}", iset.name, iset.depvars[imp], iset.depvars[resp]),
+                    series,
+                ));
             }
         }
         let title = format!("IRF graph ({stat})");

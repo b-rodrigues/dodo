@@ -669,8 +669,13 @@ pub fn driscoll_kraay_vcov(
             }
         }
     }
-    // l = 1..=lag
-    for l in 1..=lag {
+    // l = 1..=loop_max (Quadratic Spectral does not vanish for l > m)
+    let loop_max = if kernel == HacKernel::QuadraticSpectral && lag > 0 {
+        t_span.saturating_sub(1)
+    } else {
+        lag
+    };
+    for l in 1..=loop_max {
         let w = hac_kernel_weight(kernel, l, lag as f64);
         if w.abs() <= 1e-15 {
             continue;
@@ -2652,7 +2657,7 @@ pub fn fit_xtregar_engine(
             for b in 0..k {
                 vx[a] += xtx_inv_s[a][b] * xs_grand[b];
             }
-            vcov[a][k] = -vx[a] * s2 / one_m_rho;
+            vcov[a][k] = -vx[a] * s2;
             vcov[k][a] = vcov[a][k];
         }
         let qx: f64 = (0..k).map(|a| xs_grand[a] * vx[a]).sum();
@@ -2997,6 +3002,8 @@ pub fn fit_xtgls_engine(
     noconstant: bool,
     max_iter: usize,
     tol: f64,
+    delta: f64,
+    force: bool,
 ) -> Result<XtglsOutput, String> {
     let n = y.len();
     let p = x.first().map_or(0, Vec::len);
@@ -3005,6 +3012,12 @@ pub fn fit_xtgls_engine(
     }
     if corr_mode == XtglsCorrMode::Unstructured && panels_mode != XtglsPanelsMode::Iid {
         return Err("corr(unstructured) may only be specified with panels(iid)".to_string());
+    }
+    if (matches!(corr_mode, XtglsCorrMode::Ar1 | XtglsCorrMode::Psar1)
+        || panels_mode == XtglsPanelsMode::Correlated)
+        && time_vals.is_none()
+    {
+        return Err(crate::errors::rc_err(459, "must xtset panelvar timevar"));
     }
     let mut groups = group_indices(panel_keys);
     if let Some(tv) = time_vals {
@@ -3016,6 +3029,39 @@ pub fn fit_xtgls_engine(
     let n_t = g_max;
     if corr_mode == XtglsCorrMode::Unstructured && !balanced {
         return Err("corr(unstructured) requires strongly balanced panels".to_string());
+    }
+    if panels_mode == XtglsPanelsMode::Correlated {
+        if !balanced {
+            return Err(crate::errors::rc_err(459, "panels must be balanced for panels(correlated)"));
+        }
+        if let Some(tv) = time_vals {
+            let ref_g = &groups[0].1;
+            for (_, g) in groups.iter().skip(1) {
+                for t in 0..ref_g.len() {
+                    if (tv[g[t]] - tv[ref_g[t]]).abs() > 1e-6 {
+                        return Err(crate::errors::rc_err(
+                            459,
+                            "panels must share the same time periods for panels(correlated)",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if matches!(corr_mode, XtglsCorrMode::Ar1 | XtglsCorrMode::Psar1) && !force {
+        if let Some(tv) = time_vals {
+            let gap_tol = 1e-6 * delta.abs().max(1.0);
+            for (_, g) in &groups {
+                for t in 1..g.len() {
+                    if (tv[g[t]] - tv[g[t - 1]] - delta).abs() > gap_tol {
+                        return Err(crate::errors::rc_err(
+                            451,
+                            "time variable has gaps; specify force to ignore",
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     // Build initial OLS beta
@@ -3404,6 +3450,8 @@ pub fn fit_xtpcse_engine(
     np1: bool,
     rhotype: &str,
     noconstant: bool,
+    delta: f64,
+    force: bool,
 ) -> Result<XtpcseOutput, String> {
     let n = y.len();
     let p = x.first().map_or(0, Vec::len);
@@ -3412,6 +3460,19 @@ pub fn fit_xtpcse_engine(
         g.sort_by(|&a, &b| time_vals[a].total_cmp(&time_vals[b]));
     }
     let (n_g, g_min, g_avg, g_max, balanced) = group_size_stats(&groups);
+    if matches!(corr_mode, XtglsCorrMode::Ar1 | XtglsCorrMode::Psar1) && !force {
+        let gap_tol = 1e-6 * delta.abs().max(1.0);
+        for (_, g) in &groups {
+            for t in 1..g.len() {
+                if (time_vals[g[t]] - time_vals[g[t - 1]] - delta).abs() > gap_tol {
+                    return Err(crate::errors::rc_err(
+                        451,
+                        "time variable has gaps; specify force to ignore",
+                    ));
+                }
+            }
+        }
+    }
 
     // Initial OLS
     let (b0, _, _, _) = ols_with_omitted(x, y, None);
@@ -3564,6 +3625,12 @@ pub fn fit_xtpcse_engine(
             let common_t: Option<Vec<i64>> = if !pairwise && !balanced {
                 let mut ts: Vec<i64> = panel_time_map[0].keys().copied().collect();
                 ts.retain(|t| panel_time_map.iter().all(|m| m.contains_key(t)));
+                if ts.is_empty() {
+                    return Err(crate::errors::rc_err(
+                        459,
+                        "no time periods are common to all panels; specify pairwise",
+                    ));
+                }
                 Some(ts)
             } else {
                 None

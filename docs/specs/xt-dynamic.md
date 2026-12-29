@@ -16,7 +16,7 @@
 | `xtabond` | `xtabond depvar [indepvars] [if] [in] [, lags(#) maxldep(#) maxlags(#) pre(...) endog(...) twostep vce(robust) artests(#) noconstant]` | Arellano–Bond (1991) difference-GMM estimator using lagged levels as instruments for first-differenced equations, with one-step, two-step, and Windmeijer (2005) finite-sample corrected robust VCEs. |
 | `xtdpd` | `xtdpd depvar [indepvars] [if] [in] [, dgmmiv(...) lgmmiv(...) div(...) liv(...) twostep vce(robust) hascons noconstant artests(#)]` | General dynamic panel GMM estimator with explicit difference- and level-equation instrument blocks (GMM-style and IV-style). |
 | `xtdpdsys` | `xtdpdsys depvar [indepvars] [if] [in] [, lags(#) maxldep(#) maxlags(#) pre(...) endog(...) twostep vce(robust) artests(#) noconstant]` | Arellano–Bover (1995) / Blundell–Bond (1998) system-GMM estimator augmenting difference equations with lagged-difference instruments for levels. |
-| `xtvar` | `xtvar depvarlist [if] [in] [, lags(#) exog(varlist) fd gmm(...) iv(...) twostep vce(robust)]` | Panel vector autoregression (`lags()` default 1) via equation-by-equation/stacked GMM in first differences or forward orthogonal deviations. |
+| `xtvar` | `xtvar depvarlist [if] [in] [, lags(#) exogenous(varlist) endogenous(varlist) predetermined(varlist) minldep(#) maxldep(#) collapse fodeviation fd onestep vce(robust)]` | Panel vector autoregression (`lags()` default 1) via stacked GMM in forward orthogonal deviations or first differences. |
 | `xtvarsoc` | `xtvarsoc depvarlist [if] [in] [, maxlag(#) ...]` | Computes Andrews–Lu (2001) MMSC-BIC, MMSC-AIC, and MMSC-HQIC lag-order selection criteria and Hansen's J statistic across lag orders `1..maxlag`. |
 
 ## Postestimation and returned results
@@ -27,7 +27,7 @@
   - `estat sargan`: Sargan test of overidentifying restrictions (`r(chi2)`, `r(df)`, `r(p)`).
   - Stored `e()`: `e(N)`, `e(N_g)`, `e(zrank)`, `e(g_min)`, `e(g_avg)`, `e(g_max)`, `e(t_min)`, `e(t_max)`, `e(chi2)`, `e(df_m)`, `e(p)`, `e(sargan)`, `e(arm1)`, `e(arm2)`, `e(b)`, `e(V)`, `e(sample)`.
 - Panel VAR (`xtvar`):
-  - `estat granger`: panel Granger-causality Wald tests.
-  - `estat stable`: companion-matrix eigenvalues and modulus stability check.
-  - `estat bond` / `estat wle`: lag-exclusion and diagnostic tests.
+  - `vargranger`: panel Granger-causality Wald tests.
+  - `varstable`: companion-matrix eigenvalues and modulus stability check.
+  - `varwle`: lag-exclusion Wald tests.
   - `irf` integration: creates/tables/graphs orthogonalized impulse-response functions (`oirf`), cumulative IRFs, and FEVD tables from `xtvar` estimates.

@@ -953,7 +953,9 @@ impl Interpreter {
             return Err(rc_err(198, "xtdata requires one of fe, be, or re"));
         }
         // When variable list is specified in `xtdata`, keep non-missing complete sample for `re` only
-        let _ = clear;
+        if self.data_changed && !clear {
+            return Err(rc_err(4, "no; dataset in memory has changed since last saved"));
+        }
         let pvar = self.resolve_xt_panel_var(pvar_opt.as_deref())?;
         let tvar = self.resolve_xt_time_var(None);
         let (var_str, qualifiers) = split_qualifiers(main)?;
@@ -1112,7 +1114,7 @@ impl Interpreter {
             } else {
                 // Random-effects quasi-demeaning: x_it - theta_i * xbar_i
                 // Using Stata convention: ratio = sigma_u / sigma_e (or estimated via Swamy-Arora if omitted).
-                let ratio = ratio_opt.unwrap_or(0.0);
+                let ratio = ratio_opt.ok_or_else(|| rc_err(198, "option ratio() required"))?;
                 let ratio_sq = ratio * ratio;
                 // Identify listwise complete sample across target vars when varlist omitted
                 let complete_rows: Vec<bool> = (0..ds.row_count())
@@ -1177,6 +1179,25 @@ impl Interpreter {
                         ri += 1;
                         keep
                     });
+                }
+                if !var_str.trim().is_empty() {
+                    let mut keep_cols = vec![pcol];
+                    if let Some(tc) = tcol {
+                        if !keep_cols.contains(&tc) {
+                            keep_cols.push(tc);
+                        }
+                    }
+                    for &c in &target_cols {
+                        if !keep_cols.contains(&c) {
+                            keep_cols.push(c);
+                        }
+                    }
+                    if let Some(cc) = out.variable_index(&constant_name) {
+                        if !keep_cols.contains(&cc) {
+                            keep_cols.push(cc);
+                        }
+                    }
+                    out.retain_variables(&keep_cols)?;
                 }
                 thetas.sort_by(|a, b| a.total_cmp(b));
             }

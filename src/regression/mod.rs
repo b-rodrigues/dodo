@@ -487,9 +487,10 @@ impl FittedRegression {
 
     pub fn coef_map(&self) -> HashMap<String, f64> {
         let names = self.param_names();
-        let first_eq = names
-            .iter()
-            .find_map(|n| n.split_once(':').map(|(eq, _)| eq.to_string()));
+        let first_eq = names.iter().find_map(|n| {
+            let (eq, _) = n.split_once(':')?;
+            (!eq.is_empty() && !eq.starts_with('/')).then(|| eq.to_string())
+        });
         let mut map = HashMap::new();
         for (idx, name) in names.into_iter().enumerate() {
             if let Some(&val) = self.coefs.get(idx) {
@@ -506,9 +507,10 @@ impl FittedRegression {
 
     pub fn se_map(&self) -> HashMap<String, f64> {
         let names = self.param_names();
-        let first_eq = names
-            .iter()
-            .find_map(|n| n.split_once(':').map(|(eq, _)| eq.to_string()));
+        let first_eq = names.iter().find_map(|n| {
+            let (eq, _) = n.split_once(':')?;
+            (!eq.is_empty() && !eq.starts_with('/')).then(|| eq.to_string())
+        });
         let mut map = HashMap::new();
         for (idx, name) in names.into_iter().enumerate() {
             if let Some(&val) = self.ses.get(idx) {
