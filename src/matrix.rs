@@ -161,7 +161,7 @@ impl StataMatrix {
         }
     }
 
-    fn has_default_col_names(&self) -> bool {
+    pub(crate) fn has_default_col_names(&self) -> bool {
         self.col_names.len() == self.cols
             && (1..=self.cols)
                 .all(|j| self.col_names.get(j - 1).is_some_and(|s| s == &format!("c{j}")))

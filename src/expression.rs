@@ -1288,6 +1288,9 @@ impl Parser {
                                     Token::At => var_parts.push("@".to_string()),
                                     Token::Colon => var_parts.push(":".to_string()),
                                     Token::Minus => var_parts.push("-".to_string()),
+                                    Token::LParen => var_parts.push("(".to_string()),
+                                    Token::RParen => var_parts.push(")".to_string()),
+                                    Token::Comma => var_parts.push(",".to_string()),
                                     _ => {}
                                 }
                             }
