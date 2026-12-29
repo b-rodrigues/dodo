@@ -6731,3 +6731,42 @@ fn bayesmh_evaluator_runs_custom_stata_program_per_iteration() {
     );
 }
 
+#[test]
+fn bma_enumeration_coefsample_predict_stats_and_graphs_work() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 24\n\
+         gen x1 = _n\n\
+         gen x2 = mod(_n, 5) - 2\n\
+         gen x3 = sin(_n)\n\
+         gen y = 3 + 1.5 * x1 + 0.1 * mod(_n, 3)\n\
+         bmaregress y x1 x2 x3\n\
+         bmaregress, noheader inputorder\n\
+         bmacoefsample, mcmcsize(400) rseed(18) nodots\n\
+         bayesstats summary {x1} {sigma2}\n\
+         bmapredict pmean, mean\n\
+         bmapredict lo hi, cri rseed(18)\n\
+         bmastats pip\n\
+         bmastats models, top(4)\n\
+         bmastats msize, constant\n\
+         bmastats lps\n\
+         bmastats jointness x1 x2\n\
+         bmagraph coefdensity {x1}\n\
+         bmagraph msize\n\
+         bmagraph pmp, cumulative\n\
+         bmagraph varmap, top(4) equalwidths\n",
+    )
+    .unwrap();
+
+    assert_eq!(it.e_results.get("k_models").and_then(|c| c.as_number()), Some(8.0));
+    assert!(it.e_matrices.contains_key("b_bma"));
+    let pip = it.e_matrices.get("pip").expect("e(pip) stored");
+    assert!(pip.get(0, 0) > 0.99, "expected strong predictor x1 PIP > 0.99, got {}", pip.get(0, 0));
+    assert!(it.last_graph_svg.as_deref().is_some_and(|s| s.contains("<svg")));
+    let ds = it.dataset.as_ref().unwrap();
+    assert!(ds.variable_index("pmean").is_some());
+    assert!(ds.variable_index("lo").is_some());
+    assert!(ds.variable_index("hi").is_some());
+}
+
