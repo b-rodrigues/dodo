@@ -45,6 +45,7 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod irt_cmds;
 mod cm_cmds;
 mod erm_cmds;
 mod ml;
@@ -288,6 +289,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) irt: Option<crate::irt::IrtFittedModel>,
     pub(super) fmm: Option<crate::fmm::FmmResult>,
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
@@ -435,6 +437,8 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_irt: Option<crate::irt::IrtFittedModel>,
+    last_dif: Option<crate::irt::DifResult>,
     last_fmm: Option<crate::fmm::FmmResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
@@ -581,6 +585,8 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_irt: None,
+            last_dif: None,
             last_fmm: None,
             last_choice_model: None,
             last_erm: None,
@@ -1664,6 +1670,34 @@ impl Interpreter {
                 self.exec_bmastats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "irt" => {
+                self.exec_irt(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irt," => {
+                self.exec_irt(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irtgraph" => {
+                self.exec_irtgraph(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "diflogistic" => {
+                self.exec_diflogistic(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "diflogistic," => {
+                self.exec_diflogistic(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "difmh" => {
+                self.exec_difmh(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "difmh," => {
+                self.exec_difmh(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
             "cmset" => {
                 self.exec_cmset(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1829,6 +1863,8 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_irt = None;
+                        self.last_dif = None;
                         self.last_fmm = None;
                         self.last_dsge = None;
                         self.last_erm = None;
@@ -1859,6 +1895,8 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_irt = None;
+                        self.last_dif = None;
                         self.last_fmm = None;
                         self.last_choice_model = None;
                         self.last_dsge = None;
@@ -1906,6 +1944,8 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_irt = None;
+                self.last_dif = None;
                 self.last_fmm = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
@@ -1943,6 +1983,8 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_irt = None;
+                self.last_dif = None;
                 self.last_fmm = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;

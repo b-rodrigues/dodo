@@ -56,6 +56,7 @@
             betareg
             censReg
             did
+            difR
             dplyr
             flexmix
             geigen
@@ -63,6 +64,7 @@
             jsonlite
             maxLik
             mice
+            mirt
             mlogit
             mvtnorm
             numDeriv

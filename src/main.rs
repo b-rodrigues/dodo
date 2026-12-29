@@ -14,6 +14,7 @@ mod graphics;
 mod gs;
 mod help;
 mod interpreter;
+mod irt;
 mod lexer;
 mod mata;
 mod matrix;

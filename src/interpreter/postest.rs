@@ -6032,6 +6032,7 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let is_irt = self.active_irt().is_some();
         if self.exec_cm_estat(rest, quiet)? {
             return Ok(());
         }
@@ -6042,6 +6043,7 @@ impl Interpreter {
             let cmd = cmd.trim().to_string();
             if !cmd.is_empty()
                 && !matches!(cmd.as_str(), "regress_estat")
+                && !(is_irt && cmd == "irt_estat")
                 && !(is_fmm && cmd == "gsem_estat")
             {
                 let line = format!("{cmd} {}", rest.trim());
@@ -6154,6 +6156,12 @@ impl Interpreter {
             "waldplot" => return self.exec_estat_waldplot(&full_after, quiet),
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
             "nproc" => return self.exec_estat_nproc(&full_after, quiet),
+            "report" | "rep" | "repo" | "repor" => {
+                return self.exec_irt_estat_report(&full_after, quiet)
+            }
+            "greport" | "grep" | "grepo" | "grepor" => {
+                return self.exec_irt_estat_greport(&full_after, quiet)
+            }
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -15500,6 +15508,9 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if self.active_irt().is_some() {
+            return self.exec_irt_predict(rest);
+        }
         if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
             && self.last_fmm.is_some()
         {
@@ -18329,6 +18340,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            irt: None,
                             fmm: None,
                             choice_model: None,
                             dsge: None,
@@ -19164,6 +19176,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                irt: None,
                                 fmm: None,
                                 choice_model: None,
                                 dsge: None,
@@ -19444,6 +19457,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            irt: self.active_irt().cloned(),
             fmm: if matches!(
                 self.e_results.get("cmd2"),
                 Some(Cell::String(s)) if s == "fmm"
@@ -19466,6 +19480,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_irt = snap.irt;
         self.last_fmm = snap.fmm;
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
@@ -19611,6 +19626,7 @@ impl SterEntry {
             regression,
             e_sample,
             bayes: None,
+            irt: None,
             fmm,
             choice_model: None,
             dsge: None,

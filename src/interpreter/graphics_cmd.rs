@@ -272,7 +272,7 @@ fn find_svg_id_attr(s: &str) -> Option<usize> {
     None
 }
 
-fn scope_svg_ids(inner: &str, prefix: &str) -> String {
+pub(super) fn scope_svg_ids(inner: &str, prefix: &str) -> String {
     // Rewrite id="X", url(#X), and href="#X" to avoid duplicate XML IDs in graph combine.
     let mut out = String::with_capacity(inner.len() + 64);
     let mut rest = inner;
@@ -314,6 +314,7 @@ fn scope_svg_ids(inner: &str, prefix: &str) -> String {
     out
 }
 
+#[allow(dead_code)]
 fn extract_svg_body(svg: &str) -> (f64, f64, String) {
     let Some(open_end) = svg.find('>') else {
         return (600.0, 400.0, svg.to_string());
@@ -496,6 +497,34 @@ impl Interpreter {
         Ok(())
     }
 
+    fn parse_graph_name_opt(opts_str: &str) -> (Option<String>, bool) {
+        for opt in split_option_tokens(opts_str) {
+            if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                let (nm, nopts) = split_comma(&inner);
+                let gname = strip_quotes(nm.trim()).to_string();
+                let replace = split_option_tokens(nopts)
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case("replace"));
+                if !gname.is_empty() {
+                    return (Some(gname), replace);
+                }
+            }
+        }
+        (None, false)
+    }
+
+    fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
+        let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
+        if let Some(gn) = name_opt {
+            if self.named_graphs.contains_key(&gn) && !replace {
+                return Err(format!("graph {gn} already exists"));
+            }
+            self.named_graphs.insert(gn, svg.clone());
+        }
+        self.last_graph_svg = Some(svg);
+        Ok(())
+    }
+
     pub(super) fn exec_histogram(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
         let (var_str, qualifiers) = split_qualifiers(main)?;
@@ -564,7 +593,7 @@ impl Interpreter {
             crate::graphics::render_histogram_svg(ds, var, &mask, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts_str)?;
         if !quiet {
             if meta.discrete {
                 println!(
@@ -625,7 +654,7 @@ impl Interpreter {
             crate::graphics::render_twoway_svg(&series, &tvar, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts_str)?;
         if !quiet {
             println!("(tsline rendered; use `graph export file.svg, replace` to save)");
         }
@@ -1140,7 +1169,7 @@ impl Interpreter {
         Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, &trailing_opts)?;
         if !quiet {
             println!("(twoway graph rendered; use `graph export file.svg, replace` to save)");
         }
@@ -1188,87 +1217,7 @@ impl Interpreter {
         } else if low == "twoway" || low == "tw" {
             return self.exec_twoway(subrest, quiet);
         } else if low == "combine" || low == "comb" {
-            let (names_raw, opts_str) = split_comma(subrest);
-            let names = split_names(names_raw.trim());
-            if names.is_empty() {
-                return Err(rc_err(198, "graph combine requires at least one graph name"));
-            }
-            let mut panels: Vec<String> = Vec::new();
-            for nm in &names {
-                if let Some(svg) = self.named_graphs.get(nm) {
-                    panels.push(svg.clone());
-                } else {
-                    return Err(rc_err(111, format!("graph {nm} not found")));
-                }
-            }
-            let mut out_name: Option<String> = None;
-            let mut cols_opt: Option<usize> = None;
-            let mut title_opt: Option<String> = None;
-            let mut saving: Option<(String, bool)> = None;
-            for opt in split_option_tokens(opts_str) {
-                if let Some(inner) = parse_paren_option(&opt, &["name"]) {
-                    let (nm, _) = split_comma(&inner);
-                    if !nm.trim().is_empty() {
-                        out_name = Some(nm.trim().to_string());
-                    }
-                } else if let Some(inner) = parse_paren_option(&opt, &["cols", "col"]) {
-                    cols_opt = inner.trim().parse::<usize>().ok().filter(|&c| c > 0);
-                } else if let Some(inner) = parse_paren_option(&opt, &["title", "ti"]) {
-                    title_opt = Some(strip_quotes(inner.trim()).to_string());
-                } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
-                    let (fnm, so) = split_comma(&inner);
-                    saving = Some((
-                        strip_quotes(fnm.trim()).to_string(),
-                        so.to_ascii_lowercase().contains("replace"),
-                    ));
-                }
-            }
-            let n = panels.len();
-            let cols = cols_opt.unwrap_or_else(|| (n as f64).sqrt().ceil() as usize).max(1);
-            let rows = n.div_ceil(cols);
-            let pw = 420.0_f64;
-            let ph = 300.0_f64;
-            let top_pad = if title_opt.is_some() { 34.0 } else { 8.0 };
-            let total_w = (cols as f64 * pw).round() as usize;
-            let total_h = (rows as f64 * ph + top_pad).round() as usize;
-            let mut svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"{total_h}\" viewBox=\"0 0 {total_w} {total_h}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#eaf2f3\"/>\n"
-            );
-            if let Some(ref t) = title_opt {
-                svg.push_str(&format!(
-                    "<text x=\"{:.1}\" y=\"22\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"bold\" fill=\"#1a1a1a\">{}</text>\n",
-                    total_w as f64 / 2.0,
-                    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-                ));
-            }
-            for (i, panel_svg) in panels.iter().enumerate() {
-                let r = i / cols;
-                let c = i % cols;
-                let ox = c as f64 * pw;
-                let oy = top_pad + r as f64 * ph;
-                // Extract inner contents of each child <svg ...>...</svg> and scale into cell
-                let (cw, ch, raw_inner) = extract_svg_body(panel_svg);
-                let inner = scope_svg_ids(&raw_inner, &format!("gc{i}_"));
-                let sx = (pw - 12.0) / cw.max(1.0);
-                let sy = (ph - 12.0) / ch.max(1.0);
-                let sc = sx.min(sy);
-                svg.push_str(&format!(
-                    "<g transform=\"translate({:.1},{:.1}) scale({:.4})\">{inner}</g>\n",
-                    ox + 6.0,
-                    oy + 6.0,
-                    sc
-                ));
-            }
-            svg.push_str("</svg>\n");
-            self.maybe_save_svg(&svg, saving)?;
-            if let Some(nm) = out_name {
-                self.named_graphs.insert(nm, svg.clone());
-            }
-            self.last_graph_svg = Some(svg);
-            if !quiet {
-                println!("(combined {} graphs)", names.len());
-            }
-            return Ok(());
+            return self.exec_graph_combine(subrest, quiet);
         }
 
         if self.options.allow_gui_noop {
@@ -1435,7 +1384,7 @@ impl Interpreter {
                 }
                 if let Ok(svg) = crate::graphics::render_twoway_svg(&series, vname, &gopts) {
                     self.maybe_save_svg(&svg, saving)?;
-                    self.last_graph_svg = Some(svg);
+                    self.store_rendered_graph(svg, opts_str)?;
                 }
             }
         }
@@ -1632,7 +1581,7 @@ impl Interpreter {
             };
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
+            self.store_rendered_graph(svg, opts_str)?;
         }
         if !quiet {
             println!("bandwidth = {}", coef_table::fmt_g(bw, 8));
@@ -1897,7 +1846,7 @@ impl Interpreter {
             Self::apply_legend_labels(&mut series, opts_str);
             let svg = crate::graphics::render_twoway_svg(&series, &xname, &gopts)?;
             self.maybe_save_svg(&svg, saving)?;
-            self.last_graph_svg = Some(svg);
+            self.store_rendered_graph(svg, opts_str)?;
         }
         if !quiet {
             if ci_opt && pw.is_finite() {
