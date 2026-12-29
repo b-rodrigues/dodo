@@ -53,7 +53,7 @@
 
 - Linear constraints `constraints(numlist)` project onto the null space `theta = theta_0 + T psi`.
 - Default optimization strategy is `technique(bfgs 5 nr)` with Armijo backtracking keeping iterates in the stable/feasible domain, switching to modified Newton–Raphson with damping when non-concave.
-- `vce(oim)` computes the inverse negative Hessian projected through constraints; `vce(robust)` computes the sandwich covariance using per-observation central-difference log-likelihood scores.
+- `vce(oim)` computes the inverse negative Hessian projected through constraints; `vce(robust)` computes the sandwich covariance using per-observation central-difference log-likelihood scores with the `N / (N - 1)` finite-sample multiplier (matching `[P] _robust` and Stata 19 Kalman-filter QML).
 - Delta method supplies SEs, z-stats, p-values, and CIs for `estat policy`, `estat transition`, `estat steady`, `estat covariance`, and `irf create`.
 
 ## Returned results contract

@@ -3881,11 +3881,17 @@ pub fn estimate_dsge(
                         }
                     }
                 }
+                let n_obs = y_data.iter().filter(|r| r.iter().any(|o| o.is_some())).count();
+                let mult = if n_obs > 1 {
+                    n_obs as f64 / (n_obs - 1) as f64
+                } else {
+                    1.0
+                };
                 let mut meat = mat_zeros(d_free, d_free);
                 for row in &scores {
                     for i in 0..d_free {
                         for j in 0..d_free {
-                            meat[i][j] += row[i] * row[j];
+                            meat[i][j] += mult * row[i] * row[j];
                         }
                     }
                 }
