@@ -1354,12 +1354,14 @@ fn ghk_normal_inv_cdf(p: f64) -> f64 {
 }
 
 /// Central finite-difference negative Hessian (`-d^2 ll / d theta^2`) from gradient.
+/// Falls back to one-sided forward/backward differences if one side hits an invalid region.
 pub fn neg_hessian_from_grad<G>(x: &[f64], mut eval_g: G, rel_step: f64) -> Vec<Vec<f64>>
 where
     G: FnMut(&[f64]) -> Option<Vec<f64>>,
 {
     let p = x.len();
     let mut info = vec![vec![0.0; p]; p];
+    let g0 = eval_g(x);
     let mut xp = x.to_vec();
     for j in 0..p {
         let h = rel_step * (1.0 + x[j].abs());
@@ -1368,10 +1370,27 @@ where
         xp[j] = x[j] - h;
         let gm = eval_g(&xp);
         xp[j] = x[j];
-        if let (Some(gpv), Some(gmv)) = (gp, gm) {
-            for i in 0..p {
-                info[i][j] = -(gpv[i] - gmv[i]) / (2.0 * h);
+        match (gp, gm) {
+            (Some(gpv), Some(gmv)) => {
+                for i in 0..p {
+                    info[i][j] = -(gpv[i] - gmv[i]) / (2.0 * h);
+                }
             }
+            (Some(gpv), None) => {
+                if let Some(ref g0v) = g0 {
+                    for i in 0..p {
+                        info[i][j] = -(gpv[i] - g0v[i]) / h;
+                    }
+                }
+            }
+            (None, Some(gmv)) => {
+                if let Some(ref g0v) = g0 {
+                    for i in 0..p {
+                        info[i][j] = -(g0v[i] - gmv[i]) / h;
+                    }
+                }
+            }
+            (None, None) => {}
         }
     }
     sym_avg(&info)
@@ -2724,6 +2743,10 @@ pub fn count_mix_cov_params(groups: &[MixGroupSpec]) -> usize {
     n
 }
 
+// Matches Stata 19 `[CM] cmmixlogit` (Methods and Formulas):
+// - tnormal: truncated standard normal on [-1.96, 1.96]
+// - uniform: U(-1, 1)
+// - triangle: symmetric triangular on (-1, 1)
 fn transform_single_eta(u: f64, dist: MixDist) -> f64 {
     match dist {
         MixDist::Normal | MixDist::Lognormal | MixDist::Correlated => normal_inv_cdf(u),
@@ -3285,6 +3308,12 @@ pub fn mixlogit_metric_to_chol(
                 }
             }
             _ => {
+                for k in 0..g.term_indices.len() {
+                    let sd = phi[c_off + k];
+                    if !sd.is_finite() || sd < 0.0 {
+                        return None;
+                    }
+                }
                 c_off += g.term_indices.len();
             }
         }
@@ -5151,6 +5180,8 @@ mod tests {
         }
     }
 
+    // Mirrors Stata 19 `[CM] cmmixlogit` (Methods and Formulas): TN(0, 1, -1.96, 1.96),
+    // U(-1, 1), and symmetric triangular (-1, 1).
     #[test]
     fn mixlogit_distributions_match_stata19_moments() {
         let n = 40_000usize;
@@ -5192,5 +5223,42 @@ mod tests {
         assert!((cov[1][2] - 0.5).abs() < 1e-12);
         assert!((cov[1][3] + 0.4).abs() < 1e-12);
         assert!((cov[2][3] + 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn mixlogit_metric_to_chol_rejects_negative_uncorrelated_sd() {
+        let groups = vec![
+            MixGroupSpec { dist: MixDist::Correlated, term_indices: vec![0, 1] },
+            MixGroupSpec { dist: MixDist::Normal, term_indices: vec![2] },
+        ];
+        // cov_start = 0; [sd0, corr01, sd1, uncorr_sd]
+        let phi_ok = [1.0, 0.2, 0.8, 0.0];
+        assert!(mixlogit_metric_to_chol(&phi_ok, 0, &groups, MixCorrMetric::Correlation).is_some());
+        let phi_pos = [1.0, 0.2, 0.8, 0.5];
+        assert!(mixlogit_metric_to_chol(&phi_pos, 0, &groups, MixCorrMetric::Correlation).is_some());
+        let phi_neg = [1.0, 0.2, 0.8, -0.1];
+        assert!(mixlogit_metric_to_chol(&phi_neg, 0, &groups, MixCorrMetric::Correlation).is_none());
+    }
+
+    #[test]
+    fn neg_hessian_from_grad_falls_back_to_onesided_at_boundary() {
+        // ll(x) = -0.5 * (3 x0^2 + 2 x0 x1 + 5 x1^2), grad(x) = [-(3 x0 + x1), -(x0 + 5 x1)]
+        // Domain restricted to x0 >= 0; at x = [0, 1], central diff fails for j = 0.
+        let x = [0.0, 1.0];
+        let nh = neg_hessian_from_grad(
+            &x,
+            |v| {
+                if v[0] < 0.0 {
+                    None
+                } else {
+                    Some(vec![-(3.0 * v[0] + v[1]), -(v[0] + 5.0 * v[1])])
+                }
+            },
+            1e-5,
+        );
+        assert!((nh[0][0] - 3.0).abs() < 1e-6, "nh[0][0]={}", nh[0][0]);
+        assert!((nh[0][1] - 1.0).abs() < 1e-6, "nh[0][1]={}", nh[0][1]);
+        assert!((nh[1][0] - 1.0).abs() < 1e-6, "nh[1][0]={}", nh[1][0]);
+        assert!((nh[1][1] - 5.0).abs() < 1e-6, "nh[1][1]={}", nh[1][1]);
     }
 }

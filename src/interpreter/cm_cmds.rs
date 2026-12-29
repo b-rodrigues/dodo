@@ -137,6 +137,12 @@ fn validate_cm_weights_and_vce(
         if ws.kind == WeightKind::PWeight && matches!(vce_opt, Some(VceMode::Oim)) {
             return Err(rc_err(198, "vce(oim) not allowed with pweights"));
         }
+        if ws.kind == WeightKind::IWeight {
+            let eff_vce = vce_opt.as_ref().unwrap_or(&default_vce);
+            if matches!(eff_vce, VceMode::Robust | VceMode::Cluster(_)) {
+                return Err(rc_err(198, "vce(robust) and vce(cluster) not allowed with iweights"));
+            }
+        }
     }
     let vce = match (w_spec.map(|w| w.kind), vce_opt) {
         (Some(WeightKind::PWeight), Some(VceMode::Oim)) => unreachable!(),
@@ -687,6 +693,22 @@ fn compute_cmsample_flags(
                 if n_ones > 1 {
                     for &r in &active {
                         flags[r] = 13;
+                    }
+                    continue;
+                }
+            } else {
+                let first_v = ds.rows[active[0]][cc].as_number().unwrap_or(f64::NAN);
+                let all_same = first_v.is_finite()
+                    && active.iter().skip(1).all(|&r| {
+                        ds.rows[r][cc]
+                            .as_number()
+                            .map(|v| (v - first_v).abs() <= 1e-12)
+                            .unwrap_or(false)
+                    });
+                if all_same {
+                    let code = if first_v.abs() <= 1e-12 { 11 } else { 12 };
+                    for &r in &active {
+                        flags[r] = code;
                     }
                     continue;
                 }
@@ -2635,16 +2657,25 @@ impl Interpreter {
         let base_idx = if let Some(ref b) = basealt_raw {
             parse_alt_value_to_idx(&alts, b)?
         } else {
-            // Default: most frequently chosen alternative (ties broken by lowest value)
+            // Default: most frequently chosen alternative (weighted; ties broken by lowest value)
             let mut best_i = 0usize;
-            let mut best_c = 0usize;
+            let mut best_w = -1.0_f64;
             for (i, a) in alts.iter().enumerate() {
-                let cnt = est_rows.iter().filter(|&&r| {
-                    a.matches_cell(&ds.rows[r][alt_col])
-                        && ds.rows[r][dep_col].as_number().map(|v| (v - 1.0).abs() < 1e-12).unwrap_or(false)
-                }).count();
-                if cnt > best_c {
-                    best_c = cnt;
+                let wt: f64 = est_rows
+                    .iter()
+                    .filter(|&&r| {
+                        a.matches_cell(&ds.rows[r][alt_col])
+                            && ds.rows[r][dep_col].as_number().map(|v| (v - 1.0).abs() < 1e-12).unwrap_or(false)
+                    })
+                    .map(|&r| {
+                        w_spec
+                            .as_ref()
+                            .and_then(|ws| ds.rows[r][ws.col].as_number())
+                            .unwrap_or(1.0)
+                    })
+                    .sum();
+                if wt > best_w + 1e-12 {
+                    best_w = wt;
                     best_i = i;
                 }
             }
@@ -2693,11 +2724,16 @@ impl Interpreter {
         } else {
             cases.iter().map(|c| c.rows.len()).sum()
         };
-        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let (n_cases_raw, alt_min, alt_avg_raw, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
         let n_cases = if is_fweight {
             cases.iter().map(|c| c.weight.round() as usize).sum()
         } else {
             n_cases_raw
+        };
+        let alt_avg = if is_fweight && n_cases > 0 {
+            n_obs as f64 / n_cases as f64
+        } else {
+            alt_avg_raw
         };
         let n_panels = cm.panelvar.as_deref().map(|pv| {
             ds.column_index(pv).ok().map(|pc| {
@@ -3386,8 +3422,23 @@ impl Interpreter {
     pub(super) fn exec_nlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         // Replay mode when no `||` and empty main varlist
         if !rest.contains("||") {
-            let (main_r, _opts_r) = split_top_level_comma(rest);
+            let (main_r, opts_r) = split_top_level_comma(rest);
             if main_r.trim().is_empty() {
+                let mut disp_level = self.level;
+                for opt in cm_opt_tokens(opts_r) {
+                    let low = opt.to_ascii_lowercase();
+                    if let Some(inner) = cm_opt_paren(&opt, &["level", "l"]) {
+                        let lv = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+                        if !(0.0 < lv && lv < 100.0) {
+                            return Err(rc_err(198, format!("invalid level({inner})")));
+                        }
+                        disp_level = lv;
+                    } else if matches!(low.as_str(), "notree" | "nolabel" | "nobranches" | "noheader" | "nohead" | "nocnsreport") {
+                        // accepted display option on replay
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
                 let Some(cm_state) = self.last_choice_model.clone() else {
                     return Err(rc_err(301, "last estimates not found"));
                 };
@@ -3395,7 +3446,7 @@ impl Interpreter {
                     return Err(rc_err(301, "last estimates not found"));
                 }
                 if !quiet {
-                    self.print_nlogit(&cm_state, self.level);
+                    self.print_nlogit(&cm_state, disp_level);
                 }
                 return Ok(());
             }
@@ -3419,10 +3470,12 @@ impl Interpreter {
             let low = opt.to_ascii_lowercase();
             if let Some(inner) = cm_opt_paren(&opt, &["base", "basealternative"]) {
                 b_base_raw = Some(inner.trim().to_string());
-            } else if low == "estconst" || low == "estc" {
+            } else if low.starts_with("estc") && "estconst".starts_with(&low) {
                 b_noconst = false;
             } else if low.starts_with("nocons") && "noconstant".starts_with(&low) {
                 b_noconst = true;
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
@@ -3433,6 +3486,7 @@ impl Interpreter {
         let mut cns_raw: Option<String> = None;
         let mut vce_opt: Option<VceMode> = None;
         let mut nolog = false;
+        let mut disp_level = self.level;
         for opt in cm_opt_tokens(a_opts) {
             let low = opt.to_ascii_lowercase();
             if let Some(inner) = cm_opt_paren(&opt, &["case"]) {
@@ -3444,20 +3498,32 @@ impl Interpreter {
             } else if let Some(inner) = cm_opt_paren(&opt, &["vce"]) {
                 let mut toks = inner.split_whitespace();
                 let kind = toks.next().unwrap_or("").to_ascii_lowercase();
-                if kind == "robust" || kind == "rob" {
+                if kind == "oim" {
+                    vce_opt = Some(VceMode::Oim);
+                } else if kind == "robust" || kind == "rob" {
                     vce_opt = Some(VceMode::Robust);
-                } else if kind == "cluster" || kind == "cl" {
+                } else if kind == "cluster" || kind == "cl" || kind == "clust" {
                     let cv = toks.next().ok_or_else(|| rc_err(198, "vce(cluster) requires variable"))?;
                     vce_opt = Some(VceMode::Cluster(cv.to_string()));
                 } else {
-                    vce_opt = Some(VceMode::Oim);
+                    return Err(rc_err(198, format!("invalid vce({inner})")));
                 }
+            } else if let Some(inner) = cm_opt_paren(&opt, &["level", "l"]) {
+                let lv = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+                if !(0.0 < lv && lv < 100.0) {
+                    return Err(rc_err(198, format!("invalid level({inner})")));
+                }
+                disp_level = lv;
             } else if low.starts_with("nocons") && "noconstant".starts_with(&low) {
                 a_noconst = true;
-            } else if low == "nonnormalized" || low == "nonnorm" {
+            } else if low.starts_with("nonnorm") && "nonnormalized".starts_with(&low) {
                 nonnormalized = true;
             } else if low == "nolog" {
                 nolog = true;
+            } else if matches!(low.as_str(), "altwise" | "log" | "notree" | "nolabel" | "nobranches" | "nocnsreport" | "noheader" | "nohead") {
+                // accepted option
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
@@ -3826,7 +3892,7 @@ impl Interpreter {
         };
         self.store_choice_model_eclass(&state, "nlogit");
         if !quiet {
-            self.print_nlogit(&state, self.level);
+            self.print_nlogit(&state, disp_level);
         }
         Ok(())
     }
@@ -4198,17 +4264,23 @@ impl Interpreter {
             parse_alt_value_to_idx(&alts, b)?
         } else {
             let mut best_i = 0usize;
-            let mut best_c = 0usize;
+            let mut best_w = -1.0_f64;
             for (i, a) in alts.iter().enumerate() {
-                let cnt = est_rows
+                let wt: f64 = est_rows
                     .iter()
                     .filter(|&&r| {
                         a.matches_cell(&ds.rows[r][alt_col])
                             && ds.rows[r][dep_col].as_number().map(|v| (v - 1.0).abs() < 1e-12).unwrap_or(false)
                     })
-                    .count();
-                if cnt > best_c {
-                    best_c = cnt;
+                    .map(|&r| {
+                        w_spec
+                            .as_ref()
+                            .and_then(|ws| ds.rows[r][ws.col].as_number())
+                            .unwrap_or(1.0)
+                    })
+                    .sum();
+                if wt > best_w + 1e-12 {
+                    best_w = wt;
                     best_i = i;
                 }
             }
@@ -4299,7 +4371,14 @@ impl Interpreter {
         let stride = k_case + if noconstant { 0 } else { 1 };
         let cov_start = k_ind + k_rand + n_eq * stride;
         let v_cov = count_mix_cov_params(&groups);
-        let n_units = panels.len();
+        let n_units: usize = if is_fweight {
+            panels
+                .iter()
+                .map(|pn| pn.cases.first().map(|c| c.weight.round() as usize).unwrap_or(1))
+                .sum()
+        } else {
+            panels.len()
+        };
         let int_points = int_points_opt.unwrap_or_else(|| {
             default_mixlogit_intpoints(n_units, k_rand, v_cov, int_method, anti_mode)
         });
@@ -4490,11 +4569,16 @@ impl Interpreter {
         } else {
             cases.iter().map(|c| c.rows.len()).sum()
         };
-        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let (n_cases_raw, alt_min, alt_avg_raw, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
         let n_cases = if is_fweight {
             cases.iter().map(|c| c.weight.round() as usize).sum()
         } else {
             n_cases_raw
+        };
+        let alt_avg = if is_fweight && n_cases > 0 {
+            n_obs as f64 / n_cases as f64
+        } else {
+            alt_avg_raw
         };
         let n_panels = if is_panel_cmd {
             Some(if is_fweight {
@@ -4660,7 +4744,7 @@ impl Interpreter {
             let se = state.display_vcov[i][i].max(0.0).sqrt();
             let nm = &state.param_names[i];
             if is_cov {
-                let (d_ll, d_ul) = if nm.starts_with("sd(") {
+                let (d_ll, d_ul) = if nm.starts_with("sd(") || nm.starts_with("var(") {
                     if se > 0.0 && est > 1e-12 {
                         (est * (-crit * se / est).exp(), est * (crit * se / est).exp())
                     } else {
@@ -4689,10 +4773,38 @@ impl Interpreter {
                         continue;
                     }
                 }
+                if let Some(inner) = nm.strip_prefix("cov(").and_then(|s| s.strip_suffix(')')) {
+                    if let Some((a, b)) = inner.split_once(',') {
+                        println!("{:>15} |", format!("cov({},", cm_abbrev(a, 10)));
+                        println!(
+                            "{:>15} | {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                            format!("{})", cm_abbrev(b, 9)),
+                            cm_fmt_g(est, 9), cm_fmt_g(se, 9), "", "",
+                            cm_fmt_g(d_ll, 9), cm_fmt_g(d_ul, 9)
+                        );
+                        continue;
+                    }
+                }
+                if let Some(inner) = nm.strip_prefix("l(").and_then(|s| s.strip_suffix(')')) {
+                    if let Some((a, b)) = inner.split_once(',') {
+                        println!("{:>15} |", format!("l({},", cm_abbrev(a, 12)));
+                        println!(
+                            "{:>15} | {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                            format!("{})", cm_abbrev(b, 9)),
+                            cm_fmt_g(est, 9), cm_fmt_g(se, 9), "", "",
+                            cm_fmt_g(d_ll, 9), cm_fmt_g(d_ul, 9)
+                        );
+                        continue;
+                    }
+                }
                 let lbl = if let Some(inner) = nm.strip_prefix("sd(").and_then(|s| s.strip_suffix(')')) {
                     format!("sd({})", cm_abbrev(inner, 9))
+                } else if let Some(inner) = nm.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+                    format!("var({})", cm_abbrev(inner, 10))
+                } else if let Some(inner) = nm.strip_prefix("l(").and_then(|s| s.strip_suffix(')')) {
+                    format!("l({})", cm_abbrev(inner, 12))
                 } else {
-                    nm.clone()
+                    cm_abbrev(nm, 15)
                 };
                 println!(
                     "{:>15} | {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
@@ -4947,8 +5059,13 @@ impl Interpreter {
         let n_eq = n_alts.saturating_sub(1);
         let stride = k_case + if noconstant { 0 } else { 1 };
         let cov_start = k_ind + n_eq * stride;
+        let n_cases_int: usize = if is_fweight {
+            cases.iter().map(|c| c.weight.round() as usize).sum()
+        } else {
+            cases.len()
+        };
         let int_points = int_points_opt.unwrap_or_else(|| {
-            default_probit_intpoints(cases.len(), cov_start, n_alts, int_method)
+            default_probit_intpoints(n_cases_int, cov_start, n_alts, int_method)
         });
         let draw_dim = n_alts.saturating_sub(2);
         let case_draws = generate_probit_case_draws(cases.len(), draw_dim, int_points, int_method, int_burn, int_seed);
@@ -5023,11 +5140,16 @@ impl Interpreter {
         } else {
             cases.iter().map(|c| c.rows.len()).sum()
         };
-        let (n_cases_raw, alt_min, alt_avg, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
+        let (n_cases_raw, alt_min, alt_avg_raw, alt_max) = cm_alt_stats(ds, case_col, &sample_mask);
         let n_cases = if is_fweight {
             cases.iter().map(|c| c.weight.round() as usize).sum()
         } else {
             n_cases_raw
+        };
+        let alt_avg = if is_fweight && n_cases > 0 {
+            n_obs as f64 / n_cases as f64
+        } else {
+            alt_avg_raw
         };
 
         // Free parameter count after constraints (used by `lrtest`)
@@ -5314,7 +5436,8 @@ impl Interpreter {
             .ok_or_else(|| rc_err(2000, "no dataset in memory"))?;
 
         let (main_raw, options) = split_top_level_comma(rest);
-        let (main_s, qualifiers) = split_qualifiers(main_raw)?;
+        let (main_no_w, margin_weight_raw) = split_weight_clause(main_raw)?;
+        let (main_s, qualifiers) = split_qualifiers(&main_no_w)?;
 
         // Parse options
         let mut at_raw_list: Vec<String> = Vec::new();
@@ -5324,6 +5447,7 @@ impl Interpreter {
         let mut over_var_names: Vec<String> = Vec::new();
         let mut subpop_raw: Option<String> = None;
         let mut noesample = false;
+        let mut noweights = false;
         let mut pred_stat = "pr".to_string();
         let mut nose = false;
         let mut post = false;
@@ -5372,6 +5496,8 @@ impl Interpreter {
                 do_contrast = true;
             } else if low == "noesample" || low == "noes" {
                 noesample = true;
+            } else if low == "noweights" || low == "noweight" || low == "nowe" {
+                noweights = true;
             } else if low == "nose" {
                 nose = true;
             } else if low == "post" {
@@ -5417,9 +5543,21 @@ impl Interpreter {
         } else {
             None
         };
-        let subpop_n_obs: Option<usize> = subpop_mask
-            .as_ref()
-            .map(|sm| (0..n_rows).filter(|&r| eval_mask[r] && sm[r]).count());
+        // Resolve effective weights (defaults to model estimation weights unless `noweights`)
+        let (m_weight_col, m_is_fweight): (Option<usize>, bool) = if noweights {
+            (None, false)
+        } else if margin_weight_raw.is_some() {
+            let ws = parse_cm_weight(ds, margin_weight_raw.as_ref())?.unwrap();
+            (Some(ws.col), ws.kind == WeightKind::FWeight)
+        } else if let Some(ref wexp) = state.wexp {
+            let wvar = wexp.trim().strip_prefix('=').unwrap_or(wexp).trim();
+            (
+                ds.column_index(wvar).ok(),
+                state.wtype.as_deref() == Some("fweight"),
+            )
+        } else {
+            (None, false)
+        };
 
         // Rebuild cases from current dataset (crucial for `noesample` and `expand`)
         let cm = CmSettings {
@@ -5446,13 +5584,23 @@ impl Interpreter {
             &state.case_terms,
             state.offset_col,
             None,
-            None,
+            m_weight_col,
             false,
         )?;
-        let n_header_obs: usize = if noesample {
-            cases.iter().map(|c| c.rows.len()).sum()
-        } else {
+        let n_header_obs: usize = if !noesample
+            && qualifiers.condition.is_none()
+            && qualifiers.in_range.is_none()
+            && !noweights
+            && margin_weight_raw.is_none()
+        {
             state.n_obs
+        } else if m_is_fweight {
+            cases
+                .iter()
+                .map(|c| (c.weight.round() as usize) * c.rows.len())
+                .sum()
+        } else {
+            cases.iter().map(|c| c.rows.len()).sum()
         };
 
         // Parse optional marginlist (at most one primary factor var in [CM] examples)
@@ -5495,11 +5643,37 @@ impl Interpreter {
             mvar_levels = lvls;
         }
 
-        // Parse alternative()
-        let explicit_alt_idx: Option<usize> = match alt_opt_raw.as_deref() {
-            None => None,
-            Some(s) if s.eq_ignore_ascii_case("simultaneous") || s.eq_ignore_ascii_case("simul") => None,
-            Some(s) => Some(parse_alt_value_to_idx(&state.alts, s)?),
+        // Parse alternative() distinguishing omitted vs simultaneous vs explicit subset
+        enum CmAltOpt {
+            Default,
+            Simultaneous,
+            Selected(Vec<usize>),
+        }
+        let alt_opt = match alt_opt_raw.as_deref() {
+            None => CmAltOpt::Default,
+            Some(s) if s.eq_ignore_ascii_case("simultaneous") || s.eq_ignore_ascii_case("simul") => {
+                CmAltOpt::Simultaneous
+            }
+            Some(s) if s.eq_ignore_ascii_case("_all") || s == "*" => {
+                CmAltOpt::Selected((0..n_alts).collect())
+            }
+            Some(s) => {
+                if let Ok(idx) = parse_alt_value_to_idx(&state.alts, s) {
+                    CmAltOpt::Selected(vec![idx])
+                } else {
+                    let mut picked = Vec::new();
+                    for tok in cm_opt_tokens(s) {
+                        let clean = tok.trim_matches('"');
+                        picked.push(parse_alt_value_to_idx(&state.alts, clean)?);
+                    }
+                    if picked.is_empty() {
+                        return Err(rc_err(198, format!("invalid alternative({s})")));
+                    }
+                    picked.sort_unstable();
+                    picked.dedup();
+                    CmAltOpt::Selected(picked)
+                }
+            }
         };
 
         // Parse outcome() and altsubpop
@@ -5694,15 +5868,39 @@ impl Interpreter {
             && (dydx_targets.len() > 1
                 || matches!(dydx_targets.first(), Some(CmDydxTarget::Discrete { .. })));
 
-        // Determine alt iteration axis
-        let alt_iter: Vec<Option<usize>> = if let Some(a) = explicit_alt_idx {
-            vec![Some(a)]
-        } else if mvar_is_alt_spec && mvar_col.is_some() && !is_dydx {
-            (0..n_alts).map(Some).collect()
-        } else {
-            vec![None]
+        // Determine alt iteration axis per dydx target (or single slice when not dydx)
+        let at_has_alt_spec = at_scenarios.iter().any(|scen| {
+            scen.iter().any(|item| {
+                let c = item.col();
+                state.ind_terms.iter().any(|t| cm_term_uses_col(t, c))
+                    || rand_terms_slice.iter().any(|t| cm_term_uses_col(t, c))
+            })
+        });
+        let mut alt_iters_by_d: Vec<Vec<Option<usize>>> = Vec::with_capacity(n_dydx);
+        let mut slice_has_alt_vec: Vec<bool> = Vec::with_capacity(n_dydx);
+        for d_idx in 0..n_dydx {
+            let dydx_is_alt_spec = is_dydx
+                && dydx_targets
+                    .get(d_idx)
+                    .is_some_and(|dt| dt.in_alt() && !dt.in_case());
+            let slice_has_alt = (mvar_col.is_some() && mvar_is_alt_spec) || at_has_alt_spec || dydx_is_alt_spec;
+            let alt_iter_d: Vec<Option<usize>> = if !slice_has_alt {
+                vec![None]
+            } else {
+                match &alt_opt {
+                    CmAltOpt::Default => (0..n_alts).map(Some).collect(),
+                    CmAltOpt::Simultaneous => vec![None],
+                    CmAltOpt::Selected(v) => v.iter().copied().map(Some).collect(),
+                }
+            };
+            slice_has_alt_vec.push(slice_has_alt);
+            alt_iters_by_d.push(alt_iter_d);
+        }
+        let any_slice_has_alt = slice_has_alt_vec.iter().any(|&b| b);
+        let single_explicit_alt: Option<usize> = match &alt_opt {
+            CmAltOpt::Selected(v) if v.len() == 1 && any_slice_has_alt => Some(v[0]),
+            _ => None,
         };
-        let n_alt_iter = alt_iter.len();
         let n_mlvl = if mvar_col.is_some() { mvar_levels.len() } else { 1 };
         let n_out = outcomes.len();
 
@@ -5714,6 +5912,20 @@ impl Interpreter {
                 Some(sm) => c.rows.first().map(|&r| sm[r]).unwrap_or(false),
             })
             .collect();
+        let subpop_n_obs: Option<usize> = subpop_mask.as_ref().map(|_| {
+            cases
+                .iter()
+                .enumerate()
+                .filter(|&(ci, _)| case_in_subpop[ci])
+                .map(|(_, c)| {
+                    if m_is_fweight {
+                        (c.weight.round() as usize) * c.rows.len()
+                    } else {
+                        c.rows.len()
+                    }
+                })
+                .sum()
+        });
         let case_over_idx: Vec<Option<usize>> = cases
             .iter()
             .map(|c| match over_col {
@@ -5726,11 +5938,13 @@ impl Interpreter {
             .collect();
 
         // Build ordered margin cell descriptors: (dydx_idx, outcome_pos, alt_iter_pos, scen_idx, mlvl_pos, over_pos)
-        let mut cells: Vec<CmMarginCell> = Vec::with_capacity(n_dydx * n_out * n_alt_iter * n_scen * n_mlvl * n_over);
+        let total_cells: usize = alt_iters_by_d.iter().map(|v| v.len()).sum::<usize>() * n_out * n_scen * n_mlvl * n_over;
+        let mut cells: Vec<CmMarginCell> = Vec::with_capacity(total_cells);
         for d_idx in 0..n_dydx {
+            let alt_iter_d = &alt_iters_by_d[d_idx];
             for o_pos in 0..n_out {
                 let o_alt = outcomes[o_pos];
-                for ai_pos in 0..n_alt_iter {
+                for (ai_pos, &alt_target) in alt_iter_d.iter().enumerate() {
                     for s_idx in 0..n_scen {
                         for lv_pos in 0..n_mlvl {
                             for ov_pos in 0..n_over {
@@ -5751,7 +5965,7 @@ impl Interpreter {
                                     o_pos,
                                     o_alt,
                                     ai_pos,
-                                    alt_target: alt_iter[ai_pos],
+                                    alt_target,
                                     s_idx,
                                     lv_pos,
                                     ov_pos,
@@ -5805,7 +6019,7 @@ impl Interpreter {
                 }
             }
             for ((d_idx, ai_pos, s_idx, lv_pos), cell_idxs) in by_cfg {
-                let alt_target = alt_iter[ai_pos];
+                let alt_target = alt_iters_by_d[d_idx][ai_pos];
                 let scen_items = &at_scenarios[s_idx];
                 let mvar_ov = mvar_col.map(|col| (col, mvar_levels[lv_pos]));
                 let dydx_target = if is_dydx { dydx_targets.get(d_idx) } else { None };
@@ -5908,7 +6122,7 @@ impl Interpreter {
                         x_rand,
                         z_case,
                         offsets: c.offsets.clone(),
-                        weight: 1.0,
+                        weight: c.weight,
                         cluster_key: None,
                         panel_key: None,
                     };
@@ -6043,27 +6257,27 @@ impl Interpreter {
                     active_idxs.iter().map(|&ci| (ci, eval_one_case(ci))).collect()
                 };
 
-                // Aggregate requested (outcome, over) cells
+                // Aggregate requested (outcome, over) cells (weighted by case weight)
                 for &mi in &cell_idxs {
                     let mc = &cells[mi];
                     let mut sum = 0.0;
-                    let mut cnt = 0usize;
+                    let mut w_sum = 0.0;
                     for (ci, pv) in &case_probs {
                         if case_over_idx[*ci] != Some(mc.ov_pos) {
                             continue;
                         }
+                        let w = cases[*ci].weight;
                         let val = pv[mc.o_alt];
                         if val.is_finite() {
-                            sum += val;
-                            cnt += 1;
+                            sum += w * val;
+                            w_sum += w;
                         } else if !altsubpop && pred_stat != "xb" {
                             // Absent alternative contributes 0 probability unless altsubpop
-                            sum += 0.0;
-                            cnt += 1;
+                            w_sum += w;
                         }
                     }
-                    if cnt > 0 {
-                        out[mi] = sum / (cnt as f64);
+                    if w_sum > 0.0 {
+                        out[mi] = sum / w_sum;
                     }
                 }
             }
@@ -6180,16 +6394,17 @@ impl Interpreter {
         let post_stripes: Vec<String> = cells
             .iter()
             .map(|mc| {
+                let n_alt_d = alt_iters_by_d[mc.d_idx].len();
                 let mut parts = Vec::new();
                 if show_dydx_label {
                     if let Some(dt) = dydx_targets.get(mc.d_idx) {
                         parts.push(dt.stripe_label().to_string());
                     }
                 }
-                if n_out > 1 || mvar_is_alt_spec {
+                if n_out > 1 || n_alt_d > 1 || mvar_is_alt_spec {
                     parts.push(format!("{}._outcome", alt_code_str(mc.o_alt)));
                 }
-                if n_alt_iter > 1 || (explicit_alt_idx.is_some() && mvar_col.is_some() && mvar_is_alt_spec) {
+                if n_alt_d > 1 || (single_explicit_alt.is_some() && mvar_col.is_some() && mvar_is_alt_spec) {
                     if let Some(at_a) = mc.alt_target {
                         parts.push(format!("{}.{altvar_name}", alt_code_str(at_a)));
                     }
@@ -6233,16 +6448,17 @@ impl Interpreter {
         let disp_labels: Vec<String> = cells
             .iter()
             .map(|mc| {
+                let n_alt_d = alt_iters_by_d[mc.d_idx].len();
                 let mut parts = Vec::new();
                 if show_dydx_label {
                     if let Some(dt) = dydx_targets.get(mc.d_idx) {
                         parts.push(dt.stripe_label().to_string());
                     }
                 }
-                if n_out > 1 || (explicit_alt_idx.is_some() && !is_dydx && mvar_col.is_none()) || (!has_at && mvar_col.is_none()) {
+                if n_out > 1 || n_alt_d > 1 || (single_explicit_alt.is_some() && !is_dydx && mvar_col.is_none()) || (!has_at && mvar_col.is_none()) {
                     parts.push(state.alts[mc.o_alt].label.clone());
                 }
-                if n_alt_iter > 1 {
+                if n_alt_d > 1 {
                     if let Some(at_a) = mc.alt_target {
                         parts.push(state.alts[at_a].label.clone());
                     }
@@ -6336,9 +6552,10 @@ impl Interpreter {
             // Groupings for Wald table: (group_label, row_indices_into_l_rows)
             let mut wald_groups: Vec<(String, Vec<usize>)> = Vec::new();
 
-            let cell_lookup = |o_pos: usize, ai_pos: usize, s_idx: usize, lv_pos: usize, ov_pos: usize| -> Option<usize> {
+            let cell_lookup = |d_idx: usize, o_pos: usize, ai_pos: usize, s_idx: usize, lv_pos: usize, ov_pos: usize| -> Option<usize> {
                 cells.iter().position(|mc| {
-                    mc.o_pos == o_pos
+                    mc.d_idx == d_idx
+                        && mc.o_pos == o_pos
                         && mc.ai_pos == ai_pos
                         && mc.s_idx == s_idx
                         && mc.lv_pos == lv_pos
@@ -6364,69 +6581,77 @@ impl Interpreter {
                 if o_idxs.len() >= 2 {
                     let o_ref = o_idxs[0];
                     let ref_lbl = &state.alts[outcomes[o_ref]].label;
-                    for &o_pos in &o_idxs[1..] {
-                        let o_lbl = &state.alts[outcomes[o_pos]].label;
-                        let oc_name = format!("({o_lbl} vs {ref_lbl})");
-                        for ai_pos in 0..n_alt_iter {
-                            let alt_lbl = alt_iter[ai_pos]
-                                .map(|a| state.alts[a].label.clone())
-                                .unwrap_or_default();
-                            for s_idx in 0..n_scen {
-                                for ov_pos in 0..n_over {
-                                    let mut grp_idxs = Vec::new();
-                                    if n_mlvl >= 2 {
-                                        for lv_pos in 1..n_mlvl {
-                                            let lv_ref = if lvl_is_ar { lv_pos - 1 } else { 0 };
-                                            if let (Some(i11), Some(i10), Some(i01), Some(i00)) = (
-                                                cell_lookup(o_pos, ai_pos, s_idx, lv_pos, ov_pos),
-                                                cell_lookup(o_pos, ai_pos, s_idx, lv_ref, ov_pos),
-                                                cell_lookup(o_ref, ai_pos, s_idx, lv_pos, ov_pos),
-                                                cell_lookup(o_ref, ai_pos, s_idx, lv_ref, ov_pos),
-                                            ) {
-                                                let mut row = vec![0.0; m_len];
-                                                row[i11] += 1.0;
-                                                row[i10] -= 1.0;
-                                                row[i01] -= 1.0;
-                                                row[i00] += 1.0;
-                                                let ridx = l_rows.len();
-                                                l_rows.push(row);
-                                                let lv_s = format!("({} vs {})", lv_pos + 1, lv_ref + 1);
-                                                let lbl = if n_alt_iter > 1 {
-                                                    format!("{oc_name} {lv_s} {alt_lbl}")
-                                                } else {
-                                                    format!("{oc_name} {lv_s}")
-                                                };
-                                                c_labels.push(lbl.clone());
-                                                c_row_names.push(lbl);
-                                                grp_idxs.push(ridx);
+                    for d_idx in 0..n_dydx {
+                        let alt_iter_d = &alt_iters_by_d[d_idx];
+                        let n_alt_d = alt_iter_d.len();
+                        let d_pref = if show_dydx_label {
+                            dydx_targets.get(d_idx).map(|dt| format!("{} ", dt.stripe_label())).unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        for &o_pos in &o_idxs[1..] {
+                            let o_lbl = &state.alts[outcomes[o_pos]].label;
+                            let oc_name = format!("{d_pref}({o_lbl} vs {ref_lbl})");
+                            for ai_pos in 0..n_alt_d {
+                                let alt_lbl = alt_iter_d[ai_pos]
+                                    .map(|a| state.alts[a].label.clone())
+                                    .unwrap_or_default();
+                                for s_idx in 0..n_scen {
+                                    for ov_pos in 0..n_over {
+                                        let mut grp_idxs = Vec::new();
+                                        if n_mlvl >= 2 {
+                                            for lv_pos in 1..n_mlvl {
+                                                let lv_ref = if lvl_is_ar { lv_pos - 1 } else { 0 };
+                                                if let (Some(i11), Some(i10), Some(i01), Some(i00)) = (
+                                                    cell_lookup(d_idx, o_pos, ai_pos, s_idx, lv_pos, ov_pos),
+                                                    cell_lookup(d_idx, o_pos, ai_pos, s_idx, lv_ref, ov_pos),
+                                                    cell_lookup(d_idx, o_ref, ai_pos, s_idx, lv_pos, ov_pos),
+                                                    cell_lookup(d_idx, o_ref, ai_pos, s_idx, lv_ref, ov_pos),
+                                                ) {
+                                                    let mut row = vec![0.0; m_len];
+                                                    row[i11] += 1.0;
+                                                    row[i10] -= 1.0;
+                                                    row[i01] -= 1.0;
+                                                    row[i00] += 1.0;
+                                                    let ridx = l_rows.len();
+                                                    l_rows.push(row);
+                                                    let lv_s = format!("({} vs {})", lv_pos + 1, lv_ref + 1);
+                                                    let lbl = if n_alt_d > 1 {
+                                                        format!("{oc_name} {lv_s} {alt_lbl}")
+                                                    } else {
+                                                        format!("{oc_name} {lv_s}")
+                                                    };
+                                                    c_labels.push(lbl.clone());
+                                                    c_row_names.push(lbl);
+                                                    grp_idxs.push(ridx);
+                                                }
                                             }
+                                        } else if let (Some(i1), Some(i0)) = (
+                                            cell_lookup(d_idx, o_pos, ai_pos, s_idx, 0, ov_pos),
+                                            cell_lookup(d_idx, o_ref, ai_pos, s_idx, 0, ov_pos),
+                                        ) {
+                                            let mut row = vec![0.0; m_len];
+                                            row[i1] = 1.0;
+                                            row[i0] = -1.0;
+                                            let ridx = l_rows.len();
+                                            l_rows.push(row);
+                                            c_labels.push(oc_name.clone());
+                                            c_row_names.push(oc_name.clone());
+                                            grp_idxs.push(ridx);
                                         }
-                                    } else if let (Some(i1), Some(i0)) = (
-                                        cell_lookup(o_pos, ai_pos, s_idx, 0, ov_pos),
-                                        cell_lookup(o_ref, ai_pos, s_idx, 0, ov_pos),
-                                    ) {
-                                        let mut row = vec![0.0; m_len];
-                                        row[i1] = 1.0;
-                                        row[i0] = -1.0;
-                                        let ridx = l_rows.len();
-                                        l_rows.push(row);
-                                        c_labels.push(oc_name.clone());
-                                        c_row_names.push(oc_name.clone());
-                                        grp_idxs.push(ridx);
-                                    }
-                                    if !grp_idxs.is_empty() {
-                                        if n_out == 2 && out_subset_opt.is_none() && n_alt_iter == 1 {
-                                            // Single pair of outcomes: show each level contrast row individually
-                                            for &ri in &grp_idxs {
-                                                wald_groups.push((c_labels[ri].clone(), vec![ri]));
+                                        if !grp_idxs.is_empty() {
+                                            if n_out == 2 && out_subset_opt.is_none() && n_alt_d == 1 {
+                                                for &ri in &grp_idxs {
+                                                    wald_groups.push((c_labels[ri].clone(), vec![ri]));
+                                                }
+                                            } else if out_subset_opt.is_some() {
+                                                let mv = mvar_name.as_deref().unwrap_or("m");
+                                                wald_groups.push((format!("{d_pref}_outcome#{mv}"), grp_idxs));
+                                            } else if n_alt_d > 1 {
+                                                wald_groups.push((format!("{oc_name} (joint)  {alt_lbl}"), grp_idxs));
+                                            } else {
+                                                wald_groups.push((format!("{oc_name} (joint)"), grp_idxs));
                                             }
-                                        } else if out_subset_opt.is_some() {
-                                            let mv = mvar_name.as_deref().unwrap_or("m");
-                                            wald_groups.push((format!("_outcome#{mv}"), grp_idxs));
-                                        } else if n_alt_iter > 1 {
-                                            wald_groups.push((format!("{oc_name} (joint)  {alt_lbl}"), grp_idxs));
-                                        } else {
-                                            wald_groups.push((format!("{oc_name} (joint)"), grp_idxs));
                                         }
                                     }
                                 }
@@ -6436,34 +6661,48 @@ impl Interpreter {
                 }
             } else if at_contrast_op.is_some() && n_scen >= 2 {
                 // Contrast across at() scenarios
-                for s_idx in 1..n_scen {
-                    let s_ref = if at_is_ar { s_idx - 1 } else { 0 };
-                    let s_lbl = format!("({} vs {})", s_idx + 1, s_ref + 1);
-                    for o_pos in 0..n_out {
-                        let o_lbl = &state.alts[outcomes[o_pos]].label;
-                        for ai_pos in 0..n_alt_iter {
-                            for lv_pos in 0..n_mlvl {
-                                for ov_pos in 0..n_over {
-                                    if let (Some(i1), Some(i0)) = (
-                                        cell_lookup(o_pos, ai_pos, s_idx, lv_pos, ov_pos),
-                                        cell_lookup(o_pos, ai_pos, s_ref, lv_pos, ov_pos),
-                                    ) {
-                                        if !cells[i1].estimable || !cells[i0].estimable {
-                                            continue;
+                for d_idx in 0..n_dydx {
+                    let alt_iter_d = &alt_iters_by_d[d_idx];
+                    let n_alt_d = alt_iter_d.len();
+                    let d_pref = if show_dydx_label {
+                        dydx_targets.get(d_idx).map(|dt| format!("{} ", dt.stripe_label())).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    for s_idx in 1..n_scen {
+                        let s_ref = if at_is_ar { s_idx - 1 } else { 0 };
+                        let s_lbl = format!("({} vs {})", s_idx + 1, s_ref + 1);
+                        for o_pos in 0..n_out {
+                            let o_lbl = &state.alts[outcomes[o_pos]].label;
+                            for ai_pos in 0..n_alt_d {
+                                let alt_lbl = alt_iter_d[ai_pos]
+                                    .map(|a| state.alts[a].label.clone())
+                                    .unwrap_or_default();
+                                for lv_pos in 0..n_mlvl {
+                                    for ov_pos in 0..n_over {
+                                        if let (Some(i1), Some(i0)) = (
+                                            cell_lookup(d_idx, o_pos, ai_pos, s_idx, lv_pos, ov_pos),
+                                            cell_lookup(d_idx, o_pos, ai_pos, s_ref, lv_pos, ov_pos),
+                                        ) {
+                                            if !cells[i1].estimable || !cells[i0].estimable {
+                                                continue;
+                                            }
+                                            let mut row = vec![0.0; m_len];
+                                            row[i1] = 1.0;
+                                            row[i0] = -1.0;
+                                            let ridx = l_rows.len();
+                                            l_rows.push(row);
+                                            let mut lbl = format!("{d_pref}{s_lbl} {o_lbl}");
+                                            if n_alt_d > 1 {
+                                                lbl = format!("{lbl}#{alt_lbl}");
+                                            }
+                                            if over_col.is_some() {
+                                                lbl = format!("{lbl}#{}", over_lbl(ov_pos));
+                                            }
+                                            c_labels.push(lbl.clone());
+                                            c_row_names.push(lbl.clone());
+                                            wald_groups.push((lbl, vec![ridx]));
                                         }
-                                        let mut row = vec![0.0; m_len];
-                                        row[i1] = 1.0;
-                                        row[i0] = -1.0;
-                                        let ridx = l_rows.len();
-                                        l_rows.push(row);
-                                        let lbl = if over_col.is_some() {
-                                            format!("{s_lbl} {o_lbl}#{}", over_lbl(ov_pos))
-                                        } else {
-                                            format!("{s_lbl} {o_lbl}")
-                                        };
-                                        c_labels.push(lbl.clone());
-                                        c_row_names.push(lbl.clone());
-                                        wald_groups.push((lbl, vec![ridx]));
                                     }
                                 }
                             }
@@ -6472,59 +6711,68 @@ impl Interpreter {
                 }
             } else if n_mlvl >= 2 {
                 // Contrast across marginlist factor levels (e.g. `margins cost_cat, contrast`)
-                for o_pos in 0..n_out {
-                    let o_lbl = &state.alts[outcomes[o_pos]].label;
-                    for ai_pos in 0..n_alt_iter {
-                        let alt_lbl = alt_iter[ai_pos]
-                            .map(|a| state.alts[a].label.clone())
-                            .unwrap_or_default();
-                        for s_idx in 0..n_scen {
-                            for ov_pos in 0..n_over {
-                                let mut grp_idxs = Vec::new();
-                                for lv_pos in 1..n_mlvl {
-                                    let lv_ref = if lvl_is_ar { lv_pos - 1 } else { 0 };
-                                    if let (Some(i1), Some(i0)) = (
-                                        cell_lookup(o_pos, ai_pos, s_idx, lv_pos, ov_pos),
-                                        cell_lookup(o_pos, ai_pos, s_idx, lv_ref, ov_pos),
-                                    ) {
-                                        let mut row = vec![0.0; m_len];
-                                        row[i1] = 1.0;
-                                        row[i0] = -1.0;
-                                        let ridx = l_rows.len();
-                                        l_rows.push(row);
-                                        let lv_s = format!("({} vs {})", lv_pos + 1, lv_ref + 1);
-                                        let lbl = if n_out == 1 {
-                                            lv_s
-                                        } else if n_alt_iter > 1 {
-                                            format!("{lv_s} {o_lbl}#{alt_lbl}")
-                                        } else {
-                                            format!("{lv_s} {o_lbl}")
-                                        };
-                                        let rname = format!(
-                                            "{}.{}@{}._outcome{}",
-                                            lv_pos + 1,
-                                            mvar_name.as_deref().unwrap_or("m"),
-                                            alt_code_str(outcomes[o_pos]),
-                                            if n_alt_iter > 1 {
-                                                format!("#{}.{}", alt_code_str(alt_iter[ai_pos].unwrap_or(0)), altvar_name)
+                for d_idx in 0..n_dydx {
+                    let alt_iter_d = &alt_iters_by_d[d_idx];
+                    let n_alt_d = alt_iter_d.len();
+                    let d_pref = if show_dydx_label {
+                        dydx_targets.get(d_idx).map(|dt| format!("{} ", dt.stripe_label())).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    for o_pos in 0..n_out {
+                        let o_lbl = &state.alts[outcomes[o_pos]].label;
+                        for ai_pos in 0..n_alt_d {
+                            let alt_lbl = alt_iter_d[ai_pos]
+                                .map(|a| state.alts[a].label.clone())
+                                .unwrap_or_default();
+                            for s_idx in 0..n_scen {
+                                for ov_pos in 0..n_over {
+                                    let mut grp_idxs = Vec::new();
+                                    for lv_pos in 1..n_mlvl {
+                                        let lv_ref = if lvl_is_ar { lv_pos - 1 } else { 0 };
+                                        if let (Some(i1), Some(i0)) = (
+                                            cell_lookup(d_idx, o_pos, ai_pos, s_idx, lv_pos, ov_pos),
+                                            cell_lookup(d_idx, o_pos, ai_pos, s_idx, lv_ref, ov_pos),
+                                        ) {
+                                            let mut row = vec![0.0; m_len];
+                                            row[i1] = 1.0;
+                                            row[i0] = -1.0;
+                                            let ridx = l_rows.len();
+                                            l_rows.push(row);
+                                            let lv_s = format!("({} vs {})", lv_pos + 1, lv_ref + 1);
+                                            let lbl = if n_out == 1 {
+                                                format!("{d_pref}{lv_s}")
+                                            } else if n_alt_d > 1 {
+                                                format!("{d_pref}{lv_s} {o_lbl}#{alt_lbl}")
                                             } else {
-                                                String::new()
-                                            }
-                                        );
-                                        c_labels.push(lbl);
-                                        c_row_names.push(rname);
-                                        grp_idxs.push(ridx);
-                                    }
-                                }
-                                if !grp_idxs.is_empty() {
-                                    if mvar_op.is_some() && n_out == 1 {
-                                        for &ri in &grp_idxs {
-                                            wald_groups.push((c_labels[ri].clone(), vec![ri]));
+                                                format!("{d_pref}{lv_s} {o_lbl}")
+                                            };
+                                            let rname = format!(
+                                                "{d_pref}{}.{}@{}._outcome{}",
+                                                lv_pos + 1,
+                                                mvar_name.as_deref().unwrap_or("m"),
+                                                alt_code_str(outcomes[o_pos]),
+                                                if n_alt_d > 1 {
+                                                    format!("#{}.{}", alt_code_str(alt_iter_d[ai_pos].unwrap_or(0)), altvar_name)
+                                                } else {
+                                                    String::new()
+                                                }
+                                            );
+                                            c_labels.push(lbl);
+                                            c_row_names.push(rname);
+                                            grp_idxs.push(ridx);
                                         }
-                                    } else if n_alt_iter > 1 {
-                                        wald_groups.push((format!("{o_lbl}  {alt_lbl}"), grp_idxs));
-                                    } else {
-                                        wald_groups.push((o_lbl.clone(), grp_idxs));
+                                    }
+                                    if !grp_idxs.is_empty() {
+                                        if mvar_op.is_some() && n_out == 1 {
+                                            for &ri in &grp_idxs {
+                                                wald_groups.push((c_labels[ri].clone(), vec![ri]));
+                                            }
+                                        } else if n_alt_d > 1 {
+                                            wald_groups.push((format!("{d_pref}{o_lbl}  {alt_lbl}"), grp_idxs));
+                                        } else {
+                                            wald_groups.push((format!("{d_pref}{o_lbl}"), grp_idxs));
+                                        }
                                     }
                                 }
                             }
@@ -6640,7 +6888,7 @@ impl Interpreter {
                 }
                 println!("Model VCE: {}", cm_vce_label(&state.vce));
                 println!("Expression: {expr_label}");
-                if let Some(a) = explicit_alt_idx {
+                if let Some(a) = single_explicit_alt {
                     println!("Alternative: {}", state.alts[a].label);
                 }
                 if n_out == 1 {
@@ -6735,7 +6983,7 @@ impl Interpreter {
             }
             println!("Model VCE: {}", cm_vce_label(&state.vce));
             println!("Expression: {expr_label}");
-            if let Some(a) = explicit_alt_idx {
+            if let Some(a) = single_explicit_alt {
                 println!("Alternative: {}", state.alts[a].label);
             }
             if is_dydx {
@@ -7136,7 +7384,7 @@ impl Interpreter {
                     for j in 0..p {
                         let mut col_v = vec![Cell::Missing; n];
                         for (c, sc) in cases.iter().zip(scores.iter()) {
-                            if let Some(&r0) = c.rows.first() {
+                            if let Some(&r0) = c.rows.iter().min() {
                                 col_v[r0] = Cell::Number(sc[j]);
                             }
                         }
@@ -7246,10 +7494,8 @@ impl Interpreter {
                     for j in 0..p {
                         let mut col_v = vec![Cell::Missing; n];
                         for (pn, sc) in panels.iter().zip(scores.iter()) {
-                            if let Some(c0) = pn.cases.first() {
-                                if let Some(&r0) = c0.rows.first() {
-                                    col_v[r0] = Cell::Number(sc[j]);
-                                }
+                            if let Some(r0) = pn.cases.iter().flat_map(|c| c.rows.iter().copied()).min() {
+                                col_v[r0] = Cell::Number(sc[j]);
                             }
                         }
                         let vn = if out_vars.len() == p { out_vars[j].clone() } else { format!("{pref}{}", j + 1) };
@@ -7817,6 +8063,18 @@ impl CmDydxTarget {
         match self {
             CmDydxTarget::Continuous { name, .. } => name.as_str(),
             CmDydxTarget::Discrete { label, .. } => label.as_str(),
+        }
+    }
+
+    fn in_alt(&self) -> bool {
+        match self {
+            CmDydxTarget::Continuous { in_alt, .. } | CmDydxTarget::Discrete { in_alt, .. } => *in_alt,
+        }
+    }
+
+    fn in_case(&self) -> bool {
+        match self {
+            CmDydxTarget::Continuous { in_case, .. } | CmDydxTarget::Discrete { in_case, .. } => *in_case,
         }
     }
 }
