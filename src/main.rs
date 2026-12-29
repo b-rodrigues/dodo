@@ -1,3 +1,4 @@
+mod bma;
 mod completions;
 mod config;
 mod dataset;

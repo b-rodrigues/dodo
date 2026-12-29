@@ -45,8 +45,8 @@ test_that("BMA manual 010 bmastats models: default and cumulative model summarie
   expect_manual_output_match(res, "x - estimated")
 
   expect_equal(manual_tag(res, "M1_PMPTYPE"), "analytical")
-  expect_manual_output_match(res, "r\\(k models\\)\\s*=\\s*64")
-  expect_manual_output_match(res, "r\\(k models rpt\\)\\s*=\\s*5")
+  expect_manual_output_match(res, "r\\(k_models\\)\\s*=\\s*64")
+  expect_manual_output_match(res, "r\\(k_models_rpt\\)\\s*=\\s*5")
   expect_manual_output_match(res, "r\\(summary\\)\\s*:\\s*5\\s*x\\s*\\d+")
   expect_manual_output_match(res, "r\\(rank\\)\\s*:\\s*\\d+\\s*x\\s*\\d+")
   expect_manual_output_match(res, "r\\(varinclmat\\)\\s*:\\s*\\d+\\s*x\\s*\\d+")
@@ -64,5 +64,5 @@ test_that("BMA manual 010 bmastats models: default and cumulative model summarie
   expect_manual_output_match(res, "9\\s+\\.8942\\s+3")
   expect_manual_output_match(res, "10\\s+\\.9086\\s+3")
   expect_equal(manual_tag(res, "M2_PMPTYPE"), "analytical")
-  expect_manual_output_match(res, "r\\(k models rpt\\)\\s*=\\s*10")
+  expect_manual_output_match(res, "r\\(k_models_rpt\\)\\s*=\\s*10")
 })

@@ -32,9 +32,9 @@ test_that("BMA manual 011 bmastats msize: prior and posterior model sizes match 
   expect_manual_output_match(res, "Analytical\\s+1\\.6986\\s+1")
   expect_manual_output_match(res, "Note: Frequency summaries not available\\.")
 
-  expect_manual_output_match(res, "r\\(k models\\)\\s*=\\s*64")
-  expect_manual_output_match(res, "r\\(msize mean prior\\)\\s*=\\s*3")
-  expect_manual_output_match(res, "r\\(msize mean a\\)\\s*=\\s*1\\.6986")
+  expect_manual_output_match(res, "r\\(k_models\\)\\s*=\\s*64")
+  expect_manual_output_match(res, "r\\(msize_mean_prior\\)\\s*=\\s*3")
+  expect_manual_output_match(res, "r\\(msize_mean_a\\)\\s*=\\s*1\\.6986")
   expect_manual_output_match(res, "r\\(constant\\)\\s*=\\s*0")
   expect_manual_output_match(res, "r\\(constant\\)\\s*=\\s*1")
 

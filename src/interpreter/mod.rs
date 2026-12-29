@@ -43,6 +43,7 @@ mod resampling;
 mod graphics_cmd;
 mod coef_table;
 mod base_cmds;
+mod bma_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -415,6 +416,7 @@ pub struct Interpreter {
     last_ivqr: Option<IvqrState>,
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
+    last_bma: Option<crate::bma::BmaResult>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -535,6 +537,7 @@ impl Interpreter {
             last_ivqr: None,
             e_sample: None,
             last_factor: None,
+            last_bma: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -1580,6 +1583,30 @@ impl Interpreter {
             }
             "shell" | "!" => {
                 self.exec_shell(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bmaregress" | "bmareg" => {
+                self.exec_bmaregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bmacoefsample" => {
+                self.exec_bmacoefsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bmagraph" => {
+                self.exec_bmagraph(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bmapredict" => {
+                self.exec_bmapredict(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bmastats" => {
+                self.exec_bmastats(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bayesstats" => {
+                self.exec_bma_bayesstats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "splitsample" => {

@@ -75,11 +75,11 @@ test_that("BMA manual 012 bmastats pip: PIP summaries and options match manual",
   expect_equal(manual_num(res, "P_N"), 69)
   expect_equal(manual_num(res, "P_P"), 16)
   expect_equal(manual_tag(res, "P_PMPTYPE"), "analytical")
-  expect_manual_output_match(res, "r\\(p groups\\)\\s*=\\s*16")
-  expect_manual_output_match(res, "r\\(p always\\)\\s*=\\s*0")
-  expect_manual_output_match(res, "r\\(p rpt\\)\\s*=\\s*12")
-  expect_manual_output_match(res, "r\\(k models\\)\\s*=\\s*105")
-  expect_manual_output_match(res, "r\\(msize mean\\)\\s*=\\s*2\\.625")
+  expect_manual_output_match(res, "r\\(p_groups\\)\\s*=\\s*16")
+  expect_manual_output_match(res, "r\\(p_always\\)\\s*=\\s*0")
+  expect_manual_output_match(res, "r\\(p_rpt\\)\\s*=\\s*12")
+  expect_manual_output_match(res, "r\\(k_models\\)\\s*=\\s*105")
+  expect_manual_output_match(res, "r\\(msize_mean\\)\\s*=\\s*2\\.625")
   expect_manual_output_match(res, "r\\(summary\\)\\s*:")
 
   # inputorder all.
