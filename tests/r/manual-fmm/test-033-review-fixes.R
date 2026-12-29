@@ -299,3 +299,105 @@ test_that("FMM review fixes 1D, 2, 3, 4: small-scale SEs, fweight, lcstats, CDF,
   svg_txt <- paste(readLines(svg_path, warn = FALSE), collapse = "\n")
   expect_true(grepl('fill-opacity="0.50"', svg_txt, fixed = TRUE))
 })
+
+test_that("Pass-2 fixes: hybrid zero-inflated beta, unconstrained scores under lcinvariant, margins hardening, ster column shift", {
+  set.seed(20263)
+  n <- 180L
+  unused <- rnorm(n)
+  x1 <- rnorm(n)
+  x2 <- rnorm(n)
+  sex <- rbinom(n, 1L, 0.5)
+  cls <- ifelse(runif(n) < 0.5, 1L, 2L)
+  y <- ifelse(cls == 1L, -2.5 + 0.3 * x1 + 0.4 * x2 + 0.6 * sex + rnorm(n, 0, 0.5),
+              2.5 + 1.8 * x1 - 0.5 * x2 - 0.3 * sex + rnorm(n, 0, 0.6))
+  y_zib <- ifelse(runif(n) < 0.25, 0.0, pmin(pmax(rbeta(n, 2, 3), 0.01), 0.99))
+  y_zib_bad <- y_zib
+  y_zib_bad[5] <- 1.0
+  df <- data.frame(unused = unused, y = y, x1 = x1, x2 = x2, sex = sex,
+                   y_zib = y_zib, y_zib_bad = y_zib_bad)
+
+  res <- run_manual_example(
+    c(
+      'use "p2.dta", clear',
+      # 2A + 3: hybrid zero-inflated beta succeeds; uncovered y==1 still fails r(459)
+      "fmm, nolog: (pointmass y_zib, value(0)) (betareg y_zib x1)",
+      'display "ZIB_LL=" %16.12g e(ll)',
+      "capture noisily fmm, nolog: (pointmass y_zib_bad, value(0)) (betareg y_zib_bad x1)",
+      'display "ZIB_BAD_RC=" _rc',
+      # 2B: unconstrained per-equation scores & gradient under lcinvariant(coef)
+      "fmm 2, lcinvariant(coef) nolog: regress y x1 x2",
+      "predict sc*, scores",
+      "matrix g = e(gradient)",
+      "summarize sc2, meanonly",
+      'display "SC2_SUM=" %16.12g r(sum)',
+      "summarize sc6, meanonly",
+      'display "SC6_SUM=" %16.12g r(sum)',
+      'display "G2=" %16.12g el(g,1,2)',
+      'display "G6=" %16.12g el(g,1,6)',
+      "gen sc_diff = abs(sc2 - sc6)",
+      "summarize sc_diff, meanonly",
+      'display "SC_MAX_DIFF=" %16.12g r(max)',
+      # 2D: margins hardening (marginlist, if, multi-var dydx, multi-binding at, bad opt)
+      "fmm 2, nolog: regress y x1 x2 i.sex",
+      "margins sex, predict(mu)",
+      'display "ML_S0=" %16.12g el(r(b),1,1)',
+      'display "ML_S1=" %16.12g el(r(b),1,2)',
+      "margins, at(sex=(0 1)) predict(mu)",
+      'display "AT_S0=" %16.12g el(r(b),1,1)',
+      'display "AT_S1=" %16.12g el(r(b),1,2)',
+      "margins if sex == 1, predict(mu)",
+      'display "IF_N=" %16.12g r(N)',
+      'display "IF_B=" %16.12g el(r(b),1,1)',
+      "margins, predict(mu)",
+      'display "ALL_B=" %16.12g el(r(b),1,1)',
+      "margins, dydx(x1 x2) predict(mu)",
+      'display "DY_1=" %16.12g el(r(b),1,1)',
+      'display "DY_2=" %16.12g el(r(b),1,2)',
+      "margins, dydx(x1) predict(mu)",
+      'display "DY_S1=" %16.12g el(r(b),1,1)',
+      "margins, dydx(x2) predict(mu)",
+      'display "DY_S2=" %16.12g el(r(b),1,1)',
+      "margins, at(x1=0 x2=1) predict(mu)",
+      'display "MAT_B=" %16.12g el(r(b),1,1)',
+      "margins, at(x1=0) predict(mu)",
+      'display "MAT_X1=" %16.12g el(r(b),1,1)',
+      "capture noisily margins, bogusopt",
+      'display "ERR_MG_OPT=" _rc',
+      # 2E: .ster reload after dropping a leading column (shifts all column indices)
+      "margins, at(x1=1) predict(mu)",
+      'display "STER_PRE=" %16.12g el(r(b),1,1)',
+      'estimates save "p2_m.ster", replace',
+      "drop unused",
+      "estimates clear",
+      'estimates use "p2_m.ster"',
+      "margins, at(x1=1) predict(mu)",
+      'display "STER_POST=" %16.12g el(r(b),1,1)'
+    ),
+    dta_files = list("p2.dta" = df)
+  )
+  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
+
+  expect_identical(res$status, 0L, info = res$output)
+  # 2A + 3
+  expect_true(is.finite(manual_num(res, "ZIB_LL")))
+  expect_equal(manual_num(res, "ZIB_BAD_RC"), 459)
+  # 2B
+  expect_equal(manual_num(res, "SC2_SUM"), manual_num(res, "G2"), tolerance = 1e-4)
+  expect_equal(manual_num(res, "SC6_SUM"), manual_num(res, "G6"), tolerance = 1e-4)
+  expect_true(abs(manual_num(res, "G2")) > 1.0)
+  expect_true(abs(manual_num(res, "G2") + manual_num(res, "G6")) < 1e-3)
+  expect_true(manual_num(res, "SC_MAX_DIFF") > 0.1)
+  # 2D
+  expect_equal(manual_num(res, "ML_S0"), manual_num(res, "AT_S0"), tolerance = 1e-7)
+  expect_equal(manual_num(res, "ML_S1"), manual_num(res, "AT_S1"), tolerance = 1e-7)
+  expect_true(abs(manual_num(res, "ML_S1") - manual_num(res, "ML_S0")) > 1e-3)
+  expect_equal(manual_num(res, "IF_N"), sum(sex == 1L))
+  expect_true(abs(manual_num(res, "IF_B") - manual_num(res, "ALL_B")) > 1e-3)
+  expect_equal(manual_num(res, "DY_1"), manual_num(res, "DY_S1"), tolerance = 1e-7)
+  expect_equal(manual_num(res, "DY_2"), manual_num(res, "DY_S2"), tolerance = 1e-7)
+  expect_true(abs(manual_num(res, "DY_1")) > 0.1)
+  expect_true(abs(manual_num(res, "MAT_B") - manual_num(res, "MAT_X1")) > 1e-3)
+  expect_equal(manual_num(res, "ERR_MG_OPT"), 198)
+  # 2E
+  expect_equal(manual_num(res, "STER_PRE"), manual_num(res, "STER_POST"), tolerance = 1e-7)
+})

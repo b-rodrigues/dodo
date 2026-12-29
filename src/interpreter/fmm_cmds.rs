@@ -572,15 +572,38 @@ impl Interpreter {
                     (None, None, None, true)
                 };
 
+                let pointmass_vals_for = |dep: &str| -> Vec<f64> {
+                    parsed_comps
+                        .iter()
+                        .filter(|other| {
+                            other.model == "pointmass"
+                                && other
+                                    .depvars
+                                    .first()
+                                    .is_some_and(|d| d.eq_ignore_ascii_case(dep))
+                        })
+                        .map(|other| other.pointmass_val as f64)
+                        .collect()
+                };
+                let check_beta_support = |dep: &str, yv_all: &[f64]| -> Result<(), String> {
+                    let pm_vals = pointmass_vals_for(dep);
+                    for &yv in yv_all {
+                        if !(yv > 0.0 && yv < 1.0)
+                            && !pm_vals.iter().any(|&pv| (yv - pv).abs() < 1e-12)
+                        {
+                            return Err(rc_err(
+                                459,
+                                format!("{dep} must be strictly between 0 and 1"),
+                            ));
+                        }
+                    }
+                    Ok(())
+                };
+
                 let kind = match pc.model.as_str() {
                     "regress" => FmmComponentKind::Regress,
                     "betareg" => {
-                        if y_vec.iter().any(|&yv| !(yv > 0.0 && yv < 1.0)) {
-                            return Err(rc_err(
-                                459,
-                                format!("{dep_name} must be strictly between 0 and 1"),
-                            ));
-                        }
+                        check_beta_support(&dep_name, &y_vec)?;
                         FmmComponentKind::Betareg { link: pc.link.unwrap_or(FmmLink::Logit) }
                     }
                     "cloglog" => FmmComponentKind::Cloglog,
@@ -591,13 +614,8 @@ impl Interpreter {
                     "pointmass" => FmmComponentKind::Pointmass { value: pc.pointmass_val },
                     "glm" => {
                         let fam = pc.glm_family.unwrap_or(FmmGlmFamily::Gaussian);
-                        if matches!(fam, FmmGlmFamily::Beta)
-                            && y_vec.iter().any(|&yv| !(yv > 0.0 && yv < 1.0))
-                        {
-                            return Err(rc_err(
-                                459,
-                                format!("{dep_name} must be strictly between 0 and 1"),
-                            ));
+                        if matches!(fam, FmmGlmFamily::Beta) {
+                            check_beta_support(&dep_name, &y_vec)?;
                         }
                         let def_link = match fam {
                             FmmGlmFamily::Gaussian => FmmLink::Identity,
@@ -895,6 +913,11 @@ impl Interpreter {
             quiet,
         )?;
         res.lcprob_terms = lcprob_terms;
+        res.dataset_col_names = self
+            .dataset
+            .as_ref()
+            .map(|ds| ds.variables.iter().map(|v| v.name.clone()).collect())
+            .unwrap_or_default();
 
         if use_opg && !is_svy && !parsed.noestimate {
             apply_opg_vce(&mut res);
@@ -1913,12 +1936,14 @@ impl Interpreter {
             .last_fmm
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-        let (_, opts_str) = split_comma(rest);
+        let (main_part, opts_str) = split_comma(rest);
+        let (marginlist_raw, qualifiers) = split_qualifiers(main_part)?;
         let mut pred_stat = "mu".to_string();
         let mut pred_class: Option<usize> = None;
         let mut pred_outcome_idx = 0usize;
-        let mut dydx_var: Option<String> = None;
-        let mut at_var: Option<(String, Vec<f64>)> = None;
+        let mut dydx_raw_vars: Vec<String> = Vec::new();
+        let mut at_groups: Vec<Vec<(String, Vec<f64>)>> = Vec::new();
+        let mut nooffset = false;
         let mut nose = false;
         let mut post = false;
         let mut level = self.level;
@@ -1929,24 +1954,26 @@ impl Interpreter {
                 nose = true;
             } else if low == "post" {
                 post = true;
+            } else if low == "nooffset" || low == "nooff" {
+                nooffset = true;
             } else if let Some(inner) = parse_paren_option(&tok, &["level"]) {
-                if let Ok(lv) = inner.trim().parse::<f64>() {
-                    level = lv;
+                let lv = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+                if !(lv > 0.0 && lv < 100.0) {
+                    return Err(rc_err(198, format!("level({inner}) out of range")));
                 }
+                level = lv;
             } else if let Some(inner) = parse_paren_option(&tok, &["dydx"]) {
-                dydx_var = Some(inner.trim().to_string());
-            } else if let Some(inner) = parse_paren_option(&tok, &["at"]) {
-                if let Some((vn, vs)) = inner.split_once('=') {
-                    let vtrim = vn.trim().to_string();
-                    let inner_vals = vs.trim().trim_start_matches('(').trim_end_matches(')');
-                    let nums: Vec<f64> = inner_vals
-                        .split_whitespace()
-                        .filter_map(|s| s.parse::<f64>().ok())
-                        .collect();
-                    if !nums.is_empty() {
-                        at_var = Some((vtrim, nums));
-                    }
+                let toks = split_names(inner.trim());
+                if toks.is_empty() {
+                    return Err(rc_err(198, "dydx() requires a variable list"));
                 }
+                dydx_raw_vars.extend(toks);
+            } else if let Some(inner) = parse_paren_option(&tok, &["at"]) {
+                let bindings = parse_margins_at_spec(&inner)?;
+                at_groups.push(bindings);
             } else if let Some(inner) = parse_paren_option(&tok, &["predict", "pr"]) {
                 let (st_part, p_opts) = if let Some((a, b)) = inner.split_once(' ') {
                     (a.trim(), b.trim())
@@ -1960,12 +1987,23 @@ impl Interpreter {
                 ) {
                     return Err(rc_err(198, format!("statistic {st_part} not allowed with margins")));
                 }
+                if !matches!(st_low.as_str(), "mu" | "eta" | "classpr") {
+                    return Err(rc_err(198, format!("statistic {st_part} not allowed with margins")));
+                }
                 pred_stat = st_low;
                 for popt in split_option_tokens(p_opts) {
                     if let Some(ci_s) = parse_paren_option(&popt, &["class", "cl"]) {
-                        if let Ok(ci) = ci_s.trim().split('.').next().unwrap_or("").parse::<usize>() {
-                            pred_class = Some(ci.saturating_sub(1));
+                        let ci = ci_s
+                            .trim()
+                            .split('.')
+                            .next()
+                            .unwrap_or("")
+                            .parse::<usize>()
+                            .map_err(|_| rc_err(198, format!("invalid class({ci_s})")))?;
+                        if ci == 0 || ci > res.n_classes {
+                            return Err(rc_err(198, format!("class {ci} out of range 1..{}", res.n_classes)));
                         }
+                        pred_class = Some(ci - 1);
                     } else if let Some(oi_s) = parse_paren_option(&popt, &["outcome", "out"]) {
                         let parts: Vec<&str> = oi_s.split_whitespace().collect();
                         if parts.len() >= 2 {
@@ -1975,17 +2013,14 @@ impl Interpreter {
                                 }
                             }
                         }
+                    } else {
+                        return Err(rc_err(198, format!("option {popt} not allowed in margins predict()")));
                     }
                 }
+            } else {
+                return Err(rc_err(198, format!("option {tok} not allowed in margins after fmm")));
             }
         }
-
-        let wsum: f64 = res.weights.iter().sum::<f64>().max(1e-12);
-        let at_vals: Vec<Option<f64>> = if let Some((_, ref vs)) = at_var {
-            vs.iter().map(|&v| Some(v)).collect()
-        } else {
-            vec![None]
-        };
 
         let sample_rows: Vec<usize> = res
             .sample_mask
@@ -1993,109 +2028,337 @@ impl Interpreter {
             .enumerate()
             .filter_map(|(r, &m)| m.then_some(r))
             .collect();
+        let n_s = res.n_rows;
         let ds_ref = self
             .dataset
             .as_ref()
             .filter(|ds| ds.row_count() == res.sample_mask.len());
-        let at_col = at_var
-            .as_ref()
-            .and_then(|(vn, _)| ds_ref.and_then(|ds| ds.variable_index(vn)));
-        let dydx_col = dydx_var
-            .as_deref()
-            .and_then(|vn| ds_ref.and_then(|ds| ds.variable_index(vn)));
+        let has_qual = qualifiers.condition.is_some() || qualifiers.in_range.is_some();
+        let in_sub: Vec<bool> = if has_qual {
+            let ds = ds_ref.ok_or_else(|| rc_err(2000, "no data in memory"))?;
+            let qmask = self.selected_mask(ds, &qualifiers)?;
+            sample_rows.iter().map(|&r| qmask[r]).collect()
+        } else {
+            vec![true; n_s]
+        };
+        let wsum_sel: f64 = res
+            .weights
+            .iter()
+            .zip(&in_sub)
+            .filter(|(_, &sel)| sel)
+            .map(|(w, _)| *w)
+            .sum();
+        if wsum_sel <= 0.0 {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let n_eff_sel: f64 = if res.weight_kind.as_deref() == Some("fweight") {
+            wsum_sel
+        } else {
+            in_sub.iter().filter(|&&sel| sel).count() as f64
+        };
 
-        let mut dydx_is_factor = false;
-        let mut dydx_factor_levels: (f64, f64) = (0.0, 1.0);
-        if let (Some(dc), Some(ds)) = (dydx_col, ds_ref) {
-            let mut has_cont = false;
-            let mut has_ind = false;
-            let mut ind_lvls = Vec::new();
-            let mut scan = |terms: &[DesignTerm]| {
-                for t in terms {
-                    scan_term_var_roles(t, dc, &mut has_cont, &mut has_ind, &mut ind_lvls);
-                }
-            };
-            scan(&res.lcprob_terms);
-            for comp in &res.components {
-                scan(&comp.x_terms);
-                if let Some(ref lt) = comp.lcprob_terms {
-                    scan(lt);
-                }
-                if let FmmComponentKind::Ivregress { ref z_terms, .. } = comp.kind {
-                    scan(z_terms);
-                }
-            }
-            if has_ind && !has_cont {
-                dydx_is_factor = true;
-                let mut uvals: Vec<f64> = sample_rows
+        // Guard DesignTerm column indices against .ster reloads or shifted dataset columns
+        let ds_terms_ok = ds_ref.is_some_and(|ds| {
+            !res.dataset_col_names.is_empty()
+                && ds.variables.len() >= res.dataset_col_names.len()
+                && res
+                    .dataset_col_names
                     .iter()
-                    .filter_map(|&r| ds.rows[r][dc].as_number())
+                    .enumerate()
+                    .all(|(i, nm)| ds.variables[i].name.eq_ignore_ascii_case(nm))
+        });
+
+        // Parse left-hand-side factor marginlist (e.g. `margins sex` or `margins i.sex`)
+        type MarginBind = (String, Option<usize>, f64);
+        let marginlist_toks = split_names(&marginlist_raw);
+        let mut margin_grid: Vec<(String, Vec<MarginBind>)> = vec![(String::new(), Vec::new())];
+        if !marginlist_toks.is_empty() {
+            let ds = ds_ref.ok_or_else(|| rc_err(2000, "no data in memory"))?;
+            for tok in &marginlist_toks {
+                if tok.contains('#')
+                    || tok.starts_with("c.")
+                    || tok.starts_with("C.")
+                {
+                    return Err(rc_err(
+                        198,
+                        format!("margins after fmm: unsupported marginlist term '{tok}'"),
+                    ));
+                }
+                let vn = tok
+                    .strip_prefix("i.")
+                    .or_else(|| tok.strip_prefix("I."))
+                    .unwrap_or(tok);
+                let col = ds.column_index(vn)?;
+                let mut lvls: Vec<f64> = sample_rows
+                    .iter()
+                    .zip(&in_sub)
+                    .filter(|(_, &sel)| sel)
+                    .filter_map(|(&r, _)| ds.rows[r][col].as_number())
                     .collect();
-                uvals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                uvals.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
-                if uvals.len() >= 2 {
-                    dydx_factor_levels = (uvals[0], uvals[1]);
-                } else if ind_lvls.len() >= 2 {
-                    ind_lvls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                    ind_lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
-                    if ind_lvls.len() >= 2 {
-                        dydx_factor_levels = (ind_lvls[0], ind_lvls[1]);
+                lvls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                if lvls.is_empty() {
+                    return Err(rc_err(2000, "no observations"));
+                }
+                let mut next = Vec::with_capacity(margin_grid.len() * lvls.len());
+                for (lbl, binds) in &margin_grid {
+                    for &lv in &lvls {
+                        let part = format!("{}.{vn}", fmt_num_compact(lv));
+                        let new_lbl = if lbl.is_empty() {
+                            part
+                        } else {
+                            format!("{lbl}#{part}")
+                        };
+                        let mut nb = binds.clone();
+                        nb.push((vn.to_string(), Some(col), lv));
+                        next.push((new_lbl, nb));
                     }
                 }
+                margin_grid = next;
             }
         }
 
-        // Exact-name fallback when DesignTerms are absent or active dataset changed
-        let make_name_override =
-            |mat: &[Vec<f64>], names: &[String], at_val: Option<f64>, dv_mode: Option<(&str, f64, bool)>| -> Option<Vec<Vec<f64>>> {
-                if at_val.is_none() && dv_mode.is_none() {
-                    return None;
+        // Expand repeatable multi-binding at() specifications
+        let mut at_grid: Vec<(String, Vec<MarginBind>)> = Vec::new();
+        for grp in &at_groups {
+            let mut prod: Vec<(String, Vec<MarginBind>)> = vec![(String::new(), Vec::new())];
+            for (vn, vals) in grp {
+                let col = ds_ref.and_then(|ds| ds.variable_index(vn));
+                let mut next = Vec::with_capacity(prod.len() * vals.len());
+                for (lbl, binds) in &prod {
+                    for &v in vals {
+                        let part = format!("{vn}={}", fmt_num_compact(v));
+                        let new_lbl = if lbl.is_empty() {
+                            part
+                        } else {
+                            format!("{lbl} {part}")
+                        };
+                        let mut nb = binds.clone();
+                        nb.push((vn.clone(), col, v));
+                        next.push((new_lbl, nb));
+                    }
                 }
-                let mut m2 = mat.to_vec();
-                if let (Some((ref an, _)), Some(av)) = (&at_var, at_val) {
-                    for (j, nm) in names.iter().enumerate() {
-                        if nm.eq_ignore_ascii_case(an) {
-                            for row in &mut m2 {
-                                row[j] = av;
+                prod = next;
+            }
+            at_grid.extend(prod);
+        }
+        if at_grid.is_empty() {
+            at_grid.push((String::new(), Vec::new()));
+        }
+
+        // Collect all base variable names appearing in the fitted model (for dydx validation / `*`)
+        let mut model_vars: Vec<String> = Vec::new();
+        let mut push_name_bases = |names: &[String]| {
+            for nm in names {
+                if nm.eq_ignore_ascii_case("_cons") {
+                    continue;
+                }
+                for part in nm.split('#') {
+                    let pt = part.trim();
+                    let base = pt.rsplit_once('.').map(|(_, r)| r).unwrap_or(pt);
+                    if !base.is_empty()
+                        && !base.eq_ignore_ascii_case("_cons")
+                        && !model_vars.iter().any(|x| x.eq_ignore_ascii_case(base))
+                    {
+                        model_vars.push(base.to_string());
+                    }
+                }
+            }
+        };
+        push_name_bases(&res.lcprob_names);
+        for comp in &res.components {
+            push_name_bases(&comp.x_names);
+            if let Some(ref cn) = comp.lcprob_names {
+                push_name_bases(cn);
+            }
+            if let FmmComponentKind::Ivregress { ref z_names, .. } = comp.kind {
+                push_name_bases(z_names);
+            }
+        }
+
+        struct DydxTarget {
+            name: String,
+            col: Option<usize>,
+            is_factor: bool,
+            factor_levels: (f64, f64),
+        }
+        let mut dydx_targets: Vec<Option<DydxTarget>> = Vec::new();
+        if dydx_raw_vars.is_empty() {
+            dydx_targets.push(None);
+        } else {
+            let mut expanded_dydx = Vec::new();
+            for tok in &dydx_raw_vars {
+                if tok == "*" {
+                    for mv in &model_vars {
+                        if !expanded_dydx.iter().any(|x: &String| x.eq_ignore_ascii_case(mv)) {
+                            expanded_dydx.push(mv.clone());
+                        }
+                    }
+                } else {
+                    let clean = tok
+                        .strip_prefix("i.")
+                        .or_else(|| tok.strip_prefix("I."))
+                        .or_else(|| tok.strip_prefix("c."))
+                        .or_else(|| tok.strip_prefix("C."))
+                        .unwrap_or(tok)
+                        .to_string();
+                    if !expanded_dydx.iter().any(|x: &String| x.eq_ignore_ascii_case(&clean)) {
+                        expanded_dydx.push(clean);
+                    }
+                }
+            }
+            for dv in expanded_dydx {
+                let dcol = ds_ref.and_then(|ds| ds.variable_index(&dv));
+                let in_names = model_vars.iter().any(|mv| mv.eq_ignore_ascii_case(&dv));
+                let mut has_cont = false;
+                let mut has_ind = false;
+                let mut ind_lvls = Vec::new();
+                if ds_terms_ok {
+                    if let Some(dc) = dcol {
+                        let mut scan = |terms: &[DesignTerm]| {
+                            for t in terms {
+                                scan_term_var_roles(t, dc, &mut has_cont, &mut has_ind, &mut ind_lvls);
+                            }
+                        };
+                        scan(&res.lcprob_terms);
+                        for comp in &res.components {
+                            scan(&comp.x_terms);
+                            if let Some(ref lt) = comp.lcprob_terms {
+                                scan(lt);
+                            }
+                            if let FmmComponentKind::Ivregress { ref z_terms, .. } = comp.kind {
+                                scan(z_terms);
                             }
                         }
                     }
                 }
-                if let Some((bn, delta, is_abs)) = dv_mode {
+                if !in_names && !has_cont && !has_ind {
+                    return Err(rc_err(111, format!("variable {dv} not found")));
+                }
+                let mut is_factor = has_ind && !has_cont;
+                if !ds_terms_ok && !is_factor {
+                    // Infer factor role from `<lvl>.<dv>` naming when DesignTerms are skipped
+                    let matches_factor = |names: &[String]| -> bool {
+                        names.iter().any(|nm| {
+                            nm.split('#').any(|pt| {
+                                pt.rsplit_once('.').is_some_and(|(pfx, base)| {
+                                    base.eq_ignore_ascii_case(&dv)
+                                        && !pfx.eq_ignore_ascii_case("c")
+                                        && !pfx.is_empty()
+                                })
+                            })
+                        })
+                    };
+                    let mut saw_fac = matches_factor(&res.lcprob_names);
+                    for comp in &res.components {
+                        saw_fac |= matches_factor(&comp.x_names);
+                        if let Some(ref cn) = comp.lcprob_names {
+                            saw_fac |= matches_factor(cn);
+                        }
+                        if let FmmComponentKind::Ivregress { ref z_names, .. } = comp.kind {
+                            saw_fac |= matches_factor(z_names);
+                        }
+                    }
+                    let saw_cont = model_vars.iter().any(|mv| mv.eq_ignore_ascii_case(&dv))
+                        && res.components.iter().any(|comp| {
+                            comp.x_names.iter().any(|nm| nm.eq_ignore_ascii_case(&dv))
+                        });
+                    if saw_fac && !saw_cont {
+                        is_factor = true;
+                    }
+                }
+                let mut factor_levels = (0.0, 1.0);
+                if is_factor {
+                    if let (Some(dc), Some(ds)) = (dcol, ds_ref) {
+                        let mut uvals: Vec<f64> = sample_rows
+                            .iter()
+                            .filter_map(|&r| ds.rows[r][dc].as_number())
+                            .collect();
+                        uvals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        uvals.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                        if uvals.len() >= 2 {
+                            factor_levels = (uvals[0], uvals[1]);
+                        }
+                    } else if ind_lvls.len() >= 2 {
+                        ind_lvls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        ind_lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+                        if ind_lvls.len() >= 2 {
+                            factor_levels = (ind_lvls[0], ind_lvls[1]);
+                        }
+                    }
+                }
+                dydx_targets.push(Some(DydxTarget {
+                    name: dv,
+                    col: dcol,
+                    is_factor,
+                    factor_levels,
+                }));
+            }
+        }
+
+        // Exact-name (and factor `<lvl>.<var>`) fallback when DesignTerms are skipped or missing
+        let make_name_override =
+            |mat: &[Vec<f64>], names: &[String], fixed: &[MarginBind], dv_mode: Option<(&str, f64, bool)>| -> Option<Vec<Vec<f64>>> {
+                if fixed.is_empty() && dv_mode.is_none() {
+                    return None;
+                }
+                let mut m2 = mat.to_vec();
+                let apply_named = |m_ref: &mut [Vec<f64>], nm_target: &str, val: f64, is_abs: bool| {
                     for (j, nm) in names.iter().enumerate() {
-                        if nm.eq_ignore_ascii_case(bn) {
-                            for row in &mut m2 {
+                        if nm.eq_ignore_ascii_case(nm_target) {
+                            for row in m_ref.iter_mut() {
                                 if is_abs {
-                                    row[j] = delta;
+                                    row[j] = val;
                                 } else {
-                                    row[j] += delta;
+                                    row[j] += val;
+                                }
+                            }
+                        } else if is_abs {
+                            if let Some((lvl_s, base)) = nm.split_once('.') {
+                                if base.eq_ignore_ascii_case(nm_target) {
+                                    let clean_lvl = lvl_s
+                                        .trim_end_matches("bn")
+                                        .trim_end_matches('b');
+                                    if let Ok(lvl) = clean_lvl.parse::<f64>() {
+                                        let ind = if (val - lvl).abs() < 1e-12 { 1.0 } else { 0.0 };
+                                        for row in m_ref.iter_mut() {
+                                            row[j] = ind;
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                };
+                for (an, _, av) in fixed {
+                    apply_named(&mut m2, an, *av, true);
+                }
+                if let Some((bn, delta, is_abs)) = dv_mode {
+                    apply_named(&mut m2, bn, delta, is_abs);
                 }
                 Some(m2)
             };
 
         let eval_term_matrix =
-            |terms: &[DesignTerm], has_cons: bool, at_val: Option<f64>, dv_mode: Option<(f64, bool)>| -> Option<Vec<Vec<f64>>> {
+            |terms: &[DesignTerm], has_cons: bool, fixed: &[MarginBind], dv_ov: Option<(usize, (f64, bool))>| -> Option<Vec<Vec<f64>>> {
+                if !ds_terms_ok {
+                    return None;
+                }
                 let ds = ds_ref?;
                 if terms.is_empty() && has_cons {
                     return None;
                 }
+                let fixed_cols: Vec<(usize, f64)> = fixed
+                    .iter()
+                    .filter_map(|(_, co, v)| co.map(|c| (c, *v)))
+                    .collect();
                 let k = terms.len() + if has_cons { 1 } else { 0 };
                 let mut out = Vec::with_capacity(sample_rows.len());
                 for &r in &sample_rows {
                     let row = &ds.rows[r];
                     let mut vals = Vec::with_capacity(k);
                     for t in terms {
-                        let v = eval_term_override(
-                            t,
-                            row,
-                            at_col.zip(at_val),
-                            dydx_col.zip(dv_mode),
-                        )
-                        .unwrap_or(0.0);
+                        let v = eval_term_override(t, row, &fixed_cols, dv_ov).unwrap_or(0.0);
                         vals.push(v);
                     }
                     if has_cons {
@@ -2106,34 +2369,35 @@ impl Interpreter {
                 Some(out)
             };
 
-        let eval_at = |v_free: &[f64], at_val: Option<f64>, dv_mode: Option<(f64, bool)>| -> f64 {
+        let eval_at = |v_free: &[f64], fixed: &[MarginBind], dv_target: Option<&DydxTarget>, dv_val: Option<(f64, bool)>| -> f64 {
             let mut sum = 0.0;
-            let n_s = res.n_rows;
-            let has_mod = at_val.is_some() || dv_mode.is_some();
-            let dv_named = dydx_var
-                .as_deref()
-                .zip(dv_mode)
-                .map(|(nm, (val, is_abs))| (nm, val, is_abs));
+            let has_mod = !fixed.is_empty() || dv_val.is_some();
+            let dv_named = dv_target
+                .zip(dv_val)
+                .map(|(dt, (val, is_abs))| (dt.name.as_str(), val, is_abs));
+            let dv_col_ov = dv_target.and_then(|dt| dt.col).zip(dv_val);
 
             let lc_z_ov: Option<Vec<Vec<Vec<f64>>>> = if has_mod {
-                let global_ov = if !res.lcprob_terms.is_empty() {
-                    eval_term_matrix(&res.lcprob_terms, res.lcprob_has_cons, at_val, dv_mode)
+                let global_ov = if ds_terms_ok && !res.lcprob_terms.is_empty() {
+                    eval_term_matrix(&res.lcprob_terms, res.lcprob_has_cons, fixed, dv_col_ov)
                 } else {
-                    make_name_override(&res.lcprob_z, &res.lcprob_names, at_val, dv_named)
+                    make_name_override(&res.lcprob_z, &res.lcprob_names, fixed, dv_named)
                 };
                 Some(
                     (0..res.n_classes)
                         .map(|c| {
                             let comp = &res.components[c];
-                            if let Some(ref lt) = comp.lcprob_terms {
-                                if !lt.is_empty() {
-                                    if let Some(m) = eval_term_matrix(lt, comp.lcprob_has_cons, at_val, dv_mode) {
-                                        return m;
+                            if ds_terms_ok {
+                                if let Some(ref lt) = comp.lcprob_terms {
+                                    if !lt.is_empty() {
+                                        if let Some(m) = eval_term_matrix(lt, comp.lcprob_has_cons, fixed, dv_col_ov) {
+                                            return m;
+                                        }
                                     }
                                 }
                             }
                             if let (Some(ref cz), Some(ref cn)) = (&comp.lcprob_z, &comp.lcprob_names) {
-                                if let Some(m) = make_name_override(cz, cn, at_val, dv_named) {
+                                if let Some(m) = make_name_override(cz, cn, fixed, dv_named) {
                                     return m;
                                 }
                             }
@@ -2150,9 +2414,11 @@ impl Interpreter {
             if pred_stat == "classpr" {
                 let target_c = pred_class.unwrap_or(0).min(res.n_classes - 1);
                 for (i, pr) in probs.iter().enumerate().take(n_s) {
-                    sum += res.weights[i] * pr[target_c];
+                    if in_sub[i] {
+                        sum += res.weights[i] * pr[target_c];
+                    }
                 }
-                return sum / wsum;
+                return sum / wsum_sel;
             }
 
             let is_marg = pred_class.is_none() && res.n_classes > 1;
@@ -2171,27 +2437,29 @@ impl Interpreter {
                         FmmComponentKind::Pointmass { value } => value as f64,
                         _ => 0.0,
                     };
-                    for (w_i, pr) in res.weights.iter().zip(probs.iter()).take(n_s) {
-                        let wt = if is_marg { w_i * pr[c] } else { *w_i };
-                        sum += wt * pm_val;
+                    for i in 0..n_s {
+                        if in_sub[i] {
+                            let wt = if is_marg { res.weights[i] * probs[i][c] } else { res.weights[i] };
+                            sum += wt * pm_val;
+                        }
                     }
                     continue;
                 }
                 let xo = if has_mod {
-                    if !comp.x_terms.is_empty() {
-                        eval_term_matrix(&comp.x_terms, comp.has_cons, at_val, dv_mode)
+                    if ds_terms_ok && !comp.x_terms.is_empty() {
+                        eval_term_matrix(&comp.x_terms, comp.has_cons, fixed, dv_col_ov)
                     } else {
-                        make_name_override(&comp.x, &comp.x_names, at_val, dv_named)
+                        make_name_override(&comp.x, &comp.x_names, fixed, dv_named)
                     }
                 } else {
                     None
                 };
                 let zo = if has_mod {
                     if let FmmComponentKind::Ivregress { ref z_mat, ref z_names, z_has_cons, ref z_terms, .. } = comp.kind {
-                        if !z_terms.is_empty() {
-                            eval_term_matrix(z_terms, z_has_cons, at_val, dv_mode)
+                        if ds_terms_ok && !z_terms.is_empty() {
+                            eval_term_matrix(z_terms, z_has_cons, fixed, dv_col_ov)
                         } else {
-                            make_name_override(z_mat, z_names, at_val, dv_named)
+                            make_name_override(z_mat, z_names, fixed, dv_named)
                         }
                     } else {
                         None
@@ -2205,47 +2473,111 @@ impl Interpreter {
                     c,
                     xo.as_deref(),
                     zo.as_deref(),
-                    false,
+                    nooffset,
                     pred_outcome_idx,
                 );
                 let src = if pred_stat == "eta" { &etas } else { &mus };
                 for i in 0..n_s {
-                    let wt = if is_marg { res.weights[i] * probs[i][c] } else { res.weights[i] };
-                    sum += wt * src[i];
+                    if in_sub[i] {
+                        let wt = if is_marg { res.weights[i] * probs[i][c] } else { res.weights[i] };
+                        sum += wt * src[i];
+                    }
                 }
             }
-            sum / wsum
+            sum / wsum_sel
         };
 
+        // Build task list: margin_grid x at_grid x dydx_targets
+        struct MarginTask {
+            fixed: Vec<MarginBind>,
+            dydx_idx: Option<usize>,
+            disp_label: String,
+            col_name: String,
+        }
+        let has_marginlist = !marginlist_toks.is_empty();
+        let multi_at = at_grid.len() > 1;
+        let multi_dydx = dydx_targets.len() > 1;
+        let mut tasks: Vec<MarginTask> = Vec::new();
+        for (di, dt_opt) in dydx_targets.iter().enumerate() {
+            for (ai, (at_lbl, at_binds)) in at_grid.iter().enumerate() {
+                for (mg_lbl, mg_binds) in &margin_grid {
+                    let mut fixed = mg_binds.clone();
+                    fixed.extend(at_binds.iter().cloned());
+                    let col_name = if has_marginlist {
+                        if multi_at {
+                            format!("{}._at#{mg_lbl}", ai + 1)
+                        } else {
+                            mg_lbl.clone()
+                        }
+                    } else if let Some(ref dt) = dt_opt {
+                        if multi_at {
+                            if multi_dydx {
+                                format!("{}._at#{}", ai + 1, dt.name)
+                            } else {
+                                format!("{}._at", ai + 1)
+                            }
+                        } else {
+                            dt.name.clone()
+                        }
+                    } else if multi_at {
+                        format!("{}._at", ai + 1)
+                    } else {
+                        "_cons".to_string()
+                    };
+                    let disp_label = if has_marginlist {
+                        if multi_at {
+                            format!("{}._at {mg_lbl}", ai + 1)
+                        } else {
+                            mg_lbl.clone()
+                        }
+                    } else if multi_at && !at_lbl.is_empty() {
+                        format!("{}._at ({at_lbl})", ai + 1)
+                    } else if let Some(ref dt) = dt_opt {
+                        dt.name.clone()
+                    } else {
+                        "_cons".to_string()
+                    };
+                    tasks.push(MarginTask {
+                        fixed,
+                        dydx_idx: dt_opt.as_ref().map(|_| di),
+                        disp_label,
+                        col_name,
+                    });
+                }
+            }
+        }
+
         let eval_vec = |v_free: &[f64]| -> Vec<f64> {
-            at_vals
+            tasks
                 .iter()
-                .map(|&av| {
-                    if dydx_var.is_some() {
-                        if dydx_is_factor {
-                            eval_at(v_free, av, Some((dydx_factor_levels.1, true)))
-                                - eval_at(v_free, av, Some((dydx_factor_levels.0, true)))
+                .map(|task| {
+                    if let Some(di) = task.dydx_idx {
+                        let dt = dydx_targets[di].as_ref().unwrap();
+                        if dt.is_factor {
+                            eval_at(v_free, &task.fixed, Some(dt), Some((dt.factor_levels.1, true)))
+                                - eval_at(v_free, &task.fixed, Some(dt), Some((dt.factor_levels.0, true)))
                         } else {
                             let eps = 1e-5;
-                            (eval_at(v_free, av, Some((eps, false)))
-                                - eval_at(v_free, av, Some((-eps, false))))
+                            (eval_at(v_free, &task.fixed, Some(dt), Some((eps, false)))
+                                - eval_at(v_free, &task.fixed, Some(dt), Some((-eps, false))))
                                 / (2.0 * eps)
                         }
                     } else {
-                        eval_at(v_free, av, None)
+                        eval_at(v_free, &task.fixed, None, None)
                     }
                 })
                 .collect()
         };
 
         let (ests, vcov) = if nose {
-            (eval_vec(&res.u_hat), vec![vec![0.0; at_vals.len()]; at_vals.len()])
+            (eval_vec(&res.u_hat), vec![vec![0.0; tasks.len()]; tasks.len()])
         } else {
             delta_method_vcov_free(&res, eval_vec)
         };
         let m = ests.len();
         let zcrit = normal_inv_cdf(0.5 + 0.5 * (level / 100.0));
-        let title = if dydx_var.is_some() {
+        let has_dydx = !dydx_raw_vars.is_empty();
+        let title = if has_dydx {
             "Average marginal effects"
         } else {
             "Predictive margins"
@@ -2253,23 +2585,18 @@ impl Interpreter {
 
         if !quiet {
             let lvl_s = fmt_level(level);
-            println!("{:<56} Number of obs = {:>6}", title, fmt_comma_int(res.n_obs_eff.round() as i64));
+            println!("{:<56} Number of obs = {:>6}", title, fmt_comma_int(n_eff_sel.round() as i64));
             println!();
             println!("------------------------------------------------------------------------------");
-            println!("{:>13} | {:>10}  {:>10} {:>7}  {:>5}     [{lvl_s}% conf. interval]", "", if dydx_var.is_some() { "dy/dx" } else { "Margin" }, "std. err.", "z", "P>|z|");
+            println!("{:>13} | {:>10}  {:>10} {:>7}  {:>5}     [{lvl_s}% conf. interval]", "", if has_dydx { "dy/dx" } else { "Margin" }, "std. err.", "z", "P>|z|");
             println!("--------------+---------------------------------------------------------------");
-            for (i, &av) in at_vals.iter().enumerate() {
-                let lbl = if let (Some((ref an, _)), Some(v)) = (&at_var, av) {
-                    format!("{}._at", i + 1) + &format!(" ({an}={})", fmt_num_compact(v))
-                } else {
-                    dydx_var.clone().unwrap_or_else(|| "_cons".to_string())
-                };
+            for (i, task) in tasks.iter().enumerate() {
                 let se = vcov[i][i].max(0.0).sqrt();
                 let z = if se > 0.0 { ests[i] / se } else { f64::NAN };
                 let p = if z.is_finite() { 2.0 * (1.0 - crate::regression::normal_cdf(z.abs())) } else { f64::NAN };
                 println!(
                     "{:>13} | {:>10}  {:>10} {:>7.2}  {:>5.3}    {:>10}  {:>10}",
-                    abbrev_13(&lbl),
+                    abbrev_13(&task.disp_label),
                     fmt_coef(ests[i]),
                     fmt_coef(se),
                     z,
@@ -2281,17 +2608,7 @@ impl Interpreter {
             println!("------------------------------------------------------------------------------");
         }
 
-        let col_names: Vec<String> = at_vals
-            .iter()
-            .enumerate()
-            .map(|(i, _)| {
-                if at_vals.len() > 1 {
-                    format!("{}._at", i + 1)
-                } else {
-                    dydx_var.clone().unwrap_or_else(|| "_cons".to_string())
-                }
-            })
-            .collect();
+        let col_names: Vec<String> = tasks.iter().map(|t| t.col_name.clone()).collect();
         let mut r_b = StataMatrix::new(1, m, ests.clone());
         r_b.col_names = col_names.clone();
         let v_flat: Vec<f64> = vcov.iter().flat_map(|r| r.iter().copied()).collect();
@@ -2318,9 +2635,9 @@ impl Interpreter {
 
         self.r_results.clear();
         self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
-        self.r_results.insert("N".to_string(), Cell::Number(res.n_obs_eff));
+        self.r_results.insert("N".to_string(), Cell::Number(n_eff_sel));
         self.r_results.insert("level".to_string(), Cell::Number(level));
-        self.r_results.insert("k_at".to_string(), Cell::Number(at_vals.len() as f64));
+        self.r_results.insert("k_at".to_string(), Cell::Number(at_grid.len() as f64));
         self.r_matrices.clear();
         self.r_matrices.insert("b".to_string(), r_b.clone());
         self.r_matrices.insert("V".to_string(), r_v.clone());
@@ -4033,19 +4350,125 @@ fn scan_term_var_roles(
     }
 }
 
+fn parse_margins_numlist(raw: &str) -> Result<Vec<f64>, String> {
+    let mut vals = Vec::new();
+    for tok in raw.split_whitespace() {
+        if let Some(lp) = tok.find('(') {
+            let Some(rp) = tok[lp..].find(')') else {
+                return Err(rc_err(198, format!("invalid numlist '{raw}' in at()")));
+            };
+            let start: f64 = tok[..lp]
+                .parse()
+                .map_err(|_| rc_err(198, format!("invalid numlist '{raw}' in at()")))?;
+            let step: f64 = tok[lp + 1..lp + rp]
+                .parse()
+                .map_err(|_| rc_err(198, format!("invalid numlist '{raw}' in at()")))?;
+            let end: f64 = tok[lp + rp + 1..]
+                .parse()
+                .map_err(|_| rc_err(198, format!("invalid numlist '{raw}' in at()")))?;
+            if step == 0.0 || !start.is_finite() || !step.is_finite() || !end.is_finite() {
+                return Err(rc_err(198, format!("invalid numlist '{raw}' in at()")));
+            }
+            let mut cur = start;
+            let eps = step.abs() * 1e-9;
+            for _ in 0..10000 {
+                if (step > 0.0 && cur > end + eps) || (step < 0.0 && cur < end - eps) {
+                    break;
+                }
+                vals.push(cur);
+                cur += step;
+            }
+        } else {
+            let v: f64 = tok
+                .parse()
+                .map_err(|_| rc_err(198, format!("invalid value '{tok}' in at()")))?;
+            vals.push(v);
+        }
+    }
+    if vals.is_empty() {
+        return Err(rc_err(198, format!("empty numlist in at({raw})")));
+    }
+    Ok(vals)
+}
+
+fn parse_margins_at_spec(inner: &str) -> Result<Vec<(String, Vec<f64>)>, String> {
+    let mut bindings = Vec::new();
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let v_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        let vname = inner[v_start..i].trim().to_string();
+        if vname.is_empty() || vname.starts_with('(') {
+            return Err(rc_err(198, format!("unsupported at() specification '{inner}'")));
+        }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            return Err(rc_err(198, format!("unsupported at() specification '{inner}'")));
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let vals = if i < bytes.len() && bytes[i] == b'(' {
+            let mut depth = 0usize;
+            let l_start = i + 1;
+            let mut end_idx = None;
+            while i < bytes.len() {
+                if bytes[i] == b'(' {
+                    depth += 1;
+                } else if bytes[i] == b')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_idx = Some(i);
+                        i += 1;
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let Some(ei) = end_idx else {
+                return Err(rc_err(198, format!("unmatched '(' in at({inner})")));
+            };
+            parse_margins_numlist(&inner[l_start..ei])?
+        } else {
+            let n_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let tok = inner[n_start..i].trim();
+            let v: f64 = tok
+                .parse()
+                .map_err(|_| rc_err(198, format!("invalid value '{tok}' in at({inner})")))?;
+            vec![v]
+        };
+        bindings.push((vname, vals));
+    }
+    if bindings.is_empty() {
+        return Err(rc_err(198, "at() cannot be empty"));
+    }
+    Ok(bindings)
+}
+
 fn eval_term_override(
     term: &DesignTerm,
     row: &[Cell],
-    at_ov: Option<(usize, f64)>,
+    fixed_ov: &[(usize, f64)],
     dv_ov: Option<(usize, (f64, bool))>,
 ) -> Option<f64> {
     let val_for = |c: usize| -> Option<f64> {
-        let mut v = if let Some((ac, av)) = at_ov {
-            if c == ac {
-                Some(av)
-            } else {
-                row.get(c).and_then(Cell::as_number)
-            }
+        let mut v = if let Some((_, av)) = fixed_ov.iter().rev().find(|&&(fc, _)| fc == c) {
+            Some(*av)
         } else {
             row.get(c).and_then(Cell::as_number)
         }?;
@@ -4069,7 +4492,7 @@ fn eval_term_override(
         DesignTerm::Product(parts) => {
             let mut prod = 1.0;
             for p in parts {
-                prod *= eval_term_override(p, row, at_ov, dv_ov)?;
+                prod *= eval_term_override(p, row, fixed_ov, dv_ov)?;
             }
             Some(prod)
         }

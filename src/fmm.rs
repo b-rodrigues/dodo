@@ -269,7 +269,7 @@ pub enum FmmComponentKind {
         z_mat: Vec<Vec<f64>>,
         z_names: Vec<String>,
         z_has_cons: bool,
-        #[serde(default)]
+        #[serde(skip)]
         z_terms: Vec<DesignTerm>,
     },
     Logit,
@@ -463,7 +463,7 @@ pub struct FmmComponentSpec {
     #[serde(with = "serde_float::vec_vec_f64")]
     pub x: Vec<Vec<f64>>,
     pub x_names: Vec<String>,
-    #[serde(default)]
+    #[serde(skip)]
     pub x_terms: Vec<DesignTerm>,
     pub has_cons: bool,
     #[serde(with = "serde_float::vec_f64")]
@@ -473,7 +473,7 @@ pub struct FmmComponentSpec {
     #[serde(default, with = "serde_float::opt_vec_vec_f64")]
     pub lcprob_z: Option<Vec<Vec<f64>>>,
     pub lcprob_names: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(skip)]
     pub lcprob_terms: Option<Vec<DesignTerm>>,
     pub lcprob_has_cons: bool,
     pub asis: bool,
@@ -591,8 +591,10 @@ pub struct FmmResult {
     #[serde(with = "serde_float::vec_vec_f64")]
     pub lcprob_z: Vec<Vec<f64>>,
     pub lcprob_names: Vec<String>,
-    #[serde(default)]
+    #[serde(skip)]
     pub lcprob_terms: Vec<DesignTerm>,
+    #[serde(skip)]
+    pub dataset_col_names: Vec<String>,
     pub lcprob_has_cons: bool,
     pub global_lcprob: bool,
     pub params: Vec<FmmParamMeta>,
@@ -996,12 +998,14 @@ pub fn component_logpdf_obs(
             ln_normal_pdf(y, etas[0], sd)
         }
         FmmComponentKind::Betareg { link } => {
+            if !(y > 0.0 && y < 1.0) {
+                return f64::NEG_INFINITY;
+            }
             let mu = inv_link(etas[0], *link).clamp(1e-12, 1.0 - 1e-12);
             let s = aux[0].clamp(-12.0, 12.0).exp();
             let a = (mu * s).max(1e-10);
             let b = ((1.0 - mu) * s).max(1e-10);
-            let yc = y.clamp(1e-12, 1.0 - 1e-12);
-            ln_gamma(s) - ln_gamma(a) - ln_gamma(b) + (a - 1.0) * yc.ln() + (b - 1.0) * (1.0 - yc).ln()
+            ln_gamma(s) - ln_gamma(a) - ln_gamma(b) + (a - 1.0) * y.ln() + (b - 1.0) * (1.0 - y).ln()
         }
         FmmComponentKind::Logit => {
             let yb = if y != 0.0 { 1.0 } else { 0.0 };
@@ -1041,14 +1045,16 @@ pub fn component_logpdf_obs(
                     yb * log_inv_link(z, *link) + (1.0 - yb) * log_1m_inv_link(z, *link)
                 }
                 FmmGlmFamily::Beta => {
+                    if !(y > 0.0 && y < 1.0) {
+                        return f64::NEG_INFINITY;
+                    }
                     let mu = inv_link(z, *link).clamp(1e-12, 1.0 - 1e-12);
                     let s = aux[0].clamp(-12.0, 12.0).exp();
                     let a = (mu * s).max(1e-10);
                     let b = ((1.0 - mu) * s).max(1e-10);
-                    let yc = y.clamp(1e-12, 1.0 - 1e-12);
                     ln_gamma(s) - ln_gamma(a) - ln_gamma(b)
-                        + (a - 1.0) * yc.ln()
-                        + (b - 1.0) * (1.0 - yc).ln()
+                        + (a - 1.0) * y.ln()
+                        + (b - 1.0) * (1.0 - y).ln()
                 }
                 FmmGlmFamily::Binomial => {
                     let k = binom_trials.as_ref().map(|v| v[i]).unwrap_or(1.0);
@@ -1113,7 +1119,7 @@ pub fn component_logpdf_obs(
         }
         FmmComponentKind::Tpoisson { ll } => {
             if y <= ll[i] {
-                return -1e12;
+                return f64::NEG_INFINITY;
             }
             let zc = etas[0].clamp(-50.0, 50.0);
             let mu = zc.exp();
@@ -1157,7 +1163,7 @@ pub fn component_logpdf_obs(
         }
         FmmComponentKind::Truncreg { ll, ul } => {
             if ll[i].is_some_and(|l| y <= l) || ul[i].is_some_and(|u| y >= u) {
-                return -1e12;
+                return f64::NEG_INFINITY;
             }
             let s2 = aux[0].max(lnvar_floor.exp());
             let sd = s2.sqrt();
@@ -1354,6 +1360,9 @@ fn component_logpdf_grad_obs(
             Some((vec![d_eta], vec![d_aux]))
         }
         FmmComponentKind::Betareg { link } => {
+            if !(y > 0.0 && y < 1.0) {
+                return Some((vec![0.0], vec![0.0]));
+            }
             let mu_raw = inv_link(etas[0], *link);
             let mu = mu_raw.clamp(1e-12, 1.0 - 1e-12);
             let sc = aux[0].clamp(-12.0, 12.0);
@@ -1424,6 +1433,9 @@ fn component_logpdf_grad_obs(
                     Some((vec![d_eta], Vec::new()))
                 }
                 FmmGlmFamily::Beta => {
+                    if !(y > 0.0 && y < 1.0) {
+                        return Some((vec![0.0], vec![0.0]));
+                    }
                     let mu_raw = inv_link(z, *link);
                     let mu = mu_raw.clamp(1e-12, 1.0 - 1e-12);
                     let sc = aux[0].clamp(-12.0, 12.0);
@@ -2154,11 +2166,17 @@ pub fn component_cdf_obs(
             }
         }
         FmmComponentKind::Betareg { link } => {
-            let mu = inv_link(etas[0], *link).clamp(1e-12, 1.0 - 1e-12);
-            let s = aux[0].clamp(-12.0, 12.0).exp();
-            let a = (mu * s).max(1e-10);
-            let b = ((1.0 - mu) * s).max(1e-10);
-            1.0 - ibetatail(a, b, y.clamp(1e-12, 1.0 - 1e-12)).unwrap_or(0.5)
+            if y <= 0.0 {
+                0.0
+            } else if y >= 1.0 {
+                1.0
+            } else {
+                let mu = inv_link(etas[0], *link).clamp(1e-12, 1.0 - 1e-12);
+                let s = aux[0].clamp(-12.0, 12.0).exp();
+                let a = (mu * s).max(1e-10);
+                let b = ((1.0 - mu) * s).max(1e-10);
+                1.0 - ibetatail(a, b, y).unwrap_or(0.5)
+            }
         }
         FmmComponentKind::Logit => {
             let p = inv_link(etas[0], FmmLink::Logit);
@@ -2225,9 +2243,15 @@ pub fn component_cdf_obs(
                 if y < 0.0 { 0.0 } else if y < 1.0 { 1.0 - p } else { 1.0 }
             }
             FmmGlmFamily::Beta => {
-                let mu = inv_link(etas[0], *link).clamp(1e-12, 1.0 - 1e-12);
-                let s = aux[0].clamp(-12.0, 12.0).exp();
-                1.0 - ibetatail((mu * s).max(1e-10), ((1.0 - mu) * s).max(1e-10), y.clamp(1e-12, 1.0 - 1e-12)).unwrap_or(0.5)
+                if y <= 0.0 {
+                    0.0
+                } else if y >= 1.0 {
+                    1.0
+                } else {
+                    let mu = inv_link(etas[0], *link).clamp(1e-12, 1.0 - 1e-12);
+                    let s = aux[0].clamp(-12.0, 12.0).exp();
+                    1.0 - ibetatail((mu * s).max(1e-10), ((1.0 - mu) * s).max(1e-10), y).unwrap_or(0.5)
+                }
             }
             FmmGlmFamily::Binomial => {
                 let n_tr = binom_trials.as_ref().map(|v| v[i]).unwrap_or(1.0).round().max(1.0);
@@ -3891,6 +3915,14 @@ fn eval_marginal_ll_only(
 /// Single-pass analytical Louis-identity gradient and/or per-observation unweighted scores
 /// in free optimization coordinates. Uses a local 1D scalar finite difference only for
 /// `Streg { dist: Gamma }` where censored `gammaptail` has no closed-form shape derivative.
+struct LouisEval {
+    ll: f64,
+    grad_free: Vec<f64>,
+    scores_free: Vec<Vec<f64>>,
+    g_u_total: Vec<f64>,
+    scores_u_full: Vec<Vec<f64>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn eval_louis_grad_or_scores(
     v: &[f64],
@@ -3903,7 +3935,7 @@ fn eval_louis_grad_or_scores(
     lc_z_scaled: &[Vec<Vec<f64>>],
     weights: &[f64],
     need_scores: bool,
-) -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+) -> LouisEval {
     let n = weights.len();
     let g = components.len();
     let k_full = map.k_full;
@@ -3924,6 +3956,11 @@ fn eval_louis_grad_or_scores(
         Vec::new()
     };
     let mut scores_out = if need_scores {
+        Vec::with_capacity(n)
+    } else {
+        Vec::new()
+    };
+    let mut scores_u_full = if need_scores {
         Vec::with_capacity(n)
     } else {
         Vec::new()
@@ -3994,6 +4031,7 @@ fn eval_louis_grad_or_scores(
             total_ll -= 1e12;
             if need_scores {
                 scores_out.push(vec![0.0; pf]);
+                scores_u_full.push(vec![0.0; k_full]);
             }
             continue;
         }
@@ -4177,6 +4215,7 @@ fn eval_louis_grad_or_scores(
                 g_tied_buf.clone()
             };
             scores_out.push(sf);
+            scores_u_full.push(g_u_obs.clone());
         }
     }
 
@@ -4199,7 +4238,13 @@ fn eval_louis_grad_or_scores(
     } else {
         g_tied_buf
     };
-    (total_ll, grad_free, scores_out)
+    LouisEval {
+        ll: total_ll,
+        grad_free,
+        scores_free: scores_out,
+        g_u_total,
+        scores_u_full,
+    }
 }
 
 /// Fast weighted total gradient and current marginal LL in free scaled coordinates.
@@ -4215,7 +4260,7 @@ fn eval_grad_and_ll(
     lc_z_scaled: &[Vec<Vec<f64>>],
     weights: &[f64],
 ) -> (f64, Vec<f64>) {
-    let (ll, grad, _) = eval_louis_grad_or_scores(
+    let ev = eval_louis_grad_or_scores(
         v,
         components,
         params,
@@ -4227,35 +4272,7 @@ fn eval_grad_and_ll(
         weights,
         false,
     );
-    (ll, grad)
-}
-
-/// Single-pass observation-level unweighted scores (`N x p_free`) via Louis identity.
-#[allow(clippy::too_many_arguments)]
-fn eval_obs_scores_free(
-    v: &[f64],
-    components: &[FmmComponentSpec],
-    params: &[FmmParamMeta],
-    map: &FmmParamMap,
-    lcbase: usize,
-    comp_x_scaled: &[Vec<Vec<f64>>],
-    iv_z_scaled: &[Option<Vec<Vec<f64>>>],
-    lc_z_scaled: &[Vec<Vec<f64>>],
-    weights: &[f64],
-) -> Vec<Vec<f64>> {
-    eval_louis_grad_or_scores(
-        v,
-        components,
-        params,
-        map,
-        lcbase,
-        comp_x_scaled,
-        iv_z_scaled,
-        lc_z_scaled,
-        weights,
-        true,
-    )
-    .2
+    (ev.ll, ev.grad_free)
 }
 
 /// Exact Hessian via central differences of analytical gradients when available (`2*p` passes),
@@ -4365,73 +4382,31 @@ fn eval_hessian(
     hmat
 }
 
-/// Exact covector pullback mapping gradients/scores from free coordinates `v_free`
-/// to posted Stata coordinates `theta_posted` (`J' * g_post = g_free`), without
-/// squaring condition numbers on small-scale variance parameters.
+/// Exact block-inverse covector transform mapping unconstrained scaled partial derivatives
+/// `g_u_full` (`k_full`) directly to posted Stata coordinates `g_post` (`k_full`).
+/// Because it operates on `g_u_full` before tying or constraint projection, `predict, scores`
+/// and `e(gradient)` match Stata's unconstrained partials even under `lcinvariant()`/`constraints()`.
 type Matrix2D = Vec<Vec<f64>>;
 
-struct FreeToPostedCovector {
-    k_full: usize,
-    pf: usize,
-    /// When `null_basis` is `None`: group multiplicity for `g_u_full[j] = g_free[tg] / count[tg]`.
-    tied_counts: Vec<usize>,
-    /// When `null_basis` is `Some`: thin QR of `L = expand_tied * null_basis` (`k_full x p_free`).
-    qr: Option<(Matrix2D, Matrix2D)>,
+struct UnscaledToPostedCovector {
     /// Precomputed inverse of local Cholesky Jacobian transpose for each `Ivregress` component.
     mvn_t_inv: Vec<Option<Matrix2D>>,
     u_full: Vec<f64>,
 }
 
-impl FreeToPostedCovector {
+impl UnscaledToPostedCovector {
     fn new(
         u_hat: &[f64],
         components: &[FmmComponentSpec],
         map: &FmmParamMap,
     ) -> Self {
         let k_full = map.k_full;
-        let pf = u_hat.len();
         let u_tied = expand_free_to_tied(u_hat, map);
         let mut u_full = vec![0.0; k_full];
         for (j, &tg) in map.full_to_tied.iter().enumerate() {
             u_full[j] = u_tied[tg];
         }
-        let mut tied_counts = vec![0usize; map.p_tied];
-        for &tg in &map.full_to_tied {
-            tied_counts[tg] += 1;
-        }
-        let qr = map.null_basis.as_ref().map(|nb| {
-            let mut q = vec![vec![0.0; pf]; k_full];
-            for j in 0..k_full {
-                let tg = map.full_to_tied[j];
-                for c in 0..pf {
-                    q[j][c] = nb[tg][c];
-                }
-            }
-            let mut r = vec![vec![0.0; pf]; pf];
-            for c in 0..pf {
-                for _pass in 0..2 {
-                    for prev in 0..c {
-                        let mut dot = 0.0;
-                        for row in 0..k_full {
-                            dot += q[row][prev] * q[row][c];
-                        }
-                        r[prev][c] += dot;
-                        for row in 0..k_full {
-                            q[row][c] -= dot * q[row][prev];
-                        }
-                    }
-                }
-                let norm: f64 = q.iter().map(|row| row[c] * row[c]).sum::<f64>().sqrt();
-                r[c][c] = norm;
-                if norm > 1e-14 {
-                    for row in &mut q {
-                        row[c] /= norm;
-                    }
-                }
-            }
-            (q, r)
-        });
-        let mvn_t_inv: Vec<Option<Vec<Vec<f64>>>> = components
+        let mvn_t_inv: Vec<Option<Matrix2D>> = components
             .iter()
             .enumerate()
             .map(|(c, comp)| {
@@ -4490,51 +4465,18 @@ impl FreeToPostedCovector {
                 invert_matrix(&jt).ok()
             })
             .collect();
-        Self {
-            k_full,
-            pf,
-            tied_counts,
-            qr,
-            mvn_t_inv,
-            u_full,
-        }
+        Self { mvn_t_inv, u_full }
     }
 
-    fn apply(
+    fn apply_u_full(
         &self,
-        g_free: &[f64],
+        g_u: &[f64],
         components: &[FmmComponentSpec],
         params: &[FmmParamMeta],
         map: &FmmParamMap,
         lcbase: usize,
     ) -> Vec<f64> {
-        let mut g_u = vec![0.0; self.k_full];
-        if let Some((ref q, ref r)) = self.qr {
-            let mut y = vec![0.0; self.pf];
-            for i in 0..self.pf {
-                let mut s = g_free[i];
-                for k in 0..i {
-                    s -= r[k][i] * y[k];
-                }
-                if r[i][i].abs() > 1e-14 {
-                    y[i] = s / r[i][i];
-                }
-            }
-            for row in 0..self.k_full {
-                let mut s = 0.0;
-                for (c, &yc) in y.iter().enumerate() {
-                    s += q[row][c] * yc;
-                }
-                g_u[row] = s;
-            }
-        } else {
-            for (j, &tg) in map.full_to_tied.iter().enumerate() {
-                let cnt = self.tied_counts[tg].max(1) as f64;
-                g_u[j] = g_free[tg] / cnt;
-            }
-        }
-
-        let mut g_post = g_u.clone();
+        let mut g_post = g_u.to_vec();
         // Latent class probability linear blocks
         for (c, idxs) in map.lc_full_idx.iter().enumerate() {
             if c == lcbase || idxs.is_empty() {
@@ -6067,7 +6009,19 @@ pub fn fit_fmm(
                 }
             }
             let (a_inv, rank) = sym_pinv_rank(&neg_h);
-            let scores_free = eval_obs_scores_free(&u_hat, &components, &params, &map, opts.lcbase, &comp_x_scaled, &iv_z_scaled, &lc_z_scaled, &weights);
+            let louis = eval_louis_grad_or_scores(
+                &u_hat,
+                &components,
+                &params,
+                &map,
+                opts.lcbase,
+                &comp_x_scaled,
+                &iv_z_scaled,
+                &lc_z_scaled,
+                &weights,
+                true,
+            );
+            let scores_free = louis.scores_free;
 
             let v_free = match &opts.vce {
                 VceMode::Oim | VceMode::Ols => a_inv.clone(),
@@ -6154,12 +6108,14 @@ pub fn fit_fmm(
             }
             let v_mb = mat_mul(&mat_mul(&jac, &a_inv), &jt);
             let v_post = mat_mul(&mat_mul(&jac, &v_free), &jt);
-            let covector = FreeToPostedCovector::new(&u_hat, &components, &map);
-            let scores_post: Vec<Vec<f64>> = scores_free
+            let covector = UnscaledToPostedCovector::new(&u_hat, &components, &map);
+            let scores_post: Vec<Vec<f64>> = louis
+                .scores_u_full
                 .iter()
-                .map(|sf| covector.apply(sf, &components, &params, &map, opts.lcbase))
+                .map(|gu| covector.apply_u_full(gu, &components, &params, &map, opts.lcbase))
                 .collect();
-            let g_post = covector.apply(&grad_free, &components, &params, &map, opts.lcbase);
+            let g_post = covector.apply_u_full(&louis.g_u_total, &components, &params, &map, opts.lcbase);
+            let _ = grad_free;
             (v_post, v_mb, v_free, a_inv, scores_free, scores_post, rank, g_post)
         };
 
@@ -6210,6 +6166,7 @@ pub fn fit_fmm(
         lcprob_z,
         lcprob_names,
         lcprob_terms: Vec::new(),
+        dataset_col_names: Vec::new(),
         lcprob_has_cons,
         global_lcprob,
         params,
@@ -7552,5 +7509,112 @@ mod tests {
         } else {
             panic!("expected Intreg");
         }
+        assert!(back.components[0].x_terms.is_empty());
+        assert!(back.lcprob_terms.is_empty());
+        assert!(back.dataset_col_names.is_empty());
+    }
+
+    #[test]
+    fn out_of_support_returns_neg_inf_and_zero_weight() {
+        let tp = mk_test_comp(0, FmmComponentKind::Tpoisson { ll: vec![0.0] }, vec![0.0], vec![vec![1.0]], vec!["_cons".into()], true);
+        assert_eq!(component_logpdf_obs(&tp, 0, &[0.5], &[], -30.0), f64::NEG_INFINITY);
+
+        let tr = mk_test_comp(0, FmmComponentKind::Truncreg { ll: vec![Some(0.0); 2], ul: vec![Some(5.0); 2] }, vec![0.0, 5.0], vec![vec![1.0]; 2], vec!["_cons".into()], true);
+        assert_eq!(component_logpdf_obs(&tr, 0, &[2.0], &[1.0], -30.0), f64::NEG_INFINITY);
+        assert_eq!(component_logpdf_obs(&tr, 1, &[2.0], &[1.0], -30.0), f64::NEG_INFINITY);
+
+        let br = mk_test_comp(0, FmmComponentKind::Betareg { link: FmmLink::Logit }, vec![0.0, 1.0], vec![vec![1.0]; 2], vec!["_cons".into()], true);
+        assert_eq!(component_logpdf_obs(&br, 0, &[0.0], &[1.0], -30.0), f64::NEG_INFINITY);
+        assert_eq!(component_logpdf_obs(&br, 1, &[0.0], &[1.0], -30.0), f64::NEG_INFINITY);
+
+        let gb = mk_test_comp(0, FmmComponentKind::Glm { family: FmmGlmFamily::Beta, link: FmmLink::Logit, binom_trials: None, nb_const_disp: false }, vec![0.0, 1.0], vec![vec![1.0]; 2], vec!["_cons".into()], true);
+        assert_eq!(component_logpdf_obs(&gb, 0, &[0.0], &[1.0], -30.0), f64::NEG_INFINITY);
+        assert_eq!(component_logpdf_obs(&gb, 1, &[0.0], &[1.0], -30.0), f64::NEG_INFINITY);
+
+        // Uncovered y = 0 in (pointmass, value(1)) + (tpoisson, ll(0)) must give obs_ll = -Inf, not -1e12
+        let comps = vec![
+            mk_test_comp(0, FmmComponentKind::Pointmass { value: 1 }, vec![0.0], vec![vec![]], vec![], false),
+            mk_test_comp(1, FmmComponentKind::Tpoisson { ll: vec![0.0] }, vec![0.0], vec![vec![1.0]], vec!["_cons".into()], true),
+        ];
+        let opts = mk_test_opts(LcInvariant::default(), VceMode::Oim, Vec::new());
+        let zmat = vec![vec![1.0]];
+        let znames = vec!["_cons".to_string()];
+        let w = vec![1.0];
+        let (params, map, cxs, izs, lzs, _) =
+            build_params_and_map(&comps, &zmat, &znames, true, false, &opts, &w).unwrap();
+        let (_, obs_ll, _, _) = eval_marginal_ll(&vec![0.0; map.p_free], &comps, &params, &map, 0, &cxs, &izs, &lzs, &w);
+        assert!(obs_ll[0].is_infinite() && obs_ll[0].is_sign_negative(), "expected -Inf, got {}", obs_ll[0]);
+    }
+
+    #[test]
+    fn scores_and_gradient_under_lcinvariant_are_unconstrained_partials() {
+        let mut rng = Mt64::new(808);
+        let n = 120usize;
+        let mut y = Vec::with_capacity(n);
+        let mut x = Vec::with_capacity(n);
+        for i in 0..n {
+            let x1 = test_norm_draw(&mut rng);
+            let mu = if i < n / 2 { -3.0 + 0.3 * x1 } else { 3.0 + 1.8 * x1 };
+            y.push(mu + 0.5 * test_norm_draw(&mut rng));
+            x.push(vec![x1, 1.0]);
+        }
+        let r = fit_fmm(
+            vec![
+                mk_test_comp(0, FmmComponentKind::Regress, y.clone(), x.clone(), vec!["x1".into(), "_cons".into()], true),
+                mk_test_comp(1, FmmComponentKind::Regress, y, x.clone(), vec!["x1".into(), "_cons".into()], true),
+            ],
+            vec![vec![1.0]; n],
+            vec!["_cons".into()],
+            true,
+            false,
+            mk_test_opts(LcInvariant { coef: true, ..LcInvariant::default() }, VceMode::Oim, Vec::new()),
+            vec![true; n],
+            vec![1.0; n],
+            None,
+            None,
+            None,
+            None,
+            false,
+            &mut rng,
+            true,
+        )
+        .unwrap();
+
+        // Class 1 slope = index 1, Class 2 slope = index 4 (both tied at MLE)
+        assert!((r.b[1] - r.b[4]).abs() < 1e-10, "slopes must be tied");
+        // Sum of unconstrained obs_scores equals posted gradient
+        for j in 0..r.b.len() {
+            let s: f64 = r.obs_scores.iter().map(|row| row[j]).sum();
+            assert!((s - r.gradient[j]).abs() < 1e-6 * (1.0 + r.gradient[j].abs()), "j={j}: {s} vs {}", r.gradient[j]);
+        }
+        // Individual observation scores for tied slope MUST differ by posterior class responsibility
+        let max_diff = r
+            .obs_scores
+            .iter()
+            .map(|row| (row[1] - row[4]).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_diff > 0.1, "expected distinct per-class slope scores, got max_diff={max_diff}");
+        // Sum of class-1 and class-2 slope gradients vanishes at the constrained MLE (up to optimizer nrtol)
+        assert!((r.gradient[1] + r.gradient[4]).abs() < 1e-3 * (1.0 + r.gradient[1].abs()), "sum of tied gradients should be ~0: {} + {}", r.gradient[1], r.gradient[4]);
+        // Individually, gradient[1] is nonzero and matches direct posted-space FD wrt theta[1]
+        let eval_posted = |theta: &[f64]| -> f64 {
+            let p1 = invlogit(-theta[0]);
+            let p2 = 1.0 - p1;
+            let mut tot = 0.0;
+            for i in 0..n {
+                let lf1 = component_logpdf_obs(&r.components[0], i, &[theta[1] * x[i][0] + theta[2]], &[theta[3]], -40.0);
+                let lf2 = component_logpdf_obs(&r.components[1], i, &[theta[4] * x[i][0] + theta[5]], &[theta[6]], -40.0);
+                tot += log_sum_exp(&[p1.ln() + lf1, p2.ln() + lf2]);
+            }
+            tot
+        };
+        let h = 1e-6;
+        let mut tp = r.b.clone();
+        let mut tm = r.b.clone();
+        tp[1] += h;
+        tm[1] -= h;
+        let fd1 = (eval_posted(&tp) - eval_posted(&tm)) / (2.0 * h);
+        assert!(fd1.abs() > 1.0, "expected substantial unconstrained partial at constrained MLE, got {fd1}");
+        assert!((r.gradient[1] - fd1).abs() < 1e-3 * (1.0 + fd1.abs()), "grad[1]={} fd={fd1}", r.gradient[1]);
     }
 }

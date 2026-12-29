@@ -50,7 +50,7 @@ For observation `i` with `g` latent classes, the marginal log-likelihood is
 
 where class probabilities follow multinomial logit with `gamma_{base} = 0`. Default `lcbase()` is `1` in standard syntax; in hybrid syntax it is the first component without `lcprob()`, or `1` if every component specifies `lcprob()` (ignoring the base component's `lcprob()`).
 
-Parameter invariance `lcinvariant(...)` accepts `none` (default), `cons`, `coef`, `errvar`, `scale`, and `all`. Linear constraints from `constraints()` are applied via nullspace projection and recorded in `e(Cns)`.
+Parameter invariance `lcinvariant(...)` accepts `none` (default), `cons`, `coef`, `errvar`, `scale`, and `all`. Linear constraints from `constraints()` are applied via nullspace projection and recorded in `e(Cns)`. Supported constraints cover linear combinations of coefficients, intercepts, log-scale parameters, and the first cutpoint, plus positive constant or proportionality constraints on Gaussian error variances (`var(e.*)`); unsupported nonlinear auxiliary constraints fail with `r(198)`.
 
 Starting values (`startvalues()`) support `factor` (default), `classid varname`, `classpr varlist`, `randomid [, draws(#) seed(#)]`, `randompr [, draws(#) seed(#)]`, `jitter [#c [#v], draws(#) seed(#)]`, and `zero`, followed by EM refinement (`emopts()`, default 20 iterations, `tolerance(1e-4)`, `ltolerance(1e-6)`) and full marginal likelihood maximization.
 
@@ -58,7 +58,7 @@ Starting values (`startvalues()`) support `factor` (default), `classid varname`,
 
 - `fmm [, display_options]` replays stored `fmm` results and updates `r(table)`.
 - `predict [type] {stub* | newvars} [if] [in] [, stat options]` supports `mu` (default), `eta`, `density`, `distribution` (disallowed for `mlogit`), `survival` (`streg` only), `classpr`, `classposteriorpr` (abbrev. `classposterior`), and `scores`, with options `marginal` (`mu`/`density`), `pmarginal` (`mu`), `nooffset`, `outcome(depvar [#])`, and `class(# | #.lclabel)`.
-- `margins` supports `mu`, `eta`, and `classpr`; rejects `density`, `distribution`, `survival`, `classposteriorpr`, and `scores` with `r(198)`.
+- `margins [marginlist] [if] [in] [, options]` supports `mu`, `eta`, and `classpr`, factor `marginlist` variables, `[if]`/`[in]` sample restrictions, multi-variable `dydx(varlist)`, repeatable multi-binding `at(...)`, `nooffset`, `nose`, `post`, and `level(#)`; rejects `density`, `distribution`, `survival`, `classposteriorpr`, `scores`, and unsupported terms/options with `r(198)`.
 - `estat eform [eqnamelist] [, level(#) display_options]` reports exponentiated coefficients, delta-method SEs `exp(b)*se`, and `[exp(ll), exp(ul)]` with command-appropriate titles (`Odds ratio`, `RRR`, `IRR`, `Haz. ratio`, `Time ratio`, or `exp(b)`).
 - `estat lcmean [, nose post display_options]` computes marginal expected values per non-`pointmass` class (per outcome level for `ologit`/`oprobit`/`mlogit`), stores `r(N)`, `r(title)`, `r(b)`, `r(V)`, `r(table)`, and optionally posts `e()`.
 - `estat lcprob [, classpr|classposteriorpr nose post display_options]` computes marginal prior or posterior class probabilities with logit-transformed CIs, stores `r(N)`, `r(title)`, `r(b)`, `r(V)`, `r(table)`, and optionally posts `e()` with `e(classposteriorpr)`.
