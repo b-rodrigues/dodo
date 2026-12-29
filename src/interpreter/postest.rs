@@ -18479,7 +18479,6 @@ impl Interpreter {
                 let snap = entry.to_snapshot();
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
-                self.last_regression = None;
                 self.e_sample = None;
                 Ok(())
             }
@@ -19130,7 +19129,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
-            erm: self.last_erm.clone(),
+            erm: self.active_erm().ok(),
         }
     }
 
@@ -19251,15 +19250,24 @@ impl SterEntry {
             m.col_eqs = sm.col_eqs.clone();
             e_matrices.insert(sm.name.clone(), m);
         }
+        let erm_model: Option<crate::erm::ErmFittedModel> = self.erm.clone().map(Into::into);
+        let (regression, b_coefs, se_coefs) = if let Some(ref em) = erm_model {
+            let comp = super::erm_cmds::build_companion_regression(em);
+            let bc = comp.coef_map();
+            let sc = comp.se_map();
+            (Some(comp), Some(bc), Some(sc))
+        } else {
+            (None, None, None)
+        };
         StoredEclass {
             e_results,
             e_matrices,
-            b_coefs: None,
-            se_coefs: None,
-            regression: None,
+            b_coefs,
+            se_coefs,
+            regression,
             e_sample: None,
             bayes: None,
-            erm: self.erm.clone().map(Into::into),
+            erm: erm_model,
         }
     }
 }

@@ -372,6 +372,22 @@ fn parse_rhs_varlist(ds: &Dataset, rhs: &str, rows: &[usize]) -> Result<(Vec<Rhs
                     atoms: vec![RhsAtom::Cont { col: c, name: canon }],
                 });
             }
+        } else if tok.split_once('.').is_some_and(|(_, pat)| {
+            pat.contains('*')
+                || pat.contains('?')
+                || pat.contains('-')
+                || pat.eq_ignore_ascii_case("_all")
+        }) {
+            let (prefix, pat) = tok.split_once('.').unwrap();
+            let cols = expand_varlist_columns(ds, pat)
+                .map_err(|e| rc_err(111, e))?;
+            for c in cols {
+                let a = parse_rhs_atom(ds, &format!("{prefix}.{}", ds.variables[c].name), rows)?;
+                if !raw_cols.contains(&c) {
+                    raw_cols.push(c);
+                }
+                out.push(RhsFactorTerm { atoms: vec![a] });
+            }
         } else {
             let a = parse_rhs_atom(ds, tok, rows)?;
             let c = match &a {
@@ -395,7 +411,7 @@ fn expand_terms_to_design(
     eq_name: &str,
     rhs_terms: &[RhsFactorTerm],
     noconstant: bool,
-    treat_interact: Option<(usize, &str, &[f64])>,
+    treat_interact: Option<(usize, &str, &[f64], bool)>,
     value_label_maps: &HashMap<String, HashMap<i64, String>>,
 ) -> (Vec<ErmTerm>, Vec<ErmParamDisplay>) {
     let mut terms = Vec::new();
@@ -548,10 +564,11 @@ fn expand_terms_to_design(
         }
     };
 
+    let extra_treat = treat_interact.map(|(c, n, l, _)| (c, n, l));
     for ft in rhs_terms {
-        expand_single(ft, treat_interact, &mut terms, &mut displays);
+        expand_single(ft, extra_treat, &mut terms, &mut displays);
     }
-    if let Some((tcol, tname, tlevels)) = treat_interact {
+    if let Some((tcol, tname, tlevels, true)) = treat_interact {
         // Treatment-specific intercepts `ibn.t`
         for &lv in tlevels {
             let lbl = fmt_val(tname, lv);
@@ -597,7 +614,7 @@ fn parse_bound_spec(ds: &Dataset, tok: &str) -> Result<Option<BoundSpec>, String
 
 /// Build a synthetic `FittedRegression` matching an `ErmFittedModel`'s `e(b)` and `e(V)`
 /// so existing `test`, `lincom`, `nlcom`, `estimates table`, etc. operate seamlessly.
-fn build_companion_regression(model: &ErmFittedModel, ds: &Dataset) -> FittedRegression {
+pub(super) fn build_companion_regression(model: &ErmFittedModel) -> FittedRegression {
     let p = model.b.len();
     let main_name = &model.equations[model.main_idx].name;
     let depvar_col = model.equations[model.main_idx].depvar_col;
@@ -622,7 +639,6 @@ fn build_companion_regression(model: &ErmFittedModel, ds: &Dataset) -> FittedReg
     extra_e.insert("cmd".to_string(), Cell::String(model.cmd.as_str().to_string()));
     extra_e.insert("estat_cmd".to_string(), Cell::String("erm_estat".to_string()));
     extra_e.insert("cmdline".to_string(), Cell::String(model.cmdline.clone()));
-    let _ = ds;
     FittedRegression {
         kind: ModelKind::Mlogit, // preserves exact `eq:name` param names without appending `_cons`
         depvar_col,
@@ -935,7 +951,7 @@ fn display_erm_model(model: &ErmFittedModel, level: f64, coeflegend: bool) {
 // ---------------------------------------------------------------------------
 
 impl Interpreter {
-    fn active_erm(&self) -> Result<ErmFittedModel, String> {
+    pub(super) fn active_erm(&self) -> Result<ErmFittedModel, String> {
         let model = self
             .last_erm
             .as_ref()
@@ -1698,7 +1714,7 @@ impl Interpreter {
 
         // Determine treatment levels & PO factors
         let mut treatment: Option<ErmTreatmentInfo> = None;
-        let mut main_treat_interact: Option<(usize, String, Vec<f64>)> = None;
+        let mut main_treat_interact: Option<(usize, String, Vec<f64>, bool)> = None;
         let mut main_cut_treat: Option<(usize, String, Vec<f64>)> = None;
         let mut po_factors: Vec<ErmPoFactor> = Vec::new();
         if let Some((tcol, tname, _is_endog, nomain, nointeract, nocutsinteract, povar, pocorr, _)) = treat_raw.clone() {
@@ -1712,14 +1728,10 @@ impl Interpreter {
                     varies_corr: pocorr,
                 });
             }
-            if !nointeract && !nomain {
-                if cmd.is_oprobit() {
-                    main_treat_interact = Some((tcol, tname.clone(), levels.clone()));
-                    if !nocutsinteract {
-                        main_cut_treat = Some((tcol, tname.clone(), levels.clone()));
-                    }
-                } else {
-                    main_treat_interact = Some((tcol, tname.clone(), levels.clone()));
+            if !nointeract {
+                main_treat_interact = Some((tcol, tname.clone(), levels.clone(), !nomain));
+                if cmd.is_oprobit() && !nomain && !nocutsinteract {
+                    main_cut_treat = Some((tcol, tname.clone(), levels.clone()));
                 }
             } else if !nomain && nointeract {
                 // Add i.t to main equation
@@ -1891,8 +1903,9 @@ impl Interpreter {
         }
         let ti_ref = main_treat_interact
             .as_ref()
-            .map(|(c, n, l)| (*c, n.as_str(), l.as_slice()));
-        let main_eff_nocons = main_nocons || main_kind == ErmEqKind::Oprobit || ti_ref.is_some();
+            .map(|(c, n, l, emit_ic)| (*c, n.as_str(), l.as_slice(), *emit_ic));
+        let main_eff_nocons =
+            main_nocons || main_kind == ErmEqKind::Oprobit || main_treat_interact.as_ref().is_some_and(|x| x.3);
         let (mut main_terms, mut main_displays) = expand_terms_to_design(
             ds,
             &main_dep_name,
@@ -1904,7 +1917,7 @@ impl Interpreter {
         // For eoprobit with treatment interactions:
         // - with treatment-specific cutpoints, drop all `ibn.t` intercepts;
         // - with `nocutsinteract`, drop only the base treatment intercept (`i.t`) so shared cuts identify the model.
-        if main_kind == ErmEqKind::Oprobit && main_treat_interact.is_some() {
+        if main_kind == ErmEqKind::Oprobit && main_treat_interact.as_ref().is_some_and(|x| x.3) {
             let drop_all_cons = main_cut_treat.is_some();
             let mut dropped_first_cons = false;
             let keep: Vec<bool> = main_displays
@@ -2037,7 +2050,7 @@ impl Interpreter {
         };
         let model = fit_erm(ds, input)?;
         let (b_mat, v_mat, vmb_mat, r_tbl) = build_erm_matrices(&model, level);
-        let companion = build_companion_regression(&model, ds);
+        let companion = build_companion_regression(&model);
 
         // Populate e() and r(table)
         self.e_results.clear();
@@ -2367,7 +2380,6 @@ impl Interpreter {
         };
 
         let ds_ref = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
-        let (spec, scores) = self.parse_erm_predict_opts(&model, ds_ref, options)?;
         let n_rows = ds_ref.row_count();
         let (r_lo, r_hi) = if let Some(ref range) = quals.in_range {
             let (s, e) = parse_in_range(range, n_rows)?;
@@ -2375,23 +2387,52 @@ impl Interpreter {
         } else {
             (0, n_rows)
         };
+        let is_scores_req = split_erm_option_tokens(options)
+            .iter()
+            .any(|t| matches!(t.to_ascii_lowercase().as_str(), "scores" | "score"));
+        let model = if is_scores_req {
+            model
+        } else {
+            model.rebind_to_dataset(ds_ref)?
+        };
+        let (spec, scores) = self.parse_erm_predict_opts(&model, ds_ref, options)?;
 
         if scores {
+            if model.sample_mask.is_empty() || model.sample_rows.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
             let p_dim = model.theta.len();
             let stub = var_tokens[0].trim_end_matches('*');
             let new_names: Vec<String> = if var_tokens.len() == 1 && var_tokens[0].ends_with('*') {
                 (1..=p_dim).map(|k| format!("{stub}{k}")).collect()
             } else {
+                if var_tokens.len() < p_dim {
+                    return Err(rc_err(
+                        102,
+                        format!("too few variables specified; {p_dim} required for scores"),
+                    ));
+                }
+                if var_tokens.len() > p_dim {
+                    return Err(rc_err(
+                        103,
+                        format!("too many variables specified; {p_dim} allowed for scores"),
+                    ));
+                }
                 var_tokens.iter().map(|s| (*s).to_string()).collect()
             };
-            let n_emit = new_names.len().min(p_dim);
-            let mut cols_data = vec![vec![Cell::Missing; n_rows]; n_emit];
+            let mut cols_data = vec![vec![Cell::Missing; n_rows]; p_dim];
             if model.obs_scores_theta.len() == model.sample_rows.len() {
                 for (s_idx, &r) in model.sample_rows.iter().enumerate() {
-                    if r < r_lo || r >= r_hi {
+                    if r < r_lo || r >= r_hi || r >= n_rows {
                         continue;
                     }
-                    for (j, col) in cols_data.iter_mut().enumerate().take(n_emit) {
+                    if let Some(ref cond) = quals.condition {
+                        let env = self.row_env(ds_ref, r);
+                        if !evaluate(cond, &env)?.truthy() {
+                            continue;
+                        }
+                    }
+                    for (j, col) in cols_data.iter_mut().enumerate().take(p_dim) {
                         let v = model.obs_scores_theta[s_idx][j];
                         col[r] = if v.is_finite() { Cell::Number(v) } else { Cell::Missing };
                     }
@@ -2399,14 +2440,23 @@ impl Interpreter {
             } else if !model.panel_scores_theta.is_empty() {
                 for (p_idx, pan) in model.panels.iter().enumerate() {
                     let r = model.sample_rows[pan[0]];
-                    for (j, col) in cols_data.iter_mut().enumerate().take(n_emit) {
+                    if r < r_lo || r >= r_hi || r >= n_rows {
+                        continue;
+                    }
+                    if let Some(ref cond) = quals.condition {
+                        let env = self.row_env(ds_ref, r);
+                        if !evaluate(cond, &env)?.truthy() {
+                            continue;
+                        }
+                    }
+                    for (j, col) in cols_data.iter_mut().enumerate().take(p_dim) {
                         let v = model.panel_scores_theta[p_idx][j];
                         col[r] = if v.is_finite() { Cell::Number(v) } else { Cell::Missing };
                     }
                 }
             }
             let ds = self.dataset.as_mut().unwrap();
-            for (nm, data) in new_names.into_iter().take(n_emit).zip(cols_data) {
+            for (nm, data) in new_names.into_iter().take(p_dim).zip(cols_data) {
                 if let Some(c) = ds.variable_index(&nm) {
                     return Err(rc_err(110, format!("variable {nm} already defined (col {c})")));
                 }
@@ -2553,7 +2603,13 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| rc_err(3, "no data in memory"))?;
-        let n_obs = model.sample_rows.len();
+        if model.sample_mask.is_empty() || model.sample_rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let model = model.rebind_to_dataset(ds)?;
+        let n_obs = model.n_obs;
+        let is_fw = model.wtype.as_deref().is_some_and(|w| w.eq_ignore_ascii_case("fweight"))
+            && model.obs_weights.len() == model.sample_rows.len();
         if !quiet {
             println!("Estimation sample {}                Number of obs = {n_obs}", model.cmd.as_str());
             println!("    Variable        Mean    Std. dev.       Min        Max");
@@ -2561,7 +2617,7 @@ impl Interpreter {
         let mut seen = std::collections::HashSet::new();
         let mut cols = Vec::new();
         let mut push_col = |c: usize| {
-            if seen.insert(c) {
+            if c < ds.variables.len() && seen.insert(c) {
                 cols.push(c);
             }
         };
@@ -2583,23 +2639,31 @@ impl Interpreter {
         if !quiet {
             for col in cols {
                 let name = &ds.variables[col].name;
-                let vals: Vec<f64> = model
+                let pairs: Vec<(f64, f64)> = model
                     .sample_rows
                     .iter()
-                    .filter_map(|&r| ds.rows[r][col].as_number())
+                    .enumerate()
+                    .filter_map(|(si, &r)| {
+                        if r >= ds.rows.len() {
+                            return None;
+                        }
+                        let v = ds.rows[r][col].as_number()?;
+                        let w = if is_fw { model.obs_weights[si] } else { 1.0 };
+                        Some((v, w))
+                    })
                     .collect();
-                if vals.is_empty() {
+                if pairs.is_empty() {
                     continue;
                 }
-                let nf = vals.len() as f64;
-                let mean = vals.iter().sum::<f64>() / nf;
-                let sd = if vals.len() > 1 {
-                    (vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt()
+                let wsum: f64 = pairs.iter().map(|&(_, w)| w).sum();
+                let mean = pairs.iter().map(|&(v, w)| w * v).sum::<f64>() / wsum;
+                let sd = if wsum > 1.0 {
+                    (pairs.iter().map(|&(v, w)| w * (v - mean).powi(2)).sum::<f64>() / (wsum - 1.0)).sqrt()
                 } else {
                     0.0
                 };
-                let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
-                let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let min = pairs.iter().map(|&(v, _)| v).fold(f64::INFINITY, f64::min);
+                let max = pairs.iter().map(|&(v, _)| v).fold(f64::NEG_INFINITY, f64::max);
                 println!(
                     "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
                     name,
@@ -2615,11 +2679,18 @@ impl Interpreter {
 
     fn exec_estat_teffects_erm(&mut self, opts_part: &str, quiet: bool) -> Result<(), String> {
         let model = self.active_erm()?;
+        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        if model.sample_mask.is_empty()
+            || model.sample_rows.is_empty()
+            || model.sample_rows.iter().any(|&r| r >= ds.rows.len())
+        {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let model = model.rebind_to_dataset(ds)?;
         let trt = model
             .treatment
             .clone()
             .ok_or_else(|| rc_err(198, "estat teffects requires a model fit with entreat() or extreat()"))?;
-        let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
 
         let mut mode = "ate";
         let mut tlevels_req: Option<Vec<f64>> = None;
@@ -2695,7 +2766,18 @@ impl Interpreter {
         } else {
             vec![true; n_s]
         };
-        let n_sub: usize = sub_mask.iter().filter(|&&b| b).count();
+        let is_fw = model.wtype.as_deref().is_some_and(|w| w.eq_ignore_ascii_case("fweight"))
+            && model.obs_weights.len() == n_s;
+        let n_sub: usize = if is_fw {
+            sub_mask
+                .iter()
+                .enumerate()
+                .filter_map(|(si, &b)| if b { Some(model.obs_weights[si]) } else { None })
+                .sum::<f64>()
+                .round() as usize
+        } else {
+            sub_mask.iter().filter(|&&b| b).count()
+        };
         if n_sub == 0 {
             return Err(rc_err(2000, "subpopulation is empty"));
         }
@@ -2986,6 +3068,7 @@ impl Interpreter {
     pub(super) fn exec_margins_erm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let model = self.active_erm()?;
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
+        let model = model.rebind_to_dataset(ds)?;
         let (main_part, opts_part) = split_comma(rest.trim());
         let (mlist_str, quals) = split_qualifiers(main_part)?;
 
@@ -2993,7 +3076,7 @@ impl Interpreter {
         let mut at_specs: Vec<Vec<(usize, String, String)>> = Vec::new();
         let mut predict_specs_raw: Vec<String> = Vec::new();
         let mut over_vars: Vec<(usize, String)> = Vec::new();
-        let mut dydx_vars: Vec<(usize, String, bool)> = Vec::new(); // (col, name, is_factor)
+        let mut dydx_raw: Vec<String> = Vec::new();
         let mut subpop_str: Option<String> = None;
         let mut is_uncond = false;
         let mut noesample = false;
@@ -3035,49 +3118,7 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&tok, &["dydx"]) {
                 for raw_v in split_names(&inner) {
-                    let (explicit_fac, explicit_cont, vn) = if let Some((pref, v)) = raw_v.split_once('.') {
-                        let pl = pref.to_ascii_lowercase();
-                        if pl == "c" {
-                            (false, true, v.trim())
-                        } else if pl == "i" || pl.starts_with('r') || pl.starts_with("ib") {
-                            (true, false, v.trim())
-                        } else {
-                            return Err(rc_err(198, format!("unsupported dydx() term '{raw_v}'")));
-                        }
-                    } else {
-                        (false, false, raw_v.trim())
-                    };
-                    let col = ds
-                        .column_index(vn)
-                        .map_err(|_| rc_err(111, format!("variable {vn} not found")))?;
-                    let canon = ds.variables[col].name.clone();
-                    let is_fac = if explicit_fac {
-                        true
-                    } else if explicit_cont {
-                        false
-                    } else {
-                        let main_terms = &model.equations[model.main_idx].terms;
-                        let mut saw_ind = false;
-                        let mut saw_var = false;
-                        for t in main_terms {
-                            match t {
-                                ErmTerm::Ind { col: tc, .. } if *tc == col => saw_ind = true,
-                                ErmTerm::Var(tc) if *tc == col => saw_var = true,
-                                ErmTerm::Prod(ps) => {
-                                    for p in ps {
-                                        match p {
-                                            ErmTerm::Ind { col: tc, .. } if *tc == col => saw_ind = true,
-                                            ErmTerm::Var(tc) if *tc == col => saw_var = true,
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        saw_ind && !saw_var
-                    };
-                    dydx_vars.push((col, canon, is_fac));
+                    dydx_raw.push(raw_v);
                 }
             } else if let Some(inner) = parse_paren_option(&tok, &["predict", "pred"]) {
                 predict_specs_raw.push(inner);
@@ -3136,46 +3177,7 @@ impl Interpreter {
             }
         }
 
-        // Parse marginlist: one or more space-separated `r.var`, `r(0 1).var`, `i(0 1).var`, `var`
-        let mut margin_vars: Vec<(usize, String, Vec<f64>, bool)> = Vec::new();
-        for mtok in split_erm_option_tokens(mlist_str.trim()) {
-            if let Some((op, vn)) = mtok.split_once('.') {
-                let col = ds
-                    .column_index(vn.trim())
-                    .map_err(|_| rc_err(111, format!("variable {} not found", vn.trim())))?;
-                let canon = ds.variables[col].name.clone();
-                let op_low = op.trim().to_ascii_lowercase();
-                let is_r = op_low.starts_with('r');
-                if is_r {
-                    has_contrast = true;
-                }
-                let levels = if let Some(l_pos) = op_low.find('(') {
-                    let r_pos = op_low.find(')').unwrap_or(op_low.len());
-                    op_low[l_pos + 1..r_pos]
-                        .split_whitespace()
-                        .map(|s| s.parse::<f64>().map_err(|_| rc_err(198, format!("invalid level '{s}' in {mtok}"))))
-                        .collect::<Result<Vec<f64>, String>>()?
-                } else {
-                    sorted_unique_levels(ds, col, &model.sample_rows)
-                };
-                if levels.is_empty() {
-                    return Err(rc_err(2000, format!("no levels found for {canon}")));
-                }
-                margin_vars.push((col, canon, levels, is_r));
-            } else {
-                let col = ds
-                    .column_index(&mtok)
-                    .map_err(|_| rc_err(111, format!("variable {mtok} not found")))?;
-                let canon = ds.variables[col].name.clone();
-                let levels = sorted_unique_levels(ds, col, &model.sample_rows);
-                if levels.is_empty() {
-                    return Err(rc_err(2000, format!("no levels found for {canon}")));
-                }
-                margin_vars.push((col, canon, levels, false));
-            }
-        }
-
-        // Parse predict() specs (default = single default ASF prediction on main eq)
+        // Parse predict() specs before resolving margin_vars / dydx_raw
         let pred_specs: Vec<ErmPredictSpec> = if predict_specs_raw.is_empty() {
             vec![ErmPredictSpec {
                 stat: ErmPredStat::Default,
@@ -3243,6 +3245,179 @@ impl Interpreter {
         if n_sub_total == 0 {
             return Err(rc_err(2000, "subpopulation is empty"));
         }
+        let is_fw = model.wtype.as_deref().is_some_and(|w| w.eq_ignore_ascii_case("fweight"))
+            && !noesample
+            && model.obs_weights.len() == model.sample_rows.len();
+        let n_obs_disp: usize = if is_fw {
+            base_rows
+                .iter()
+                .filter_map(|r| sample_row_to_sidx.get(r).map(|&si| model.obs_weights[si]))
+                .sum::<f64>()
+                .round() as usize
+        } else {
+            base_rows.len()
+        };
+        let n_sub_disp: usize = if is_fw {
+            base_rows
+                .iter()
+                .zip(sub_base_mask_rows.iter())
+                .filter_map(|(r, &b)| {
+                    if b {
+                        sample_row_to_sidx.get(r).map(|&si| model.obs_weights[si])
+                    } else {
+                        None
+                    }
+                })
+                .sum::<f64>()
+                .round() as usize
+        } else {
+            n_sub_total
+        };
+
+        let level_rows: &[usize] = if noesample || model.sample_mask.is_empty() {
+            &base_rows
+        } else {
+            &model.sample_rows
+        };
+
+        // Parse marginlist: one or more space-separated `r.var`, `r(0 1).var`, `i(0 1).var`, `var`
+        let mut margin_vars: Vec<(usize, String, Vec<f64>, bool)> = Vec::new();
+        for mtok in split_erm_option_tokens(mlist_str.trim()) {
+            if let Some((op, vn)) = mtok.split_once('.') {
+                let col = ds
+                    .column_index(vn.trim())
+                    .map_err(|_| rc_err(111, format!("variable {} not found", vn.trim())))?;
+                let canon = ds.variables[col].name.clone();
+                let op_low = op.trim().to_ascii_lowercase();
+                let is_r = op_low.starts_with('r');
+                if is_r {
+                    has_contrast = true;
+                }
+                let levels = if let Some(l_pos) = op_low.find('(') {
+                    let r_pos = op_low.find(')').unwrap_or(op_low.len());
+                    op_low[l_pos + 1..r_pos]
+                        .split_whitespace()
+                        .map(|s| s.parse::<f64>().map_err(|_| rc_err(198, format!("invalid level '{s}' in {mtok}"))))
+                        .collect::<Result<Vec<f64>, String>>()?
+                } else {
+                    sorted_unique_levels(ds, col, level_rows)
+                };
+                if levels.is_empty() {
+                    return Err(rc_err(2000, format!("no levels found for {canon}")));
+                }
+                margin_vars.push((col, canon, levels, is_r));
+            } else {
+                let col = ds
+                    .column_index(&mtok)
+                    .map_err(|_| rc_err(111, format!("variable {mtok} not found")))?;
+                let canon = ds.variables[col].name.clone();
+                let levels = sorted_unique_levels(ds, col, level_rows);
+                if levels.is_empty() {
+                    return Err(rc_err(2000, format!("no levels found for {canon}")));
+                }
+                margin_vars.push((col, canon, levels, false));
+            }
+        }
+
+        // Resolve dydx() tokens (supporting `*`, `_all`, wildcards/ranges, and treatment/PO factor detection)
+        let targets_main = pred_specs.iter().any(|sp| sp.eq_idx == model.main_idx);
+        let classify_dydx_col = |col: usize, explicit_fac: bool, explicit_cont: bool| -> bool {
+            if explicit_fac {
+                return true;
+            }
+            if explicit_cont {
+                return false;
+            }
+            let is_treat_or_po = targets_main
+                && (model.treatment.as_ref().is_some_and(|t| t.col == col)
+                    || model.po_factors.iter().any(|pf| pf.col == col));
+            if is_treat_or_po {
+                return true;
+            }
+            let mut saw_ind = false;
+            let mut saw_var = false;
+            for sp in &pred_specs {
+                for t in &model.equations[sp.eq_idx].terms {
+                    match t {
+                        ErmTerm::Ind { col: tc, .. } if *tc == col => saw_ind = true,
+                        ErmTerm::Var(tc) if *tc == col => saw_var = true,
+                        ErmTerm::Prod(ps) => {
+                            for p in ps {
+                                match p {
+                                    ErmTerm::Ind { col: tc, .. } if *tc == col => saw_ind = true,
+                                    ErmTerm::Var(tc) if *tc == col => saw_var = true,
+                                    _ => {}
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            saw_ind && !saw_var
+        };
+        let mut dydx_vars: Vec<(usize, String, bool)> = Vec::new();
+        for raw_v in &dydx_raw {
+            let (explicit_fac, explicit_cont, vn) = if let Some((pref, v)) = raw_v.split_once('.') {
+                let pl = pref.to_ascii_lowercase();
+                if pl == "c" {
+                    (false, true, v.trim())
+                } else if pl == "i" || pl.starts_with('r') || pl.starts_with("ib") {
+                    (true, false, v.trim())
+                } else {
+                    return Err(rc_err(198, format!("unsupported dydx() term '{raw_v}'")));
+                }
+            } else {
+                (false, false, raw_v.trim())
+            };
+            if vn == "*" || vn.eq_ignore_ascii_case("_all") {
+                let mut model_cols: Vec<usize> = Vec::new();
+                for sp in &pred_specs {
+                    for t in &model.equations[sp.eq_idx].terms {
+                        t.collect_cols(&mut model_cols);
+                    }
+                }
+                if targets_main {
+                    if let Some(ref trt) = model.treatment {
+                        if !model_cols.contains(&trt.col) {
+                            model_cols.push(trt.col);
+                        }
+                    }
+                    for pf in &model.po_factors {
+                        if !model_cols.contains(&pf.col) {
+                            model_cols.push(pf.col);
+                        }
+                    }
+                }
+                for col in model_cols {
+                    if col >= ds.variables.len() {
+                        continue;
+                    }
+                    let canon = ds.variables[col].name.clone();
+                    let is_fac = classify_dydx_col(col, explicit_fac, explicit_cont);
+                    if !dydx_vars.iter().any(|x| x.0 == col && x.2 == is_fac) {
+                        dydx_vars.push((col, canon, is_fac));
+                    }
+                }
+            } else if vn.contains('*') || vn.contains('?') || vn.contains('-') {
+                let cols = expand_varlist_columns(ds, vn)
+                    .map_err(|e| rc_err(111, e))?;
+                for col in cols {
+                    let canon = ds.variables[col].name.clone();
+                    let is_fac = classify_dydx_col(col, explicit_fac, explicit_cont);
+                    if !dydx_vars.iter().any(|x| x.0 == col && x.2 == is_fac) {
+                        dydx_vars.push((col, canon, is_fac));
+                    }
+                }
+            } else {
+                let col = ds
+                    .column_index(vn)
+                    .map_err(|_| rc_err(111, format!("variable {vn} not found")))?;
+                let canon = ds.variables[col].name.clone();
+                let is_fac = classify_dydx_col(col, explicit_fac, explicit_cont);
+                dydx_vars.push((col, canon, is_fac));
+            }
+        }
 
         // Build over() combinations
         let over_combos: Vec<Vec<f64>> = if over_vars.is_empty() {
@@ -3274,25 +3449,40 @@ impl Interpreter {
 
         let n_at = at_specs.len().max(1);
         let n_pred = pred_specs.len();
-        let single_m_is_r = margin_vars.len() == 1 && margin_vars[0].3;
+        let r_mvars: Vec<usize> = margin_vars
+            .iter()
+            .enumerate()
+            .filter_map(|(i, x)| if x.3 { Some(i) } else { None })
+            .collect();
+        if r_mvars.len() > 1 {
+            return Err(rc_err(198, "multiple contrast margin variables are not supported"));
+        }
+        let has_r_mvar = r_mvars.len() == 1;
+        let has_any_contrast = (contrast_at_r && n_at >= 2) || (contrast_pred_r && n_pred >= 2) || has_r_mvar;
+        if has_any_contrast && dydx_vars.iter().any(|x| x.2) {
+            return Err(rc_err(198, "factor dydx() cannot be combined with contrasts"));
+        }
 
-        // Build Cartesian combinations for non-single-contrast margin variables
-        let margin_combos: Vec<Vec<(usize, String, f64)>> = if margin_vars.is_empty() || single_m_is_r {
-            vec![vec![]]
-        } else {
-            let mut combos = vec![vec![]];
-            for &(mc, ref mn, ref lvs, _) in &margin_vars {
-                let mut next = Vec::new();
-                for c in &combos {
-                    for &lv in lvs {
-                        let mut nc = c.clone();
-                        nc.push((mc, mn.clone(), lv));
-                        next.push(nc);
+        // Build Cartesian combinations for non-`r.` margin variables
+        let margin_combos: Vec<Vec<(usize, String, f64)>> = {
+            let non_r: Vec<_> = margin_vars.iter().filter(|x| !x.3).collect();
+            if non_r.is_empty() {
+                vec![vec![]]
+            } else {
+                let mut combos = vec![vec![]];
+                for (mc, mn, lvs, _) in non_r {
+                    let mut next = Vec::new();
+                    for c in &combos {
+                        for &lv in lvs {
+                            let mut nc = c.clone();
+                            nc.push((*mc, mn.clone(), lv));
+                            next.push(nc);
+                        }
                     }
+                    combos = next;
                 }
-                combos = next;
+                combos
             }
-            combos
         };
 
         // Pre-build raw cell specs for one batched parallel evaluation pass
@@ -3464,101 +3654,141 @@ impl Interpreter {
         let mut col_names: Vec<String> = Vec::new();
         let mut col_eqs: Vec<String> = Vec::new();
 
+        let dydx_contrast_list: Vec<(Option<usize>, Option<&str>)> = if dydx_vars.is_empty() {
+            vec![(None, None)]
+        } else {
+            dydx_vars.iter().map(|(c, n, _)| (Some(*c), Some(n.as_str()))).collect()
+        };
+
         if contrast_at_r && n_at >= 2 {
-            for pi in 0..n_pred {
-                for mc in &margin_combos {
-                    for oc in &over_combos {
-                        let idx0 = raw_cells.len();
-                        raw_cells.push(build_raw_cell(pi, 0, mc, oc, None)?);
-                        for ai in 1..n_at {
-                            let idx1 = raw_cells.len();
-                            raw_cells.push(build_raw_cell(pi, ai, mc, oc, None)?);
-                            assemblies.push(CellAssembly::Diff { idx0, idx1 });
-                            let mut lbl_parts = vec![format!("({} vs 1)", ai + 1)];
-                            let mut cn_parts = vec![format!("r{}vs1._at", ai + 1)];
-                            if n_pred > 1 {
-                                lbl_parts.push(format!("p{}", pi + 1));
-                                cn_parts.push(format!("{}._predict", pi + 1));
+            for &(dcol_opt, dname_opt) in &dydx_contrast_list {
+                for pi in 0..n_pred {
+                    for mc in &margin_combos {
+                        for oc in &over_combos {
+                            let idx0 = raw_cells.len();
+                            raw_cells.push(build_raw_cell(pi, 0, mc, oc, dcol_opt)?);
+                            for ai in 1..n_at {
+                                let idx1 = raw_cells.len();
+                                raw_cells.push(build_raw_cell(pi, ai, mc, oc, dcol_opt)?);
+                                assemblies.push(CellAssembly::Diff { idx0, idx1 });
+                                let mut lbl_parts = vec![format!("({} vs 1)", ai + 1)];
+                                let mut cn_parts = vec![format!("r{}vs1._at", ai + 1)];
+                                if let Some(dn) = dname_opt {
+                                    lbl_parts.insert(0, dn.to_string());
+                                    if dydx_contrast_list.len() > 1 {
+                                        cn_parts.insert(0, dn.to_string());
+                                    }
+                                }
+                                if n_pred > 1 {
+                                    lbl_parts.push(format!("p{}", pi + 1));
+                                    cn_parts.push(format!("{}._predict", pi + 1));
+                                }
+                                if !mc.is_empty() {
+                                    lbl_parts.push(fmt_mc_lbl(mc));
+                                    cn_parts.push(fmt_mc_cn(mc));
+                                }
+                                if !oc.is_empty() {
+                                    lbl_parts.push(fmt_over_lbl(oc));
+                                    cn_parts.push(fmt_over_cn(oc));
+                                }
+                                labels.push(lbl_parts.join(" "));
+                                col_names.push(cn_parts.join("#"));
+                                col_eqs.push(dname_opt.unwrap_or("_at").to_string());
                             }
-                            if !mc.is_empty() {
-                                lbl_parts.push(fmt_mc_lbl(mc));
-                                cn_parts.push(fmt_mc_cn(mc));
-                            }
-                            if !oc.is_empty() {
-                                lbl_parts.push(fmt_over_lbl(oc));
-                                cn_parts.push(fmt_over_cn(oc));
-                            }
-                            labels.push(lbl_parts.join(" "));
-                            col_names.push(cn_parts.join("#"));
-                            col_eqs.push("_at".to_string());
                         }
                     }
                 }
             }
         } else if contrast_pred_r && n_pred >= 2 {
-            for ai in 0..n_at {
-                for mc in &margin_combos {
-                    for oc in &over_combos {
-                        let idx0 = raw_cells.len();
-                        raw_cells.push(build_raw_cell(0, ai, mc, oc, None)?);
-                        for pi in 1..n_pred {
-                            let idx1 = raw_cells.len();
-                            raw_cells.push(build_raw_cell(pi, ai, mc, oc, None)?);
-                            assemblies.push(CellAssembly::Diff { idx0, idx1 });
-                            let mut lbl_parts = vec![format!("({} vs 1)", pi + 1)];
-                            let mut cn_parts = vec![format!("r{}vs1._predict", pi + 1)];
-                            if n_at > 1 {
-                                lbl_parts.push(format!("at{}", ai + 1));
-                                cn_parts.push(format!("{}._at", ai + 1));
+            for &(dcol_opt, dname_opt) in &dydx_contrast_list {
+                for ai in 0..n_at {
+                    for mc in &margin_combos {
+                        for oc in &over_combos {
+                            let idx0 = raw_cells.len();
+                            raw_cells.push(build_raw_cell(0, ai, mc, oc, dcol_opt)?);
+                            for pi in 1..n_pred {
+                                let idx1 = raw_cells.len();
+                                raw_cells.push(build_raw_cell(pi, ai, mc, oc, dcol_opt)?);
+                                assemblies.push(CellAssembly::Diff { idx0, idx1 });
+                                let mut lbl_parts = vec![format!("({} vs 1)", pi + 1)];
+                                let mut cn_parts = vec![format!("r{}vs1._predict", pi + 1)];
+                                if let Some(dn) = dname_opt {
+                                    lbl_parts.insert(0, dn.to_string());
+                                    if dydx_contrast_list.len() > 1 {
+                                        cn_parts.insert(0, dn.to_string());
+                                    }
+                                }
+                                if n_at > 1 {
+                                    lbl_parts.push(format!("at{}", ai + 1));
+                                    cn_parts.push(format!("{}._at", ai + 1));
+                                }
+                                if !mc.is_empty() {
+                                    lbl_parts.push(fmt_mc_lbl(mc));
+                                    cn_parts.push(fmt_mc_cn(mc));
+                                }
+                                if !oc.is_empty() {
+                                    lbl_parts.push(fmt_over_lbl(oc));
+                                    cn_parts.push(fmt_over_cn(oc));
+                                }
+                                labels.push(lbl_parts.join(" "));
+                                col_names.push(cn_parts.join("#"));
+                                col_eqs.push(dname_opt.unwrap_or("_predict").to_string());
                             }
-                            if !mc.is_empty() {
-                                lbl_parts.push(fmt_mc_lbl(mc));
-                                cn_parts.push(fmt_mc_cn(mc));
-                            }
-                            if !oc.is_empty() {
-                                lbl_parts.push(fmt_over_lbl(oc));
-                                cn_parts.push(fmt_over_cn(oc));
-                            }
-                            labels.push(lbl_parts.join(" "));
-                            col_names.push(cn_parts.join("#"));
-                            col_eqs.push("_predict".to_string());
                         }
                     }
                 }
             }
-        } else if single_m_is_r {
-            let (mcol, ref mname, ref mlvs, _) = margin_vars[0];
+        } else if has_r_mvar {
+            let (mcol, ref mname, ref mlvs, _) = margin_vars[r_mvars[0]];
             let base_lv = mlvs[0];
             let base_lbl = fmt_val_lbl(mname, base_lv);
-            for pi in 0..n_pred {
-                for ai in 0..n_at {
-                    for oc in &over_combos {
-                        let idx0 = raw_cells.len();
-                        let mc0 = vec![(mcol, mname.clone(), base_lv)];
-                        raw_cells.push(build_raw_cell(pi, ai, &mc0, oc, None)?);
-                        for &lv in mlvs.iter().skip(1) {
-                            let idx1 = raw_cells.len();
-                            let mc1 = vec![(mcol, mname.clone(), lv)];
-                            raw_cells.push(build_raw_cell(pi, ai, &mc1, oc, None)?);
-                            assemblies.push(CellAssembly::Diff { idx0, idx1 });
-                            let tl = fmt_val_lbl(mname, lv);
-                            let mut lbl_parts = vec![format!("({tl} vs {base_lbl})")];
-                            let mut cn_parts = vec![format!("r{}vs{}.{mname}", fmt_lv(lv), fmt_lv(base_lv))];
-                            if n_pred > 1 {
-                                lbl_parts.push(format!("p{}", pi + 1));
-                                cn_parts.push(format!("{}._predict", pi + 1));
+            for &(dcol_opt, dname_opt) in &dydx_contrast_list {
+                for pi in 0..n_pred {
+                    for ai in 0..n_at {
+                        for mc in &margin_combos {
+                            for oc in &over_combos {
+                                let mut mc0 = mc.clone();
+                                mc0.retain(|x| x.0 != mcol);
+                                mc0.push((mcol, mname.clone(), base_lv));
+                                let idx0 = raw_cells.len();
+                                raw_cells.push(build_raw_cell(pi, ai, &mc0, oc, dcol_opt)?);
+                                for &lv in mlvs.iter().skip(1) {
+                                    let mut mc1 = mc.clone();
+                                    mc1.retain(|x| x.0 != mcol);
+                                    mc1.push((mcol, mname.clone(), lv));
+                                    let idx1 = raw_cells.len();
+                                    raw_cells.push(build_raw_cell(pi, ai, &mc1, oc, dcol_opt)?);
+                                    assemblies.push(CellAssembly::Diff { idx0, idx1 });
+                                    let tl = fmt_val_lbl(mname, lv);
+                                    let mut lbl_parts = vec![format!("({tl} vs {base_lbl})")];
+                                    let mut cn_parts = vec![format!("r{}vs{}.{mname}", fmt_lv(lv), fmt_lv(base_lv))];
+                                    if let Some(dn) = dname_opt {
+                                        lbl_parts.insert(0, dn.to_string());
+                                        if dydx_contrast_list.len() > 1 {
+                                            cn_parts.insert(0, dn.to_string());
+                                        }
+                                    }
+                                    if n_pred > 1 {
+                                        lbl_parts.push(format!("p{}", pi + 1));
+                                        cn_parts.push(format!("{}._predict", pi + 1));
+                                    }
+                                    if n_at > 1 {
+                                        lbl_parts.push(format!("{}", ai + 1));
+                                        cn_parts.push(format!("{}._at", ai + 1));
+                                    }
+                                    if !mc.is_empty() {
+                                        lbl_parts.push(fmt_mc_lbl(mc));
+                                        cn_parts.push(fmt_mc_cn(mc));
+                                    }
+                                    if !oc.is_empty() {
+                                        lbl_parts.push(fmt_over_lbl(oc));
+                                        cn_parts.push(fmt_over_cn(oc));
+                                    }
+                                    labels.push(lbl_parts.join(" "));
+                                    col_names.push(cn_parts.join("#"));
+                                    col_eqs.push(dname_opt.unwrap_or(mname.as_str()).to_string());
+                                }
                             }
-                            if n_at > 1 {
-                                lbl_parts.push(format!("{}", ai + 1));
-                                cn_parts.push(format!("{}._at", ai + 1));
-                            }
-                            if !oc.is_empty() {
-                                lbl_parts.push(fmt_over_lbl(oc));
-                                cn_parts.push(fmt_over_cn(oc));
-                            }
-                            labels.push(lbl_parts.join(" "));
-                            col_names.push(cn_parts.join("#"));
-                            col_eqs.push(mname.clone());
                         }
                     }
                 }
@@ -3566,7 +3796,7 @@ impl Interpreter {
         } else if !dydx_vars.is_empty() {
             for &(dcol, ref dname, is_fac) in &dydx_vars {
                 if is_fac {
-                    let dlvs = sorted_unique_levels(ds, dcol, &base_rows);
+                    let dlvs = sorted_unique_levels(ds, dcol, level_rows);
                     if dlvs.len() < 2 {
                         continue;
                     }
@@ -3808,9 +4038,9 @@ impl Interpreter {
         };
         self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
         self.r_results.insert("predict_label".to_string(), Cell::String(expr_label.to_string()));
-        self.r_results.insert("N".to_string(), Cell::Number(base_rows.len() as f64));
+        self.r_results.insert("N".to_string(), Cell::Number(n_obs_disp as f64));
         if subpop_str.is_some() {
-            self.r_results.insert("N_sub".to_string(), Cell::Number(n_sub_total as f64));
+            self.r_results.insert("N_sub".to_string(), Cell::Number(n_sub_disp as f64));
         }
         let se_hdr = if is_uncond { "Unconditional" } else { "Delta-method" };
         self.r_results.insert("vce".to_string(), Cell::String(if is_uncond { "unconditional" } else { "delta" }.to_string()));
@@ -3836,9 +4066,9 @@ impl Interpreter {
             } else {
                 "Predictive margins"
             };
-            println!("{hdr_title:<48} Number of obs   = {:>9}", fmt_int_comma(base_rows.len()));
+            println!("{hdr_title:<48} Number of obs   = {:>9}", fmt_int_comma(n_obs_disp));
             if subpop_str.is_some() {
-                println!("{:>48} Subpop. no. obs = {:>9}", "", fmt_int_comma(n_sub_total));
+                println!("{:>48} Subpop. no. obs = {:>9}", "", fmt_int_comma(n_sub_disp));
             }
             if !is_uncond {
                 let mvce = match model.vce_name.as_str() {
@@ -4041,10 +4271,16 @@ fn split_signed_terms(s: &str) -> Vec<(f64, String)> {
                 cur.push(ch);
             }
             '+' | '-' if !in_q && b_depth == 0 && p_depth == 0 => {
-                let prev = cur.trim_end().chars().last();
-                let is_sci = matches!(prev, Some('e' | 'E'))
-                    && cur.trim_end().len() >= 2
-                    && cur.trim_end().chars().rev().nth(1).is_some_and(|c| c.is_ascii_digit());
+                let te = cur.trim_end();
+                let is_sci = (te.ends_with('e') || te.ends_with('E'))
+                    && te.len() >= 2
+                    && te[..te.len() - 1]
+                        .rsplit_once('*')
+                        .map(|(_, rhs)| rhs)
+                        .unwrap_or(&te[..te.len() - 1])
+                        .trim()
+                        .parse::<f64>()
+                        .is_ok();
                 if is_sci {
                     cur.push(ch);
                 } else {
@@ -4076,6 +4312,101 @@ fn parse_erm_constraint(
     if rhs.contains('=') {
         return Err(rc_err(198, format!("invalid constraint '{def}'")));
     }
+    let mut distinct_eqs: Vec<&str> = Vec::new();
+    for (en, _) in param_lookup {
+        if !distinct_eqs.iter().any(|e| e.eq_ignore_ascii_case(en)) {
+            distinct_eqs.push(en.as_str());
+        }
+    }
+    let canon_factor = |s: &str| -> String {
+        s.split('#')
+            .map(|part| {
+                if let Some((op, v)) = part.split_once('.') {
+                    let ol = op.to_ascii_lowercase();
+                    if let Some(num) = ol
+                        .strip_suffix("bn")
+                        .or_else(|| ol.strip_suffix('b'))
+                        .or_else(|| ol.strip_suffix('o'))
+                    {
+                        if !num.is_empty() && num.parse::<f64>().is_ok() {
+                            return format!("{num}.{}", v.to_ascii_lowercase());
+                        }
+                    }
+                }
+                part.to_ascii_lowercase()
+            })
+            .collect::<Vec<_>>()
+            .join("#")
+    };
+    let sorted_interaction_parts = |s: &str| -> Vec<String> {
+        let mut parts: Vec<String> = canon_factor(s)
+            .split('#')
+            .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
+            .collect();
+        parts.sort();
+        parts
+    };
+    let lookup_param = |eq_opt: Option<&str>, vn: &str| -> Result<usize, String> {
+        let resolved_eq = if let Some(e) = eq_opt {
+            if let Some(num_s) = e.strip_prefix('#') {
+                let k: usize = num_s
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid equation index '[{e}]' in '{def}'")))?;
+                if k == 0 || k > distinct_eqs.len() {
+                    return Err(rc_err(198, format!("equation index '[{e}]' out of range in '{def}'")));
+                }
+                Some(distinct_eqs[k - 1])
+            } else {
+                Some(e)
+            }
+        } else {
+            None
+        };
+        let eq_matches = |en: &str, want: Option<&str>| -> bool {
+            want.is_none_or(|w| en.eq_ignore_ascii_case(w))
+        };
+        let vn_canon = canon_factor(vn);
+        // 1. Exact or canonical factor match
+        if let Some(idx) = param_lookup.iter().position(|(en, cn)| {
+            eq_matches(en, resolved_eq)
+                && (cn.eq_ignore_ascii_case(vn) || canon_factor(cn) == vn_canon)
+        }) {
+            return Ok(idx);
+        }
+        // 2. Order-independent `#` interaction match (ignoring optional `c.` prefix)
+        if vn.contains('#') {
+            let want_parts = sorted_interaction_parts(vn);
+            let target_eq = resolved_eq.or_else(|| distinct_eqs.first().copied());
+            if let Some(idx) = param_lookup.iter().position(|(en, cn)| {
+                eq_matches(en, target_eq)
+                    && cn.contains('#')
+                    && sorted_interaction_parts(cn) == want_parts
+            }) {
+                return Ok(idx);
+            }
+        }
+        // 3. Unambiguous variable abbreviation within the target equation
+        if !vn.contains('.') && !vn.contains('#') {
+            let target_eq = resolved_eq.or_else(|| distinct_eqs.first().copied());
+            let vl = vn.to_ascii_lowercase();
+            let hits: Vec<usize> = param_lookup
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (en, cn))| {
+                    if eq_matches(en, target_eq) && cn.to_ascii_lowercase().starts_with(&vl) {
+                        Some(i)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if hits.len() == 1 {
+                return Ok(hits[0]);
+            }
+        }
+        Err(rc_err(198, format!("constraint term '{vn}' not found or not supported in ERM")))
+    };
+
     let mut coeff_map: HashMap<usize, f64> = HashMap::new();
     let mut const_rhs = 0.0;
     let sides = [(1.0, lhs), (-1.0, rhs)];
@@ -4110,15 +4441,7 @@ fn parse_erm_constraint(
             } else {
                 (None, pref)
             };
-            let idx = param_lookup
-                .iter()
-                .position(|(en, cn)| {
-                    cn.eq_ignore_ascii_case(vn)
-                        && eq_opt.is_none_or(|e| en.eq_ignore_ascii_case(e))
-                })
-                .ok_or_else(|| {
-                    rc_err(198, format!("constraint term '{raw_t}' not found or not supported in ERM"))
-                })?;
+            let idx = lookup_param(eq_opt, vn)?;
             *coeff_map.entry(idx).or_insert(0.0) += coef;
         }
     }

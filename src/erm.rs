@@ -727,6 +727,13 @@ impl BoundSpec {
         }
     }
 
+    pub fn remap_cols(&mut self, remap: &HashMap<usize, usize>) {
+        if let BoundSpec::Col(col, _) = self {
+            if let Some(&nc) = remap.get(col) {
+                *col = nc;
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -771,6 +778,38 @@ impl ErmTerm {
             ErmTerm::Const => false,
             ErmTerm::Var(c) | ErmTerm::Ind { col: c, .. } => *c == col,
             ErmTerm::Prod(parts) => parts.iter().any(|p| p.references_col(col)),
+        }
+    }
+
+    pub fn collect_cols(&self, out: &mut Vec<usize>) {
+        match self {
+            ErmTerm::Const => {}
+            ErmTerm::Var(c) | ErmTerm::Ind { col: c, .. } => {
+                if !out.contains(c) {
+                    out.push(*c);
+                }
+            }
+            ErmTerm::Prod(parts) => {
+                for p in parts {
+                    p.collect_cols(out);
+                }
+            }
+        }
+    }
+
+    pub fn remap_cols(&mut self, remap: &HashMap<usize, usize>) {
+        match self {
+            ErmTerm::Const => {}
+            ErmTerm::Var(c) | ErmTerm::Ind { col: c, .. } => {
+                if let Some(&nc) = remap.get(c) {
+                    *c = nc;
+                }
+            }
+            ErmTerm::Prod(parts) => {
+                for p in parts {
+                    p.remap_cols(remap);
+                }
+            }
         }
     }
 }
@@ -951,6 +990,8 @@ pub struct ErmFittedModel {
     pub grad_user: Vec<f64>,
     /// Linear constraint matrix `[C | r]` stored row-major `(nrows, ncols, data)` where `ncols = n_user + 1`
     pub cns_mat: Option<(usize, usize, Vec<f64>)>,
+    /// Mapping from column index at fit time to canonical variable name (for `.ster` rebinding)
+    pub var_col_names: HashMap<usize, String>,
 }
 
 /// TOML-safe serialized representation of `ErmFittedModel` for `.ster` files.
@@ -1007,7 +1048,7 @@ pub struct SterErm {
     pub re_sigma_start: usize,
     pub re_corr_start: usize,
     pub aux_sigma_idx: Vec<i64>,
-    pub main_sigma_idx: Vec<usize>,
+    pub main_sigma_idx: Vec<i64>,
     pub shared_corr_count: usize,
     pub main_corr_per_combo: usize,
     pub main_cond_aux: Vec<usize>,
@@ -1020,6 +1061,8 @@ pub struct SterErm {
     pub ilog: Vec<f64>,
     pub grad_user: Vec<f64>,
     pub cns_mat: Option<(usize, usize, Vec<f64>)>,
+    #[serde(default)]
+    pub var_col_names: Vec<(usize, String)>,
 }
 
 impl From<&ErmFittedModel> for SterErm {
@@ -1035,6 +1078,12 @@ impl From<&ErmFittedModel> for SterErm {
             })
             .collect();
         vl.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut var_col_names: Vec<(usize, String)> = m
+            .var_col_names
+            .iter()
+            .map(|(&c, name)| (c, name.clone()))
+            .collect();
+        var_col_names.sort_by_key(|(c, _)| *c);
         Self {
             cmd: m.cmd,
             cmdline: m.cmdline.clone(),
@@ -1091,7 +1140,11 @@ impl From<&ErmFittedModel> for SterErm {
                 .iter()
                 .map(|o| o.map(|i| i as i64).unwrap_or(-1))
                 .collect(),
-            main_sigma_idx: m.main_sigma_idx.clone(),
+            main_sigma_idx: m
+                .main_sigma_idx
+                .iter()
+                .map(|&i| if i == usize::MAX { -1 } else { i as i64 })
+                .collect(),
             shared_corr_count: m.shared_corr_count,
             main_corr_per_combo: m.main_corr_per_combo,
             main_cond_aux: m.main_cond_aux.clone(),
@@ -1104,6 +1157,7 @@ impl From<&ErmFittedModel> for SterErm {
             ilog: m.ilog.clone(),
             grad_user: m.grad_user.clone(),
             cns_mat: m.cns_mat.clone(),
+            var_col_names,
         }
     }
 }
@@ -1115,7 +1169,9 @@ impl From<SterErm> for ErmFittedModel {
             .into_iter()
             .map(|(k, entries)| (k, entries.into_iter().collect()))
             .collect();
-        // Per Stata [R] estimates use, e(sample) is cleared when restoring from disk.
+        let var_col_names: HashMap<usize, String> = s.var_col_names.into_iter().collect();
+        // Per Stata [R] estimates use, e(sample) and sample-aligned state are cleared when restoring from disk.
+        // Keep `panels` intact so xt* replay headers still display group counts and min/avg/max.
         Self {
             cmd: s.cmd,
             cmdline: s.cmdline,
@@ -1132,11 +1188,11 @@ impl From<SterErm> for ErmFittedModel {
             b: s.b,
             v: s.v,
             v_modelbased: s.v_modelbased,
-            obs_scores_theta: s.obs_scores_theta,
-            panel_scores_theta: s.panel_scores_theta,
+            obs_scores_theta: Vec::new(),
+            panel_scores_theta: Vec::new(),
             user_meta: s.user_meta,
             sample_mask: Vec::new(),
-            sample_rows: s.sample_rows,
+            sample_rows: Vec::new(),
             panel_name: s.panel_name,
             panels: s.panels,
             cluster_name: s.cluster_name,
@@ -1173,19 +1229,24 @@ impl From<SterErm> for ErmFittedModel {
                 .into_iter()
                 .map(|i| if i < 0 { None } else { Some(i as usize) })
                 .collect(),
-            main_sigma_idx: s.main_sigma_idx,
+            main_sigma_idx: s
+                .main_sigma_idx
+                .into_iter()
+                .map(|i| if i < 0 { usize::MAX } else { i as usize })
+                .collect(),
             shared_corr_count: s.shared_corr_count,
             main_corr_per_combo: s.main_corr_per_combo,
             main_cond_aux: s.main_cond_aux,
             value_label_maps,
-            obs_cluster_ids: s.obs_cluster_ids,
-            obs_panel_ids: s.obs_panel_ids,
-            obs_weights: s.obs_weights,
+            obs_cluster_ids: None,
+            obs_panel_ids: None,
+            obs_weights: Vec::new(),
             wtype: s.wtype,
             wexp: s.wexp,
             ilog: s.ilog,
             grad_user: s.grad_user,
             cns_mat: s.cns_mat,
+            var_col_names,
         }
     }
 }
@@ -4692,6 +4753,49 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         r
     };
 
+    let mut var_col_names: HashMap<usize, String> = HashMap::new();
+    let mut record_col = |c: usize| {
+        if let Some(v) = ds.variables.get(c) {
+            var_col_names.entry(c).or_insert_with(|| v.name.clone());
+        }
+    };
+    for eq in &input.equations {
+        record_col(eq.depvar_col);
+        if let Some(uc) = eq.depvar_u_col {
+            record_col(uc);
+        }
+        if let Some(oc) = eq.offset_col {
+            record_col(oc);
+        }
+        if let Some(cc) = eq.cut_treat_col {
+            record_col(cc);
+        }
+        for &rc in &eq.rhs_cols {
+            record_col(rc);
+        }
+        let mut tcols = Vec::new();
+        for t in &eq.terms {
+            t.collect_cols(&mut tcols);
+        }
+        for tc in tcols {
+            record_col(tc);
+        }
+        if let ErmEqRole::TobitSelect { ll, ul, .. } = &eq.role {
+            if let Some(BoundSpec::Col(c, _)) = ll {
+                record_col(*c);
+            }
+            if let Some(BoundSpec::Col(c, _)) = ul {
+                record_col(*c);
+            }
+        }
+    }
+    if let Some(ref trt) = input.treatment {
+        record_col(trt.col);
+    }
+    for pf in &input.po_factors {
+        record_col(pf.col);
+    }
+
     Ok(ErmFittedModel {
         cmd: input.cmd,
         cmdline: input.opts.cmdline,
@@ -4758,6 +4862,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         ilog,
         grad_user,
         cns_mat,
+        var_col_names,
     })
 }
 
@@ -4804,6 +4909,119 @@ pub struct ErmPredictSpec {
 }
 
 impl ErmFittedModel {
+    /// Re-bind stored variable column indices against `ds` by name (used after `estimates use`).
+    pub fn rebind_to_dataset(&self, ds: &Dataset) -> Result<ErmFittedModel, String> {
+        if self.var_col_names.is_empty()
+            || self.var_col_names.iter().all(|(&old_c, name)| {
+                ds.variables
+                    .get(old_c)
+                    .is_some_and(|v| v.name.eq_ignore_ascii_case(name))
+            })
+        {
+            return Ok(self.clone());
+        }
+        let mut required_cols: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        for eq in &self.equations {
+            let mut tcols = Vec::new();
+            for t in &eq.terms {
+                t.collect_cols(&mut tcols);
+            }
+            for tc in tcols {
+                required_cols.insert(tc);
+            }
+            if let Some(oc) = eq.offset_col {
+                required_cols.insert(oc);
+            }
+            if let Some(cc) = eq.cut_treat_col {
+                required_cols.insert(cc);
+            }
+            if let ErmEqRole::TobitSelect { ll, ul, .. } = &eq.role {
+                if let Some(BoundSpec::Col(c, _)) = ll {
+                    required_cols.insert(*c);
+                }
+                if let Some(BoundSpec::Col(c, _)) = ul {
+                    required_cols.insert(*c);
+                }
+            }
+        }
+        if let Some(ref trt) = self.treatment {
+            required_cols.insert(trt.col);
+        }
+        for pf in &self.po_factors {
+            required_cols.insert(pf.col);
+        }
+        let mut remap: HashMap<usize, usize> = HashMap::new();
+        for (&old_c, name) in &self.var_col_names {
+            if let Some(new_c) = ds.variable_index(name) {
+                remap.insert(old_c, new_c);
+            } else if !required_cols.contains(&old_c) {
+                remap.insert(old_c, usize::MAX);
+            } else {
+                return Err(rc_err(111, format!("variable {name} not found")));
+            }
+        }
+        let mut out = self.clone();
+        for eq in &mut out.equations {
+            if let Some(&nc) = remap.get(&eq.depvar_col) {
+                eq.depvar_col = nc;
+            }
+            if let Some(ref mut uc) = eq.depvar_u_col {
+                if let Some(&nc) = remap.get(uc) {
+                    *uc = nc;
+                }
+            }
+            if let Some(ref mut oc) = eq.offset_col {
+                if let Some(&nc) = remap.get(oc) {
+                    *oc = nc;
+                }
+            }
+            if let Some(ref mut cc) = eq.cut_treat_col {
+                if let Some(&nc) = remap.get(cc) {
+                    *cc = nc;
+                }
+            }
+            for rc in &mut eq.rhs_cols {
+                if let Some(&nc) = remap.get(rc) {
+                    *rc = nc;
+                }
+            }
+            for t in &mut eq.terms {
+                t.remap_cols(&remap);
+            }
+            if let ErmEqRole::TobitSelect { ll, ul, .. } = &mut eq.role {
+                if let Some(b) = ll.as_mut() {
+                    b.remap_cols(&remap);
+                }
+                if let Some(b) = ul.as_mut() {
+                    b.remap_cols(&remap);
+                }
+            }
+        }
+        if let Some(ref mut trt) = out.treatment {
+            if let Some(&nc) = remap.get(&trt.col) {
+                trt.col = nc;
+            }
+        }
+        for pf in &mut out.po_factors {
+            if let Some(&nc) = remap.get(&pf.col) {
+                pf.col = nc;
+            }
+        }
+        out.var_col_names = self
+            .var_col_names
+            .iter()
+            .filter_map(|(&old_c, name)| {
+                let &nc = remap.get(&old_c)?;
+                if nc == usize::MAX {
+                    None
+                } else {
+                    Some((nc, name.clone()))
+                }
+            })
+            .collect();
+        Ok(out)
+    }
+
     pub fn cutpoints_from_theta(&self, eq_i: usize, regime: usize, theta: &[f64]) -> Vec<f64> {
         let eq = &self.equations[eq_i];
         let nc = eq.n_cuts_per_regime;
@@ -5438,16 +5656,34 @@ impl ErmFittedModel {
                 psi[cid][i] += dot;
             }
         }
-        let scale = if n_clusters > 1 {
+        let is_unclustered_fw = self
+            .wtype
+            .as_deref()
+            .is_some_and(|w| w.eq_ignore_ascii_case("fweight"))
+            && self.obs_cluster_ids.is_none()
+            && self.obs_panel_ids.is_none();
+        let scale = if is_unclustered_fw {
+            let g_eff: usize = self.obs_weights.iter().take(n_s).sum::<f64>().round() as usize;
+            if g_eff > 1 {
+                g_eff as f64 / (g_eff - 1) as f64
+            } else {
+                1.0
+            }
+        } else if n_clusters > 1 {
             n_clusters as f64 / (n_clusters - 1) as f64
         } else {
             1.0
         };
         let mut v = vec![vec![0.0; m]; m];
-        for psi_c in psi.iter().take(n_clusters) {
+        for (cid, psi_c) in psi.iter().enumerate().take(n_clusters) {
+            let w_div = if is_unclustered_fw {
+                self.obs_weights.get(cid).copied().unwrap_or(1.0).max(1.0)
+            } else {
+                1.0
+            };
             for (i, row_v) in v.iter_mut().enumerate().take(m) {
                 for (j, cell) in row_v.iter_mut().enumerate().take(i + 1) {
-                    *cell += psi_c[i] * psi_c[j];
+                    *cell += psi_c[i] * psi_c[j] / w_div;
                 }
             }
         }
@@ -5605,7 +5841,7 @@ mod tests {
             re_sigma_start: 0,
             re_corr_start: 0,
             aux_sigma_idx: vec![None, Some(0)],
-            main_sigma_idx: vec![1],
+            main_sigma_idx: vec![usize::MAX],
             shared_corr_count: 0,
             main_corr_per_combo: 0,
             main_cond_aux: Vec::new(),
@@ -5618,16 +5854,69 @@ mod tests {
             ilog: vec![-2.0, -1.5],
             grad_user: vec![0.0],
             cns_mat: Some((1, 2, vec![1.0, 0.5])),
+            var_col_names: HashMap::from([(0, "y".to_string()), (1, "x".to_string())]),
         };
         let ster = SterErm::from(&model);
         let txt = toml::to_string(&ster).expect("serialize SterErm");
         let back: SterErm = toml::from_str(&txt).expect("deserialize SterErm");
         let restored: ErmFittedModel = back.into();
         assert_eq!(restored.aux_sigma_idx, vec![None, Some(0)]);
+        assert_eq!(restored.main_sigma_idx, vec![usize::MAX]);
         assert!(restored.p_model.is_nan());
         assert_eq!(restored.sample_mask.len(), 0);
+        assert_eq!(restored.sample_rows.len(), 0);
+        assert_eq!(restored.obs_scores_theta.len(), 0);
+        assert_eq!(restored.obs_weights.len(), 0);
         assert_eq!(restored.value_label_maps["treat"][&1], "Yes");
         assert_eq!(restored.cns_mat, Some((1, 2, vec![1.0, 0.5])));
+
+        // Verify rebind_to_dataset remaps column indices after reordering columns
+        let mut with_eq = restored.clone();
+        with_eq.equations.push(ErmEqSpec {
+            name: "y".to_string(),
+            depvar_col: 0,
+            depvar_u_col: None,
+            depvar_u_name: None,
+            kind: ErmEqKind::Probit,
+            role: ErmEqRole::Main,
+            terms: vec![ErmTerm::Var(1), ErmTerm::Const],
+            term_displays: Vec::new(),
+            offset_col: None,
+            offset_name: None,
+            has_re: false,
+            categories: vec![0.0, 1.0],
+            cut_treat_col: None,
+            cut_treat_levels: Vec::new(),
+            cut_treat_name: None,
+            coef_start: 0,
+            coef_len: 2,
+            cut_start: 2,
+            cut_len: 0,
+            n_cuts_per_regime: 0,
+            rhs_cols: vec![1],
+        });
+        let mut ds = Dataset {
+            release: dta::stata::dta::release::Release::V118,
+            byte_order: dta::stata::dta::byte_order::ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: Vec::new(),
+            rows: vec![vec![]],
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        };
+        ds.add_variable(
+            "x".to_string(),
+            dta::stata::dta::variable_type::VariableType::Double,
+            vec![crate::dataset::Cell::Number(2.0)],
+        )
+        .unwrap();
+        let rebound = with_eq.rebind_to_dataset(&ds).expect("rebind without unused depvar");
+        assert_eq!(rebound.equations[0].depvar_col, usize::MAX);
+        assert!(matches!(rebound.equations[0].terms[0], ErmTerm::Var(0)));
+        assert_eq!(rebound.equations[0].rhs_cols, vec![0]);
     }
 
     #[test]

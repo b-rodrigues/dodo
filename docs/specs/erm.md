@@ -94,9 +94,10 @@ All of the above (minus `wtype`/`wexp`), plus:
 
 ## Verification test cases
 
-See `tests/r/manual-erm/README.md` for the full 21-file manual and regression suite covering:
+See `tests/r/manual-erm/README.md` for the full 22-file manual and regression suite covering:
 1. `test-001-intro7.R` – `test-002-intro9.R` (worked conceptual introductions on `ermexample` and `wellness`)
 2. `test-003-eintreg.R` – `test-014-eregresspredict.R` (all 8 commands, Examples 1a–9, postestimation, `margins`, `marginsplot`, `predict`)
 3. `test-015-ermoptions.R` – `test-019-triangularize.R` (shared options, `estat teffects`, `predict advanced`, `predict treatment`, triangularization `r(459)`)
 4. `test-020-r-oracles.R` (independent R oracle cross-checks against `lm`, `glm`, `sandwich`, `mvtnorm`, `sampleSelection`, and custom MLEs)
 5. `test-021-audit-regressions.R` (targeted regressions for `fix()`/`base()`, `margins, dydx()`, strict option validation, deduplication, `nocutsinteract`, censored `tobitselect()` ASF, constraints/Wald/`e()` contract, stale state & `.ster` round-trip, `eintreg` checks, weights, `povariance` validation, RHS wildcards/ranges, and missing-value propagation)
+6. `test-022-audit-round2.R` (round-2 regressions for `eprobit`/`eoprobit` `.ster` serialization, stale ERM snapshot non-leak, post-`estimates use` safety and column rebinding, `dydx(*)`/factor/contrast combinations, `fweight` unconditional VCEs & headers, constraint parsing, `predict ..., scores` qualifiers/arity, factor-prefixed RHS wildcards, and `nomain` without `nointeract`)
