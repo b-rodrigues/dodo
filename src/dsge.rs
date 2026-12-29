@@ -2735,6 +2735,13 @@ pub fn kalman_filter(
                 }
             }
             p = mat_add(&mat_mul(&mat_mul(&sol.h, &p), &h_t), &q_x);
+            for i in 0..nx {
+                for j in (i + 1)..nx {
+                    let sym = 0.5 * (p[i][j] + p[j][i]);
+                    p[i][j] = sym;
+                    p[j][i] = sym;
+                }
+            }
             x = x_next;
             continue;
         }
