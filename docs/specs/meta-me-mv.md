@@ -22,10 +22,10 @@
 | `meta multilevel` | Random-intercept shorthand with `relevels(varlist [, sd() \| variance()])` |
 | `meta mvregress` | Multivariate meta-regression with arbitrary missing outcomes, `wcovvariables()` or `wsevariables()` + `wcorrelations()`, `fixed`, `random(reml\|mle\|jwriley [, covariance() se(jriley\|truncjriley)])` |
 | `estat group` | Nesting summary table (groups, min/avg/max observations per group) |
-| `estat heterogeneity` | ME: Cochran `Q_M` + multilevel Higgins–Thompson `I2_HT` (`H2_HT`). MV: Cochran, Jackson–White–Riley (`I2_JWR`, `R_JWR`, supporting subset selection), and White (`I2_W`) |
-| `estat recovariance` | Displays estimated random-effects covariance/correlation matrices (`correlation`, `relevel()`, `rl()`) |
-| `estat sd` | Transforms random-effects parameters to SD/correlation or variance/covariance display (`variance`) |
-| `predict` | Computes `xb`, `stdp`, `residuals`, `reffects` (BLUPs), and `reses(..., [comparative \| diagnostic])` |
+| `estat heterogeneity` | ME: Cochran `Q_M` + multilevel Higgins–Thompson `I2_HT` (`H2_HT`; random-intercepts models only). MV: Cochran, Jackson–White–Riley (`I2_JWR`, `R_JWR`, unscaled by `q_JR`, supporting subset selection), and White (`I2_W`) |
+| `estat recovariance` | Displays estimated random-effects covariance/correlation matrices (`correlation`, `relevel()`/`rl()`; returns `r(198)` for unknown levels) |
+| `estat sd` | Transforms random-effects parameters to SD/correlation or variance/covariance display (`variance`, `post` with matching delta-method `e(V)` and stripes) |
+| `predict` | Supports `[if]`/`[in]` qualifiers, `xb`, `stdp`, `fitted`, `residuals`, `rstandard`, `reffects` (BLUPs), `reses(..., [comparative \| diagnostic])`, and multi-equation `stub*` expansion after `meta mvregress` |
 
 ## Detailed semantics
 
@@ -33,8 +33,9 @@
   - `meta meregress` and `meta multilevel` maximize the Harville REML profile log-likelihood (including `+0.5 * log|X' X|`), matching both Stata 19 and `metafor::rma.mv`.
   - `meta mvregress` omits `+0.5 * log|X' X|` from the REML log-likelihood (matching Stata 19; `mixmeta::logLik()` includes it). Unstructured covariance requires at least 2 jointly observed studies per outcome pair (`r(459)`).
 - **Random-effects covariance structures**:
-  - `meta meregress` supports `independent`, `identity`, `exchangeable`, `unstructured`, and `custom matname` (SDs on diagonal, correlations off-diagonal; `.` denotes unique free parameters and `.a`–`.z` denote shared free parameters).
-  - `meta mvregress` supports `unstructured`, `independent`, `exchangeable`, `identity`, and `fixed(matname)`.
+  - `meta meregress` supports `independent`, `identity`, `exchangeable`, `unstructured`, and `custom matname` (SDs on diagonal, correlations off-diagonal; `.` denotes unique free parameters and `.a`–`.z` denote shared free parameters). Unstructured covariances with dimension ≥ 3 optimize over an unconstrained log-Cholesky parameterization `G = L L'` and transform estimates and OIM covariance back to Stata `(lns, atr)` stripes via the finite-difference Jacobian.
+  - `meta mvregress` supports `unstructured`, `independent`, `exchangeable`, `identity`, and `fixed(matname)`, emitting Stata-standard `lns1_1_*` / `atr1_1_*_*` stripes. `wcorrelations()` validates scalar/numlist/`d×d` matrix/upper-triangular vector inputs for bounds, symmetry, unit diagonal, conformability (`r(503)`), and positive definiteness (`r(506)`).
+  - `meta meregress`, `meta multilevel`, and `meta mvregress` perform listwise deletion on missing fixed-effects covariates, random-slope covariates, and missing group identifiers prior to constructing nested cluster IDs. `meta regress`, `meta meregress`, `meta multilevel`, and `meta mvregress` persist full state inside `.ster` files via `estimates save` / `estimates use`.
 - **Jackson–White–Riley (2013) MM estimator (`random(jwriley)`)**:
   - Uses the exact matrix method-of-moments formulation (`W`, `H`, `M = I - H`, block-trace `Q` and `B`, linear system `tBA * vec(Psi) = vec(Q - btrB)`, symmetrization, and spectral PSD truncation), matching both Stata 19 and `mixmeta(..., method="mm")` identically across complete and incomplete outcomes.
 - **Jackson–Riley (2014) SE adjustment (`se(jriley|truncjriley)`)**:

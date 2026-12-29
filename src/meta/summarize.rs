@@ -813,6 +813,30 @@ impl TransformSpec {
             TransformKind::InvLogit => 1.0 / (1.0 + (-x).exp()),
         }
     }
+    pub fn apply_study(&self, x: f64, n_i: f64) -> f64 {
+        match self.kind {
+            TransformKind::InvFtukey => inv_ftukey_study(x, n_i),
+            _ => self.apply(x, n_i),
+        }
+    }
+    pub fn apply_ci(&self, lo: f64, hi: f64, n_val: f64) -> (f64, f64) {
+        let a = self.apply(lo, n_val);
+        let b = self.apply(hi, n_val);
+        if a.is_finite() && b.is_finite() && a > b {
+            (b, a)
+        } else {
+            (a, b)
+        }
+    }
+    pub fn apply_ci_study(&self, lo: f64, hi: f64, n_i: f64) -> (f64, f64) {
+        let a = self.apply_study(lo, n_i);
+        let b = self.apply_study(hi, n_i);
+        if a.is_finite() && b.is_finite() && a > b {
+            (b, a)
+        } else {
+            (a, b)
+        }
+    }
     pub fn parse(spec: &str, invftukey_n_mode: &str) -> Result<Self, String> {
         let s = spec.trim();
         let (lbl_opt, fn_raw) = if let Some((l, r)) = s.split_once(':') {

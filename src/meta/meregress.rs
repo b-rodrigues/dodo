@@ -15,7 +15,7 @@ use crate::meta::{
 };
 use crate::regression::{chi2_sf, jacobi_eigen_symmetric};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReCovKind {
     Independent,
     Identity,
@@ -36,13 +36,13 @@ impl ReCovKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum CustomEntry {
     Fixed(f64),
     Free(usize),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReLevelSpec {
     pub var_name: String,
     pub cov_kind: ReCovKind,
@@ -185,22 +185,42 @@ impl ReLevelSpec {
                 }
             }
             ReCovKind::Unstructured => {
-                let sds: Vec<f64> = (0..q).map(|j| params[j].clamp(-18.0, 18.0).exp()).collect();
-                let mut idx = q;
-                for j in 0..q {
-                    g[j][j] = sds[j] * sds[j];
-                    for k in (j + 1)..q {
-                        let rho = params[idx].clamp(-12.0, 12.0).tanh();
-                        idx += 1;
-                        let cov = rho * sds[j] * sds[k];
-                        g[j][k] = cov;
-                        g[k][j] = cov;
-                    }
-                }
                 if q >= 3 {
-                    let (eigs, _) = jacobi_eigen_symmetric(&g);
-                    if eigs.iter().any(|&e| e < -1e-9) {
-                        return None;
+                    // Smooth unconstrained log-Cholesky parameterization G = L L'
+                    // params[0..q] = log(L_ii), params[q..] = L_ij (i > j, row-major)
+                    let mut l = vec![vec![0.0_f64; q]; q];
+                    for i in 0..q {
+                        l[i][i] = params[i].clamp(-18.0, 18.0).exp();
+                    }
+                    let mut idx = q;
+                    for i in 1..q {
+                        for j in 0..i {
+                            l[i][j] = params[idx];
+                            idx += 1;
+                        }
+                    }
+                    for i in 0..q {
+                        for j in i..q {
+                            let mut s = 0.0;
+                            for k in 0..=i {
+                                s += l[i][k] * l[j][k];
+                            }
+                            g[i][j] = s;
+                            g[j][i] = s;
+                        }
+                    }
+                } else {
+                    let sds: Vec<f64> = (0..q).map(|j| params[j].clamp(-18.0, 18.0).exp()).collect();
+                    let mut idx = q;
+                    for j in 0..q {
+                        g[j][j] = sds[j] * sds[j];
+                        for k in (j + 1)..q {
+                            let rho = params[idx].clamp(-12.0, 12.0).tanh();
+                            idx += 1;
+                            let cov = rho * sds[j] * sds[k];
+                            g[j][k] = cov;
+                            g[k][j] = cov;
+                        }
                     }
                 }
             }
@@ -305,7 +325,7 @@ pub struct MetaMeOptions {
     pub sample_mask: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MetaMeResult {
     pub is_multilevel: bool,
     pub reml: bool,
@@ -331,6 +351,8 @@ pub struct MetaMeResult {
     pub p_q_res: f64,
     pub i2_q: f64,
     pub h2_q: f64,
+    #[serde(default)]
+    pub has_random_slopes: bool,
     pub i2_ht_total: f64,
     pub h2_ht_total: f64,
     pub i2_ht_levels: Vec<f64>,
@@ -734,6 +756,86 @@ pub fn fit_meta_meregress(
         Vec::new()
     };
 
+    // Convert any Unstructured level with q >= 3 from log-Cholesky back to Stata (lns, atr)
+    let has_logchol = levels
+        .iter()
+        .any(|l| l.fixed_sd.is_none() && l.cov_kind == ReCovKind::Unstructured && l.dim() >= 3);
+    let to_stata_theta = |th: &[f64]| -> Vec<f64> {
+        let mut out = Vec::with_capacity(th.len());
+        let mut off = 0usize;
+        for lvl in &levels {
+            let np = lvl.n_params();
+            let slice = &th[off..off + np];
+            if lvl.fixed_sd.is_none() && lvl.cov_kind == ReCovKind::Unstructured && lvl.dim() >= 3 {
+                let q = lvl.dim();
+                let mut l = vec![vec![0.0_f64; q]; q];
+                for i in 0..q {
+                    l[i][i] = slice[i].clamp(-18.0, 18.0).exp();
+                }
+                let mut idx = q;
+                for i in 1..q {
+                    for j in 0..i {
+                        l[i][j] = slice[idx];
+                        idx += 1;
+                    }
+                }
+                let mut g = vec![vec![0.0_f64; q]; q];
+                for i in 0..q {
+                    for j in i..q {
+                        let mut s = 0.0;
+                        for k in 0..=i {
+                            s += l[i][k] * l[j][k];
+                        }
+                        g[i][j] = s;
+                        g[j][i] = s;
+                    }
+                }
+                for j in 0..q {
+                    out.push(0.5 * g[j][j].max(1e-30).ln());
+                }
+                for j in 0..q {
+                    for k in (j + 1)..q {
+                        let r = (g[j][k] / (g[j][j] * g[k][k]).max(1e-30).sqrt())
+                            .clamp(-0.9999999, 0.9999999);
+                        out.push(r.atanh());
+                    }
+                }
+            } else {
+                out.extend_from_slice(slice);
+            }
+            off += np;
+        }
+        out
+    };
+    let (theta_out, v_theta) = if has_logchol && n_theta > 0 {
+        let th_s = to_stata_theta(&theta_hat);
+        let mut jac = vec![vec![0.0_f64; n_theta]; n_theta];
+        let h_step = 1e-6;
+        for j in 0..n_theta {
+            let step = h_step * theta_hat[j].abs().max(1.0);
+            let mut tp = theta_hat.clone();
+            let mut tm = theta_hat.clone();
+            tp[j] += step;
+            tm[j] -= step;
+            let fp = to_stata_theta(&tp);
+            let fm = to_stata_theta(&tm);
+            for i in 0..n_theta {
+                jac[i][j] = (fp[i] - fm[i]) / (2.0 * step);
+            }
+        }
+        let jv = mat_mul(&jac, &v_theta);
+        let mut clean = mat_mul(&jv, &mat_t(&jac));
+        for i in 0..n_theta {
+            if !clean[i][i].is_finite() || clean[i][i] < 0.0 {
+                clean[i][i] = 0.0;
+            }
+        }
+        (th_s, clean)
+    } else {
+        (theta_hat.clone(), v_theta)
+    };
+    let theta_hat = theta_out;
+
     let se_beta: Vec<f64> = (0..p).map(|j| v_beta[j][j].max(0.0).sqrt()).collect();
     let se_theta: Vec<f64> = (0..n_theta).map(|j| v_theta[j][j].max(0.0).sqrt()).collect();
 
@@ -762,7 +864,8 @@ pub fn fit_meta_meregress(
     // Generalized Cochran Q_res under fixed effects
     let (q_res, df_res, p_q_res, i2_q, h2_q, s2_typical) = compute_multilevel_q(y, v, x, p);
 
-    // Higgins-Thompson I2_HT using random-intercept variances
+    // Higgins-Thompson I2_HT is only defined for random-intercepts models
+    let has_random_slopes = levels.iter().any(|l| l.dim() > 1 || !l.has_cons);
     let mut tau2_levels = Vec::with_capacity(levels.len());
     for (lvl, g) in levels.iter().zip(g_mats.iter()) {
         let intercept_col = if lvl.has_cons && !g.is_empty() {
@@ -777,21 +880,26 @@ pub fn fit_meta_meregress(
         });
     }
     let tau2_total: f64 = tau2_levels.iter().sum();
-    let denom = tau2_total + s2_typical;
-    let h2_ht_total = if s2_typical > 0.0 {
-        denom / s2_typical
+    let (h2_ht_total, i2_ht_total, i2_ht_levels) = if has_random_slopes {
+        (f64::NAN, f64::NAN, vec![f64::NAN; levels.len()])
     } else {
-        1.0
+        let denom = tau2_total + s2_typical;
+        let h2 = if s2_typical > 0.0 {
+            denom / s2_typical
+        } else {
+            1.0
+        };
+        let i2 = if denom > 0.0 {
+            100.0 * tau2_total / denom
+        } else {
+            0.0
+        };
+        let lvls: Vec<f64> = tau2_levels
+            .iter()
+            .map(|&t| if denom > 0.0 { 100.0 * t / denom } else { 0.0 })
+            .collect();
+        (h2, i2, lvls)
     };
-    let i2_ht_total = if denom > 0.0 {
-        100.0 * tau2_total / denom
-    } else {
-        0.0
-    };
-    let i2_ht_levels: Vec<f64> = tau2_levels
-        .iter()
-        .map(|&t| if denom > 0.0 { 100.0 * t / denom } else { 0.0 })
-        .collect();
 
     // Compute BLUPs and comparative/diagnostic SEs per level
     let (reffects, reses_comp, reses_diag) =
@@ -854,6 +962,7 @@ pub fn fit_meta_meregress(
         p_q_res,
         i2_q,
         h2_q,
+        has_random_slopes,
         i2_ht_total,
         h2_ht_total,
         i2_ht_levels,

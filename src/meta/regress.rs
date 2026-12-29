@@ -41,7 +41,7 @@ impl Default for MetaRegOptions {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MetaRegResult {
     pub n: usize,
     pub p: usize,
@@ -56,6 +56,8 @@ pub struct MetaRegResult {
     pub level: f64,
     pub b: Vec<f64>,
     pub vcov: Vec<Vec<f64>>,
+    #[serde(default)]
+    pub vcov_unadj: Vec<Vec<f64>>,
     pub se: Vec<f64>,
     pub stats: Vec<f64>,
     pub pvals: Vec<f64>,
@@ -384,6 +386,15 @@ pub fn fit_meta_regress(
     };
 
     let (beta, mut vcov) = wls_fit(x, y, &w_star)?;
+    // Unadjusted (X' W* X)^{-1} before Knapp-Hartung scaling; for multiplicative FE,
+    // phi cancels in h_j = (1/(phi*sigma_j^2)) x_j (phi*(X'WX)^{-1}) x_j', so store unscaled (X'WX)^{-1}.
+    let vcov_unadj: Vec<Vec<f64>> = if opts.model != MetaModel::Random && opts.multiplicative {
+        vcov.iter()
+            .map(|row| row.iter().map(|&val| val / phi).collect())
+            .collect()
+    } else {
+        vcov.clone()
+    };
 
     let (seadj, seadj_type, use_t) = if opts.khartung && opts.model == MetaModel::Random && df_q_res > 0 {
         let q_kh: f64 = (0..k)
@@ -501,6 +512,7 @@ pub fn fit_meta_regress(
         level: opts.level,
         b: beta,
         vcov,
+        vcov_unadj,
         se,
         stats,
         pvals,

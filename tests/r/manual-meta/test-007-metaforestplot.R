@@ -90,4 +90,22 @@ test_that("meta forestplot examples 5-6, 12, 14-15, and 18: pupiliq, robias, pro
                "fp_ex14.svg", "fp_ex15.svg", "fp_ex18.svg")) {
     expect_manual_plot_saved(res, fn)
   }
+  svg18 <- paste(readLines(file.path(res$workdir, "fp_ex18.svg"), warn = FALSE), collapse = "\n")
+  expect_equal(length(gregexpr('class="forest-panel"', svg18, fixed = TRUE)[[1]]), 2L)
+})
+
+test_that("meta forestplot after meta psycorr uses icma weights", {
+  res <- run_manual_example(
+    c(
+      'use "mapsycorr_uvirr.dta", clear',
+      "meta psycorr rho n, xreliability(rxxr) yreliability(ryyr) xuratios(ux) studylabel(studylbl)",
+      "meta forestplot",
+      'display "FP_PSY_THETA=" r(theta)',
+      'graph export "fp_psy.svg", replace'
+    ),
+    data = "mapsycorr_uvirr"
+  )
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_num_approx(res, "FP_PSY_THETA", 0.3264477, tol = 1e-3)
+  expect_manual_plot_saved(res, "fp_psy.svg")
 })

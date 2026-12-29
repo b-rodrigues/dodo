@@ -59,8 +59,14 @@ pub fn run_bias_regression(
     opts: &MetaRegOptions,
 ) -> Result<BiasRegResult, String> {
     let k = es.len();
-    let (y, se_eff, m_col, m_name) = match kind {
-        BiasTestKind::Egger => (es.to_vec(), se.to_vec(), se.to_vec(), "_meta_se".to_string()),
+    let (y, se_eff, m_col, m_name, kept_rows) = match kind {
+        BiasTestKind::Egger => (
+            es.to_vec(),
+            se.to_vec(),
+            se.to_vec(),
+            "_meta_se".to_string(),
+            (0..k).collect::<Vec<usize>>(),
+        ),
         BiasTestKind::Harbord => {
             let Some((a, b, c, d)) = binary_2x2 else {
                 return Err(rc_err(
@@ -71,27 +77,37 @@ pub fn run_bias_regression(
             let mut yv = Vec::with_capacity(k);
             let mut sev = Vec::with_capacity(k);
             let mut mv = Vec::with_capacity(k);
+            let mut kr = Vec::with_capacity(k);
             for i in 0..k {
                 let n1 = a[i] + b[i];
                 let n2 = c[i] + d[i];
                 let nt = n1 + n2;
+                let events = a[i] + c[i];
+                let nonevents = b[i] + d[i];
+                if nt <= 1.0 || events <= 0.0 || nonevents <= 0.0 {
+                    continue;
+                }
                 let (zj, vj) = if estype == "lnrratio" {
-                    let z = (a[i] * nt - (a[i] + c[i]) * n1) / (b[i] + d[i]);
-                    let v = n1 * n2 * (a[i] + c[i]) / (nt * (b[i] + d[i]));
+                    let z = (a[i] * nt - events * n1) / nonevents;
+                    let v = n1 * n2 * events / (nt * nonevents);
                     (z, v)
                 } else {
-                    let z = a[i] - (a[i] + c[i]) * n1 / nt;
-                    let v = n1 * n2 * (a[i] + c[i]) * (b[i] + d[i]) / (nt * nt * (nt - 1.0));
+                    let z = a[i] - events * n1 / nt;
+                    let v = n1 * n2 * events * nonevents / (nt * nt * (nt - 1.0));
                     (z, v)
                 };
-                if vj <= 0.0 || !vj.is_finite() {
-                    return Err(rc_err(498, "invalid score variance in Harbord test"));
+                if vj <= 0.0 || !vj.is_finite() || !zj.is_finite() {
+                    continue;
                 }
                 yv.push(zj / vj);
                 sev.push(1.0 / vj.sqrt());
                 mv.push(1.0 / vj.sqrt());
+                kr.push(i);
             }
-            (yv, sev, mv, "1/sqrt(V)".to_string())
+            if kr.len() < 3 || kr.len() <= 1 + mod_cols.len() {
+                return Err(rc_err(498, "insufficient studies with nonzero score variance in Harbord test"));
+            }
+            (yv, sev, mv, "1/sqrt(V)".to_string(), kr)
         }
         BiasTestKind::Peters => {
             let Some((a, b, c, d)) = binary_2x2 else {
@@ -100,30 +116,43 @@ pub fn run_bias_regression(
                     "Peters test requires two-group binary data declared with meta esize",
                 ));
             };
+            let mut yv = Vec::with_capacity(k);
             let mut sev = Vec::with_capacity(k);
             let mut mv = Vec::with_capacity(k);
+            let mut kr = Vec::with_capacity(k);
             for i in 0..k {
                 let n1 = a[i] + b[i];
                 let n2 = c[i] + d[i];
                 let nt = n1 + n2;
-                let w = (a[i] + c[i]) * (b[i] + d[i]) / nt;
-                if w <= 0.0 || !w.is_finite() {
-                    return Err(rc_err(498, "invalid weight in Peters test"));
+                let events = a[i] + c[i];
+                let nonevents = b[i] + d[i];
+                if nt <= 0.0 || events <= 0.0 || nonevents <= 0.0 {
+                    continue;
                 }
+                let w = events * nonevents / nt;
+                if w <= 0.0 || !w.is_finite() || !es[i].is_finite() {
+                    continue;
+                }
+                yv.push(es[i]);
                 sev.push(1.0 / w.sqrt());
                 mv.push(1.0 / nt);
+                kr.push(i);
             }
-            (es.to_vec(), sev, mv, "1/n".to_string())
+            if kr.len() < 3 || kr.len() <= 1 + mod_cols.len() {
+                return Err(rc_err(498, "insufficient studies with nonzero weight in Peters test"));
+            }
+            (yv, sev, mv, "1/n".to_string(), kr)
         }
         BiasTestKind::Begg => unreachable!(),
     };
 
-    let mut x = Vec::with_capacity(k);
-    for i in 0..k {
+    let n_kept = kept_rows.len();
+    let mut x = Vec::with_capacity(n_kept);
+    for (li, &orig_i) in kept_rows.iter().enumerate() {
         let mut row = Vec::with_capacity(2 + mod_cols.len());
-        row.push(m_col[i]);
+        row.push(m_col[li]);
         for mc in mod_cols {
-            row.push(mc[i]);
+            row.push(mc[orig_i]);
         }
         row.push(1.0);
         x.push(row);
@@ -140,7 +169,7 @@ pub fn run_bias_regression(
         &x,
         col_names,
         mod_names.to_vec(),
-        (0..k).collect(),
+        kept_rows,
         String::new(),
         "_meta_es".to_string(),
         "_meta_se".to_string(),

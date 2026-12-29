@@ -419,20 +419,12 @@ pub struct FunnelPlotSpec {
     pub metric: String, // "se" | "invse" | "var" | "invvar" | "n" | "invn"
     pub levels: Vec<f64>,
     pub contours: Vec<f64>,
+    pub contour_side: String,
     pub imputed_xs: Vec<f64>,
     pub imputed_ys: Vec<f64>,
 }
 
-pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
-    let width = 640.0_f64;
-    let height = 440.0_f64;
-    let ml = 68.0_f64;
-    let mr = 30.0_f64;
-    let mt = 48.0_f64;
-    let mb = 60.0_f64;
-    let pw = width - ml - mr;
-    let ph = height - mt - mb;
-
+fn render_funnel_panel(spec: &FunnelPlotSpec, ml: f64, mt: f64, pw: f64, ph: f64, panel_title: Option<&str>) -> String {
     let mut xlo = spec.theta;
     let mut xhi = spec.theta;
     for &x in spec.xs.iter().chain(spec.imputed_xs.iter()) {
@@ -443,6 +435,7 @@ pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
     }
     let mut ylo = 0.0_f64;
     let mut yhi = 1.0_f64;
+    let mut y_min_pos = f64::INFINITY;
     for &y in spec.ys.iter().chain(spec.imputed_ys.iter()) {
         if y.is_finite() {
             if y < ylo {
@@ -450,6 +443,9 @@ pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
             }
             if y > yhi {
                 yhi = y;
+            }
+            if y > 0.0 && y < y_min_pos {
+                y_min_pos = y;
             }
         }
     }
@@ -472,63 +468,112 @@ pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
             mt + ph - (y - ylo) / (yhi - ylo) * ph
         }
     };
+    let se_from_y = |y: f64| -> Option<f64> {
+        match spec.metric.as_str() {
+            "se" => (y >= 0.0).then_some(y),
+            "invse" => (y > 0.0).then_some(1.0 / y),
+            "var" => (y >= 0.0).then_some(y.sqrt()),
+            "invvar" => (y > 0.0).then_some(1.0 / y.sqrt()),
+            _ => None,
+        }
+    };
 
     let mut out = String::new();
-    out.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.0} {height:.0}\">\n"
-    ));
-    out.push_str(&format!(
-        "<rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#ffffff\"/>\n"
-    ));
-    out.push_str("<style>text{font-family:Helvetica,Arial,sans-serif;fill:#1a1a1a;font-size:11px;}</style>\n");
-    out.push_str(&format!(
-        "<text x=\"{:.1}\" y=\"26\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">{}</text>\n",
-        width / 2.0,
-        esc_xml(&spec.title)
-    ));
+    if let Some(pt) = panel_title {
+        out.push_str(&format!(
+            "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\">{}</text>\n",
+            ml + pw / 2.0,
+            mt - 10.0,
+            esc_xml(pt)
+        ));
+    }
     out.push_str(&format!(
         "<rect x=\"{ml:.1}\" y=\"{mt:.1}\" width=\"{pw:.1}\" height=\"{ph:.1}\" fill=\"#fafafa\" stroke=\"#333333\" stroke-width=\"1\"/>\n"
     ));
 
-    // Contour polygons for SE metric
+    // Contour polygons for SE metric (two-sided, upper, or lower)
     if spec.metric == "se" && !spec.contours.is_empty() {
         let mut sorted = spec.contours.clone();
         sorted.sort_by(|a, b| b.total_cmp(a));
         let colors = ["#e5e5e5", "#c8c8c8", "#a8a8a8"];
+        let side = spec.contour_side.as_str();
         for (i, &pct) in sorted.iter().enumerate() {
-            let z = crate::regression::normal_inv_cdf(1.0 - pct / 200.0);
-            let xl = xmap(-z * yhi).clamp(ml, ml + pw);
-            let xr = xmap(z * yhi).clamp(ml, ml + pw);
+            let z = if side == "upper" || side == "lower" {
+                crate::regression::normal_inv_cdf(1.0 - pct / 100.0)
+            } else {
+                crate::regression::normal_inv_cdf(1.0 - pct / 200.0)
+            };
+            let xl = if side == "upper" {
+                ml
+            } else {
+                xmap(-z * yhi).clamp(ml, ml + pw)
+            };
+            let xr = if side == "lower" {
+                ml + pw
+            } else {
+                xmap(z * yhi).clamp(ml, ml + pw)
+            };
             let x0 = xmap(0.0).clamp(ml, ml + pw);
             let y0 = ymap(0.0);
             let y1 = ymap(yhi);
             let col = colors[i % colors.len()];
+            let pts = match side {
+                "upper" => format!("{x0:.1},{y0:.1} {xr:.1},{y1:.1} {x0:.1},{y1:.1}"),
+                "lower" => format!("{x0:.1},{y0:.1} {xl:.1},{y1:.1} {x0:.1},{y1:.1}"),
+                _ => format!("{x0:.1},{y0:.1} {xl:.1},{y1:.1} {xr:.1},{y1:.1}"),
+            };
             out.push_str(&format!(
-                "<polygon points=\"{x0:.1},{y0:.1} {xl:.1},{y1:.1} {xr:.1},{y1:.1}\" fill=\"{col}\" opacity=\"0.55\"/>\n"
+                "<polygon class=\"funnel-contour\" points=\"{pts}\" fill=\"{col}\" opacity=\"0.55\"/>\n"
             ));
         }
     }
 
-    // Pseudo CI funnel lines
-    if spec.metric == "se" {
-        for &lvl in &spec.levels {
-            let z = crate::meta::z_crit(lvl);
+    // Pseudo CI funnel lines/curves for se, invse, var, invvar metrics
+    for &lvl in &spec.levels {
+        let z = crate::meta::z_crit(lvl);
+        if spec.metric == "se" {
             let x0 = xmap(spec.theta);
             let y0 = ymap(0.0);
             let xl = xmap(spec.theta - z * yhi).clamp(ml, ml + pw);
             let xr = xmap(spec.theta + z * yhi).clamp(ml, ml + pw);
             let y1 = ymap(yhi);
             out.push_str(&format!(
-                "<line x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{xl:.1}\" y2=\"{y1:.1}\" stroke=\"#1a476f\" stroke-width=\"1\" stroke-dasharray=\"4,3\"/>\n"
+                "<line class=\"funnel-ci-line\" x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{xl:.1}\" y2=\"{y1:.1}\" stroke=\"#1a476f\" stroke-width=\"1\" stroke-dasharray=\"4,3\"/>\n"
             ));
             out.push_str(&format!(
-                "<line x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{xr:.1}\" y2=\"{y1:.1}\" stroke=\"#1a476f\" stroke-width=\"1\" stroke-dasharray=\"4,3\"/>\n"
+                "<line class=\"funnel-ci-line\" x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{xr:.1}\" y2=\"{y1:.1}\" stroke=\"#1a476f\" stroke-width=\"1\" stroke-dasharray=\"4,3\"/>\n"
             ));
+        } else if matches!(spec.metric.as_str(), "invse" | "var" | "invvar") {
+            let y_start = if matches!(spec.metric.as_str(), "invse" | "invvar") {
+                y_min_pos.min(yhi).max(ylo + 1e-6 * (yhi - ylo).max(1.0))
+            } else {
+                ylo.max(0.0)
+            };
+            let mut left_pts = String::new();
+            let mut right_pts = String::new();
+            for s in 0..=50 {
+                let y = y_start + (yhi - y_start) * (s as f64) / 50.0;
+                if let Some(se_v) = se_from_y(y) {
+                    let px_l = xmap(spec.theta - z * se_v).clamp(ml, ml + pw);
+                    let px_r = xmap(spec.theta + z * se_v).clamp(ml, ml + pw);
+                    let py = ymap(y).clamp(mt, mt + ph);
+                    left_pts.push_str(&format!("{px_l:.1},{py:.1} "));
+                    right_pts.push_str(&format!("{px_r:.1},{py:.1} "));
+                }
+            }
+            if !left_pts.is_empty() {
+                out.push_str(&format!(
+                    "<polyline class=\"funnel-ci-line\" points=\"{left_pts}\" fill=\"none\" stroke=\"#1a476f\" stroke-width=\"1\" stroke-dasharray=\"4,3\"/>\n"
+                ));
+                out.push_str(&format!(
+                    "<polyline class=\"funnel-ci-line\" points=\"{right_pts}\" fill=\"none\" stroke=\"#1a476f\" stroke-width=\"1\" stroke-dasharray=\"4,3\"/>\n"
+                ));
+            }
         }
     }
 
     // Theta line
-    let tx = xmap(spec.theta);
+    let tx = xmap(spec.theta).clamp(ml, ml + pw);
     out.push_str(&format!(
         "<line x1=\"{tx:.1}\" y1=\"{mt:.1}\" x2=\"{tx:.1}\" y2=\"{:.1}\" stroke=\"#b22222\" stroke-width=\"1\"/>\n",
         mt + ph
@@ -571,6 +616,33 @@ pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
             py + 4.0
         ));
     }
+    out
+}
+
+pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
+    let width = 640.0_f64;
+    let height = 440.0_f64;
+    let ml = 68.0_f64;
+    let mr = 30.0_f64;
+    let mt = 48.0_f64;
+    let mb = 60.0_f64;
+    let pw = width - ml - mr;
+    let ph = height - mt - mb;
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.0} {height:.0}\">\n"
+    ));
+    out.push_str(&format!(
+        "<rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#ffffff\"/>\n"
+    ));
+    out.push_str("<style>text{font-family:Helvetica,Arial,sans-serif;fill:#1a1a1a;font-size:11px;}</style>\n");
+    out.push_str(&format!(
+        "<text x=\"{:.1}\" y=\"26\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">{}</text>\n",
+        width / 2.0,
+        esc_xml(&spec.title)
+    ));
+    out.push_str(&render_funnel_panel(spec, ml, mt, pw, ph, None));
     out.push_str(&format!(
         "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-weight=\"bold\">{}</text>\n",
         ml + pw / 2.0,
@@ -583,6 +655,147 @@ pub fn render_funnel_svg(spec: &FunnelPlotSpec) -> String {
         mt + ph / 2.0,
         esc_xml(&spec.y_label)
     ));
+    out.push_str("</svg>\n");
+    out
+}
+
+pub fn render_funnel_faceted_svg(title: &str, x_label: &str, y_label: &str, panels: &[(String, FunnelPlotSpec)]) -> String {
+    let n = panels.len().max(1);
+    let cols = if n == 1 { 1 } else { 2 };
+    let rows = n.div_ceil(cols);
+    let cell_w = 420.0_f64;
+    let cell_h = 340.0_f64;
+    let width = (cols as f64) * cell_w;
+    let height = 56.0 + (rows as f64) * cell_h + 24.0;
+    let mut out = String::new();
+    out.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.0} {height:.0}\">\n"
+    ));
+    out.push_str(&format!(
+        "<rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\" fill=\"#ffffff\"/>\n"
+    ));
+    out.push_str("<style>text{font-family:Helvetica,Arial,sans-serif;fill:#1a1a1a;font-size:11px;}</style>\n");
+    out.push_str(&format!(
+        "<text x=\"{:.1}\" y=\"28\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\">{}</text>\n",
+        width / 2.0,
+        esc_xml(title)
+    ));
+    for (idx, (lbl, spec)) in panels.iter().enumerate() {
+        let r = idx / cols;
+        let c = idx % cols;
+        let ox = (c as f64) * cell_w;
+        let oy = 48.0 + (r as f64) * cell_h;
+        let ml = ox + 58.0;
+        let mt = oy + 28.0;
+        let pw = cell_w - 82.0;
+        let ph = cell_h - 72.0;
+        out.push_str("<g class=\"funnel-facet\">\n");
+        out.push_str(&render_funnel_panel(spec, ml, mt, pw, ph, Some(lbl)));
+        out.push_str(&format!(
+            "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"bold\">{}</text>\n",
+            ml + pw / 2.0,
+            mt + ph + 34.0,
+            esc_xml(x_label)
+        ));
+        out.push_str(&format!(
+            "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"bold\" transform=\"rotate(-90 {:.1} {:.1})\">{}</text>\n",
+            ox + 16.0,
+            mt + ph / 2.0,
+            ox + 16.0,
+            mt + ph / 2.0,
+            esc_xml(y_label)
+        ));
+        out.push_str("</g>\n");
+    }
+    out.push_str("</svg>\n");
+    out
+}
+
+pub fn render_labbe_svg(
+    title: &str,
+    x_label: &str,
+    y_label: &str,
+    xs: &[f64],
+    ys: &[f64],
+    sizes: &[f64],
+    curve: &[(f64, f64)],
+) -> String {
+    let base = render_scatter_line_svg(title, x_label, y_label, xs, ys, Some(sizes), &[], None, true);
+    if curve.len() < 2 {
+        return base;
+    }
+    let width = 640.0_f64;
+    let height = 440.0_f64;
+    let ml = 68.0_f64;
+    let mr = 30.0_f64;
+    let mt = 48.0_f64;
+    let mb = 60.0_f64;
+    let pw = width - ml - mr;
+    let ph = height - mt - mb;
+    let mut xlo = xs.iter().copied().filter(|x| x.is_finite()).fold(f64::INFINITY, f64::min);
+    let mut xhi = xs.iter().copied().filter(|x| x.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+    let mut ylo = ys.iter().copied().filter(|y| y.is_finite()).fold(f64::INFINITY, f64::min);
+    let mut yhi = ys.iter().copied().filter(|y| y.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+    if !xlo.is_finite() { xlo = 0.0; xhi = 1.0; }
+    if !ylo.is_finite() { ylo = 0.0; yhi = 1.0; }
+    if (xhi - xlo).abs() < 1e-9 { xlo -= 0.1; xhi += 0.1; }
+    if (yhi - ylo).abs() < 1e-9 { ylo -= 0.1; yhi += 0.1; }
+    let xpad = 0.08 * (xhi - xlo);
+    let ypad = 0.1 * (yhi - ylo);
+    xlo -= xpad; xhi += xpad;
+    ylo -= ypad; yhi += ypad;
+    let xmap = |x: f64| ml + (x - xlo) / (xhi - xlo) * pw;
+    let ymap = |y: f64| mt + ph - (y - ylo) / (yhi - ylo) * ph;
+    let mut pts = String::new();
+    for &(cx, cy) in curve {
+        if cx.is_finite() && cy.is_finite() {
+            let px = xmap(cx);
+            let py = ymap(cy);
+            if px >= ml && px <= ml + pw && py >= mt && py <= mt + ph {
+                pts.push_str(&format!("{px:.1},{py:.1} "));
+            }
+        }
+    }
+    if pts.is_empty() {
+        return base;
+    }
+    let poly = format!(
+        "<polyline class=\"labbe-pooled-curve\" points=\"{pts}\" fill=\"none\" stroke=\"#b22222\" stroke-width=\"1.6\"/>\n</svg>\n"
+    );
+    base.replacen("</svg>\n", &poly, 1)
+}
+
+pub fn render_bivariate_forest_svg(panels: &[(String, ForestPlotSpec)]) -> String {
+    if panels.len() <= 1 {
+        return panels.first().map(|(_, s)| render_forest_svg(s)).unwrap_or_default();
+    }
+    let mut out = String::new();
+    let panel_w = 680.0_f64;
+    let max_h = panels
+        .iter()
+        .map(|(_, s)| 140.0 + (s.rows.len() as f64) * 24.0)
+        .fold(400.0_f64, f64::max);
+    let total_w = panel_w * (panels.len() as f64);
+    out.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w:.0}\" height=\"{max_h:.0}\" viewBox=\"0 0 {total_w:.0} {max_h:.0}\">\n"
+    ));
+    out.push_str(&format!(
+        "<rect x=\"0\" y=\"0\" width=\"{total_w:.0}\" height=\"{max_h:.0}\" fill=\"#ffffff\"/>\n"
+    ));
+    for (i, (label, spec)) in panels.iter().enumerate() {
+        let inner = render_forest_svg(spec);
+        let stripped = inner
+            .find('\n')
+            .map(|p| &inner[p + 1..])
+            .unwrap_or(&inner)
+            .replace("</svg>\n", "")
+            .replace("</svg>", "");
+        out.push_str(&format!(
+            "<g class=\"forest-panel\" data-panel=\"{}\" transform=\"translate({:.1}, 0)\">\n{stripped}\n</g>\n",
+            esc_xml(label),
+            (i as f64) * panel_w
+        ));
+    }
     out.push_str("</svg>\n");
     out
 }

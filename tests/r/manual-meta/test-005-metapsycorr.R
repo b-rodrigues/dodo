@@ -230,3 +230,64 @@ test_that("meta psycorr examples 10-11: missing artifacts imputation and dichoto
   expect_manual_row_approx(e11b, "^\\s*4\\.\\s+", c(0.37, 0.62477508, 0.74, 0.72628628), tol = 1e-4)
   expect_manual_row_approx(e11b, "^\\s*5\\.\\s+", c(0.12, 0.21872028, 0.71, 0.25957321), tol = 1e-4)
 })
+
+test_that("meta psycorr audit hardening: standalone meta update, restricted()/observed(), rseed, icma subsets", {
+  res <- run_manual_example(
+    c(
+      'use "mapsycorr_uvirr.dta", clear',
+      "meta psycorr rho n, studylabel(studylbl)",
+      'display "BB_THETA=" r(theta)',
+      "meta update, xreliability(rxx, restricted(idx_r)) yreliability(ryyr) xuratios(u, observed(idx_o))",
+      "meta summarize, nostudies",
+      'display "UPD_THETA=" r(theta)',
+      "meta psycorr rho n, xreliability(rxx, restricted(idx_r)) yreliability(ryyr) xuratios(u, observed(idx_o)) studylabel(studylbl)",
+      "meta summarize, nostudies",
+      'display "DIR_THETA=" r(theta)',
+      "generate byte grp = (_n > 6)",
+      'display "ICMA_SUB"',
+      "meta summarize, subgroup(grp)",
+      'display "ICMA_LOO"',
+      "meta summarize, leaveoneout",
+      'use "mapsycorr_miss.dta", clear',
+      "meta psycorr rho n, xreliability(rxxr) yreliability(ryyr) xuratios(ux) impute(bootstrap, rseed(19))",
+      "meta summarize, nostudies",
+      'display "SEED19A=" r(theta)',
+      'display "SEED19A_R6=" _meta_ryyr[6]',
+      "meta psycorr rho n, xreliability(rxxr) yreliability(ryyr) xuratios(ux) impute(bootstrap, rseed(19))",
+      'display "SEED19B_R6=" _meta_ryyr[6]',
+      "meta psycorr rho n, xreliability(rxxr) yreliability(ryyr) xuratios(ux) impute(bootstrap, rseed(99))",
+      'display "SEED99_R6=" _meta_ryyr[6]',
+      'display "SEED99_U6=" _meta_ux[6]'
+    ),
+    data = c("mapsycorr_uvirr", "mapsycorr_miss")
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_num_approx(res, "UPD_THETA", 0.3264477, tol = 1e-3)
+  expect_manual_num_approx(res, "DIR_THETA", 0.3264477, tol = 1e-3)
+
+  # Bootstrap rseed(19) is deterministic across runs and differs from rseed(99)
+  s19a <- manual_num(res, "SEED19A_R6")
+  s19b <- manual_num(res, "SEED19B_R6")
+  s99 <- manual_num(res, "SEED99_R6")
+  u99 <- manual_num(res, "SEED99_U6")
+  expect_equal(s19a, s19b, tolerance = 1e-12)
+  expect_true(is.finite(s19a) && is.finite(s99) && is.finite(u99))
+
+  # Verify ICMA subgroup estimates differ from full-sample pooled theta (0.326)
+  icma_sub <- manual_section(res, "ICMA_SUB", "ICMA_LOO")
+  theta_lines <- grep("^\\s*theta\\s+", icma_sub$lines, value = TRUE)
+  expect_length(theta_lines, 3L)
+  gvals <- sapply(theta_lines, function(ln) {
+    as.numeric(regmatches(ln, gregexpr("-?(?:\\d+\\.\\d+|\\.\\d+)", ln))[[1]][1])
+  })
+  expect_false(abs(gvals[1] - gvals[3]) < 1e-4)
+  expect_false(abs(gvals[2] - gvals[3]) < 1e-4)
+
+  # Verify ICMA leave-one-out produces distinct subset estimates
+  icma_loo <- manual_section(res, "ICMA_LOO")
+  loo_vals <- sapply(grep("\\|\\s+-?\\d+\\.\\d+", icma_loo$lines, value = TRUE), function(ln) {
+    as.numeric(regmatches(ln, gregexpr("-?\\d+\\.\\d+", ln))[[1]][1])
+  })
+  expect_true(length(unique(round(loo_vals, 3))) >= 5L)
+})

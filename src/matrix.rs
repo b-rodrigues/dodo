@@ -43,7 +43,7 @@ pub fn mat_f64_to_cell(x: f64) -> Cell {
     Cell::Missing
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StataMatrix {
     pub rows: usize,
     pub cols: usize,

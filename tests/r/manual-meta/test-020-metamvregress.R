@@ -29,7 +29,13 @@ test_that("meta mvregress examples 1-6: periodontal bivariate analyses", {
       'display "EX5"',
       "meta mvregress y1 y2 = pubyear, wcovvariables(v*) random(jwriley)",
       'display "EX6"',
-      "meta mvregress y1 y2 = pubyear, wcovvariables(v*) random(reml, se(jriley))"
+      "meta mvregress y1 y2 = pubyear, wcovvariables(v*) random(reml, se(jriley))",
+      'display "EX6_HET"',
+      "estat heterogeneity",
+      'display "EX6_PRED"',
+      "predict double fit*, fitted",
+      "predict double xb*, xb",
+      "list fit1 fit2 xb1 xb2 in 1/2"
     ),
     data = "periodontal"
   )
@@ -73,9 +79,34 @@ test_that("meta mvregress examples 1-6: periodontal bivariate analyses", {
   expect_manual_row_approx(e5, "sd\\(y2\\)", c(0.2947281), tol = 2e-3)
   expect_manual_row_approx(e5, "corr\\(y1,y2\\)", c(0.6518347), tol = 5e-3)
 
-  e6 <- manual_section(res, "EX6")
+  e6 <- manual_section(res, "EX6", "EX6_HET")
   expect_manual_output_match(e6, "F\\(2,\\s*6\\.00\\)\\s*=\\s*0\\.20")
   expect_manual_output_match(e6, "Prob > F\\s*=\\s*0\\.8249")
+  # Verify every coefficient row has valid finite t-based CIs (ci_lb < b < ci_ub)
+  coef_rows <- grep("^\\s*(pubyear|_cons)\\s+\\|", e6$lines, value = TRUE)
+  expect_length(coef_rows, 4L)
+  t6 <- qt(0.975, df = 6)
+  for (ln in coef_rows) {
+    vals <- as.numeric(regmatches(ln, gregexpr("-?(?:\\d+\\.\\d+|\\.\\d+)(?:[eE][+-]?\\d+)?", ln))[[1]])
+    expect_length(vals, 6L)
+    expect_true(all(is.finite(vals)), info = ln)
+    expect_true(vals[5] < vals[1] && vals[1] < vals[6], info = ln)
+    expect_equal(vals[1] - t6 * vals[2], vals[5], tolerance = 1e-3, info = ln)
+    expect_equal(vals[1] + t6 * vals[2], vals[6], tolerance = 1e-3, info = ln)
+  }
+
+  # estat heterogeneity after se(jriley) must match unscaled JWR from EX4
+  e6h <- manual_section(res, "EX6_HET", "EX6_PRED")
+  expect_manual_output_match(e6h, "I2 \\(%\\)\\s*=\\s*95\\.23")
+  expect_manual_output_match(e6h, "I2 \\(%\\)\\s*=\\s*85\\.26")
+  expect_manual_output_match(e6h, "I2 \\(%\\)\\s*=\\s*95\\.85")
+  expect_manual_output_match(e6h, "I2 \\(%\\)\\s*=\\s*91\\.57")
+
+  # Multi-equation stub* expansion for fitted and xb
+  e6p <- manual_section(res, "EX6_PRED")
+  expect_manual_output_match(e6p, "fit1\\s+fit2\\s+xb1\\s+xb2")
+  p_rows <- grep("^\\s*[12]\\.\\s+", e6p$lines, value = TRUE)
+  expect_length(p_rows, 2L)
 })
 
 test_that("meta mvregress examples 7-11: telomerase, smokecess missing data, systolicbp fixed", {

@@ -31,11 +31,13 @@ use crate::meta::mvregress::{
     fit_meta_mvregress, MetaMvOptions, MetaMvResult, MvCovKind, MvMethod, MvSeMode, MvStudy,
 };
 use crate::meta::plots::{
-    model_subtitle, pool_note, render_forest_svg, render_funnel_svg, render_scatter_line_svg,
+    model_subtitle, pool_note, render_bivariate_forest_svg, render_forest_svg,
+    render_funnel_faceted_svg, render_funnel_svg, render_labbe_svg, render_scatter_line_svg,
     ForestPlotSpec, ForestRow, FunnelPlotSpec,
 };
 use crate::meta::psycorr::{
-    run_meta_psycorr, DichSpec, ImputeSpec, MetaPsycorrOptions, RelSpec, URatioSpec,
+    load_psycorr_options_from_dataset, run_meta_psycorr, DichSpec, ImputeSpec, MetaPsycorrOptions,
+    RelSpec, URatioSpec,
 };
 use crate::meta::regress::{fit_meta_regress, MetaRegOptions};
 use crate::meta::summarize::{
@@ -43,7 +45,7 @@ use crate::meta::summarize::{
     TransformSpec,
 };
 use crate::meta::{
-    clear_meta_all, fmt_level, get_char, read_group_labels, read_num_col, read_str_col, set_char,
+    clear_meta_all, fmt_level, read_group_labels, read_num_col, read_str_col, set_char,
     set_or_replace_num_var, z_crit, MetaMethod, MetaModel, MetaSettings,
 };
 use crate::output::println;
@@ -51,6 +53,268 @@ use crate::regression::{
     expand_rhs_design_with_cons, normal_cdf, t_inv_two_sided, t_two_sided_p, DesignTerm,
     FittedRegression, ModelKind, VceMode,
 };
+
+fn subset_pool_options(base: &PoolOptions, idxs: &[usize]) -> PoolOptions {
+    let mut sub = base.clone();
+    if let Some((ref a, ref b, ref c, ref d)) = base.binary_2x2 {
+        sub.binary_2x2 = Some((
+            idxs.iter().map(|&i| a[i]).collect(),
+            idxs.iter().map(|&i| b[i]).collect(),
+            idxs.iter().map(|&i| c[i]).collect(),
+            idxs.iter().map(|&i| d[i]).collect(),
+        ));
+    }
+    if let Some(ref w) = base.icma_weights {
+        sub.icma_weights = Some(idxs.iter().map(|&i| w[i]).collect());
+    }
+    sub
+}
+
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut in_quotes = false;
+    let mut start = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            '(' if !in_quotes => depth += 1,
+            ')' if !in_quotes => depth = (depth - 1).max(0),
+            ',' if !in_quotes && depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out
+}
+
+fn is_group_cell_missing(ds: &Dataset, varname: &str, row: usize) -> bool {
+    let Some(ci) = ds.variable_index(varname) else {
+        return true;
+    };
+    match &ds.rows[row][ci] {
+        Cell::Missing | Cell::ExtendedMissing(_) => true,
+        Cell::Number(v) => !v.is_finite(),
+        Cell::String(s) => s.trim().is_empty(),
+    }
+}
+
+fn mask_and_count_meta_sample(
+    ds: &mut Dataset,
+    mask: &[bool],
+    esvar: &str,
+    sevar: &str,
+) -> Result<usize, String> {
+    let es_all = read_num_col(ds, esvar)?;
+    let se_all = read_num_col(ds, sevar)?;
+    let sys_cols: Vec<usize> = ["_meta_id", "_meta_es", "_meta_se", "_meta_cil", "_meta_ciu"]
+        .iter()
+        .filter_map(|nm| ds.variable_index(nm))
+        .collect();
+    let mut valid_k = 0usize;
+    for i in 0..ds.row_count() {
+        if !mask[i] {
+            for &ci in &sys_cols {
+                ds.rows[i][ci] = Cell::Missing;
+            }
+        } else if es_all[i].is_finite() && se_all[i].is_finite() && se_all[i] > 0.0 {
+            valid_k += 1;
+        }
+    }
+    Ok(valid_k)
+}
+
+fn reject_unknown_opts(
+    opts: &[String],
+    allowed_flags: &[&str],
+    allowed_parens: &[&str],
+) -> Result<(), String> {
+    for opt in opts {
+        let t = opt.trim().trim_end_matches(',').trim();
+        if t.is_empty() {
+            continue;
+        }
+        let low = t.to_ascii_lowercase();
+        if let Some(paren_pos) = low.find('(') {
+            let name = low[..paren_pos].trim();
+            if allowed_parens.iter().any(|&a| name == a || name.starts_with(a)) {
+                continue;
+            }
+            return Err(rc_err(198, format!("option {name}() not allowed")));
+        }
+        if allowed_flags.iter().any(|&a| low == a) {
+            continue;
+        }
+        return Err(rc_err(198, format!("option {t} not allowed")));
+    }
+    Ok(())
+}
+
+fn read_meta_ns_opt(ds: &Dataset, ms: &MetaSettings, rows: &[usize]) -> Option<Vec<f64>> {
+    if let Some(ref nv) = ms.nvar {
+        if let Ok(col) = read_num_col(ds, nv) {
+            return Some(rows.iter().map(|&i| col[i]).collect());
+        }
+    }
+    if let Some((a, b, c, d)) = read_binary_2x2(ds, ms, rows) {
+        return Some((0..rows.len()).map(|i| a[i] + b[i] + c[i] + d[i]).collect());
+    }
+    if let Some(ref sv) = ms.studysize_var {
+        if let Ok(col) = read_num_col(ds, sv) {
+            return Some(rows.iter().map(|&i| col[i]).collect());
+        }
+    }
+    None
+}
+
+fn fmt_extra_num(v: f64) -> String {
+    if !v.is_finite() {
+        return String::new();
+    }
+    if (v - v.round()).abs() < 1e-9 && v.abs() < 1e12 {
+        format!("{v:.0}")
+    } else {
+        format_with_stata_fmt(v, "%9.4g")
+    }
+}
+
+fn delta_method_vcov<F: Fn(&[f64]) -> Vec<f64>>(
+    map_fn: F,
+    theta: &[f64],
+    v_theta: &[Vec<f64>],
+    out_len: usize,
+) -> Vec<Vec<f64>> {
+    if theta.is_empty() || v_theta.len() != theta.len() {
+        return vec![vec![0.0_f64; out_len]; out_len];
+    }
+    let n = theta.len();
+    let mut jac = vec![vec![0.0_f64; n]; out_len];
+    let h = 1e-6;
+    for j in 0..n {
+        let step = h * theta[j].abs().max(1.0);
+        let mut tp = theta.to_vec();
+        let mut tm = theta.to_vec();
+        tp[j] += step;
+        tm[j] -= step;
+        let fp = map_fn(&tp);
+        let fm = map_fn(&tm);
+        for i in 0..out_len.min(fp.len()).min(fm.len()) {
+            jac[i][j] = (fp[i] - fm[i]) / (2.0 * step);
+        }
+    }
+    let jv = crate::meta::mat_mul(&jac, v_theta);
+    let mut out = crate::meta::mat_mul(&jv, &crate::meta::mat_t(&jac));
+    for i in 0..out_len {
+        if !out[i][i].is_finite() || out[i][i] < 0.0 {
+            out[i][i] = 0.0;
+        }
+    }
+    out
+}
+
+fn parse_rel_spec(raw: &str) -> RelSpec {
+    let (v, sub) = split_comma(raw);
+    let mut unrestricted = false;
+    let mut idvar = None;
+    let mut idvar_is_restricted = false;
+    for tok in split_option_tokens(sub) {
+        let tl = tok.to_ascii_lowercase();
+        if let Some(iv) = parse_paren_option(&tok, &["restricted", "rest"]) {
+            let ivt = iv.trim();
+            if !ivt.is_empty() {
+                idvar = Some(ivt.to_string());
+                idvar_is_restricted = true;
+            }
+        } else if let Some(iv) = parse_paren_option(&tok, &["unrestricted", "unres"]) {
+            let ivt = iv.trim();
+            if !ivt.is_empty() {
+                idvar = Some(ivt.to_string());
+                idvar_is_restricted = false;
+            }
+        } else if tl == "unrestricted" || tl == "unres" {
+            unrestricted = true;
+        } else if tl == "restricted" || tl == "rest" {
+            unrestricted = false;
+        } else if let Some(iv) = parse_paren_option(&tok, &["idvar", "ind"]) {
+            let (ivn, ivsub) = split_comma(&iv);
+            idvar = Some(ivn.trim().to_string());
+            idvar_is_restricted = ivsub.to_ascii_lowercase().contains("restricted")
+                && !ivsub.to_ascii_lowercase().contains("unrestricted");
+        }
+    }
+    RelSpec {
+        var: v.trim().to_string(),
+        unrestricted,
+        idvar,
+        idvar_is_restricted,
+    }
+}
+
+fn parse_u_spec(raw: &str) -> URatioSpec {
+    let (v, sub) = split_comma(raw);
+    let mut is_true = false;
+    let mut idvar = None;
+    let mut idvar_is_observed = false;
+    for tok in split_option_tokens(sub) {
+        let tl = tok.to_ascii_lowercase();
+        if let Some(iv) = parse_paren_option(&tok, &["observed", "obs"]) {
+            let ivt = iv.trim();
+            if !ivt.is_empty() {
+                idvar = Some(ivt.to_string());
+                idvar_is_observed = true;
+            }
+        } else if let Some(iv) = parse_paren_option(&tok, &["true"]) {
+            let ivt = iv.trim();
+            if !ivt.is_empty() {
+                idvar = Some(ivt.to_string());
+                idvar_is_observed = false;
+            }
+        } else if tl == "true" {
+            is_true = true;
+        } else if tl == "observed" || tl == "obs" {
+            is_true = false;
+        } else if let Some(iv) = parse_paren_option(&tok, &["idvar", "ind"]) {
+            let (ivn, ivsub) = split_comma(&iv);
+            idvar = Some(ivn.trim().to_string());
+            idvar_is_observed = ivsub.to_ascii_lowercase().contains("observed");
+        }
+    }
+    URatioSpec {
+        var: v.trim().to_string(),
+        is_true,
+        idvar,
+        idvar_is_observed,
+    }
+}
+
+fn parse_dich_spec(raw: &str) -> DichSpec {
+    let s = raw.trim();
+    if let Ok(v) = s.parse::<f64>() {
+        DichSpec::Constant(v)
+    } else {
+        DichSpec::Var(s.to_string())
+    }
+}
+
+fn parse_impute_spec(raw: &str) -> ImputeSpec {
+    let (m, sub) = split_comma(raw);
+    match m.trim().to_ascii_lowercase().as_str() {
+        "perfect" => ImputeSpec::Perfect,
+        "mean" => ImputeSpec::Mean,
+        "wmean" => ImputeSpec::Wmean,
+        "none" => ImputeSpec::None,
+        _ => {
+            let seed = split_option_tokens(sub)
+                .iter()
+                .find_map(|tok| parse_paren_option(tok, &["seed", "rseed"]))
+                .and_then(|s| s.trim().parse::<u64>().ok());
+            ImputeSpec::Bootstrap { seed }
+        }
+    }
+}
 
 fn expand_design_matrix(
     ds: &Dataset,
@@ -217,61 +481,78 @@ fn parse_model_method_opts(
     let mut method = default_method;
     let mut tau2_fixed: Option<f64> = None;
     let mut i2_fixed: Option<f64> = None;
-    let mut saw_model = false;
+    let mut saw_model: Option<MetaModel> = None;
+    let check_conflict = |prev: Option<MetaModel>, next: MetaModel| -> Result<(), String> {
+        if let Some(p) = prev {
+            if p != next {
+                return Err(rc_err(
+                    198,
+                    "only one of random(), common(), or fixed() may be specified",
+                ));
+            }
+        }
+        Ok(())
+    };
 
     for opt in opts {
         let low = opt.to_ascii_lowercase();
         if low == "random" || low == "rand" || low == "ran" || low == "re" {
+            check_conflict(saw_model, MetaModel::Random)?;
             model = MetaModel::Random;
-            if !saw_model {
+            if saw_model.is_none() {
                 method = if is_psycorr {
                     MetaMethod::Icma
                 } else {
                     MetaMethod::Reml
                 };
             }
-            saw_model = true;
+            saw_model = Some(MetaModel::Random);
         } else if let Some(inner) = parse_paren_option(opt, &["random", "rand", "ran"]) {
+            check_conflict(saw_model, MetaModel::Random)?;
             model = MetaModel::Random;
             let il = inner.trim().to_ascii_lowercase();
             if il.is_empty() {
-                method = MetaMethod::Reml;
-            } else if let Some(m) = MetaMethod::parse_any(&il) {
+                method = if is_psycorr { MetaMethod::Icma } else { MetaMethod::Reml };
+            } else if let Some(m) = MetaMethod::parse_re(&il) {
                 method = m;
             } else {
-                return Err(rc_err(198, format!("unknown random() method: {inner}")));
+                return Err(rc_err(198, format!("invalid random() method: {inner}")));
             }
-            saw_model = true;
+            saw_model = Some(MetaModel::Random);
         } else if low == "common" || low == "comm" || low == "com" || low == "ce" {
+            check_conflict(saw_model, MetaModel::Common)?;
             model = MetaModel::Common;
             method = MetaMethod::InvVariance;
-            saw_model = true;
+            saw_model = Some(MetaModel::Common);
         } else if let Some(inner) = parse_paren_option(opt, &["common", "comm", "com"]) {
+            check_conflict(saw_model, MetaModel::Common)?;
             model = MetaModel::Common;
             let il = inner.trim().to_ascii_lowercase();
             if il.is_empty() {
                 method = MetaMethod::InvVariance;
-            } else if let Some(m) = MetaMethod::parse_any(&il) {
+            } else if let Some(m) = MetaMethod::parse_cefe(&il) {
                 method = m;
             } else {
-                return Err(rc_err(198, format!("unknown common() method: {inner}")));
+                return Err(rc_err(198, format!("invalid common() method: {inner}")));
             }
-            saw_model = true;
+            saw_model = Some(MetaModel::Common);
         } else if low == "fixed" || low == "fix" || low == "fi" || low == "fe" {
+            check_conflict(saw_model, MetaModel::Fixed)?;
             model = MetaModel::Fixed;
             method = MetaMethod::InvVariance;
-            saw_model = true;
+            saw_model = Some(MetaModel::Fixed);
         } else if let Some(inner) = parse_paren_option(opt, &["fixed", "fix", "fi"]) {
+            check_conflict(saw_model, MetaModel::Fixed)?;
             model = MetaModel::Fixed;
             let il = inner.trim().to_ascii_lowercase();
             if il.is_empty() {
                 method = MetaMethod::InvVariance;
-            } else if let Some(m) = MetaMethod::parse_any(&il) {
+            } else if let Some(m) = MetaMethod::parse_cefe(&il) {
                 method = m;
             } else {
-                return Err(rc_err(198, format!("unknown fixed() method: {inner}")));
+                return Err(rc_err(198, format!("invalid fixed() method: {inner}")));
             }
-            saw_model = true;
+            saw_model = Some(MetaModel::Fixed);
         } else if let Some(inner) = parse_paren_option(opt, &["tau2"]) {
             let v: f64 = inner
                 .trim()
@@ -518,6 +799,7 @@ impl Interpreter {
         let mask = self.selected_mask(ds, qualifiers)?;
         let es_all = read_num_col(ds, &ms.esvar)?;
         let se_all = read_num_col(ds, &ms.sevar)?;
+        let id_all = read_num_col(ds, "_meta_id").ok();
         let labels_all = if ds.variable_index("_meta_studylabel").is_some() {
             read_str_col(ds, "_meta_studylabel")?
         } else if let Some(ref sv) = ms.studylabel_var {
@@ -532,6 +814,11 @@ impl Interpreter {
         for i in 0..ds.row_count() {
             if !mask[i] {
                 continue;
+            }
+            if let Some(ref ids) = id_all {
+                if !ids[i].is_finite() {
+                    continue;
+                }
             }
             if es_all[i].is_finite() && se_all[i].is_finite() && se_all[i] > 0.0 {
                 rows.push(i);
@@ -598,8 +885,14 @@ impl Interpreter {
 
     fn exec_meta_set(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
+        let (main_clean, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
-        let varnames = split_names(main.trim());
+        reject_unknown_opts(
+            &opts,
+            &["random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "nometashow", "nometas", "metashow", "nometastudylabel", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "icma", "invvariance", "iv", "mhaenszel", "mh", "peto"],
+            &["random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "level", "lev", "le", "civarlevel", "civl", "civartolerance", "civt", "studylabel", "studyl", "studysize", "studys", "eslabel", "esl"],
+        )?;
+        let varnames = split_names(main_clean.trim());
         if varnames.len() < 2 || varnames.len() > 3 {
             return Err(rc_err(198, "meta set requires esvar sevar or esvar cilvar ciuvar"));
         }
@@ -640,14 +933,24 @@ impl Interpreter {
             nometashow,
             cmdline: format!("meta set {}", rest.trim()),
         };
+        let mask = {
+            let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
+            self.selected_mask(ds, &qualifiers)?
+        };
         let ds = self.dataset.as_mut().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
-        let (ms, n_miss) = run_meta_set(
+        let (mut ms, n_miss) = run_meta_set(
             ds,
             &varnames[0],
             &varnames[1],
             varnames.get(2).map(|s| s.as_str()),
             &mopts,
         )?;
+        let valid_k = mask_and_count_meta_sample(ds, &mask, &ms.esvar, &ms.sevar)?;
+        if valid_k == 0 {
+            return Err(rc_err(2000, "no observations"));
+        }
+        ms.k = valid_k;
+        set_char(ds, "_meta_K", &valid_k.to_string())?;
         self.data_changed = true;
         if !quiet {
             print_meta_settings_header(&ms, false);
@@ -660,10 +963,19 @@ impl Interpreter {
 
     fn exec_meta_esize(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
+        let (main_clean, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
-        let varnames = {
+        reject_unknown_opts(
+            &opts,
+            &["random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "exact", "holkinse", "unequal", "fisherz", "correlation", "corr", "nometashow", "nometas", "metashow", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "invvariance", "iv", "mhaenszel", "mh", "peto"],
+            &["random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "level", "lev", "le", "esize", "esi", "zerocells", "zeroc", "studylabel", "studyl", "eslabel", "esl", "civarlevel", "civl"],
+        )?;
+        let (varnames, mask) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
-            expand_varlist_wildcards(ds, main.trim())?
+            (
+                expand_varlist_wildcards(ds, main_clean.trim())?,
+                self.selected_mask(ds, &qualifiers)?,
+            )
         };
         if !matches!(varnames.len(), 2 | 4 | 6) {
             return Err(rc_err(
@@ -759,11 +1071,12 @@ impl Interpreter {
         };
         let ds = self.dataset.as_mut().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let (mut ms, n_miss) = run_meta_esize(ds, &varnames, &mopts)?;
-        if n_miss > 0 {
-            let valid_k = ds.row_count().saturating_sub(n_miss);
-            ms.k = valid_k;
-            let _ = set_char(ds, "_meta_K", &valid_k.to_string());
+        let valid_k = mask_and_count_meta_sample(ds, &mask, &ms.esvar, &ms.sevar)?;
+        if valid_k == 0 {
+            return Err(rc_err(2000, "no observations"));
         }
+        ms.k = valid_k;
+        let _ = set_char(ds, "_meta_K", &valid_k.to_string());
         self.data_changed = true;
         if !quiet {
             if n_miss > 0 {
@@ -776,8 +1089,14 @@ impl Interpreter {
 
     fn exec_meta_psycorr(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
+        let (main_clean, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
-        let varnames = split_names(main.trim());
+        reject_unknown_opts(
+            &opts,
+            &["direct", "indirect", "small", "nosmall", "nometashow", "nometas", "metashow", "random", "rand", "ran", "re", "icma", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs"],
+            &["xreliability", "xrel", "yreliability", "yrel", "xuratio", "xuratios", "xur", "yuratio", "yuratios", "yur", "nu", "signrxz", "signryz", "xdich", "ydich", "impute", "studylabel", "studyl", "eslabel", "esl", "level", "lev", "le", "random", "rand", "ran"],
+        )?;
+        let varnames = split_names(main_clean.trim());
         if varnames.len() != 2 {
             return Err(rc_err(198, "meta psycorr requires rvar nvar"));
         }
@@ -798,70 +1117,16 @@ impl Interpreter {
         let mut eslabel = None;
         let mut nometashow = false;
 
-        let parse_rel = |raw: &str| -> RelSpec {
-            let (v, sub) = split_comma(raw);
-            let mut unrestricted = false;
-            let mut idvar = None;
-            let mut idvar_is_restricted = false;
-            for tok in split_option_tokens(sub) {
-                let tl = tok.to_ascii_lowercase();
-                if tl == "unrestricted" || tl == "unres" {
-                    unrestricted = true;
-                } else if let Some(iv) = parse_paren_option(&tok, &["idvar", "ind"]) {
-                    let (ivn, ivsub) = split_comma(&iv);
-                    idvar = Some(ivn.trim().to_string());
-                    idvar_is_restricted = ivsub.to_ascii_lowercase().contains("restricted")
-                        && !ivsub.to_ascii_lowercase().contains("unrestricted");
-                }
-            }
-            RelSpec {
-                var: v.trim().to_string(),
-                unrestricted,
-                idvar,
-                idvar_is_restricted,
-            }
-        };
-        let parse_u = |raw: &str| -> URatioSpec {
-            let (v, sub) = split_comma(raw);
-            let mut is_true = false;
-            let mut idvar = None;
-            let mut idvar_is_observed = false;
-            for tok in split_option_tokens(sub) {
-                let tl = tok.to_ascii_lowercase();
-                if tl == "true" {
-                    is_true = true;
-                } else if let Some(iv) = parse_paren_option(&tok, &["idvar", "ind"]) {
-                    let (ivn, ivsub) = split_comma(&iv);
-                    idvar = Some(ivn.trim().to_string());
-                    idvar_is_observed = ivsub.to_ascii_lowercase().contains("observed");
-                }
-            }
-            URatioSpec {
-                var: v.trim().to_string(),
-                is_true,
-                idvar,
-                idvar_is_observed,
-            }
-        };
-        let parse_dich = |raw: &str| -> DichSpec {
-            let s = raw.trim();
-            if let Ok(v) = s.parse::<f64>() {
-                DichSpec::Constant(v)
-            } else {
-                DichSpec::Var(s.to_string())
-            }
-        };
-
         for opt in &opts {
             let low = opt.to_ascii_lowercase();
             if let Some(v) = parse_paren_option(opt, &["xreliability", "xrel"]) {
-                xrel = Some(parse_rel(&v));
+                xrel = Some(parse_rel_spec(&v));
             } else if let Some(v) = parse_paren_option(opt, &["yreliability", "yrel"]) {
-                yrel = Some(parse_rel(&v));
+                yrel = Some(parse_rel_spec(&v));
             } else if let Some(v) = parse_paren_option(opt, &["xuratio", "xuratios", "xur"]) {
-                xuratio = Some(parse_u(&v));
+                xuratio = Some(parse_u_spec(&v));
             } else if let Some(v) = parse_paren_option(opt, &["yuratio", "yuratios", "yur"]) {
-                yuratio = Some(parse_u(&v));
+                yuratio = Some(parse_u_spec(&v));
             } else if low == "direct" {
                 direct = true;
             } else if let Some(v) = parse_paren_option(opt, &["nu"]) {
@@ -871,24 +1136,13 @@ impl Interpreter {
             } else if let Some(v) = parse_paren_option(opt, &["signryz"]) {
                 signryz_var = Some(v.trim().to_string());
             } else if let Some(v) = parse_paren_option(opt, &["xdich"]) {
-                xdich = Some(parse_dich(&v));
+                xdich = Some(parse_dich_spec(&v));
             } else if let Some(v) = parse_paren_option(opt, &["ydich"]) {
-                ydich = Some(parse_dich(&v));
+                ydich = Some(parse_dich_spec(&v));
             } else if low == "small" {
                 small = true;
             } else if let Some(v) = parse_paren_option(opt, &["impute"]) {
-                let (m, sub) = split_comma(&v);
-                impute = match m.trim().to_ascii_lowercase().as_str() {
-                    "perfect" => ImputeSpec::Perfect,
-                    "mean" => ImputeSpec::Mean,
-                    "wmean" => ImputeSpec::Wmean,
-                    "none" => ImputeSpec::None,
-                    _ => {
-                        let seed = parse_paren_option(sub.trim(), &["seed"])
-                            .and_then(|s| s.trim().parse::<u64>().ok());
-                        ImputeSpec::Bootstrap { seed }
-                    }
-                };
+                impute = parse_impute_spec(&v);
             } else if let Some(v) = parse_paren_option(opt, &["studylabel", "studyl"]) {
                 studylabel = Some(v.trim().to_string());
             } else if let Some(v) = parse_paren_option(opt, &["eslabel", "esl"]) {
@@ -916,8 +1170,18 @@ impl Interpreter {
             nometashow,
             cmdline: format!("meta psycorr {}", rest.trim()),
         };
+        let mask = {
+            let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
+            self.selected_mask(ds, &qualifiers)?
+        };
         let ds = self.dataset.as_mut().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
-        let report = run_meta_psycorr(ds, &varnames[0], &varnames[1], &mopts)?;
+        let mut report = run_meta_psycorr(ds, &varnames[0], &varnames[1], &mopts)?;
+        let valid_k = mask_and_count_meta_sample(ds, &mask, &report.settings.esvar, &report.settings.sevar)?;
+        if valid_k == 0 {
+            return Err(rc_err(2000, "no observations"));
+        }
+        report.settings.k = valid_k;
+        let _ = set_char(ds, "_meta_K", &valid_k.to_string());
         self.data_changed = true;
         if !quiet {
             print_meta_settings_header(&report.settings, false);
@@ -947,6 +1211,11 @@ impl Interpreter {
     fn exec_meta_update(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (_, opts_str) = split_comma(rest);
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &["random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "direct", "indirect", "small", "nosmall", "nometashow", "nometas", "metashow", "exact", "holkinse", "unequal", "fisherz", "correlation", "corr", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "icma", "invvariance", "iv", "mhaenszel", "mh", "peto"],
+            &["random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "level", "lev", "le", "esize", "esi", "zerocells", "zeroc", "eslabel", "esl", "studylabel", "studyl", "studysize", "studys", "xreliability", "xrel", "yreliability", "yrel", "xuratio", "xuratios", "xur", "yuratio", "yuratios", "yur", "xdich", "ydich", "nu", "signrxz", "signryz", "impute"],
+        )?;
         let ds = self.dataset.as_mut().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
         let (model, method, _, _) =
@@ -968,6 +1237,15 @@ impl Interpreter {
         let mut new_signrxz: Option<String> = None;
         let mut new_signryz: Option<String> = None;
         let mut new_impute: Option<String> = None;
+        let mut new_xrel: Option<RelSpec> = None;
+        let mut new_yrel: Option<RelSpec> = None;
+        let mut new_xuratio: Option<URatioSpec> = None;
+        let mut new_yuratio: Option<URatioSpec> = None;
+        let mut new_direct: Option<bool> = None;
+        let mut new_xdich: Option<DichSpec> = None;
+        let mut new_ydich: Option<DichSpec> = None;
+        let mut new_small: Option<bool> = None;
+        let mut psycorr_changed = false;
 
         for opt in &opts {
             let low = opt.to_ascii_lowercase();
@@ -1012,14 +1290,48 @@ impl Interpreter {
                 new_studylabel = Some(v.trim().to_string());
             } else if let Some(v) = parse_paren_option(opt, &["studysize", "studys"]) {
                 new_studysize = Some(v.trim().to_string());
+            } else if let Some(v) = parse_paren_option(opt, &["xreliability", "xrel"]) {
+                new_xrel = Some(parse_rel_spec(&v));
+                psycorr_changed = true;
+            } else if let Some(v) = parse_paren_option(opt, &["yreliability", "yrel"]) {
+                new_yrel = Some(parse_rel_spec(&v));
+                psycorr_changed = true;
+            } else if let Some(v) = parse_paren_option(opt, &["xuratio", "xuratios", "xur"]) {
+                new_xuratio = Some(parse_u_spec(&v));
+                psycorr_changed = true;
+            } else if let Some(v) = parse_paren_option(opt, &["yuratio", "yuratios", "yur"]) {
+                new_yuratio = Some(parse_u_spec(&v));
+                psycorr_changed = true;
+            } else if low == "direct" {
+                new_direct = Some(true);
+                psycorr_changed = true;
+            } else if low == "indirect" {
+                new_direct = Some(false);
+                psycorr_changed = true;
+            } else if let Some(v) = parse_paren_option(opt, &["xdich"]) {
+                new_xdich = Some(parse_dich_spec(&v));
+                psycorr_changed = true;
+            } else if let Some(v) = parse_paren_option(opt, &["ydich"]) {
+                new_ydich = Some(parse_dich_spec(&v));
+                psycorr_changed = true;
+            } else if low == "small" {
+                new_small = Some(true);
+                psycorr_changed = true;
+            } else if low == "nosmall" {
+                new_small = Some(false);
+                psycorr_changed = true;
             } else if let Some(v) = parse_paren_option(opt, &["nu"]) {
                 new_nu = Some(v.trim().to_string());
+                psycorr_changed = true;
             } else if let Some(v) = parse_paren_option(opt, &["signrxz"]) {
                 new_signrxz = Some(v.trim().to_string());
+                psycorr_changed = true;
             } else if let Some(v) = parse_paren_option(opt, &["signryz"]) {
                 new_signryz = Some(v.trim().to_string());
+                psycorr_changed = true;
             } else if let Some(v) = parse_paren_option(opt, &["impute"]) {
                 new_impute = Some(v.trim().to_string());
+                psycorr_changed = true;
             } else if low == "nometashow" {
                 new_show = Some(true);
             } else if low == "metashow" {
@@ -1027,75 +1339,40 @@ impl Interpreter {
             }
         }
 
-        if ms.is_psycorr
-            && (new_nu.is_some() || new_signrxz.is_some() || new_signryz.is_some() || new_impute.is_some())
-        {
+        if ms.is_psycorr && psycorr_changed {
             let dvars = split_names(&ms.datavars);
             if dvars.len() == 2 {
-                let xrel = get_char(ds, "_meta_rxxu")
-                    .map(|v| RelSpec { var: v, unrestricted: true, idvar: None, idvar_is_restricted: false })
-                    .or_else(|| get_char(ds, "_meta_rxxr").map(|v| RelSpec { var: v, unrestricted: false, idvar: None, idvar_is_restricted: false }));
-                let yrel = get_char(ds, "_meta_ryyu")
-                    .map(|v| RelSpec { var: v, unrestricted: true, idvar: None, idvar_is_restricted: false })
-                    .or_else(|| get_char(ds, "_meta_ryyr").map(|v| RelSpec { var: v, unrestricted: false, idvar: None, idvar_is_restricted: false }));
-                let xuratio = get_char(ds, "_meta_ut")
-                    .map(|v| URatioSpec { var: v, is_true: true, idvar: None, idvar_is_observed: false })
-                    .or_else(|| get_char(ds, "_meta_ux").map(|v| URatioSpec { var: v, is_true: false, idvar: None, idvar_is_observed: false }));
-                let yuratio = get_char(ds, "_meta_up")
-                    .map(|v| URatioSpec { var: v, is_true: true, idvar: None, idvar_is_observed: false })
-                    .or_else(|| get_char(ds, "_meta_uy").map(|v| URatioSpec { var: v, is_true: false, idvar: None, idvar_is_observed: false }));
-                let rrtype = get_char(ds, "_meta_rrtype").unwrap_or_default();
-                let direct = rrtype.contains("drr");
-                let impute = match new_impute.as_deref() {
-                    Some(s) => {
-                        let (m, sub) = split_comma(s);
-                        match m.trim().to_ascii_lowercase().as_str() {
-                            "perfect" => ImputeSpec::Perfect,
-                            "mean" => ImputeSpec::Mean,
-                            "wmean" => ImputeSpec::Wmean,
-                            "none" => ImputeSpec::None,
-                            _ => {
-                                let seed = parse_paren_option(sub.trim(), &["seed", "rseed"])
-                                    .and_then(|sv| sv.trim().parse::<u64>().ok());
-                                ImputeSpec::Bootstrap { seed }
-                            }
-                        }
-                    }
-                    None => ImputeSpec::Bootstrap { seed: None },
-                };
+                let mut popts = load_psycorr_options_from_dataset(ds, &ms);
+                if let Some(v) = new_xrel { popts.xrel = Some(v); }
+                if let Some(v) = new_yrel { popts.yrel = Some(v); }
+                if let Some(v) = new_xuratio { popts.xuratio = Some(v); }
+                if let Some(v) = new_yuratio { popts.yuratio = Some(v); }
+                if let Some(v) = new_direct { popts.direct = v; }
+                if let Some(v) = new_nu { popts.nu_var = Some(v); }
+                if let Some(v) = new_signrxz { popts.signrxz_var = Some(v); }
+                if let Some(v) = new_signryz { popts.signryz_var = Some(v); }
+                if let Some(v) = new_xdich { popts.xdich = Some(v); }
+                if let Some(v) = new_ydich { popts.ydich = Some(v); }
+                if let Some(v) = new_small { popts.small = v; }
+                if let Some(ref s) = new_impute { popts.impute = parse_impute_spec(s); }
+                popts.studylabel = new_studylabel.clone().or_else(|| ms.studylabel_var.clone());
+                if let Some(lbl) = new_eslabel.clone() {
+                    popts.eslabel = Some(lbl);
+                }
+                popts.level = level;
+                popts.nometashow = new_show.unwrap_or(ms.nometashow);
                 let mut cmd_parts = vec![format!("meta psycorr {} {}", dvars[0], dvars[1])];
                 let mut copts = Vec::new();
-                if let Some(ref r) = xrel { copts.push(format!("xreliability({})", r.var)); }
-                if let Some(ref r) = yrel { copts.push(format!("yreliability({})", r.var)); }
-                if let Some(ref u) = xuratio { copts.push(format!("xuratios({})", u.var)); }
-                if let Some(ref u) = yuratio { copts.push(format!("yuratios({})", u.var)); }
-                let nu_var = new_nu.or_else(|| get_char(ds, "_meta_nu"));
-                if let Some(ref nv) = nu_var { copts.push(format!("nu({nv})")); }
-                let srxz = new_signrxz.or_else(|| get_char(ds, "_meta_signrxzvar"));
-                let sryz = new_signryz.or_else(|| get_char(ds, "_meta_signryzvar"));
+                if let Some(ref r) = popts.xrel { copts.push(format!("xreliability({})", r.var)); }
+                if let Some(ref r) = popts.yrel { copts.push(format!("yreliability({})", r.var)); }
+                if let Some(ref u) = popts.xuratio { copts.push(format!("xuratios({})", u.var)); }
+                if let Some(ref u) = popts.yuratio { copts.push(format!("yuratios({})", u.var)); }
+                if let Some(ref nv) = popts.nu_var { copts.push(format!("nu({nv})")); }
                 if !copts.is_empty() {
                     cmd_parts.push(format!(", {}", copts.join(" ")));
                 }
                 let cmdline = cmd_parts.join("");
-                let popts = MetaPsycorrOptions {
-                    xrel,
-                    yrel,
-                    xuratio,
-                    yuratio,
-                    direct,
-                    nu_var,
-                    signrxz_var: srxz,
-                    signryz_var: sryz,
-                    xdich: None,
-                    ydich: None,
-                    small: get_char(ds, "_meta_small").is_some(),
-                    impute,
-                    studylabel: new_studylabel.clone().or_else(|| ms.studylabel_var.clone()),
-                    eslabel: new_eslabel.clone(),
-                    level,
-                    nometashow: new_show.unwrap_or(ms.nometashow),
-                    cmdline: cmdline.clone(),
-                };
+                popts.cmdline = cmdline.clone();
                 let report = run_meta_psycorr(ds, &dvars[0], &dvars[1], &popts)?;
                 self.data_changed = true;
                 if !quiet {
@@ -1206,22 +1483,9 @@ impl Interpreter {
             }
         };
         if !quiet {
-            if short {
-                println!(
-                    "-> {} ({})  model({})  method({})  level({})",
-                    ms.estype,
-                    ms.eslabel,
-                    ms.model.as_str(),
-                    ms.method.as_str(),
-                    fmt_level(ms.level)
-                );
-            } else {
-                if !ms.setcmdline.is_empty() {
-                    println!("-> {}", ms.setcmdline);
-                }
-                let mut shown = ms.clone();
-                shown.nometashow = false;
-                print_meta_settings_header(&shown, false);
+            println!();
+            for line in ms.format_query(short, true) {
+                println!("{line}");
             }
         }
         self.r_results.clear();
@@ -1259,6 +1523,11 @@ impl Interpreter {
         let (main, opts_str) = split_comma(rest);
         let (_, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &["random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "tdist", "tdistribution", "nostudies", "nostud", "noheader", "nohead", "leaveoneout", "loo", "eform", "or", "rr", "correlation", "corr", "proportion", "prop", "prevalence", "prev", "predinterval", "predint", "credinterval", "credint", "nometashow", "metashow", "nohet", "nohomtest", "nolrtest", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "icma", "invvariance", "iv", "mhaenszel", "mh", "peto"],
+            &["random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "se", "level", "lev", "le", "tau2", "i2", "cformat", "cfmt", "pformat", "pfmt", "citype", "cit", "transform", "trans", "subgroup", "subg", "cumulative", "cum", "sort", "predinterval", "predint", "credinterval", "credint", "order", "iterate", "tolerance", "from", "nrtolerance", "ltolerance", "log", "nolog"],
+        )?;
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
         let (model, method, tau2_fixed, i2_fixed) =
@@ -1359,6 +1628,13 @@ impl Interpreter {
                 x
             }
         };
+        let tf_ci = |lo: f64, hi: f64, n_val: f64| -> (f64, f64) {
+            if let Some(ref tf) = transform {
+                tf.apply_ci(lo, hi, n_val)
+            } else {
+                (lo, hi)
+            }
+        };
         let es_lbl = transform
             .as_ref()
             .map(|t| t.label.as_str())
@@ -1379,14 +1655,23 @@ impl Interpreter {
                 tf_val(x, n_val)
             }
         };
+        let tf_ci_study = |lo: f64, hi: f64, n_val: f64| -> (f64, f64) {
+            if is_invft {
+                let a = inv_ftukey_study(lo, n_val);
+                let b = inv_ftukey_study(hi, n_val);
+                if a.is_finite() && b.is_finite() && a > b { (b, a) } else { (a, b) }
+            } else {
+                tf_ci(lo, hi, n_val)
+            }
+        };
 
         if !quiet {
             if !noheader {
                 println!();
                 if !ms.nometashow {
-                    println!("  Effect-size label: {}", es_lbl);
-                    println!("        Effect size: {}", ms.esvar);
-                    println!("          Std. err.: {}", ms.sevar);
+                    for line in ms.metashow_lines() {
+                        println!("{line}");
+                    }
                     println!();
                 }
                 let summary_title = if leaveoneout {
@@ -1433,7 +1718,8 @@ impl Interpreter {
             if leaveoneout {
                 let mut order: Vec<usize> = (0..pool.k).collect();
                 if let Some(ref sv_raw) = sort_var {
-                    let (sv_main, _) = split_comma(sv_raw);
+                    let (sv_main, sv_opts) = split_comma(sv_raw);
+                    let sv_desc = sv_opts.to_ascii_lowercase().contains("desc");
                     let sv_name = sv_main.trim();
                     let col_opt = match sv_name {
                         "se" | "_meta_se" => Some(se.clone()),
@@ -1444,21 +1730,27 @@ impl Interpreter {
                             .map(|c| rows.iter().map(|&r| c[r]).collect()),
                     };
                     if let Some(scol) = col_opt {
-                        order.sort_by(|&a, &b| scol[a].total_cmp(&scol[b]));
+                        order.sort_by(|&a, &b| {
+                            let cmp = scol[a].total_cmp(&scol[b]);
+                            if sv_desc { cmp.reverse() } else { cmp }
+                        });
                     }
                 }
                 println!("  Study omitted | {:>10}   [{:>2}% conf. interval]   p-value", es_lbl, fmt_level(level));
                 println!("----------------+------------------------------------------");
                 for &i in &order {
-                    let y_sub: Vec<f64> = es.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, &v)| v).collect();
-                    let s_sub: Vec<f64> = se.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, &v)| v).collect();
-                    if let Ok(pr) = pool_studies(&y_sub, &s_sub, &popts) {
+                    let sub_idxs: Vec<usize> = (0..pool.k).filter(|&j| j != i).collect();
+                    let y_sub: Vec<f64> = sub_idxs.iter().map(|&j| es[j]).collect();
+                    let s_sub: Vec<f64> = sub_idxs.iter().map(|&j| se[j]).collect();
+                    let sub_opts = subset_pool_options(&popts, &sub_idxs);
+                    if let Ok(pr) = pool_studies(&y_sub, &s_sub, &sub_opts) {
+                        let (lo_d, hi_d) = tf_ci(pr.ci_lb, pr.ci_ub, n_pool);
                         println!(
                             "{:>15} | {:>10}   {:>10} {:>10}   {:>7}",
                             labels[i],
                             fmt_num(tf_val(pr.theta, n_pool), &cfmt),
-                            fmt_num(tf_val(pr.ci_lb, n_pool), &cfmt),
-                            fmt_num(tf_val(pr.ci_ub, n_pool), &cfmt),
+                            fmt_num(lo_d, &cfmt),
+                            fmt_num(hi_d, &cfmt),
                             fmt_pval(pr.p, &pfmt_tbl),
                         );
                     }
@@ -1501,16 +1793,20 @@ impl Interpreter {
                         println!("Group: {glbl}");
                         let mut yc = Vec::new();
                         let mut sc = Vec::new();
+                        let mut sub_idxs = Vec::new();
                         for idx in idxs {
                             yc.push(es[idx]);
                             sc.push(se[idx]);
-                            if let Ok(pr) = pool_studies(&yc, &sc, &popts) {
+                            sub_idxs.push(idx);
+                            let sub_opts = subset_pool_options(&popts, &sub_idxs);
+                            if let Ok(pr) = pool_studies(&yc, &sc, &sub_opts) {
+                                let (lo_d, hi_d) = tf_ci(pr.ci_lb, pr.ci_ub, n_pool);
                                 println!(
                                     "{:>15} | {:>10}   {:>10} {:>10}   {:>7}   {:>8}",
                                     labels[idx],
                                     fmt_num(tf_val(pr.theta, n_pool), &cfmt),
-                                    fmt_num(tf_val(pr.ci_lb, n_pool), &cfmt),
-                                    fmt_num(tf_val(pr.ci_ub, n_pool), &cfmt),
+                                    fmt_num(lo_d, &cfmt),
+                                    fmt_num(hi_d, &cfmt),
                                     fmt_pval(pr.p, &pfmt_tbl),
                                     format_with_stata_fmt(order_col[rows[idx]], "%9.0g"),
                                 );
@@ -1525,16 +1821,20 @@ impl Interpreter {
                     });
                     let mut yc = Vec::new();
                     let mut sc = Vec::new();
+                    let mut sub_idxs = Vec::new();
                     for &idx in &order {
                         yc.push(es[idx]);
                         sc.push(se[idx]);
-                        if let Ok(pr) = pool_studies(&yc, &sc, &popts) {
+                        sub_idxs.push(idx);
+                        let sub_opts = subset_pool_options(&popts, &sub_idxs);
+                        if let Ok(pr) = pool_studies(&yc, &sc, &sub_opts) {
+                            let (lo_d, hi_d) = tf_ci(pr.ci_lb, pr.ci_ub, n_pool);
                             println!(
                                 "{:>15} | {:>10}   {:>10} {:>10}   {:>7}   {:>8}",
                                 labels[idx],
                                 fmt_num(tf_val(pr.theta, n_pool), &cfmt),
-                                fmt_num(tf_val(pr.ci_lb, n_pool), &cfmt),
-                                fmt_num(tf_val(pr.ci_ub, n_pool), &cfmt),
+                                fmt_num(lo_d, &cfmt),
+                                fmt_num(hi_d, &cfmt),
                                 fmt_pval(pr.p, &pfmt_tbl),
                                 format_with_stata_fmt(order_col[rows[idx]], "%9.0g"),
                             );
@@ -1571,25 +1871,27 @@ impl Interpreter {
                         println!("Group: {glbl}");
                         for &i in idxs {
                             let n_i = ns_opt.as_ref().map(|ns| ns[i]).unwrap_or(100.0);
-                            let (lo, hi) = (es[i] - z * se[i], es[i] + z * se[i]);
+                            let (lo_d, hi_d) = tf_ci_study(es[i] - z * se[i], es[i] + z * se[i], n_i);
                             println!(
                                 "{:>15} | {:>10}   {:>10} {:>10}   {:>8.2}",
                                 labels[i],
                                 fmt_num(tf_study(es[i], n_i), &cfmt),
-                                fmt_num(tf_study(lo, n_i), &cfmt),
-                                fmt_num(tf_study(hi, n_i), &cfmt),
+                                fmt_num(lo_d, &cfmt),
+                                fmt_num(hi_d, &cfmt),
                                 pool.pct_weights[i]
                             );
                         }
                         let ys: Vec<f64> = idxs.iter().map(|&i| es[i]).collect();
                         let ss: Vec<f64> = idxs.iter().map(|&i| se[i]).collect();
-                        if let Ok(pr) = pool_studies(&ys, &ss, &popts) {
+                        let sub_opts = subset_pool_options(&popts, idxs);
+                        if let Ok(pr) = pool_studies(&ys, &ss, &sub_opts) {
+                            let (lo_d, hi_d) = tf_ci(pr.ci_lb, pr.ci_ub, n_pool);
                             println!(
                                 "{:>15} | {:>10}   {:>10} {:>10}",
                                 "theta",
                                 fmt_num(tf_val(pr.theta, n_pool), &cfmt),
-                                fmt_num(tf_val(pr.ci_lb, n_pool), &cfmt),
-                                fmt_num(tf_val(pr.ci_ub, n_pool), &cfmt),
+                                fmt_num(lo_d, &cfmt),
+                                fmt_num(hi_d, &cfmt),
                             );
                             het_entries.push((glbl.clone(), pr.clone()));
                             group_pools.push(pr);
@@ -1597,12 +1899,13 @@ impl Interpreter {
                         println!();
                     }
                     println!("Overall");
+                    let (olo, ohi) = tf_ci(pool.ci_lb, pool.ci_ub, n_pool);
                     println!(
                         "{:>15} | {:>10}   {:>10} {:>10}",
                         "theta",
                         fmt_num(tf_val(pool.theta, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_lb, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_ub, n_pool), &cfmt),
+                        fmt_num(olo, &cfmt),
+                        fmt_num(ohi, &cfmt),
                     );
                     if group_pools.len() >= 2 {
                         let mut sum_w = 0.0;
@@ -1685,14 +1988,16 @@ impl Interpreter {
                         for (_gk, (glbl, idxs)) in &groups {
                             let ys: Vec<f64> = idxs.iter().map(|&i| es[i]).collect();
                             let ss: Vec<f64> = idxs.iter().map(|&i| se[i]).collect();
-                            if let Ok(pr) = pool_studies(&ys, &ss, &popts) {
+                            let sub_opts = subset_pool_options(&popts, idxs);
+                            if let Ok(pr) = pool_studies(&ys, &ss, &sub_opts) {
+                                let (lo_d, hi_d) = tf_ci(pr.ci_lb, pr.ci_ub, n_pool);
                                 println!(
                                     "{:>15} | {:>4}   {:>10}   {:>10} {:>10}   {:>7}",
                                     glbl,
                                     pr.k,
                                     fmt_num(tf_val(pr.theta, n_pool), &cfmt),
-                                    fmt_num(tf_val(pr.ci_lb, n_pool), &cfmt),
-                                    fmt_num(tf_val(pr.ci_ub, n_pool), &cfmt),
+                                    fmt_num(lo_d, &cfmt),
+                                    fmt_num(hi_d, &cfmt),
                                     fmt_pval(pr.p, &pfmt_tbl),
                                 );
                                 het_entries.push((glbl.clone(), pr.clone()));
@@ -1722,13 +2027,14 @@ impl Interpreter {
                         het_blocks.push((sgvar.clone(), het_entries));
                     }
                     println!("----------------+------------------------------------------------");
+                    let (olo, ohi) = tf_ci(pool.ci_lb, pool.ci_ub, n_pool);
                     println!(
                         "{:>15} | {:>4}   {:>10}   {:>10} {:>10}   {:>7}",
                         "Overall",
                         pool.k,
                         fmt_num(tf_val(pool.theta, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_lb, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_ub, n_pool), &cfmt),
+                        fmt_num(olo, &cfmt),
+                        fmt_num(ohi, &cfmt),
                         fmt_pval(pool.p, &pfmt_tbl),
                     );
                     println!();
@@ -1807,7 +2113,27 @@ impl Interpreter {
                 } else {
                     0.0
                 };
-                for i in 0..pool.k {
+                let mut order: Vec<usize> = (0..pool.k).collect();
+                if let Some(ref sv_raw) = sort_var {
+                    let (sv_main, sv_opts) = split_comma(sv_raw);
+                    let sv_desc = sv_opts.to_ascii_lowercase().contains("desc");
+                    let sv_name = sv_main.trim();
+                    let col_opt = match sv_name {
+                        "se" | "_meta_se" => Some(se.clone()),
+                        "es" | "_meta_es" => Some(es.clone()),
+                        "_meta_weight" => Some(pool.pct_weights.clone()),
+                        other => read_num_col(ds, other)
+                            .ok()
+                            .map(|c| rows.iter().map(|&r| c[r]).collect()),
+                    };
+                    if let Some(scol) = col_opt {
+                        order.sort_by(|&a, &b| {
+                            let cmp = scol[a].total_cmp(&scol[b]);
+                            if sv_desc { cmp.reverse() } else { cmp }
+                        });
+                    }
+                }
+                for &i in &order {
                     let n_i = ns_opt.as_ref().map(|ns| ns[i]).unwrap_or(100.0);
                     let pct_w = if ms.is_barebones && sum_iv_bb > 0.0 {
                         // Stata 19 `meta psycorr` bare-bones displays inverse-variance % weights (∝ n-1).
@@ -1823,10 +2149,7 @@ impl Interpreter {
                             (es[i] + z * se[i]).clamp(-1.0, 1.0),
                         )
                     } else {
-                        (
-                            tf_study(es[i] - z * se[i], n_i),
-                            tf_study(es[i] + z * se[i], n_i),
-                        )
+                        tf_ci_study(es[i] - z * se[i], es[i] + z * se[i], n_i)
                     };
                     println!(
                         "{:>15} | {:>10}   {:>10} {:>10}   {:>8.2}",
@@ -1851,6 +2174,7 @@ impl Interpreter {
                 "theta"
             };
             if subgroup_var.is_none() && cumulative_var.is_none() {
+                let (olo, ohi) = tf_ci(pool.ci_lb, pool.ci_ub, n_pool);
                 if nostudies && !leaveoneout {
                     println!(
                         "{:>15} | {:>10.6}   {:>10.6}   {:>7.2}  {:>6.3}   {:>10.6} {:>10.6}",
@@ -1859,16 +2183,16 @@ impl Interpreter {
                         pool.se,
                         pool.stat,
                         pool.p,
-                        tf_val(pool.ci_lb, n_pool),
-                        tf_val(pool.ci_ub, n_pool),
+                        olo,
+                        ohi,
                     );
                 } else if leaveoneout {
                     println!(
                         "{:>15} | {:>10}   {:>10} {:>10}   {:>7}",
                         theta_lbl,
                         fmt_num(tf_val(pool.theta, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_lb, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_ub, n_pool), &cfmt),
+                        fmt_num(olo, &cfmt),
+                        fmt_num(ohi, &cfmt),
                         fmt_pval(pool.p, &pfmt_tbl),
                     );
                 } else {
@@ -1876,8 +2200,8 @@ impl Interpreter {
                         "{:>15} | {:>10}   {:>10} {:>10}",
                         theta_lbl,
                         fmt_num(tf_val(pool.theta, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_lb, n_pool), &cfmt),
-                        fmt_num(tf_val(pool.ci_ub, n_pool), &cfmt),
+                        fmt_num(olo, &cfmt),
+                        fmt_num(ohi, &cfmt),
                     );
                 }
             }
@@ -1885,19 +2209,21 @@ impl Interpreter {
                 println!("Note: Wilson CIs are reported only for individual studies.");
             }
             if let (Some(pl), Some(pu)) = (pool.pi_lb, pool.pi_ub) {
+                let (plo, phi) = tf_ci(pl, pu, n_pool);
                 println!(
                     "  {}% prediction interval for theta: [{}, {}]",
                     fmt_level(pred_lvl.unwrap_or(level)),
-                    fmt_num(tf_val(pl, n_pool), &cfmt),
-                    fmt_num(tf_val(pu, n_pool), &cfmt),
+                    fmt_num(plo, &cfmt),
+                    fmt_num(phi, &cfmt),
                 );
             }
             if let (Some(cl), Some(cu)) = (pool.credi_lb, pool.credi_ub) {
+                let (clo, chi) = tf_ci(cl, cu, n_pool);
                 println!(
                     "  {}% credibility interval for theta: [{}, {}]",
                     fmt_level(cred_lvl.unwrap_or(80.0)),
-                    fmt_num(tf_val(cl, n_pool), &cfmt),
-                    fmt_num(tf_val(cu, n_pool), &cfmt),
+                    fmt_num(clo, &cfmt),
+                    fmt_num(chi, &cfmt),
                 );
             }
             if subgroup_var.is_none() && cumulative_var.is_none() {
@@ -1975,9 +2301,74 @@ impl Interpreter {
     }
 
     fn exec_meta_regress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, opts_str) = split_comma(rest);
+        let trimmed_reg = rest.trim();
+        let (main, opts_str) = split_comma(trimmed_reg);
         let (rhs_str, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &["random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "noconstant", "nocons", "nocon", "multiplicative", "mult", "tdist", "tdistribution", "eform", "noheader", "notable", "nometashow", "metashow", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "invvariance", "iv", "nolog", "log"],
+            &["random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "se", "level", "lev", "le", "tau2", "i2", "cformat", "cfmt", "pformat", "pfmt", "sformat", "iterate", "tolerance", "from"],
+        )?;
+        // Replay mode when called with empty RHS (e.g., `meta regress` or `meta regress, eform`)
+        if rhs_str.trim().is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none()
+            && self.last_meta_reg.is_some()
+            && matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "meta regress")
+            && (trimmed_reg.is_empty() || trimmed_reg.starts_with(','))
+        {
+            let res = self.last_meta_reg.clone().unwrap();
+            let level = parse_level_opt(&opts, res.level)?;
+            let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+            let pfmt_tbl = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.3f");
+            let pfmt_hdr = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.4f");
+            let eform = opts.iter().any(|o| o.eq_ignore_ascii_case("eform"));
+            if !quiet {
+                let crit = if res.use_t {
+                    t_inv_two_sided(1.0 - level / 100.0, res.df_r as f64)
+                } else {
+                    z_crit(level)
+                };
+                println!();
+                let sn = if res.use_t { "t" } else { "z" };
+                let coef_hdr = if eform { "exp(b)" } else { "Coefficient" };
+                println!(
+                    "{:>13} | {:>11}  {:>10}  {:>7}  {:>6}   [{:>2}% conf. interval]",
+                    res.esvar,
+                    coef_hdr,
+                    "Std. err.",
+                    sn,
+                    format!("P>|{sn}|"),
+                    fmt_level(level)
+                );
+                println!("--------------+----------------------------------------------------------------");
+                for j in 0..res.p {
+                    let lo_raw = res.b[j] - crit * res.se[j];
+                    let hi_raw = res.b[j] + crit * res.se[j];
+                    let b = if eform { res.b[j].exp() } else { res.b[j] };
+                    let se_j = if eform { res.b[j].exp() * res.se[j] } else { res.se[j] };
+                    let lo = if eform { lo_raw.exp() } else { lo_raw };
+                    let hi = if eform { hi_raw.exp() } else { hi_raw };
+                    println!(
+                        "{:>13} | {:>11}  {:>10}  {:>7.2}  {:>6}   {:>10} {:>10}",
+                        res.col_names[j],
+                        fmt_num(b, &cfmt),
+                        fmt_num(se_j, &cfmt),
+                        res.stats[j],
+                        fmt_pval(res.pvals[j], &pfmt_tbl),
+                        fmt_num(lo, &cfmt),
+                        fmt_num(hi, &cfmt),
+                    );
+                }
+                println!("--------------+----------------------------------------------------------------");
+                println!(
+                    "Test of residual homogeneity: Q_res = chi2({}) = {:>6.2}   Prob > Q_res = {:>6}",
+                    res.df_q_res,
+                    res.q_res,
+                    fmt_pval(res.p_q_res, &pfmt_hdr)
+                );
+            }
+            return Ok(());
+        }
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
         let (mut model, mut method, tau2_fixed, i2_fixed) =
@@ -2008,7 +2399,7 @@ impl Interpreter {
         });
         let eform = opts.iter().any(|o| o.eq_ignore_ascii_case("eform"));
 
-        let (rows, es, se, _labels) = self.meta_valid_rows(&ms, &qualifiers)?;
+        let (mut rows, mut es, mut se, _labels) = self.meta_valid_rows(&ms, &qualifiers)?;
         let rhs_tokens: Vec<String> = split_names(&rhs_str)
             .into_iter()
             .filter(|t| t != "_cons")
@@ -2018,9 +2409,24 @@ impl Interpreter {
         let mut mod_terms: Vec<DesignTerm> = Vec::new();
         if !rhs_tokens.is_empty() {
             let (mat, names, terms) = expand_design_matrix(ds, &rows, &rhs_tokens)?;
-            x_rows = mat;
+            let keep: Vec<usize> = mat
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.iter().all(|v| v.is_finite()))
+                .map(|(i, _)| i)
+                .collect();
+            if keep.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            rows = keep.iter().map(|&i| rows[i]).collect();
+            es = keep.iter().map(|&i| es[i]).collect();
+            se = keep.iter().map(|&i| se[i]).collect();
+            x_rows = keep.iter().map(|&i| mat[i].clone()).collect();
             mod_names = names;
             mod_terms = terms;
+        }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
         }
         let mut col_names = mod_names.clone();
         if !noconstant {
@@ -2239,9 +2645,14 @@ impl Interpreter {
         let (main, opts_str) = split_comma(rest);
         let (mod_str, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &["egger", "egg", "harbord", "harb", "peters", "pet", "begg", "traditional", "trad", "tdist", "tdistribution", "detail", "det", "random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "invvariance", "iv", "multiplicative", "mult", "nometashow", "metashow", "nolog", "log"],
+            &["random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "se", "level", "lev", "le", "tau2", "i2", "iterate", "tolerance", "from"],
+        )?;
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
-        let (rows, es, se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
+        let (mut rows, mut es, mut se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
         let mod_tokens = split_names(&mod_str);
         let mut kind = BiasTestKind::Egger;
         let mut traditional = false;
@@ -2280,10 +2691,25 @@ impl Interpreter {
         let mut mod_names = Vec::new();
         if !mod_tokens.is_empty() {
             let (mat, names, _) = expand_design_matrix(ds, &rows, &mod_tokens)?;
+            let keep: Vec<usize> = mat
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.iter().all(|v| v.is_finite()))
+                .map(|(i, _)| i)
+                .collect();
+            if keep.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            rows = keep.iter().map(|&i| rows[i]).collect();
+            es = keep.iter().map(|&i| es[i]).collect();
+            se = keep.iter().map(|&i| se[i]).collect();
             for j in 0..names.len() {
-                mod_cols.push(mat.iter().map(|r| r[j]).collect());
+                mod_cols.push(keep.iter().map(|&i| mat[i][j]).collect());
             }
             mod_names = names;
+        }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
         }
 
         self.r_results.clear();
@@ -2411,6 +2837,11 @@ impl Interpreter {
         let (main, opts_str) = split_comma(rest);
         let (_, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &["eform", "or", "rr", "left", "right", "funnel", "random", "rand", "ran", "re", "common", "comm", "com", "ce", "fixed", "fix", "fi", "fe", "reml", "mle", "ml", "dlaird", "dl", "ebayes", "eb", "sjonkman", "sj", "hedges", "he", "hschmidt", "hs", "invvariance", "iv", "nometashow", "metashow", "nolog", "log", "noheader", "notable"],
+            &["estimator", "est", "itermethod", "iterm", "poolmethod", "poolm", "funnel", "level", "lev", "le", "random", "rand", "ran", "common", "comm", "com", "fixed", "fix", "fi", "iterate", "tolerance", "saving", "cformat", "pformat", "transform", "trans"],
+        )?;
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
         let (rows, es, se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
@@ -2504,6 +2935,7 @@ impl Interpreter {
                 metric: "se".to_string(),
                 levels: vec![level],
                 contours: Vec::new(),
+                contour_side: String::new(),
                 imputed_xs: tf.imp_es.clone(),
                 imputed_ys: tf.imp_se.clone(),
             };
@@ -2597,15 +3029,19 @@ impl Interpreter {
         let mut transform: Option<TransformSpec> = None;
         let mut subgroup_var = None;
         let mut cumulative_var = None;
+        let mut sort_var = None;
         let mut leaveoneout = false;
         let mut crop_lo = None;
         let mut crop_hi = None;
         let mut null_line = Some(0.0);
         let mut es_line = None;
         let mut pred_lvl = None;
+        let mut cred_lvl = None;
+        let mut tdist = false;
         let mut title = String::new();
         let mut rob_vars: Vec<String> = Vec::new();
         let mut rob_labels: Vec<String> = Vec::new();
+        let mut plot_specs: Vec<String> = Vec::new();
 
         for opt in &opts {
             let low = opt.to_ascii_lowercase();
@@ -2618,6 +3054,12 @@ impl Interpreter {
             } else if low == "rr" {
                 transform = Some(TransformSpec::parse("Risk ratio:rr", "harmonic")?);
                 null_line = Some(1.0);
+            } else if low == "proportion" || low == "prop" || low == "prevalence" || low == "prev" {
+                let lbl = if low.starts_with("prev") { "Prevalence" } else { "Proportion" };
+                transform = Some(TransformSpec::parse(&format!("{lbl}:invftukey"), "harmonic")?);
+                null_line = None;
+            } else if low == "tdist" || low == "tdistribution" || low.starts_with("tdist") {
+                tdist = true;
             } else if let Some(v) = parse_paren_option(opt, &["transform", "trans"]) {
                 let tf = TransformSpec::parse(&v, "harmonic")?;
                 null_line = if matches!(
@@ -2633,6 +3075,10 @@ impl Interpreter {
                 subgroup_var = Some(v.trim().to_string());
             } else if let Some(v) = parse_paren_option(opt, &["cumulative", "cum"]) {
                 cumulative_var = Some(v.trim().to_string());
+            } else if let Some(v) = parse_paren_option(opt, &["sort"]) {
+                sort_var = Some(v.trim().to_string());
+            } else if let Some(v) = parse_paren_option(opt, &["plot"]) {
+                plot_specs.push(v.trim().to_string());
             } else if low == "leaveoneout" || low == "loo" {
                 leaveoneout = true;
             } else if let Some(v) = parse_paren_option(opt, &["crop"]) {
@@ -2648,8 +3094,14 @@ impl Interpreter {
                 null_line = None;
             } else if low == "esrefline" {
                 es_line = Some(f64::NAN); // fill with theta below
-            } else if low == "predinterval" {
+            } else if low == "predinterval" || low == "predint" {
                 pred_lvl = Some(level);
+            } else if let Some(v) = parse_paren_option(opt, &["predinterval", "predint"]) {
+                pred_lvl = Some(v.trim().parse().unwrap_or(level));
+            } else if low == "credinterval" || low == "credint" {
+                cred_lvl = Some(80.0);
+            } else if let Some(v) = parse_paren_option(opt, &["credinterval", "credint"]) {
+                cred_lvl = Some(v.trim().parse().unwrap_or(80.0));
             } else if let Some(v) = parse_paren_option(opt, &["title"]) {
                 title = strip_quotes(v.trim()).to_string();
             } else if let Some(v) = parse_paren_option(opt, &["robias", "rob"]) {
@@ -2669,20 +3121,56 @@ impl Interpreter {
             level,
             khartung: kh,
             kh_truncated: trunc,
+            tdist,
             tau2_fixed,
             i2_fixed,
             predinterval_level: pred_lvl,
+            credinterval_level: cred_lvl,
             binary_2x2: read_binary_2x2(ds, &ms, &rows),
             estype: ms.estype.clone(),
+            icma_weights: read_icma_weights(ds, &ms, &rows),
             is_psycorr: ms.is_psycorr,
             ..Default::default()
         };
         let pool = pool_studies(&es, &se, &popts)?;
+        let ns_opt = read_meta_ns_opt(ds, &ms, &rows);
+        let n_mode = transform
+            .as_ref()
+            .map(|t| t.invftukey_n_mode.as_str())
+            .unwrap_or("harmonic");
+        let n_pool = ns_opt
+            .as_ref()
+            .map(|ns| inv_ftukey_n(ns, n_mode, pool.se))
+            .unwrap_or(100.0);
+        let is_invft = matches!(transform.as_ref().map(|t| t.kind), Some(TransformKind::InvFtukey));
         let tx = |x: f64| -> f64 {
             if let Some(ref tf) = transform {
-                tf.apply(x, 100.0)
+                tf.apply(x, n_pool)
             } else {
                 x
+            }
+        };
+        let tx_ci = |lo: f64, hi: f64| -> (f64, f64) {
+            if let Some(ref tf) = transform {
+                tf.apply_ci(lo, hi, n_pool)
+            } else {
+                (lo, hi)
+            }
+        };
+        let tx_study = |x: f64, n_i: f64| -> f64 {
+            if is_invft {
+                inv_ftukey_study(x, n_i)
+            } else {
+                tx(x)
+            }
+        };
+        let tx_ci_study = |lo: f64, hi: f64, n_i: f64| -> (f64, f64) {
+            if is_invft {
+                let a = inv_ftukey_study(lo, n_i);
+                let b = inv_ftukey_study(hi, n_i);
+                if a.is_finite() && b.is_finite() && a > b { (b, a) } else { (a, b) }
+            } else {
+                tx_ci(lo, hi)
             }
         };
         if es_line.map(|v| v.is_nan()).unwrap_or(false) {
@@ -2721,14 +3209,17 @@ impl Interpreter {
         let mut frows = Vec::new();
         if leaveoneout {
             for i in 0..pool.k {
-                let y_sub: Vec<f64> = es.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, &v)| v).collect();
-                let s_sub: Vec<f64> = se.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, &v)| v).collect();
-                if let Ok(pr) = pool_studies(&y_sub, &s_sub, &popts) {
+                let sub_idxs: Vec<usize> = (0..pool.k).filter(|&j| j != i).collect();
+                let y_sub: Vec<f64> = sub_idxs.iter().map(|&j| es[j]).collect();
+                let s_sub: Vec<f64> = sub_idxs.iter().map(|&j| se[j]).collect();
+                let sub_opts = subset_pool_options(&popts, &sub_idxs);
+                if let Ok(pr) = pool_studies(&y_sub, &s_sub, &sub_opts) {
+                    let (ci_lo, ci_hi) = tx_ci(pr.ci_lb, pr.ci_ub);
                     frows.push(ForestRow {
                         label: format!("Omitting {}", labels[i]),
                         es: tx(pr.theta),
-                        ci_lo: tx(pr.ci_lb),
-                        ci_hi: tx(pr.ci_ub),
+                        ci_lo,
+                        ci_hi,
                         weight_pct: f64::NAN,
                         is_header: false,
                         is_summary: false,
@@ -2744,26 +3235,33 @@ impl Interpreter {
         } else if let Some(ref cvar_raw) = cumulative_var {
             let (cv_main, cv_opts) = split_comma(cvar_raw);
             let cvar = cv_main.trim();
-            let descending = cv_opts.to_ascii_lowercase().contains("desc");
+            let cv_toks = split_option_tokens(cv_opts);
+            let descending = cv_toks
+                .iter()
+                .any(|o| o.to_ascii_lowercase().starts_with("desc"));
+            let by_var = cv_toks
+                .iter()
+                .find_map(|o| parse_paren_option(o, &["by"]))
+                .map(|s| s.trim().to_string());
             let order_col = read_num_col(ds, cvar)?;
-            let mut order: Vec<usize> = (0..pool.k).collect();
-            order.sort_by(|&a, &b| {
-                let cmp = order_col[rows[a]].total_cmp(&order_col[rows[b]]);
-                if descending { cmp.reverse() } else { cmp }
-            });
-            let mut yc = Vec::new();
-            let mut sc = Vec::new();
-            for &idx in &order {
-                yc.push(es[idx]);
-                sc.push(se[idx]);
-                if let Ok(pr) = pool_studies(&yc, &sc, &popts) {
+            if let Some(ref gvar) = by_var {
+                let (vals, lbls) = read_group_labels(ds, gvar)?;
+                let mut groups: BTreeMap<String, (String, Vec<usize>)> = BTreeMap::new();
+                for (li, &ri) in rows.iter().enumerate() {
+                    groups
+                        .entry(vals[ri].clone())
+                        .or_insert_with(|| (lbls[ri].clone(), Vec::new()))
+                        .1
+                        .push(li);
+                }
+                for (_gk, (glbl, mut idxs)) in groups {
                     frows.push(ForestRow {
-                        label: labels[idx].clone(),
-                        es: tx(pr.theta),
-                        ci_lo: tx(pr.ci_lb),
-                        ci_hi: tx(pr.ci_ub),
+                        label: glbl.clone(),
+                        es: f64::NAN,
+                        ci_lo: f64::NAN,
+                        ci_hi: f64::NAN,
                         weight_pct: f64::NAN,
-                        is_header: false,
+                        is_header: true,
                         is_summary: false,
                         is_overall: false,
                         is_spacer: false,
@@ -2772,45 +3270,92 @@ impl Interpreter {
                         rob_colors: Vec::new(),
                         group_es_line: None,
                     });
+                    idxs.sort_by(|&a, &b| {
+                        let cmp = order_col[rows[a]].total_cmp(&order_col[rows[b]]);
+                        if descending { cmp.reverse() } else { cmp }
+                    });
+                    let mut yc = Vec::new();
+                    let mut sc = Vec::new();
+                    let mut sub_idxs = Vec::new();
+                    for idx in idxs {
+                        yc.push(es[idx]);
+                        sc.push(se[idx]);
+                        sub_idxs.push(idx);
+                        let sub_opts = subset_pool_options(&popts, &sub_idxs);
+                        if let Ok(pr) = pool_studies(&yc, &sc, &sub_opts) {
+                            let (ci_lo, ci_hi) = tx_ci(pr.ci_lb, pr.ci_ub);
+                            frows.push(ForestRow {
+                                label: labels[idx].clone(),
+                                es: tx(pr.theta),
+                                ci_lo,
+                                ci_hi,
+                                weight_pct: f64::NAN,
+                                is_header: false,
+                                is_summary: false,
+                                is_overall: false,
+                                is_spacer: false,
+                                p_text: String::new(),
+                                extra_cols: Vec::new(),
+                                rob_colors: Vec::new(),
+                                group_es_line: None,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let mut order: Vec<usize> = (0..pool.k).collect();
+                order.sort_by(|&a, &b| {
+                    let cmp = order_col[rows[a]].total_cmp(&order_col[rows[b]]);
+                    if descending { cmp.reverse() } else { cmp }
+                });
+                let mut yc = Vec::new();
+                let mut sc = Vec::new();
+                let mut sub_idxs = Vec::new();
+                for &idx in &order {
+                    yc.push(es[idx]);
+                    sc.push(se[idx]);
+                    sub_idxs.push(idx);
+                    let sub_opts = subset_pool_options(&popts, &sub_idxs);
+                    if let Ok(pr) = pool_studies(&yc, &sc, &sub_opts) {
+                        let (ci_lo, ci_hi) = tx_ci(pr.ci_lb, pr.ci_ub);
+                        frows.push(ForestRow {
+                            label: labels[idx].clone(),
+                            es: tx(pr.theta),
+                            ci_lo,
+                            ci_hi,
+                            weight_pct: f64::NAN,
+                            is_header: false,
+                            is_summary: false,
+                            is_overall: false,
+                            is_spacer: false,
+                            p_text: String::new(),
+                            extra_cols: Vec::new(),
+                            rob_colors: Vec::new(),
+                            group_es_line: None,
+                        });
+                    }
                 }
             }
         } else if let Some(ref sgvar_raw) = subgroup_var {
-            let sgvar = split_names(sgvar_raw.trim()).into_iter().next().unwrap_or_default();
-            let (vals, lbls) = read_group_labels(ds, &sgvar)?;
-            let mut groups: BTreeMap<String, (String, Vec<usize>)> = BTreeMap::new();
-            for (li, &ri) in rows.iter().enumerate() {
-                groups
-                    .entry(vals[ri].clone())
-                    .or_insert_with(|| (lbls[ri].clone(), Vec::new()))
-                    .1
-                    .push(li);
-            }
-            for (_gk, (glbl, idxs)) in &groups {
-                frows.push(ForestRow {
-                    label: glbl.clone(),
-                    es: f64::NAN,
-                    ci_lo: f64::NAN,
-                    ci_hi: f64::NAN,
-                    weight_pct: f64::NAN,
-                    is_header: true,
-                    is_summary: false,
-                    is_overall: false,
-                    is_spacer: false,
-                    p_text: String::new(),
-                    extra_cols: Vec::new(),
-                    rob_colors: Vec::new(),
-                    group_es_line: None,
-                });
-                let ys: Vec<f64> = idxs.iter().map(|&i| es[i]).collect();
-                let ss: Vec<f64> = idxs.iter().map(|&i| se[i]).collect();
-                for &i in idxs {
+            let sgvars = split_names(sgvar_raw.trim());
+            for sgvar in &sgvars {
+                let (vals, lbls) = read_group_labels(ds, sgvar)?;
+                let mut groups: BTreeMap<String, (String, Vec<usize>)> = BTreeMap::new();
+                for (li, &ri) in rows.iter().enumerate() {
+                    groups
+                        .entry(vals[ri].clone())
+                        .or_insert_with(|| (lbls[ri].clone(), Vec::new()))
+                        .1
+                        .push(li);
+                }
+                for (_gk, (glbl, idxs)) in &groups {
                     frows.push(ForestRow {
-                        label: labels[i].clone(),
-                        es: tx(es[i]),
-                        ci_lo: tx(es[i] - z * se[i]),
-                        ci_hi: tx(es[i] + z * se[i]),
-                        weight_pct: pool.pct_weights[i],
-                        is_header: false,
+                        label: glbl.clone(),
+                        es: f64::NAN,
+                        ci_lo: f64::NAN,
+                        ci_hi: f64::NAN,
+                        weight_pct: f64::NAN,
+                        is_header: true,
                         is_summary: false,
                         is_overall: false,
                         is_spacer: false,
@@ -2819,31 +3364,76 @@ impl Interpreter {
                         rob_colors: Vec::new(),
                         group_es_line: None,
                     });
-                }
-                if let Ok(pr) = pool_studies(&ys, &ss, &popts) {
-                    frows.push(ForestRow {
-                        label: format!("theta ({glbl})"),
-                        es: tx(pr.theta),
-                        ci_lo: tx(pr.ci_lb),
-                        ci_hi: tx(pr.ci_ub),
-                        weight_pct: f64::NAN,
-                        is_header: false,
-                        is_summary: true,
-                        is_overall: false,
-                        is_spacer: false,
-                        p_text: String::new(),
-                        extra_cols: Vec::new(),
-                        rob_colors: Vec::new(),
-                        group_es_line: None,
-                    });
+                    let ys: Vec<f64> = idxs.iter().map(|&i| es[i]).collect();
+                    let ss: Vec<f64> = idxs.iter().map(|&i| se[i]).collect();
+                    let sub_opts = subset_pool_options(&popts, idxs);
+                    if sgvars.len() == 1 {
+                        for &i in idxs {
+                            let n_i = ns_opt.as_ref().map(|ns| ns[i]).unwrap_or(100.0);
+                            let (ci_lo, ci_hi) = tx_ci_study(es[i] - z * se[i], es[i] + z * se[i], n_i);
+                            frows.push(ForestRow {
+                                label: labels[i].clone(),
+                                es: tx_study(es[i], n_i),
+                                ci_lo,
+                                ci_hi,
+                                weight_pct: pool.pct_weights[i],
+                                is_header: false,
+                                is_summary: false,
+                                is_overall: false,
+                                is_spacer: false,
+                                p_text: String::new(),
+                                extra_cols: Vec::new(),
+                                rob_colors: Vec::new(),
+                                group_es_line: None,
+                            });
+                        }
+                    }
+                    if let Ok(pr) = pool_studies(&ys, &ss, &sub_opts) {
+                        let (ci_lo, ci_hi) = tx_ci(pr.ci_lb, pr.ci_ub);
+                        frows.push(ForestRow {
+                            label: format!("theta ({glbl})"),
+                            es: tx(pr.theta),
+                            ci_lo,
+                            ci_hi,
+                            weight_pct: f64::NAN,
+                            is_header: false,
+                            is_summary: true,
+                            is_overall: false,
+                            is_spacer: false,
+                            p_text: String::new(),
+                            extra_cols: Vec::new(),
+                            rob_colors: Vec::new(),
+                            group_es_line: None,
+                        });
+                    }
                 }
             }
         } else {
-            for i in 0..pool.k {
+            let mut order: Vec<usize> = (0..pool.k).collect();
+            if let Some(ref sv_raw) = sort_var {
+                let (sv_main, sv_opts) = split_comma(sv_raw);
+                let sv_desc = sv_opts.to_ascii_lowercase().contains("desc");
+                let sv_name = sv_main.trim();
+                let col_opt = match sv_name {
+                    "se" | "_meta_se" => Some(se.clone()),
+                    "es" | "_meta_es" => Some(es.clone()),
+                    "_meta_weight" => Some(pool.pct_weights.clone()),
+                    other => read_num_col(ds, other)
+                        .ok()
+                        .map(|c| rows.iter().map(|&r| c[r]).collect()),
+                };
+                if let Some(scol) = col_opt {
+                    order.sort_by(|&a, &b| {
+                        let cmp = scol[a].total_cmp(&scol[b]);
+                        if sv_desc { cmp.reverse() } else { cmp }
+                    });
+                }
+            }
+            for &i in &order {
                 let extra_cols: Vec<String> = extra_names
                     .iter()
                     .map(|nm| match ds.variable_index(nm).map(|ci| &ds.rows[rows[i]][ci]) {
-                        Some(Cell::Number(v)) => format!("{v:.0}"),
+                        Some(Cell::Number(v)) => fmt_extra_num(*v),
                         Some(Cell::String(s)) => s.clone(),
                         _ => String::new(),
                     })
@@ -2852,11 +3442,13 @@ impl Interpreter {
                     .iter()
                     .map(|col| rob_color_for(&col[rows[i]]))
                     .collect();
+                let n_i = ns_opt.as_ref().map(|ns| ns[i]).unwrap_or(100.0);
+                let (ci_lo, ci_hi) = tx_ci_study(es[i] - z * se[i], es[i] + z * se[i], n_i);
                 frows.push(ForestRow {
                     label: labels[i].clone(),
-                    es: tx(es[i]),
-                    ci_lo: tx(es[i] - z * se[i]),
-                    ci_hi: tx(es[i] + z * se[i]),
+                    es: tx_study(es[i], n_i),
+                    ci_lo,
+                    ci_hi,
                     weight_pct: pool.pct_weights[i],
                     is_header: false,
                     is_summary: false,
@@ -2871,11 +3463,12 @@ impl Interpreter {
         }
 
         if !leaveoneout {
+            let (ci_lo, ci_hi) = tx_ci(pool.ci_lb, pool.ci_ub);
             frows.push(ForestRow {
                 label: "Overall".to_string(),
                 es: tx(pool.theta),
-                ci_lo: tx(pool.ci_lb),
-                ci_hi: tx(pool.ci_ub),
+                ci_lo,
+                ci_hi,
                 weight_pct: 100.0,
                 is_header: false,
                 is_summary: true,
@@ -2889,7 +3482,7 @@ impl Interpreter {
         }
 
         let spec = ForestPlotSpec {
-            title,
+            title: title.clone(),
             subtitle: model_subtitle(model, method.label()),
             es_label: transform
                 .as_ref()
@@ -2909,7 +3502,25 @@ impl Interpreter {
             has_rob: !rob_vars.is_empty(),
             rob_labels,
         };
-        let svg = render_forest_svg(&spec);
+        let svg = if plot_specs.len() >= 2 {
+            let panels: Vec<(String, ForestPlotSpec)> = plot_specs
+                .iter()
+                .enumerate()
+                .map(|(pi, ps)| {
+                    let mut pspec = spec.clone();
+                    let p_lbl = ps.split_whitespace().next().unwrap_or("panel").to_string();
+                    pspec.title = if title.is_empty() {
+                        format!("Panel {}: {}", pi + 1, ps)
+                    } else {
+                        format!("{} ({})", title, ps)
+                    };
+                    (p_lbl, pspec)
+                })
+                .collect();
+            render_bivariate_forest_svg(&panels)
+        } else {
+            render_forest_svg(&spec)
+        };
         self.save_svg_opts(svg, &opts, quiet)?;
 
         if !quiet {
@@ -2965,15 +3576,31 @@ impl Interpreter {
         )?;
         let mut metric = "se".to_string();
         let mut contours: Vec<f64> = Vec::new();
+        let mut contour_side = String::new();
+        let mut by_var: Option<String> = None;
         let mut title = "Funnel plot".to_string();
         for opt in &opts {
             if let Some(v) = parse_paren_option(opt, &["metric", "met"]) {
                 metric = v.trim().to_ascii_lowercase();
             } else if let Some(v) = parse_paren_option(opt, &["contours"]) {
-                contours = v
-                    .split_whitespace()
+                let (cnums, csub) = split_comma(&v);
+                contours = cnums
+                    .split(|ch: char| ch.is_whitespace() || ch == ',')
+                    .filter(|s| !s.is_empty())
                     .filter_map(|s| s.parse::<f64>().ok())
                     .collect();
+                let csub_l = csub.to_ascii_lowercase();
+                if csub_l.contains("upper") {
+                    contour_side = "upper".to_string();
+                } else if csub_l.contains("lower") {
+                    contour_side = "lower".to_string();
+                }
+            } else if let Some(v) = parse_paren_option(opt, &["by"]) {
+                let (bv, _) = split_comma(&v);
+                let bt = bv.trim();
+                if !bt.is_empty() {
+                    by_var = Some(bt.to_string());
+                }
             } else if let Some(v) = parse_paren_option(opt, &["title"]) {
                 title = strip_quotes(v.trim()).to_string();
             }
@@ -3009,19 +3636,72 @@ impl Interpreter {
             _ => "Standard error",
         }
         .to_string();
-        let svg = render_funnel_svg(&FunnelPlotSpec {
-            title,
-            x_label: ms.eslabel.clone(),
-            y_label,
-            xs: es,
-            ys,
-            theta: pool.theta,
-            metric: metric.clone(),
-            levels: vec![level],
-            contours,
-            imputed_xs: Vec::new(),
-            imputed_ys: Vec::new(),
-        });
+        let base_popts = PoolOptions {
+            model,
+            method,
+            level,
+            tau2_fixed,
+            i2_fixed,
+            binary_2x2: read_binary_2x2(ds, &ms, &rows),
+            estype: ms.estype.clone(),
+            icma_weights: read_icma_weights(ds, &ms, &rows),
+            is_psycorr: ms.is_psycorr,
+            ..Default::default()
+        };
+        let svg = if let Some(ref gvar) = by_var {
+            let (vals, lbls) = read_group_labels(ds, gvar)?;
+            let mut groups: BTreeMap<String, (String, Vec<usize>)> = BTreeMap::new();
+            for (li, &ri) in rows.iter().enumerate() {
+                groups
+                    .entry(vals[ri].clone())
+                    .or_insert_with(|| (lbls[ri].clone(), Vec::new()))
+                    .1
+                    .push(li);
+            }
+            let mut panels = Vec::new();
+            for (_gk, (glbl, idxs)) in groups {
+                let g_es: Vec<f64> = idxs.iter().map(|&i| es[i]).collect();
+                let g_se: Vec<f64> = idxs.iter().map(|&i| se[i]).collect();
+                let g_ys: Vec<f64> = idxs.iter().map(|&i| ys[i]).collect();
+                let g_opts = subset_pool_options(&base_popts, &idxs);
+                let g_theta = pool_studies(&g_es, &g_se, &g_opts)
+                    .map(|pr| pr.theta)
+                    .unwrap_or(pool.theta);
+                panels.push((
+                    glbl,
+                    FunnelPlotSpec {
+                        title: title.clone(),
+                        x_label: ms.eslabel.clone(),
+                        y_label: y_label.clone(),
+                        xs: g_es,
+                        ys: g_ys,
+                        theta: g_theta,
+                        metric: metric.clone(),
+                        levels: vec![level],
+                        contours: contours.clone(),
+                        contour_side: contour_side.clone(),
+                        imputed_xs: Vec::new(),
+                        imputed_ys: Vec::new(),
+                    },
+                ));
+            }
+            render_funnel_faceted_svg(&title, &ms.eslabel, &y_label, &panels)
+        } else {
+            render_funnel_svg(&FunnelPlotSpec {
+                title,
+                x_label: ms.eslabel.clone(),
+                y_label,
+                xs: es,
+                ys,
+                theta: pool.theta,
+                metric: metric.clone(),
+                levels: vec![level],
+                contours,
+                contour_side,
+                imputed_xs: Vec::new(),
+                imputed_ys: Vec::new(),
+            })
+        };
         self.save_svg_opts(svg, &opts, quiet)?;
         self.r_results.clear();
         self.r_results.insert("theta".to_string(), Cell::Number(pool.theta));
@@ -3040,8 +3720,13 @@ impl Interpreter {
         let opts = split_option_tokens(opts_str);
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
+        let (def_model, def_method) = if ms.is_psycorr {
+            (ms.model, ms.method)
+        } else {
+            (MetaModel::Common, MetaMethod::InvVariance)
+        };
         let (model, method, tau2_fixed, i2_fixed) =
-            parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?;
+            parse_model_method_opts(&opts, def_model, def_method, ms.is_psycorr)?;
         let level = parse_level_opt(&opts, ms.level)?;
         let (rows, es, se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
         let pool = pool_studies(
@@ -3055,6 +3740,8 @@ impl Interpreter {
                 i2_fixed,
                 binary_2x2: read_binary_2x2(ds, &ms, &rows),
                 estype: ms.estype.clone(),
+                icma_weights: read_icma_weights(ds, &ms, &rows),
+                is_psycorr: ms.is_psycorr,
                 ..Default::default()
             },
         )?;
@@ -3101,6 +3788,13 @@ impl Interpreter {
         let opts = split_option_tokens(opts_str);
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
+        let (model, method, tau2_fixed, i2_fixed) =
+            parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?;
+        let esize_override = opts
+            .iter()
+            .find_map(|o| parse_paren_option(o, &["esize", "esi"]))
+            .map(|s| s.trim().to_ascii_lowercase());
+        let es_kind = esize_override.as_deref().unwrap_or(ms.estype.as_str());
         let (rows, es, se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
         let Some((a, b, c, d)) = read_binary_2x2(ds, &ms, &rows) else {
             return Err(rc_err(198, "meta labbeplot requires binary 2x2 data"));
@@ -3119,28 +3813,41 @@ impl Interpreter {
             &es,
             &se,
             &PoolOptions {
-                model: ms.model,
-                method: ms.method,
+                model,
+                method,
                 level: ms.level,
+                tau2_fixed,
+                i2_fixed,
                 binary_2x2: Some((a, b, c, d)),
-                estype: ms.estype.clone(),
+                estype: es_kind.to_string(),
                 ..Default::default()
             },
         )?;
+        let mut curve = Vec::with_capacity(101);
+        for s in 0..=100 {
+            let pc = 0.005 + 0.99 * (s as f64) / 100.0;
+            let pt = match es_kind {
+                "lnrratio" => (pool.theta.exp() * pc).clamp(0.0, 1.0),
+                "rdiff" => (pc + pool.theta).clamp(0.0, 1.0),
+                _ => {
+                    let odds = pool.theta.exp() * (pc / (1.0 - pc));
+                    (odds / (1.0 + odds)).clamp(0.0, 1.0)
+                }
+            };
+            curve.push((pc, pt));
+        }
         let xmin = xs.iter().copied().fold(f64::INFINITY, f64::min);
         let xmax = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let ymin = ys.iter().copied().fold(f64::INFINITY, f64::min);
         let ymax = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let svg = render_scatter_line_svg(
+        let svg = render_labbe_svg(
             "L'Abbe plot",
             "Control group event proportion",
             "Treatment group event proportion",
             &xs,
             &ys,
-            Some(&sz),
-            &[],
-            None,
-            true,
+            &sz,
+            &curve,
         );
         self.save_svg_opts(svg, &opts, quiet)?;
         self.r_results.clear();
@@ -3182,7 +3889,7 @@ impl Interpreter {
         };
         let b1 = reg.b[mod_idx];
         let z = if reg.use_t {
-            t_inv_two_sided(reg.level, reg.df_r as f64)
+            t_inv_two_sided(1.0 - reg.level / 100.0, reg.df_r as f64)
         } else {
             z_crit(reg.level)
         };
@@ -3250,6 +3957,7 @@ impl Interpreter {
         let parts: Vec<&str> = trimmed.split("||").collect();
         let fixed_part = parts[0].trim();
         let mut re_parts: Vec<String> = Vec::new();
+        let mut last_re_opts_str = String::new();
         let mut global_opts_str = String::new();
         if parts.len() == 1 {
             return Err(rc_err(198, "meta meregress requires at least one random-effects equation (|| level:)"));
@@ -3257,9 +3965,34 @@ impl Interpreter {
         for (idx, part) in parts[1..].iter().enumerate() {
             let p_trim = part.trim();
             if idx == parts.len() - 2 {
-                let (rmain, ropts) = split_comma(p_trim);
-                re_parts.push(rmain.trim().to_string());
-                global_opts_str = ropts.to_string();
+                let segs = split_top_level_commas(p_trim);
+                re_parts.push(segs[0].to_string());
+                if segs.len() >= 3 {
+                    // Stata two-comma syntax: || study: x, covariance(unstructured), essevariable(se)
+                    last_re_opts_str = segs[1].to_string();
+                    global_opts_str = segs[2..].join(" ");
+                } else if segs.len() == 2 {
+                    // Single-comma syntax: || study: x, noconstant covariance(unstructured) essevariable(se)
+                    let mut g_toks = Vec::new();
+                    let mut r_toks = Vec::new();
+                    for tok in split_option_tokens(segs[1]) {
+                        let tclean = tok.trim().trim_end_matches(',').trim();
+                        if tclean.is_empty() {
+                            continue;
+                        }
+                        let tl = tclean.to_ascii_lowercase();
+                        if tl == "noconstant"
+                            || tl == "nocons"
+                            || parse_paren_option(tclean, &["covariance", "cov"]).is_some()
+                        {
+                            r_toks.push(tclean.to_string());
+                        } else {
+                            g_toks.push(tclean.to_string());
+                        }
+                    }
+                    last_re_opts_str = r_toks.join(" ");
+                    global_opts_str = g_toks.join(" ");
+                }
             } else {
                 re_parts.push(p_trim.to_string());
             }
@@ -3273,21 +4006,33 @@ impl Interpreter {
         let depvar = fe_tokens[0].clone();
         let fe_indep = fe_tokens[1..].to_vec();
 
+        let fixed_opts = split_option_tokens(fixed_opts_str);
         let mut all_opts = split_option_tokens(&global_opts_str);
-        all_opts.extend(split_option_tokens(fixed_opts_str));
+        let noconstant_fe = fixed_opts.iter().any(|o| {
+            let l = o.trim().trim_end_matches(',').to_ascii_lowercase();
+            l == "noconstant" || l == "nocons"
+        });
+        all_opts.extend(fixed_opts);
 
-        // Note: if the last `||` segment had `covariance(...)` directly on it before global options,
-        // pull any `covariance(...)` from `all_opts` into the last level.
         let mut reml = true;
         let mut variance = false;
         let mut noheader = false;
         let mut nofetable = false;
-        let mut noconstant = false;
+        let noconstant = noconstant_fe;
         let mut essevar = None;
         let mut esvarvar = None;
-        let mut last_cov_opt: Option<String> = None;
+        let last_re_opts = split_option_tokens(&last_re_opts_str);
+        let last_cov_opt: Option<String> = last_re_opts
+            .iter()
+            .find_map(|o| parse_paren_option(o.trim().trim_end_matches(','), &["covariance", "cov"]))
+            .map(|s| s.trim().to_string());
+        let last_re_nc = last_re_opts.iter().any(|o| {
+            let l = o.trim().trim_end_matches(',').to_ascii_lowercase();
+            l == "noconstant" || l == "nocons"
+        });
         for opt in &all_opts {
-            let low = opt.to_ascii_lowercase();
+            let opt_clean = opt.trim().trim_end_matches(',').trim();
+            let low = opt_clean.to_ascii_lowercase();
             if low == "mle" || low == "ml" {
                 reml = false;
             } else if low == "reml" {
@@ -3298,14 +4043,10 @@ impl Interpreter {
                 noheader = true;
             } else if low == "nofetable" {
                 nofetable = true;
-            } else if low == "noconstant" || low == "nocons" {
-                noconstant = true;
-            } else if let Some(v) = parse_paren_option(opt, &["essevariable", "esse"]) {
+            } else if let Some(v) = parse_paren_option(opt_clean, &["essevariable", "esse"]) {
                 essevar = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["esvarvariable", "esvar"]) {
+            } else if let Some(v) = parse_paren_option(opt_clean, &["esvarvariable", "esvar"]) {
                 esvarvar = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["covariance", "cov"]) {
-                last_cov_opt = Some(v.trim().to_string());
             }
         }
         let level = parse_level_opt(&all_opts, self.level)?;
@@ -3334,14 +4075,43 @@ impl Interpreter {
                 rows.push(i);
             }
         }
-        let n = rows.len();
-        let mut x_rows: Vec<Vec<f64>> = vec![Vec::new(); n];
+        // Pre-filter missing group IDs and random-slope covariates BEFORE expanding design/building clusters
+        let mut level_vars_raw: Vec<String> = Vec::with_capacity(re_parts.len());
+        let mut re_slope_vars_all: Vec<String> = Vec::new();
+        for rp in &re_parts {
+            let (rmain, _) = split_comma(rp);
+            let Some((lvl_var_raw, re_vars_raw)) = rmain.split_once(':') else {
+                return Err(rc_err(198, format!("invalid random-effects specification: {rp}")));
+            };
+            level_vars_raw.push(lvl_var_raw.trim().to_string());
+            re_slope_vars_all.extend(split_names(re_vars_raw.trim()));
+        }
+        let re_slope_cols: Vec<Vec<f64>> = re_slope_vars_all
+            .iter()
+            .map(|rv| read_num_col(ds, rv))
+            .collect::<Result<_, _>>()?;
+        rows.retain(|&r| {
+            !level_vars_raw.iter().any(|lv| is_group_cell_missing(ds, lv, r))
+                && re_slope_cols.iter().all(|col| col[r].is_finite())
+        });
+        let mut x_rows: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
         let mut indep_names: Vec<String> = Vec::new();
         if !fe_indep.is_empty() {
             let (mat, names, _) = expand_design_matrix(ds, &rows, &fe_indep)?;
-            x_rows = mat;
+            let keep: Vec<usize> = mat
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.iter().all(|v| v.is_finite()))
+                .map(|(i, _)| i)
+                .collect();
+            rows = keep.iter().map(|&i| rows[i]).collect();
+            x_rows = keep.iter().map(|&i| mat[i].clone()).collect();
             indep_names = names;
         }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let n = rows.len();
         if !noconstant {
             for r in &mut x_rows {
                 r.push(1.0);
@@ -3360,6 +4130,9 @@ impl Interpreter {
             let mut re_nc = ropts
                 .iter()
                 .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+            if !re_nc && li == re_parts.len() - 1 && last_re_nc {
+                re_nc = true;
+            }
             let mut cov_str = ropts
                 .iter()
                 .find_map(|o| parse_paren_option(o, &["covariance", "cov"]));
@@ -3557,18 +4330,33 @@ impl Interpreter {
         };
         let mut rows = Vec::new();
         for i in 0..ds.row_count() {
-            if mask[i] && y_all[i].is_finite() && v_all[i].is_finite() && v_all[i] > 0.0 {
+            if mask[i]
+                && y_all[i].is_finite()
+                && v_all[i].is_finite()
+                && v_all[i] > 0.0
+                && !rl_vars.iter().any(|lv| is_group_cell_missing(ds, lv, i))
+            {
                 rows.push(i);
             }
         }
-        let n = rows.len();
-        let mut x_rows: Vec<Vec<f64>> = vec![Vec::new(); n];
+        let mut x_rows: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
         let mut indep_names: Vec<String> = Vec::new();
         if !fe_indep.is_empty() {
             let (mat, names, _) = expand_design_matrix(ds, &rows, &fe_indep)?;
-            x_rows = mat;
+            let keep: Vec<usize> = mat
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.iter().all(|v| v.is_finite()))
+                .map(|(i, _)| i)
+                .collect();
+            rows = keep.iter().map(|&i| rows[i]).collect();
+            x_rows = keep.iter().map(|&i| mat[i].clone()).collect();
             indep_names = names;
         }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let n = rows.len();
         if !noconstant {
             for r in &mut x_rows {
                 r.push(1.0);
@@ -3880,26 +4668,46 @@ impl Interpreter {
                     }
                 }
             } else {
-                for j in 0..q {
-                    let val = if variance { g[j][j] } else { g[j][j].max(0.0).sqrt() };
-                    let tag = if variance { "var" } else { "sd" };
+                let tag = if variance { "var" } else { "sd" };
+                if matches!(lvl.cov_kind, ReCovKind::Identity | ReCovKind::Exchangeable) && q > 1 {
+                    let val = if variance { g[0][0] } else { g[0][0].max(0.0).sqrt() };
                     println!(
                         "{:>29} | {:>10}",
-                        format!("{tag}({})", lvl.col_names[j]),
+                        format!("{tag}({})", lvl.col_names.join(" ")),
                         fmt_num(val, cfmt)
                     );
-                }
-                if matches!(lvl.cov_kind, ReCovKind::Unstructured | ReCovKind::Exchangeable) {
+                    if lvl.cov_kind == ReCovKind::Exchangeable {
+                        let c = g[0][1];
+                        let denom = g[0][0].max(1e-18);
+                        let cv = if variance { c } else { c / denom };
+                        let ctag = if variance { "cov" } else { "corr" };
+                        println!(
+                            "{:>29} | {:>10}",
+                            format!("{ctag}({})", lvl.col_names.join(",")),
+                            fmt_num(cv, cfmt)
+                        );
+                    }
+                } else {
                     for j in 0..q {
-                        for k in (j + 1)..q {
-                            let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
-                            let val = if variance { g[j][k] } else { g[j][k] / denom };
-                            let tag = if variance { "cov" } else { "corr" };
-                            println!(
-                                "{:>29} | {:>10}",
-                                format!("{tag}({},{})", lvl.col_names[j], lvl.col_names[k]),
-                                fmt_num(val, cfmt)
-                            );
+                        let val = if variance { g[j][j] } else { g[j][j].max(0.0).sqrt() };
+                        println!(
+                            "{:>29} | {:>10}",
+                            format!("{tag}({})", lvl.col_names[j]),
+                            fmt_num(val, cfmt)
+                        );
+                    }
+                    if lvl.cov_kind == ReCovKind::Unstructured {
+                        for j in 0..q {
+                            for k in (j + 1)..q {
+                                let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
+                                let val = if variance { g[j][k] } else { g[j][k] / denom };
+                                let ctag = if variance { "cov" } else { "corr" };
+                                println!(
+                                    "{:>29} | {:>10}",
+                                    format!("{ctag}({},{})", lvl.col_names[j], lvl.col_names[k]),
+                                    fmt_num(val, cfmt)
+                                );
+                            }
                         }
                     }
                 }
@@ -3917,6 +4725,25 @@ impl Interpreter {
     // =========================================================================
 
     fn exec_meta_mvregress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed_mv = rest.trim();
+        if trimmed_mv.is_empty() || trimmed_mv.starts_with(',') {
+            let prev = self
+                .last_meta_mv
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let (_, opts_str) = split_comma(trimmed_mv);
+            let opts = split_option_tokens(opts_str);
+            let mut variance = opts.iter().any(|o| o.eq_ignore_ascii_case("variance") || o.eq_ignore_ascii_case("var"));
+            if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("std")) {
+                variance = false;
+            }
+            let level = parse_level_opt(&opts, self.level)?;
+            let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+            if !quiet {
+                self.print_meta_mv(&prev, variance, level, &cfmt);
+            }
+            return Ok(());
+        }
         let (main, opts_str) = split_comma(rest);
         let (eq_str, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
@@ -4058,25 +4885,108 @@ impl Interpreter {
                 rho_mat[j][j] = 1.0;
             }
             if let Some(ref cr) = wcorr_raw {
-                if let Ok(r) = cr.trim().parse::<f64>() {
+                let cr_t = cr.trim();
+                let n_tri = d * (d - 1) / 2;
+                let fill_upper = |rho: &mut [Vec<f64>], vals: &[f64]| -> Result<(), String> {
+                    if vals.len() != n_tri {
+                        return Err(rc_err(
+                            198,
+                            format!("wcorrelations() requires {n_tri} values for {d} outcomes"),
+                        ));
+                    }
+                    let mut idx = 0usize;
+                    for j in 0..d {
+                        for k in (j + 1)..d {
+                            let r = vals[idx];
+                            if !r.is_finite() || r <= -1.0 || r >= 1.0 {
+                                return Err(rc_err(
+                                    198,
+                                    format!("invalid correlation {r} in wcorrelations(); must be in (-1, 1)"),
+                                ));
+                            }
+                            rho[j][k] = r;
+                            rho[k][j] = r;
+                            idx += 1;
+                        }
+                    }
+                    Ok(())
+                };
+                if let Ok(r) = cr_t.parse::<f64>() {
+                    if !r.is_finite() || r <= -1.0 || r >= 1.0 {
+                        return Err(rc_err(
+                            198,
+                            format!("invalid wcorrelations({cr_t}); must be in (-1, 1)"),
+                        ));
+                    }
                     for j in 0..d {
                         for k in (j + 1)..d {
                             rho_mat[j][k] = r;
                             rho_mat[k][j] = r;
                         }
                     }
+                } else if cr_t.contains(' ')
+                    && cr_t.split_whitespace().all(|tok| tok.parse::<f64>().is_ok())
+                {
+                    let vals: Vec<f64> = cr_t
+                        .split_whitespace()
+                        .map(|tok| tok.parse::<f64>().unwrap())
+                        .collect();
+                    fill_upper(&mut rho_mat, &vals)?;
                 } else if let Some(mat) = resolve_matrix(
-                    cr.trim(),
+                    cr_t,
                     &self.matrices,
                     &self.r_matrices,
                     &self.e_matrices,
                     self.last_regression.as_ref(),
                 ) {
-                    for j in 0..d {
-                        for k in 0..d {
-                            rho_mat[j][k] = mat.data[j * d + k];
+                    if mat.rows == d && mat.cols == d {
+                        for j in 0..d {
+                            if (mat.data[j * d + j] - 1.0).abs() > 1e-8 {
+                                return Err(rc_err(
+                                    505,
+                                    format!("wcorrelations matrix {cr_t} must have unit diagonal"),
+                                ));
+                            }
+                            for k in 0..d {
+                                let v = mat.data[j * d + k];
+                                if !v.is_finite() || v < -1.0 || v > 1.0 {
+                                    return Err(rc_err(
+                                        198,
+                                        format!("wcorrelations matrix {cr_t} has value out of [-1, 1]"),
+                                    ));
+                                }
+                                if (v - mat.data[k * d + j]).abs() > 1e-8 {
+                                    return Err(rc_err(
+                                        505,
+                                        format!("wcorrelations matrix {cr_t} is not symmetric"),
+                                    ));
+                                }
+                                rho_mat[j][k] = v;
+                            }
                         }
+                    } else if (mat.rows == 1 && mat.cols == n_tri)
+                        || (mat.cols == 1 && mat.rows == n_tri)
+                    {
+                        fill_upper(&mut rho_mat, &mat.data)?;
+                    } else {
+                        return Err(rc_err(
+                            503,
+                            format!(
+                                "conformability error: wcorrelations matrix {cr_t} must be {d}x{d} or 1x{n_tri}"
+                            ),
+                        ));
                     }
+                } else {
+                    return Err(rc_err(
+                        198,
+                        format!("invalid wcorrelations({cr_t}): expected scalar, numlist, or matrix name"),
+                    ));
+                }
+                if crate::meta::cholesky(&rho_mat).is_none() {
+                    return Err(rc_err(
+                        506,
+                        "wcorrelations() matrix is not positive definite",
+                    ));
                 }
             }
             for row in 0..n_all {
@@ -4297,7 +5207,7 @@ impl Interpreter {
         println!();
         let use_t = res.df_r.is_finite();
         let crit = if use_t {
-            t_inv_two_sided(level, res.df_r)
+            t_inv_two_sided(1.0 - level / 100.0, res.df_r)
         } else {
             z_crit(level)
         };
@@ -4546,27 +5456,40 @@ impl Interpreter {
             println!();
             if let Some(ref rl) = relevel {
                 let rlt = rl.trim();
-                for (li, lvl) in res.levels.iter().enumerate() {
-                    if lvl.var_name == rlt {
-                        println!("{}:", lvl.var_name);
-                        println!("  I2 (%) = {:>6.2}", res.i2_ht_levels[li]);
+                if !res.levels.iter().any(|l| l.var_name == rlt) {
+                    return Err(rc_err(198, format!("level {rlt} not found")));
+                }
+                if res.has_random_slopes {
+                    println!("note: Higgins-Thompson I2 is only available for random-intercepts models.");
+                } else {
+                    for (li, lvl) in res.levels.iter().enumerate() {
+                        if lvl.var_name == rlt {
+                            println!("{}:", lvl.var_name);
+                            println!("  I2 (%) = {:>6.2}", res.i2_ht_levels[li]);
+                        }
                     }
                 }
             } else {
                 println!("Cochran heterogeneity statistics");
                 println!("  Overall:      I2 (%) = {:>6.2}   H2 = {:>6.2}", res.i2_q, res.h2_q);
-                println!("Higgins-Thompson heterogeneity statistics");
-                for (li, lvl) in res.levels.iter().enumerate() {
-                    println!("  {:<12}: I2 (%) = {:>6.2}", lvl.var_name, res.i2_ht_levels[li]);
+                if res.has_random_slopes {
+                    println!("note: Higgins-Thompson I2 is only available for random-intercepts models.");
+                } else {
+                    println!("Higgins-Thompson heterogeneity statistics");
+                    for (li, lvl) in res.levels.iter().enumerate() {
+                        println!("  {:<12}: I2 (%) = {:>6.2}", lvl.var_name, res.i2_ht_levels[li]);
+                    }
+                    println!("  Total:        I2 (%) = {:>6.2}   H2 = {:>6.2}", res.i2_ht_total, res.h2_ht_total);
                 }
-                println!("  Total:        I2 (%) = {:>6.2}   H2 = {:>6.2}", res.i2_ht_total, res.h2_ht_total);
             }
         }
         self.r_results.clear();
         self.r_results.insert("I2_Q".to_string(), Cell::Number(res.i2_q));
         self.r_results.insert("H2_Q".to_string(), Cell::Number(res.h2_q));
-        self.r_results.insert("I2_HT".to_string(), Cell::Number(res.i2_ht_total));
-        self.r_results.insert("H2_HT".to_string(), Cell::Number(res.h2_ht_total));
+        if !res.has_random_slopes {
+            self.r_results.insert("I2_HT".to_string(), Cell::Number(res.i2_ht_total));
+            self.r_results.insert("H2_HT".to_string(), Cell::Number(res.h2_ht_total));
+        }
         Ok(())
     }
 
@@ -4607,11 +5530,16 @@ impl Interpreter {
             .last_meta_me
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-        let target_opt = opts
+        let requested_rl = opts
             .iter()
-            .find_map(|o| parse_paren_option(o, &["relevel", "relev"]))
-            .and_then(|nm| res.levels.iter().position(|l| l.var_name == nm.trim()));
-        let show_indices: Vec<usize> = if let Some(idx) = target_opt {
+            .find_map(|o| parse_paren_option(o, &["relevel", "relev", "rl"]));
+        let show_indices: Vec<usize> = if let Some(ref nm_raw) = requested_rl {
+            let nm = nm_raw.trim();
+            let idx = res
+                .levels
+                .iter()
+                .position(|l| l.var_name == nm)
+                .ok_or_else(|| rc_err(198, format!("level {nm} not found")))?;
             vec![idx]
         } else {
             (0..res.levels.len()).collect()
@@ -4659,43 +5587,127 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let mut b_vals = Vec::new();
             let mut b_names = Vec::new();
+            let tag = if variance { "var" } else { "sd" };
+            let ctag = if variance { "cov" } else { "corr" };
+            let shared_mv = matches!(res.cov_kind, MvCovKind::Identity | MvCovKind::Exchangeable) && res.d > 1;
             if !quiet {
                 println!();
             }
-            for j in 0..res.d {
-                let v = if variance {
-                    res.sigma[j][j]
-                } else {
-                    res.sigma[j][j].max(0.0).sqrt()
-                };
-                let tag = if variance { "var" } else { "sd" };
-                let nm = format!("{tag}({})", res.depvars[j]);
+            if shared_mv {
+                let v = if variance { res.sigma[0][0] } else { res.sigma[0][0].max(0.0).sqrt() };
+                let nm = format!("{tag}({})", res.depvars.join(" "));
                 b_vals.push(v);
                 b_names.push(nm.clone());
                 if !quiet {
                     println!("{:>24} | {:>10.7}", nm, v);
                 }
-            }
-            for j in 0..res.d {
-                for k in (j + 1)..res.d {
-                    let c = res.sigma[j][k];
-                    let denom = (res.sigma[j][j] * res.sigma[k][k]).max(1e-18).sqrt();
-                    let v = if variance { c } else { c / denom };
-                    let tag = if variance { "cov" } else { "corr" };
-                    let nm = format!("{tag}({},{})", res.depvars[j], res.depvars[k]);
+                if res.cov_kind == MvCovKind::Exchangeable {
+                    let c = res.sigma[0][1];
+                    let cv = if variance { c } else { c / res.sigma[0][0].max(1e-18) };
+                    let cnm = format!("{ctag}({})", res.depvars.join(","));
+                    b_vals.push(cv);
+                    b_names.push(cnm.clone());
+                    if !quiet {
+                        println!("{:>24} | {:>10.7}", cnm, cv);
+                    }
+                }
+            } else {
+                for j in 0..res.d {
+                    let v = if variance {
+                        res.sigma[j][j]
+                    } else {
+                        res.sigma[j][j].max(0.0).sqrt()
+                    };
+                    let nm = format!("{tag}({})", res.depvars[j]);
                     b_vals.push(v);
                     b_names.push(nm.clone());
                     if !quiet {
                         println!("{:>24} | {:>10.7}", nm, v);
                     }
                 }
+                if matches!(res.cov_kind, MvCovKind::Unstructured | MvCovKind::FixedMat) {
+                    for j in 0..res.d {
+                        for k in (j + 1)..res.d {
+                            let c = res.sigma[j][k];
+                            let denom = (res.sigma[j][j] * res.sigma[k][k]).max(1e-18).sqrt();
+                            let v = if variance { c } else { c / denom };
+                            let nm = format!("{ctag}({},{})", res.depvars[j], res.depvars[k]);
+                            b_vals.push(v);
+                            b_names.push(nm.clone());
+                            if !quiet {
+                                println!("{:>24} | {:>10.7}", nm, v);
+                            }
+                        }
+                    }
+                }
             }
             if post {
+                let d_len = b_vals.len();
+                let v_sd = delta_method_vcov(
+                    |th| {
+                        let mut out = Vec::with_capacity(d_len);
+                        if th.is_empty() { return vec![0.0; d_len]; }
+                        match res.cov_kind {
+                            MvCovKind::Identity => {
+                                let sd = th[0].clamp(-18.0, 18.0).exp();
+                                out.push(if variance { sd * sd } else { sd });
+                            }
+                            MvCovKind::Independent => {
+                                for j in 0..res.d {
+                                    let sd = th[j].clamp(-18.0, 18.0).exp();
+                                    out.push(if variance { sd * sd } else { sd });
+                                }
+                            }
+                            MvCovKind::Exchangeable => {
+                                let sd = th[0].clamp(-18.0, 18.0).exp();
+                                out.push(if variance { sd * sd } else { sd });
+                                if res.d > 1 && th.len() > 1 {
+                                    let r = th[1].clamp(-12.0, 12.0).tanh();
+                                    out.push(if variance { r * sd * sd } else { r });
+                                }
+                            }
+                            MvCovKind::Unstructured => {
+                                let sds: Vec<f64> = (0..res.d).map(|j| th[j].clamp(-18.0, 18.0).exp()).collect();
+                                for &sd in &sds {
+                                    out.push(if variance { sd * sd } else { sd });
+                                }
+                                let mut idx = res.d;
+                                for j in 0..res.d {
+                                    for k in (j + 1)..res.d {
+                                        let r = th[idx].clamp(-12.0, 12.0).tanh();
+                                        idx += 1;
+                                        out.push(if variance { r * sds[j] * sds[k] } else { r });
+                                    }
+                                }
+                            }
+                            MvCovKind::FixedMat => {
+                                out.resize(d_len, 0.0);
+                            }
+                        }
+                        out
+                    },
+                    &res.theta,
+                    &res.v_theta,
+                    d_len,
+                );
                 self.e_results.insert("cmd".to_string(), Cell::String("estat sd".to_string()));
-                let mut bm = StataMatrix::new(1, b_vals.len(), b_vals);
+                self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
+                let mut bm = StataMatrix::new(1, d_len, b_vals.clone());
                 bm.row_names = vec!["y1".to_string()];
-                bm.col_names = b_names;
+                bm.col_names = b_names.clone();
+                let mut vm = StataMatrix::new(d_len, d_len, v_sd.iter().flatten().copied().collect());
+                vm.row_names = b_names.clone();
+                vm.col_names = b_names.clone();
                 self.e_matrices.insert("b".to_string(), bm);
+                self.e_matrices.insert("V".to_string(), vm);
+                let mut bc = HashMap::new();
+                let mut sc = HashMap::new();
+                for j in 0..d_len {
+                    bc.insert(b_names[j].clone(), b_vals[j]);
+                    sc.insert(b_names[j].clone(), v_sd[j][j].max(0.0).sqrt());
+                }
+                self.b_coefs = Some(bc);
+                self.se_coefs = Some(sc);
             }
             return Ok(());
         }
@@ -4703,38 +5715,125 @@ impl Interpreter {
             .last_meta_me
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let mut b_vals = Vec::new();
+        let mut b_names = Vec::new();
         if !quiet {
             println!();
-            for (li, lvl) in res.levels.iter().enumerate() {
+        }
+        for (li, lvl) in res.levels.iter().enumerate() {
+            if !quiet {
                 println!("{}: {}", lvl.var_name, lvl.cov_kind.as_str());
-                let g = &res.g_mats[li];
-                let q = g.len();
+            }
+            let g = &res.g_mats[li];
+            let q = g.len();
+            let tag = if variance { "var" } else { "sd" };
+            let ctag = if variance { "cov" } else { "corr" };
+            if matches!(lvl.cov_kind, ReCovKind::Identity | ReCovKind::Exchangeable) && q > 1 {
+                let v = if variance { g[0][0] } else { g[0][0].max(0.0).sqrt() };
+                let eq = format!("{}:{tag}({})", lvl.var_name, lvl.col_names.join(" "));
+                b_vals.push(v);
+                b_names.push(eq);
+                if !quiet {
+                    println!("{:>24} | {:>10.7}", format!("{tag}({})", lvl.col_names.join(" ")), v);
+                }
+                if lvl.cov_kind == ReCovKind::Exchangeable {
+                    let c = g[0][1];
+                    let cv = if variance { c } else { c / g[0][0].max(1e-18) };
+                    let ceq = format!("{}:{ctag}({})", lvl.var_name, lvl.col_names.join(","));
+                    b_vals.push(cv);
+                    b_names.push(ceq);
+                    if !quiet {
+                        println!("{:>24} | {:>10.7}", format!("{ctag}({})", lvl.col_names.join(",")), cv);
+                    }
+                }
+            } else {
                 for j in 0..q {
                     let v = if variance { g[j][j] } else { g[j][j].max(0.0).sqrt() };
-                    let tag = if variance { "var" } else { "sd" };
-                    let eq = if lvl.cov_kind == ReCovKind::Custom
+                    let lbl = if lvl.cov_kind == ReCovKind::Custom
                         && matches!(lvl.custom_entries[j][j], crate::meta::meregress::CustomEntry::Free(a) if (0..q).filter(|&k| matches!(lvl.custom_entries[k][k], crate::meta::meregress::CustomEntry::Free(b) if b == a)).count() > 1)
                     {
                         format!("{tag}({})", lvl.col_names.join(" "))
                     } else {
                         format!("{tag}({})", lvl.col_names[j])
                     };
-                    println!("{:>24} | {:>10.7}", eq, v);
+                    b_vals.push(v);
+                    b_names.push(format!("{}:{lbl}", lvl.var_name));
+                    if !quiet {
+                        println!("{:>24} | {:>10.7}", lbl, v);
+                    }
                 }
-                for j in 0..q {
-                    for k in (j + 1)..q {
-                        let c = g[j][k];
-                        let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
-                        let v = if variance { c } else { c / denom };
-                        let tag = if variance { "cov" } else { "corr" };
-                        println!(
-                            "{:>24} | {:>10.7}",
-                            format!("{tag}({},{})", lvl.col_names[j], lvl.col_names[k]),
-                            v
-                        );
+                if matches!(lvl.cov_kind, ReCovKind::Unstructured | ReCovKind::Custom) {
+                    for j in 0..q {
+                        for k in (j + 1)..q {
+                            let c = g[j][k];
+                            let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
+                            let v = if variance { c } else { c / denom };
+                            let lbl = format!("{ctag}({},{})", lvl.col_names[j], lvl.col_names[k]);
+                            b_vals.push(v);
+                            b_names.push(format!("{}:{lbl}", lvl.var_name));
+                            if !quiet {
+                                println!("{:>24} | {:>10.7}", lbl, v);
+                            }
+                        }
                     }
                 }
             }
+        }
+        if post {
+            let d_len = b_vals.len();
+            let v_sd = delta_method_vcov(
+                |th| {
+                    let mut out = Vec::with_capacity(d_len);
+                    let mut off = 0usize;
+                    for lvl in &res.levels {
+                        let np = lvl.n_params();
+                        let g = lvl.build_cov(&th[off..off + np]).unwrap_or_default();
+                        off += np;
+                        let q = g.len();
+                        if matches!(lvl.cov_kind, ReCovKind::Identity | ReCovKind::Exchangeable) && q > 1 {
+                            out.push(if variance { g[0][0] } else { g[0][0].max(0.0).sqrt() });
+                            if lvl.cov_kind == ReCovKind::Exchangeable {
+                                let cv = if variance { g[0][1] } else { g[0][1] / g[0][0].max(1e-18) };
+                                out.push(cv);
+                            }
+                        } else {
+                            for j in 0..q {
+                                out.push(if variance { g[j][j] } else { g[j][j].max(0.0).sqrt() });
+                            }
+                            if matches!(lvl.cov_kind, ReCovKind::Unstructured | ReCovKind::Custom) {
+                                for j in 0..q {
+                                    for k in (j + 1)..q {
+                                        let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
+                                        out.push(if variance { g[j][k] } else { g[j][k] / denom });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out
+                },
+                &res.theta,
+                &res.v_theta,
+                d_len,
+            );
+            self.e_results.insert("cmd".to_string(), Cell::String("estat sd".to_string()));
+            self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
+            let mut bm = StataMatrix::new(1, d_len, b_vals.clone());
+            bm.row_names = vec!["y1".to_string()];
+            bm.col_names = b_names.clone();
+            let mut vm = StataMatrix::new(d_len, d_len, v_sd.iter().flatten().copied().collect());
+            vm.row_names = b_names.clone();
+            vm.col_names = b_names.clone();
+            self.e_matrices.insert("b".to_string(), bm);
+            self.e_matrices.insert("V".to_string(), vm);
+            let mut bc = HashMap::new();
+            let mut sc = HashMap::new();
+            for j in 0..d_len {
+                bc.insert(b_names[j].clone(), b_vals[j]);
+                sc.insert(b_names[j].clone(), v_sd[j][j].max(0.0).sqrt());
+            }
+            self.b_coefs = Some(bc);
+            self.se_coefs = Some(sc);
         }
         Ok(())
     }
@@ -4745,8 +5844,9 @@ impl Interpreter {
 
     pub(super) fn exec_predict_meta(&mut self, cmd: &str, rest: &str) -> Result<(), String> {
         let (main, opts_str) = split_comma(rest);
+        let (main_clean, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
-        let mut varlist = split_names(main.trim());
+        let mut varlist = split_names(main_clean.trim());
         // Strip optional Stata storage type prefix (double, float, byte, int, long)
         if varlist.len() >= 2
             && matches!(
@@ -4759,14 +5859,25 @@ impl Interpreter {
         if varlist.is_empty() {
             return Err(rc_err(198, "predict requires a new variable name"));
         }
-        let n_all = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?.row_count();
+        let (n_all, mask) = {
+            let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
+            (ds.row_count(), self.selected_mask(ds, &qualifiers)?)
+        };
 
         if cmd == "meta regress" {
             let reg = self
                 .last_meta_reg
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let stat = if opts.iter().any(|o| o.eq_ignore_ascii_case("stdp")) {
+            let fixedonly = opts.iter().any(|o| o.eq_ignore_ascii_case("fixedonly"));
+            let reses_opt = opts.iter().find_map(|o| parse_paren_option(o, &["reses"]));
+            let se_opt = opts.iter().find_map(|o| parse_paren_option(o, &["se"]));
+            let has_reffects = opts.iter().any(|o| o.eq_ignore_ascii_case("reffects"));
+            let stat = if has_reffects {
+                "reffects"
+            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("reses")) || reses_opt.is_some() {
+                "reses"
+            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("stdp")) {
                 "stdp"
             } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("fit")) {
                 "fitted"
@@ -4776,60 +5887,115 @@ impl Interpreter {
                 "residuals"
             } else if opts.iter().any(|o| o.eq_ignore_ascii_case("hat") || o.eq_ignore_ascii_case("leverage")) {
                 "hat"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("reffects")) {
-                "reffects"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("reses")) {
-                "reses"
             } else {
                 "xb"
             };
-            let se_var_opt = opts
-                .iter()
-                .find_map(|o| parse_paren_option(o, &["se"]))
-                .map(|v| v.trim().to_string())
-                .filter(|s| !s.is_empty());
+            let (se_var_opt, se_marginal) = if let Some(ref so) = se_opt {
+                let (sv, ssub) = split_comma(so);
+                let nm = sv.trim();
+                (
+                    (!nm.is_empty()).then_some(nm.to_string()),
+                    ssub.to_ascii_lowercase().contains("marg"),
+                )
+            } else {
+                (None, false)
+            };
+            // Stata 19: se(newvar) with reffects is synonym for reses(newvar, diagnostic);
+            // reses(newvar) defaults to comparative.
+            let (reses_var_opt, reses_diag) = if let Some(ref ro) = reses_opt {
+                let (rv, rsub) = split_comma(ro);
+                let nm = rv.trim();
+                (
+                    (!nm.is_empty()).then_some(nm.to_string()),
+                    rsub.to_ascii_lowercase().contains("diag"),
+                )
+            } else if stat == "reffects" && se_var_opt.is_some() {
+                (se_var_opt.clone(), true)
+            } else {
+                (None, false)
+            };
+            let v_unadj = if reg.vcov_unadj.is_empty() {
+                &reg.vcov
+            } else {
+                &reg.vcov_unadj
+            };
             let mut vals = vec![f64::NAN; n_all];
             let mut se_vals = vec![f64::NAN; n_all];
             for (li, &ri) in reg.sample_rows.iter().enumerate() {
+                if !mask[ri] {
+                    continue;
+                }
                 let mut xb = 0.0;
                 for j in 0..reg.p {
                     xb += reg.x[li][j] * reg.b[j];
                 }
                 let vi = reg.se_obs[li] * reg.se_obs[li];
-                let wi = 1.0 / (vi + reg.tau2);
-                let mut xvx = 0.0;
+                let v_star = if fixedonly { vi } else { vi + reg.tau2 };
+                let wi = 1.0 / v_star;
+                let mut q_i = 0.0;
+                let mut xvx_scaled = 0.0;
                 for a in 0..reg.p {
                     for b in 0..reg.p {
-                        xvx += reg.x[li][a] * reg.vcov[a][b] * reg.x[li][b];
+                        q_i += reg.x[li][a] * v_unadj[a][b] * reg.x[li][b];
+                        xvx_scaled += reg.x[li][a] * reg.vcov[a][b] * reg.x[li][b];
                     }
                 }
-                let h = wi * xvx;
-                let u_hat = reg.tau2 * wi * (reg.y[li] - xb);
-                let se_u = (reg.tau2 * (1.0 - reg.tau2 * wi)).max(0.0).sqrt();
+                let h = (wi * q_i).clamp(0.0, 1.0);
+                let lambda = if fixedonly || reg.model != MetaModel::Random {
+                    0.0
+                } else {
+                    reg.tau2 * wi
+                };
+                let lambda_se = if se_marginal { 0.0 } else { lambda };
+                let v_star_se = if se_marginal { vi + reg.tau2 } else { v_star };
+                let u_hat = lambda * (reg.y[li] - xb);
+                let resid_scale = if reg.model != MetaModel::Random && reg.multiplicative {
+                    reg.phi
+                } else {
+                    1.0
+                };
+                let se_u_diag = lambda * (v_star - q_i).max(0.0).sqrt();
+                let se_u_comp = (reg.tau2 - lambda * lambda * (v_star - q_i)).max(0.0).sqrt();
+                let se_u_out = if reses_diag { se_u_diag } else { se_u_comp };
+                let se_fit = ((lambda_se * lambda_se * v_star_se)
+                    + (1.0 - lambda_se * lambda_se) * q_i)
+                    .max(0.0)
+                    .sqrt();
+                let se_res = ((1.0 + lambda_se * lambda_se) * (resid_scale * (v_star_se - q_i)).max(0.0))
+                    .sqrt();
                 vals[ri] = match stat {
                     "xb" => xb,
-                    "stdp" => xvx.max(0.0).sqrt(),
+                    "stdp" => xvx_scaled.max(0.0).sqrt(),
                     "fitted" => xb + u_hat,
                     "residuals" => reg.y[li] - (xb + u_hat),
                     "hat" => h,
                     "rstandard" => {
-                        let r = reg.y[li] - xb;
-                        let denom = ((vi + reg.tau2) * (1.0 - h).max(1e-12)).sqrt();
+                        let r = reg.y[li] - (xb + u_hat);
+                        let denom = (v_star * (1.0 - h).max(1e-12)).sqrt();
                         r / denom
                     }
                     "reffects" => u_hat,
-                    "reses" => se_u,
+                    "reses" => se_u_out,
                     _ => xb,
                 };
-                se_vals[ri] = se_u;
+                se_vals[ri] = match stat {
+                    "fitted" => se_fit,
+                    "residuals" => se_res,
+                    _ => se_u_out,
+                };
             }
             let ds = self.dataset.as_mut().unwrap();
             set_or_replace_num_var(ds, &varlist[0], VariableType::Double, stat, vals)?;
             if stat == "reffects" {
-                if let Some(sev) = se_var_opt {
+                if let Some(sev) = reses_var_opt {
                     set_or_replace_num_var(ds, &sev, VariableType::Double, "reses", se_vals)?;
                 }
+            } else if matches!(stat, "fitted" | "residuals") {
+                if let Some(sev) = se_var_opt {
+                    set_or_replace_num_var(ds, &sev, VariableType::Double, "se", se_vals)?;
+                }
             }
+            self.data_changed = true;
             return Ok(());
         }
 
@@ -4901,6 +6067,7 @@ impl Interpreter {
                     if si < targets.len() {
                         let mut vals = vec![f64::NAN; n_all];
                         for (li, &ri) in res.obs_indices.iter().enumerate() {
+                            if !mask[ri] { continue; }
                             let g = lvl.group_idx[li];
                             vals[ri] = if stat == "reffects" {
                                 res.reffects[l][g][j]
@@ -4916,6 +6083,7 @@ impl Interpreter {
                         if si < st.len() {
                             let mut svals = vec![f64::NAN; n_all];
                             for (li, &ri) in res.obs_indices.iter().enumerate() {
+                                if !mask[ri] { continue; }
                                 let g = lvl.group_idx[li];
                                 svals[ri] = if diagnostic {
                                     res.reses_diag[l][g][j]
@@ -4927,11 +6095,13 @@ impl Interpreter {
                         }
                     }
                 }
+                self.data_changed = true;
                 return Ok(());
             }
 
             let mut vals = vec![f64::NAN; n_all];
             for (li, &ri) in res.obs_indices.iter().enumerate() {
+                if !mask[ri] { continue; }
                 let mut xb = 0.0;
                 for j in 0..res.p {
                     xb += res.x[li][j] * res.beta[j];
@@ -4962,6 +6132,7 @@ impl Interpreter {
             }
             let ds = self.dataset.as_mut().unwrap();
             set_or_replace_num_var(ds, &varlist[0], VariableType::Double, stat, vals)?;
+            self.data_changed = true;
             return Ok(());
         }
 
@@ -5027,6 +6198,7 @@ impl Interpreter {
                     if j < targets.len() {
                         let mut vals = vec![f64::NAN; n_all];
                         for (si, st) in res.studies.iter().enumerate() {
+                            if !mask[st.orig_idx] { continue; }
                             vals[st.orig_idx] = if stat == "reffects" {
                                 res.blups[si][j]
                             } else if mv_diag {
@@ -5041,6 +6213,7 @@ impl Interpreter {
                         if j < st_names.len() {
                             let mut svals = vec![f64::NAN; n_all];
                             for (si, st) in res.studies.iter().enumerate() {
+                                if !mask[st.orig_idx] { continue; }
                                 svals[st.orig_idx] = if mv_diag {
                                     res.blup_ses_diag[si][j]
                                 } else {
@@ -5051,47 +6224,59 @@ impl Interpreter {
                         }
                     }
                 }
+                self.data_changed = true;
                 return Ok(());
             }
 
-            let eq = dv_idx.unwrap_or(0).min(res.d - 1);
-            let mut vals = vec![f64::NAN; n_all];
-            for (si, st) in res.studies.iter().enumerate() {
-                let off = eq * res.p;
-                let mut xb = 0.0;
-                for c in 0..res.p {
-                    xb += st.x[c] * res.beta[off + c];
-                }
-                let u = if fixedonly { 0.0 } else { res.blups[si][eq] };
-                let mut xvx = 0.0;
-                for a in 0..res.p {
-                    for b in 0..res.p {
-                        xvx += st.x[a] * res.v_beta[off + a][off + b] * st.x[b];
-                    }
-                }
-                vals[st.orig_idx] = match stat {
-                    "xb" => xb,
-                    "stdp" => xvx.max(0.0).sqrt(),
-                    "fitted" => xb + u,
-                    "residuals" => {
-                        if let Some(pos) = st.obs.iter().position(|&o| o == eq) {
-                            st.y[pos] - (xb + u)
-                        } else {
-                            f64::NAN
-                        }
-                    }
-                    "rstandard" => {
-                        if let Some(pos) = st.obs.iter().position(|&o| o == eq) {
-                            (st.y[pos] - (xb + u)) / st.s[pos][pos].max(1e-12).sqrt()
-                        } else {
-                            f64::NAN
-                        }
-                    }
-                    _ => xb,
-                };
-            }
+            let eq_targets: Vec<(usize, String)> = if let Some(eq) = dv_idx {
+                vec![(eq.min(res.d - 1), varlist[0].clone())]
+            } else if varlist.len() > 1 || (varlist.len() == 1 && varlist[0].ends_with('*')) {
+                let expanded = expand_stub_vars(&varlist, res.d);
+                expanded.into_iter().take(res.d).enumerate().collect()
+            } else {
+                vec![(0, varlist[0].clone())]
+            };
             let ds = self.dataset.as_mut().unwrap();
-            set_or_replace_num_var(ds, &varlist[0], VariableType::Double, stat, vals)?;
+            for (eq, tname) in eq_targets {
+                let mut vals = vec![f64::NAN; n_all];
+                for (si, st) in res.studies.iter().enumerate() {
+                    if !mask[st.orig_idx] { continue; }
+                    let off = eq * res.p;
+                    let mut xb = 0.0;
+                    for c in 0..res.p {
+                        xb += st.x[c] * res.beta[off + c];
+                    }
+                    let u = if fixedonly { 0.0 } else { res.blups[si][eq] };
+                    let mut xvx = 0.0;
+                    for a in 0..res.p {
+                        for b in 0..res.p {
+                            xvx += st.x[a] * res.v_beta[off + a][off + b] * st.x[b];
+                        }
+                    }
+                    vals[st.orig_idx] = match stat {
+                        "xb" => xb,
+                        "stdp" => xvx.max(0.0).sqrt(),
+                        "fitted" => xb + u,
+                        "residuals" => {
+                            if let Some(pos) = st.obs.iter().position(|&o| o == eq) {
+                                st.y[pos] - (xb + u)
+                            } else {
+                                f64::NAN
+                            }
+                        }
+                        "rstandard" => {
+                            if let Some(pos) = st.obs.iter().position(|&o| o == eq) {
+                                (st.y[pos] - (xb + u)) / st.s[pos][pos].max(1e-12).sqrt()
+                            } else {
+                                f64::NAN
+                            }
+                        }
+                        _ => xb,
+                    };
+                }
+                set_or_replace_num_var(ds, &tname, VariableType::Double, stat, vals)?;
+            }
+            self.data_changed = true;
             return Ok(());
         }
         Err(rc_err(301, format!("predict not supported after {cmd}")))

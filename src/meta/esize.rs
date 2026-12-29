@@ -206,7 +206,10 @@ pub fn run_meta_esize(
             let n2 = read_num_col(ds, &vars[3])?;
             let m2 = read_num_col(ds, &vars[4])?;
             let sd2 = read_num_col(ds, &vars[5])?;
-            let et = opts.esize.as_deref().unwrap_or("hedgesg").to_ascii_lowercase();
+            let et = match opts.esize.as_deref().unwrap_or("hedgesg").to_ascii_lowercase().as_str() {
+                "glassdelta" | "glassd" => "glassdelta2".to_string(),
+                other => other.to_string(),
+            };
             let mut es_v = vec![f64::NAN; n];
             let mut se_v = vec![f64::NAN; n];
             let mut ss_v = vec![f64::NAN; n];
@@ -314,7 +317,10 @@ pub fn run_meta_esize(
             let b_raw = read_num_col(ds, &vars[1])?;
             let c_raw = read_num_col(ds, &vars[2])?;
             let d_raw = read_num_col(ds, &vars[3])?;
-            let et = opts.esize.as_deref().unwrap_or("lnoratio").to_ascii_lowercase();
+            let et = match opts.esize.as_deref().unwrap_or("lnoratio").to_ascii_lowercase().as_str() {
+                "lnpetoor" | "petoor" => "lnorpeto".to_string(),
+                other => other.to_string(),
+            };
             let lbl = match et.as_str() {
                 "lnoratio" => "Log odds-ratio",
                 "lnrratio" => "Log risk-ratio",

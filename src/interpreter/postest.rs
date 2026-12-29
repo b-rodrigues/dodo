@@ -19882,6 +19882,12 @@ struct SterEntry {
     fmm: Option<toml::Value>,
     #[serde(default)]
     erm: Option<crate::erm::SterErm>,
+    #[serde(default)]
+    meta_reg: Option<toml::Value>,
+    #[serde(default)]
+    meta_me: Option<toml::Value>,
+    #[serde(default)]
+    meta_mv: Option<toml::Value>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -19939,6 +19945,9 @@ impl SterEntry {
             matrices,
             fmm: snap.fmm.as_ref().and_then(|f| toml::Value::try_from(f).ok()),
             erm: snap.erm.as_ref().map(crate::erm::SterErm::from),
+            meta_reg: snap.meta_reg.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
+            meta_me: snap.meta_me.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
+            meta_mv: snap.meta_mv.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
         }
     }
 
@@ -19998,6 +20007,21 @@ impl SterEntry {
         } else {
             (None, None, None, None, None)
         };
+        let meta_reg: Option<crate::meta::regress::MetaRegResult> = self
+            .meta_reg
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok());
+        let meta_me: Option<crate::meta::meregress::MetaMeResult> = self
+            .meta_me
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok());
+        let meta_mv: Option<crate::meta::mvregress::MetaMvResult> = self
+            .meta_mv
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok());
+        let e_sample = e_sample
+            .or_else(|| meta_me.as_ref().map(|m| m.sample_mask.clone()))
+            .or_else(|| meta_mv.as_ref().map(|m| m.sample_mask.clone()));
         StoredEclass {
             e_results,
             e_matrices,
@@ -20015,9 +20039,9 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
-            meta_reg: None,
-            meta_me: None,
-            meta_mv: None,
+            meta_reg,
+            meta_me,
+            meta_mv,
         }
     }
 }

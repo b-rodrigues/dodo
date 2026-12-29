@@ -11,7 +11,7 @@ use crate::meta::{
 };
 use crate::regression::{chi2_sf, f_sf, jacobi_eigen_symmetric};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MvMethod {
     Fixed,
     Reml,
@@ -30,7 +30,7 @@ impl MvMethod {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MvCovKind {
     Unstructured,
     Independent,
@@ -51,14 +51,14 @@ impl MvCovKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MvSeMode {
     Default,
     JRiley,
     TruncJRiley,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MvStudy {
     pub orig_idx: usize,
     /// Indices of observed outcomes in `0..d`.
@@ -85,7 +85,7 @@ pub struct MetaMvOptions {
     pub sample_mask: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MetaMvResult {
     pub depvars: Vec<String>,
     pub indepvars: Vec<String>,
@@ -101,6 +101,8 @@ pub struct MetaMvResult {
     pub ll: Option<f64>,
     pub beta: Vec<f64>,
     pub v_beta: Vec<Vec<f64>>,
+    #[serde(default)]
+    pub v_beta_unadj: Vec<Vec<f64>>,
     pub v_fe: Vec<Vec<f64>>,
     pub se_beta: Vec<f64>,
     pub theta: Vec<f64>,
@@ -154,7 +156,12 @@ impl MetaMvResult {
             }
         }
         let nu = idxs.len() as f64;
-        let sub_r = submatrix(&self.v_beta, &idxs);
+        let vb_src = if self.v_beta_unadj.is_empty() {
+            &self.v_beta
+        } else {
+            &self.v_beta_unadj
+        };
+        let sub_r = submatrix(vb_src, &idxs);
         let sub_f = submatrix(&self.v_fe, &idxs);
         if let (Some(lr), Some(lf)) = (cholesky(&sub_r), cholesky(&sub_f)) {
             let ldet_r = cholesky_logdet(&lr);
@@ -235,27 +242,115 @@ fn build_sigma(
             }
         }
         MvCovKind::Unstructured => {
-            let sds: Vec<f64> = (0..d).map(|j| params[j].clamp(-18.0, 18.0).exp()).collect();
-            let mut idx = d;
-            for j in 0..d {
-                sig[j][j] = sds[j] * sds[j];
-                for k in (j + 1)..d {
-                    let rho = params[idx].clamp(-12.0, 12.0).tanh();
-                    idx += 1;
-                    let c = rho * sds[j] * sds[k];
-                    sig[j][k] = c;
-                    sig[k][j] = c;
-                }
-            }
             if d >= 3 {
-                let (eigs, _) = jacobi_eigen_symmetric(&sig);
-                if eigs.iter().any(|&e| e < -1e-9) {
-                    return None;
+                // Smooth unconstrained log-Cholesky parameterization G = L L'
+                // params[0..d] = log(L_ii), params[d..] = L_ij (i > j, row-major)
+                let mut l = vec![vec![0.0_f64; d]; d];
+                for i in 0..d {
+                    l[i][i] = params[i].clamp(-18.0, 18.0).exp();
+                }
+                let mut idx = d;
+                for i in 1..d {
+                    for j in 0..i {
+                        l[i][j] = params[idx];
+                        idx += 1;
+                    }
+                }
+                for i in 0..d {
+                    for j in i..d {
+                        let mut s = 0.0;
+                        for k in 0..=i {
+                            s += l[i][k] * l[j][k];
+                        }
+                        sig[i][j] = s;
+                        sig[j][i] = s;
+                    }
+                }
+            } else {
+                let sds: Vec<f64> = (0..d).map(|j| params[j].clamp(-18.0, 18.0).exp()).collect();
+                let mut idx = d;
+                for j in 0..d {
+                    sig[j][j] = sds[j] * sds[j];
+                    for k in (j + 1)..d {
+                        let rho = params[idx].clamp(-12.0, 12.0).tanh();
+                        idx += 1;
+                        let c = rho * sds[j] * sds[k];
+                        sig[j][k] = c;
+                        sig[k][j] = c;
+                    }
                 }
             }
         }
     }
     Some(sig)
+}
+
+fn logchol_to_lns_atr(d: usize, params: &[f64]) -> Vec<f64> {
+    let mut l = vec![vec![0.0_f64; d]; d];
+    for i in 0..d {
+        l[i][i] = params[i].clamp(-18.0, 18.0).exp();
+    }
+    let mut idx = d;
+    for i in 1..d {
+        for j in 0..i {
+            l[i][j] = params[idx];
+            idx += 1;
+        }
+    }
+    let mut sig = vec![vec![0.0_f64; d]; d];
+    for i in 0..d {
+        for j in i..d {
+            let mut s = 0.0;
+            for k in 0..=i {
+                s += l[i][k] * l[j][k];
+            }
+            sig[i][j] = s;
+            sig[j][i] = s;
+        }
+    }
+    let mut out = Vec::with_capacity(d * (d + 1) / 2);
+    for j in 0..d {
+        out.push(0.5 * sig[j][j].max(1e-30).ln());
+    }
+    for j in 0..d {
+        for k in (j + 1)..d {
+            let r = (sig[j][k] / (sig[j][j] * sig[k][k]).max(1e-30).sqrt())
+                .clamp(-0.9999999, 0.9999999);
+            out.push(r.atanh());
+        }
+    }
+    out
+}
+
+fn transform_vcov_via_jacobian<F: Fn(&[f64]) -> Vec<f64>>(
+    map_fn: F,
+    x: &[f64],
+    v_x: &[Vec<f64>],
+) -> Vec<Vec<f64>> {
+    let n = x.len();
+    let m = map_fn(x).len();
+    let mut jac = vec![vec![0.0_f64; n]; m];
+    let h = 1e-6;
+    for j in 0..n {
+        let step = h * x[j].abs().max(1.0);
+        let mut xp = x.to_vec();
+        let mut xm = x.to_vec();
+        xp[j] += step;
+        xm[j] -= step;
+        let fp = map_fn(&xp);
+        let fm = map_fn(&xm);
+        for i in 0..m {
+            jac[i][j] = (fp[i] - fm[i]) / (2.0 * step);
+        }
+    }
+    let jv = mat_mul(&jac, v_x);
+    let mut out = mat_mul(&jv, &mat_t(&jac));
+    for i in 0..m {
+        if !out[i][i].is_finite() || out[i][i] < 0.0 {
+            out[i][i] = 0.0;
+        }
+    }
+    out
 }
 
 fn submatrix(mat: &[Vec<f64>], obs: &[usize]) -> Vec<Vec<f64>> {
@@ -891,9 +986,36 @@ pub fn fit_meta_mvregress(
                             }
                         }
                         MvCovKind::Unstructured => {
-                            let mut v = vec![ls; d];
-                            v.resize(d * (d + 1) / 2, at);
-                            v
+                            if d >= 3 {
+                                let mut target = vec![vec![0.0_f64; d]; d];
+                                let var = sc.max(0.02) * sc.max(0.02);
+                                let min_rho = -1.0 / ((d - 1) as f64) + 0.05;
+                                let rc = rho0.clamp(min_rho, 0.9);
+                                for j in 0..d {
+                                    for k in 0..d {
+                                        target[j][k] = if j == k { var } else { var * rc };
+                                    }
+                                }
+                                let mut v = Vec::with_capacity(d * (d + 1) / 2);
+                                if let Some(l) = cholesky(&target) {
+                                    for i in 0..d {
+                                        v.push(l[i][i].max(1e-6).ln());
+                                    }
+                                    for i in 1..d {
+                                        for j in 0..i {
+                                            v.push(l[i][j]);
+                                        }
+                                    }
+                                } else {
+                                    v.resize(d, ls);
+                                    v.resize(d * (d + 1) / 2, 0.0);
+                                }
+                                v
+                            } else {
+                                let mut v = vec![ls; d];
+                                v.resize(d * (d + 1) / 2, at);
+                                v
+                            }
                         }
                         MvCovKind::FixedMat => Vec::new(),
                     }
@@ -947,7 +1069,18 @@ pub fn fit_meta_mvregress(
                     }
                     Err(_) => vec![vec![0.0_f64; n_theta]; n_theta],
                 };
-                (Some(ll), sig, b, vb, final_th, vt)
+                let (out_th, out_vt) = if opts.cov_kind == MvCovKind::Unstructured && d >= 3 {
+                    let th_s = logchol_to_lns_atr(d, &final_th);
+                    let vt_s = transform_vcov_via_jacobian(
+                        |p| logchol_to_lns_atr(d, p),
+                        &final_th,
+                        &vt,
+                    );
+                    (th_s, vt_s)
+                } else {
+                    (final_th, vt)
+                };
+                (Some(ll), sig, b, vb, out_th, out_vt)
             }
         }
     };
@@ -956,9 +1089,9 @@ pub fn fit_meta_mvregress(
     // Note: Stata 19 scales overall model F test using q_JR.max(1.0) while individual
     // coefficient SEs use q_JR directly (unless truncjriley is specified).
     let mut df_r = f64::INFINITY;
+    let v_beta_unadj = v_beta.clone();
     let mut v_beta_for_f = v_beta.clone();
     if matches!(opts.se_mode, MvSeMode::JRiley | MvSeMode::TruncJRiley) {
-        let v_beta_raw = v_beta.clone();
         let mut rtvir = 0.0_f64;
         for st in &studies {
             let k = st.obs.len();
@@ -996,8 +1129,8 @@ pub fn fit_meta_mvregress(
             let q_jr_f = q_jr_raw.max(1.0);
             for (r, row) in v_beta.iter_mut().enumerate() {
                 for (c, val) in row.iter_mut().enumerate() {
-                    *val = v_beta_raw[r][c] * q_jr;
-                    v_beta_for_f[r][c] = v_beta_raw[r][c] * q_jr_f;
+                    *val = v_beta_unadj[r][c] * q_jr;
+                    v_beta_for_f[r][c] = v_beta_unadj[r][c] * q_jr_f;
                 }
             }
             df_r = denom;
@@ -1042,10 +1175,10 @@ pub fn fit_meta_mvregress(
     let zero_sig = vec![vec![0.0_f64; d]; d];
     let v_fe = eval_gls(&studies, d, p, &zero_sig, n_obs, false)
         .map(|r| r.2)
-        .unwrap_or_else(|| v_beta.clone());
-    // Compute White (per-outcome typical variance) and JWR (det ratio of V_RE / V_FE)
+        .unwrap_or_else(|| v_beta_unadj.clone());
+    // Compute White (per-outcome typical variance) and JWR (det ratio of V_RE_unadj / V_FE)
     let (_old_jwr_i2, _old_jwr_h2, outcome_white_tmp, _old_w_i2, _old_w_h2, outcome_jwr_h2_tmp) =
-        compute_jwr_and_white_i2(&studies, d, p, &sigma, &v_beta, n_obs);
+        compute_jwr_and_white_i2(&studies, d, p, &sigma, &v_beta_unadj, n_obs);
     let outcome_white: Vec<(f64, f64)> = outcome_white_tmp;
     let i2_white = _old_jwr_i2;
     let h2_white = _old_jwr_h2;
@@ -1059,7 +1192,7 @@ pub fn fit_meta_mvregress(
             }
         }
         let nu = idxs.len() as f64;
-        if let (Some(lr), Some(lf)) = (cholesky(&submatrix(&v_beta, &idxs)), cholesky(&submatrix(&v_fe, &idxs))) {
+        if let (Some(lr), Some(lf)) = (cholesky(&submatrix(&v_beta_unadj, &idxs)), cholesky(&submatrix(&v_fe, &idxs))) {
             let r = ((cholesky_logdet(&lr) - cholesky_logdet(&lf)) / (2.0 * nu)).exp().max(1.0);
             let i2 = (100.0 * (r * r - 1.0) / (r * r)).clamp(0.0, 100.0);
             (i2, r)
@@ -1070,7 +1203,7 @@ pub fn fit_meta_mvregress(
     let mut outcome_jwr = Vec::with_capacity(d);
     for j in 0..d {
         let idxs: Vec<usize> = (0..p).map(|c| j * p + c).collect();
-        if let (Some(lr), Some(lf)) = (cholesky(&submatrix(&v_beta, &idxs)), cholesky(&submatrix(&v_fe, &idxs))) {
+        if let (Some(lr), Some(lf)) = (cholesky(&submatrix(&v_beta_unadj, &idxs)), cholesky(&submatrix(&v_fe, &idxs))) {
             let r = ((cholesky_logdet(&lr) - cholesky_logdet(&lf)) / (2.0 * p as f64)).exp().max(1.0);
             let i2 = (100.0 * (r * r - 1.0) / (r * r)).clamp(0.0, 100.0);
             outcome_jwr.push((i2, r));
@@ -1116,9 +1249,9 @@ pub fn fit_meta_mvregress(
                 xi[a][oa * p + c] = st.x[c];
             }
         }
-        // P_i = V_i^{-1} - V_i^{-1} X_i V_beta X_i' V_i^{-1}
+        // P_i = V_i^{-1} - V_i^{-1} X_i V_beta_unadj X_i' V_i^{-1}
         let vix = mat_mul(&vi, &xi);
-        let xvb = mat_mul(&vix, &v_beta);
+        let xvb = mat_mul(&vix, &v_beta_unadj);
         let corr_p = mat_mul(&xvb, &mat_t(&vix));
         let mut p_mat = vi.clone();
         for a in 0..k {
@@ -1179,9 +1312,40 @@ pub fn fit_meta_mvregress(
             full_names.push("_cons".to_string());
         }
     }
-    for idx in 0..n_theta {
-        full_eqs.push(format!("vc_{}", idx + 1));
-        full_names.push("_cons".to_string());
+    if n_theta > 0 {
+        match opts.cov_kind {
+            MvCovKind::Unstructured => {
+                for j in 0..d {
+                    full_eqs.push(format!("lns1_1_{}", j + 1));
+                    full_names.push("_cons".to_string());
+                }
+                for j in 0..d {
+                    for k in (j + 1)..d {
+                        full_eqs.push(format!("atr1_1_{}_{}", j + 1, k + 1));
+                        full_names.push("_cons".to_string());
+                    }
+                }
+            }
+            MvCovKind::Independent => {
+                for j in 0..d {
+                    full_eqs.push(format!("lns1_1_{}", j + 1));
+                    full_names.push("_cons".to_string());
+                }
+            }
+            MvCovKind::Exchangeable => {
+                full_eqs.push("lns1_1_1".to_string());
+                full_names.push("_cons".to_string());
+                if d > 1 {
+                    full_eqs.push("atr1_1_1_2".to_string());
+                    full_names.push("_cons".to_string());
+                }
+            }
+            MvCovKind::Identity => {
+                full_eqs.push("lns1_1_1".to_string());
+                full_names.push("_cons".to_string());
+            }
+            MvCovKind::FixedMat => {}
+        }
     }
 
     Ok(MetaMvResult {
@@ -1199,6 +1363,7 @@ pub fn fit_meta_mvregress(
         ll: ll_opt,
         beta,
         v_beta,
+        v_beta_unadj,
         v_fe,
         se_beta,
         theta,

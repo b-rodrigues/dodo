@@ -48,4 +48,10 @@ test_that("meta funnelplot examples 1-8", {
                "fun_ex5.svg", "fun_ex6.svg", "fun_ex7.svg", "fun_ex8.svg")) {
     expect_manual_plot_saved(res, fn)
   }
+  svg3 <- paste(readLines(file.path(res$workdir, "fun_ex3.svg"), warn = FALSE), collapse = "\n")
+  expect_true(grepl('class="funnel-ci-line"', svg3, fixed = TRUE))
+  svg7 <- paste(readLines(file.path(res$workdir, "fun_ex7.svg"), warn = FALSE), collapse = "\n")
+  expect_equal(length(gregexpr('class="funnel-contour"', svg7, fixed = TRUE)[[1]]), 3L)
+  svg8 <- paste(readLines(file.path(res$workdir, "fun_ex8.svg"), warn = FALSE), collapse = "\n")
+  expect_equal(length(gregexpr('class="funnel-facet"', svg8, fixed = TRUE)[[1]]), 2L)
 })

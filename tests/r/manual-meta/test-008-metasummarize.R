@@ -243,3 +243,57 @@ test_that("meta summarize examples 12-13: cumulative and leave-one-out meta-anal
   expect_manual_row_approx(e13, "Maxwell, 1970", c(0.021, -0.076, 0.119, 0.665), tol = 2e-3)
   expect_manual_row_approx(e13, "^\\s*theta\\s+", c(0.134, -0.075, 0.342, 0.208), tol = 2e-3)
 })
+
+test_that("meta summarize audit hardening: efficacy CI order, sort(se), mhaenszel/peto subsets", {
+  res <- run_manual_example(
+    c(
+      'use "bcgset.dta", clear',
+      'display "EFF"',
+      "meta summarize, transform(Vaccine efficacy: efficacy)",
+      'display "SORT_SE"',
+      "meta summarize, sort(se)",
+      'display "MH_SUB"',
+      "meta summarize, common(mhaenszel) subgroup(alloc)",
+      'display "MH_LOO"',
+      "meta summarize, common(mhaenszel) leaveoneout",
+      'display "PETO_SUB"',
+      "meta summarize, common(peto) subgroup(alloc)"
+    ),
+    data = "bcgset"
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  eff <- manual_section(res, "EFF", "SORT_SE")
+  eff_row <- grep("^\\s*theta\\s+", eff$lines, value = TRUE)[1]
+  en <- as.numeric(regmatches(eff_row, gregexpr("-?\\d+\\.\\d+", eff_row))[[1]])
+  expect_true(en[2] < en[1] && en[1] < en[3], info = eff_row)
+
+  sort_se <- manual_section(res, "SORT_SE", "MH_SUB")
+  study_rows <- grep("\\|\\s+-?\\d+\\.\\d+\\s+-?\\d+\\.\\d+\\s+-?\\d+\\.\\d+\\s+\\d+\\.\\d+", sort_se$lines, value = TRUE)
+  widths <- sapply(study_rows, function(ln) {
+    v <- as.numeric(regmatches(ln, gregexpr("-?\\d+\\.\\d+", ln))[[1]])
+    v[3] - v[2]
+  })
+  expect_true(all(diff(widths) >= -2e-3))
+
+  mh_sub <- manual_section(res, "MH_SUB", "MH_LOO")
+  mh_thetas <- sapply(grep("^\\s*theta\\s+", mh_sub$lines, value = TRUE), function(ln) {
+    as.numeric(regmatches(ln, gregexpr("-?\\d+\\.\\d+", ln))[[1]][1])
+  })
+  expect_length(mh_thetas, 4L)
+  expect_true(length(unique(round(mh_thetas, 3))) >= 3L)
+
+  mh_loo <- manual_section(res, "MH_LOO", "PETO_SUB")
+  mh_loo_vals <- sapply(grep("\\|\\s+-?\\d+\\.\\d+", mh_loo$lines, value = TRUE), function(ln) {
+    as.numeric(regmatches(ln, gregexpr("-?\\d+\\.\\d+", ln))[[1]][1])
+  })
+  expect_true(length(unique(round(mh_loo_vals, 3))) >= 5L)
+
+  peto_sub <- manual_section(res, "PETO_SUB")
+  peto_thetas <- sapply(grep("^\\s*theta\\s+", peto_sub$lines, value = TRUE), function(ln) {
+    as.numeric(regmatches(ln, gregexpr("-?\\d+\\.\\d+", ln))[[1]][1])
+  })
+  expect_length(peto_thetas, 4L)
+  expect_true(length(unique(round(peto_thetas, 3))) >= 3L)
+})

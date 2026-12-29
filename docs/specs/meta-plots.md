@@ -13,10 +13,10 @@
 
 | Command | Purpose | Key options |
 | --- | --- | --- |
-| `meta forestplot` | Forest plot of individual studies, weights, pooled diamond(s), and optional custom columns | `subgroup()`, `cumulative()`, `sort()`, `columnopts()`, `eform`, `crop()`, `name()`, `saving()` |
-| `meta funnelplot` | Funnel plot (defaulting to common-effect IV reference line for non-psychometric data) | `metric(se\|invse\|var\|invvar)`, `contours()`, `random()`/`common()`/`fixed()`, `by()`, `name()`, `saving()` |
-| `meta galbraithplot` | Radial/Galbraith plot of standardized effect vs precision with regression line and CI band | `random()`/`fixed()`, `level()`, `name()`, `saving()` |
-| `meta labbeplot` | L'Abbé plot for binary 2×2 arm event probabilities with line of no effect and pooled effect curve | `common()`/`random()`, `esize()`, `name()`, `saving()` |
+| `meta forestplot` | Forest plot of individual studies, weights, pooled diamond(s), and optional custom columns | `subgroup()`, `cumulative(, by())`, `sort()`, `credinterval`, `tdistribution`, `plot()` (bivariate panels), `eform`, `crop()`, `name()`, `saving()` |
+| `meta funnelplot` | Funnel plot (defaulting to common-effect IV reference line for non-psychometric data) | `metric(se\|invse\|var\|invvar)` (pseudo-CI curves for all four), `contours(# ..., [upper\|lower])`, `random()`/`common()`/`fixed()`, `by()` facets, `name()`, `saving()` |
+| `meta galbraithplot` | Radial/Galbraith plot of standardized effect vs precision (defaults to common-effect IV unless overridden or psychometric) | `random()`/`fixed()`, `level()`, `name()`, `saving()` |
+| `meta labbeplot` | L'Abbé plot for binary 2×2 arm event probabilities with line of no effect and pooled effect curve | `common()`/`random()`/`fixed()`, `esize(lnoratio\|lnrratio\|rdiff)`, `name()`, `saving()` |
 | `estat bubbleplot` | Post-`meta regress` bubble plot with inverse-variance scaled markers, fitted line, and CI band | `noci`, `recast()`, `name()`, `saving()` |
 
 ## Detailed semantics

@@ -235,7 +235,7 @@ pub fn read_group_labels(ds: &Dataset, varname: &str) -> Result<(Vec<String>, Ve
     Ok((raw_keys, display_labels))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MetaModel {
     Random,
     Fixed,
@@ -274,7 +274,7 @@ impl MetaModel {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MetaMethod {
     Reml,
     Mle,

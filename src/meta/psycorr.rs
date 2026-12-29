@@ -12,9 +12,169 @@ use crate::regression::normal_inv_cdf;
 use crate::rng::Mt64;
 
 use super::{
-    clear_meta_all, fmt_level, read_num_col, read_str_col, set_char, set_or_replace_num_var,
-    set_or_replace_str_var, z_crit, MetaSettings, METAPSYCH_MARKER,
+    clear_meta_all, fmt_level, get_char, read_num_col, read_str_col, set_char,
+    set_or_replace_num_var, set_or_replace_str_var, z_crit, MetaSettings, METAPSYCH_MARKER,
 };
+
+pub fn serialize_dich(d: &DichSpec) -> String {
+    match d {
+        DichSpec::Constant(v) => format!("const:{v}"),
+        DichSpec::Var(s) => format!("var:{s}"),
+    }
+}
+
+pub fn deserialize_dich(s: &str) -> Option<DichSpec> {
+    if let Some(rest) = s.strip_prefix("const:") {
+        rest.parse::<f64>().ok().map(DichSpec::Constant)
+    } else if let Some(rest) = s.strip_prefix("var:") {
+        if rest.is_empty() { None } else { Some(DichSpec::Var(rest.to_string())) }
+    } else if let Ok(v) = s.parse::<f64>() {
+        Some(DichSpec::Constant(v))
+    } else if !s.is_empty() {
+        Some(DichSpec::Var(s.to_string()))
+    } else {
+        None
+    }
+}
+
+pub fn serialize_impute(spec: &ImputeSpec) -> String {
+    match spec {
+        ImputeSpec::Perfect => "perfect".to_string(),
+        ImputeSpec::Mean => "mean".to_string(),
+        ImputeSpec::Wmean => "wmean".to_string(),
+        ImputeSpec::None => "none".to_string(),
+        ImputeSpec::Bootstrap { seed: Some(s) } => format!("bootstrap:{s}"),
+        ImputeSpec::Bootstrap { seed: None } => "bootstrap".to_string(),
+    }
+}
+
+pub fn deserialize_impute(s: &str) -> ImputeSpec {
+    let t = s.trim();
+    if let Some(seed_s) = t.strip_prefix("bootstrap:") {
+        return ImputeSpec::Bootstrap {
+            seed: seed_s.parse::<u64>().ok(),
+        };
+    }
+    match t.to_ascii_lowercase().as_str() {
+        "perfect" => ImputeSpec::Perfect,
+        "mean" => ImputeSpec::Mean,
+        "wmean" => ImputeSpec::Wmean,
+        "none" => ImputeSpec::None,
+        _ => ImputeSpec::Bootstrap { seed: None },
+    }
+}
+
+pub fn load_psycorr_options_from_dataset(ds: &Dataset, ms: &MetaSettings) -> MetaPsycorrOptions {
+    let relx_idvar = get_char(ds, "_meta_relx_idvar").filter(|s| !s.is_empty());
+    let relx_idrest = get_char(ds, "_meta_relx_idrest").as_deref() == Some("1");
+    let rely_idvar = get_char(ds, "_meta_rely_idvar").filter(|s| !s.is_empty());
+    let rely_idrest = get_char(ds, "_meta_rely_idrest").as_deref() == Some("1");
+    let ux_idvar = get_char(ds, "_meta_ux_idvar").filter(|s| !s.is_empty());
+    let ux_idobs = get_char(ds, "_meta_ux_idobs").as_deref() == Some("1");
+    let uy_idvar = get_char(ds, "_meta_uy_idvar").filter(|s| !s.is_empty());
+    let uy_idobs = get_char(ds, "_meta_uy_idobs").as_deref() == Some("1");
+
+    let xrel = get_char(ds, "_meta_rxxu")
+        .filter(|s| !s.is_empty())
+        .map(|v| RelSpec {
+            var: v,
+            unrestricted: true,
+            idvar: relx_idvar.clone(),
+            idvar_is_restricted: relx_idrest,
+        })
+        .or_else(|| {
+            get_char(ds, "_meta_rxxr").filter(|s| !s.is_empty()).map(|v| RelSpec {
+                var: v,
+                unrestricted: false,
+                idvar: relx_idvar,
+                idvar_is_restricted: relx_idrest,
+            })
+        });
+    let yrel = get_char(ds, "_meta_ryyu")
+        .filter(|s| !s.is_empty())
+        .map(|v| RelSpec {
+            var: v,
+            unrestricted: true,
+            idvar: rely_idvar.clone(),
+            idvar_is_restricted: rely_idrest,
+        })
+        .or_else(|| {
+            get_char(ds, "_meta_ryyr").filter(|s| !s.is_empty()).map(|v| RelSpec {
+                var: v,
+                unrestricted: false,
+                idvar: rely_idvar,
+                idvar_is_restricted: rely_idrest,
+            })
+        });
+    let xuratio = get_char(ds, "_meta_ut")
+        .filter(|s| !s.is_empty())
+        .map(|v| URatioSpec {
+            var: v,
+            is_true: true,
+            idvar: ux_idvar.clone(),
+            idvar_is_observed: ux_idobs,
+        })
+        .or_else(|| {
+            get_char(ds, "_meta_ux").filter(|s| !s.is_empty()).map(|v| URatioSpec {
+                var: v,
+                is_true: false,
+                idvar: ux_idvar,
+                idvar_is_observed: ux_idobs,
+            })
+        });
+    let yuratio = get_char(ds, "_meta_up")
+        .filter(|s| !s.is_empty())
+        .map(|v| URatioSpec {
+            var: v,
+            is_true: true,
+            idvar: uy_idvar.clone(),
+            idvar_is_observed: uy_idobs,
+        })
+        .or_else(|| {
+            get_char(ds, "_meta_uy").filter(|s| !s.is_empty()).map(|v| URatioSpec {
+                var: v,
+                is_true: false,
+                idvar: uy_idvar,
+                idvar_is_observed: uy_idobs,
+            })
+        });
+
+    let direct = match get_char(ds, "_meta_psy_direct").as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => get_char(ds, "_meta_rrtype").unwrap_or_default().contains("drr"),
+    };
+    let xdich = get_char(ds, "_meta_xdich_spec")
+        .as_deref()
+        .and_then(deserialize_dich);
+    let ydich = get_char(ds, "_meta_ydich_spec")
+        .as_deref()
+        .and_then(deserialize_dich);
+    let impute = get_char(ds, "_meta_impute_spec")
+        .as_deref()
+        .map(deserialize_impute)
+        .unwrap_or(ImputeSpec::Bootstrap { seed: None });
+
+    MetaPsycorrOptions {
+        xrel,
+        yrel,
+        xuratio,
+        yuratio,
+        direct,
+        nu_var: get_char(ds, "_meta_nu").filter(|s| !s.is_empty()),
+        signrxz_var: get_char(ds, "_meta_signrxzvar").filter(|s| !s.is_empty()),
+        signryz_var: get_char(ds, "_meta_signryzvar").filter(|s| !s.is_empty()),
+        xdich,
+        ydich,
+        small: get_char(ds, "_meta_small").as_deref() == Some("small"),
+        impute,
+        studylabel: ms.studylabel_var.clone(),
+        eslabel: Some(ms.eslabel.clone()),
+        level: ms.level,
+        nometashow: ms.nometashow,
+        cmdline: ms.setcmdline.clone(),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct RelSpec {
@@ -835,19 +995,36 @@ pub fn run_meta_psycorr(
     }
     if let Some(ref s) = opts.xrel {
         set_char(ds, if s.unrestricted { "_meta_rxxu" } else { "_meta_rxxr" }, &s.var)?;
+        if let Some(ref idv) = s.idvar {
+            set_char(ds, "_meta_relx_idvar", idv)?;
+            set_char(ds, "_meta_relx_idrest", if s.idvar_is_restricted { "1" } else { "0" })?;
+        }
     }
     if let Some(ref s) = opts.yrel {
         set_char(ds, if s.unrestricted { "_meta_ryyu" } else { "_meta_ryyr" }, &s.var)?;
+        if let Some(ref idv) = s.idvar {
+            set_char(ds, "_meta_rely_idvar", idv)?;
+            set_char(ds, "_meta_rely_idrest", if s.idvar_is_restricted { "1" } else { "0" })?;
+        }
     }
     if let Some(ref s) = opts.xuratio {
         set_char(ds, if s.is_true { "_meta_ut" } else { "_meta_ux" }, &s.var)?;
+        if let Some(ref idv) = s.idvar {
+            set_char(ds, "_meta_ux_idvar", idv)?;
+            set_char(ds, "_meta_ux_idobs", if s.idvar_is_observed { "1" } else { "0" })?;
+        }
     }
     if let Some(ref s) = opts.yuratio {
         set_char(ds, if s.is_true { "_meta_up" } else { "_meta_uy" }, &s.var)?;
+        if let Some(ref idv) = s.idvar {
+            set_char(ds, "_meta_uy_idvar", idv)?;
+            set_char(ds, "_meta_uy_idobs", if s.idvar_is_observed { "1" } else { "0" })?;
+        }
     }
     if let Some(rt) = rrtype_code {
         set_char(ds, "_meta_rrtype", rt)?;
     }
+    set_char(ds, "_meta_psy_direct", if opts.direct { "1" } else { "0" })?;
     if let Some(ref nu) = opts.nu_var {
         set_char(ds, "_meta_nu", nu)?;
     }
@@ -857,15 +1034,18 @@ pub fn run_meta_psycorr(
     if let Some(ref s) = opts.signryz_var {
         set_char(ds, "_meta_signryzvar", s)?;
     }
-    if xdich_vals.is_some() {
+    if let Some(ref xd) = opts.xdich {
         set_char(ds, "_meta_xdich", "1")?;
+        set_char(ds, "_meta_xdich_spec", &serialize_dich(xd))?;
     }
-    if ydich_vals.is_some() {
+    if let Some(ref yd) = opts.ydich {
         set_char(ds, "_meta_ydich", "1")?;
+        set_char(ds, "_meta_ydich_spec", &serialize_dich(yd))?;
     }
     if opts.small {
         set_char(ds, "_meta_small", "small")?;
     }
+    set_char(ds, "_meta_impute_spec", &serialize_impute(&opts.impute))?;
     set_char(ds, "_meta_setcmdline", &opts.cmdline)?;
 
     let settings = MetaSettings::from_dataset(ds)?;

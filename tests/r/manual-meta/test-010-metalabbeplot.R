@@ -34,4 +34,6 @@ test_that("meta labbeplot examples 1-3", {
   for (fn in c("labbe_ex1.svg", "labbe_ex2.svg", "labbe_ex3.svg", "labbe_re.svg")) {
     expect_manual_plot_saved(res, fn)
   }
+  svg1 <- paste(readLines(file.path(res$workdir, "labbe_ex1.svg"), warn = FALSE), collapse = "\n")
+  expect_true(grepl('class="labbe-pooled-curve"', svg1, fixed = TRUE))
 })
