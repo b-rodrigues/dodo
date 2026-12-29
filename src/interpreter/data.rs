@@ -4483,10 +4483,33 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let indices: Vec<usize> = if varlist_str.trim().is_empty() {
-            (0..dataset.variables.len()).collect()
+        enum ListCol {
+            Var(usize),
+            Ts { name: String, fmt: String, vals: Vec<Option<f64>> },
+        }
+        let cols: Vec<ListCol> = if varlist_str.trim().is_empty() {
+            (0..dataset.variables.len()).map(ListCol::Var).collect()
         } else {
-            expand_varlist_columns(dataset, varlist_str.trim())?
+            let mut out = Vec::new();
+            for tok in split_names(varlist_str.trim()) {
+                if let Some((_op, _ord, base)) = crate::dataset::parse_ts_op(&tok) {
+                    let tvar = self
+                        .time_var
+                        .as_deref()
+                        .ok_or_else(|| rc_err(111, "time variable not set; use tsset"))?;
+                    let (name, _, vals) = super::fin_cmds::eval_var_or_ts_col(dataset, tvar, &tok)?;
+                    let fmt = dataset
+                        .variable_index(base)
+                        .map(|ci| dataset.variables[ci].format.clone())
+                        .unwrap_or_else(|| "%9.0g".to_string());
+                    out.push(ListCol::Ts { name, fmt, vals });
+                } else {
+                    for ci in expand_varlist_columns(dataset, &tok)? {
+                        out.push(ListCol::Var(ci));
+                    }
+                }
+            }
+            out
         };
         let mask = self.selected_mask(dataset, &qualifiers)?;
         if quiet {
@@ -4495,8 +4518,12 @@ impl Interpreter {
         if !noobs {
             print!("{:>6} ", "");
         }
-        for &i in &indices {
-            print!("{:>12} ", abbrev_name(&dataset.variables[i].name, abbrev));
+        for lc in &cols {
+            let name = match lc {
+                ListCol::Var(i) => dataset.variables[*i].name.as_str(),
+                ListCol::Ts { name, .. } => name.as_str(),
+            };
+            print!("{:>12} ", abbrev_name(name, abbrev));
         }
         println!();
         for (row_idx, &selected) in mask.iter().enumerate() {
@@ -4506,11 +4533,22 @@ impl Interpreter {
             if !noobs {
                 print!("{:>5}. ", row_idx + 1);
             }
-            for &col in &indices {
-                let cell = &dataset.rows[row_idx][col];
+            for lc in &cols {
+                let (cell_owned, vfmt, col_opt) = match lc {
+                    ListCol::Var(col) => (
+                        dataset.rows[row_idx][*col].clone(),
+                        dataset.variables[*col].format.as_str(),
+                        Some(*col),
+                    ),
+                    ListCol::Ts { fmt, vals, .. } => (
+                        vals[row_idx].map(Cell::Number).unwrap_or(Cell::Missing),
+                        fmt.as_str(),
+                        None,
+                    ),
+                };
+                let cell = &cell_owned;
                 let fmt_cell = |c: &Cell| -> String {
                     if let Cell::Number(num) = c {
-                        let vfmt = dataset.variables[col].format.as_str();
                         if vfmt.ends_with('c')
                             && !vfmt.starts_with("%tc")
                             && !vfmt.starts_with("%tC")
@@ -4555,18 +4593,22 @@ impl Interpreter {
                     format_cell_for_display(c)
                 };
                 let s = if !nolabel {
-                    let lname = dataset.variables[col].value_label.as_str();
-                    if !lname.is_empty() {
-                        if let Some(num) = cell.as_number() {
-                            if num.fract() == 0.0 {
-                                let code = num as i32;
-                                dataset
-                                    .value_labels
-                                    .iter()
-                                    .find(|sl| sl.name() == lname)
-                                    .and_then(|sl| sl.entries().iter().find(|e| e.value() == code))
-                                    .map(|e| e.label().to_string())
-                                    .unwrap_or_else(|| fmt_cell(cell))
+                    if let Some(col) = col_opt {
+                        let lname = dataset.variables[col].value_label.as_str();
+                        if !lname.is_empty() {
+                            if let Some(num) = cell.as_number() {
+                                if num.fract() == 0.0 {
+                                    let code = num as i32;
+                                    dataset
+                                        .value_labels
+                                        .iter()
+                                        .find(|sl| sl.name() == lname)
+                                        .and_then(|sl| sl.entries().iter().find(|e| e.value() == code))
+                                        .map(|e| e.label().to_string())
+                                        .unwrap_or_else(|| fmt_cell(cell))
+                                } else {
+                                    fmt_cell(cell)
+                                }
                             } else {
                                 fmt_cell(cell)
                             }
@@ -6686,14 +6728,30 @@ impl Interpreter {
         let panel_var = self.panel_var.clone();
         let delta = match self.r_results.get("tdelta") {
             Some(Cell::Number(d)) if *d > 0.0 && d.is_finite() => *d,
-            _ => 1.0,
+            _ => self
+                .dataset
+                .as_ref()
+                .and_then(|ds| {
+                    ds.characteristics
+                        .iter()
+                        .find(|c| {
+                            matches!(
+                                c.target(),
+                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                            ) && c.name() == "_TSdelta"
+                        })
+                        .and_then(|c| c.value().trim().parse::<f64>().ok())
+                        .filter(|&d| d > 0.0 && d.is_finite())
+                })
+                .unwrap_or(1.0),
         };
-        let (n_obs, n_gaps, n_panels, tmin, tmax) = {
+        let (n_obs, n_gaps, n_panels, tmin, tmax, tfmt) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let tcol = ds.column_index(&time_var)?;
+            let tfmt = ds.variables[tcol].format.clone();
             let pcol = match panel_var.as_deref() {
                 Some(p) => Some(ds.column_index(p)?),
                 None => None,
@@ -6734,7 +6792,7 @@ impl Interpreter {
                     }
                 }
             }
-            (n_obs, n_gaps, by_panel.len(), tmin, tmax)
+            (n_obs, n_gaps, by_panel.len(), tmin, tmax, tfmt)
         };
         self.r_results.clear();
         self.r_results
@@ -6752,7 +6810,31 @@ impl Interpreter {
                 .insert("end".to_string(), Cell::Number(tmax));
         }
         if !quiet {
-            println!("Number of gaps in sample:  {n_gaps}");
+            let fmt_commas = |n: usize| -> String {
+                let s = n.to_string();
+                let mut out = String::new();
+                for (i, ch) in s.chars().rev().enumerate() {
+                    if i > 0 && i % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                out.chars().rev().collect()
+            };
+            let fmt_tv = |v: f64| -> String {
+                if !v.is_finite() {
+                    ".".to_string()
+                } else if !tfmt.is_empty() && tfmt.starts_with('%') {
+                    crate::expression::format_with_stata_fmt_in_dir(v, &tfmt, Some(&self.cwd))
+                } else {
+                    super::coef_table::fmt_g(v, 10)
+                }
+            };
+            println!("Time variable: {time_var}");
+            println!("Starting period = {}", fmt_tv(tmin));
+            println!("Ending period   = {}", fmt_tv(tmax));
+            println!("Number of obs   = {}", fmt_commas(n_obs));
+            println!("Number of gaps  = {}", fmt_commas(n_gaps));
         }
         Ok(())
     }

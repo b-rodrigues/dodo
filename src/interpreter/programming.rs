@@ -3318,6 +3318,9 @@ impl Interpreter {
                 self.b_coefs = None;
                 self.se_coefs = None;
                 self.last_regression = None;
+                self.last_capm = None;
+                self.last_arima = None;
+                self.last_arch = None;
                 self.e_sample = None;
                 Ok(())
             }

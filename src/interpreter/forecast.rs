@@ -54,6 +54,19 @@ pub(super) enum ForecastEquation {
         expr: Expr,
         raw_expr: String,
     },
+    Arima {
+        depvar: String,
+        mu: f64,
+        has_const: bool,
+        ar_lags: Vec<usize>,
+        ar_coefs: Vec<f64>,
+        ma_lags: Vec<usize>,
+        ma_coefs: Vec<f64>,
+        sigma: f64,
+        b: Vec<f64>,
+        v: Vec<Vec<f64>>,
+        param_labels: Vec<(String, String)>,
+    },
 }
 
 impl ForecastEquation {
@@ -61,6 +74,7 @@ impl ForecastEquation {
         match self {
             Self::Linear { depvar, .. } => depvar,
             Self::Identity { lhs, .. } => lhs,
+            Self::Arima { depvar, .. } => depvar,
         }
     }
 }
@@ -766,6 +780,13 @@ impl Interpreter {
                     ForecastEquation::Identity { lhs, raw_expr, .. } => {
                         println!("  {lhs} = {raw_expr}");
                     }
+                    ForecastEquation::Arima { depvar, ar_lags, ma_lags, .. } => {
+                        println!(
+                            "  {depvar} = ARMA({},{})",
+                            ar_lags.len(),
+                            ma_lags.len()
+                        );
+                    }
                 }
             }
         }
@@ -801,29 +822,46 @@ impl Interpreter {
                 .collect()
         });
 
-        let (cmd_name, extracted) = if let Some(snap) = self.stored_eclass.get(est_name) {
+        let (cmd_name, extracted_linear, extracted_arima) = if let Some(snap) = self.stored_eclass.get(est_name) {
             let cmd = match snap.e_results.get("cmd") {
                 Some(Cell::String(s)) if !s.is_empty() => s.clone(),
                 _ => "regress".to_string(),
             };
-            let eqs = if let Some(reg) = snap.regression.as_ref() {
-                equations_from_regression(reg, name_overrides.as_deref())?
+            if let Some(ar) = snap.arima.as_ref() {
+                let eq = ForecastEquation::Arima {
+                    depvar: name_overrides
+                        .as_ref()
+                        .and_then(|o| o.first().cloned())
+                        .unwrap_or_else(|| ar.depvar.clone()),
+                    mu: ar.fit.mu,
+                    has_const: ar.fit.has_const,
+                    ar_lags: ar.fit.ar_lags.clone(),
+                    ar_coefs: ar.fit.ar_coefs.clone(),
+                    ma_lags: ar.fit.ma_lags.clone(),
+                    ma_coefs: ar.fit.ma_coefs.clone(),
+                    sigma: ar.fit.sigma,
+                    b: ar.fit.b.clone(),
+                    v: ar.fit.v.clone(),
+                    param_labels: ar.fit.param_labels.clone(),
+                };
+                (cmd, Vec::new(), vec![eq])
+            } else if let Some(reg) = snap.regression.as_ref() {
+                (cmd, equations_from_regression(reg, name_overrides.as_deref())?, Vec::new())
             } else if let Some(b) = snap.e_matrices.get("b") {
-                equations_from_eb(b, &snap.e_results, name_overrides.as_deref())?
+                (cmd, equations_from_eb(b, &snap.e_results, name_overrides.as_deref())?, Vec::new())
             } else {
                 return Err(rc_err(
                     301,
                     format!("estimation result '{est_name}' has no stored coefficients"),
                 ));
-            };
-            (cmd, eqs)
+            }
         } else if let Some(reg) = self.stored_estimates.get(est_name) {
             let cmd = match reg.extra_e.get("cmd") {
                 Some(Cell::String(s)) if !s.is_empty() => s.clone(),
                 _ => "regress".to_string(),
             };
             let eqs = equations_from_regression(reg, name_overrides.as_deref())?;
-            (cmd, eqs)
+            (cmd, eqs, Vec::new())
         } else {
             return Err(rc_err(
                 111,
@@ -831,7 +869,7 @@ impl Interpreter {
             ));
         };
 
-        if extracted.is_empty() {
+        if extracted_linear.is_empty() && extracted_arima.is_empty() {
             return Err(rc_err(
                 322,
                 format!("estimation result '{est_name}' contains no equations"),
@@ -839,7 +877,7 @@ impl Interpreter {
         }
 
         let model = self.active_forecast_model_mut()?;
-        for (depvar, _) in &extracted {
+        for (depvar, _) in &extracted_linear {
             if model.has_endog(depvar) {
                 return Err(rc_err(
                     110,
@@ -847,9 +885,22 @@ impl Interpreter {
                 ));
             }
         }
-        for (depvar, terms) in extracted {
+        for eq in &extracted_arima {
+            let depvar = eq.depvar();
+            if model.has_endog(depvar) {
+                return Err(rc_err(
+                    110,
+                    format!("variable {depvar} is already endogenous in model {}", model.name),
+                ));
+            }
+        }
+        for (depvar, terms) in extracted_linear {
             model.endog.push(depvar.clone());
             model.equations.push(ForecastEquation::Linear { depvar, terms });
+        }
+        for eq in extracted_arima {
+            model.endog.push(eq.depvar().to_string());
+            model.equations.push(eq);
         }
         let model_name = model.name.clone();
         let n_endog = model.endog.len();
@@ -919,20 +970,111 @@ impl Interpreter {
         if !main.trim().is_empty() {
             return Err(rc_err(198, format!("unexpected token '{}'", main.trim())));
         }
-        let mut opts = ParsedOptions::parse("forecast solve", options_raw);
-        let begin_opt = opts.value_f64(&["begin"])?;
-        let end_opt = opts.value_f64(&["end"])?;
-        let prefix = opts
-            .value(&["prefix"])
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "f_".to_string());
-        let is_static = opts.flag(&["static"]);
-        let use_double = opts.flag(&["double"]);
-        let tol = opts.value_f64(&["vtol", "ztol", "ftol", "tol"])?.unwrap_or(1e-9);
-        let max_iter = opts.value_usize(&["iterate", "iter"])?.unwrap_or(2000).max(1);
-        opts.accept_flag(&["log", "nolog"]);
-        opts.finish()?;
+        let mut begin_opt: Option<f64> = None;
+        let mut end_opt: Option<f64> = None;
+        let mut prefix = "f_".to_string();
+        let mut is_static = false;
+        let mut use_double = false;
+        let mut tol = 1e-9_f64;
+        let mut max_iter = 2000usize;
+        let mut sim_cfg: Option<(bool, bool, String, usize)> = None; // (betas, errors, sd_prefix, reps)
+
+        let eval_period_expr = |interp: &Interpreter, raw: &str| -> Result<f64, String> {
+            let t = raw.trim();
+            if let Ok(v) = t.parse::<f64>() {
+                return Ok(v);
+            }
+            let env = interp.scalar_env();
+            match crate::expression::evaluate(t, &env)? {
+                Cell::Number(v) if v.is_finite() => Ok(v),
+                _ => Err(rc_err(198, format!("invalid period expression '{t}'"))),
+            }
+        };
+
+        for tok in super::fin_cmds::split_top_options(options_raw) {
+            let (nm, arg) = super::fin_cmds::opt_name_and_arg(&tok);
+            match nm.as_str() {
+                "begin" => {
+                    if let Some(s) = arg {
+                        begin_opt = Some(eval_period_expr(self, &s)?);
+                    }
+                }
+                "end" => {
+                    if let Some(s) = arg {
+                        end_opt = Some(eval_period_expr(self, &s)?);
+                    }
+                }
+                "prefix" => {
+                    if let Some(s) = arg {
+                        let p = s.trim();
+                        if !p.is_empty() {
+                            prefix = p.to_string();
+                        }
+                    }
+                }
+                "static" => is_static = true,
+                "double" => use_double = true,
+                "vtol" | "ztol" | "ftol" | "tol" => {
+                    if let Some(s) = arg {
+                        tol = s.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid {nm}({s})")))?;
+                    }
+                }
+                "iterate" | "iter" => {
+                    if let Some(s) = arg {
+                        max_iter = s.trim().parse::<usize>().map_err(|_| rc_err(198, format!("invalid {nm}({s})")))?.max(1);
+                    }
+                }
+                "log" | "nolog" => {}
+                "simulate" | "sim" => {
+                    let s = arg.unwrap_or_default();
+                    let (sm, sopts) = super::fin_cmds::split_top_comma(&s);
+                    let mut sim_betas = false;
+                    let mut sim_errors = false;
+                    for w in sm.split_whitespace() {
+                        match w.to_ascii_lowercase().as_str() {
+                            "betas" | "beta" => sim_betas = true,
+                            "errors" | "error" => sim_errors = true,
+                            other => return Err(rc_err(198, format!("unknown simulate() keyword '{other}'"))),
+                        }
+                    }
+                    if !sim_betas && !sim_errors {
+                        sim_betas = true;
+                        sim_errors = true;
+                    }
+                    let mut sd_prefix = "sd_".to_string();
+                    let mut reps = 50usize;
+                    for stok in super::fin_cmds::split_top_options(sopts) {
+                        let (snm, sarg) = super::fin_cmds::opt_name_and_arg(&stok);
+                        match snm.as_str() {
+                            "reps" => {
+                                if let Some(rs) = sarg {
+                                    reps = rs.trim().parse::<usize>().map_err(|_| rc_err(198, format!("invalid reps({rs})")))?.max(1);
+                                }
+                            }
+                            "statistic" | "stat" => {
+                                if let Some(st_raw) = sarg {
+                                    let (_stat_kind, stat_opts) = super::fin_cmds::split_top_comma(&st_raw);
+                                    for sttok in super::fin_cmds::split_top_options(stat_opts) {
+                                        let (pnm, parg) = super::fin_cmds::opt_name_and_arg(&sttok);
+                                        if pnm == "prefix" {
+                                            if let Some(pv) = parg {
+                                                let pt = pv.trim();
+                                                if !pt.is_empty() {
+                                                    sd_prefix = pt.to_string();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    sim_cfg = Some((sim_betas, sim_errors, sd_prefix, reps));
+                }
+                other => return Err(rc_err(198, format!("option {other} not allowed in forecast solve"))),
+            }
+        }
 
         let active = self
             .forecast_models
@@ -955,7 +1097,7 @@ impl Interpreter {
             .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
         let pvar = self.panel_var.clone();
 
-        let (model_name, n_endog, begin_t, end_t, n_periods, new_vars) = {
+        let (model_name, n_endog, begin_t, end_t, n_periods, tfmt, new_vars) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -966,6 +1108,7 @@ impl Interpreter {
             }
 
             let t_col = ds.column_index(&tvar)?;
+            let tfmt = ds.variables[t_col].format.clone();
             let p_col = match pvar.as_deref() {
                 Some(pv) => Some(ds.column_index(pv)?),
                 None => None,
@@ -985,6 +1128,15 @@ impl Interpreter {
                         110,
                         format!("variable {out_name} already defined"),
                     ));
+                }
+                if let Some((_, _, ref sd_pfx, _)) = sim_cfg {
+                    let sd_name = format!("{sd_pfx}{ename}");
+                    if ds.variable_index(&sd_name).is_some() {
+                        return Err(rc_err(
+                            110,
+                            format!("variable {sd_name} already defined"),
+                        ));
+                    }
                 }
             }
 
@@ -1110,6 +1262,40 @@ impl Interpreter {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
 
+            // Precompute historical innovations for any ARIMA equations.
+            let n_eqs = model.equations.len();
+            let mut arima_hist_eps: Vec<Vec<f64>> = vec![vec![0.0; nrows]; n_eqs];
+            for (eq_idx, eq) in model.equations.iter().enumerate() {
+                if let ForecastEquation::Arima {
+                    mu, ar_lags, ar_coefs, ma_lags, ma_coefs, ..
+                } = eq
+                {
+                    let target_ei = eq_targets[eq_idx];
+                    for &(_, row) in &time_rows {
+                        let y_cur = sim_vals[target_ei][row];
+                        if !y_cur.is_finite() {
+                            arima_hist_eps[eq_idx][row] = 0.0;
+                            continue;
+                        }
+                        let mut pred = *mu;
+                        for (&lag, &phi) in ar_lags.iter().zip(ar_coefs.iter()) {
+                            if let Some(pr) = lookup_time_row(row, -(lag as f64)) {
+                                let yp = sim_vals[target_ei][pr];
+                                if yp.is_finite() {
+                                    pred += phi * (yp - mu);
+                                }
+                            }
+                        }
+                        for (&lag, &theta) in ma_lags.iter().zip(ma_coefs.iter()) {
+                            if let Some(pr) = lookup_time_row(row, -(lag as f64)) {
+                                pred += theta * arima_hist_eps[eq_idx][pr];
+                            }
+                        }
+                        arima_hist_eps[eq_idx][row] = y_cur - pred;
+                    }
+                }
+            }
+
             // Solve period-by-period in ascending time order using Gauss-Seidel.
             for &(t_val, row) in &solve_rows {
                 // Ensure starting guesses for endogenous vars in this row are finite.
@@ -1168,6 +1354,32 @@ impl Interpreter {
                                 acc
                             }
                             ForecastEquation::Identity { expr, .. } => eval_expr(expr, &resolve_tok),
+                            ForecastEquation::Arima {
+                                mu, ar_lags, ar_coefs, ma_lags, ma_coefs, ..
+                            } => {
+                                let mut pred = *mu;
+                                for (&lag, &phi) in ar_lags.iter().zip(ar_coefs.iter()) {
+                                    if let Some(pr) = lookup_time_row(row, -(lag as f64)) {
+                                        let yp = if is_static {
+                                            endog_cols[target_ei]
+                                                .and_then(|c| ds.rows[pr][c].as_number())
+                                                .unwrap_or(sim_vals[target_ei][pr])
+                                        } else {
+                                            sim_vals[target_ei][pr]
+                                        };
+                                        if yp.is_finite() {
+                                            pred += phi * (yp - mu);
+                                        }
+                                    }
+                                }
+                                for (&lag, &theta) in ma_lags.iter().zip(ma_coefs.iter()) {
+                                    if let Some(pr) = lookup_time_row(row, -(lag as f64)) {
+                                        pred += theta * arima_hist_eps[eq_idx][pr];
+                                    }
+                                }
+                                arima_hist_eps[eq_idx][row] = 0.0;
+                                pred
+                            }
                         };
 
                         if !raw_new.is_finite() {
@@ -1226,7 +1438,7 @@ impl Interpreter {
             // Build output variable columns:
             // - For t <= end_t: historical (t < begin_t) or solved (begin_t <= t <= end_t)
             // - For t > end_t: missing
-            let mut new_vars: Vec<(String, Vec<Cell>)> = Vec::with_capacity(n_endog);
+            let mut new_vars: Vec<(String, Vec<Cell>)> = Vec::with_capacity(n_endog * 2);
             for (ei, ename) in model.endog.iter().enumerate() {
                 let out_name = format!("{prefix}{ename}");
                 let mut cells = Vec::with_capacity(nrows);
@@ -1242,7 +1454,183 @@ impl Interpreter {
                 new_vars.push((out_name, cells));
             }
 
-            (model.name.clone(), n_endog, begin_t, end_t, n_periods, new_vars)
+            // Optional Monte Carlo simulation for stddev forecast intervals.
+            if let Some((sim_betas, sim_errors, ref sd_prefix, reps)) = sim_cfg {
+                let draw_std_normal = |rng: &std::cell::RefCell<crate::rng::Mt64>| -> f64 {
+                    let u1 = ((rng.borrow_mut().next_u64() >> 11) as f64 / ((1u64 << 53) as f64)).max(1e-300);
+                    let u2 = (rng.borrow_mut().next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+                    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+                };
+                // Symmetrized Cholesky factor of parameter covariance per ARIMA equation.
+                let chols: Vec<Option<Vec<Vec<f64>>>> = model
+                    .equations
+                    .iter()
+                    .map(|eq| {
+                        if let ForecastEquation::Arima { v, .. } = eq {
+                            if v.is_empty() || !sim_betas {
+                                return None;
+                            }
+                            let k = v.len();
+                            let mut sym = vec![vec![0.0_f64; k]; k];
+                            for i in 0..k {
+                                for j in 0..k {
+                                    sym[i][j] = 0.5 * (v[i][j] + v[j][i]);
+                                }
+                            }
+                            Some(crate::bayes::cholesky_jitter(&sym))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                let n_sr = solve_rows.len();
+                let mut sum_v = vec![vec![0.0_f64; n_sr]; n_endog];
+                let mut sum_v2 = vec![vec![0.0_f64; n_sr]; n_endog];
+                for _rep in 0..reps {
+                    let mut rep_vals = vec![vec![f64::NAN; nrows]; n_endog];
+                    for ei in 0..n_endog {
+                        if let Some(col) = endog_cols[ei] {
+                            for (r, slot) in rep_vals[ei].iter_mut().enumerate() {
+                                if let Some(v) = ds.rows[r][col].as_number() {
+                                    *slot = v;
+                                }
+                            }
+                        }
+                    }
+                    let mut rep_eps = arima_hist_eps.clone();
+                    // Draw equation parameters once per replication.
+                    type DrawnArima = (f64, Vec<f64>, Vec<f64>, f64);
+                    let mut drawn_arima: Vec<Option<DrawnArima>> =
+                        Vec::with_capacity(n_eqs);
+                    for (eq_idx, eq) in model.equations.iter().enumerate() {
+                        if let ForecastEquation::Arima {
+                            mu, has_const, ar_lags, ar_coefs, ma_lags, ma_coefs, sigma, b, param_labels, ..
+                        } = eq
+                        {
+                            let mut b_r = b.clone();
+                            if let Some(ref l_mat) = chols[eq_idx] {
+                                let k = b.len();
+                                let z: Vec<f64> = (0..k).map(|_| draw_std_normal(&self.rng_state)).collect();
+                                for i in 0..k {
+                                    let mut step = 0.0;
+                                    for j in 0..=i {
+                                        step += l_mat[i][j] * z[j];
+                                    }
+                                    b_r[i] += step;
+                                }
+                            }
+                            let mut mu_r = *mu;
+                            let mut ar_r = ar_coefs.clone();
+                            let mut ma_r = ma_coefs.clone();
+                            let mut sig_r = *sigma;
+                            for (j, (eq_lbl, col_lbl)) in param_labels.iter().enumerate() {
+                                if eq_lbl == "/" && col_lbl == "sigma" {
+                                    sig_r = b_r[j].abs().max(1e-8);
+                                } else if *has_const && col_lbl == "_cons" && eq_lbl != "ARMA" {
+                                    mu_r = b_r[j];
+                                } else if eq_lbl == "ARMA" {
+                                    if let Some(ls) = col_lbl.strip_suffix(".ar") {
+                                        if let Ok(lv) = ls.trim_start_matches('L').parse::<usize>() {
+                                            if let Some(pos) = ar_lags.iter().position(|&x| x == lv) {
+                                                ar_r[pos] = b_r[j];
+                                            }
+                                        }
+                                    } else if let Some(ls) = col_lbl.strip_suffix(".ma") {
+                                        if let Ok(lv) = ls.trim_start_matches('L').parse::<usize>() {
+                                            if let Some(pos) = ma_lags.iter().position(|&x| x == lv) {
+                                                ma_r[pos] = b_r[j];
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            drawn_arima.push(Some((mu_r, ar_r, ma_r, sig_r)));
+                        } else {
+                            drawn_arima.push(None);
+                        }
+                    }
+
+                    for (sr_i, &(_, row)) in solve_rows.iter().enumerate() {
+                        for (eq_idx, eq) in model.equations.iter().enumerate() {
+                            let target_ei = eq_targets[eq_idx];
+                            if let ForecastEquation::Arima { ar_lags, ma_lags, .. } = eq {
+                                let (mu_r, ref ar_r, ref ma_r, sig_r) =
+                                    *drawn_arima[eq_idx].as_ref().unwrap();
+                                let mut pred = mu_r;
+                                for (&lag, &phi) in ar_lags.iter().zip(ar_r.iter()) {
+                                    if let Some(pr) = lookup_time_row(row, -(lag as f64)) {
+                                        let yp = rep_vals[target_ei][pr];
+                                        if yp.is_finite() {
+                                            pred += phi * (yp - mu_r);
+                                        }
+                                    }
+                                }
+                                for (&lag, &theta) in ma_lags.iter().zip(ma_r.iter()) {
+                                    if let Some(pr) = lookup_time_row(row, -(lag as f64)) {
+                                        pred += theta * rep_eps[eq_idx][pr];
+                                    }
+                                }
+                                let e_t = if sim_errors {
+                                    sig_r * draw_std_normal(&self.rng_state)
+                                } else {
+                                    0.0
+                                };
+                                rep_eps[eq_idx][row] = e_t;
+                                let val = pred + e_t;
+                                rep_vals[target_ei][row] = val;
+                                if val.is_finite() {
+                                    sum_v[target_ei][sr_i] += val;
+                                    sum_v2[target_ei][sr_i] += val * val;
+                                }
+                            } else {
+                                let resolve_tok = |tok: &str| -> f64 {
+                                    resolve_forecast_token(
+                                        tok,
+                                        row,
+                                        is_static,
+                                        &rep_vals,
+                                        &endog_map,
+                                        &col_map,
+                                        ds,
+                                        &lookup_time_row,
+                                    )
+                                };
+                                let val = match eq {
+                                    ForecastEquation::Linear { terms, .. } => terms
+                                        .iter()
+                                        .map(|(t, c)| if t == "_cons" { *c } else { c * resolve_tok(t) })
+                                        .sum(),
+                                    ForecastEquation::Identity { expr, .. } => eval_expr(expr, &resolve_tok),
+                                    ForecastEquation::Arima { .. } => unreachable!(),
+                                };
+                                rep_vals[target_ei][row] = val;
+                                if val.is_finite() {
+                                    sum_v[target_ei][sr_i] += val;
+                                    sum_v2[target_ei][sr_i] += val * val;
+                                }
+                            }
+                        }
+                    }
+                }
+                let rf = reps as f64;
+                for (ei, ename) in model.endog.iter().enumerate() {
+                    let sd_name = format!("{sd_prefix}{ename}");
+                    let mut cells = vec![Cell::Missing; nrows];
+                    for (sr_i, &(_, row)) in solve_rows.iter().enumerate() {
+                        let m = sum_v[ei][sr_i] / rf;
+                        let var = if reps > 1 {
+                            ((sum_v2[ei][sr_i] - rf * m * m) / (rf - 1.0)).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        cells[row] = Cell::Number(var.sqrt());
+                    }
+                    new_vars.push((sd_name, cells));
+                }
+            }
+
+            (model.name.clone(), n_endog, begin_t, end_t, n_periods, tfmt, new_vars)
         };
 
         let _ = use_double;
@@ -1271,11 +1659,19 @@ impl Interpreter {
 
         if !quiet {
             let kind = if is_static { "static" } else { "dynamic" };
+            let fmt_tv = |v: f64| -> String {
+                if !tfmt.is_empty() && tfmt.starts_with('%') {
+                    crate::expression::format_with_stata_fmt_in_dir(v, &tfmt, Some(&self.cwd))
+                } else {
+                    fmt_period(v)
+                }
+            };
+            let var_word = if n_endog == 1 { "variable" } else { "variables" };
             println!("Computing {kind} forecasts for model {model_name}.");
-            println!("Starting period:  {}", fmt_period(begin_t));
-            println!("Ending period:    {}", fmt_period(end_t));
+            println!("Starting period:  {}", fmt_tv(begin_t));
+            println!("Ending period:    {}", fmt_tv(end_t));
             println!("Forecast prefix:  {prefix}");
-            println!("Forecast {n_endog} variables spanning {n_periods} periods.");
+            println!("Forecast {n_endog} {var_word} spanning {n_periods} periods.");
         }
         Ok(())
     }

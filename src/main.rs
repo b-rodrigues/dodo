@@ -6,6 +6,7 @@ mod dataset;
 mod distributions;
 mod errors;
 mod expression;
+mod fin;
 mod graphics;
 mod gs;
 mod help;
@@ -18,6 +19,7 @@ mod pkg;
 mod regression;
 mod repl;
 mod rng;
+mod ts_models;
 
 use std::env;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};

@@ -19,6 +19,94 @@ type AOpCombo = (Vec<String>, Vec<(usize, Vec<f64>)>, Vec<String>);
 type OpCombo = (Vec<String>, Vec<(usize, Vec<f64>)>);
 type EstRowsStat = (String, f64, f64, f64, f64, f64, f64, f64, f64);
 
+fn rewrite_bare_eq_refs(expr: &str) -> String {
+    let bytes = expr.as_bytes();
+    let mut out = String::with_capacity(expr.len() + 16);
+    let mut i = 0usize;
+    let mut bdepth = 0usize;
+    let mut in_str = false;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if !in_str && ch == b'[' {
+            let prev_non_ws = out.trim_end();
+            let is_subscript = prev_non_ws
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+            let is_b_or_se = if is_subscript {
+                let tok_start = prev_non_ws
+                    .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .map(|p| p + 1)
+                    .unwrap_or(0);
+                let ptok = &prev_non_ws[tok_start..];
+                ptok == "_b" || ptok == "_se" || ptok == "_coef"
+            } else {
+                false
+            };
+            if !is_subscript && !is_b_or_se {
+                if let Some(rel_close) = expr[i + 1..].find(']') {
+                    let eq = expr[i + 1..i + 1 + rel_close].trim();
+                    let after = i + 1 + rel_close + 1;
+                    if !eq.is_empty() && after < bytes.len() {
+                        let mut j = after;
+                        while j < bytes.len()
+                            && (bytes[j].is_ascii_alphanumeric()
+                                || bytes[j] == b'_'
+                                || bytes[j] == b'.'
+                                || bytes[j] == b'#')
+                        {
+                            j += 1;
+                        }
+                        if j > after {
+                            let var = &expr[after..j];
+                            out.push_str("_b[");
+                            out.push_str(eq);
+                            out.push(':');
+                            out.push_str(var);
+                            out.push(']');
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+            }
+            bdepth += 1;
+            out.push('[');
+            i += 1;
+            continue;
+        }
+        if !in_str && ch == b']' {
+            bdepth = bdepth.saturating_sub(1);
+            out.push(']');
+            i += 1;
+            continue;
+        }
+        if !in_str && bdepth == 0 && (ch.is_ascii_alphabetic() || ch == b'_') {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let tok = &expr[start..i];
+            if tok == "_cons" {
+                out.push_str("_b[_cons]");
+            } else {
+                out.push_str(tok);
+            }
+            continue;
+        }
+        let c = expr[i..].chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -6075,6 +6163,8 @@ impl Interpreter {
             "waldplot" => return self.exec_estat_waldplot(&full_after, quiet),
             "endogeffects" => return self.exec_estat_endogeffects(&full_after, quiet),
             "nproc" => return self.exec_estat_nproc(&full_after, quiet),
+            "grstest" => return self.exec_estat_grstest(&full_after, quiet),
+            "archlm" => return self.exec_estat_archlm(&full_after, quiet),
             other => return Err(format!("estat {other} is not implemented")),
         }
         let mut opts = ParsedOptions::parse("estat hettest", opts_part);
@@ -7518,7 +7608,8 @@ impl Interpreter {
                 }
                 let mut env = self.scalar_env();
                 env.b_coefs = Some(&bmap);
-                evaluate(expr, &env)?
+                let norm = rewrite_bare_eq_refs(expr);
+                evaluate(&norm, &env)?
                     .as_number()
                     .ok_or_else(|| format!("nlcom expression did not evaluate to a number: {expr}"))
             };
@@ -11327,70 +11418,6 @@ impl Interpreter {
             }
             false
         };
-        let rewrite_bare_eq_refs = |expr: &str| -> String {
-            let bytes = expr.as_bytes();
-            let mut out = String::with_capacity(expr.len() + 16);
-            let mut i = 0usize;
-            let mut in_str = false;
-            while i < bytes.len() {
-                let ch = bytes[i];
-                if ch == b'"' {
-                    in_str = !in_str;
-                    out.push('"');
-                    i += 1;
-                    continue;
-                }
-                if !in_str && ch == b'[' {
-                    // Check preceding non-whitespace token (if any).
-                    let prev_non_ws = out.trim_end();
-                    let is_subscript = prev_non_ws
-                        .bytes()
-                        .last()
-                        .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
-                    let is_b_or_se = if is_subscript {
-                        let tok_start = prev_non_ws
-                            .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                            .map(|p| p + 1)
-                            .unwrap_or(0);
-                        let ptok = &prev_non_ws[tok_start..];
-                        ptok == "_b" || ptok == "_se" || ptok == "_coef"
-                    } else {
-                        false
-                    };
-                    if !is_subscript && !is_b_or_se {
-                        if let Some(rel_close) = expr[i + 1..].find(']') {
-                            let eq = expr[i + 1..i + 1 + rel_close].trim();
-                            let after = i + 1 + rel_close + 1;
-                            if !eq.is_empty() && after < bytes.len() {
-                                let mut j = after;
-                                while j < bytes.len()
-                                    && (bytes[j].is_ascii_alphanumeric()
-                                        || bytes[j] == b'_'
-                                        || bytes[j] == b'.'
-                                        || bytes[j] == b'#')
-                                {
-                                    j += 1;
-                                }
-                                if j > after {
-                                    let var = &expr[after..j];
-                                    out.push_str("_b[");
-                                    out.push_str(eq);
-                                    out.push(':');
-                                    out.push_str(var);
-                                    out.push(']');
-                                    i = j;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                }
-                let c = expr[i..].chars().next().unwrap();
-                out.push(c);
-                i += c.len_utf8();
-            }
-            out
-        };
         let mut diff_exprs = Vec::new();
         let mut display_exprs = Vec::new();
         for item in raw_items {
@@ -13564,6 +13591,84 @@ impl Interpreter {
                 return Err(rc_err(198, format!("estat summarize option not allowed: {opt}")));
             }
         }
+        if self.last_regression.is_none() {
+            if let (Some(sample_mask), Some(b_mat)) = (self.e_sample.as_ref(), self.e_matrices.get("b")) {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let cmd_name = self
+                    .e_results
+                    .get("cmd")
+                    .and_then(|c| match c {
+                        Cell::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "estimation".to_string());
+                let n_obs = sample_mask.iter().filter(|&&b| b).count();
+                if !quiet {
+                    println!("Estimation sample {cmd_name}                Number of obs = {n_obs}");
+                    println!("    Variable        Mean    Std. dev.       Min        Max");
+                }
+                let mut seen = std::collections::HashSet::new();
+                let mut vars_to_print: Vec<String> = Vec::new();
+                if let Some(Cell::String(dv)) = self.e_results.get("depvar") {
+                    for w in dv.split_whitespace() {
+                        if seen.insert(w.to_ascii_lowercase()) {
+                            vars_to_print.push(w.to_string());
+                        }
+                    }
+                }
+                for cn in &b_mat.col_names {
+                    let clean = cn.split_once(':').map(|(_, r)| r).unwrap_or(cn.as_str());
+                    if clean != "_cons" && seen.insert(clean.to_ascii_lowercase()) {
+                        vars_to_print.push(clean.to_string());
+                    }
+                }
+                for vn in &vars_to_print {
+                    let vals: Vec<f64> = if let Some(col) = ds.variable_index(vn) {
+                        sample_mask
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(r, &s)| if s { ds.rows[r][col].as_number() } else { None })
+                            .collect()
+                    } else if let Some(tvar) = self.time_var.as_deref() {
+                        if let Ok((_, _, ts_vals)) = super::fin_cmds::eval_var_or_ts_col(ds, tvar, vn) {
+                            sample_mask
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(r, &s)| if s { ts_vals[r] } else { None })
+                                .collect()
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    };
+                    if vals.is_empty() || quiet {
+                        continue;
+                    }
+                    let nf = vals.len() as f64;
+                    let mean = vals.iter().sum::<f64>() / nf;
+                    let sd = if vals.len() > 1 {
+                        (vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt()
+                    } else {
+                        0.0
+                    };
+                    let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
+                    let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    println!(
+                        "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
+                        vn,
+                        coef_table::fmt_g(mean, 9),
+                        coef_table::fmt_g(sd, 9),
+                        coef_table::fmt_g(min, 9),
+                        coef_table::fmt_g(max, 9)
+                    );
+                }
+                return Ok(());
+            }
+        }
         let reg = self
             .last_regression
             .clone()
@@ -15125,7 +15230,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn materialize_ts_for_reg(
+    pub(super) fn materialize_ts_for_reg(
         &self,
         reg: &FittedRegression,
     ) -> Result<(FittedRegression, Option<Dataset>), String> {
@@ -15296,6 +15401,17 @@ impl Interpreter {
             }
             if cmd == "rocreg" {
                 return self.exec_predict_rocreg(rest);
+            }
+            if cmd == "finregress"
+                && matches!(self.e_results.get("subcmd"), Some(Cell::String(s)) if s == "capm")
+            {
+                return self.exec_predict_finregress_capm(rest);
+            }
+            if cmd == "arima" {
+                return self.exec_predict_arima(rest);
+            }
+            if cmd == "arch" {
+                return self.exec_predict_arch(rest);
             }
         }
         let is_eivreg = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "eivreg");
@@ -17980,6 +18096,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            arima: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18791,6 +18908,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                arima: None,
                             })
                         })
                     };
@@ -19067,6 +19185,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            arima: self.last_arima.clone(),
         }
     }
 
@@ -19078,6 +19197,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_arima = snap.arima;
     }
 }
 
@@ -19187,6 +19307,7 @@ impl SterEntry {
             regression: None,
             e_sample: None,
             bayes: None,
+            arima: None,
         }
     }
 }

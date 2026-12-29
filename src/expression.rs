@@ -486,6 +486,60 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
     let mut center_date: Option<f64> = None;
     let mut omit_dows: Vec<i64> = Vec::new();
     let mut omit_dates: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    type OmitDateRule = (i32, i32, Option<i32>, Option<(i64, i64)>);
+    let mut omit_date_rules: Vec<OmitDateRule> = Vec::new();
+    let mut omit_dow_in_month: Vec<(i32, i64, i32)> = Vec::new();
+
+    let parse_dow = |tok: &str| -> Option<i64> {
+        match tok.trim().to_ascii_lowercase().as_str() {
+            "su" | "sun" | "sunday" => Some(0),
+            "mo" | "mon" | "monday" => Some(1),
+            "tu" | "tue" | "tuesday" => Some(2),
+            "we" | "wed" | "wednesday" => Some(3),
+            "th" | "thu" | "thursday" => Some(4),
+            "fr" | "fri" | "friday" => Some(5),
+            "sa" | "sat" | "saturday" => Some(6),
+            _ => None,
+        }
+    };
+    let parse_month = |tok: &str| -> Option<i32> {
+        match tok.trim().to_ascii_lowercase().as_str() {
+            "jan" | "january" => Some(1),
+            "feb" | "february" => Some(2),
+            "mar" | "march" => Some(3),
+            "apr" | "april" => Some(4),
+            "may" => Some(5),
+            "jun" | "june" => Some(6),
+            "jul" | "july" => Some(7),
+            "aug" | "august" => Some(8),
+            "sep" | "sept" | "september" => Some(9),
+            "oct" | "october" => Some(10),
+            "nov" | "november" => Some(11),
+            "dec" | "december" => Some(12),
+            _ => None,
+        }
+    };
+    let parse_dmy_or_wild = |spec: &str| -> Option<(i32, i32, Option<i32>)> {
+        let months = [
+            ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
+            ("may", 5), ("jun", 6), ("jul", 7), ("aug", 8),
+            ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
+        ];
+        let sl = spec.trim().to_ascii_lowercase();
+        for (mstr, mnum) in months {
+            if let Some(pos) = sl.find(mstr) {
+                let d: i32 = sl[..pos].trim().parse().ok()?;
+                let ypart = sl[pos + 3..].trim();
+                let y = if ypart == "*" {
+                    None
+                } else {
+                    Some(ypart.parse::<i32>().ok()?)
+                };
+                return Some((mnum, d, y));
+            }
+        }
+        None
+    };
 
     for raw_line in text.lines() {
         let line = raw_line.trim();
@@ -508,27 +562,40 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
         } else if let Some(rest) = low.strip_prefix("omit dayofweek") {
             let inner = rest.trim().trim_start_matches('(').trim_end_matches(')');
             for tok in inner.split_whitespace() {
-                let d = match tok.to_ascii_lowercase().as_str() {
-                    "su" | "sun" | "sunday" => Some(0),
-                    "mo" | "mon" | "monday" => Some(1),
-                    "tu" | "tue" | "tuesday" => Some(2),
-                    "we" | "wed" | "wednesday" => Some(3),
-                    "th" | "thu" | "thursday" => Some(4),
-                    "fr" | "fri" | "friday" => Some(5),
-                    "sa" | "sat" | "saturday" => Some(6),
-                    _ => None,
-                };
-                if let Some(dw) = d {
+                if let Some(dw) = parse_dow(tok) {
                     omit_dows.push(dw);
                 }
             }
         } else if let Some(rest) = low.strip_prefix("omit date ") {
             let rest_t = rest.trim();
-            if rest_t.contains(" and ") {
+            let (date_part, shift_rule) = if let Some((dp, ap)) = rest_t.split_once(" and ") {
+                let ap_t = ap.trim();
+                let (off_part, cond_part) = ap_t.split_once(" if ")?;
+                let off_s = off_part.trim().trim_start_matches('(').trim_end_matches(')').trim();
+                let offset: i64 = off_s.parse().ok()?;
+                let cond_t = cond_part.trim();
+                let inner = cond_t
+                    .strip_prefix("dow(")
+                    .and_then(|s| s.strip_suffix(')'))?;
+                let dw = parse_dow(inner)?;
+                (dp.trim(), Some((offset, dw)))
+            } else {
+                (rest_t, None)
+            };
+            let (m, d, y) = parse_dmy_or_wild(date_part)?;
+            omit_date_rules.push((m, d, y, shift_rule));
+        } else if let Some(rest) = low.strip_prefix("omit dowinmonth ") {
+            let toks: Vec<&str> = rest.split_whitespace().collect();
+            if toks.len() != 4 || toks[2] != "of" {
                 return None;
             }
-            let d = parse_stata_td(rest_t)?;
-            omit_dates.insert(d.floor() as i64);
+            let nth: i32 = toks[0].parse().ok()?;
+            let dw = parse_dow(toks[1])?;
+            let mon = parse_month(toks[3])?;
+            if nth == 0 {
+                return None;
+            }
+            omit_dow_in_month.push((nth, dw, mon));
         } else if low.starts_with("version ") {
             // accepted metadata line
         } else {
@@ -542,6 +609,53 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
     let re = range_end?.floor() as i64;
     if re < rs || re.saturating_sub(rs) > MAX_BCAL_DAYS {
         return None;
+    }
+    let (y_start, _, _) = stata_days_to_ymd(rs);
+    let (y_end, _, _) = stata_days_to_ymd(re);
+    let y_lo = y_start - 1;
+    let y_hi = y_end + 1;
+
+    for (m, d, y_opt, shift_rule) in omit_date_rules {
+        let years: Vec<i32> = match y_opt {
+            Some(y) => vec![y],
+            None => (y_lo..=y_hi).collect(),
+        };
+        for y in years {
+            if let Some(df) = stata_mdy(m, d, y) {
+                let day = df.floor() as i64;
+                if let Some((offset, req_dow)) = shift_rule {
+                    let dow = (day + 5).rem_euclid(7);
+                    if dow == req_dow {
+                        omit_dates.insert(day + offset);
+                    }
+                } else {
+                    omit_dates.insert(day);
+                }
+            }
+        }
+    }
+    for (nth, req_dow, mon) in omit_dow_in_month {
+        for y in y_lo..=y_hi {
+            let mut matches = Vec::new();
+            for d in 1..=31 {
+                let Some(df) = stata_mdy(mon, d, y) else {
+                    break;
+                };
+                let day = df.floor() as i64;
+                if (day + 5).rem_euclid(7) == req_dow {
+                    matches.push(day);
+                }
+            }
+            let picked = if nth > 0 {
+                matches.get((nth - 1) as usize).copied()
+            } else {
+                let from_end = (-nth) as usize;
+                matches.len().checked_sub(from_end).and_then(|i| matches.get(i).copied())
+            };
+            if let Some(day) = picked {
+                omit_dates.insert(day);
+            }
+        }
     }
     let mut included_days = Vec::new();
     let mut omitted_count = 0usize;
