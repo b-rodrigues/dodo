@@ -2221,6 +2221,8 @@ impl Interpreter {
         self.last_erm = Some(model.clone());
         self.last_bma = None;
         self.last_bayes = None;
+        self.last_choice_model = None;
+        self.last_dsge = None;
 
         if !quiet {
             for note in &model.collin_notes {

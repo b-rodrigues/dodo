@@ -749,9 +749,13 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 {
                     seen_dot = true;
                     index += 1;
-                } else if (current == 'e' || current == 'E') && index + 1 < chars.len() {
+                } else if (current == 'e' || current == 'E')
+                    && (chars.get(index + 1).is_some_and(|c| c.is_ascii_digit())
+                        || (chars.get(index + 1).is_some_and(|c| *c == '+' || *c == '-')
+                            && chars.get(index + 2).is_some_and(|c| c.is_ascii_digit())))
+                {
                     index += 1;
-                    if index < chars.len() && (chars[index] == '+' || chars[index] == '-') {
+                    if matches!(chars.get(index), Some('+') | Some('-')) {
                         index += 1;
                     }
                 } else {
@@ -1073,14 +1077,14 @@ impl Parser {
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
+                                Token::LParen => term_parts.push('('),
+                                Token::RParen => term_parts.push(')'),
+                                Token::Comma => term_parts.push(','),
                                 Token::Number(n) => {
                                     if n.fract() == 0.0 {
                                         term_parts.push_str(&format!("{n:.0}"));
                                     } else {
                                         term_parts.push_str(&format!("{n}"));
-                                    }
-                                    if matches!(self.peek(), Some(Token::Ident(_))) {
-                                        term_parts.push('.');
                                     }
                                 }
                                 other => {
@@ -1284,6 +1288,9 @@ impl Parser {
                                     Token::At => var_parts.push("@".to_string()),
                                     Token::Colon => var_parts.push(":".to_string()),
                                     Token::Minus => var_parts.push("-".to_string()),
+                                    Token::LParen => var_parts.push("(".to_string()),
+                                    Token::RParen => var_parts.push(")".to_string()),
+                                    Token::Comma => var_parts.push(",".to_string()),
                                     _ => {}
                                 }
                             }
@@ -8950,5 +8957,25 @@ mod tests {
         assert_eq!(eval_num("inrange(.a, 1, 10)"), 0.0);
         assert_eq!(eval_num("inrange(5, ., 10)"), 1.0);
         assert_eq!(eval_num("inrange(5, 1, .)"), 1.0);
+    }
+
+    #[test]
+    fn estcoef_preserves_dots_and_underscores_faithfully() {
+        let parse_term = |src: &str| {
+            let tokens = tokenize(src).unwrap();
+            let mut parser = Parser { tokens, pos: 0 };
+            match parser.parse_expr(0).unwrap() {
+                Expr::EstCoef { term, .. } => term,
+                other => panic!("expected EstCoef for {src}, got {other:?}"),
+            }
+        };
+        assert_eq!(parse_term("_b[1.foreign]"), "1.foreign");
+        assert_eq!(parse_term("_b[1._outcome]"), "1._outcome");
+        assert_eq!(parse_term("_b[2._at]"), "2._at");
+        assert_eq!(parse_term("_b[1._outcome#2._at]"), "1._outcome#2._at");
+        assert_eq!(parse_term("_b[/1_tau]"), "/1_tau");
+        assert_eq!(parse_term("_b[1_tau:_cons]"), "1_tau:_cons");
+        assert_eq!(parse_term("_b[1b.foreign]"), "1b.foreign");
+        assert_eq!(parse_term("_b[1e_tau]"), "1e_tau");
     }
 }

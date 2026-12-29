@@ -45,6 +45,7 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod cm_cmds;
 mod erm_cmds;
 mod ml;
 mod mata_host;
@@ -59,6 +60,8 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod dsge_cmds;
+mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
@@ -268,7 +271,7 @@ struct Grouping {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Qualifiers {
+pub(super) struct Qualifiers {
     condition: Option<String>,
     in_range: Option<String>,
 }
@@ -284,6 +287,8 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
+    pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
 }
 
@@ -415,6 +420,10 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_dsge: Option<crate::dsge::DsgeEstimation>,
+    active_irf_key: Option<String>,
+    irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
+    named_graphs: HashMap<String, String>,
     last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
@@ -424,6 +433,7 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
@@ -542,6 +552,10 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_dsge: None,
+            active_irf_key: None,
+            irf_store: HashMap::new(),
+            named_graphs: HashMap::new(),
             last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
@@ -551,6 +565,7 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_choice_model: None,
             last_erm: None,
             svy_design: None,
             last_graph_svg: None,
@@ -1301,6 +1316,13 @@ impl Interpreter {
                 | "cpoisson"
                 | "hetoprobit"
                 | "heckoprobit"
+                | "cmclogit"
+                | "cmmixlogit"
+                | "cmxtmixlogit"
+                | "cmmprobit"
+                | "cmrologit"
+                | "cmroprobit"
+                | "nlogit"
         ) && !self.programs.contains_key(&first)
         {
             parse_level_option(line)?
@@ -1624,6 +1646,63 @@ impl Interpreter {
                 self.exec_bmastats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "cmset" => {
+                self.exec_cmset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsample" => {
+                self.exec_cmsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmchoiceset" => {
+                self.exec_cmchoiceset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsummarize" | "cmsummariz" | "cmsummari" | "cmsummar" | "cmsumma" | "cmsumm"
+            | "cmsum" => {
+                self.exec_cmsummarize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmtab" => {
+                self.exec_cmtab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmclogit" => {
+                self.exec_cmclogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmixlogit" => {
+                self.exec_cmmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmxtmixlogit" => {
+                self.exec_cmxtmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmprobit" => {
+                self.exec_cmmprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmrologit" => {
+                self.exec_cmrologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmroprobit" => {
+                self.exec_cmroprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogitgen" => {
+                self.exec_nlogitgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogittree" => {
+                self.exec_nlogittree(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogit" => {
+                self.exec_nlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "splitsample" => {
                 self.exec_splitsample(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1732,6 +1811,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_dsge = None;
                         self.last_erm = None;
                     }
                     "matrix" => {
@@ -1760,7 +1840,14 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_choice_model = None;
+                        self.last_dsge = None;
                         self.last_erm = None;
+                        self.named_graphs.clear();
+                        self.irf_store.clear();
+                        self.bayes_irf_sets.clear();
+                        self.active_irf_key = None;
+                        self.active_irf_file = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -1799,7 +1886,14 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_choice_model = None;
+                self.last_dsge = None;
                 self.last_erm = None;
+                self.named_graphs.clear();
+                self.irf_store.clear();
+                self.bayes_irf_sets.clear();
+                self.active_irf_key = None;
+                self.active_irf_file = None;
                 self.panel_var = None;
                 self.time_var = None;
                 for name in self.ado_loaded_programs.drain() {
@@ -1828,6 +1922,8 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_choice_model = None;
+                self.last_dsge = None;
                 self.last_erm = None;
                 Ok(Flow::Normal)
             }
@@ -2934,6 +3030,18 @@ impl Interpreter {
             }
             "var" => {
                 self.exec_var(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsge" => {
+                self.exec_dsge(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsgenl" => {
+                self.exec_dsgenl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irf" => {
+                self.exec_irf(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "melogit" => {
@@ -5236,7 +5344,7 @@ impl Interpreter {
         env
     }
 
-    fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
+    pub(super) fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
         let row_count = dataset.row_count();
         let mut mask = vec![true; row_count];
         if let Some(condition) = &qualifiers.condition {

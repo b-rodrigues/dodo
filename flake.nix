@@ -52,12 +52,16 @@
 
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
+            KFAS
             did
             dplyr
+            geigen
             haven
             jsonlite
             mice
+            mlogit
             mvtnorm
+            numDeriv
             sampleSelection
             sandwich
             testthat

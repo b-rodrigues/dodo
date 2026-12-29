@@ -1,9 +1,11 @@
 mod bayes;
 mod bma;
+mod choice;
 mod completions;
 mod config;
 mod dataset;
 mod distributions;
+mod dsge;
 mod erm;
 mod errors;
 mod expression;

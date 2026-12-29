@@ -4367,6 +4367,8 @@ impl Interpreter {
                     regression: self.last_regression.clone(),
                     e_sample: Some(full_mask.clone()),
                     bayes: None,
+                    choice_model: None,
+                    dsge: None,
                     erm: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
