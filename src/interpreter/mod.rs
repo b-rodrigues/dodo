@@ -4877,6 +4877,12 @@ impl Interpreter {
                 self.exec_rocplot(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "h2o" | "h2oframe" | "_h2oframe" | "h2oml" | "h2omlest" | "h2omlestat"
+            | "h2omlexplore" | "h2omlgof" | "h2omlgraph" | "h2omlpostestframe"
+            | "h2omlselect" | "h2omltree" => Err(rc_err(
+                199,
+                "Machine Learning using H2O is currently not implemented in Dodo",
+            )),
             "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
                     if !quiet {
