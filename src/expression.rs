@@ -1542,9 +1542,11 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
             let map = if *is_se { env.se_coefs } else { env.b_coefs };
             // Normalize Stata `/eqname` shorthand (e.g. `_b[/atanrho]`) to `eqname:_cons`.
             let raw_term = term.trim();
-            let slash_norm = raw_term
-                .strip_prefix('/')
-                .map(|eq| format!("{eq}:_cons"));
+            let slash_norm = if !raw_term.contains(':') && !raw_term.contains('#') {
+                raw_term.strip_prefix('/').map(|eq| format!("{eq}:_cons"))
+            } else {
+                None
+            };
             let lookup = slash_norm.as_deref().unwrap_or(raw_term);
             let canon_target = canonicalize_est_term(lookup);
             let val = map.and_then(|m| {
@@ -7900,7 +7902,25 @@ pub(crate) fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
 }
 
 fn canonicalize_est_term(term: &str) -> Vec<String> {
-    let mut parts: Vec<String> = term
+    let trimmed_term = term.trim();
+    let (eq_opt, body) = if let Some((eq, rest)) = trimmed_term.split_once(':') {
+        (Some(eq.trim().to_ascii_lowercase()), rest.trim())
+    } else if let Some(rest) = trimmed_term.strip_prefix('[') {
+        if let Some((eq, body)) = rest.split_once(']') {
+            (Some(eq.trim().to_ascii_lowercase()), body.trim())
+        } else {
+            (None, trimmed_term)
+        }
+    } else if trimmed_term.starts_with('/') {
+        if let Some((eq, body)) = trimmed_term.split_once('#') {
+            (Some(eq.trim().to_ascii_lowercase()), body.trim())
+        } else {
+            (None, trimmed_term)
+        }
+    } else {
+        (None, trimmed_term)
+    };
+    let mut parts: Vec<String> = body
         .split('#')
         .filter(|s| !s.is_empty())
         .map(|part| {
@@ -7909,10 +7929,24 @@ fn canonicalize_est_term(term: &str) -> Vec<String> {
                 .strip_prefix("c.")
                 .or_else(|| trimmed.strip_prefix("C."))
                 .unwrap_or(trimmed);
-            stripped.to_ascii_lowercase()
+            let low = stripped.to_ascii_lowercase();
+            // Normalize Stata base-level aliases (e.g., 1bn.Class -> 1.Class, 0b.sex -> 0.sex)
+            if let Some((lvl, var)) = low.split_once('.') {
+                let norm_lvl = lvl
+                    .strip_suffix("bn")
+                    .or_else(|| lvl.strip_suffix('b'))
+                    .unwrap_or(lvl);
+                if !norm_lvl.is_empty() && norm_lvl.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+                    return format!("{norm_lvl}.{var}");
+                }
+            }
+            low
         })
         .collect();
     parts.sort();
+    if let Some(eq) = eq_opt {
+        parts.insert(0, format!("@{eq}:"));
+    }
     parts
 }
 

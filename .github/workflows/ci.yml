@@ -211,3 +211,29 @@ jobs:
             stata-press-r19-manual-dsge-data-
       - name: Run Stata DSGE Reference Manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-dsge/runner.R'
+
+  manual-fmm:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release
+      - name: Mark release binary executable
+        run: chmod +x target/release/dodo
+      - name: Cache Stata Press FMM manual example datasets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-fmm/data
+          key: stata-press-r19-manual-fmm-data-${{ hashFiles('tests/r/manual-fmm/test-*.R', 'tests/r/manual-fmm/helper-manual.R') }}
+          restore-keys: |
+            stata-press-r19-manual-fmm-data-
+      - name: Run Stata Finite Mixture Models manual example tests
+        run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-fmm/runner.R'

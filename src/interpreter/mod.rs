@@ -60,6 +60,7 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod fmm_cmds;
 mod dsge_cmds;
 mod irf_cmds;
 mod bayes_cmds;
@@ -287,6 +288,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) fmm: Option<crate::fmm::FmmResult>,
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
@@ -433,6 +435,7 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_fmm: Option<crate::fmm::FmmResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
     svy_design: Option<SvyDesign>,
@@ -443,6 +446,7 @@ pub struct Interpreter {
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
     stored_eclass: HashMap<String, StoredEclass>,
+    stored_eclass_order: Vec<String>,
     held_eclass: HashMap<String, Option<StoredEclass>>,
     held_restore_stack: Vec<Vec<String>>,
     postfiles: HashMap<String, PostFileHandle>,
@@ -577,6 +581,7 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_fmm: None,
             last_choice_model: None,
             last_erm: None,
             svy_design: None,
@@ -591,6 +596,7 @@ impl Interpreter {
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
             stored_eclass: HashMap::new(),
+            stored_eclass_order: Vec::new(),
             held_eclass: HashMap::new(),
             held_restore_stack: Vec::new(),
             postfiles: HashMap::new(),
@@ -1823,6 +1829,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_fmm = None;
                         self.last_dsge = None;
                         self.last_erm = None;
                     }
@@ -1852,6 +1859,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_fmm = None;
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
@@ -1898,6 +1906,7 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_fmm = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
@@ -1934,6 +1943,7 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_fmm = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
@@ -2677,6 +2687,22 @@ impl Interpreter {
             }
             "bayesvarstable" => {
                 self.exec_bayesvarstable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm" => {
+                self.exec_fmm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm:" => {
+                self.exec_fmm(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm," => {
+                self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lcstats" => {
+                self.exec_lcstats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "bayesfcast" => {

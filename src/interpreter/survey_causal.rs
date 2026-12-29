@@ -817,9 +817,18 @@ impl Interpreter {
             .svy_design
             .clone()
             .ok_or_else(|| "data not set up for svy, use svyset".to_string())?;
-        let (prefix_part, after_colon) = match rest.split_once(':') {
-            Some((lhs, rhs)) => (lhs.trim(), rhs.trim()),
-            None => ("", rest.trim()),
+        let (prefix_part, after_colon) = {
+            let t = rest.trim();
+            let (first_tok, _) = split_word(t);
+            let fl = first_tok.to_ascii_lowercase();
+            if matches!(fl.as_str(), "fmm" | "fmm:" | "fmm,") {
+                ("", t)
+            } else {
+                match t.split_once(':') {
+                    Some((lhs, rhs)) => (lhs.trim(), rhs.trim()),
+                    None => ("", t),
+                }
+            }
         };
 
         // Parse optional svy prefix options, e.g. subpop(varname [if exp]) or or/eform
@@ -900,6 +909,35 @@ impl Interpreter {
 
         let (subcmd, subrest) = split_word(after_colon);
         let low = subcmd.to_ascii_lowercase();
+        if matches!(low.as_str(), "fmm" | "fmm:" | "fmm,") {
+            let fmm_rest = if low == "fmm:" {
+                format!(": {subrest}")
+            } else if low == "fmm," {
+                format!(", {subrest}")
+            } else {
+                subrest.to_string()
+            };
+            let (subpop_base, sm_opt) = if subpop_expr.is_some() {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut base = vec![true; ds.row_count()];
+                let sm = compute_subpop(self, ds, &mut base)?;
+                (Some(base), sm)
+            } else {
+                (None, None)
+            };
+            return self.exec_fmm_svy(
+                &fmm_rest,
+                design.psu.as_deref(),
+                design.strata.as_deref(),
+                design.pweight.as_deref(),
+                subpop_base.as_deref(),
+                sm_opt.as_deref(),
+                quiet,
+            );
+        }
         if matches!(low.as_str(), "regress" | "reg" | "regr" | "regre" | "regres") {
             let (main, _opts) = split_comma(subrest);
             let (varlist_str, qualifiers) = split_qualifiers(main)?;

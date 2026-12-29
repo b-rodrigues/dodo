@@ -9,6 +9,7 @@ mod dsge;
 mod erm;
 mod errors;
 mod expression;
+mod fmm;
 mod graphics;
 mod gs;
 mod help;

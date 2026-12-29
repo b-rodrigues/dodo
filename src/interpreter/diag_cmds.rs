@@ -1613,11 +1613,13 @@ impl Interpreter {
             gopts.series_styles = vec![
                 crate::graphics::SeriesStyle {
                     color: Some("#90353b".to_string()),
+                    fill_opacity: None,
                     dasharray: None,
                     stroke_width: Some(1.5),
                 },
                 crate::graphics::SeriesStyle {
                     color: Some("#1a476f".to_string()),
+                    fill_opacity: None,
                     dasharray: None,
                     stroke_width: Some(1.0),
                 },

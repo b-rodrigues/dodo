@@ -22,6 +22,11 @@ type EstRowsStat = (String, f64, f64, f64, f64, f64, f64, f64, f64);
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.last_fmm.is_some()
+        {
+            return self.exec_fmm_margins(rest, quiet);
+        }
         if matches!(
             self.e_results.get("cmd"),
             Some(Cell::String(c)) if matches!(
@@ -6031,9 +6036,14 @@ impl Interpreter {
             return Ok(());
         }
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
+        let is_fmm = matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.last_fmm.is_some();
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
-            if !cmd.is_empty() && !matches!(cmd.as_str(), "regress_estat") {
+            if !cmd.is_empty()
+                && !matches!(cmd.as_str(), "regress_estat")
+                && !(is_fmm && cmd == "gsem_estat")
+            {
                 let line = format!("{cmd} {}", rest.trim());
                 self.exec_command_line(&line, quiet)?;
                 return Ok(());
@@ -6046,6 +6056,26 @@ impl Interpreter {
         } else {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
+        if is_fmm {
+            match sub.to_ascii_lowercase().as_str() {
+                "eform" | "efor" | "efo" => return self.exec_fmm_estat_eform(&full_after, quiet),
+                "lcmean" | "lcmea" | "lcm" => return self.exec_fmm_estat_lcmean(&full_after, quiet),
+                "lcprob" | "lcpro" | "lcp" => return self.exec_fmm_estat_lcprob(&full_after, quiet),
+                _ => {}
+            }
+        } else if matches!(
+            sub.to_ascii_lowercase().as_str(),
+            "lcmean" | "lcmea" | "lcm" | "lcprob" | "lcpro" | "lcp"
+        ) {
+            return if self.e_results.is_empty() {
+                Err(rc_err(301, "last estimates not found"))
+            } else {
+                Err(rc_err(
+                    321,
+                    format!("estat {sub} is not valid after current estimation results"),
+                ))
+            };
+        }
         match sub.to_ascii_lowercase().as_str() {
             "policy" | "pol" | "poli" | "polic" => {
                 if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
@@ -8030,6 +8060,11 @@ impl Interpreter {
         }
         if atequations && equation_opt.is_some() {
             return Err(rc_err(198, "equation() and atequations may not be combined"));
+        }
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.exec_fmm_contrast(main, equation_opt.as_deref(), quiet)?
+        {
+            return Ok(());
         }
         let _ = (opt_wald, opt_ci);
         let mctitle = match mcompare_method.as_str() {
@@ -15465,6 +15500,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
+            && self.last_fmm.is_some()
+        {
+            return self.exec_fmm_predict(rest);
+        }
         if matches!(
             self.e_results.get("cmd"),
             Some(Cell::String(c)) if matches!(
@@ -18129,6 +18169,8 @@ impl Interpreter {
                     self.stored_estimates.insert(name.to_string(), reg);
                 }
                 self.stored_eclass.insert(name.to_string(), snap);
+                self.stored_eclass_order.retain(|n| n != name);
+                self.stored_eclass_order.push(name.to_string());
                 Ok(())
             }
             "restore" | "res" => {
@@ -18155,6 +18197,7 @@ impl Interpreter {
                     let keys: Vec<String> = self.stored_estimates.keys().cloned().collect();
                     self.stored_estimates.clear();
                     self.stored_eclass.clear();
+                    self.stored_eclass_order.clear();
                     self.held_estimates.clear();
                     self.held_eclass.clear();
                     for frame in &mut self.held_restore_stack {
@@ -18169,6 +18212,7 @@ impl Interpreter {
                     for name in split_names(target) {
                         self.stored_estimates.remove(&name);
                         self.stored_eclass.remove(&name);
+                        self.stored_eclass_order.retain(|n| n != &name);
                         self.held_estimates.remove(&name);
                         self.held_eclass.remove(&name);
                         for frame in &mut self.held_restore_stack {
@@ -18187,6 +18231,7 @@ impl Interpreter {
                 let keys: Vec<String> = self.stored_estimates.keys().cloned().collect();
                 self.stored_estimates.clear();
                 self.stored_eclass.clear();
+                self.stored_eclass_order.clear();
                 self.held_estimates.clear();
                 self.held_eclass.clear();
                 for frame in &mut self.held_restore_stack {
@@ -18284,6 +18329,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            fmm: None,
                             choice_model: None,
                             dsge: None,
                             erm: None,
@@ -18770,6 +18816,8 @@ impl Interpreter {
                     }
                     if let Some(s) = snap {
                         self.stored_eclass.insert(name.to_string(), s);
+                        self.stored_eclass_order.retain(|n| n != name);
+                        self.stored_eclass_order.push(name.to_string());
                     }
                 } else {
                     self.held_estimates.insert(name.to_string(), saved);
@@ -19116,6 +19164,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                fmm: None,
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
@@ -19395,6 +19444,14 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            fmm: if matches!(
+                self.e_results.get("cmd2"),
+                Some(Cell::String(s)) if s == "fmm"
+            ) {
+                self.last_fmm.clone()
+            } else {
+                None
+            },
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
@@ -19409,6 +19466,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_fmm = snap.fmm;
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
@@ -19425,6 +19483,8 @@ struct SterEntry {
     scalars: Vec<(String, String)>,
     strings: Vec<(String, String)>,
     matrices: Vec<SterMatrix>,
+    #[serde(default)]
+    fmm: Option<toml::Value>,
     #[serde(default)]
     erm: Option<crate::erm::SterErm>,
 }
@@ -19482,6 +19542,7 @@ impl SterEntry {
             scalars,
             strings,
             matrices,
+            fmm: snap.fmm.as_ref().and_then(|f| toml::Value::try_from(f).ok()),
             erm: snap.erm.as_ref().map(crate::erm::SterErm::from),
         }
     }
@@ -19520,14 +19581,27 @@ impl SterEntry {
             m.col_eqs = sm.col_eqs.clone();
             e_matrices.insert(sm.name.clone(), m);
         }
+        let restored_fmm: Option<crate::fmm::FmmResult> = self
+            .fmm
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok());
         let erm_model: Option<crate::erm::ErmFittedModel> = self.erm.clone().map(Into::into);
-        let (regression, b_coefs, se_coefs) = if let Some(ref em) = erm_model {
+        let (b_coefs, se_coefs, regression, e_sample, fmm) = if let Some(fmm_res) = restored_fmm {
+            let (bm, sm, reg) = super::fmm_cmds::build_fmm_postest_state(&fmm_res, &e_results);
+            (
+                Some(bm),
+                Some(sm),
+                Some(reg),
+                Some(fmm_res.sample_mask.clone()),
+                Some(fmm_res),
+            )
+        } else if let Some(ref em) = erm_model {
             let comp = super::erm_cmds::build_companion_regression(em);
             let bc = comp.coef_map();
             let sc = comp.se_map();
-            (Some(comp), Some(bc), Some(sc))
+            (Some(bc), Some(sc), Some(comp), None, None)
         } else {
-            (None, None, None)
+            (None, None, None, None, None)
         };
         StoredEclass {
             e_results,
@@ -19535,8 +19609,9 @@ impl SterEntry {
             b_coefs,
             se_coefs,
             regression,
-            e_sample: None,
+            e_sample,
             bayes: None,
+            fmm,
             choice_model: None,
             dsge: None,
             erm: erm_model,
