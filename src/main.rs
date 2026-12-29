@@ -21,6 +21,7 @@ mod lexer;
 mod mata;
 mod matrix;
 mod mi;
+mod output;
 mod pkg;
 mod regression;
 mod repl;
@@ -131,6 +132,21 @@ enum Commands {
         /// Print total elapsed execution time to stderr
         #[arg(long)]
         timing: bool,
+        /// Tee a plain-text transcript (commands, output, errors) to <script>.log (or dodo.log for -e / -)
+        #[arg(long, conflicts_with = "no_log")]
+        log: bool,
+        /// Tee a plain-text transcript to an explicit file path
+        #[arg(long, value_name = "FILE", conflicts_with = "no_log")]
+        log_file: Option<PathBuf>,
+        /// Append to the CLI tee log instead of overwriting (implies --log when no log file is configured)
+        #[arg(long, conflicts_with = "no_log")]
+        log_append: bool,
+        /// Disable CLI tee logging even if enabled in dodo-config.toml
+        #[arg(long)]
+        no_log: bool,
+        /// Skip automatic profile.do startup loading
+        #[arg(long)]
+        no_profile: bool,
     },
     /// Start an interactive Stata REPL session
     Repl {
@@ -164,6 +180,9 @@ enum Commands {
         /// Custom path for persistent REPL history (defaults to $DODO_HISTORY_FILE or ~/.dodo_history)
         #[arg(long)]
         history: Option<PathBuf>,
+        /// Skip automatic profile.do startup loading
+        #[arg(long)]
+        no_profile: bool,
     },
     /// Manage community packages declared in dodo-config.toml
     Pkg {
@@ -288,6 +307,11 @@ struct RunArgs {
     max_loop_iters: Option<usize>,
     timeout_secs: Option<u64>,
     timing: bool,
+    log: bool,
+    log_file: Option<PathBuf>,
+    log_append: bool,
+    no_log: bool,
+    no_profile: bool,
     no_color: bool,
 }
 
@@ -321,6 +345,7 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
         .or(cfg.runtime.max_loop_iters)
         .unwrap_or(1_000_000);
     let eff_timeout_secs = args.timeout_secs.or(cfg.runtime.timeout_secs);
+    let eff_no_profile = args.no_profile || cfg.runtime.no_profile.unwrap_or(false);
 
     let resolved_workdir = match args.workdir {
         Some(path) if path.is_absolute() => path,
@@ -355,17 +380,18 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
         max_loop_iters: eff_max_loop_iters,
         timeout_secs: eff_timeout_secs,
         adopath,
+        no_profile: eff_no_profile,
     });
 
-    let t0 = Instant::now();
-    let res = if let Some(snippet) = args.execute {
-        interpreter.exec_snippet(&snippet).map(|_| ())
+    enum RunTarget {
+        Snippet(String),
+        Stdin,
+        Script(PathBuf),
+    }
+    let target = if let Some(snippet) = args.execute {
+        RunTarget::Snippet(snippet)
     } else if args.script.as_deref() == Some(std::path::Path::new("-")) {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("failed to read stdin: {e}"))?;
-        interpreter.exec_snippet(&buf).map(|_| ())
+        RunTarget::Stdin
     } else {
         let script_path = match args.script {
             Some(s) if s.is_absolute() => s,
@@ -383,8 +409,55 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
                 }
             },
         };
-        interpreter.run_file(&script_path)
+        RunTarget::Script(script_path)
     };
+
+    let derive_default_log = || -> PathBuf {
+        match &target {
+            RunTarget::Script(p) => {
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("dodo");
+                PathBuf::from(format!("{stem}.log"))
+            }
+            RunTarget::Snippet(_) | RunTarget::Stdin => PathBuf::from("dodo.log"),
+        }
+    };
+    let tee_target = if args.no_log {
+        None
+    } else if let Some(p) = args.log_file {
+        Some(p)
+    } else if args.log {
+        Some(derive_default_log())
+    } else if let Some(cfg_file) = cfg.runtime.log_file {
+        Some(PathBuf::from(cfg_file))
+    } else if cfg.runtime.log.unwrap_or(false) || args.log_append {
+        Some(derive_default_log())
+    } else {
+        None
+    };
+
+    if let Some(ref tee_path) = tee_target {
+        interpreter.start_tee_log(&tee_path.to_string_lossy(), args.log_append)?;
+    }
+
+    let t0 = Instant::now();
+    let deadline_armed = interpreter.begin_timeout_budget();
+    let res = interpreter.run_profile().and_then(|_| match target {
+        RunTarget::Snippet(snippet) => interpreter.exec_snippet(&snippet).map(|_| ()),
+        RunTarget::Stdin => {
+            let mut buf = String::new();
+            io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("failed to read stdin: {e}"))?;
+            interpreter.exec_snippet(&buf).map(|_| ())
+        }
+        RunTarget::Script(script_path) => interpreter.run_file(&script_path),
+    });
+    interpreter.end_timeout_budget(deadline_armed);
+
+    if let Err(ref err) = res {
+        interpreter.log_error(err);
+    }
+    interpreter.finish_tee_log();
 
     if args.timing {
         print_elapsed(
@@ -408,6 +481,7 @@ struct ReplLaunchOptions {
     timing: bool,
     execute: Option<String>,
     history: Option<PathBuf>,
+    no_profile: bool,
 }
 
 fn start_repl(opts: ReplLaunchOptions) -> Result<(), String> {
@@ -423,6 +497,7 @@ fn start_repl(opts: ReplLaunchOptions) -> Result<(), String> {
         timing,
         execute,
         history,
+        no_profile,
     } = opts;
     let invocation_dir = env::current_dir().map_err(|err| format!("current directory: {err}"))?;
     let loaded_cfg = load_config(config, workdir.as_deref(), &invocation_dir)?;
@@ -482,6 +557,7 @@ fn start_repl(opts: ReplLaunchOptions) -> Result<(), String> {
         max_loop_iters: cfg.runtime.max_loop_iters.unwrap_or(1_000_000),
         timeout_secs: None,
         adopath,
+        no_profile: framed || no_profile || cfg.runtime.no_profile.unwrap_or(false),
     });
 
     if framed {
@@ -544,6 +620,11 @@ fn run_cli() -> Result<(), (String, i32)> {
             max_loop_iters: None,
             timeout_secs: None,
             timing: false,
+            log: false,
+            log_file: None,
+            log_append: false,
+            no_log: false,
+            no_profile: false,
             no_color,
         })
         .map_err(|e| (e, 1));
@@ -563,6 +644,7 @@ fn run_cli() -> Result<(), (String, i32)> {
                 timing: false,
                 execute: None,
                 history: None,
+                no_profile: false,
             })
             .map_err(|e| (e, 1));
         }
@@ -638,6 +720,11 @@ fn run_cli() -> Result<(), (String, i32)> {
             max_loop_iters,
             timeout_secs,
             timing,
+            log,
+            log_file,
+            log_append,
+            no_log,
+            no_profile,
         } => {
             execute_run(RunArgs {
                 script,
@@ -654,6 +741,11 @@ fn run_cli() -> Result<(), (String, i32)> {
                 max_loop_iters,
                 timeout_secs,
                 timing,
+                log,
+                log_file,
+                log_append,
+                no_log,
+                no_profile,
                 no_color,
             })
             .map_err(|e| (e, 1))?;
@@ -669,6 +761,7 @@ fn run_cli() -> Result<(), (String, i32)> {
             timing,
             execute,
             history,
+            no_profile,
         } => {
             start_repl(ReplLaunchOptions {
                 config,
@@ -682,6 +775,7 @@ fn run_cli() -> Result<(), (String, i32)> {
                 timing,
                 execute,
                 history,
+                no_profile,
             })
             .map_err(|e| (e, 1))?;
         }
@@ -884,6 +978,7 @@ fn run_framed_repl(interp: &mut Interpreter) -> Result<(), String> {
                         }
                     }
                     Err(err) => {
+                        interp.log_error(&err);
                         let rc = crate::errors::error_to_rc(&err);
                         let msg = escape_frame_field(&crate::errors::strip_rc(&err));
                         writeln!(stdout, "__DODO_END__ {token} err exit=0 rc={rc} msg={msg}")

@@ -30,6 +30,11 @@ const RUN_FLAGS: &[&str] = &[
     "--max-loop-iters",
     "--timeout-secs",
     "--timing",
+    "--log",
+    "--log-file",
+    "--log-append",
+    "--no-log",
+    "--no-profile",
     "--no-color",
     "--help",
 ];
@@ -42,6 +47,7 @@ const REPL_FLAGS: &[&str] = &[
     "--framed",
     "--no-banner",
     "--no-color",
+    "--no-profile",
     "--timing",
     "--execute",
     "-e",
@@ -85,7 +91,7 @@ fn generate_bash(topics: &str) -> String {
     local i
     for ((i=1; i<cword; i++)); do
         case "${{words[i]}}" in
-            -e|--execute|--config|--workdir|--username|--stata-version|--max-obs|--max-loop-iters|--timeout-secs|--name|--history|--search|-s)
+            -e|--execute|--config|--workdir|--username|--stata-version|--max-obs|--max-loop-iters|--timeout-secs|--log-file|--name|--history|--search|-s)
                 ((i++))
                 ;;
             -*)
@@ -99,7 +105,7 @@ fn generate_bash(topics: &str) -> String {
     done
 
     case "$prev" in
-        --config|--history)
+        --config|--history|--log-file)
             COMPREPLY=( $(compgen -f -- "$cur") )
             return
             ;;
@@ -226,6 +232,11 @@ _dodo() {{
                         '--max-loop-iters[Maximum iterations for while loops]:iters:' \
                         '--timeout-secs[Wall-clock timeout in seconds]:secs:' \
                         '--timing[Print total elapsed execution time]' \
+                        '--log[Tee plain-text transcript to <script>.log]' \
+                        '--log-file[Tee plain-text transcript to explicit file]:file:_files' \
+                        '--log-append[Append to tee log instead of overwriting]' \
+                        '--no-log[Disable tee logging even if enabled in config]' \
+                        '--no-profile[Skip automatic profile.do startup loading]' \
                         '--no-color[Disable ANSI colors]' \
                         '*:script:_files -g "*.do"'
                     ;;
@@ -239,6 +250,7 @@ _dodo() {{
                         '--framed[Use framed protocol for programmatic clients]' \
                         '--no-banner[Suppress startup banner]' \
                         '--no-color[Disable ANSI colors and syntax highlighting]' \
+                        '--no-profile[Skip automatic profile.do startup loading]' \
                         '--timing[Show elapsed time after each command]' \
                         '(-e --execute)'{{-e,--execute}}'[Run initial snippet before interactive prompt]:code:' \
                         '--history[Custom history file path]:file:_files'
@@ -320,6 +332,11 @@ complete -c dodo -n '__fish_seen_subcommand_from run' -l max-obs -x -d 'Maximum 
 complete -c dodo -n '__fish_seen_subcommand_from run' -l max-loop-iters -x -d 'Maximum while-loop iterations'
 complete -c dodo -n '__fish_seen_subcommand_from run' -l timeout-secs -x -d 'Timeout in seconds'
 complete -c dodo -n '__fish_seen_subcommand_from run' -l timing -d 'Print elapsed execution time'
+complete -c dodo -n '__fish_seen_subcommand_from run' -l log -d 'Tee plain-text transcript to <script>.log'
+complete -c dodo -n '__fish_seen_subcommand_from run' -l log-file -r -d 'Tee plain-text transcript to file'
+complete -c dodo -n '__fish_seen_subcommand_from run' -l log-append -d 'Append to tee log'
+complete -c dodo -n '__fish_seen_subcommand_from run' -l no-log -d 'Disable tee logging'
+complete -c dodo -n '__fish_seen_subcommand_from run' -l no-profile -d 'Skip profile.do startup loading'
 complete -c dodo -n '__fish_seen_subcommand_from run' -l no-color -d 'Disable ANSI colors'
 
 # repl
@@ -331,6 +348,7 @@ complete -c dodo -n '__fish_seen_subcommand_from repl' -l sandbox -d 'Restrict f
 complete -c dodo -n '__fish_seen_subcommand_from repl' -l framed -d 'Use framed line protocol'
 complete -c dodo -n '__fish_seen_subcommand_from repl' -l no-banner -d 'Suppress startup banner'
 complete -c dodo -n '__fish_seen_subcommand_from repl' -l no-color -d 'Disable ANSI colors'
+complete -c dodo -n '__fish_seen_subcommand_from repl' -l no-profile -d 'Skip profile.do startup loading'
 complete -c dodo -n '__fish_seen_subcommand_from repl' -l timing -d 'Show elapsed time per command'
 complete -c dodo -n '__fish_seen_subcommand_from repl' -s e -l execute -x -d 'Run initial snippet'
 complete -c dodo -n '__fish_seen_subcommand_from repl' -l history -r -d 'Custom history file path'

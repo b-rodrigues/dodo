@@ -7,6 +7,7 @@ use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::Cell;
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::expression::format_with_stata_fmt_in_dir;
 use crate::matrix::StataMatrix;
 use crate::ts_models::{

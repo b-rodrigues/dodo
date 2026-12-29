@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 use super::extra_est::{
     eval_bspline_basis, eval_nl_rhs_for_rows, predict_mprobit_prob, predict_slogit_prob,
 };

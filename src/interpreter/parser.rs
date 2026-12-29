@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::println;
 
 
 pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
@@ -97,11 +98,52 @@ pub(super) fn parse_statements(
     inside_block: bool,
     depth: usize,
 ) -> Result<Vec<Stmt>, String> {
+    parse_statements_inner(lines, index, inside_block, depth, false)
+}
+
+pub(super) type SpannedStmts = (Vec<Stmt>, std::ops::Range<usize>);
+
+pub(super) fn parse_top_level_with_spans(
+    lines: &[String],
+) -> Result<Vec<SpannedStmts>, String> {
+    let mut index = 0usize;
+    let mut out = Vec::new();
+    while index < lines.len() {
+        while index < lines.len() && lines[index].trim().is_empty() {
+            index += 1;
+        }
+        if index >= lines.len() {
+            break;
+        }
+        let start = index;
+        let stmts = parse_statements_inner(lines, &mut index, false, 0, true)?;
+        if index == start {
+            index += 1;
+        }
+        let end = index;
+        if !stmts.is_empty() {
+            out.push((stmts, start..end));
+        }
+    }
+    Ok(out)
+}
+
+fn parse_statements_inner(
+    lines: &[String],
+    index: &mut usize,
+    inside_block: bool,
+    depth: usize,
+    single: bool,
+) -> Result<Vec<Stmt>, String> {
     if depth > MAX_NESTING_DEPTH {
         return Err(format!("if block nesting limit ({MAX_NESTING_DEPTH}) exceeded"));
     }
     let mut statements = Vec::new();
+    let mut consumed_empty_block = false;
     while *index < lines.len() {
+        if single && (!statements.is_empty() || consumed_empty_block) {
+            return Ok(statements);
+        }
         let line = lines[*index].trim().to_string();
         if line.is_empty() {
             *index += 1;
@@ -322,6 +364,7 @@ pub(super) fn parse_statements(
             *index += 1;
             let body = parse_statements(lines, index, true, depth + 1)?;
             statements.extend(body);
+            consumed_empty_block = true;
             continue;
         }
         if line.starts_with("while ") && line.ends_with('{') {
@@ -5327,6 +5370,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "loc"
             | "local"
             | "log"
+            | "cmdlog"
             | "logit"
             | "loneway"
             | "joinby"

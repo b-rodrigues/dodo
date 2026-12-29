@@ -12,6 +12,7 @@ use dta::stata::dta::variable_type::VariableType;
 
 use crate::dataset::{Cell, Dataset, VariableMeta};
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::graphics::{parse_stata_color, parse_stata_lpattern, parse_stata_lwidth};
 use crate::irt::{
     build_r_table_data, eval_instance_bcc, eval_instance_expected_score, eval_instance_info,
@@ -3465,7 +3466,7 @@ impl Interpreter {
             let y = title_h + (r as f64) * ph;
             let vb = extract_svg_viewbox(p_svg);
             let raw_cleaned = strip_outer_svg_tag(p_svg);
-            let cleaned = super::graphics_cmd::scope_svg_ids(&raw_cleaned, &format!("gc{idx}_"));
+            let cleaned = super::graphics_cmd::scope_svg_ids(raw_cleaned, &format!("gc{idx}_"));
             svg.push_str(&format!(
                 "<svg x=\"{x:.1}\" y=\"{y:.1}\" width=\"{pw:.1}\" height=\"{ph:.1}\" viewBox=\"{vb}\" preserveAspectRatio=\"xMidYMid meet\">\n{cleaned}\n</svg>\n"
             ));

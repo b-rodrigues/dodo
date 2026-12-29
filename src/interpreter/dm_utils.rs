@@ -18,6 +18,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::*;
+use crate::output::{print, println};
 
 /// POSIX 1003.2 CRC-32 lookup table (MSB-first, polynomial 0x04C11DB7).
 const fn build_posix_crc32_table() -> [u32; 256] {

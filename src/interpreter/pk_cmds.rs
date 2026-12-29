@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::*;
+use crate::output::{print, println};
 
 type FactorCodeMaps = Result<(HashMap<String, Vec<String>>, HashMap<String, Vec<usize>>), String>;
 

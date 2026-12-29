@@ -18,6 +18,10 @@ suppressPackageStartupMessages({
   library(numDeriv)
 })
 
+if (!nzchar(Sys.getenv("DODO_NO_PROFILE"))) {
+  Sys.setenv(DODO_NO_PROFILE = "1")
+}
+
 # Extract the value of a `display "TAG=value"` line emitted by Dodo.
 manual_tag <- function(res, tag) {
   lines <- grep(paste0("^", tag, "="), res$lines, value = TRUE)

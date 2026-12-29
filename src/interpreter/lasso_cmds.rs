@@ -5,6 +5,7 @@ use std::path::Path;
 use dta::stata::dta::variable_type::VariableType;
 use crate::dataset::{Cell, Dataset};
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::lasso::inference::{pattern_specificity, run_inference, voi_sublasso_label};
 use crate::lasso::plots::{render_coefpath_svg, render_cv_or_bic_svg, XUnits};
 use crate::lasso::selection::{

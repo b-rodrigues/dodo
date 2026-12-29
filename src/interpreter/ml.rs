@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::*;
+use crate::output::print;
 use crate::mata::{
     ascent_direction, is_miss, sym_neg_inv_constrained, Mat, MoptEq, MoptState, Value, MISSING,
 };
@@ -431,12 +432,8 @@ impl Interpreter {
     }
 
     fn ml_emit(&self, text: &str) {
-        print!("{text}");
-        for path in self.open_logs.values() {
-            if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-                use std::io::Write;
-                let _ = f.write_all(text.as_bytes());
-            }
+        if !self.options.quiet {
+            print!("{text}");
         }
     }
 
@@ -3965,6 +3962,7 @@ mod tests {
             max_loop_iters: 100_000,
             timeout_secs: None,
             adopath: Vec::new(),
+            no_profile: false,
         });
         let lines = prepare_lines(src);
         let mut idx = 0;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 use super::coef_table::{fmt_g, fmt_int_commas, fmt_level, lookup_value_label};
 use crate::regression::{
     chi2_sf, expand_rhs_design, f_inv, f_sf, fit_ols, invtukeyprob, invert_matrix, normal_cdf,

@@ -2,6 +2,7 @@
 //! and `predict` after `dsge`/`dsgenl`.
 
 use super::*;
+use crate::output::{print, println};
 use crate::dsge::{
     build_r_table, control_autocov, delta_method_vcov, estimate_dsge, kalman_filter,
     parse_linear_dsge, parse_nonlinear_dsge, split_parenthesized_eqs, ConstraintSystem, DsgeConfig,

@@ -4,6 +4,7 @@
 //! `makespline`, `mkspline`, `linktest`, `lroc`, `lsens`, `roctab`, `roccomp`.
 
 use super::*;
+use crate::output::{print, println};
 use crate::regression::{
     chi2_sf, fit_ols, invert_matrix, jacobi_eigen_symmetric, ln_gamma, normal_cdf, normal_inv_cdf,
     t_two_sided_p,

@@ -2,6 +2,7 @@
 //! Supports: `set`, `create`, `table`, `ctable`, `graph`, `cgraph`, `ograph`, `dir`, `describe`, `drop`.
 
 use super::*;
+use crate::output::println;
 use crate::dsge::{compute_irfs, delta_method_vcov};
 use crate::interpreter::parser::{parse_paren_option, split_comma, split_names, split_option_tokens, split_word};
 use crate::regression::normal_inv_cdf;

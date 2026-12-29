@@ -49,6 +49,11 @@ Common CLI flags:
 | `--max-obs N` | Maximum number of observations allowed (default: `10000000`) |
 | `--max-loop-iters N` | Maximum iterations for a `while` loop (default: `1000000`) |
 | `--timeout-secs N` | Optional wall-clock execution timeout in seconds |
+| `--log` | Tee a plain-text session log to `<script>.log` (or `dodo.log` for `-e`/`-`) while keeping `stdout` output-only |
+| `--log-file FILE` | Tee a plain-text session log to `FILE` (enforces `--sandbox`) |
+| `--log-append` | Append to the session tee log instead of truncating (implies `--log` when no log file is configured) |
+| `--no-log` | Disable session tee logging configured in `dodo-config.toml` |
+| `--no-profile` | Skip automatic `profile.do` startup execution |
 
 ### 2. Set up a project with `dodo-config.toml`
 
@@ -93,6 +98,9 @@ allow_gui_noop = true
 sandbox = false
 max_obs = 10000000
 max_loop_iters = 1000000
+log = false
+# log_file = "output/session.log"
+no_profile = false
 
 [packages]
 # Local .ado directories searched automatically (relative to project root)
@@ -194,7 +202,8 @@ dodo [100x2*]> exit
 
 Flags supported by `dodo repl`: `--config FILE`, `--workdir DIR`,
 `--stata-version 19`, `--allow-gui-noop`, `--sandbox`, `--no-banner`,
-`--no-color`, `--timing`, `-e CODE`, `--history FILE`, and `--framed`.
+`--no-color`, `--timing`, `-e CODE`, `--history FILE`, `--no-profile`, and
+`--framed`.
 
 You can also run inline snippets (`dodo -e "di 2+2"`, `dodo run -e "..."`),
 pipe code from stdin (`dodo run -`), and generate shell completions
@@ -230,6 +239,76 @@ graph export "price_hist.svg", replace
 twoway (scatter mpg weight) (line yhat weight), title("MPG vs Weight")
 graph export "mpg_weight.svg", replace
 ```
+
+### 7. Logging, `cmdlog`, and `profile.do`
+
+Dodo supports Stata-compatible **plain-text** logging in `.do` files and
+`dodo repl`, plus cross-platform CLI tee logging in `dodo run` (full SMCL body
+markup is planned for a later release).
+
+- **Plain-text session logs (`log`):** Use `log using`, `log off`/`on`,
+  `log query`, and `log close` just like in Stata. Concurrent named logs are
+  supported with `name(...)`, and `log close _all` closes every open handle.
+  Customize defaults with `set logtype text`, `set logmsg off`, and
+  `set linesize #`, suppress open/close banners with `nomsg` (or restore them
+  with `msg`), and dump recent buffered output with
+  `translate @Results recovered.txt`.
+
+  ```stata
+  capture log close
+  log using "session.log", text replace
+
+  summarize mpg weight
+  log off
+  * paused output is omitted from the log
+  log on
+  display "resumed"
+
+  log query
+  log close
+  ```
+
+  Use `append` instead of `replace` to continue an existing log file.
+
+- **Command-only logs (`cmdlog`):** Record top-level commands verbatim—without
+  `. ` prompts or output tables—alongside or independently of a full `log`:
+
+  ```stata
+  cmdlog using "commands.txt", replace
+  * ... run commands ...
+  cmdlog off
+  cmdlog on
+  cmdlog close
+  ```
+
+- **Non-interactive CLI tee (`dodo run`):** By default, `dodo run` streams
+  output-only to `stdout` without creating stray `.log` files so it composes
+  cleanly with pipes and redirection. Enable the built-in cross-platform tee
+  (Linux, macOS, Windows) to write a full plain-text transcript (header,
+  `. <cmd>` echoes, output tables, errors, and footer) to disk while keeping
+  `stdout` clean:
+
+  ```sh
+  dodo run analysis.do --log                          # writes analysis.log
+  dodo run analysis.do --log-file output/session.log  # custom path (--sandbox checked)
+  dodo run analysis.do --log-append                   # appends instead of truncating
+  dodo run analysis.do --no-log                       # overrides [runtime] log/log_file
+  ```
+
+  You can also turn tee logging on by default in `dodo-config.toml` via
+  `[runtime]` `log = true` or `log_file = "output/session.log"`.
+
+- **Automatic startup scripts (`profile.do`):** Both `dodo repl` (excluding
+  `--framed`) and `dodo run` execute the first matching `profile.do` once at
+  startup unless `--no-profile` or `DODO_NO_PROFILE=1` is set:
+  1. `DODO_PROFILE` (environment variable; checked against `--sandbox`)
+  2. `<workdir>/profile.do`
+  3. `<adopath>/profile.do` *(skipped under `--sandbox`)*
+  4. `~/.dodo/profile.do` *(skipped under `--sandbox`)*
+  5. `~/profile.do` *(skipped under `--sandbox`)*
+
+See [docs/specs/log.md](docs/specs/log.md) for the full specification,
+supported abbreviations, error codes, and stored `r()` results.
 
 ## Companion R package: `rhea`
 
@@ -329,7 +408,7 @@ Stata 19 workflows end-to-end. The repository currently provides:
   macros, `if`/`else`, `foreach`/`forvalues`/`while`, `by`/`bysort`, `capture`/`_rc`,
   `program`/`syntax`/`args`/`return`/`ereturn`/`sreturn`, `[P] matrix`, `mata:`
   (`st_data`, `st_matrix`, `st_numscalar`, `st_local`, `cross`, `invsym`), `file`,
-  `tokenize`/`gettoken`, `c_local`, `numlist`, `log`, and `version`.
+  `tokenize`/`gettoken`, `c_local`, `numlist`, `log`/`cmdlog`, and `version`.
 
 ### Verification highlights
 

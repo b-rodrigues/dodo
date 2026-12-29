@@ -73,6 +73,12 @@ pub struct EvalEnv<'a> {
     pub frames: Option<&'a HashMap<String, Option<Dataset>>>,
     /// Interpreter-scoped `collect` settings for `c(collect_*)` / `c(*_style)`.
     pub collect_settings: Option<&'a crate::interpreter::table_collect::CollectSettings>,
+    /// Current screen/log line width (`c(linesize)`).
+    pub linesize: usize,
+    /// Current default log format (`c(logtype)`): `"text"` or `"smcl"`.
+    pub logtype: &'a str,
+    /// Whether default log open/close banners are shown (`c(logmsg)`).
+    pub logmsg: bool,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -123,6 +129,9 @@ impl<'a> EvalEnv<'a> {
             filename: "",
             level: 95.0,
             clevel: 95.0,
+            linesize: 80,
+            logtype: "smcl",
+            logmsg: true,
         }
     }
 
@@ -173,6 +182,9 @@ impl<'a> EvalEnv<'a> {
             filename: "",
             level: 95.0,
             clevel: 95.0,
+            linesize: 80,
+            logtype: "smcl",
+            logmsg: true,
         }
     }
 
@@ -231,6 +243,9 @@ impl<'a> EvalEnv<'a> {
             filename: "",
             level: 95.0,
             clevel: 95.0,
+            linesize: 80,
+            logtype: "smcl",
+            logmsg: true,
         }
     }
 
@@ -1519,8 +1534,8 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "born_date" => Ok(Cell::String("15 Apr 2025".to_string())),
                 "bit" => Ok(Cell::Number(64.0)),
                 "rc" => Ok(Cell::Number(env.last_rc as f64)),
-                "current_date" => Ok(Cell::String("24 Dec 2026".to_string())),
-                "current_time" => Ok(Cell::String("12:00:00".to_string())),
+                "current_date" => Ok(Cell::String(crate::output::current_date_stata())),
+                "current_time" => Ok(Cell::String(crate::output::current_time_stata())),
                 "changed" => Ok(Cell::Number(if env.data_changed { 1.0 } else { 0.0 })),
                 "adopath" => {
                     let s = env
@@ -1534,7 +1549,9 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "filename" => Ok(Cell::String(env.filename.to_string())),
                 "filedate" | "sysdir_plus" | "sysdir_personal"
                 | "sysdir_base" | "sysdir_stata" | "sysdir_site" => Ok(Cell::String(String::new())),
-                "linesize" => Ok(Cell::Number(80.0)),
+                "linesize" => Ok(Cell::Number(env.linesize as f64)),
+                "logtype" => Ok(Cell::String(env.logtype.to_string())),
+                "logmsg" => Ok(Cell::String(if env.logmsg { "on" } else { "off" }.to_string())),
                 "processors" | "processors_max" | "processors_lic" | "processors_mach" => {
                     Ok(Cell::Number(1.0))
                 }

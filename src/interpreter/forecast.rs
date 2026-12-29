@@ -6,6 +6,7 @@ use crate::interpreter::options::ParsedOptions;
 use crate::interpreter::parser::{split_comma, split_word};
 use crate::interpreter::Interpreter;
 use crate::matrix::StataMatrix;
+use crate::output::println;
 use crate::regression::FittedRegression;
 use dta::stata::dta::variable_type::VariableType;
 

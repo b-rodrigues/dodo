@@ -5,6 +5,10 @@ suppressPackageStartupMessages({
   library(rhea)
 })
 
+if (!nzchar(Sys.getenv("DODO_NO_PROFILE"))) {
+  Sys.setenv(DODO_NO_PROFILE = "1")
+}
+
 args <- commandArgs(trailingOnly = FALSE)
 file_arg <- grep("^--file=", args, value = TRUE)
 script_path <- if (length(file_arg) > 0) {

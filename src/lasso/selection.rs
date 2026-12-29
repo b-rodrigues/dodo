@@ -1,5 +1,6 @@
 use crate::dataset::Dataset;
 use crate::errors::rc_err;
+use crate::output::println;
 use crate::rng::Mt64;
 
 use super::solver::{
