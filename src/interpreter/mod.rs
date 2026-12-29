@@ -1732,6 +1732,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_erm = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1759,6 +1760,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_erm = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -1797,6 +1799,7 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_erm = None;
                 self.panel_var = None;
                 self.time_var = None;
                 for name in self.ado_loaded_programs.drain() {
@@ -1825,6 +1828,7 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_erm = None;
                 Ok(Flow::Normal)
             }
             "ds" => {

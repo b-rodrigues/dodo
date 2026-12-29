@@ -14,6 +14,8 @@ test_that("ERM manual 015 ermoptions: endogenous, entreat, tobitselect, vce, con
       "constraint define 1 [gpa]income = 0.05",
       "eregress gpa income, endogenous(hsgpa = income i.hscomp) constraints(1)",
       'display "B_INC=" %16.10g _b[gpa:income]',
+      'display "CNS_CHI2=" %16.10g e(chi2)',
+      'display "CNS_DFM=" %12.0f e(df_m)',
       'display "OFF_BEGIN"',
       "generate double offv = 0.1",
       "eregress gpa income, offset(offv) noconstant",
@@ -32,6 +34,8 @@ test_that("ERM manual 015 ermoptions: endogenous, entreat, tobitselect, vce, con
   expect_equal(manual_tag(res, "VCE_OPG"), "opg")
   expect_manual_output_match(res, "90% conf\\. interval")
   expect_manual_num_approx(res, "B_INC", 0.05, tol = 1e-6)
+  expect_true(manual_num(res, "CNS_CHI2") > 0)
+  expect_equal(manual_num(res, "CNS_DFM"), 1)
   expect_equal(manual_tag(res, "OFF_MAC"), "offv")
   expect_equal(manual_tag(res, "TSEL_LL"), "0")
   expect_equal(manual_num(res, "TSEL_NSEL"), 1528)

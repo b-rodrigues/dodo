@@ -56,3 +56,4 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r
 | 018 | predict treatment | <https://www.stata.com/manuals/ermpredicttreatment.pdf> | `pomean`, `te`, `tet`, `tlevel()`, `outlevel()`, multi-newvar | `test-018-predicttreatment.R` | Passing |
 | 019 | Triangularize | <https://www.stata.com/manuals/ermtriangularize.pdf> | Recursive ordering & `r(459)` cycle rejection | `test-019-triangularize.R` | Passing |
 | 020 | R oracle cross-checks | Cross-family verification | `lm`/`glm`/`sandwich`/`mvtnorm`/`sampleSelection` & bivariate-normal MLEs | `test-020-r-oracles.R` | Passing |
+| 021 | Audit regressions | Specification & bug regressions | `fix()`/`base()`, `dydx()`, constraints, `.ster`, weights, `nocutsinteract`, `tobitselect()`, `margins` combos | `test-021-audit-regressions.R` | Passing |

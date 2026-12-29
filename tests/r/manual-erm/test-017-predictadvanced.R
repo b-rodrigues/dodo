@@ -16,8 +16,20 @@ test_that("ERM manual 017 predictadvanced: equation(), fix(), base(), scores, an
       "predict double grad_mean, equation(graduate) mean",
       "predict double grad_xb, equation(graduate) xb",
       "predict double p_fix, fix(hsgpa)",
+      "predict double p_noasf, fixedasf",
       "predict double p_base, base(hsgpa=3)",
+      "predict double p_asf",
       "predict double sc*, scores",
+      "generate double d_fix = abs(p_fix - p_noasf)",
+      "summarize d_fix",
+      'display "D_FIX_MAX=" %16.10g r(max)',
+      "generate double d_base_noasf = abs(p_base - p_noasf)",
+      "summarize d_base_noasf",
+      'display "D_BASE_NOASF=" %16.10g r(max)',
+      "summarize p_base",
+      'display "P_BASE_MEAN=" %16.10g r(mean)',
+      "summarize p_asf",
+      'display "P_ASF_MEAN=" %16.10g r(mean)',
       "summarize hsgpa_hat",
       'display "HSGPA_HAT=" %16.10g r(mean)',
       "generate double d_grad = abs(grad_pr - grad_mean)",
@@ -35,6 +47,10 @@ test_that("ERM manual 017 predictadvanced: equation(), fix(), base(), scores, an
   expect_identical(res$status, 0L, info = res$output)
   expect_true(is.finite(manual_num(res, "HSGPA_HAT")))
   expect_manual_num_approx(res, "D_GRAD_MAX", 0, tol = 1e-8)
+  expect_manual_num_approx(res, "D_FIX_MAX", 0, tol = 1e-10)
+  expect_true(manual_num(res, "D_BASE_NOASF") > 1e-3)
+  expect_true(is.finite(manual_num(res, "P_BASE_MEAN")))
+  expect_true(abs(manual_num(res, "P_BASE_MEAN") - manual_num(res, "P_ASF_MEAN")) > 1e-3)
   expect_equal(manual_num(res, "SC1_N"), 2500)
   expect_manual_num_approx(res, "SC1_MEAN", 0, tol = 1e-3)
   expect_true(manual_num(res, "BAD_RC") != 0)

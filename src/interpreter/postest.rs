@@ -18519,6 +18519,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.last_erm = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -18557,6 +18558,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.last_erm = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -18583,8 +18585,10 @@ impl Interpreter {
                     self.b_coefs = Some(reg.coef_map());
                     self.se_coefs = Some(reg.se_map());
                     self.last_regression = Some(reg);
+                    self.last_erm = None;
                 } else {
                     self.last_regression = None;
+                    self.last_erm = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19152,6 +19156,8 @@ struct SterEntry {
     scalars: Vec<(String, String)>,
     strings: Vec<(String, String)>,
     matrices: Vec<SterMatrix>,
+    #[serde(default)]
+    erm: Option<crate::erm::SterErm>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -19203,7 +19209,12 @@ impl SterEntry {
                 col_eqs: m.col_eqs.clone(),
             });
         }
-        Self { scalars, strings, matrices }
+        Self {
+            scalars,
+            strings,
+            matrices,
+            erm: snap.erm.as_ref().map(crate::erm::SterErm::from),
+        }
     }
 
     fn to_snapshot(&self) -> StoredEclass {
@@ -19248,7 +19259,7 @@ impl SterEntry {
             regression: None,
             e_sample: None,
             bayes: None,
-            erm: None,
+            erm: self.erm.clone().map(Into::into),
         }
     }
 }

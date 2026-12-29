@@ -617,7 +617,7 @@ pub fn truncated_mvn_mean(
 // 2. Model specification types
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ErmCmdKind {
     Eregress,
     XtEregress,
@@ -679,7 +679,7 @@ impl ErmCmdKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ErmEqKind {
     Linear,
     Interval,
@@ -688,7 +688,7 @@ pub enum ErmEqKind {
     TobitSelect,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ErmEqRole {
     Main,
     Endogenous {
@@ -711,7 +711,7 @@ pub enum ErmEqRole {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum BoundSpec {
     Const(f64),
     Col(usize, String),
@@ -729,7 +729,7 @@ impl BoundSpec {
 
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum ErmTerm {
     Const,
     Var(usize),
@@ -775,7 +775,7 @@ impl ErmTerm {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ErmParamDisplay {
     pub eq_name: String,
     pub coef_name: String,
@@ -785,7 +785,7 @@ pub struct ErmParamDisplay {
     pub is_cons: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ErmEqSpec {
     pub name: String,
     pub depvar_col: usize,
@@ -816,7 +816,7 @@ pub struct ErmEqSpec {
     pub rhs_cols: Vec<usize>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ErmTreatmentInfo {
     pub name: String,
     pub col: usize,
@@ -824,7 +824,7 @@ pub struct ErmTreatmentInfo {
     pub eq_idx: Option<usize>, // Index into `equations` if entreat
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ErmPoFactor {
     pub col: usize,
     pub name: String,
@@ -864,7 +864,7 @@ pub struct ErmLinearConstraint {
     pub rhs: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ErmUserParamMeta {
     pub eq_name: String,
     pub coef_name: String,
@@ -943,6 +943,251 @@ pub struct ErmFittedModel {
     pub obs_cluster_ids: Option<Vec<usize>>,
     /// Per-sample-row panel ID (into 0..panels.len())
     pub obs_panel_ids: Option<Vec<usize>>,
+    /// Estimation weights aligned with `sample_rows`
+    pub obs_weights: Vec<f64>,
+    pub wtype: Option<String>,
+    pub wexp: Option<String>,
+    pub ilog: Vec<f64>,
+    pub grad_user: Vec<f64>,
+    /// Linear constraint matrix `[C | r]` stored row-major `(nrows, ncols, data)` where `ncols = n_user + 1`
+    pub cns_mat: Option<(usize, usize, Vec<f64>)>,
+}
+
+/// TOML-safe serialized representation of `ErmFittedModel` for `.ster` files.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SterErm {
+    pub cmd: ErmCmdKind,
+    pub cmdline: String,
+    pub equations: Vec<ErmEqSpec>,
+    pub main_idx: usize,
+    pub treatment: Option<ErmTreatmentInfo>,
+    pub po_factors: Vec<ErmPoFactor>,
+    pub po_var_combos: Vec<Vec<f64>>,
+    pub po_corr_combos: Vec<Vec<f64>>,
+    pub re_eqs: Vec<usize>,
+    pub theta: Vec<f64>,
+    pub v_theta: Vec<Vec<f64>>,
+    pub v_oim_theta: Vec<Vec<f64>>,
+    pub b: Vec<f64>,
+    pub v: Vec<Vec<f64>>,
+    pub v_modelbased: Vec<Vec<f64>>,
+    pub obs_scores_theta: Vec<Vec<f64>>,
+    pub panel_scores_theta: Vec<Vec<f64>>,
+    pub user_meta: Vec<ErmUserParamMeta>,
+    pub sample_rows: Vec<usize>,
+    pub panel_name: Option<String>,
+    pub panels: Vec<Vec<usize>>,
+    pub cluster_name: Option<String>,
+    pub n_clust: Option<usize>,
+    pub n_obs: usize,
+    pub n_selected: Option<usize>,
+    pub n_nonselected: Option<usize>,
+    pub n_uncens: Option<usize>,
+    pub n_left: Option<usize>,
+    pub n_right: Option<usize>,
+    pub n_int: Option<usize>,
+    pub ll: f64,
+    pub chi2: f64,
+    pub df_m: usize,
+    pub p_model: f64,
+    pub rank: usize,
+    pub ic: usize,
+    pub converged: bool,
+    pub vce_name: String,
+    pub vcetype_label: String,
+    pub tri_pts: usize,
+    pub int_pts: usize,
+    pub re_pts: usize,
+    pub re_method: String,
+    pub level: f64,
+    pub tsel_ll: Option<String>,
+    pub tsel_ul: Option<String>,
+    pub sigma_start: usize,
+    pub corr_start: usize,
+    pub re_sigma_start: usize,
+    pub re_corr_start: usize,
+    pub aux_sigma_idx: Vec<i64>,
+    pub main_sigma_idx: Vec<usize>,
+    pub shared_corr_count: usize,
+    pub main_corr_per_combo: usize,
+    pub main_cond_aux: Vec<usize>,
+    pub value_label_maps: Vec<(String, Vec<(i64, String)>)>,
+    pub obs_cluster_ids: Option<Vec<usize>>,
+    pub obs_panel_ids: Option<Vec<usize>>,
+    pub obs_weights: Vec<f64>,
+    pub wtype: Option<String>,
+    pub wexp: Option<String>,
+    pub ilog: Vec<f64>,
+    pub grad_user: Vec<f64>,
+    pub cns_mat: Option<(usize, usize, Vec<f64>)>,
+}
+
+impl From<&ErmFittedModel> for SterErm {
+    fn from(m: &ErmFittedModel) -> Self {
+        let mut vl: Vec<(String, Vec<(i64, String)>)> = m
+            .value_label_maps
+            .iter()
+            .map(|(k, map)| {
+                let mut entries: Vec<(i64, String)> =
+                    map.iter().map(|(&code, lbl)| (code, lbl.clone())).collect();
+                entries.sort_by_key(|(code, _)| *code);
+                (k.clone(), entries)
+            })
+            .collect();
+        vl.sort_by(|a, b| a.0.cmp(&b.0));
+        Self {
+            cmd: m.cmd,
+            cmdline: m.cmdline.clone(),
+            equations: m.equations.clone(),
+            main_idx: m.main_idx,
+            treatment: m.treatment.clone(),
+            po_factors: m.po_factors.clone(),
+            po_var_combos: m.po_var_combos.clone(),
+            po_corr_combos: m.po_corr_combos.clone(),
+            re_eqs: m.re_eqs.clone(),
+            theta: m.theta.clone(),
+            v_theta: m.v_theta.clone(),
+            v_oim_theta: m.v_oim_theta.clone(),
+            b: m.b.clone(),
+            v: m.v.clone(),
+            v_modelbased: m.v_modelbased.clone(),
+            obs_scores_theta: m.obs_scores_theta.clone(),
+            panel_scores_theta: m.panel_scores_theta.clone(),
+            user_meta: m.user_meta.clone(),
+            sample_rows: m.sample_rows.clone(),
+            panel_name: m.panel_name.clone(),
+            panels: m.panels.clone(),
+            cluster_name: m.cluster_name.clone(),
+            n_clust: m.n_clust,
+            n_obs: m.n_obs,
+            n_selected: m.n_selected,
+            n_nonselected: m.n_nonselected,
+            n_uncens: m.n_uncens,
+            n_left: m.n_left,
+            n_right: m.n_right,
+            n_int: m.n_int,
+            ll: m.ll,
+            chi2: m.chi2,
+            df_m: m.df_m,
+            p_model: m.p_model,
+            rank: m.rank,
+            ic: m.ic,
+            converged: m.converged,
+            vce_name: m.vce_name.clone(),
+            vcetype_label: m.vcetype_label.clone(),
+            tri_pts: m.tri_pts,
+            int_pts: m.int_pts,
+            re_pts: m.re_pts,
+            re_method: m.re_method.clone(),
+            level: m.level,
+            tsel_ll: m.tsel_ll.clone(),
+            tsel_ul: m.tsel_ul.clone(),
+            sigma_start: m.sigma_start,
+            corr_start: m.corr_start,
+            re_sigma_start: m.re_sigma_start,
+            re_corr_start: m.re_corr_start,
+            aux_sigma_idx: m
+                .aux_sigma_idx
+                .iter()
+                .map(|o| o.map(|i| i as i64).unwrap_or(-1))
+                .collect(),
+            main_sigma_idx: m.main_sigma_idx.clone(),
+            shared_corr_count: m.shared_corr_count,
+            main_corr_per_combo: m.main_corr_per_combo,
+            main_cond_aux: m.main_cond_aux.clone(),
+            value_label_maps: vl,
+            obs_cluster_ids: m.obs_cluster_ids.clone(),
+            obs_panel_ids: m.obs_panel_ids.clone(),
+            obs_weights: m.obs_weights.clone(),
+            wtype: m.wtype.clone(),
+            wexp: m.wexp.clone(),
+            ilog: m.ilog.clone(),
+            grad_user: m.grad_user.clone(),
+            cns_mat: m.cns_mat.clone(),
+        }
+    }
+}
+
+impl From<SterErm> for ErmFittedModel {
+    fn from(s: SterErm) -> Self {
+        let value_label_maps: HashMap<String, HashMap<i64, String>> = s
+            .value_label_maps
+            .into_iter()
+            .map(|(k, entries)| (k, entries.into_iter().collect()))
+            .collect();
+        // Per Stata [R] estimates use, e(sample) is cleared when restoring from disk.
+        Self {
+            cmd: s.cmd,
+            cmdline: s.cmdline,
+            equations: s.equations,
+            main_idx: s.main_idx,
+            treatment: s.treatment,
+            po_factors: s.po_factors,
+            po_var_combos: s.po_var_combos,
+            po_corr_combos: s.po_corr_combos,
+            re_eqs: s.re_eqs,
+            theta: s.theta,
+            v_theta: s.v_theta,
+            v_oim_theta: s.v_oim_theta,
+            b: s.b,
+            v: s.v,
+            v_modelbased: s.v_modelbased,
+            obs_scores_theta: s.obs_scores_theta,
+            panel_scores_theta: s.panel_scores_theta,
+            user_meta: s.user_meta,
+            sample_mask: Vec::new(),
+            sample_rows: s.sample_rows,
+            panel_name: s.panel_name,
+            panels: s.panels,
+            cluster_name: s.cluster_name,
+            n_clust: s.n_clust,
+            n_obs: s.n_obs,
+            n_selected: s.n_selected,
+            n_nonselected: s.n_nonselected,
+            n_uncens: s.n_uncens,
+            n_left: s.n_left,
+            n_right: s.n_right,
+            n_int: s.n_int,
+            ll: s.ll,
+            chi2: s.chi2,
+            df_m: s.df_m,
+            p_model: s.p_model,
+            rank: s.rank,
+            ic: s.ic,
+            converged: s.converged,
+            vce_name: s.vce_name,
+            vcetype_label: s.vcetype_label,
+            tri_pts: s.tri_pts,
+            int_pts: s.int_pts,
+            re_pts: s.re_pts,
+            re_method: s.re_method,
+            level: s.level,
+            tsel_ll: s.tsel_ll,
+            tsel_ul: s.tsel_ul,
+            sigma_start: s.sigma_start,
+            corr_start: s.corr_start,
+            re_sigma_start: s.re_sigma_start,
+            re_corr_start: s.re_corr_start,
+            aux_sigma_idx: s
+                .aux_sigma_idx
+                .into_iter()
+                .map(|i| if i < 0 { None } else { Some(i as usize) })
+                .collect(),
+            main_sigma_idx: s.main_sigma_idx,
+            shared_corr_count: s.shared_corr_count,
+            main_corr_per_combo: s.main_corr_per_combo,
+            main_cond_aux: s.main_cond_aux,
+            value_label_maps,
+            obs_cluster_ids: s.obs_cluster_ids,
+            obs_panel_ids: s.obs_panel_ids,
+            obs_weights: s.obs_weights,
+            wtype: s.wtype,
+            wexp: s.wexp,
+            ilog: s.ilog,
+            grad_user: s.grad_user,
+            cns_mat: s.cns_mat,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -955,8 +1200,7 @@ pub struct ErmFittedModel {
 pub fn triangularize_equations(
     aux_dep_cols: &[usize],
     aux_rhs_cols: &[Vec<usize>],
-    main_dep_col: usize,
-    main_is_intreg: bool,
+    main_dep_cols: &[usize],
 ) -> Result<Vec<usize>, String> {
     let err = || {
         rc_err(
@@ -965,17 +1209,25 @@ pub fn triangularize_equations(
         )
     };
     let n = aux_dep_cols.len();
-    // Main outcome cannot appear in any auxiliary equation RHS.
-    if !main_is_intreg {
-        for rhs in aux_rhs_cols {
-            if rhs.contains(&main_dep_col) {
-                return Err(err());
-            }
+    // Main outcome(s) cannot appear as an auxiliary depvar or in any auxiliary equation RHS.
+    for &c in aux_dep_cols {
+        if main_dep_cols.contains(&c) {
+            return Err(err());
+        }
+    }
+    for rhs in aux_rhs_cols {
+        if main_dep_cols.iter().any(|mc| rhs.contains(mc)) {
+            return Err(err());
         }
     }
     let mut dep_to_idx: HashMap<usize, usize> = HashMap::new();
     for (i, &c) in aux_dep_cols.iter().enumerate() {
-        dep_to_idx.insert(c, i);
+        if dep_to_idx.insert(c, i).is_some() {
+            return Err(rc_err(
+                198,
+                "duplicate endogenous/auxiliary dependent variable",
+            ));
+        }
     }
     let mut indeg = vec![0usize; n];
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -1767,6 +2019,32 @@ impl ErmCache {
         let mut f_plus = vec![0.0; q];
         let mut f_minus = vec![0.0; q];
         let mut neg_h = vec![vec![0.0; q]; q];
+        let mut last_step_norm = 0.0_f64;
+        let mut need_hess_refresh = false;
+        let eval_neg_hess = |zc: &[f64], fc: f64, fp_buf: &mut [f64], fm_buf: &mut [f64], nh: &mut [Vec<f64>]| {
+            let mut tmp = zc.to_vec();
+            for i in 0..q {
+                nh[i][i] = (-(fp_buf[i] - 2.0 * fc + fm_buf[i]) / (h * h)).max(0.05);
+            }
+            for i in 0..q {
+                for j in (i + 1)..q {
+                    let oi = tmp[i];
+                    let oj = tmp[j];
+                    tmp[i] = oi + h;
+                    tmp[j] = oj + h;
+                    let fpp = log_post(&tmp);
+                    tmp[i] = oi - h;
+                    tmp[j] = oj - h;
+                    let fmm = log_post(&tmp);
+                    tmp[i] = oi;
+                    tmp[j] = oj;
+                    let hij = (fpp - fp_buf[i] - fp_buf[j] + 2.0 * fc - fm_buf[i] - fm_buf[j] + fmm)
+                        / (2.0 * h * h);
+                    nh[i][j] = -hij;
+                    nh[j][i] = -hij;
+                }
+            }
+        };
         for _ in 0..5 {
             z_tmp.copy_from_slice(&z_hat);
             for i in 0..q {
@@ -1781,27 +2059,8 @@ impl ErmCache {
                 g[i] = (fp - fm) / (2.0 * h);
             }
             let gnorm: f64 = g.iter().map(|v| v * v).sum::<f64>().sqrt();
-            for i in 0..q {
-                neg_h[i][i] = (-(f_plus[i] - 2.0 * f0 + f_minus[i]) / (h * h)).max(0.05);
-            }
-            for i in 0..q {
-                for j in (i + 1)..q {
-                    let oi = z_tmp[i];
-                    let oj = z_tmp[j];
-                    z_tmp[i] = oi + h;
-                    z_tmp[j] = oj + h;
-                    let fpp = log_post(&z_tmp);
-                    z_tmp[i] = oi - h;
-                    z_tmp[j] = oj - h;
-                    let fmm = log_post(&z_tmp);
-                    z_tmp[i] = oi;
-                    z_tmp[j] = oj;
-                    let hij = (fpp - f_plus[i] - f_plus[j] + 2.0 * f0 - f_minus[i] - f_minus[j] + fmm)
-                        / (2.0 * h * h);
-                    neg_h[i][j] = -hij;
-                    neg_h[j][i] = -hij;
-                }
-            }
+            eval_neg_hess(&z_hat, f0, &mut f_plus, &mut f_minus, &mut neg_h);
+            need_hess_refresh = false;
             if gnorm < 1e-3 {
                 break;
             }
@@ -1817,20 +2076,48 @@ impl ErmCache {
                 }
                 let fn_ = log_post(&z_tmp);
                 if fn_.is_finite() && fn_ >= f0 - 1e-8 {
+                    last_step_norm = z_tmp
+                        .iter()
+                        .zip(z_hat.iter())
+                        .map(|(a, b)| (a - b) * (a - b))
+                        .sum::<f64>()
+                        .sqrt();
                     z_hat.copy_from_slice(&z_tmp);
                     f0 = fn_;
                     accepted = true;
+                    need_hess_refresh = last_step_norm >= 1e-3;
                     break;
                 }
                 alpha *= 0.5;
             }
-            if !accepted || alpha * step.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-3 {
+            if !accepted || last_step_norm < 1e-3 {
                 break;
             }
         }
-        if let Ok(cov_p) = invert_matrix(&neg_h) {
-            if let Some(ch) = cholesky_lower_mat(&cov_p) {
-                s_chol = ch;
+        if need_hess_refresh {
+            z_tmp.copy_from_slice(&z_hat);
+            for i in 0..q {
+                let orig = z_tmp[i];
+                z_tmp[i] = orig + h;
+                f_plus[i] = log_post(&z_tmp);
+                z_tmp[i] = orig - h;
+                f_minus[i] = log_post(&z_tmp);
+                z_tmp[i] = orig;
+            }
+            eval_neg_hess(&z_hat, f0, &mut f_plus, &mut f_minus, &mut neg_h);
+        }
+        let mut nh_pd = neg_h.clone();
+        for lam in [0.0, 1e-4, 1e-2, 0.1, 1.0] {
+            for (i, row) in nh_pd.iter_mut().enumerate().take(q) {
+                row[i] = neg_h[i][i] + lam;
+            }
+            if cholesky_lower_mat(&nh_pd).is_some() {
+                if let Ok(cov_p) = invert_matrix(&nh_pd) {
+                    if let Some(ch) = cholesky_lower_mat(&cov_p) {
+                        s_chol = ch;
+                        break;
+                    }
+                }
             }
         }
         (z_hat, s_chol)
@@ -2307,18 +2594,20 @@ fn fit_oprobit_init(xs: &[Vec<f64>], ys: &[usize], n_cats: usize) -> (Vec<f64>, 
         }
         ll
     };
-    let (opt, _, _) = bfgs_maximize(&th, &eval, &eval, 40, false, false, None);
+    let (opt, _, _) = bfgs_maximize(&th, &eval, &eval, 40, false, false, false, None);
     beta.copy_from_slice(&opt[..k]);
     cut_raw.copy_from_slice(&opt[k..k + nc]);
     (beta, cut_raw)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bfgs_maximize<FP: Fn(&[f64]) -> f64, FS: Fn(&[f64]) -> f64 + Sync>(
     init: &[f64],
     f_par: &FP,
     f_seq: &FS,
     max_iter: usize,
     use_fwd_grad: bool,
+    use_threads: bool,
     print_log: bool,
     iter_offset: Option<&mut Vec<f64>>,
 ) -> (Vec<f64>, f64, usize) {
@@ -2336,9 +2625,9 @@ fn bfgs_maximize<FP: Fn(&[f64]) -> f64, FS: Fn(&[f64]) -> f64 + Sync>(
         return (x, fx, 0);
     }
     let mut g = if use_fwd_grad {
-        numeric_grad_fwd(f_seq, &x, fx)
+        numeric_grad_fwd(f_seq, &x, fx, use_threads)
     } else {
-        numeric_grad(f_seq, &x)
+        numeric_grad(f_seq, &x, use_threads)
     };
     // Inverse Hessian approximation H_k (positive definite, we maximize f)
     let mut h_inv = vec![vec![0.0; p]; p];
@@ -2399,9 +2688,9 @@ fn bfgs_maximize<FP: Fn(&[f64]) -> f64, FS: Fn(&[f64]) -> f64 + Sync>(
         }
         let s: Vec<f64> = (0..p).map(|i| x_new[i] - x[i]).collect();
         let g_new = if use_fwd_grad {
-            numeric_grad_fwd(f_seq, &x_new, f_new)
+            numeric_grad_fwd(f_seq, &x_new, f_new, use_threads)
         } else {
-            numeric_grad(f_seq, &x_new)
+            numeric_grad(f_seq, &x_new, use_threads)
         };
         let y: Vec<f64> = (0..p).map(|i| g[i] - g_new[i]).collect(); // -Δg for maximization
         let sy: f64 = (0..p).map(|i| s[i] * y[i]).sum();
@@ -2453,13 +2742,30 @@ fn erm_num_threads() -> usize {
 }
 
 /// Parallel numerical forward-difference gradient (uses known `f0`, ~2x faster than central diff).
-fn numeric_grad_fwd<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64], f0: f64) -> Vec<f64> {
+fn numeric_grad_fwd<F: Fn(&[f64]) -> f64 + Sync>(
+    f: &F,
+    x: &[f64],
+    f0: f64,
+    use_threads: bool,
+) -> Vec<f64> {
     let p = x.len();
     if p == 0 {
         return Vec::new();
     }
     let mut g = vec![0.0; p];
-    let n_threads = erm_num_threads().min(p);
+    let n_threads = if use_threads { erm_num_threads().min(p) } else { 1 };
+    if n_threads <= 1 {
+        let mut tmp = x.to_vec();
+        for i in 0..p {
+            let h = 1e-7 * x[i].abs().max(1.0);
+            let orig = tmp[i];
+            tmp[i] = orig + h;
+            let fp = f(&tmp);
+            tmp[i] = orig;
+            g[i] = (fp - f0) / h;
+        }
+        return g;
+    }
     let chunk = p.div_ceil(n_threads);
     std::thread::scope(|s| {
         for (ci, g_chunk) in g.chunks_mut(chunk).enumerate() {
@@ -2482,12 +2788,12 @@ fn numeric_grad_fwd<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64], f0: f64) -> V
 }
 
 /// Parallel numerical gradient via central differences (`std::thread::scope`).
-fn numeric_grad<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64]) -> Vec<f64> {
+fn numeric_grad<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64], use_threads: bool) -> Vec<f64> {
     let p = x.len();
     if p == 0 {
         return Vec::new();
     }
-    let n_threads = erm_num_threads().min(p);
+    let n_threads = if use_threads { erm_num_threads().min(p) } else { 1 };
     if n_threads <= 1 {
         let mut g = vec![0.0; p];
         let mut tmp = x.to_vec();
@@ -2512,7 +2818,7 @@ fn numeric_grad<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64]) -> Vec<f64> {
                 let mut tmp = x.to_vec();
                 for (offset, slot) in g_chunk.iter_mut().enumerate() {
                     let i = start + offset;
-                    let h = 1e-7 * x[i].abs().max(1.0);
+                    let h = 1e-6 * x[i].abs().max(1.0);
                     let orig = tmp[i];
                     tmp[i] = orig + h;
                     let fp = f(&tmp);
@@ -2529,7 +2835,11 @@ fn numeric_grad<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64]) -> Vec<f64> {
 
 /// Parallel direct symmetric 2nd-order central-difference negative Hessian.
 /// Uses `h_i = 1e-4 * max(|x_i|, 1)` to avoid cancellation noise.
-fn numeric_neg_hess<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64]) -> Vec<Vec<f64>> {
+fn numeric_neg_hess<F: Fn(&[f64]) -> f64 + Sync>(
+    f: &F,
+    x: &[f64],
+    use_threads: bool,
+) -> Vec<Vec<f64>> {
     let p = x.len();
     let mut nh = vec![vec![0.0; p]; p];
     if p == 0 {
@@ -2543,49 +2853,87 @@ fn numeric_neg_hess<F: Fn(&[f64]) -> f64 + Sync>(f: &F, x: &[f64]) -> Vec<Vec<f6
             tasks.push((i, j));
         }
     }
-    let n_threads = erm_num_threads().min(tasks.len().max(1));
+    let n_threads = if use_threads {
+        erm_num_threads().min(tasks.len().max(1))
+    } else {
+        1
+    };
     let chunk = tasks.len().div_ceil(n_threads);
     let mut results = vec![0.0f64; tasks.len()];
-    std::thread::scope(|s| {
-        for (ci, res_chunk) in results.chunks_mut(chunk).enumerate() {
-            let start = ci * chunk;
-            let t_slice = &tasks[start..start + res_chunk.len()];
-            let hs_ref = &hs;
-            s.spawn(move || {
-                let mut tmp = x.to_vec();
-                for (k, &(i, j)) in t_slice.iter().enumerate() {
-                    if i == j {
-                        let hi = hs_ref[i];
-                        let orig = tmp[i];
-                        tmp[i] = orig + hi;
-                        let fp = f(&tmp);
-                        tmp[i] = orig - hi;
-                        let fm = f(&tmp);
-                        tmp[i] = orig;
-                        res_chunk[k] = -(fp - 2.0 * f0 + fm) / (hi * hi);
-                    } else {
-                        let hi = hs_ref[i];
-                        let hj = hs_ref[j];
-                        let oi = tmp[i];
-                        let oj = tmp[j];
-                        tmp[i] = oi + hi;
-                        tmp[j] = oj + hj;
-                        let fpp = f(&tmp);
-                        tmp[j] = oj - hj;
-                        let fpm = f(&tmp);
-                        tmp[i] = oi - hi;
-                        tmp[j] = oj + hj;
-                        let fmp = f(&tmp);
-                        tmp[j] = oj - hj;
-                        let fmm = f(&tmp);
-                        tmp[i] = oi;
-                        tmp[j] = oj;
-                        res_chunk[k] = -(fpp - fpm - fmp + fmm) / (4.0 * hi * hj);
-                    }
-                }
-            });
+    if n_threads <= 1 {
+        let mut tmp = x.to_vec();
+        for (k, &(i, j)) in tasks.iter().enumerate() {
+            if i == j {
+                let hi = hs[i];
+                let orig = tmp[i];
+                tmp[i] = orig + hi;
+                let fp = f(&tmp);
+                tmp[i] = orig - hi;
+                let fm = f(&tmp);
+                tmp[i] = orig;
+                results[k] = -(fp - 2.0 * f0 + fm) / (hi * hi);
+            } else {
+                let hi = hs[i];
+                let hj = hs[j];
+                let oi = tmp[i];
+                let oj = tmp[j];
+                tmp[i] = oi + hi;
+                tmp[j] = oj + hj;
+                let fpp = f(&tmp);
+                tmp[j] = oj - hj;
+                let fpm = f(&tmp);
+                tmp[i] = oi - hi;
+                tmp[j] = oj + hj;
+                let fmp = f(&tmp);
+                tmp[j] = oj - hj;
+                let fmm = f(&tmp);
+                tmp[i] = oi;
+                tmp[j] = oj;
+                results[k] = -(fpp - fpm - fmp + fmm) / (4.0 * hi * hj);
+            }
         }
-    });
+    } else {
+        std::thread::scope(|s| {
+            for (ci, res_chunk) in results.chunks_mut(chunk).enumerate() {
+                let start = ci * chunk;
+                let t_slice = &tasks[start..start + res_chunk.len()];
+                let hs_ref = &hs;
+                s.spawn(move || {
+                    let mut tmp = x.to_vec();
+                    for (k, &(i, j)) in t_slice.iter().enumerate() {
+                        if i == j {
+                            let hi = hs_ref[i];
+                            let orig = tmp[i];
+                            tmp[i] = orig + hi;
+                            let fp = f(&tmp);
+                            tmp[i] = orig - hi;
+                            let fm = f(&tmp);
+                            tmp[i] = orig;
+                            res_chunk[k] = -(fp - 2.0 * f0 + fm) / (hi * hi);
+                        } else {
+                            let hi = hs_ref[i];
+                            let hj = hs_ref[j];
+                            let oi = tmp[i];
+                            let oj = tmp[j];
+                            tmp[i] = oi + hi;
+                            tmp[j] = oj + hj;
+                            let fpp = f(&tmp);
+                            tmp[j] = oj - hj;
+                            let fpm = f(&tmp);
+                            tmp[i] = oi - hi;
+                            tmp[j] = oj + hj;
+                            let fmp = f(&tmp);
+                            tmp[j] = oj - hj;
+                            let fmm = f(&tmp);
+                            tmp[i] = oi;
+                            tmp[j] = oj;
+                            res_chunk[k] = -(fpp - fpm - fmp + fmm) / (4.0 * hi * hj);
+                        }
+                    }
+                });
+            }
+        });
+    }
     for (&(i, j), &val) in tasks.iter().zip(results.iter()) {
         nh[i][j] = val;
         nh[j][i] = val;
@@ -2610,30 +2958,47 @@ fn numeric_unit_scores(
     if p == 0 || n_u == 0 {
         return scores;
     }
+    let use_threads = n_u * p >= 4000 || !cache.panels.is_empty();
     let mut cols: Vec<Vec<f64>> = vec![vec![0.0; n_u]; p];
-    let n_threads = erm_num_threads().min(p);
-    let chunk = p.div_ceil(n_threads);
-    std::thread::scope(|s| {
-        for (ci, col_chunk) in cols.chunks_mut(chunk).enumerate() {
-            let start = ci * chunk;
-            s.spawn(move || {
-                let mut tmp = theta.to_vec();
-                for (offset, col_out) in col_chunk.iter_mut().enumerate() {
-                    let j = start + offset;
-                    let h = 1e-6 * theta[j].abs().max(1.0) * theta_scale[j];
-                    let orig = tmp[j];
-                    tmp[j] = orig + h;
-                    let lp = cache.eval_unit_lls_modes(&tmp, panel_modes);
-                    tmp[j] = orig - h;
-                    let lm = cache.eval_unit_lls_modes(&tmp, panel_modes);
-                    tmp[j] = orig;
-                    for u in 0..n_u {
-                        col_out[u] = (lp[u] - lm[u]) / (2.0 * h);
-                    }
-                }
-            });
+    let n_threads = if use_threads { erm_num_threads().min(p) } else { 1 };
+    if n_threads <= 1 {
+        let mut tmp = theta.to_vec();
+        for (j, col_out) in cols.iter_mut().enumerate() {
+            let h = 1e-6 * theta[j].abs().max(1.0) * theta_scale[j];
+            let orig = tmp[j];
+            tmp[j] = orig + h;
+            let lp = cache.eval_unit_lls_modes(&tmp, panel_modes);
+            tmp[j] = orig - h;
+            let lm = cache.eval_unit_lls_modes(&tmp, panel_modes);
+            tmp[j] = orig;
+            for u in 0..n_u {
+                col_out[u] = (lp[u] - lm[u]) / (2.0 * h);
+            }
         }
-    });
+    } else {
+        let chunk = p.div_ceil(n_threads);
+        std::thread::scope(|s| {
+            for (ci, col_chunk) in cols.chunks_mut(chunk).enumerate() {
+                let start = ci * chunk;
+                s.spawn(move || {
+                    let mut tmp = theta.to_vec();
+                    for (offset, col_out) in col_chunk.iter_mut().enumerate() {
+                        let j = start + offset;
+                        let h = 1e-6 * theta[j].abs().max(1.0) * theta_scale[j];
+                        let orig = tmp[j];
+                        tmp[j] = orig + h;
+                        let lp = cache.eval_unit_lls_modes(&tmp, panel_modes);
+                        tmp[j] = orig - h;
+                        let lm = cache.eval_unit_lls_modes(&tmp, panel_modes);
+                        tmp[j] = orig;
+                        for u in 0..n_u {
+                            col_out[u] = (lp[u] - lm[u]) / (2.0 * h);
+                        }
+                    }
+                });
+            }
+        });
+    }
     for (j, col) in cols.into_iter().enumerate() {
         for (u, v) in col.into_iter().enumerate() {
             scores[u][j] = v;
@@ -3057,6 +3422,8 @@ pub struct ErmBuildInput {
     pub sample_rows: Vec<usize>,
     pub sample_mask: Vec<bool>,
     pub weights: Vec<f64>,
+    pub wtype: Option<String>,
+    pub wexp: Option<String>,
     pub cluster_col: Option<usize>,
     pub cluster_name: Option<String>,
     pub opts: ErmFitOptions,
@@ -3275,6 +3642,12 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                     let yl = ds.rows[row][eq.depvar_col].as_number();
                     let yu = eq.depvar_u_col.and_then(|c| ds.rows[row][c].as_number());
                     match (yl, yu) {
+                        (Some(a), Some(b)) if a > b + 1e-12 => {
+                            return Err(rc_err(
+                                459,
+                                "lower bound is greater than upper bound in some observations",
+                            ));
+                        }
                         (Some(a), Some(b)) if (a - b).abs() < 1e-12 => {
                             main_cens[s_idx] = 0;
                             y_vals[ei][s_idx] = a;
@@ -3576,13 +3949,12 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         .filter_map(|(i, m)| if m.is_slope { Some(i) } else { None })
         .collect();
 
-    // Handle linear constraints (currently exact affine subspace for regression/cutpoint params)
+    // Handle general linear constraints via Gauss-Jordan RREF on `[C | d]` across
+    // regression coefficients and single-regime first cutpoints (`cut1`).
     let mut constr_t0 = vec![0.0; n_theta];
     let mut constr_basis: Option<Vec<Vec<f64>>> = None;
-    let mut pinned: HashMap<usize, f64> = HashMap::new();
+    let mut cns_mat: Option<(usize, usize, Vec<f64>)> = None;
     if !input.opts.constraints.is_empty() {
-        // Simple 1-variable constraints `b_k = rhs` pin theta[k] directly; general constraints
-        // handled via null-space projection (SVD/Gram-Schmidt on coefficient columns).
         let emit_eq_order: Vec<usize> = std::iter::once(main_idx)
             .chain((0..main_idx).rev())
             .collect();
@@ -3595,36 +3967,128 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                 upos += 1;
             }
         }
-        let mut general: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
-        for c in &input.opts.constraints {
-            if c.coeffs.len() == 1 {
-                let (ui, cv) = c.coeffs[0];
-                if let Some(ti) = user_to_theta.get(ui).copied().flatten() {
-                    if cv.abs() > 1e-12 {
-                        let val = c.rhs / cv;
-                        pinned.insert(ti, val);
-                        theta0[ti] = val;
+        // Single-regime first cutpoint (`cut1`) is identical to `theta[eq.cut_start]`
+        for &ei in &emit_eq_order {
+            let eq = &input.equations[ei];
+            if eq.kind == ErmEqKind::Oprobit {
+                let is_main_treat = ei == n_eq - 1 && eq.cut_treat_col.is_some();
+                let nc = eq.n_cuts_per_regime;
+                for c_idx in 0..nc {
+                    if is_main_treat {
+                        let n_reg = eq.cut_treat_levels.len();
+                        for reg in 0..n_reg {
+                            if c_idx == 0 {
+                                user_to_theta[upos] = Some(eq.cut_start + reg * nc);
+                            }
+                            upos += 1;
+                        }
+                    } else {
+                        if c_idx == 0 {
+                            user_to_theta[upos] = Some(eq.cut_start);
+                        }
+                        upos += 1;
                     }
-                }
-            } else {
-                let mut pairs = Vec::new();
-                for &(ui, cv) in &c.coeffs {
-                    if let Some(ti) = user_to_theta.get(ui).copied().flatten() {
-                        pairs.push((ti, cv));
-                    }
-                }
-                if !pairs.is_empty() {
-                    general.push((pairs, c.rhs));
                 }
             }
         }
-        if !pinned.is_empty() && general.is_empty() {
-            constr_t0 = theta0.clone();
-            let free_idxs: Vec<usize> = (0..n_theta).filter(|i| !pinned.contains_key(i)).collect();
-            let mut basis = vec![vec![0.0; free_idxs.len()]; n_theta];
-            for (fi, &ti) in free_idxs.iter().enumerate() {
-                basis[ti][fi] = 1.0;
-                constr_t0[ti] = 0.0;
+        // Build user-space `Cns` matrix `[C | r]` and theta-space augmented system `[A | d]`.
+        let mut aug: Vec<Vec<f64>> = Vec::new();
+        let mut cns_data: Vec<f64> = Vec::new();
+        let mut cns_rows = 0usize;
+        for c in &input.opts.constraints {
+            let mut row_u = vec![0.0; n_user + 1];
+            let mut row_t = vec![0.0; n_theta + 1];
+            let mut has_any = false;
+            for &(ui, cv) in &c.coeffs {
+                if ui >= n_user || cv == 0.0 {
+                    continue;
+                }
+                let ti = user_to_theta[ui].ok_or_else(|| {
+                    rc_err(198, format!("constraint on parameter '{}' is not supported", user_meta[ui].coef_name))
+                })?;
+                row_u[ui] += cv;
+                row_t[ti] += cv;
+                has_any = true;
+            }
+            if has_any {
+                row_u[n_user] = c.rhs;
+                row_t[n_theta] = c.rhs;
+                cns_data.extend_from_slice(&row_u);
+                cns_rows += 1;
+                aug.push(row_t);
+            }
+        }
+        if cns_rows > 0 {
+            cns_mat = Some((cns_rows, n_user + 1, cns_data));
+        }
+        // Gauss-Jordan RREF with partial pivoting on `aug`.
+        let m_c = aug.len();
+        let mut pivot_row = 0usize;
+        let mut pivot_cols: Vec<usize> = Vec::new();
+        for col in 0..n_theta {
+            if pivot_row >= m_c {
+                break;
+            }
+            let mut best_r = pivot_row;
+            let mut best_abs = aug[pivot_row][col].abs();
+            for (r, row_r) in aug.iter().enumerate().skip(pivot_row + 1) {
+                let av = row_r[col].abs();
+                if av > best_abs {
+                    best_abs = av;
+                    best_r = r;
+                }
+            }
+            if best_abs < 1e-12 {
+                continue;
+            }
+            aug.swap(pivot_row, best_r);
+            let piv = aug[pivot_row][col];
+            for cell in &mut aug[pivot_row][col..=n_theta] {
+                *cell /= piv;
+            }
+            for r in 0..m_c {
+                if r == pivot_row {
+                    continue;
+                }
+                let fac = aug[r][col];
+                if fac.abs() > 1e-15 {
+                    let piv_slice = aug[pivot_row][col..=n_theta].to_vec();
+                    for (dst, &pv) in aug[r][col..=n_theta].iter_mut().zip(piv_slice.iter()) {
+                        *dst -= fac * pv;
+                    }
+                }
+            }
+            pivot_cols.push(col);
+            pivot_row += 1;
+        }
+        // Check inconsistency on remaining zero rows.
+        for row_r in aug.iter().skip(pivot_row) {
+            if row_r[n_theta].abs() > 1e-10 {
+                return Err(rc_err(412, "constraints are inconsistent"));
+            }
+        }
+        if !pivot_cols.is_empty() {
+            let free_cols: Vec<usize> = (0..n_theta).filter(|c| !pivot_cols.contains(c)).collect();
+            let mut basis = vec![vec![0.0; free_cols.len()]; n_theta];
+            for (fk, &fc) in free_cols.iter().enumerate() {
+                basis[fc][fk] = 1.0;
+            }
+            for (ri, &pc) in pivot_cols.iter().enumerate() {
+                constr_t0[pc] = aug[ri][n_theta];
+                for (fk, &fc) in free_cols.iter().enumerate() {
+                    let val = -aug[ri][fc];
+                    if val.abs() > 1e-15 {
+                        basis[pc][fk] = val;
+                    }
+                }
+            }
+            // Project theta0 cleanly via free coordinates (satisfies C * theta = d exactly).
+            for (ri, &pc) in pivot_cols.iter().enumerate() {
+                let mut val = aug[ri][n_theta];
+                for &fc in &free_cols {
+                    val -= aug[ri][fc] * theta0[fc];
+                }
+                theta0[pc] = val;
             }
             constr_basis = Some(basis);
         }
@@ -3647,10 +4111,11 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         let nf = b[0].len();
         let mut ui = vec![0.0; nf];
         for (j, uv) in ui.iter_mut().enumerate().take(nf) {
-            for (i, row) in b.iter().enumerate().take(n_theta) {
-                if row[j] != 0.0 {
-                    *uv += row[j] * (theta0[i] - constr_t0[i]);
-                }
+            if let Some(fc) = (0..n_theta).find(|&i| {
+                (b[i][j] - 1.0).abs() < 1e-12
+                    && (0..nf).all(|k| k == j || b[i][k].abs() < 1e-12)
+            }) {
+                *uv = theta0[fc];
             }
         }
         ui
@@ -3687,7 +4152,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         (0..nf)
             .map(|j| {
                 let s = (0..n_theta)
-                    .filter(|&i| b[i][j].abs() > 0.0)
+                    .filter(|&i| b[i][j].abs() > 1e-12)
                     .map(|i| theta_scale[i] / b[i][j].abs())
                     .fold(f64::INFINITY, f64::min);
                 if s.is_finite() && s > 0.0 {
@@ -3706,6 +4171,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
     };
     let v_init: Vec<f64> = (0..nf).map(|k| u_init[k] / u_scale[k]).collect();
 
+    let use_threads = n_s >= 400 || !cache.panels.is_empty();
     let use_cached_modes = !cache.panels.is_empty() && !cache.all_linear_panel && cache.re_method_adaptive;
     let mut panel_modes: Option<PanelModeCache> = if use_cached_modes {
         Some(cache.compute_panel_modes(&expand_v(&v_init), None))
@@ -3742,6 +4208,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                 &obj_r_seq,
                 rem,
                 true,
+                use_threads,
                 input.opts.log,
                 if round == 0 { Some(&mut ilog) } else { None },
             );
@@ -3766,7 +4233,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
             let th = expand_v(v);
             cache.eval_ll_modes(&th, None)
         };
-        bfgs_maximize(&v_init, &obj, &obj, max_it.min(120), false, input.opts.log, Some(&mut ilog))
+        bfgs_maximize(&v_init, &obj, &obj, max_it.min(120), false, use_threads, input.opts.log, Some(&mut ilog))
     };
 
     // Stage 2: Polish with Newton-Raphson (up to 8 iterations) in scaled coordinates, caching final Hessian for VCE.
@@ -3779,13 +4246,13 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                 let th = expand_v(v);
                 cache.eval_ll_modes(&th, pm_ref)
             };
-            let g = numeric_grad(&obj, &v_cur);
+            let g = numeric_grad(&obj, &v_cur, use_threads);
             let gnorm: f64 = g.iter().map(|val| val * val).sum::<f64>().sqrt();
             if gnorm < 1e-7 * (1.0 + ll_opt.abs()) {
                 cached_g = Some(g);
                 break;
             }
-            let nh = numeric_neg_hess(&obj, &v_cur);
+            let nh = numeric_neg_hess(&obj, &v_cur, use_threads);
             // Levenberg-Marquardt safeguard if negative Hessian not PD
             let mut nh_pd = nh.clone();
             let mut step_opt = None;
@@ -3858,8 +4325,8 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         let th = expand_v(v);
         cache.eval_ll_modes(&th, pm_ref)
     };
-    let grad_v = cached_g.unwrap_or_else(|| numeric_grad(&obj_final, &v_cur));
-    let neg_h_v = cached_nh.unwrap_or_else(|| numeric_neg_hess(&obj_final, &v_cur));
+    let grad_v = cached_g.unwrap_or_else(|| numeric_grad(&obj_final, &v_cur, use_threads));
+    let neg_h_v = cached_nh.unwrap_or_else(|| numeric_neg_hess(&obj_final, &v_cur, use_threads));
     let grad_u: Vec<f64> = (0..nf).map(|a| grad_v[a] / u_scale[a]).collect();
     let v_oim_v = invert_matrix(&neg_h_v).unwrap_or_else(|_| {
         // Fallback ridge inverse if near-singular
@@ -3916,12 +4383,38 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
 
     let mut obs_cluster_ids: Option<Vec<usize>> = None;
     let mut n_clust: Option<usize> = None;
+    let is_fweight = input
+        .wtype
+        .as_deref()
+        .is_some_and(|w| w.eq_ignore_ascii_case("fweight"));
+    let eff_n_obs: usize = if is_fweight {
+        input.weights.iter().sum::<f64>().round() as usize
+    } else {
+        n_s
+    };
+    let eff_w_sum = |mask_fn: &dyn Fn(usize) -> bool| -> usize {
+        if is_fweight {
+            (0..n_s)
+                .filter(|&s| mask_fn(s))
+                .map(|s| input.weights[s])
+                .sum::<f64>()
+                .round() as usize
+        } else {
+            (0..n_s).filter(|&s| mask_fn(s)).count()
+        }
+    };
     let (v_theta, vce_name, vcetype_label) = match &input.opts.vce {
         ErmVceSpec::Oim => (v_oim_theta.clone(), "oim".to_string(), String::new()),
         ErmVceSpec::Opg => {
-            // Project unit scores to u-space, form OPG meat, invert, lift back
+            // Project unit scores to u-space, form OPG meat, invert, lift back.
+            // For fweight, unit_scores[s] = w_s * s_unw, so divide s_s s_s' by w_s to get sum w_s * s_unw * s_unw'.
             let mut opg = vec![vec![0.0; nf]; nf];
-            for s in &unit_scores {
+            for (u_idx, s) in unit_scores.iter().enumerate() {
+                let w_div = if is_fweight && cache.panels.is_empty() {
+                    input.weights[u_idx].max(1.0)
+                } else {
+                    1.0
+                };
                 let su: Vec<f64> = if let Some(ref b) = constr_basis {
                     (0..nf).map(|j| (0..n_theta).map(|i| b[i][j] * s[i]).sum()).collect()
                 } else {
@@ -3929,7 +4422,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                 };
                 for a in 0..nf {
                     for c in 0..nf {
-                        opg[a][c] += su[a] * su[c];
+                        opg[a][c] += su[a] * su[c] / w_div;
                     }
                 }
             }
@@ -3938,8 +4431,17 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         }
         ErmVceSpec::Robust => {
             let mut meat = vec![vec![0.0; nf]; nf];
-            let g_eff = n_units;
-            for s in &unit_scores {
+            let g_eff = if is_fweight && cache.panels.is_empty() {
+                eff_n_obs
+            } else {
+                n_units
+            };
+            for (u_idx, s) in unit_scores.iter().enumerate() {
+                let w_div = if is_fweight && cache.panels.is_empty() {
+                    input.weights[u_idx].max(1.0)
+                } else {
+                    1.0
+                };
                 let su: Vec<f64> = if let Some(ref b) = constr_basis {
                     (0..nf).map(|j| (0..n_theta).map(|i| b[i][j] * s[i]).sum()).collect()
                 } else {
@@ -3947,7 +4449,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                 };
                 for a in 0..nf {
                     for c in 0..nf {
-                        meat[a][c] += su[a] * su[c];
+                        meat[a][c] += su[a] * su[c] / w_div;
                     }
                 }
             }
@@ -4070,14 +4572,32 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
     let v = mat_jvjt(&v_theta);
     let v_modelbased = mat_jvjt(&v_oim_theta);
 
-    // Model Wald chi2 test on main equation slope parameters
-    let df_m = slope_user_indices.len();
+    // Model Wald chi2 test on full-rank free main equation slope parameters
+    let mut free_slopes: Vec<usize> = Vec::new();
+    for &ia in &slope_user_indices {
+        if v[ia][ia] <= 1e-18 || !v[ia][ia].is_finite() {
+            continue;
+        }
+        let mut cand_idx = free_slopes.clone();
+        cand_idx.push(ia);
+        let k_c = cand_idx.len();
+        let mut cand = vec![vec![0.0; k_c]; k_c];
+        for (a, &ra) in cand_idx.iter().enumerate() {
+            for (c, &rc) in cand_idx.iter().enumerate() {
+                cand[a][c] = v[ra][rc];
+            }
+        }
+        if cholesky_lower_mat(&cand).is_some() {
+            free_slopes.push(ia);
+        }
+    }
+    let df_m = free_slopes.len();
     let chi2 = if df_m > 0 {
         let mut bs = Vec::with_capacity(df_m);
         let mut vs = vec![vec![0.0; df_m]; df_m];
-        for (a, &ia) in slope_user_indices.iter().enumerate() {
+        for (a, &ia) in free_slopes.iter().enumerate() {
             bs.push(b[ia]);
-            for (c, &ic_) in slope_user_indices.iter().enumerate() {
+            for (c, &ic_) in free_slopes.iter().enumerate() {
                 vs[a][c] = v[ia][ic_];
             }
         }
@@ -4099,7 +4619,24 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
     } else {
         (Vec::new(), unit_scores)
     };
-    let _ = &grad_u;
+    let mut grad_theta_full = vec![0.0; n_theta];
+    if let Some(ref b_mat) = constr_basis {
+        for (i, row) in b_mat.iter().enumerate().take(n_theta) {
+            for (j, &gj) in grad_u.iter().enumerate() {
+                grad_theta_full[i] += row[j] * gj;
+            }
+        }
+    } else {
+        grad_theta_full.copy_from_slice(&grad_u);
+    }
+    let mut grad_user = vec![0.0; n_user];
+    for (i, jrow) in jac.iter().enumerate().take(n_user) {
+        let norm2: f64 = jrow.iter().map(|x| x * x).sum();
+        if norm2 > 1e-24 {
+            let dot: f64 = jrow.iter().zip(grad_theta_full.iter()).map(|(a, b)| a * b).sum();
+            grad_user[i] = dot / norm2;
+        }
+    }
 
     let main_cond_aux: Vec<usize> = (0..main_idx)
         .filter(|&ei| {
@@ -4119,12 +4656,28 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         .collect();
 
     let (n_selected, n_nonselected) = if input.select_idx.is_some() {
-        (Some(n_sel_cnt), Some(n_non_cnt))
+        if is_fweight {
+            (
+                Some(eff_w_sum(&|s| cache.selected[s])),
+                Some(eff_w_sum(&|s| !cache.selected[s])),
+            )
+        } else {
+            (Some(n_sel_cnt), Some(n_non_cnt))
+        }
     } else {
         (None, None)
     };
     let (opt_uncens, opt_left, opt_right, opt_int) = if input.cmd.is_intreg() {
-        (Some(n_uncens), Some(n_left), Some(n_right), Some(n_int))
+        if is_fweight {
+            (
+                Some(eff_w_sum(&|s| cache.selected[s] && cache.main_cens[s] == 0)),
+                Some(eff_w_sum(&|s| cache.selected[s] && cache.main_cens[s] == -1)),
+                Some(eff_w_sum(&|s| cache.selected[s] && cache.main_cens[s] == 1)),
+                Some(eff_w_sum(&|s| cache.selected[s] && cache.main_cens[s] == 2)),
+            )
+        } else {
+            (Some(n_uncens), Some(n_left), Some(n_right), Some(n_int))
+        }
     } else {
         (None, None, None, None)
     };
@@ -4164,7 +4717,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         panels,
         cluster_name: eff_cluster_name,
         n_clust,
-        n_obs: n_s,
+        n_obs: eff_n_obs,
         n_selected,
         n_nonselected,
         n_uncens: opt_uncens,
@@ -4199,6 +4752,12 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         value_label_maps: input.value_label_maps,
         obs_cluster_ids,
         obs_panel_ids,
+        obs_weights: input.weights,
+        wtype: input.wtype,
+        wexp: input.wexp,
+        ilog,
+        grad_user,
+        cns_mat,
     })
 }
 
@@ -4237,6 +4796,7 @@ pub struct ErmPredictSpec {
     pub target_overrides: HashMap<usize, f64>,
     pub target_exprs: Vec<(usize, String)>, // per-row expression overrides (optional)
     pub base_overrides: HashMap<usize, f64>,
+    pub base_exprs: Vec<(usize, String)>,
     pub fix_cols: Vec<usize>,
     pub tlevel: Option<f64>,
     pub outlevel: Option<f64>,
@@ -4273,14 +4833,12 @@ impl ErmFittedModel {
         let eq = &self.equations[eq_i];
         let mut mu = if nooffset {
             0.0
+        } else if let Some(c) = eq.offset_col {
+            overrides
+                .and_then(|m| m.get(&c).copied())
+                .or_else(|| ds.rows.get(row)?.get(c)?.as_number())?
         } else {
-            eq.offset_col
-                .and_then(|c| {
-                    overrides
-                        .and_then(|m| m.get(&c).copied())
-                        .or_else(|| ds.rows.get(row)?.get(c)?.as_number())
-                })
-                .unwrap_or(0.0)
+            0.0
         };
         for (j, term) in eq.terms.iter().enumerate() {
             let x = term.eval(ds, row, overrides)?;
@@ -4295,44 +4853,36 @@ impl ErmFittedModel {
         row: usize,
         overrides: Option<&HashMap<usize, f64>>,
         theta: &[f64],
-    ) -> Vec<Vec<f64>> {
+    ) -> Option<Vec<Vec<f64>>> {
         let n_var_regimes = self.po_var_combos.len().max(1);
         let n_corr_regimes = self.po_corr_combos.len().max(1);
         let po_var_facs: Vec<&ErmPoFactor> = self.po_factors.iter().filter(|f| f.varies_var).collect();
         let po_corr_facs: Vec<&ErmPoFactor> = self.po_factors.iter().filter(|f| f.varies_corr).collect();
         let mut vr = 0;
         if n_var_regimes > 1 && !po_var_facs.is_empty() {
-            let vals: Vec<f64> = po_var_facs
-                .iter()
-                .map(|f| {
-                    overrides
-                        .and_then(|m| m.get(&f.col).copied())
-                        .or_else(|| ds.rows.get(row)?.get(f.col)?.as_number())
-                        .unwrap_or(0.0)
-                })
-                .collect();
-            if let Some(p) = self.po_var_combos.iter().position(|c| {
-                c.len() == vals.len() && c.iter().zip(vals.iter()).all(|(a, b)| (a - b).abs() < 1e-9)
-            }) {
-                vr = p;
+            let mut vals = Vec::with_capacity(po_var_facs.len());
+            for f in &po_var_facs {
+                let v = overrides
+                    .and_then(|m| m.get(&f.col).copied())
+                    .or_else(|| ds.rows.get(row)?.get(f.col)?.as_number())?;
+                vals.push(v);
             }
+            vr = self.po_var_combos.iter().position(|c| {
+                c.len() == vals.len() && c.iter().zip(vals.iter()).all(|(a, b)| (a - b).abs() < 1e-9)
+            })?;
         }
         let mut cr = 0;
         if n_corr_regimes > 1 && !po_corr_facs.is_empty() {
-            let vals: Vec<f64> = po_corr_facs
-                .iter()
-                .map(|f| {
-                    overrides
-                        .and_then(|m| m.get(&f.col).copied())
-                        .or_else(|| ds.rows.get(row)?.get(f.col)?.as_number())
-                        .unwrap_or(0.0)
-                })
-                .collect();
-            if let Some(p) = self.po_corr_combos.iter().position(|c| {
-                c.len() == vals.len() && c.iter().zip(vals.iter()).all(|(a, b)| (a - b).abs() < 1e-9)
-            }) {
-                cr = p;
+            let mut vals = Vec::with_capacity(po_corr_facs.len());
+            for f in &po_corr_facs {
+                let v = overrides
+                    .and_then(|m| m.get(&f.col).copied())
+                    .or_else(|| ds.rows.get(row)?.get(f.col)?.as_number())?;
+                vals.push(v);
             }
+            cr = self.po_corr_combos.iter().position(|c| {
+                c.len() == vals.len() && c.iter().zip(vals.iter()).all(|(a, b)| (a - b).abs() < 1e-9)
+            })?;
         }
         let mut cov = build_sigma_for_regime(
             self.equations.len(),
@@ -4355,7 +4905,7 @@ impl ErmFittedModel {
                 }
             }
         }
-        cov
+        Some(cov)
     }
 
     fn cut_regime_for_row(
@@ -4364,20 +4914,17 @@ impl ErmFittedModel {
         ds: &Dataset,
         row: usize,
         overrides: Option<&HashMap<usize, f64>>,
-    ) -> usize {
+    ) -> Option<usize> {
         let eq = &self.equations[eq_i];
         if eq_i == self.main_idx {
             if let Some(tcol) = eq.cut_treat_col {
                 let tv = overrides
                     .and_then(|m| m.get(&tcol).copied())
-                    .or_else(|| ds.rows.get(row)?.get(tcol)?.as_number())
-                    .unwrap_or(0.0);
-                if let Some(p) = eq.cut_treat_levels.iter().position(|&lv| (lv - tv).abs() < 1e-9) {
-                    return p;
-                }
+                    .or_else(|| ds.rows.get(row)?.get(tcol)?.as_number())?;
+                return eq.cut_treat_levels.iter().position(|&lv| (lv - tv).abs() < 1e-9);
             }
         }
-        0
+        Some(0)
     }
 
     /// Core ASF / fixedasf / xb single-row evaluation for a specific equation and override map.
@@ -4402,7 +4949,7 @@ impl ErmFittedModel {
         if matches!(stat, ErmPredStat::Xb) {
             return Some(xb);
         }
-        let cov = self.total_sigma_for_row(ds, row, Some(target_ov), theta);
+        let cov = self.total_sigma_for_row(ds, row, Some(target_ov), theta)?;
 
         // Determine conditioning auxiliary equations (only for main eq under ASF).
         let mut c_idx = Vec::new();
@@ -4423,9 +4970,30 @@ impl ErmFittedModel {
                     .copied()
                     .or_else(|| ds.rows.get(row)?.get(aeq.depvar_col)?.as_number())?;
                 match aeq.kind {
-                    ErmEqKind::Linear | ErmEqKind::TobitSelect => {
+                    ErmEqKind::Linear => {
                         c_idx.push(ae);
                         c_res.push(aval - amu);
+                    }
+                    ErmEqKind::TobitSelect => {
+                        if let ErmEqRole::TobitSelect { ll, ul, .. } = &aeq.role {
+                            let ll_v = ll.as_ref().and_then(|b| b.eval(ds, row, Some(base_ov)));
+                            let ul_v = ul.as_ref().and_then(|b| b.eval(ds, row, Some(base_ov)));
+                            if let Some(lv) = ll_v.filter(|&lv| aval <= lv + 1e-12) {
+                                d_idx.push(ae);
+                                d_lo.push(-INF_BOUND);
+                                d_hi.push(lv - amu);
+                            } else if let Some(uv) = ul_v.filter(|&uv| aval >= uv - 1e-12) {
+                                d_idx.push(ae);
+                                d_lo.push(uv - amu);
+                                d_hi.push(INF_BOUND);
+                            } else {
+                                c_idx.push(ae);
+                                c_res.push(aval - amu);
+                            }
+                        } else {
+                            c_idx.push(ae);
+                            c_res.push(aval - amu);
+                        }
                     }
                     ErmEqKind::Probit => {
                         let cat = aeq.categories.iter().position(|&c| (c - aval).abs() < 1e-9)?;
@@ -4650,7 +5218,7 @@ impl ErmFittedModel {
                 cond_prob_interval(0.0, INF_BOUND)
             }
             (ErmEqKind::Oprobit, ErmPredStat::Default | ErmPredStat::Pr) => {
-                let reg = self.cut_regime_for_row(eq_i, ds, row, Some(target_ov));
+                let reg = self.cut_regime_for_row(eq_i, ds, row, Some(target_ov))?;
                 let cuts = self.cutpoints_from_theta(eq_i, reg, theta);
                 let nc = cuts.len();
                 let target_cat = if let Some(ov) = outlevel {
@@ -4663,7 +5231,7 @@ impl ErmFittedModel {
                 cond_prob_interval(lo_c, hi_c)
             }
             (ErmEqKind::Oprobit, ErmPredStat::Mean) => {
-                let reg = self.cut_regime_for_row(eq_i, ds, row, Some(target_ov));
+                let reg = self.cut_regime_for_row(eq_i, ds, row, Some(target_ov))?;
                 let cuts = self.cutpoints_from_theta(eq_i, reg, theta);
                 let nc = cuts.len();
                 let mut exp_v = 0.0;
@@ -4761,53 +5329,6 @@ impl ErmFittedModel {
         }
     }
 
-    /// Compute the average of an ERM prediction over `rows` (with optional weights),
-    /// plus its gradient wrt `theta`, AND per-row values (for `vce(unconditional)` influence functions).
-    pub fn eval_mean_and_grad(
-        &self,
-        ds: &Dataset,
-        rows: &[usize],
-        weights: Option<&[f64]>,
-        spec: &ErmPredictSpec,
-    ) -> Result<(f64, Vec<f64>, Vec<f64>), String> {
-        let eval_at = |th: &[f64]| -> (f64, Vec<f64>) {
-            let mut sum = 0.0;
-            let mut wsum = 0.0;
-            let mut preds = Vec::with_capacity(rows.len());
-            for (k, &r) in rows.iter().enumerate() {
-                let w = weights.map(|ws| ws[k]).unwrap_or(1.0);
-                if let Some(p) = self.eval_pred_for_row(ds, r, spec, th) {
-                    if p.is_finite() {
-                        sum += w * p;
-                        wsum += w;
-                        preds.push(p);
-                    } else {
-                        preds.push(f64::NAN);
-                    }
-                } else {
-                    preds.push(f64::NAN);
-                }
-            }
-            let mean = if wsum > 0.0 { sum / wsum } else { f64::NAN };
-            (mean, preds)
-        };
-        let (mean, preds) = eval_at(&self.theta);
-        let p = self.theta.len();
-        let mut grad = vec![0.0; p];
-        let mut tmp = self.theta.clone();
-        for j in 0..p {
-            let h = 1e-6 * self.theta[j].abs().max(1.0);
-            let orig = tmp[j];
-            tmp[j] = orig + h;
-            let (mp, _) = eval_at(&tmp);
-            tmp[j] = orig - h;
-            let (mm, _) = eval_at(&tmp);
-            tmp[j] = orig;
-            grad[j] = (mp - mm) / (2.0 * h);
-        }
-        Ok((mean, grad, preds))
-    }
-
     /// Compute joint VCE (delta-method or unconditional influence-function) for a vector of
     /// ERM margins/effects.
     /// Each item is `(mean, grad_theta, per_sample_preds_aligned_with_self_sample_rows, subpop_mask_aligned_with_self_sample_rows)`.
@@ -4858,7 +5379,16 @@ impl ErmFittedModel {
         }
         let n_sub: Vec<f64> = items
             .iter()
-            .map(|it| it.3.iter().filter(|&&b| b).count().max(1) as f64)
+            .map(|it| {
+                let ws: f64 = it
+                    .3
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &b)| b)
+                    .map(|(si, _)| self.obs_weights.get(si).copied().unwrap_or(1.0))
+                    .sum();
+                if ws > 0.0 { ws } else { 1.0 }
+            })
             .collect();
         let n_s = self.sample_rows.len();
         let (n_clusters, unit_of_s, score_of_cluster): (usize, Vec<usize>, Vec<Vec<f64>>) =
@@ -4888,11 +5418,12 @@ impl ErmFittedModel {
 
         let mut psi = vec![vec![0.0; m]; n_clusters];
         for (s_idx, &cid) in unit_of_s.iter().enumerate().take(n_s) {
+            let ws = self.obs_weights.get(s_idx).copied().unwrap_or(1.0);
             for i in 0..m {
                 if items[i].3[s_idx] {
                     let fv = items[i].2[s_idx];
                     if fv.is_finite() {
-                        psi[cid][i] += (fv - items[i].0) / n_sub[i];
+                        psi[cid][i] += ws * (fv - items[i].0) / n_sub[i];
                     }
                 }
             }
@@ -4985,8 +5516,7 @@ mod tests {
                 vec![1, 12],     // w3 = w1, x
                 vec![13],        // z1 = x
             ],
-            0,
-            false,
+            &[0],
         );
         assert!(ok.is_ok());
         assert_eq!(ok.unwrap()[0], 3); // z1 first
@@ -4995,16 +5525,109 @@ mod tests {
         let cyc = triangularize_equations(
             &[1, 2],
             &[vec![2], vec![1]],
-            0,
-            false,
+            &[0],
         );
         assert!(cyc.is_err());
         assert!(cyc.unwrap_err().contains("459"));
 
-        // Main outcome in aux equation
-        let main_cyc = triangularize_equations(&[1], &[vec![0]], 0, false);
+        // Main outcome in aux equation (including eintreg upper bound)
+        let main_cyc = triangularize_equations(&[1], &[vec![0]], &[0]);
         assert!(main_cyc.is_err());
         assert!(main_cyc.unwrap_err().contains("459"));
+        let int_cyc = triangularize_equations(&[2], &[vec![1]], &[0, 1]);
+        assert!(int_cyc.is_err());
+        assert!(int_cyc.unwrap_err().contains("459"));
+        let aux_is_main = triangularize_equations(&[1], &[vec![5]], &[0, 1]);
+        assert!(aux_is_main.is_err());
+        assert!(aux_is_main.unwrap_err().contains("459"));
+        // Duplicate auxiliary depvar
+        let dup = triangularize_equations(&[1, 1], &[vec![5], vec![6]], &[0]);
+        assert!(dup.is_err());
+    }
+
+    #[test]
+    fn ster_erm_roundtrips_toml_with_none_and_nan() {
+        let mut vl = HashMap::new();
+        let mut m = HashMap::new();
+        m.insert(0_i64, "No".to_string());
+        m.insert(1_i64, "Yes".to_string());
+        vl.insert("treat".to_string(), m);
+        let model = ErmFittedModel {
+            cmd: ErmCmdKind::Eregress,
+            cmdline: "eregress y x".to_string(),
+            equations: Vec::new(),
+            main_idx: 0,
+            treatment: None,
+            po_factors: Vec::new(),
+            po_var_combos: vec![vec![]],
+            po_corr_combos: vec![vec![]],
+            re_eqs: Vec::new(),
+            theta: vec![1.0],
+            v_theta: vec![vec![0.1]],
+            v_oim_theta: vec![vec![0.1]],
+            b: vec![1.0],
+            v: vec![vec![0.1]],
+            v_modelbased: vec![vec![0.1]],
+            obs_scores_theta: vec![vec![0.0]],
+            panel_scores_theta: Vec::new(),
+            user_meta: Vec::new(),
+            sample_mask: vec![true],
+            sample_rows: vec![0],
+            panel_name: None,
+            panels: Vec::new(),
+            cluster_name: None,
+            n_clust: None,
+            n_obs: 1,
+            n_selected: None,
+            n_nonselected: None,
+            n_uncens: None,
+            n_left: None,
+            n_right: None,
+            n_int: None,
+            ll: -1.5,
+            chi2: 0.0,
+            df_m: 0,
+            p_model: f64::NAN,
+            rank: 1,
+            ic: 1,
+            converged: true,
+            vce_name: "oim".to_string(),
+            vcetype_label: String::new(),
+            tri_pts: 10,
+            int_pts: 128,
+            re_pts: 7,
+            re_method: "mvaghermite".to_string(),
+            level: 95.0,
+            tsel_ll: None,
+            tsel_ul: None,
+            sigma_start: 0,
+            corr_start: 0,
+            re_sigma_start: 0,
+            re_corr_start: 0,
+            aux_sigma_idx: vec![None, Some(0)],
+            main_sigma_idx: vec![1],
+            shared_corr_count: 0,
+            main_corr_per_combo: 0,
+            main_cond_aux: Vec::new(),
+            value_label_maps: vl,
+            obs_cluster_ids: None,
+            obs_panel_ids: None,
+            obs_weights: vec![1.0],
+            wtype: None,
+            wexp: None,
+            ilog: vec![-2.0, -1.5],
+            grad_user: vec![0.0],
+            cns_mat: Some((1, 2, vec![1.0, 0.5])),
+        };
+        let ster = SterErm::from(&model);
+        let txt = toml::to_string(&ster).expect("serialize SterErm");
+        let back: SterErm = toml::from_str(&txt).expect("deserialize SterErm");
+        let restored: ErmFittedModel = back.into();
+        assert_eq!(restored.aux_sigma_idx, vec![None, Some(0)]);
+        assert!(restored.p_model.is_nan());
+        assert_eq!(restored.sample_mask.len(), 0);
+        assert_eq!(restored.value_label_maps["treat"][&1], "Yes");
+        assert_eq!(restored.cns_mat, Some((1, 2, vec![1.0, 0.5])));
     }
 
     #[test]

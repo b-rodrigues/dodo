@@ -9,7 +9,7 @@
   - <https://www.stata.com/manuals/ermestatteffects.pdf> (`estat teffects`)
   - <https://www.stata.com/manuals/ermpredicttreatment.pdf>, <https://www.stata.com/manuals/ermpredictadvanced.pdf>
   - <https://www.stata.com/manuals/ermtriangularize.pdf>
-- **Status in Dodo:** `not started` (tracked in `tests/r/manual-erm/`)
+- **Status in Dodo:** `implemented` (tracked in `tests/r/manual-erm/`)
 - **Class:** `e-class` (estimation commands), `r-class` (`estat teffects`), `n-class` (`predict`)
 
 ## Summary
@@ -94,7 +94,9 @@ All of the above (minus `wtype`/`wexp`), plus:
 
 ## Verification test cases
 
-See `tests/r/manual-erm/README.md` for the full 19-file manual suite covering:
+See `tests/r/manual-erm/README.md` for the full 21-file manual and regression suite covering:
 1. `test-001-intro7.R` – `test-002-intro9.R` (worked conceptual introductions on `ermexample` and `wellness`)
 2. `test-003-eintreg.R` – `test-014-eregresspredict.R` (all 8 commands, Examples 1a–9, postestimation, `margins`, `marginsplot`, `predict`)
 3. `test-015-ermoptions.R` – `test-019-triangularize.R` (shared options, `estat teffects`, `predict advanced`, `predict treatment`, triangularization `r(459)`)
+4. `test-020-r-oracles.R` (independent R oracle cross-checks against `lm`, `glm`, `sandwich`, `mvtnorm`, `sampleSelection`, and custom MLEs)
+5. `test-021-audit-regressions.R` (targeted regressions for `fix()`/`base()`, `margins, dydx()`, strict option validation, deduplication, `nocutsinteract`, censored `tobitselect()` ASF, constraints/Wald/`e()` contract, stale state & `.ster` round-trip, `eintreg` checks, weights, `povariance` validation, RHS wildcards/ranges, and missing-value propagation)
