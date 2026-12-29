@@ -225,3 +225,194 @@ test_that("replay, estat sd post consistency, estimates save/use, and 3-outcome 
   expect_manual_num_approx(res, "MV3_RC", 0, tol = 1e-12)
   expect_true(is.finite(manual_num(res, "MV3_LL")))
 })
+
+test_that("second-pass audit hardening: abbreviations, [if]/[in] isolation, missing groups, replay, and postestimation", {
+  res <- run_manual_example(
+    c(
+      # 1. Abbreviation matching: valid intermediate abbreviations succeed; prefix collisions fail r(198)
+      'use "bcgset.dta", clear',
+      "meta regress latitude_c, noconst",
+      'display "ABBR_NOCONST=" _rc',
+      "meta summarize, tdistrib",
+      'display "ABBR_TDIST=" _rc',
+      "meta summarize, subgro(alloc)",
+      'display "ABBR_SUBGRO=" _rc',
+      "capture noisily meta summarize, seed(123)",
+      'display "RC_SEED=" _rc',
+      "capture noisily meta summarize, filter(1)",
+      'display "RC_FILTER=" _rc',
+      "capture noisily meta summarize, range(1 2)",
+      'display "RC_RANGE=" _rc',
+      "capture noisily meta set _meta_es _meta_se, studylab(trial)",
+      'display "ABBR_SLAB=" _rc',
+      # 2. [if]/[in] isolation on meta set (bad excluded row does not trigger r(498))
+      "gen double my_es = _meta_es",
+      "gen double my_se = _meta_se",
+      "replace my_se = -1 in 1",
+      "capture noisily meta set my_es my_se in 2/13",
+      'display "SET_IF_RC=" _rc',
+      "meta query",
+      'display "SET_IF_K=" r(K)',
+      # r(2000) leaves prior metadata intact
+      "capture noisily meta set my_es my_se if latitude > 999",
+      'display "EMPTY_KEEP_RC=" _rc',
+      "meta query",
+      'display "EMPTY_KEEP_K=" r(K)',
+      # 3. [if]/[in] isolation on meta esize (zero cell in excluded row does not affect in-sample)
+      'use "bcg.dta", clear',
+      "replace npost = 0 in 1",
+      "meta esize npost nnegt nposc nnegc if _n > 1, zerocells(0.5, allif0)",
+      'display "ES_IN2=" _meta_es[2]',
+      'use "bcg.dta", clear',
+      "meta esize npost nnegt nposc nnegc if _n > 1",
+      'display "ES_REF2=" _meta_es[2]',
+      # 4. [if]/[in] isolation on meta psycorr + meta update sample mask preservation
+      'use "mapsycorr_uvirr.dta", clear',
+      "replace rho = 0.99 in 1",
+      "meta psycorr rho n if _n > 1",
+      'display "PSY_IF_SE2=" _meta_se[2]',
+      "meta update, level(90)",
+      'display "PSY_UPD_ID1=" _meta_id[1]',
+      "meta query",
+      'display "PSY_UPD_K=" r(K)',
+      'use "mapsycorr_uvirr.dta", clear',
+      "meta psycorr rho n if _n > 1",
+      'display "PSY_REF_SE2=" _meta_se[2]',
+      # 5. Missing values excluded from subgroup(), cumulative(), and funnelplot, by()
+      'use "bcgset.dta", clear',
+      "replace alloc = . in 1",
+      "replace latitude = . in 2",
+      'display "SG_MISS_START"',
+      "meta summarize, subgroup(alloc)",
+      'display "SG_MISS_END"',
+      'display "CUM_MISS_START"',
+      "meta summarize, cumulative(latitude)",
+      'display "CUM_MISS_END"',
+      'meta funnelplot, by(alloc)',
+      'graph export "funnel_by_miss.svg", replace',
+      # 6. Stale last_meta_* guard + meta multilevel replay
+      'use "bcgset.dta", clear',
+      "meta regress latitude_c",
+      "regress _meta_es latitude_c",
+      "capture noisily estat bubbleplot",
+      'display "RC_STALE_BUBBLE=" _rc',
+      'use "schoolcal.dta", clear',
+      "meta multilevel stdmdiff, relevels(district school) essevariable(se)",
+      'display "ML_REPLAY_START"',
+      "meta multilevel, variance",
+      'display "ML_REPLAY_END"',
+      # 7. meta meregress || district:, noconstant -> r(198) and trailing [if]
+      "capture noisily meta meregress stdmdiff || district:, noconstant essevariable(se)",
+      'display "RC_EMPTY_RENC=" _rc',
+      "meta meregress stdmdiff || district: if _n > 5, essevariable(se)",
+      'display "ME_TRAIL_IF_N=" e(N)',
+      # 8. meta trimfill invalid estimator -> r(198)
+      'use "bcgset.dta", clear',
+      "capture noisily meta trimfill, estimator(bogus)",
+      'display "RC_TF_BOGUS=" _rc',
+      # 9. estat heterogeneity (mv): jwriley(bogus) -> r(111) and subset r() updates
+      'use "periodontal.dta", clear',
+      "meta mvregress y1 y2, wcovvariables(v11 v12 v22)",
+      "capture noisily estat heterogeneity, jwriley(bogus)",
+      'display "RC_JWR_BOGUS=" _rc',
+      "estat heterogeneity, jwriley(y1)",
+      'display "JWR_Y1_I2=" r(I2_JWR)',
+      'display "JWR_Y1_R=" r(R_JWR)',
+      'display "JWR_Y1_H2=" r(H2_JWR)',
+      # 10. .ster round-trip with estat heterogeneity + predict on ME and MV
+      'estimates save "mv_rt.ster", replace',
+      "clear",
+      'use "periodontal.dta", clear',
+      'estimates use "mv_rt.ster"',
+      "estat heterogeneity",
+      'display "MV_RT_I2=" r(I2_Q)',
+      "predict double mv_fit*, fitted",
+      'display "MV_RT_FIT1=" mv_fit1[1]',
+      'display "MV_RT_FIT2=" mv_fit2[1]',
+      'use "schoolcal.dta", clear',
+      "meta meregress stdmdiff || district: || school:, essevariable(se)",
+      'estimates save "me_rt.ster", replace',
+      "clear",
+      'use "schoolcal.dta", clear',
+      'estimates use "me_rt.ster"',
+      "estat heterogeneity",
+      'display "ME_RT_I2=" r(I2_Q)',
+      "predict double me_xb, xb",
+      'display "ME_RT_XB1=" me_xb[1]',
+      # 11. 3-RE unstructured meta meregress + estat sd, post vs exact delta method
+      'use "schoolcal.dta", clear',
+      "gen double yr_scaled = (year - 1990) / 10",
+      "gen double z_slope = sin(_n)",
+      "meta meregress stdmdiff yr_scaled z_slope || district: yr_scaled z_slope, covariance(unstructured), essevariable(se)",
+      'display "ME3_KR=" e(k_r)',
+      "matrix B_RAW = e(b)",
+      "matrix V_RAW = e(V)",
+      'display "RAW_V4=" V_RAW[1,1]',
+      "forvalues j = 1/6 {",
+      "  local col = 3 + `j'",
+      '  display "RAW_TH`j\'=" B_RAW[1,`col\']',
+      '  display "RAW_VTH`j\'=" V_RAW[`col\',`col\']',
+      "}",
+      "estat sd, post",
+      "matrix B3 = e(b)",
+      "matrix V3 = e(V)",
+      'display "ME3_SD_BCOL=" colsof(B3)',
+      'display "ME3_SD_VROW=" rowsof(V3)',
+      "forvalues j = 1/6 {",
+      '  display "SD_B`j\'=" B3[1,`j\']',
+      '  display "SD_V`j\'=" V3[`j\',`j\']',
+      "}"
+    ),
+    data = c("bcgset", "bcg", "mapsycorr_uvirr", "schoolcal", "periodontal")
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_num_approx(res, "ABBR_NOCONST", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "ABBR_TDIST", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "ABBR_SUBGRO", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "RC_SEED", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "RC_FILTER", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "RC_RANGE", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "ABBR_SLAB", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "SET_IF_RC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "SET_IF_K", 12, tol = 1e-12)
+  expect_manual_num_approx(res, "EMPTY_KEEP_RC", 2000, tol = 1e-12)
+  expect_manual_num_approx(res, "EMPTY_KEEP_K", 12, tol = 1e-12)
+  expect_manual_num_approx(res, "ES_IN2", manual_num(res, "ES_REF2"), tol = 1e-10)
+  expect_manual_num_approx(res, "PSY_IF_SE2", manual_num(res, "PSY_REF_SE2"), tol = 1e-10)
+  expect_true(!is.finite(manual_num(res, "PSY_UPD_ID1")))
+  expect_manual_num_approx(res, "PSY_UPD_K", 11, tol = 1e-12)
+  expect_false(any(grepl("Group:\\s*$", manual_section(res, "SG_MISS_START", "SG_MISS_END"), perl = TRUE)))
+  expect_manual_num_approx(res, "RC_STALE_BUBBLE", 301, tol = 1e-12)
+  expect_manual_output_match(manual_section(res, "ML_REPLAY_START", "ML_REPLAY_END"), "var\\(_cons\\)")
+  expect_manual_num_approx(res, "RC_EMPTY_RENC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "ME_TRAIL_IF_N", 51, tol = 1e-12)
+  expect_manual_num_approx(res, "RC_TF_BOGUS", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "RC_JWR_BOGUS", 111, tol = 1e-12)
+  r_jwr <- manual_num(res, "JWR_Y1_R")
+  expect_true(is.finite(manual_num(res, "JWR_Y1_I2")) && is.finite(r_jwr))
+  expect_manual_num_approx(res, "JWR_Y1_H2", r_jwr * r_jwr, tol = 1e-10)
+  expect_true(is.finite(manual_num(res, "MV_RT_I2")))
+  expect_true(is.finite(manual_num(res, "MV_RT_FIT1")) && is.finite(manual_num(res, "MV_RT_FIT2")))
+  expect_true(is.finite(manual_num(res, "ME_RT_I2")))
+  expect_true(is.finite(manual_num(res, "ME_RT_XB1")))
+  expect_manual_num_approx(res, "ME3_KR", 6, tol = 1e-12)
+  expect_manual_num_approx(res, "ME3_SD_BCOL", 6, tol = 1e-12)
+  expect_manual_num_approx(res, "ME3_SD_VROW", 6, tol = 1e-12)
+  for (j in 1:3) {
+    sd_j <- exp(manual_num(res, paste0("RAW_TH", j)))
+    v_raw <- manual_num(res, paste0("RAW_VTH", j))
+    v_got <- manual_num(res, paste0("SD_V", j))
+    expect_true(is.finite(v_got) && v_got >= 0)
+    expect_manual_num_approx(res, paste0("SD_B", j), sd_j, tol = 1e-6)
+    expect_manual_num_approx(res, paste0("SD_V", j), sd_j^2 * v_raw, tol = 1e-4)
+  }
+  for (k in 4:6) {
+    rho_k <- tanh(manual_num(res, paste0("RAW_TH", k)))
+    v_raw <- manual_num(res, paste0("RAW_VTH", k))
+    v_got <- manual_num(res, paste0("SD_V", k))
+    expect_true(is.finite(v_got) && v_got >= 0)
+    expect_manual_num_approx(res, paste0("SD_B", k), rho_k, tol = 1e-6)
+    expect_manual_num_approx(res, paste0("SD_V", k), (1 - rho_k^2)^2 * v_raw, tol = 1e-4)
+  }
+})

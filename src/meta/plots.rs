@@ -80,6 +80,8 @@ pub struct ForestPlotSpec {
     pub crop_hi: Option<f64>,
     pub pred_lo: Option<f64>,
     pub pred_hi: Option<f64>,
+    pub cred_lo: Option<f64>,
+    pub cred_hi: Option<f64>,
     pub note: String,
     pub has_rob: bool,
     pub rob_labels: Vec<String>,
@@ -321,9 +323,20 @@ pub fn render_forest_svg(spec: &ForestPlotSpec) -> String {
                             let pxl = xmap(plo);
                             let pxh = xmap(phi);
                             out.push_str(&format!(
-                                "<line x1=\"{pxl:.1}\" y1=\"{:.1}\" x2=\"{pxh:.1}\" y2=\"{:.1}\" stroke=\"#2b8a3e\" stroke-width=\"2\"/>\n",
+                                "<line class=\"forest-pred-interval\" x1=\"{pxl:.1}\" y1=\"{:.1}\" x2=\"{pxh:.1}\" y2=\"{:.1}\" stroke=\"#2b8a3e\" stroke-width=\"2\"/>\n",
                                 cy + 9.0,
                                 cy + 9.0
+                            ));
+                        }
+                    }
+                    if let (Some(clo), Some(chi)) = (spec.cred_lo, spec.cred_hi) {
+                        if clo.is_finite() && chi.is_finite() {
+                            let cxl = xmap(clo);
+                            let cxh = xmap(chi);
+                            out.push_str(&format!(
+                                "<line class=\"forest-cred-interval\" x1=\"{cxl:.1}\" y1=\"{:.1}\" x2=\"{cxh:.1}\" y2=\"{:.1}\" stroke=\"#1f6fb2\" stroke-width=\"1.6\" stroke-dasharray=\"3,2\"/>\n",
+                                cy + 12.0,
+                                cy + 12.0
                             ));
                         }
                     }
@@ -518,8 +531,13 @@ fn render_funnel_panel(spec: &FunnelPlotSpec, ml: f64, mt: f64, pw: f64, ph: f64
             let y1 = ymap(yhi);
             let col = colors[i % colors.len()];
             let pts = match side {
-                "upper" => format!("{x0:.1},{y0:.1} {xr:.1},{y1:.1} {x0:.1},{y1:.1}"),
-                "lower" => format!("{x0:.1},{y0:.1} {xl:.1},{y1:.1} {x0:.1},{y1:.1}"),
+                // One-sided upper test: non-significant region is x < z_alpha * se (full left trapezoid)
+                "upper" => format!("{ml:.1},{y0:.1} {x0:.1},{y0:.1} {xr:.1},{y1:.1} {ml:.1},{y1:.1}"),
+                // One-sided lower test: non-significant region is x > -z_alpha * se (full right trapezoid)
+                "lower" => {
+                    let x_right = ml + pw;
+                    format!("{x0:.1},{y0:.1} {x_right:.1},{y0:.1} {x_right:.1},{y1:.1} {xl:.1},{y1:.1}")
+                }
                 _ => format!("{x0:.1},{y0:.1} {xl:.1},{y1:.1} {xr:.1},{y1:.1}"),
             };
             out.push_str(&format!(
@@ -720,49 +738,18 @@ pub fn render_labbe_svg(
     sizes: &[f64],
     curve: &[(f64, f64)],
 ) -> String {
-    let base = render_scatter_line_svg(title, x_label, y_label, xs, ys, Some(sizes), &[], None, true);
-    if curve.len() < 2 {
-        return base;
-    }
-    let width = 640.0_f64;
-    let height = 440.0_f64;
-    let ml = 68.0_f64;
-    let mr = 30.0_f64;
-    let mt = 48.0_f64;
-    let mb = 60.0_f64;
-    let pw = width - ml - mr;
-    let ph = height - mt - mb;
-    let mut xlo = xs.iter().copied().filter(|x| x.is_finite()).fold(f64::INFINITY, f64::min);
-    let mut xhi = xs.iter().copied().filter(|x| x.is_finite()).fold(f64::NEG_INFINITY, f64::max);
-    let mut ylo = ys.iter().copied().filter(|y| y.is_finite()).fold(f64::INFINITY, f64::min);
-    let mut yhi = ys.iter().copied().filter(|y| y.is_finite()).fold(f64::NEG_INFINITY, f64::max);
-    if !xlo.is_finite() { xlo = 0.0; xhi = 1.0; }
-    if !ylo.is_finite() { ylo = 0.0; yhi = 1.0; }
-    if (xhi - xlo).abs() < 1e-9 { xlo -= 0.1; xhi += 0.1; }
-    if (yhi - ylo).abs() < 1e-9 { ylo -= 0.1; yhi += 0.1; }
-    let xpad = 0.08 * (xhi - xlo);
-    let ypad = 0.1 * (yhi - ylo);
-    xlo -= xpad; xhi += xpad;
-    ylo -= ypad; yhi += ypad;
-    let xmap = |x: f64| ml + (x - xlo) / (xhi - xlo) * pw;
-    let ymap = |y: f64| mt + ph - (y - ylo) / (yhi - ylo) * ph;
-    let mut pts = String::new();
-    for &(cx, cy) in curve {
-        if cx.is_finite() && cy.is_finite() {
-            let px = xmap(cx);
-            let py = ymap(cy);
-            if px >= ml && px <= ml + pw && py >= mt && py <= mt + ph {
-                pts.push_str(&format!("{px:.1},{py:.1} "));
-            }
-        }
-    }
-    if pts.is_empty() {
-        return base;
-    }
-    let poly = format!(
-        "<polyline class=\"labbe-pooled-curve\" points=\"{pts}\" fill=\"none\" stroke=\"#b22222\" stroke-width=\"1.6\"/>\n</svg>\n"
-    );
-    base.replacen("</svg>\n", &poly, 1)
+    render_scatter_line_svg_with_curves(
+        title,
+        x_label,
+        y_label,
+        xs,
+        ys,
+        Some(sizes),
+        &[],
+        None,
+        true,
+        &[(curve, "labbe-pooled-curve", "#b22222")],
+    )
 }
 
 pub fn render_bivariate_forest_svg(panels: &[(String, ForestPlotSpec)]) -> String {
@@ -810,6 +797,21 @@ pub fn render_scatter_line_svg(
     lines: &[(f64, f64, &str, &str)], // (intercept, slope, color, dasharray)
     ci_band: Option<&[(f64, f64, f64)]>, // (x, lo, hi)
     diag_line: bool,
+) -> String {
+    render_scatter_line_svg_with_curves(title, x_label, y_label, xs, ys, sizes, lines, ci_band, diag_line, &[])
+}
+
+pub fn render_scatter_line_svg_with_curves(
+    title: &str,
+    x_label: &str,
+    y_label: &str,
+    xs: &[f64],
+    ys: &[f64],
+    sizes: Option<&[f64]>,
+    lines: &[(f64, f64, &str, &str)], // (intercept, slope, color, dasharray)
+    ci_band: Option<&[(f64, f64, f64)]>, // (x, lo, hi)
+    diag_line: bool,
+    curves: &[(&[(f64, f64)], &str, &str)], // (points, css_class, color)
 ) -> String {
     let width = 640.0_f64;
     let height = 440.0_f64;
@@ -939,6 +941,26 @@ pub fn render_scatter_line_svg(
             xmap(xhi),
             ymap(y1).clamp(mt, mt + ph)
         ));
+    }
+
+    for &(curve, cls, col) in curves {
+        if curve.len() >= 2 {
+            let mut pts = String::new();
+            for &(cx, cy) in curve {
+                if cx.is_finite() && cy.is_finite() {
+                    let px = xmap(cx);
+                    let py = ymap(cy);
+                    if px >= ml && px <= ml + pw && py >= mt && py <= mt + ph {
+                        pts.push_str(&format!("{px:.1},{py:.1} "));
+                    }
+                }
+            }
+            if !pts.is_empty() {
+                out.push_str(&format!(
+                    "<polyline class=\"{cls}\" points=\"{pts}\" fill=\"none\" stroke=\"{col}\" stroke-width=\"1.6\"/>\n"
+                ));
+            }
+        }
     }
 
     let max_s = sizes

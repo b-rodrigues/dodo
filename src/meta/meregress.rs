@@ -263,6 +263,33 @@ impl ReLevelSpec {
         // Small jitter only for PSD boundary check in likelihood (cholesky handled separately)
         Some(g)
     }
+
+    /// Build covariance matrix from Stata-parameterized theta (lns, atr) for ALL dimensions q.
+    /// Unlike `build_cov`, this never interprets `Unstructured` with `q >= 3` as log-Cholesky
+    /// and does not reject slight PSD perturbations during finite-difference Jacobians.
+    pub fn build_cov_from_stata_theta(&self, params: &[f64]) -> Option<Vec<Vec<f64>>> {
+        let q = self.dim();
+        if q == 0 {
+            return Some(Vec::new());
+        }
+        if self.cov_kind == ReCovKind::Unstructured && self.fixed_sd.is_none() {
+            let mut g = vec![vec![0.0_f64; q]; q];
+            let sds: Vec<f64> = (0..q).map(|j| params[j].clamp(-18.0, 18.0).exp()).collect();
+            let mut idx = q;
+            for j in 0..q {
+                g[j][j] = sds[j] * sds[j];
+                for k in (j + 1)..q {
+                    let rho = params[idx].clamp(-12.0, 12.0).tanh();
+                    idx += 1;
+                    let cov = rho * sds[j] * sds[k];
+                    g[j][k] = cov;
+                    g[k][j] = cov;
+                }
+            }
+            return Some(g);
+        }
+        self.build_cov(params)
+    }
 }
 
 /// Parse a custom covariance pattern matrix into `CustomEntry` grid.

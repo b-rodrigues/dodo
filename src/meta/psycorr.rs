@@ -13,7 +13,8 @@ use crate::rng::Mt64;
 
 use super::{
     clear_meta_all, fmt_level, get_char, read_num_col, read_str_col, set_char,
-    set_or_replace_num_var, set_or_replace_str_var, z_crit, MetaSettings, METAPSYCH_MARKER,
+    set_or_replace_num_var, set_or_replace_str_var, z_crit, MetaMethod, MetaModel, MetaSettings,
+    METAPSYCH_MARKER,
 };
 
 pub fn serialize_dich(d: &DichSpec) -> String {
@@ -172,6 +173,8 @@ pub fn load_psycorr_options_from_dataset(ds: &Dataset, ms: &MetaSettings) -> Met
         eslabel: Some(ms.eslabel.clone()),
         level: ms.level,
         nometashow: ms.nometashow,
+        model: ms.model,
+        method: ms.method,
         cmdline: ms.setcmdline.clone(),
     }
 }
@@ -237,6 +240,8 @@ pub struct MetaPsycorrOptions {
     pub eslabel: Option<String>,
     pub level: f64,
     pub nometashow: bool,
+    pub model: MetaModel,
+    pub method: MetaMethod,
     pub cmdline: String,
 }
 
@@ -253,12 +258,13 @@ fn h_rr(u: f64, r: f64) -> f64 {
     r / (u * (((1.0 / u2) - 1.0) * r * r + 1.0).sqrt())
 }
 
-fn impute_artifact(vals: &mut [f64], n_obs: &[f64], spec: &ImputeSpec, rng: &mut Mt64) -> usize {
+fn impute_artifact(vals: &mut [f64], n_obs: &[f64], mask: &[bool], spec: &ImputeSpec, rng: &mut Mt64) -> usize {
     let available: Vec<(f64, f64)> = vals
         .iter()
         .zip(n_obs.iter())
-        .filter(|(&v, &nn)| v.is_finite() && v > 0.0 && v <= 1.0 && nn.is_finite() && nn > 0.0)
-        .map(|(&v, &nn)| (v, nn))
+        .enumerate()
+        .filter(|(i, (&v, &nn))| mask[*i] && v.is_finite() && v > 0.0 && v <= 1.0 && nn.is_finite() && nn > 0.0)
+        .map(|(_, (&v, &nn))| (v, nn))
         .collect();
     let mut n_imp = 0usize;
     if available.is_empty() {
@@ -267,8 +273,8 @@ fn impute_artifact(vals: &mut [f64], n_obs: &[f64], spec: &ImputeSpec, rng: &mut
     match spec {
         ImputeSpec::None => return 0,
         ImputeSpec::Perfect => {
-            for v in vals.iter_mut() {
-                if !v.is_finite() {
+            for (i, v) in vals.iter_mut().enumerate() {
+                if mask[i] && !v.is_finite() {
                     *v = 1.0;
                     n_imp += 1;
                 }
@@ -276,8 +282,8 @@ fn impute_artifact(vals: &mut [f64], n_obs: &[f64], spec: &ImputeSpec, rng: &mut
         }
         ImputeSpec::Mean => {
             let m = available.iter().map(|(v, _)| *v).sum::<f64>() / available.len() as f64;
-            for v in vals.iter_mut() {
-                if !v.is_finite() {
+            for (i, v) in vals.iter_mut().enumerate() {
+                if mask[i] && !v.is_finite() {
                     *v = m;
                     n_imp += 1;
                 }
@@ -286,8 +292,8 @@ fn impute_artifact(vals: &mut [f64], n_obs: &[f64], spec: &ImputeSpec, rng: &mut
         ImputeSpec::Wmean => {
             let sw = available.iter().map(|(_, nn)| *nn).sum::<f64>();
             let wm = available.iter().map(|(v, nn)| v * nn).sum::<f64>() / sw;
-            for v in vals.iter_mut() {
-                if !v.is_finite() {
+            for (i, v) in vals.iter_mut().enumerate() {
+                if mask[i] && !v.is_finite() {
                     *v = wm;
                     n_imp += 1;
                 }
@@ -295,8 +301,8 @@ fn impute_artifact(vals: &mut [f64], n_obs: &[f64], spec: &ImputeSpec, rng: &mut
         }
         ImputeSpec::Bootstrap { .. } => {
             let len = available.len();
-            for v in vals.iter_mut() {
-                if !v.is_finite() {
+            for (i, v) in vals.iter_mut().enumerate() {
+                if mask[i] && !v.is_finite() {
                     let idx = (((rng.next_u64() as f64) / ((u64::MAX as f64) + 1.0)) * len as f64)
                         .floor() as usize;
                     let idx = idx.min(len - 1);
@@ -340,6 +346,7 @@ pub fn run_meta_psycorr(
     rvar: &str,
     nvar: &str,
     opts: &MetaPsycorrOptions,
+    mask: &[bool],
 ) -> Result<PsycorrReport, String> {
     let k = ds.row_count();
     let r_raw = read_num_col(ds, rvar)?;
@@ -375,7 +382,7 @@ pub fn run_meta_psycorr(
     let mut sum_n_raw = 0.0;
     let mut sum_nr_raw = 0.0;
     for i in 0..k {
-        if r_raw[i].is_finite() && n_raw[i].is_finite() && n_raw[i] > 1.0 {
+        if mask[i] && r_raw[i].is_finite() && n_raw[i].is_finite() && n_raw[i] > 1.0 {
             sum_n_raw += n_raw[i];
             sum_nr_raw += n_raw[i] * r_raw[i];
         }
@@ -386,6 +393,9 @@ pub fn run_meta_psycorr(
     let mut n_star = vec![f64::NAN; k];
     let mut a_pre_vec = vec![1.0_f64; k];
     for i in 0..k {
+        if !mask[i] {
+            continue;
+        }
         if !(r_raw[i].is_finite() && n_raw[i].is_finite() && n_raw[i] > 1.0) {
             continue;
         }
@@ -428,7 +438,7 @@ pub fn run_meta_psycorr(
     let mut sum_ns = 0.0;
     let mut sum_nrs = 0.0;
     for i in 0..k {
-        if r_star[i].is_finite() && n_star[i].is_finite() && n_star[i] > 1.0 {
+        if mask[i] && r_star[i].is_finite() && n_star[i].is_finite() && n_star[i] > 1.0 {
             sum_ns += n_star[i];
             sum_nrs += n_star[i] * r_star[i];
         }
@@ -490,22 +500,22 @@ pub fn run_meta_psycorr(
     };
 
     let xrel_imp = if let Some(ref mut v) = xrel_raw {
-        impute_artifact(v, &n_star, &opts.impute, &mut rng)
+        impute_artifact(v, &n_star, mask, &opts.impute, &mut rng)
     } else {
         0
     };
     let yrel_imp = if let Some(ref mut v) = yrel_raw {
-        impute_artifact(v, &n_star, &opts.impute, &mut rng)
+        impute_artifact(v, &n_star, mask, &opts.impute, &mut rng)
     } else {
         0
     };
     let ux_imp = if let Some(ref mut v) = ux_raw {
-        impute_artifact(v, &n_star, &opts.impute, &mut rng)
+        impute_artifact(v, &n_star, mask, &opts.impute, &mut rng)
     } else {
         0
     };
     let uy_imp = if let Some(ref mut v) = uy_raw {
-        impute_artifact(v, &n_star, &opts.impute, &mut rng)
+        impute_artifact(v, &n_star, mask, &opts.impute, &mut rng)
     } else {
         0
     };
@@ -580,7 +590,7 @@ pub fn run_meta_psycorr(
         let mut sw = 0.0;
         let mut sv = 0.0;
         for i in 0..k {
-            if n_star[i].is_finite() && n_star[i] > 1.0 && col[i].is_finite() {
+            if mask[i] && n_star[i].is_finite() && n_star[i] > 1.0 && col[i].is_finite() {
                 let x = if sqrt_vals { col[i].max(0.0).sqrt() } else { col[i] };
                 sw += n_star[i];
                 sv += n_star[i] * x;
@@ -594,6 +604,9 @@ pub fn run_meta_psycorr(
     let qyr_bar = wmean_col(yrel_raw.as_ref(), true);
 
     for i in 0..k {
+        if !mask[i] {
+            continue;
+        }
         let rxy = r_star[i];
         let nn = n_star[i];
         let vj = v_obs[i];
@@ -899,15 +912,23 @@ pub fn run_meta_psycorr(
     let z = z_crit(opts.level);
     let mut cil_out = vec![f64::NAN; k];
     let mut ciu_out = vec![f64::NAN; k];
-    let mut ids = vec![0.0; k];
+    let mut ids = vec![f64::NAN; k];
+    let mut valid_k = 0usize;
     for i in 0..k {
+        if !mask[i] {
+            continue;
+        }
         ids[i] = (i + 1) as f64;
         if es_out[i].is_finite() && se_out[i].is_finite() && se_out[i] > 0.0 {
             let lo = es_out[i] - z * se_out[i];
             let hi = es_out[i] + z * se_out[i];
             cil_out[i] = lo.clamp(-1.0, 1.0);
             ciu_out[i] = hi.clamp(-1.0, 1.0);
+            valid_k += 1;
         }
+    }
+    if valid_k == 0 {
+        return Err(rc_err(2000, "no observations"));
     }
 
     let slabels: Vec<String> = if let Some(ref sv) = opts.studylabel {
@@ -974,7 +995,7 @@ pub fn run_meta_psycorr(
         }
     });
     set_char(ds, "_meta_marker", METAPSYCH_MARKER)?;
-    set_char(ds, "_meta_K", &k.to_string())?;
+    set_char(ds, "_meta_K", &valid_k.to_string())?;
     set_char(ds, "_meta_datatype", "psycorr")?;
     set_char(ds, "_meta_datavars", &format!("{rvar} {nvar}"))?;
     set_char(ds, "_meta_rvar", rvar)?;
@@ -985,10 +1006,15 @@ pub fn run_meta_psycorr(
     set_char(ds, "_meta_esvardb", "_meta_es")?;
     set_char(ds, "_meta_studylabel", opts.studylabel.as_deref().unwrap_or("Generic"))?;
     set_char(ds, "_meta_studysize", "_meta_studysize")?;
-    set_char(ds, "_meta_model", "random")?;
-    set_char(ds, "_meta_modellabel", "Random effects")?;
-    set_char(ds, "_meta_method", "icma")?;
-    set_char(ds, "_meta_methodlabel", if is_barebones { "Bare-bones MA" } else { "Individual-correction MA" })?;
+    set_char(ds, "_meta_model", opts.model.as_str())?;
+    set_char(ds, "_meta_modellabel", opts.model.label())?;
+    set_char(ds, "_meta_method", opts.method.as_str())?;
+    let method_lbl = if opts.method == MetaMethod::Icma {
+        if is_barebones { "Bare-bones MA" } else { "Individual-correction MA" }
+    } else {
+        opts.method.label()
+    };
+    set_char(ds, "_meta_methodlabel", method_lbl)?;
     set_char(ds, "_meta_level", &fmt_level(opts.level))?;
     if opts.nometashow {
         set_char(ds, "_meta_show", "nometashow")?;

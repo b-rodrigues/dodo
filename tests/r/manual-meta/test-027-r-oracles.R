@@ -427,3 +427,56 @@ test_that("R oracle 7: meta mvregress REML, FE, JWR (mixmeta mm), and missing da
   expect_manual_num_approx(res_sm, "SM_B2", as.numeric(coef(mm_sm)["yc"]), tol = 1e-4)
   expect_manual_num_approx(res_sm, "SM_B3", as.numeric(coef(mm_sm)["yd"]), tol = 1e-4)
 })
+
+test_that("R oracle 8: predict rstandard and conditional residual SE after meta regress vs metafor::rma", {
+  db <- haven::read_dta(oracle_dta("bcgset"))
+  r_reml <- metafor::rma(yi = `_meta_es`, sei = `_meta_se`, mods = ~ latitude, method = "REML", data = db)
+  r_fe <- metafor::rma(yi = `_meta_es`, sei = `_meta_se`, mods = ~ latitude, method = "FE", data = db)
+  z_reml <- as.numeric(stats::rstandard(r_reml)$z)
+  z_fe <- as.numeric(stats::rstandard(r_fe)$z)
+
+  # Compute exact conditional residual SE under REML: (1 - lambda) * sqrt(v_star - q_i)
+  X <- cbind(db$latitude, 1)
+  vi <- db$`_meta_se`^2
+  vstar <- vi + as.numeric(r_reml$tau2)
+  V_beta <- solve(t(X) %*% diag(1 / vstar) %*% X)
+  q_i <- rowSums((X %*% V_beta) * X)
+  lam <- as.numeric(r_reml$tau2) / vstar
+  se_res_expected <- (1 - lam) * sqrt(vstar - q_i)
+
+  # Fixed multiplicative dispersion phi & rstandard
+  e_fe <- as.numeric(residuals(r_fe))
+  phi_fe <- sum(e_fe^2 / vi) / (nrow(db) - 2)
+  vstar_fe <- vi
+  V_beta_fe <- solve(t(X) %*% diag(1 / vstar_fe) %*% X)
+  h_fe <- rowSums((X %*% V_beta_fe) * X) / vstar_fe
+  z_mult <- e_fe / sqrt(phi_fe * vstar_fe * (1 - h_fe))
+
+  cmds <- c(
+    'use "bcgset.dta", clear',
+    "meta regress latitude",
+    "predict double rs_reml, rstandard",
+    "predict double res_reml, residuals se(se_res_reml)",
+    "meta regress latitude, fixed",
+    "predict double rs_fe, rstandard",
+    "meta regress latitude, fixed multiplicative",
+    "predict double rs_mult, rstandard"
+  )
+  for (i in c(1, 5, 13)) {
+    cmds <- c(
+      cmds,
+      sprintf('display "RS_REML_%d=" rs_reml[%d]', i, i),
+      sprintf('display "SERES_REML_%d=" se_res_reml[%d]', i, i),
+      sprintf('display "RS_FE_%d=" rs_fe[%d]', i, i),
+      sprintf('display "RS_MULT_%d=" rs_mult[%d]', i, i)
+    )
+  }
+  res <- run_manual_example(cmds, data = "bcgset")
+  expect_identical(res$status, 0L, info = res$output)
+  for (i in c(1, 5, 13)) {
+    expect_manual_num_approx(res, paste0("RS_REML_", i), z_reml[i], tol = 1e-4)
+    expect_manual_num_approx(res, paste0("SERES_REML_", i), se_res_expected[i], tol = 1e-4)
+    expect_manual_num_approx(res, paste0("RS_FE_", i), z_fe[i], tol = 1e-4)
+    expect_manual_num_approx(res, paste0("RS_MULT_", i), z_mult[i], tol = 1e-4)
+  }
+})

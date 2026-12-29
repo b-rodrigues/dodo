@@ -92,6 +92,13 @@ test_that("meta forestplot examples 5-6, 12, 14-15, and 18: pupiliq, robias, pro
   }
   svg18 <- paste(readLines(file.path(res$workdir, "fp_ex18.svg"), warn = FALSE), collapse = "\n")
   expect_equal(length(gregexpr('class="forest-panel"', svg18, fixed = TRUE)[[1]]), 2L)
+  expect_true(grepl("Probing depth", svg18, fixed = TRUE))
+  expect_true(grepl("Attachment level", svg18, fixed = TRUE))
+  # Verify panels plot distinct outcomes (overall ~0.35 vs ~0.19) rather than cloning one panel
+  panels <- strsplit(svg18, 'class="forest-panel"', fixed = TRUE)[[1]][-1]
+  expect_equal(length(panels), 2L)
+  expect_true(grepl("0\\.35", panels[1]) && !grepl("0\\.19", panels[1]))
+  expect_true(grepl("0\\.19", panels[2]) && !grepl("0\\.35", panels[2]))
 })
 
 test_that("meta forestplot after meta psycorr uses icma weights", {

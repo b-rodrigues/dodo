@@ -22,7 +22,7 @@
 | `meta multilevel` | Random-intercept shorthand with `relevels(varlist [, sd() \| variance()])` |
 | `meta mvregress` | Multivariate meta-regression with arbitrary missing outcomes, `wcovvariables()` or `wsevariables()` + `wcorrelations()`, `fixed`, `random(reml\|mle\|jwriley [, covariance() se(jriley\|truncjriley)])` |
 | `estat group` | Nesting summary table (groups, min/avg/max observations per group) |
-| `estat heterogeneity` | ME: Cochran `Q_M` + multilevel Higgins–Thompson `I2_HT` (`H2_HT`; random-intercepts models only). MV: Cochran, Jackson–White–Riley (`I2_JWR`, `R_JWR`, unscaled by `q_JR`, supporting subset selection), and White (`I2_W`) |
+| `estat heterogeneity` | ME: Cochran `Q_M` + multilevel Higgins–Thompson `I2_HT` (`H2_HT`; random-intercepts models only). MV: Cochran (`I2_Q`, `H2_Q`, `H2`), Jackson–White–Riley (`I2_JWR`, `R_JWR`, `H2_JWR = R_JWR^2`, unscaled by `q_JR`; `jwriley(subvars)` updates `r()` to the subset values and returns `r(111)` for unknown outcomes), and White (`I2_W`, `H2_W`) |
 | `estat recovariance` | Displays estimated random-effects covariance/correlation matrices (`correlation`, `relevel()`/`rl()`; returns `r(198)` for unknown levels) |
 | `estat sd` | Transforms random-effects parameters to SD/correlation or variance/covariance display (`variance`, `post` with matching delta-method `e(V)` and stripes) |
 | `predict` | Supports `[if]`/`[in]` qualifiers, `xb`, `stdp`, `fitted`, `residuals`, `rstandard`, `reffects` (BLUPs), `reses(..., [comparative \| diagnostic])`, and multi-equation `stub*` expansion after `meta mvregress` |

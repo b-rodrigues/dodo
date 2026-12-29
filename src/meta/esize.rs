@@ -32,15 +32,25 @@ pub fn run_meta_set(
     pvar1: &str,
     pvar2: Option<&str>,
     opts: &MetaSetOptions,
+    mask: &[bool],
 ) -> Result<(MetaSettings, usize), String> {
     let n = ds.row_count();
-    let es = read_num_col(ds, esvar)?;
+    let es_raw = read_num_col(ds, esvar)?;
+    let mut es = vec![f64::NAN; n];
+    for i in 0..n {
+        if mask[i] {
+            es[i] = es_raw[i];
+        }
+    }
     let (se, cil_opt, ciu_opt) = if let Some(ciuvar) = pvar2 {
         let cil = read_num_col(ds, pvar1)?;
         let ciu = read_num_col(ds, ciuvar)?;
         let zc = z_crit(opts.civarlevel);
         let mut se_vec = vec![f64::NAN; n];
         for i in 0..n {
+            if !mask[i] {
+                continue;
+            }
             if es[i].is_finite() && cil[i].is_finite() && ciu[i].is_finite() {
                 if cil[i] > ciu[i] {
                     return Err(rc_err(498, format!("CI lower bound exceeds upper bound in observation {}", i + 1)));
@@ -63,11 +73,17 @@ pub fn run_meta_set(
         }
         (se_vec, Some(pvar1.to_string()), Some(ciuvar.to_string()))
     } else {
-        let se_vec = read_num_col(ds, pvar1)?;
-        for (i, &v) in se_vec.iter().enumerate() {
+        let se_raw = read_num_col(ds, pvar1)?;
+        let mut se_vec = vec![f64::NAN; n];
+        for i in 0..n {
+            if !mask[i] {
+                continue;
+            }
+            let v = se_raw[i];
             if v.is_finite() && v <= 0.0 {
                 return Err(rc_err(498, format!("standard error must be positive (observation {})", i + 1)));
             }
+            se_vec[i] = v;
         }
         (se_vec, None, None)
     };
@@ -82,14 +98,22 @@ pub fn run_meta_set(
     let mut ciu_out = vec![f64::NAN; n];
     let mut ids = vec![f64::NAN; n];
     let mut n_miss = 0usize;
+    let mut valid_k = 0usize;
     for i in 0..n {
+        if !mask[i] {
+            continue;
+        }
         ids[i] = (i + 1) as f64;
         if es[i].is_finite() && se[i].is_finite() && se[i] > 0.0 {
             cil_out[i] = es[i] - z * se[i];
             ciu_out[i] = es[i] + z * se[i];
+            valid_k += 1;
         } else {
             n_miss += 1;
         }
+    }
+    if valid_k == 0 {
+        return Err(rc_err(2000, "no observations"));
     }
 
     let prev_studysize = opts.studysize.clone();
@@ -116,7 +140,7 @@ pub fn run_meta_set(
 
     let eslabel = opts.eslabel.clone().unwrap_or_else(|| "Effect size".to_string());
     set_char(ds, "_meta_marker", META_MARKER)?;
-    set_char(ds, "_meta_K", &n.to_string())?;
+    set_char(ds, "_meta_K", &valid_k.to_string())?;
     set_char(ds, "_meta_datatype", "Generic")?;
     set_char(ds, "_meta_estype", "Generic")?;
     set_char(ds, "_meta_eslabel", &eslabel)?;
@@ -195,6 +219,7 @@ pub fn run_meta_esize(
     ds: &mut Dataset,
     vars: &[String],
     opts: &MetaEsizeOptions,
+    mask: &[bool],
 ) -> Result<(MetaSettings, usize), String> {
     let n = ds.row_count();
     let (datatype, estype, default_label, es, se, ssize, zc_desc) = match vars.len() {
@@ -222,6 +247,9 @@ pub fn run_meta_esize(
                 other => return Err(rc_err(198, format!("invalid esize({other}) for continuous data"))),
             };
             for i in 0..n {
+                if !mask[i] {
+                    continue;
+                }
                 if !(n1[i].is_finite()
                     && m1[i].is_finite()
                     && sd1[i].is_finite()
@@ -329,7 +357,8 @@ pub fn run_meta_esize(
                 other => return Err(rc_err(198, format!("invalid esize({other}) for binary data"))),
             };
             let has_zero = (0..n).any(|i| {
-                a_raw[i].is_finite()
+                mask[i]
+                    && a_raw[i].is_finite()
                     && b_raw[i].is_finite()
                     && c_raw[i].is_finite()
                     && d_raw[i].is_finite()
@@ -379,6 +408,9 @@ pub fn run_meta_esize(
             let mut se_v = vec![f64::NAN; n];
             let mut ss_v = vec![f64::NAN; n];
             for i in 0..n {
+                if !mask[i] {
+                    continue;
+                }
                 if !(a_raw[i].is_finite()
                     && b_raw[i].is_finite()
                     && c_raw[i].is_finite()
@@ -470,6 +502,9 @@ pub fn run_meta_esize(
                 ("correlation", "Correlation")
             };
             for i in 0..n {
+                if !mask[i] {
+                    continue;
+                }
                 if !(r[i].is_finite() && nn[i].is_finite()) {
                     continue;
                 }
@@ -499,7 +534,8 @@ pub fn run_meta_esize(
                 other => return Err(rc_err(198, format!("invalid esize({other}) for proportion data"))),
             };
             let has_zero = (0..n).any(|i| {
-                ns_raw[i].is_finite()
+                mask[i]
+                    && ns_raw[i].is_finite()
                     && nn_raw[i].is_finite()
                     && (ns_raw[i] == 0.0 || ns_raw[i] == nn_raw[i])
             });
@@ -522,6 +558,9 @@ pub fn run_meta_esize(
             let mut se_v = vec![f64::NAN; n];
             let mut ss_v = vec![f64::NAN; n];
             for i in 0..n {
+                if !mask[i] {
+                    continue;
+                }
                 if !(ns_raw[i].is_finite() && nn_raw[i].is_finite() && nn_raw[i] > 0.0) {
                     continue;
                 }
@@ -583,14 +622,22 @@ pub fn run_meta_esize(
     let mut ciu_out = vec![f64::NAN; n];
     let mut ids = vec![f64::NAN; n];
     let mut n_miss = 0usize;
+    let mut valid_k = 0usize;
     for i in 0..n {
+        if !mask[i] {
+            continue;
+        }
         ids[i] = (i + 1) as f64;
         if es[i].is_finite() && se[i].is_finite() && se[i] > 0.0 {
             cil_out[i] = es[i] - z * se[i];
             ciu_out[i] = es[i] + z * se[i];
+            valid_k += 1;
         } else {
             n_miss += 1;
         }
+    }
+    if valid_k == 0 {
+        return Err(rc_err(2000, "no observations"));
     }
 
     clear_meta_all(ds);
@@ -622,7 +669,7 @@ pub fn run_meta_esize(
 
     let eslabel = opts.eslabel.clone().unwrap_or_else(|| default_label.to_string());
     set_char(ds, "_meta_marker", META_MARKER)?;
-    set_char(ds, "_meta_K", &n.to_string())?;
+    set_char(ds, "_meta_K", &valid_k.to_string())?;
     set_char(ds, "_meta_datatype", datatype)?;
     set_char(ds, "_meta_datavars", &vars.join(" "))?;
     set_char(ds, "_meta_estype", &estype)?;
