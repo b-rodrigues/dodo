@@ -1620,6 +1620,18 @@ impl Interpreter {
                 } else {
                     &meta.lasso_rows
                 };
+                if cid_rows.iter().any(|&r| r >= ds.row_count())
+                    || meta.base_rows.iter().any(|&r| r >= ds.row_count())
+                    || (meta.fit_n_rows > 0
+                        && (ds.row_count() != meta.fit_n_rows
+                            || dataset_depvar_checksum(ds, &state.depvar, cid_rows)
+                                != meta.fit_depvar_checksum))
+                {
+                    return Err(rc_err(
+                        498,
+                        "cannot reestimate because estimation dataset has changed",
+                    ));
+                }
                 let cids = if let Some(ref cv) = meta.clustvar {
                     Some(parse_cluster_ids(ds, cid_rows, cv)?.0)
                 } else {
@@ -1886,7 +1898,7 @@ impl Interpreter {
             for nm in &endog_names {
                 let lbl = voi_sublasso_label(nm);
                 valid_targets.push((lbl.clone(), nm.clone()));
-                valid_targets.push((format!("pred({lbl})"), nm.clone()));
+                valid_targets.push((format!("pred({lbl})"), format!("pred({lbl})")));
             }
             for (pat, _) in &per_var_cfgs {
                 if !valid_targets
@@ -1989,6 +2001,8 @@ impl Interpreter {
                 (None, None)
             };
 
+            let fit_n_rows = ds.row_count();
+            let fit_depvar_checksum = dataset_depvar_checksum(ds, &depvar, &lasso_rows);
             let meta = InferenceMeta {
                 varsofinterest: voi_names.clone(),
                 endog_vars: endog_names,
@@ -2030,6 +2044,8 @@ impl Interpreter {
                 lasso_rows,
                 base_rows,
                 xpo_folds: Vec::new(),
+                fit_n_rows,
+                fit_depvar_checksum,
                 rseed,
                 global_cfg,
                 per_var_cfgs,
@@ -2087,6 +2103,7 @@ impl Interpreter {
         let mut for_var: Option<String> = None;
         let mut xfold: Option<usize> = None;
         let mut resample: Option<usize> = None;
+        let mut alpha_opt: Option<f64> = None;
         let mut display_cols: Vec<String> = Vec::new();
         let mut show_steps = false;
         let mut show_all_lambdas = false;
@@ -2099,6 +2116,12 @@ impl Interpreter {
             } else if low == "nolstretch" {
             } else if let Some(v) = parse_paren_option(&opt, &["for"]) {
                 for_var = Some(v.trim().to_string());
+            } else if let Some(v) = parse_paren_option(&opt, &["alpha"]) {
+                alpha_opt = Some(
+                    v.trim()
+                        .parse()
+                        .map_err(|_| rc_err(198, format!("invalid alpha({v})")))?,
+                );
             } else if let Some(v) = parse_paren_option(&opt, &["xfold", "xf"]) {
                 xfold = Some(v.trim().parse().map_err(|_| rc_err(198, format!("invalid xfold({v})")))?);
             } else if let Some(v) = parse_paren_option(&opt, &["resample", "res"]) {
@@ -2111,6 +2134,19 @@ impl Interpreter {
         }
         let state = self.require_active_lasso()?;
         let sub = state.find_sub(for_var.as_deref(), xfold, resample)?;
+        let filtered: Vec<&super::super::lasso::GridEntry> = sub
+            .grid
+            .iter()
+            .filter(|g| {
+                (show_steps || sub.selection != SelectionMethod::Adaptive || g.step == sub.n_steps)
+                    && alpha_opt.is_none_or(|a| (g.alpha - a).abs() < 1e-4)
+            })
+            .collect();
+        if let Some(a) = alpha_opt {
+            if filtered.is_empty() {
+                return Err(rc_err(198, format!("alpha {a} not found")));
+            }
+        }
         let is_lin = sub.model == LassoModel::Linear;
         let default_cols: Vec<String> = if sub.selection == SelectionMethod::Plugin {
             vec!["nonzero".into(), "r2".into(), "bic".into()]
@@ -2126,10 +2162,17 @@ impl Interpreter {
         };
         let mut shown: Vec<(&super::super::lasso::GridEntry, Vec<String>)> = Vec::new();
         let mut prev_set: Vec<usize> = Vec::new();
-        for g in &sub.grid {
-            if !show_steps && sub.selection == SelectionMethod::Adaptive && g.step != sub.n_steps {
-                continue;
+        let mut prev_alpha: Option<f64> = None;
+        let mut prev_step: Option<usize> = None;
+        for (idx, &g) in filtered.iter().enumerate() {
+            let block_start = prev_alpha.is_none_or(|pa| (pa - g.alpha).abs() >= 1e-6)
+                || prev_step != Some(g.step);
+            if block_start {
+                prev_set.clear();
             }
+            let block_end = filtered
+                .get(idx + 1)
+                .is_none_or(|ng| (ng.alpha - g.alpha).abs() >= 1e-6 || ng.step != g.step);
             let added: Vec<String> = g
                 .active_indices
                 .iter()
@@ -2143,13 +2186,13 @@ impl Interpreter {
                 .collect();
             let mut changes = added;
             changes.extend(removed);
-            let is_boundary = g.id == sub.grid.first().map(|x| x.id).unwrap_or(1)
-                || g.id == sub.grid.last().map(|x| x.id).unwrap_or(1)
-                || g.id == sub.id_sel;
-            if show_all_lambdas || !changes.is_empty() || is_boundary || sub.grid.len() <= 5 {
+            let is_boundary = block_start || block_end || g.id == sub.id_sel;
+            if show_all_lambdas || !changes.is_empty() || is_boundary || filtered.len() <= 5 {
                 shown.push((g, changes));
             }
             prev_set = g.active_indices.clone();
+            prev_alpha = Some(g.alpha);
+            prev_step = Some(g.step);
         }
         let n_rows = shown.len();
         let mut r_table = StataMatrix::filled(n_rows, 5, f64::NAN);
@@ -2185,7 +2228,12 @@ impl Interpreter {
             if show_var { hdr.push_str("  Variables added or removed"); }
             println!("{hdr}");
             println!("-------------------------------------------------------------------------------");
+            let mut last_hdr_alpha: Option<f64> = None;
             for (g, changes) in &shown {
+                if sub.is_elasticnet && last_hdr_alpha.is_none_or(|pa| (pa - g.alpha).abs() >= 1e-6) {
+                    println!("alpha = {:.3}", g.alpha);
+                    last_hdr_alpha = Some(g.alpha);
+                }
                 let star = if g.id == sub.id_sel { "*" } else { " " };
                 let mut line = format!("{star} {:>4} {:>11}", g.id, coef_table::fmt_g(g.display_lambda, 9));
                 if show_nz { line.push_str(&format!(" {:>7}", g.n_nonzero)); }
@@ -3048,9 +3096,15 @@ impl Interpreter {
             sub.alpha_sel = picked_alpha;
             sub.selection_criterion = "selected".to_string();
             if let Some(ref ds) = ds_opt {
-                ensure_postselection_for_entry(sub, ds, pos)?;
-                if sub.model == LassoModel::Cox {
-                    recompute_cox_baseline(sub, ds)?;
+                let _ = ensure_postselection_for_entry(sub, ds, pos);
+                if sub.model == LassoModel::Cox && recompute_cox_baseline(sub, ds).is_err() {
+                    sub.cox_base_times.clear();
+                    sub.cox_base_h0.clear();
+                    sub.cox_base_cum_h0.clear();
+                    sub.cox_base_s0.clear();
+                    sub.cox_post_h0.clear();
+                    sub.cox_post_cum_h0.clear();
+                    sub.cox_post_s0.clear();
                 }
             }
             let sel_vars = sub.selected_var_names();
@@ -3281,6 +3335,15 @@ impl Interpreter {
                 } else {
                     None
                 };
+                if matches!(eff_stat, "basesurv" | "basechazard" | "basehc")
+                    && (sub.cox_base_times.is_empty()
+                        || (postselection && sub.cox_post_s0.is_empty()))
+                {
+                    return Err(rc_err(
+                        498,
+                        "Cox baseline hazard unavailable because estimation dataset has changed",
+                    ));
+                }
                 (0..ds.row_count())
                     .map(|r| {
                         if !mask[r] {

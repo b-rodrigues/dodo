@@ -399,7 +399,7 @@ fn make_grid_entry(
             active_indices.push(j);
             l1_norm += beta_std[j].abs();
             l1_norm_raw += beta_raw[j].abs();
-            l2_sq += beta_std[j] * beta_std[j];
+            l2_sq += beta_raw[j] * beta_raw[j];
         }
     }
     let n_nonzero = active_indices.len();
@@ -697,8 +697,9 @@ pub fn fit_sub_lasso(
         *k = 0.0;
     }
     if let Some(ref pw) = cfg.penalty_wt {
-        for (j, &v) in pw.iter().enumerate().take(p) {
-            if j >= n_alwaysvars {
+        for (oj, &v) in pw.iter().enumerate() {
+            let j = n_alwaysvars + oj;
+            if j < p {
                 base_kappa[j] = v.max(0.0);
             }
         }
@@ -785,11 +786,11 @@ pub fn fit_sub_lasso(
 
         let update_loadings = |kappa: &mut Vec<f64>, resid: &[f64], s_hat: usize, is_init: bool| {
             let denom_n = if !is_init && ptype == PluginType::Heteroskedastic && !cfg.is_sqrtlasso && cfg.model == LassoModel::Linear {
-                (n.saturating_sub(s_hat)).max(1) as f64
+                (n_obs_eff.saturating_sub(s_hat)).max(1) as f64
             } else {
-                n as f64
+                n_obs_eff as f64
             };
-            let w_scale = n as f64 / denom_n;
+            let w_scale = n_obs_eff as f64 / denom_n;
             let sig_homo = {
                 let mse: f64 = resid
                     .iter()
@@ -834,7 +835,7 @@ pub fn fit_sub_lasso(
                     };
                 }
                 if let Some(ref pw) = cfg.penalty_wt {
-                    if let Some(&w) = pw.get(j) {
+                    if let Some(&w) = pw.get(j - n_alwaysvars) {
                         *kappa_j *= w.max(0.0);
                     }
                 }

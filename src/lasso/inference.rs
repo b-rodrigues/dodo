@@ -44,6 +44,24 @@ pub fn voi_sublasso_label(name: &str) -> String {
     name.to_string()
 }
 
+fn strip_bn_level(term: &str) -> String {
+    if term.contains('#') {
+        return term
+            .split('#')
+            .map(strip_bn_level)
+            .collect::<Vec<_>>()
+            .join("#");
+    }
+    if let Some((pfx, rest)) = term.split_once('.') {
+        if let Some(num) = pfx.strip_suffix("bn") {
+            if num.parse::<f64>().is_ok() {
+                return format!("{num}.{rest}");
+            }
+        }
+    }
+    term.to_string()
+}
+
 /// Return match specificity for a `lasso()`/`sqrtlasso()` pattern against a sub-lasso `(label, raw_var)`.
 /// Higher is more specific: 3 = exact label or raw var, 2 = factor stem (`q41`/`i.q41`), 1 = wildcard.
 pub fn pattern_specificity(pat: &str, label: &str, raw_var: &str) -> Option<u8> {
@@ -56,11 +74,17 @@ pub fn pattern_specificity(pat: &str, label: &str, raw_var: &str) -> Option<u8> 
     if pl == ll || pl == rl {
         return Some(3);
     }
-    // Match factor stem (`q41` or `i.q41`) for factor level VOIs (never matching `pred(...)` unless `pat` starts with `pred(`).
-    if !ll.starts_with("pred(") && !rl.contains('#') {
-        if let Some((pfx, stem)) = rl.split_once('.') {
-            if pfx.parse::<f64>().is_ok() && (pl == stem || pl == format!("i.{stem}")) {
-                return Some(2);
+    if !rl.starts_with("pred(") {
+        if pl == voi_sublasso_label(&rl).to_ascii_lowercase() {
+            return Some(3);
+        }
+        // Match factor stem (`q41` or `i.q41`) for factor level VOIs and exogenous IV `pred(lvl.var)`
+        // (never matching endogenous `pred(...)` where `raw_var` itself starts with `pred(`).
+        if !rl.contains('#') {
+            if let Some((pfx, stem)) = rl.split_once('.') {
+                if pfx.parse::<f64>().is_ok() && (pl == stem || pl == format!("i.{stem}")) {
+                    return Some(2);
+                }
             }
         }
     }
@@ -70,11 +94,12 @@ pub fn pattern_specificity(pat: &str, label: &str, raw_var: &str) -> Option<u8> 
     ) {
         let p_in = p_inner.trim();
         let l_in = l_inner.trim();
-        if p_in == l_in || p_in == rl {
+        let l_plain = strip_bn_level(l_in);
+        if p_in == l_in || p_in == rl || p_in == l_plain {
             return Some(3);
         }
-        if !rl.contains('#') {
-            if let Some((pfx, stem)) = rl.split_once('.') {
+        if !l_plain.contains('#') {
+            if let Some((pfx, stem)) = l_plain.split_once('.') {
                 if pfx.parse::<f64>().is_ok() && (p_in == stem || p_in == format!("i.{stem}")) {
                     return Some(2);
                 }
@@ -82,6 +107,29 @@ pub fn pattern_specificity(pat: &str, label: &str, raw_var: &str) -> Option<u8> 
         }
     }
     None
+}
+
+/// Filter selected controls collinear with `[1, voi_cols]` before unregularized GLM refits.
+/// Returns `(x_glm, kept_ctrl_indices)` where `x_glm` starts with `voi_cols`.
+fn filter_glm_controls(
+    voi_cols: &[Vec<f64>],
+    ctrl_cols: &[Vec<f64>],
+    n: usize,
+) -> (Vec<Vec<f64>>, Vec<usize>) {
+    let mut x_glm = voi_cols.to_vec();
+    let mut check = voi_cols.to_vec();
+    let base_len = check.len();
+    check.extend(ctrl_cols.iter().cloned());
+    let (keep, _) = filter_collinear_always(&check, n, false);
+    let mut kept_ctrl_indices = Vec::new();
+    for ki in keep {
+        if ki >= base_len {
+            let orig = ki - base_len;
+            x_glm.push(check[ki].clone());
+            kept_ctrl_indices.push(orig);
+        }
+    }
+    (x_glm, kept_ctrl_indices)
 }
 
 fn find_cfg_for(
@@ -1107,6 +1155,18 @@ pub fn run_inference(
     if n < 5 {
         return Err(rc_err(2001, "insufficient observations"));
     }
+    if rows.iter().any(|&r| r >= ds.row_count())
+        || meta.base_rows.iter().any(|&r| r >= ds.row_count())
+        || (existing_subs.as_ref().is_some_and(|s| !s.is_empty())
+            && meta.fit_n_rows > 0
+            && (ds.row_count() != meta.fit_n_rows
+                || dataset_depvar_checksum(ds, &depvar, rows) != meta.fit_depvar_checksum))
+    {
+        return Err(rc_err(
+            498,
+            "cannot reestimate because estimation dataset has changed",
+        ));
+    }
     let ds_fp = |dv: &str, rws: &[usize]| (ds.row_count(), dataset_depvar_checksum(ds, dv, rws));
     let y_col = ds.column_index(&depvar)?;
     let y: Vec<f64> = rows.iter().map(|&r| ds.rows[r][y_col].as_number().unwrap_or(0.0)).collect();
@@ -1366,8 +1426,8 @@ pub fn run_inference(
                         | LassoCmdKind::Pologit
                         | LassoCmdKind::Popoisson
                 ) {
-                    let mut x_all = voi_cols.clone();
-                    x_all.extend(selected_cols_for_sub(&sub_lassos[0], &ctrl_cols, &ctrl_name_to_idx));
+                    let sel_y_cols = selected_cols_for_sub(&sub_lassos[0], &ctrl_cols, &ctrl_name_to_idx);
+                    let (x_all, _) = filter_glm_controls(&voi_cols, &sel_y_cols, n);
                     let (_b_glm, _, eta_glm) = glm_fit_and_vce(model, &y, &offset, &x_all, "robust", cluster_ids)?;
                     Some(
                         eta_glm
@@ -1545,20 +1605,11 @@ pub fn run_inference(
                 (b_sub, v_sub)
             }
             LassoCmdKind::Dslogit | LassoCmdKind::Dspoisson => {
-                let mut x_final = voi_ref.to_vec();
-                let mut sel_ctrl_cols: Vec<Vec<f64>> = ctrl_sel
+                let sel_ctrl_cols: Vec<Vec<f64>> = ctrl_sel
                     .iter()
                     .filter_map(|nm| ctrl_name_to_idx.get(nm).map(|&i| ctrl_ref[i].clone()))
                     .collect();
-                let mut check = voi_ref.to_vec();
-                let base_len = check.len();
-                check.append(&mut sel_ctrl_cols);
-                let (keep, _) = filter_collinear_always(&check, nf, false);
-                for ki in keep {
-                    if ki >= base_len {
-                        x_final.push(check[ki].clone());
-                    }
-                }
+                let (x_final, _) = filter_glm_controls(voi_ref, &sel_ctrl_cols, nf);
                 let (beta, vcov, _) =
                     glm_fit_and_vce(model, y_ref, offset_ref, &x_final, &meta.vce_type, cids_ref)?;
                 let b_sub = beta[..n_voi].to_vec();
@@ -1580,8 +1631,7 @@ pub fn run_inference(
             }
             LassoCmdKind::Pologit | LassoCmdKind::Popoisson => {
                 let y_sel = selected_cols_for_sub(&sub_lassos[0], ctrl_ref, &ctrl_name_to_idx);
-                let mut x_glm = voi_ref.to_vec();
-                x_glm.extend(y_sel.clone());
+                let (x_glm, kept_y_idx) = filter_glm_controls(voi_ref, &y_sel, nf);
                 let (b_glm, _, eta_full) =
                     glm_fit_and_vce(model, y_ref, offset_ref, &x_glm, &meta.vce_type, cids_ref)?;
                 let d_bar: Vec<f64> = (0..n_voi)
@@ -1596,8 +1646,8 @@ pub fn run_inference(
                 let b0 = *b_glm.last().unwrap_or(&0.0);
                 for i in 0..nf {
                     let mut e = offset_ref[i] + b0 + shift;
-                    for (k, c) in y_sel.iter().enumerate() {
-                        e += b_glm[n_voi + k] * c[i];
+                    for (k, &orig_idx) in kept_y_idx.iter().enumerate() {
+                        e += b_glm[n_voi + k] * y_sel[orig_idx][i];
                     }
                     eta_ctrl[i] = e;
                 }
@@ -1750,8 +1800,7 @@ pub fn run_inference(
                     )?;
                     let glm_w_tr: Option<Vec<f64>> = if matches!(cmd, LassoCmdKind::Xpologit | LassoCmdKind::Xpopoisson) {
                         let sel_y_tr = selected_cols_for_sub(&s_dep, &ctrl_tr, &ctrl_name_to_idx);
-                        let mut x_glm_tr = voi_tr.clone();
-                        x_glm_tr.extend(sel_y_tr);
+                        let (x_glm_tr, _) = filter_glm_controls(&voi_tr, &sel_y_tr, tr_idx.len());
                         let (_b_glm, _, eta_tr) = glm_fit_and_vce(
                             model,
                             &y_tr,
@@ -2102,8 +2151,8 @@ pub fn run_inference(
                 let mut glm_w_tr: Option<Vec<f64>> = None;
                 let mut fold_b_glm = vec![0.0; n_voi];
                 if matches!(cmd, LassoCmdKind::Xpologit | LassoCmdKind::Xpopoisson) {
-                    let mut x_glm_tr = voi_tr.clone();
-                    x_glm_tr.extend(sel_y_tr.clone());
+                    let (x_glm_tr, kept_y_idx) =
+                        filter_glm_controls(&voi_tr, &sel_y_tr, tr_idx.len());
                     let (b_glm, _, eta_tr) = glm_fit_and_vce(
                         model,
                         &y_tr,
@@ -2124,8 +2173,8 @@ pub fn run_inference(
                     let b0 = *b_glm.last().unwrap_or(&0.0);
                     for (pos, &gi) in va_idx.iter().enumerate() {
                         let mut e = off_va[pos] + b0 + shift_k;
-                        for (c_idx, col_v) in sel_y_va.iter().enumerate() {
-                            e += b_glm[n_voi + c_idx] * col_v[pos];
+                        for (c_idx, &orig_idx) in kept_y_idx.iter().enumerate() {
+                            e += b_glm[n_voi + c_idx] * sel_y_va[orig_idx][pos];
                         }
                         eta_ctrl[gi] = e;
                         for a in 0..n_voi {

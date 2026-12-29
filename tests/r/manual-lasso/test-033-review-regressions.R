@@ -634,3 +634,343 @@ display "RG_GMAX=" %%12.7f e(lambda_gmax)
   expect_true(abs(g1_lam - gmax) / max(gmax, 1e-9) < 0.01,
               info = sprintf("Grid value 1 lambda (%g) != e(lambda_gmax) (%g)", g1_lam, gmax))
 })
+
+test_that("review2: penaltywt with alwaysvars (bic and plugin) and unstandardized e(L2_max)", {
+  set.seed(2201)
+  n <- 200
+  a1 <- rnorm(n)
+  a2 <- rnorm(n)
+  o1 <- rnorm(n)
+  o2 <- rnorm(n)
+  o3 <- rnorm(n)
+  y <- 1.0 + 1.2 * a1 - 0.8 * a2 + 1.5 * o1 + 1.4 * o2 + 1.3 * o3 + rnorm(n, sd = 0.4)
+  df <- data.frame(y = y, a1 = a1, a2 = a2, o1 = o1, o2 = o2, o3 = o3)
+  dta_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(dta_path), add = TRUE)
+  haven::write_dta(df, dta_path)
+
+  # pw corresponds strictly to (o1, o2, o3), NOT (a1, a2, o1):
+  # o1 gets weight 0 (unpenalized), o2 gets weight 100 (zeroed), o3 gets weight 0.5 (retained).
+  code <- sprintf('
+use "%s", clear
+matrix pw = (0, 100, 0.5)
+lasso linear y (a1 a2) o1 o2 o3, selection(bic) penaltywt(pw)
+matrix BB = e(b)
+display "BIC_O1=" %%12.7f BB[1,3]
+display "BIC_O2=" %%12.7f BB[1,4]
+display "BIC_O3=" %%12.7f BB[1,5]
+
+lasso linear y (a1 a2) o1 o2 o3, selection(plugin) penaltywt(pw)
+matrix BP = e(b)
+display "PL_O1=" %%12.7f BP[1,3]
+display "PL_O2=" %%12.7f BP[1,4]
+display "PL_O3=" %%12.7f BP[1,5]
+
+* Unstandardized L2_max matches sqrt(sum(beta_raw^2)) on a 1-point grid (scale check)
+lasso linear y o1 o2 o3, selection(bic, gridminok) grid(1)
+matrix BU = e(b)
+display "L2MAX=" %%12.8f e(L2_max)
+display "L1MAX=" %%12.8f e(L1_max)
+display "U_O1=" %%12.8f BU[1,1]
+display "U_O2=" %%12.8f BU[1,2]
+display "U_O3=" %%12.8f BU[1,3]
+', dta_path)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+
+  expect_gt(abs(manual_num(res, "BIC_O1")), 1.0)
+  expect_equal(manual_num(res, "BIC_O2"), 0)
+  expect_gt(abs(manual_num(res, "BIC_O3")), 0.8)
+
+  expect_gt(abs(manual_num(res, "PL_O1")), 1.0)
+  expect_equal(manual_num(res, "PL_O2"), 0)
+  expect_gt(abs(manual_num(res, "PL_O3")), 0.8)
+
+  b_u <- c(manual_num(res, "U_O1"), manual_num(res, "U_O2"), manual_num(res, "U_O3"))
+  expect_manual_num_approx(res, "L1MAX", sum(abs(b_u)), tol = 1e-5)
+  expect_manual_num_approx(res, "L2MAX", sqrt(sum(b_u^2)), tol = 1e-5)
+})
+
+test_that("review2: collinear full-level factor controls do not fail GLM refits", {
+  set.seed(2202)
+  n <- 220
+  g <- sample(1:2, n, replace = TRUE)
+  g1 <- as.numeric(g == 1)
+  g2 <- as.numeric(g == 2)
+  x1 <- rnorm(n)
+  d <- 0.7 * x1 + rnorm(n)
+  d_dup <- d + 1.0
+  yb <- rbinom(n, 1, plogis(-0.2 + 0.8 * d + 1.0 * x1 + 0.4 * g2))
+  yp <- rpois(n, exp(0.1 + 0.4 * d + 0.5 * x1 + 0.3 * g2))
+  df <- data.frame(yb = yb, yp = yp, d = d, d_dup = d_dup, g1 = g1, g2 = g2, x1 = x1)
+  dta_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(dta_path), add = TRUE)
+  haven::write_dta(df, dta_path)
+
+  # Force g1, g2 (collinear with intercept) and d_dup (collinear with [1, d]) into every sub-lasso.
+  code <- sprintf('
+use "%s", clear
+dslogit yb d, controls((g1 g2 d_dup) x1)
+display "DSL_B=" %%12.7f _b[d]
+display "DSL_SE=" %%12.7f _se[d]
+dspoisson yp d, controls((g1 g2 d_dup) x1)
+display "DSP_B=" %%12.7f _b[d]
+display "DSP_SE=" %%12.7f _se[d]
+pologit yb d, controls((g1 g2 d_dup) x1)
+display "POL_B=" %%12.7f _b[d]
+display "POL_SE=" %%12.7f _se[d]
+popoisson yp d, controls((g1 g2 d_dup) x1)
+display "POP_B=" %%12.7f _b[d]
+display "POP_SE=" %%12.7f _se[d]
+xpologit yb d, controls((g1 g2 d_dup) x1) xfolds(3) rseed(12345)
+display "XPL_B=" %%12.7f _b[d]
+display "XPL_SE=" %%12.7f _se[d]
+xpopoisson yp d, controls((g1 g2 d_dup) x1) xfolds(3) rseed(12345)
+display "XPP_B=" %%12.7f _b[d]
+display "XPP_SE=" %%12.7f _se[d]
+', dta_path)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+
+  for (pfx in c("DSL", "DSP", "POL", "POP", "XPL", "XPP")) {
+    expect_true(is.finite(manual_num(res, paste0(pfx, "_B"))), info = pfx)
+    expect_gt(manual_num(res, paste0(pfx, "_SE")), 0, label = pfx)
+  }
+})
+
+test_that("review2: lassoselect after sort/smaller data, Cox baseline guard, and reestimate bounds guard", {
+  set.seed(2203)
+  n <- 100
+  x1 <- rnorm(n)
+  x2 <- rnorm(n)
+  x3 <- rnorm(n)
+  d <- 0.8 * x1 + rnorm(n)
+  y <- 1.0 + 1.4 * d + 1.5 * x1 - 1.0 * x2 + rnorm(n, sd = 0.5)
+  t <- rexp(n, rate = exp(0.6 * x1 - 0.5 * x2))
+  died <- rbinom(n, 1, 0.85)
+  df <- data.frame(y = y, d = d, x1 = x1, x2 = x2, x3 = x3, t = t, died = died)
+  df_small <- df[1:15, ]
+  dta_full <- tempfile(fileext = ".dta")
+  dta_small <- tempfile(fileext = ".dta")
+  on.exit(unlink(c(dta_full, dta_small)), add = TRUE)
+  haven::write_dta(df, dta_full)
+  haven::write_dta(df_small, dta_small)
+
+  code <- sprintf('
+use "%s", clear
+lasso linear y x1 x2 x3, selection(cv, alllambdas) rseed(12345)
+sort x1
+lassoselect id = 15
+predict double yp_sort, penalized
+count if !missing(yp_sort)
+display "SORT_N=" r(N)
+estimates save m_r2, replace
+
+use "%s", clear
+estimates clear
+estimates use m_r2
+lassoselect id = 12
+predict double yp_small, penalized
+count if !missing(yp_small)
+display "SMALL_N=" r(N)
+
+use "%s", clear
+stset t, failure(died)
+lasso cox x1 x2 x3, selection(cv, alllambdas) rseed(12345)
+sort x1
+lassoselect id = 15
+predict double hr_sort, hr penalized
+count if !missing(hr_sort)
+display "COX_HR_N=" r(N)
+capture predict double bs_sort, basesurv
+display "RC_COX_BS=" _rc
+
+use "%s", clear
+dsregress y d, controls(x1 x2)
+keep in 1/20
+capture dsregress, reestimate
+display "RC_DS_RE=" _rc
+
+use "%s", clear
+xporegress y d, controls(x1 x2) xfolds(3) rseed(12345)
+keep in 1/20
+capture xporegress, reestimate
+display "RC_XPO_RE=" _rc
+', dta_full, dta_small, dta_full, dta_full, dta_full)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+
+  expect_equal(manual_num(res, "SORT_N"), n)
+  expect_equal(manual_num(res, "SMALL_N"), 15)
+  expect_equal(manual_num(res, "COX_HR_N"), n)
+  expect_equal(manual_num(res, "RC_COX_BS"), 498)
+  expect_equal(manual_num(res, "RC_DS_RE"), 498)
+  expect_equal(manual_num(res, "RC_XPO_RE"), 498)
+})
+
+test_that("review2: bare a##b keeps all levels in controls and emits base entries as VOIs", {
+  set.seed(2204)
+  n <- 200
+  g1 <- sample(1:2, n, replace = TRUE)
+  g2 <- sample(1:3, n, replace = TRUE)
+  x1 <- rnorm(n)
+  x2 <- rnorm(n)
+  y <- 1.0 + 0.8 * (g1 == 2) - 0.6 * (g2 == 2) + 1.1 * (g2 == 3) + 1.2 * x1 - 0.9 * x2 + rnorm(n, sd = 0.5)
+  df <- data.frame(y = y, g1 = g1, g2 = g2, x1 = x1, x2 = x2)
+  dta_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(dta_path), add = TRUE)
+  haven::write_dta(df, dta_path)
+
+  code <- sprintf('
+use "%s", clear
+dsregress y x1, controls(g1##g2 x2)
+display "CTRL_K=" e(k_controls)
+
+dsregress y g1##g2, controls(x1 x2) baselevels
+matrix TB = r(table)
+display "VOI_COLS=" colsof(TB)
+local cn : colnames TB
+forvalues j = 1/`=colsof(TB)\' {
+  local w : word `j\' of `cn\'
+  display "VC`j\'=`w\'"
+}
+', dta_path)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+
+  # 2 levels of g1 + 3 levels of g2 + 6 interaction cells + x2 = 12
+  expect_equal(manual_num(res, "CTRL_K"), 12)
+  # 2 + 3 + 6 = 11 display columns including base levels
+  expect_equal(manual_num(res, "VOI_COLS"), 11)
+  cols <- vapply(1:11, function(j) manual_tag(res, paste0("VC", j)), character(1))
+  expect_true("1b.g1" %in% cols, info = paste(cols, collapse = ", "))
+  expect_true("1b.g2" %in% cols, info = paste(cols, collapse = ", "))
+  expect_true("1b.g1#1b.g2" %in% cols, info = paste(cols, collapse = ", "))
+})
+
+test_that("review2: collapsed fweight plugin scaling matches expanded dataset", {
+  set.seed(2205)
+  n_u <- 20
+  rep_w <- 20
+  p <- 18
+  X <- matrix(rnorm(n_u * p), ncol = p)
+  y <- 1.5 + 2.0 * X[, 1] - 1.5 * X[, 2] + 1.0 * X[, 3] + rnorm(n_u, sd = 0.5)
+  df_c <- data.frame(y = y, fw = rep(rep_w, n_u), X)
+  names(df_c)[-(1:2)] <- paste0("x", 1:p)
+  df_e <- df_c[rep(seq_len(n_u), each = rep_w), ]
+  df_e$fw <- NULL
+
+  dta_c <- tempfile(fileext = ".dta")
+  dta_e <- tempfile(fileext = ".dta")
+  on.exit(unlink(c(dta_c, dta_e)), add = TRUE)
+  haven::write_dta(df_c, dta_c)
+  haven::write_dta(df_e, dta_e)
+
+  code <- sprintf('
+use "%s", clear
+lasso linear y x1-x18 [fweight=fw], selection(plugin)
+display "C_N=" e(N)
+display "C_LAM=" %%12.7f e(lambda_sel)
+display "C_K=" e(k_nonzero_sel)
+matrix BC = e(b)
+display "C_B1=" %%12.7f BC[1,1]
+
+use "%s", clear
+lasso linear y x1-x18, selection(plugin)
+display "E_N=" e(N)
+display "E_LAM=" %%12.7f e(lambda_sel)
+display "E_K=" e(k_nonzero_sel)
+matrix BE = e(b)
+display "E_B1=" %%12.7f BE[1,1]
+', dta_c, dta_e)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+
+  expect_equal(manual_num(res, "C_N"), 400)
+  expect_equal(manual_num(res, "E_N"), 400)
+  expect_manual_num_approx(res, "C_LAM", manual_num(res, "E_LAM"), tol = 1e-5)
+  expect_equal(manual_num(res, "C_K"), manual_num(res, "E_K"))
+  expect_manual_num_approx(res, "C_B1", manual_num(res, "E_B1"), tol = 1e-4)
+})
+
+test_that("review2: coefpath xline, lassoknots multi-alpha, poiv factor override, ereturn post & stale stxer cleanup", {
+  set.seed(2206)
+  n <- 180
+  g <- sample(1:2, n, replace = TRUE)
+  c1 <- rnorm(n)
+  c2 <- rnorm(n)
+  z1 <- rnorm(n)
+  x1 <- rnorm(n)
+  x2 <- rnorm(n)
+  x3 <- rnorm(n)
+  d <- 0.8 * z1 + 0.6 * c1 + rnorm(n)
+  y <- 1.0 + 1.4 * x1 - 1.1 * x2 + 0.8 * (g == 2) + 1.0 * d + 1.2 * c1 - 0.8 * c2 + rnorm(n, sd = 0.5)
+  df <- data.frame(y = y, d = d, g = g, c1 = c1, c2 = c2, z1 = z1, x1 = x1, x2 = x2, x3 = x3)
+  dta_path <- tempfile(fileext = ".dta")
+  on.exit(unlink(dta_path), add = TRUE)
+  haven::write_dta(df, dta_path)
+
+  code <- sprintf('
+use "%s", clear
+elasticnet linear y x1 x2 x3, alphas(1 0.5) selection(bic)
+lassoknots
+matrix KA = r(table)
+display "KA_R=" rowsof(KA)
+lassoknots, alpha(0.5)
+matrix K05 = r(table)
+display "K05_R=" rowsof(K05)
+
+coefpath, xunits(l1norm) xline(1.5) norefline saving(cp_xl1.svg, replace)
+coefpath, xunits(lnlambda) xline(-2.0) norefline saving(cp_xln.svg, replace)
+
+poivregress y i.g (d = z1), controls(c1 c2) lasso(i.g, selection(cv) rseed(12345)) lasso(d, selection(bic))
+lassoinfo
+
+* ereturn post clears last_lasso
+matrix b0 = (1)
+matrix colnames b0 = x1
+matrix V0 = (0.1)
+matrix colnames V0 = x1
+matrix rownames V0 = x1
+lasso linear y x1 x2 x3, selection(bic)
+estimates save sidecar_test, replace
+ereturn post b0 V0
+capture lassoknots
+display "RC_AFTER_POST=" _rc
+
+* estimates save after non-lasso removes stale .stxer sidecar
+regress y x1
+estimates save sidecar_test, replace
+', dta_path)
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+
+  expect_manual_output_match(res, "alpha = 1\\.000")
+  expect_manual_output_match(res, "alpha = 0\\.500")
+  expect_gt(manual_num(res, "KA_R"), manual_num(res, "K05_R"))
+
+  # Verify no spurious R removal on the first row after `alpha = 0.500`
+  a05_idx <- grep("^alpha = 0\\.500$", res$lines)[1]
+  expect_false(is.na(a05_idx))
+  expect_false(grepl("\\bR\\s+", res$lines[a05_idx + 1]),
+               info = paste("Spurious removal at alpha=0.500 start:", res$lines[a05_idx + 1]))
+
+  # coefpath xline must be drawn strictly inside the plot even with norefline
+  svg_l1 <- paste(readLines(file.path(res$workdir, "cp_xl1.svg"), warn = FALSE), collapse = "\n")
+  svg_ln <- paste(readLines(file.path(res$workdir, "cp_xln.svg"), warn = FALSE), collapse = "\n")
+  m1 <- regmatches(svg_l1, regexpr("<line x1=\"([0-9.]+)\"[^>]*stroke=\"#d62728\"", svg_l1))
+  m2 <- regmatches(svg_ln, regexpr("<line x1=\"([0-9.]+)\"[^>]*stroke=\"#d62728\"", svg_ln))
+  expect_gt(length(m1), 0L)
+  expect_gt(length(m2), 0L)
+  x1_pos <- as.numeric(sub(".*x1=\"([0-9.]+)\".*", "\\1", m1))
+  expect_gt(x1_pos, 100)
+
+  # poivregress: lasso(i.g, cv) hits pred(2bn.g); lasso(d, bic) hits d without leaking to pred(d)
+  expect_manual_output_match(res, "pred\\(2bn\\.g\\)\\s+linear\\s+cv")
+  expect_manual_output_match(res, "\\bd\\s+linear\\s+bic")
+  expect_manual_output_match(res, "pred\\(d\\)\\s+linear\\s+plugin")
+
+  expect_true(manual_num(res, "RC_AFTER_POST") %in% c(301, 321))
+  expect_true(file.exists(file.path(res$workdir, "sidecar_test.ster")))
+  expect_false(file.exists(file.path(res$workdir, "sidecar_test.stxer")))
+})

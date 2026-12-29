@@ -735,7 +735,26 @@ pub fn expand_rhs_design_all_levels(
             if tok.contains("##") {
                 let parts: Vec<String> = tok
                     .split("##")
-                    .map(|p| force_all_levels_part(p.trim()))
+                    .map(|p| {
+                        let p = p.trim();
+                        if p.contains('#') {
+                            p.split('#')
+                                .map(|sp| {
+                                    let sp = sp.trim();
+                                    if sp.contains('.') {
+                                        force_all_levels_part(sp)
+                                    } else {
+                                        format!("ibn.{sp}")
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("#")
+                        } else if p.contains('.') {
+                            force_all_levels_part(p)
+                        } else {
+                            format!("ibn.{p}")
+                        }
+                    })
                     .collect();
                 out.push(parts.join("##"));
             } else if tok.contains('#') {

@@ -18417,9 +18417,9 @@ impl Interpreter {
                         .unwrap_or(raw);
                     println!("file {display_name} saved");
                 }
+                let mut stxer_path = path.clone();
+                stxer_path.set_extension("stxer");
                 if let Some(lasso_state) = self.active_lasso().cloned() {
-                    let mut stxer_path = path.clone();
-                    stxer_path.set_extension("stxer");
                     let stxer = StxerFile {
                         lasso: lasso_state,
                     };
@@ -18434,6 +18434,8 @@ impl Interpreter {
                             .unwrap_or(raw);
                         println!("extended file {ext_name} saved");
                     }
+                } else if stxer_path.exists() {
+                    let _ = fs::remove_file(&stxer_path);
                 }
                 Ok(())
             }

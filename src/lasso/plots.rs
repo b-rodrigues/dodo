@@ -295,16 +295,12 @@ pub fn render_coefpath_svg(
         ));
     }
 
-    // Reference line
+    // Default selected-lambda reference line
     if !norefline {
-        let ref_x = if let Some(xl) = xline_lambda {
-            Some(xunits.x_value(0.0, 0.0, xl))
-        } else {
-            entries
-                .iter()
-                .find(|g| g.id == sub.id_sel)
-                .map(|g| xunits.x_value(g.l1_norm, g.l1_norm_raw, g.lambda))
-        };
+        let ref_x = entries
+            .iter()
+            .find(|g| g.id == sub.id_sel)
+            .map(|g| xunits.x_value(g.l1_norm, g.l1_norm_raw, g.lambda));
         if let Some(rx) = ref_x {
             if rx >= x_min - 1e-9 && rx <= x_max + 1e-9 {
                 let px = map_x(rx);
@@ -313,6 +309,26 @@ pub fn render_coefpath_svg(
                     pad_t + ph
                 ));
             }
+        }
+    }
+    // Explicit xline() reference line (independent of norefline)
+    if let Some(xl) = xline_lambda {
+        let rx = match xunits {
+            XUnits::L1Norm | XUnits::L1NormRaw | XUnits::LnLambda => xl,
+            XUnits::RLnLambda => {
+                if xl > 0.0 {
+                    -xl.ln()
+                } else {
+                    xl
+                }
+            }
+        };
+        if rx >= x_min - 1e-9 && rx <= x_max + 1e-9 {
+            let px = map_x(rx);
+            svg.push_str(&format!(
+                "<line x1=\"{px:.2}\" y1=\"{pad_t}\" x2=\"{px:.2}\" y2=\"{}\" stroke=\"#d62728\" stroke-dasharray=\"5,4\" stroke-width=\"1.3\"/>\n",
+                pad_t + ph
+            ));
         }
     }
 

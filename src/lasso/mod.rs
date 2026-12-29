@@ -538,6 +538,10 @@ pub struct InferenceMeta {
     pub base_rows: Vec<usize>,
     #[serde(default)]
     pub xpo_folds: Vec<Vec<usize>>,
+    #[serde(default)]
+    pub fit_n_rows: usize,
+    #[serde(default)]
+    pub fit_depvar_checksum: u64,
     pub rseed: Option<u64>,
     pub global_cfg: LassoFitConfig,
     pub per_var_cfgs: Vec<(String, LassoFitConfig)>,
