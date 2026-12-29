@@ -1616,12 +1616,14 @@ impl Interpreter {
                     fill_opacity: None,
                     dasharray: None,
                     stroke_width: Some(1.5),
+                    ..Default::default()
                 },
                 crate::graphics::SeriesStyle {
                     color: Some("#1a476f".to_string()),
                     fill_opacity: None,
                     dasharray: None,
                     stroke_width: Some(1.0),
+                    ..Default::default()
                 },
             ];
             crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?

@@ -30,6 +30,10 @@
 # Stata Press Bayesian manual example datasets (downloaded on demand)
 /tests/r/manual-bayes/data/*.dta
 
+# Stata Press Financial Statistics manual example datasets and business calendars
+/tests/r/manual-fin/data/*.dta
+/tests/r/manual-fin/data/*.stbcal
+
 # Stata Press IRT manual example datasets (downloaded on demand)
 /tests/r/manual-irt/data/*.dta
 

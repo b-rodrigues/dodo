@@ -9,6 +9,7 @@ mod dsge;
 mod erm;
 mod errors;
 mod expression;
+mod fin;
 mod fmm;
 mod graphics;
 mod gs;
@@ -23,6 +24,7 @@ mod pkg;
 mod regression;
 mod repl;
 mod rng;
+mod ts_models;
 
 use std::env;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};

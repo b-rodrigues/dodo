@@ -15,6 +15,7 @@ pub enum PlotKind {
     Line,
     Connected,
     Bar,
+    RArea,
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +32,7 @@ pub struct SeriesStyle {
     pub fill_opacity: Option<f64>,
     pub dasharray: Option<String>,
     pub stroke_width: Option<f64>,
+    pub rarea_hi: Option<Vec<f64>>,
 }
 
 /// Parse a Stata color spec optionally carrying an opacity suffix (`%50`, `navy%50`, `navy`).
@@ -56,18 +58,22 @@ pub fn parse_stata_color_with_opacity(raw: &str) -> (Option<String>, Option<f64>
 
 pub fn parse_stata_color(raw: &str) -> Option<String> {
     let t = raw.trim().to_ascii_lowercase();
+    let t = t.split_once('%').map(|(c, _)| c.trim()).unwrap_or(&t);
     if t.starts_with('#') && (t.len() == 4 || t.len() == 7) {
-        return Some(t);
+        return Some(t.to_string());
     }
-    let hex = match t.as_str() {
+    let hex = match t {
         "navy" => "#1a476f",
         "maroon" => "#90353b",
         "forest_green" | "forestgreen" => "#55752f",
         "dkorange" | "darkorange" => "#e37e00",
         "teal" => "#6e8e84",
         "cranberry" => "#c10534",
-        "red" => "#d62728",
+        "red" | "stred" => "#d62728",
         "blue" => "#1f77b4",
+        "stblue" => "#1a85ff",
+        "stgreen" => "#00bf7f",
+        "styellow" => "#ffd700",
         "green" => "#2ca02c",
         "black" => "#000000",
         "white" => "#ffffff",
@@ -351,7 +357,24 @@ pub fn render_histogram_svg(
         }
     }
 
-    let (x_lo, x_hi, x_ticks) = nice_ticks(x_min_all, x_max_all, 6);
+    let mut x_lo_raw = x_min_all;
+    let mut x_hi_raw = x_max_all;
+    for &xl in &opts.xlines {
+        if xl.is_finite() {
+            x_lo_raw = x_lo_raw.min(xl);
+            x_hi_raw = x_hi_raw.max(xl);
+        }
+    }
+    let (mut x_lo, mut x_hi, mut x_ticks) = nice_ticks(x_lo_raw, x_hi_raw, 6);
+    if let Some(ref xt) = opts.xticks {
+        if !xt.is_empty() {
+            x_ticks = xt.clone();
+            let tmin = xt.iter().copied().fold(f64::INFINITY, f64::min);
+            let tmax = xt.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            x_lo = x_lo.min(tmin);
+            x_hi = x_hi.max(tmax);
+        }
+    }
     let (y_lo, y_hi, y_ticks) = nice_ticks(0.0, max_h * 1.05, 5);
 
     let w = 720.0;
@@ -406,6 +429,16 @@ pub fn render_histogram_svg(
     }
 
     // Histogram bars
+    let bar_fill = opts
+        .series_styles
+        .first()
+        .and_then(|s| s.color.as_deref())
+        .unwrap_or("#cac27e");
+    let bar_op = opts
+        .series_styles
+        .first()
+        .and_then(|s| s.fill_opacity)
+        .unwrap_or(1.0);
     for (b, &bh) in heights.iter().enumerate() {
         let bx0 = sx(min_v + (b as f64) * width);
         let bx1 = sx(min_v + ((b + 1) as f64) * width);
@@ -414,8 +447,20 @@ pub fn render_histogram_svg(
         let rect_h = (base_y - by).max(0.0);
         let rect_w = (bx1 - bx0).max(1.0);
         svg.push_str(&format!(
-            "<rect x=\"{bx0:.2}\" y=\"{by:.2}\" width=\"{rect_w:.2}\" height=\"{rect_h:.2}\" fill=\"#cac27e\" stroke=\"#d7d29e\" stroke-width=\"1\"/>\n"
+            "<rect x=\"{bx0:.2}\" y=\"{by:.2}\" width=\"{rect_w:.2}\" height=\"{rect_h:.2}\" fill=\"{bar_fill}\" fill-opacity=\"{bar_op:.2}\" stroke=\"#888888\" stroke-width=\"0.7\"/>\n"
         ));
+    }
+
+    // Reference xlines
+    for &xl in &opts.xlines {
+        if xl.is_finite() {
+            let px = sx(xl);
+            svg.push_str(&format!(
+                "<line data-xline=\"{}\" x1=\"{px:.2}\" y1=\"{mt}\" x2=\"{px:.2}\" y2=\"{}\" stroke=\"#c10534\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/>\n",
+                format_tick(xl),
+                mt + ph
+            ));
+        }
     }
 
     // Optional overlaid fitted normal density curve
@@ -488,6 +533,7 @@ pub fn render_histogram_svg(
                     }
                 }
             }
+            PlotKind::RArea => {}
         }
     }
 
@@ -897,13 +943,21 @@ pub fn render_twoway_svg(
     let mut x_max = f64::NEG_INFINITY;
     let mut y_min = f64::INFINITY;
     let mut y_max = f64::NEG_INFINITY;
-    for s in series_list {
+    for (idx, s) in series_list.iter().enumerate() {
         for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
             if x.is_finite() && y.is_finite() {
                 x_min = x_min.min(x);
                 x_max = x_max.max(x);
                 y_min = y_min.min(y);
                 y_max = y_max.max(y);
+            }
+        }
+        if let Some(hi_vals) = opts.series_styles.get(idx).and_then(|st| st.rarea_hi.as_deref()) {
+            for &y2 in hi_vals {
+                if y2.is_finite() {
+                    y_min = y_min.min(y2);
+                    y_max = y_max.max(y2);
+                }
             }
         }
         if s.kind == PlotKind::Bar {
@@ -1136,6 +1190,34 @@ pub fn render_twoway_svg(
                     ));
                 }
             }
+            PlotKind::RArea => {
+                if let Some(hi_vals) = st.and_then(|x| x.rarea_hi.as_deref()) {
+                    let mut pts: Vec<(f64, f64, f64)> = s
+                        .xs
+                        .iter()
+                        .copied()
+                        .zip(s.ys.iter().copied())
+                        .zip(hi_vals.iter().copied())
+                        .map(|((x, y1), y2)| (x, y1, y2))
+                        .filter(|&(x, y1, y2)| x.is_finite() && y1.is_finite() && y2.is_finite())
+                        .collect();
+                    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    if !pts.is_empty() {
+                        let mut poly = String::new();
+                        for &(x, _, y2) in &pts {
+                            poly.push_str(&format!("{:.2},{:.2} ", sx(x), sy(y2)));
+                        }
+                        for &(x, y1, _) in pts.iter().rev() {
+                            poly.push_str(&format!("{:.2},{:.2} ", sx(x), sy(y1)));
+                        }
+                        let op = st.and_then(|x| x.fill_opacity).unwrap_or(0.25);
+                        svg.push_str(&format!(
+                            "<polygon points=\"{}\" fill=\"{color}\" fill-opacity=\"{op:.2}\" stroke=\"none\"/>\n",
+                            poly.trim()
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -1227,8 +1309,9 @@ pub fn render_twoway_svg(
                     ly - 4.0
                 ));
             } else {
+                let op = st.and_then(|x| x.fill_opacity).unwrap_or(1.0);
                 svg.push_str(&format!(
-                    "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\"/>\n",
+                    "<rect x=\"{lx:.2}\" y=\"{:.2}\" width=\"12\" height=\"10\" fill=\"{color}\" fill-opacity=\"{op:.2}\"/>\n",
                     ly - 9.0
                 ));
             }

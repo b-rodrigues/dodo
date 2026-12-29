@@ -52,6 +52,7 @@
 
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
+            FinTS
             KFAS
             betareg
             censReg
@@ -69,11 +70,13 @@
             mvtnorm
             numDeriv
             pscl
+            quadprog
             sampleSelection
             sandwich
             testthat
             tidyr
             truncreg
+            vars
           ] ++ [ rheaR ];
         };
 

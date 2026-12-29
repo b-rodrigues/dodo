@@ -441,6 +441,13 @@ impl Interpreter {
                 if let Ok(v) = inner.trim().parse::<f64>() {
                     gopts.base = Some(v);
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["color", "fcolor", "fc"]) {
+                let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                if gopts.series_styles.is_empty() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
+                gopts.series_styles[0].color = c;
+                gopts.series_styles[0].fill_opacity = op;
             } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
                 let (fname, sopts) = split_comma(&inner);
                 let replace = sopts.to_ascii_lowercase().contains("replace");
@@ -1084,6 +1091,7 @@ impl Interpreter {
                 "line" => crate::graphics::PlotKind::Line,
                 "connected" | "con" | "conn" => crate::graphics::PlotKind::Connected,
                 "bar" => crate::graphics::PlotKind::Bar,
+                "rarea" => crate::graphics::PlotKind::RArea,
                 _ => {
                     if self.options.allow_gui_noop {
                         if !quiet {
@@ -1092,7 +1100,7 @@ impl Interpreter {
                         return Ok(());
                     }
                     return Err(format!(
-                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar; pass --allow-gui-noop to skip)"
+                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea; pass --allow-gui-noop to skip)"
                     ));
                 }
             };
@@ -1113,6 +1121,60 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let cols = expand_varlist_columns(ds, &var_str)?;
+            if kind == crate::graphics::PlotKind::RArea {
+                if cols.len() < 3 {
+                    return Err("twoway rarea requires y1var y2var xvar".to_string());
+                }
+                let y1_col = cols[0];
+                let y2_col = cols[1];
+                let x_col = cols[2];
+                if x_label.is_empty() {
+                    let xv = &ds.variables[x_col];
+                    x_label = if !xv.label.is_empty() { xv.label.clone() } else { xv.name.clone() };
+                }
+                let mask = self.selected_mask(ds, &qualifiers)?;
+                let mut layer_style = crate::graphics::SeriesStyle::default();
+                for opt in split_option_tokens(l_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color", "fcolor", "fc"]) {
+                        let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                        layer_style.color = c;
+                        layer_style.fill_opacity = op;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["fintensity", "fi"]) {
+                        if let Ok(v) = inner.trim().parse::<f64>() {
+                            layer_style.fill_opacity = Some((v / 100.0).clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                let mut xs = Vec::new();
+                let mut y1s = Vec::new();
+                let mut y2s = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    if let (Some(xv), Some(v1), Some(v2)) = (
+                        ds.rows[r][x_col].as_number(),
+                        ds.rows[r][y1_col].as_number(),
+                        ds.rows[r][y2_col].as_number(),
+                    ) {
+                        xs.push(xv);
+                        y1s.push(v1);
+                        y2s.push(v2);
+                    }
+                }
+                layer_style.rarea_hi = Some(y2s);
+                while gopts.series_styles.len() < all_series.len() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
+                all_series.push(crate::graphics::Series {
+                    label: format!("{} / {}", ds.variables[y1_col].name, ds.variables[y2_col].name),
+                    kind: crate::graphics::PlotKind::RArea,
+                    xs,
+                    ys: y1s,
+                });
+                gopts.series_styles.push(layer_style);
+                continue;
+            }
             if cols.len() < 2 {
                 return Err(format!("twoway {ptype} requires at least yvar and xvar"));
             }
@@ -1125,7 +1187,9 @@ impl Interpreter {
             let mut layer_style = crate::graphics::SeriesStyle::default();
             for opt in split_option_tokens(l_opts) {
                 if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color", "mcolor", "mc"]) {
-                    layer_style.color = crate::graphics::parse_stata_color(&inner);
+                    let (c, op) = crate::graphics::parse_stata_color_with_opacity(&inner);
+                    layer_style.color = c;
+                    layer_style.fill_opacity = op;
                 } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
                     if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
                         layer_style.dasharray = da;

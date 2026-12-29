@@ -33,7 +33,7 @@ pub struct ReplOptions {
 /// Canonical implemented Stata commands used for completion & syntax highlighting.
 pub const STATA_COMMANDS: &[&str] = &[
     "about", "acprplot", "adopath", "alpha", "ameans", "anova", "append", "areg", "args",
-    "assert", "assertnested", "avplot", "avplots", "bayesboot", "bcal", "bcskew0", "betareg", "binreg", "biprobit",
+    "assert", "assertnested", "avplot", "avplots", "arch", "arima", "arimasoc", "bayesboot", "bcal", "bcskew0", "betareg", "binreg", "biprobit",
     "bitest", "bitesti", "bootstrap", "boxcox", "break", "brier", "browse", "bsample", "bsqreg",
     "bstat", "by", "bysort", "capture", "cat", "cc", "cchart", "cci", "cd", "centile", "cf",
     "cfprobit", "cfregress", "changeeol", "char", "checksum", "churdle", "ci", "cii", "clear", "c_local", "clogit",
@@ -45,7 +45,7 @@ pub const STATA_COMMANDS: &[&str] = &[
     "dtable", "duplicates", "dydx", "dyngen", "egen", "eintreg", "eivreg", "else", "encode", "end", "eoprobit", "eprobit", "erase", "eregress", "ereturn",
     "error", "esize", "esizei", "estat", "est_expand", "estimates", "etable", "exit", "exlogistic",
     "expand", "expandcl", "expoisson", "export", "factor", "file", "filefilter", "fillin",
-    "findfile", "fmm", "foreach", "forecast", "format", "forvalues", "fp", "fracplot", "fracpred",
+    "findfile", "finportfolio", "finregress", "finreturns", "finsummarize", "finvalrisk", "fmm", "foreach", "forecast", "format", "forvalues", "fp", "fracplot", "fracpred",
     "fracreg", "frame", "frames", "fralias", "frget", "frlink", "frunalias", "frontier", "fvexpand", "fvrevar", "fvset",
     "generate", "getmata", "gettoken", "gladder", "glm", "global", "gmm", "gnbreg", "graph",
     "gsort", "hausman", "heckman", "heckoprobit", "heckpoisson", "heckprobit", "help",
