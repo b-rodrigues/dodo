@@ -853,6 +853,10 @@ pub struct ErmEqSpec {
     pub n_cuts_per_regime: usize,
     /// Raw RHS column indices (used for triangularization checks)
     pub rhs_cols: Vec<usize>,
+    /// True when any user linear constraint touches `cut2+`, switching from incremental
+    /// `cut1 + sum(exp(d_k))` to direct ascending cutpoint parameters.
+    #[serde(default)]
+    pub direct_cuts: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -893,6 +897,7 @@ pub struct ErmFitOptions {
     pub constraints: Vec<ErmLinearConstraint>,
     pub panel_col: Option<usize>,
     pub panel_name: Option<String>,
+    pub collinear: bool,
     pub cmdline: String,
 }
 
@@ -913,6 +918,8 @@ pub struct ErmUserParamMeta {
     pub label_lines: Vec<String>,
     pub group_header: Option<String>,
     pub row_label: String,
+    #[serde(default)]
+    pub is_omitted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -992,6 +999,8 @@ pub struct ErmFittedModel {
     pub cns_mat: Option<(usize, usize, Vec<f64>)>,
     /// Mapping from column index at fit time to canonical variable name (for `.ster` rebinding)
     pub var_col_names: HashMap<usize, String>,
+    /// Collinearity omission notes printed above the estimation table
+    pub collin_notes: Vec<String>,
 }
 
 /// TOML-safe serialized representation of `ErmFittedModel` for `.ster` files.
@@ -1063,6 +1072,8 @@ pub struct SterErm {
     pub cns_mat: Option<(usize, usize, Vec<f64>)>,
     #[serde(default)]
     pub var_col_names: Vec<(usize, String)>,
+    #[serde(default)]
+    pub collin_notes: Vec<String>,
 }
 
 impl From<&ErmFittedModel> for SterErm {
@@ -1158,6 +1169,7 @@ impl From<&ErmFittedModel> for SterErm {
             grad_user: m.grad_user.clone(),
             cns_mat: m.cns_mat.clone(),
             var_col_names,
+            collin_notes: m.collin_notes.clone(),
         }
     }
 }
@@ -1247,6 +1259,7 @@ impl From<SterErm> for ErmFittedModel {
             grad_user: s.grad_user,
             cns_mat: s.cns_mat,
             var_col_names,
+            collin_notes: s.collin_notes,
         }
     }
 }
@@ -1516,6 +1529,7 @@ struct ErmCache {
     cut_starts: Vec<usize>,
     cut_lens: Vec<usize>,
     n_cuts_per_regime: Vec<usize>,
+    direct_cuts: Vec<bool>,
     sigma_start: usize,
     corr_start: usize,
     shared_corr_count: usize,
@@ -1536,7 +1550,7 @@ struct ErmCache {
 type PanelModeCache = Vec<(Vec<f64>, Vec<Vec<f64>>)>;
 
 impl ErmCache {
-    fn build_all_cuts(&self, theta: &[f64]) -> Vec<Vec<Vec<f64>>> {
+    fn build_all_cuts(&self, theta: &[f64]) -> Option<Vec<Vec<Vec<f64>>>> {
         let mut all = Vec::with_capacity(self.n_eq);
         for eq_i in 0..self.n_eq {
             let nc = self.n_cuts_per_regime[eq_i];
@@ -1547,11 +1561,22 @@ impl ErmCache {
             let n_reg = self.cut_lens[eq_i] / nc;
             let mut regs = Vec::with_capacity(n_reg);
             for reg in 0..n_reg {
-                regs.push(self.cutpoints(eq_i, reg, theta));
+                let cuts = self.cutpoints(eq_i, reg, theta);
+                if self.direct_cuts[eq_i] {
+                    for k in 1..cuts.len() {
+                        if !cuts[k].is_finite()
+                            || !cuts[k - 1].is_finite()
+                            || cuts[k] <= cuts[k - 1] + 1e-9
+                        {
+                            return None;
+                        }
+                    }
+                }
+                regs.push(cuts);
             }
             all.push(regs);
         }
-        all
+        Some(all)
     }
 
     fn cutpoints(&self, eq_i: usize, regime: usize, theta: &[f64]) -> Vec<f64> {
@@ -1559,6 +1584,10 @@ impl ErmCache {
         let start = self.cut_starts[eq_i] + regime * nc;
         let mut cuts = Vec::with_capacity(nc);
         if nc == 0 {
+            return cuts;
+        }
+        if self.direct_cuts[eq_i] {
+            cuts.extend_from_slice(&theta[start..start + nc]);
             return cuts;
         }
         let mut cur = theta[start];
@@ -2187,8 +2216,14 @@ impl ErmCache {
     /// Re-compute adaptive posterior modes for all panels in parallel.
     fn compute_panel_modes(&self, theta: &[f64], prev: Option<&PanelModeCache>) -> PanelModeCache {
         let sigmas = self.build_all_sigmas(theta);
-        let cuts_cache = self.build_all_cuts(theta);
         let q = self.re_eqs.len();
+        let Some(cuts_cache) = self.build_all_cuts(theta) else {
+            let mut id = vec![vec![0.0; q]; q];
+            for (i, row) in id.iter_mut().enumerate().take(q) {
+                row[i] = 1.0;
+            }
+            return vec![(vec![0.0; q], id); self.panels.len()];
+        };
         let d = self.n_eq;
         let sigma_u = build_re_sigma(q, self.re_sigma_start, self.re_corr_start, theta);
         let l_u = cholesky_lower_mat(&sigma_u).unwrap_or_else(|| {
@@ -2360,7 +2395,9 @@ impl ErmCache {
     /// Evaluate total weighted log-likelihood across all observations or panels.
     fn eval_ll_modes(&self, theta: &[f64], panel_modes: Option<&PanelModeCache>) -> f64 {
         let sigmas = self.build_all_sigmas(theta);
-        let cuts_cache = self.build_all_cuts(theta);
+        let Some(cuts_cache) = self.build_all_cuts(theta) else {
+            return -1e30;
+        };
         if self.panels.is_empty() {
             let mut sum = 0.0;
             for s_idx in 0..self.selected.len() {
@@ -2411,7 +2448,9 @@ impl ErmCache {
             return self.eval_ll_modes(theta, panel_modes);
         }
         let sigmas = self.build_all_sigmas(theta);
-        let cuts_cache = self.build_all_cuts(theta);
+        let Some(cuts_cache) = self.build_all_cuts(theta) else {
+            return -1e30;
+        };
         let q = self.re_eqs.len();
         let sigma_u = build_re_sigma(q, self.re_sigma_start, self.re_corr_start, theta);
         let l_u = if q == 0 {
@@ -2453,7 +2492,14 @@ impl ErmCache {
     /// Evaluate per-unit (observation or panel) log-likelihoods into `out`.
     fn eval_unit_lls_modes(&self, theta: &[f64], panel_modes: Option<&PanelModeCache>) -> Vec<f64> {
         let sigmas = self.build_all_sigmas(theta);
-        let cuts_cache = self.build_all_cuts(theta);
+        let Some(cuts_cache) = self.build_all_cuts(theta) else {
+            let n_units = if self.panels.is_empty() {
+                self.selected.len()
+            } else {
+                self.panels.len()
+            };
+            return vec![-1e30; n_units];
+        };
         if self.panels.is_empty() {
             return (0..self.selected.len())
                 .map(|s_idx| self.weights[s_idx] * self.eval_obs_ll(s_idx, theta, &sigmas, &cuts_cache, None, &[]))
@@ -3133,11 +3179,15 @@ pub fn theta_to_user_b(
             for c_idx in 0..nc {
                 for reg in 0..n_reg {
                     let start = eq.cut_start + reg * nc;
-                    let mut cur = theta[start];
-                    for k in 1..=c_idx {
-                        cur += theta[start + k].clamp(-12.0, 12.0).exp();
+                    if eq.direct_cuts {
+                        b.push(theta[start + c_idx]);
+                    } else {
+                        let mut cur = theta[start];
+                        for k in 1..=c_idx {
+                            cur += theta[start + k].clamp(-12.0, 12.0).exp();
+                        }
+                        b.push(cur);
                     }
-                    b.push(cur);
                 }
             }
         }
@@ -3275,6 +3325,7 @@ fn build_user_meta(
                 label_lines: vec![disp.row_label.clone()],
                 group_header: disp.group_header.clone(),
                 row_label: disp.row_label.clone(),
+                is_omitted: false,
             });
         }
     }
@@ -3304,6 +3355,7 @@ fn build_user_meta(
                             label_lines: vec![lv_lbl.clone()],
                             group_header: Some(format!("{t_name}#c.{cut_name}")),
                             row_label: lv_lbl,
+                            is_omitted: false,
                         });
                     }
                 } else {
@@ -3316,6 +3368,7 @@ fn build_user_meta(
                         label_lines: vec![cut_name.clone()],
                         group_header: None,
                         row_label: cut_name,
+                        is_omitted: false,
                     });
                 }
             }
@@ -3345,6 +3398,7 @@ fn build_user_meta(
                     label_lines: vec![rl.clone()],
                     group_header: Some(hdr.clone()),
                     row_label: rl,
+                    is_omitted: false,
                 });
             }
         } else {
@@ -3357,6 +3411,7 @@ fn build_user_meta(
                 label_lines: vec![disp_lbl.clone()],
                 group_header: None,
                 row_label: disp_lbl,
+                is_omitted: false,
             });
         }
     }
@@ -3373,6 +3428,7 @@ fn build_user_meta(
                 label_lines: vec![disp_lbl.clone()],
                 group_header: None,
                 row_label: disp_lbl,
+                is_omitted: false,
             });
         }
     }
@@ -3403,6 +3459,7 @@ fn build_user_meta(
                         label_lines: vec![rl.clone()],
                         group_header: Some(hdr.clone()),
                         row_label: rl,
+                        is_omitted: false,
                     });
                 }
             } else {
@@ -3416,6 +3473,7 @@ fn build_user_meta(
                     label_lines: lines,
                     group_header: None,
                     row_label: lbl,
+                    is_omitted: false,
                 });
             }
         }
@@ -3440,6 +3498,7 @@ fn build_user_meta(
                 label_lines: vec!["var(".to_string(), format!("{rn})")],
                 group_header: None,
                 row_label: lbl,
+                is_omitted: false,
             });
         }
         for (pa, &ea) in re_emit.iter().enumerate() {
@@ -3461,6 +3520,7 @@ fn build_user_meta(
                     label_lines: lines,
                     group_header: None,
                     row_label: lbl,
+                    is_omitted: false,
                 });
             }
         }
@@ -3578,6 +3638,58 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
     let re_corr_len = q * q.saturating_sub(1) / 2;
     pos += re_corr_len;
     let n_theta = pos;
+
+    // Pre-map regression coefficients and cutpoints to theta indices so explicit user
+    // constraints can protect columns from `_rmcoll` and switch equations touching `cut2+`
+    // to direct ascending cutpoint parameterization.
+    let emit_eq_order: Vec<usize> = std::iter::once(main_idx)
+        .chain((0..main_idx).rev())
+        .collect();
+    let mut user_to_theta_pre: Vec<Option<usize>> = Vec::new();
+    let mut user_to_cut_pre: Vec<Option<(usize, usize)>> = Vec::new();
+    for &ei in &emit_eq_order {
+        let eq = &input.equations[ei];
+        for j in 0..eq.coef_len {
+            user_to_theta_pre.push(Some(eq.coef_start + j));
+            user_to_cut_pre.push(None);
+        }
+    }
+    for &ei in &emit_eq_order {
+        let eq = &input.equations[ei];
+        if eq.kind == ErmEqKind::Oprobit {
+            let is_main_treat = ei == main_idx && eq.cut_treat_col.is_some();
+            let nc = eq.n_cuts_per_regime;
+            for c_idx in 0..nc {
+                let n_reg = if is_main_treat {
+                    eq.cut_treat_levels.len()
+                } else {
+                    1
+                };
+                for reg in 0..n_reg {
+                    user_to_theta_pre.push(Some(eq.cut_start + reg * nc + c_idx));
+                    user_to_cut_pre.push(Some((ei, c_idx)));
+                }
+            }
+        }
+    }
+    let mut user_constrained_theta: std::collections::HashSet<usize> =
+        std::collections::HashSet::new();
+    for c in &input.opts.constraints {
+        for &(ui, cv) in &c.coeffs {
+            if cv == 0.0 {
+                continue;
+            }
+            if let Some(Some(ti)) = user_to_theta_pre.get(ui) {
+                user_constrained_theta.insert(*ti);
+            }
+            if let Some(Some((eq_i, c_idx))) = user_to_cut_pre.get(ui) {
+                if *c_idx >= 1 {
+                    input.equations[*eq_i].direct_cuts = true;
+                }
+            }
+        }
+    }
+    let direct_cuts_vec: Vec<bool> = input.equations.iter().map(|e| e.direct_cuts).collect();
 
     // Cache design matrices, outcomes, selection flags, regimes, and panel grouping.
     let mut x_mats = vec![Vec::with_capacity(n_s); n_eq];
@@ -3809,6 +3921,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         cut_starts: cut_starts.clone(),
         cut_lens: cut_lens.clone(),
         n_cuts_per_regime: n_cuts_per_regime.clone(),
+        direct_cuts: direct_cuts_vec,
         sigma_start,
         corr_start,
         shared_corr_count,
@@ -3826,7 +3939,75 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         re_method_adaptive: input.opts.re_method != "ghermite",
     };
 
-    // Equation-by-equation warm start
+    // `_rmcoll` QR pre-sweep for perfectly collinear covariates (unless `collinear` is requested).
+    // User-constrained columns are placed first and protected; constants precede non-constants
+    // so constant variables are omitted rather than `_cons`.
+    let mut omitted_theta = vec![false; n_theta];
+    let mut collin_notes: Vec<String> = Vec::new();
+    if !input.opts.collinear {
+        for (ei, eq) in input.equations.iter().enumerate() {
+            let k = eq.coef_len;
+            if k == 0 {
+                continue;
+            }
+            let is_main = ei == main_idx;
+            let rows_idx: Vec<usize> = (0..n_s)
+                .filter(|&s| !is_main || cache.selected[s])
+                .collect();
+            if rows_idx.is_empty() {
+                continue;
+            }
+            let mut col_order: Vec<usize> = Vec::with_capacity(k);
+            for (j, disp) in eq.term_displays.iter().enumerate() {
+                if disp.is_cons && user_constrained_theta.contains(&(eq.coef_start + j)) {
+                    col_order.push(j);
+                }
+            }
+            for (j, disp) in eq.term_displays.iter().enumerate() {
+                if !disp.is_cons && user_constrained_theta.contains(&(eq.coef_start + j)) {
+                    col_order.push(j);
+                }
+            }
+            for (j, disp) in eq.term_displays.iter().enumerate() {
+                if disp.is_cons && !user_constrained_theta.contains(&(eq.coef_start + j)) {
+                    col_order.push(j);
+                }
+            }
+            for (j, disp) in eq.term_displays.iter().enumerate() {
+                if !disp.is_cons && !user_constrained_theta.contains(&(eq.coef_start + j)) {
+                    col_order.push(j);
+                }
+            }
+            let mut a_mat: Vec<Vec<f64>> = Vec::with_capacity(rows_idx.len());
+            for &s in &rows_idx {
+                let sw = cache.weights[s].max(0.0).sqrt();
+                let row_x: Vec<f64> = col_order
+                    .iter()
+                    .map(|&j| cache.x_mats[ei][s][j] * sw)
+                    .collect();
+                a_mat.push(row_x);
+            }
+            let dummy_y = vec![0.0; rows_idx.len()];
+            let (_, r_mat, rank) = crate::regression::solve_ols_qr(a_mat, dummy_y);
+            if rank < k {
+                for (pos_c, &j) in col_order.iter().enumerate() {
+                    if r_mat[pos_c][pos_c] == 0.0 {
+                        let ti = eq.coef_start + j;
+                        if user_constrained_theta.contains(&ti) {
+                            continue;
+                        }
+                        omitted_theta[ti] = true;
+                        collin_notes.push(format!(
+                            "note: {} omitted because of collinearity",
+                            eq.term_displays[j].coef_name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Equation-by-equation warm start (restricted to non-omitted columns)
     let mut theta0 = vec![0.0; n_theta];
     let mut resids_init: Vec<Option<Vec<f64>>> = vec![None; n_eq];
     for (ei, eq) in input.equations.iter().enumerate() {
@@ -3834,7 +4015,13 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         let rows_idx: Vec<usize> = (0..n_s)
             .filter(|&s| !is_main || cache.selected[s])
             .collect();
-        let xs: Vec<Vec<f64>> = rows_idx.iter().map(|&s| cache.x_mats[ei][s].clone()).collect();
+        let active_cols: Vec<usize> = (0..eq.coef_len)
+            .filter(|&j| !omitted_theta[eq.coef_start + j])
+            .collect();
+        let xs: Vec<Vec<f64>> = rows_idx
+            .iter()
+            .map(|&s| active_cols.iter().map(|&j| cache.x_mats[ei][s][j]).collect())
+            .collect();
         match eq.kind {
             ErmEqKind::Linear => {
                 let ys: Vec<f64> = rows_idx
@@ -3842,8 +4029,8 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                     .map(|&s| cache.y_vals[ei][s] - cache.offsets[ei][s])
                     .collect();
                 let (beta, res, sd) = fit_ols_init(&xs, &ys);
-                for (j, &bv) in beta.iter().enumerate() {
-                    theta0[eq.coef_start + j] = bv;
+                for (pos_a, &j) in active_cols.iter().enumerate() {
+                    theta0[eq.coef_start + j] = beta[pos_a];
                 }
                 let full_res = {
                     let mut v = vec![0.0; n_s];
@@ -3877,8 +4064,8 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                     })
                     .collect();
                 let (beta, res, sd) = fit_ols_init(&xs, &ys);
-                for (j, &bv) in beta.iter().enumerate() {
-                    theta0[eq.coef_start + j] = bv;
+                for (pos_a, &j) in active_cols.iter().enumerate() {
+                    theta0[eq.coef_start + j] = beta[pos_a];
                 }
                 for &si in &main_sigma_idx {
                     theta0[sigma_start + si] = sd.max(1e-3).ln();
@@ -3895,14 +4082,17 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                     .copied()
                     .filter(|&s| cache.tobit_cens[s] == 0)
                     .collect();
-                let xs_u: Vec<Vec<f64>> = unc.iter().map(|&s| cache.x_mats[ei][s].clone()).collect();
+                let xs_u: Vec<Vec<f64>> = unc
+                    .iter()
+                    .map(|&s| active_cols.iter().map(|&j| cache.x_mats[ei][s][j]).collect())
+                    .collect();
                 let ys_u: Vec<f64> = unc
                     .iter()
                     .map(|&s| cache.y_vals[ei][s] - cache.offsets[ei][s])
                     .collect();
                 let (beta, _, sd) = fit_ols_init(&xs_u, &ys_u);
-                for (j, &bv) in beta.iter().enumerate() {
-                    theta0[eq.coef_start + j] = bv;
+                for (pos_a, &j) in active_cols.iter().enumerate() {
+                    theta0[eq.coef_start + j] = beta[pos_a];
                 }
                 if let Some(si) = aux_sigma_idx[ei] {
                     theta0[sigma_start + si] = sd.max(1e-3).ln();
@@ -3911,15 +4101,15 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
             ErmEqKind::Probit => {
                 let ys: Vec<usize> = rows_idx.iter().map(|&s| cache.y_cats[ei][s]).collect();
                 let beta = fit_probit_init(&xs, &ys);
-                for (j, &bv) in beta.iter().enumerate() {
-                    theta0[eq.coef_start + j] = bv;
+                for (pos_a, &j) in active_cols.iter().enumerate() {
+                    theta0[eq.coef_start + j] = beta[pos_a];
                 }
             }
             ErmEqKind::Oprobit => {
                 let ys: Vec<usize> = rows_idx.iter().map(|&s| cache.y_cats[ei][s]).collect();
                 let (beta, cut_raw) = fit_oprobit_init(&xs, &ys, eq.categories.len());
-                for (j, &bv) in beta.iter().enumerate() {
-                    theta0[eq.coef_start + j] = bv;
+                for (pos_a, &j) in active_cols.iter().enumerate() {
+                    theta0[eq.coef_start + j] = beta[pos_a];
                 }
                 let n_reg = if is_main && eq.cut_treat_col.is_some() {
                     eq.cut_treat_levels.len().max(1)
@@ -3927,8 +4117,18 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                     1
                 };
                 for reg in 0..n_reg {
+                    let mut cur = 0.0;
                     for (c, &cv) in cut_raw.iter().enumerate() {
-                        theta0[eq.cut_start + reg * eq.n_cuts_per_regime + c] = cv;
+                        if eq.direct_cuts {
+                            cur = if c == 0 {
+                                cv
+                            } else {
+                                cur + cv.clamp(-12.0, 12.0).exp()
+                            };
+                            theta0[eq.cut_start + reg * eq.n_cuts_per_regime + c] = cur;
+                        } else {
+                            theta0[eq.cut_start + reg * eq.n_cuts_per_regime + c] = cv;
+                        }
                     }
                 }
             }
@@ -3992,7 +4192,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
     }
 
     // Build user metadata
-    let user_meta = build_user_meta(
+    let mut user_meta = build_user_meta(
         &input.equations,
         &aux_sigma_idx,
         &main_sigma_idx,
@@ -4004,55 +4204,32 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         &input.value_label_maps,
     );
     let n_user = user_meta.len();
+    for (ui, opt_ti) in user_to_theta_pre.iter().enumerate() {
+        if let Some(ti) = opt_ti {
+            if omitted_theta[*ti] && ui < n_user {
+                user_meta[ui].is_omitted = true;
+            }
+        }
+    }
     let slope_user_indices: Vec<usize> = user_meta
         .iter()
         .enumerate()
-        .filter_map(|(i, m)| if m.is_slope { Some(i) } else { None })
+        .filter_map(|(i, m)| if m.is_slope && !m.is_omitted { Some(i) } else { None })
         .collect();
 
-    // Handle general linear constraints via Gauss-Jordan RREF on `[C | d]` across
-    // regression coefficients and single-regime first cutpoints (`cut1`).
+    // Handle general linear constraints and omitted-column zero-pins via Gauss-Jordan RREF
+    // on `[C | d]` across regression coefficients and cutpoints.
+    let has_omitted = omitted_theta.iter().any(|&o| o);
     let mut constr_t0 = vec![0.0; n_theta];
     let mut constr_basis: Option<Vec<Vec<f64>>> = None;
     let mut cns_mat: Option<(usize, usize, Vec<f64>)> = None;
-    if !input.opts.constraints.is_empty() {
-        let emit_eq_order: Vec<usize> = std::iter::once(main_idx)
-            .chain((0..main_idx).rev())
-            .collect();
+    if !input.opts.constraints.is_empty() || has_omitted {
         let mut user_to_theta: Vec<Option<usize>> = vec![None; n_user];
-        let mut upos = 0usize;
-        for &ei in &emit_eq_order {
-            let eq = &input.equations[ei];
-            for j in 0..eq.coef_len {
-                user_to_theta[upos] = Some(eq.coef_start + j);
-                upos += 1;
-            }
+        for (ui, &opt_ti) in user_to_theta_pre.iter().enumerate().take(n_user) {
+            user_to_theta[ui] = opt_ti;
         }
-        // Single-regime first cutpoint (`cut1`) is identical to `theta[eq.cut_start]`
-        for &ei in &emit_eq_order {
-            let eq = &input.equations[ei];
-            if eq.kind == ErmEqKind::Oprobit {
-                let is_main_treat = ei == n_eq - 1 && eq.cut_treat_col.is_some();
-                let nc = eq.n_cuts_per_regime;
-                for c_idx in 0..nc {
-                    if is_main_treat {
-                        let n_reg = eq.cut_treat_levels.len();
-                        for reg in 0..n_reg {
-                            if c_idx == 0 {
-                                user_to_theta[upos] = Some(eq.cut_start + reg * nc);
-                            }
-                            upos += 1;
-                        }
-                    } else {
-                        if c_idx == 0 {
-                            user_to_theta[upos] = Some(eq.cut_start);
-                        }
-                        upos += 1;
-                    }
-                }
-            }
-        }
-        // Build user-space `Cns` matrix `[C | r]` and theta-space augmented system `[A | d]`.
+        // Build user-space `Cns` matrix `[C | r]` (explicit user constraints only)
+        // and theta-space augmented system `[A | d]` (user constraints + omitted zero-pins).
         let mut aug: Vec<Vec<f64>> = Vec::new();
         let mut cns_data: Vec<f64> = Vec::new();
         let mut cns_rows = 0usize;
@@ -4081,6 +4258,13 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         }
         if cns_rows > 0 {
             cns_mat = Some((cns_rows, n_user + 1, cns_data));
+        }
+        for (ti, &is_om) in omitted_theta.iter().enumerate() {
+            if is_om {
+                let mut row_t = vec![0.0; n_theta + 1];
+                row_t[ti] = 1.0;
+                aug.push(row_t);
+            }
         }
         // Gauss-Jordan RREF with partial pivoting on `aug`.
         let m_c = aug.len();
@@ -4143,13 +4327,77 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
                     }
                 }
             }
-            // Project theta0 cleanly via free coordinates (satisfies C * theta = d exactly).
-            for (ri, &pc) in pivot_cols.iter().enumerate() {
-                let mut val = aug[ri][n_theta];
-                for &fc in &free_cols {
-                    val -= aug[ri][fc] * theta0[fc];
+            let reproject = |th: &mut [f64]| {
+                for (ri, &pc) in pivot_cols.iter().enumerate() {
+                    let mut val = aug[ri][n_theta];
+                    for &fc in &free_cols {
+                        val -= aug[ri][fc] * th[fc];
+                    }
+                    th[pc] = val;
                 }
-                theta0[pc] = val;
+            };
+            // Project theta0 cleanly via free coordinates (satisfies C * theta = d exactly).
+            reproject(&mut theta0);
+            // For equations using direct cutpoints, nudge free cutpoints into strict ascending
+            // order and reject infeasible cutpoint constraints with r(412).
+            for (ei, eq) in input.equations.iter().enumerate() {
+                if !eq.direct_cuts || eq.n_cuts_per_regime < 2 {
+                    continue;
+                }
+                let nc = eq.n_cuts_per_regime;
+                let n_reg = if ei == main_idx && eq.cut_treat_col.is_some() {
+                    eq.cut_treat_levels.len().max(1)
+                } else {
+                    1
+                };
+                for reg in 0..n_reg {
+                    let start = eq.cut_start + reg * nc;
+                    for _pass in 0..(2 * nc) {
+                        let mut changed = false;
+                        for k in 1..nc {
+                            let lo = start + k - 1;
+                            let hi = start + k;
+                            let gap_before = theta0[hi] - theta0[lo];
+                            if gap_before > 0.05 {
+                                continue;
+                            }
+                            if !pivot_cols.contains(&hi) {
+                                let old_hi = theta0[hi];
+                                theta0[hi] = theta0[lo] + 0.5;
+                                reproject(&mut theta0);
+                                if theta0[hi] - theta0[lo] > gap_before + 1e-9 {
+                                    changed = true;
+                                } else {
+                                    theta0[hi] = old_hi;
+                                    reproject(&mut theta0);
+                                }
+                            } else if !pivot_cols.contains(&lo) {
+                                let old_lo = theta0[lo];
+                                theta0[lo] = theta0[hi] - 0.5;
+                                reproject(&mut theta0);
+                                if theta0[hi] - theta0[lo] > gap_before + 1e-9 {
+                                    changed = true;
+                                } else {
+                                    theta0[lo] = old_lo;
+                                    reproject(&mut theta0);
+                                }
+                            }
+                        }
+                        if !changed {
+                            break;
+                        }
+                    }
+                    for k in 1..nc {
+                        let lo = start + k - 1;
+                        let hi = start + k;
+                        if theta0[hi] <= theta0[lo] + 1e-6 {
+                            return Err(rc_err(
+                                412,
+                                "constrained cutpoints violate strict ascending order",
+                            ));
+                        }
+                    }
+                }
             }
             constr_basis = Some(basis);
         }
@@ -4863,6 +5111,7 @@ pub fn fit_erm(ds: &Dataset, mut input: ErmBuildInput) -> Result<ErmFittedModel,
         grad_user,
         cns_mat,
         var_col_names,
+        collin_notes,
     })
 }
 
@@ -5030,6 +5279,10 @@ impl ErmFittedModel {
             return cuts;
         }
         let start = eq.cut_start + regime * nc;
+        if eq.direct_cuts {
+            cuts.extend_from_slice(&theta[start..start + nc]);
+            return cuts;
+        }
         let mut cur = theta[start];
         cuts.push(cur);
         for k in 1..nc {
@@ -5855,6 +6108,7 @@ mod tests {
             grad_user: vec![0.0],
             cns_mat: Some((1, 2, vec![1.0, 0.5])),
             var_col_names: HashMap::from([(0, "y".to_string()), (1, "x".to_string())]),
+            collin_notes: Vec::new(),
         };
         let ster = SterErm::from(&model);
         let txt = toml::to_string(&ster).expect("serialize SterErm");
@@ -5894,6 +6148,7 @@ mod tests {
             cut_len: 0,
             n_cuts_per_regime: 0,
             rhs_cols: vec![1],
+            direct_cuts: false,
         });
         let mut ds = Dataset {
             release: dta::stata::dta::release::Release::V118,

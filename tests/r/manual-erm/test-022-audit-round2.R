@@ -125,6 +125,10 @@ test_that("audit 022c: margins dydx(*), cutpoint-only treatment factor, dydx + c
       'display "DYDX_STAR_COLS=" %12.0f colsof(r(b))',
       'display "DYDX_STAR_D1=" %16.10g abs(el(r(b), 1, 1) - d_inc)',
       'display "DYDX_STAR_D2=" %16.10g abs(el(r(b), 1, 2) - d_hsg)',
+      'display "DYDX_STAR_B3=" %16.10g abs(el(r(b), 1, 3))',
+      'display "DYDX_STAR_B4=" %16.10g abs(el(r(b), 1, 4))',
+      'display "DYDX_STAR_V3=" %16.10g abs(el(r(V), 3, 3))',
+      'display "DYDX_STAR_V4=" %16.10g abs(el(r(V), 4, 4))',
       "margins, dydx(_all)",
       'display "DYDX_ALL_COLS=" %12.0f colsof(r(b))',
       # Cutpoint-only eoprobit treatment must classify as factor in dydx(program)
@@ -160,10 +164,14 @@ test_that("audit 022c: margins dydx(*), cutpoint-only treatment factor, dydx + c
   )
 
   expect_identical(res$status, 0L, info = res$output)
-  expect_equal(manual_num(res, "DYDX_STAR_COLS"), 2)
+  expect_equal(manual_num(res, "DYDX_STAR_COLS"), 4)
   expect_manual_num_approx(res, "DYDX_STAR_D1", 0, tol = 1e-8)
   expect_manual_num_approx(res, "DYDX_STAR_D2", 0, tol = 1e-8)
-  expect_equal(manual_num(res, "DYDX_ALL_COLS"), 2)
+  expect_manual_num_approx(res, "DYDX_STAR_B3", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "DYDX_STAR_B4", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "DYDX_STAR_V3", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "DYDX_STAR_V4", 0, tol = 1e-12)
+  expect_equal(manual_num(res, "DYDX_ALL_COLS"), 4)
   expect_manual_num_approx(res, "EO_DYDX_DIFF", 0, tol = 1e-8)
   expect_manual_num_approx(res, "DX_CAT_DIFF", 0, tol = 1e-8)
   expect_equal(manual_num(res, "RC_DX_FAC_C"), 198)
@@ -289,4 +297,138 @@ test_that("audit 022e: constraint parser, scores qualifiers/arity, i.wild*, and 
   expect_true(manual_num(res, "NMEO_CUT1") > 0)
   expect_true(manual_num(res, "NMEO_SL0") > 0)
   expect_true(manual_num(res, "NMEO_SL1") > 0)
+})
+
+test_that("audit 022f: _rmcoll collinearity, dydx(*) excluded instruments, cut2+ constraints, and noesample+unconditional", {
+  eo_c2_ster <- tempfile(fileext = ".ster")
+  on.exit(unlink(eo_c2_ster), add = TRUE)
+
+  res <- run_manual_example(
+    c(
+      'use "class10.dta", clear',
+      # 1. Collinear covariates in both main and auxiliary equations
+      "eregress gpa income hsgpa, endogenous(hsgpa = income i.hscomp)",
+      "scalar cl_ll = e(ll)",
+      "scalar cl_df = e(df_m)",
+      "scalar cl_chi2 = e(chi2)",
+      "scalar cl_b_inc = _b[gpa:income]",
+      "scalar cl_se_inc = _se[gpa:income]",
+      "scalar cl_b_hs = _b[hsgpa:income]",
+      "generate double inc2 = 2 * income",
+      "generate double zconst = 5",
+      "eregress gpa income inc2 zconst hsgpa, endogenous(hsgpa = income inc2 zconst i.hscomp)",
+      'display "COL_DLL=" %16.10g abs(e(ll) - cl_ll)',
+      'display "COL_DFM=" %12.0f e(df_m)',
+      'display "COL_DCHI2=" %16.10g abs(e(chi2) - cl_chi2)',
+      'display "COL_DB_INC=" %16.10g abs(_b[gpa:income] - cl_b_inc)',
+      'display "COL_DSE_INC=" %16.10g abs(_se[gpa:income] - cl_se_inc)',
+      'display "COL_DB_HS=" %16.10g abs(_b[hsgpa:income] - cl_b_hs)',
+      'display "COL_B_INC2=" %16.10g abs(_b[gpa:inc2])',
+      'display "COL_SE_INC2=" %16.10g abs(_se[gpa:inc2])',
+      'display "COL_B_ZC=" %16.10g abs(_b[gpa:zconst])',
+      'display "COL_SE_ZC=" %16.10g abs(_se[gpa:zconst])',
+      'display "COL_HB_INC2=" %16.10g abs(_b[hsgpa:inc2])',
+      'display "COL_HSE_INC2=" %16.10g abs(_se[hsgpa:inc2])',
+      'display "COL_HB_ZC=" %16.10g abs(_b[hsgpa:zconst])',
+      'display "COL_HSE_ZC=" %16.10g abs(_se[hsgpa:zconst])',
+      "matrix vc = e(V)",
+      'scalar idx_m_inc2 = colnumb(vc, "gpa:inc2")',
+      'scalar idx_h_zc = colnumb(vc, "hsgpa:zconst")',
+      'scalar max_om_v = 0',
+      "forvalues j = 1/`=colsof(vc)' {",
+      "  if abs(el(vc, idx_m_inc2, `j')) > max_om_v scalar max_om_v = abs(el(vc, idx_m_inc2, `j'))",
+      "  if abs(el(vc, idx_h_zc, `j')) > max_om_v scalar max_om_v = abs(el(vc, idx_h_zc, `j'))",
+      "}",
+      'display "COL_MAX_V=" %16.10g max_om_v',
+      "capture confirm matrix e(Cns)",
+      'display "COL_RC_CNS=" _rc',
+      # User constraint protects a collinear column from omission
+      "constraint define 10 [gpa]inc2 = 0.01",
+      "eregress gpa income inc2, constraints(10)",
+      'display "COL_PROT_INC2=" %16.10g abs(_b[gpa:inc2] - 0.01)',
+      'display "COL_PROT_INC=" %16.10g abs(_b[gpa:income])',
+      # 2. dydx(*) includes excluded continuous & factor instruments with 0 effect / 0 SE
+      "generate double z_excl = income * income / 100",
+      "eregress gpa income, endogenous(hsgpa = income z_excl i.hscomp)",
+      "margins, dydx(*)",
+      'display "DX_EX_COLS=" %12.0f colsof(r(b))',
+      'display "DX_EX_B1=" %16.10g abs(el(r(b), 1, 1))',
+      'display "DX_EX_B2_DIFF=" %16.10g abs(el(r(b), 1, 2) - _b[gpa:hsgpa])',
+      'display "DX_EX_B3=" %16.10g abs(el(r(b), 1, 3))',
+      'display "DX_EX_B4=" %16.10g abs(el(r(b), 1, 4))',
+      'display "DX_EX_B5=" %16.10g abs(el(r(b), 1, 5))',
+      'display "DX_EX_V3=" %16.10g abs(el(r(V), 3, 3))',
+      'display "DX_EX_V4=" %16.10g abs(el(r(V), 4, 4))',
+      'display "DX_EX_V5=" %16.10g abs(el(r(V), 5, 5))',
+      # 3. Linear constraints on cut2+ (direct cutpoints) + .ster round-trip + cross-regime + r(412)
+      "generate byte gpa_cat = cond(gpa < 2.5, 1, cond(gpa < 3.2, 2, 3))",
+      "constraint define 1 [/gpa_cat]cut2 = 1.5",
+      "eoprobit gpa_cat income hsgpa, constraints(1)",
+      'display "C2_FIX_DIFF=" %16.10g abs(_b[/gpa_cat:cut2] - 1.5)',
+      'display "C2_FIX_ORD=" %12.0f (_b[/gpa_cat:cut1] < _b[/gpa_cat:cut2])',
+      "constraint define 2 [/gpa_cat]cut2 - [/gpa_cat]cut1 = 1.0",
+      "eoprobit gpa_cat income hsgpa, constraints(2)",
+      'display "C2_GAP_DIFF=" %16.10g abs((_b[/gpa_cat:cut2] - _b[/gpa_cat:cut1]) - 1.0)',
+      "predict double eo_c2_pre, mean",
+      sprintf('estimates save "%s", replace', eo_c2_ster),
+      "ereturn clear",
+      sprintf('estimates use "%s"', eo_c2_ster),
+      "predict double eo_c2_post, mean",
+      "generate double d_eo_c2 = abs(eo_c2_post - eo_c2_pre)",
+      "summarize d_eo_c2",
+      'display "C2_STER_DIFF=" %16.10g r(max)',
+      "constraint define 3 [/gpa_cat]0.program#c.cut2 = [/gpa_cat]1.program#c.cut2",
+      "eoprobit gpa_cat income hsgpa, entreat(program = income i.roommate) constraints(3)",
+      'display "C2_XREG_DIFF=" %16.10g abs(_b[/gpa_cat:0.program#c.cut2] - _b[/gpa_cat:1.program#c.cut2])',
+      'display "C2_XREG_ORD=" %12.0f (_b[/gpa_cat:0.program#c.cut1] < _b[/gpa_cat:0.program#c.cut2] & _b[/gpa_cat:1.program#c.cut1] < _b[/gpa_cat:1.program#c.cut2])',
+      "constraint define 4 [/gpa_cat]cut1 = 2",
+      "constraint define 5 [/gpa_cat]cut2 = 1",
+      "capture eoprobit gpa_cat income hsgpa, constraints(4 5)",
+      'display "RC_BAD_CUT=" _rc',
+      # 4. margins, noesample vce(unconditional) must raise r(198)
+      "eoprobit gpa_cat income hsgpa, vce(robust)",
+      "capture margins, noesample vce(unconditional)",
+      'display "RC_NOES_UNC=" _rc'
+    ),
+    data = "class10"
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "omitted because of collinearity")
+  expect_manual_output_match(res, "\\(omitted\\)")
+  expect_manual_num_approx(res, "COL_DLL", 0, tol = 1e-6)
+  expect_equal(manual_num(res, "COL_DFM"), 2)
+  expect_manual_num_approx(res, "COL_DCHI2", 0, tol = 1e-5)
+  expect_manual_num_approx(res, "COL_DB_INC", 0, tol = 1e-6)
+  expect_manual_num_approx(res, "COL_DSE_INC", 0, tol = 1e-6)
+  expect_manual_num_approx(res, "COL_DB_HS", 0, tol = 1e-6)
+  expect_manual_num_approx(res, "COL_B_INC2", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_SE_INC2", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_B_ZC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_SE_ZC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_HB_INC2", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_HSE_INC2", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_HB_ZC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_HSE_ZC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "COL_MAX_V", 0, tol = 1e-12)
+  expect_true(manual_num(res, "COL_RC_CNS") != 0)
+  expect_manual_num_approx(res, "COL_PROT_INC2", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "COL_PROT_INC", 0, tol = 1e-12)
+  expect_equal(manual_num(res, "DX_EX_COLS"), 5)
+  expect_true(manual_num(res, "DX_EX_B1") > 0)
+  expect_manual_num_approx(res, "DX_EX_B2_DIFF", 0, tol = 1e-8)
+  expect_manual_num_approx(res, "DX_EX_B3", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "DX_EX_B4", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "DX_EX_B5", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "DX_EX_V3", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "DX_EX_V4", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "DX_EX_V5", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "C2_FIX_DIFF", 0, tol = 1e-10)
+  expect_equal(manual_num(res, "C2_FIX_ORD"), 1)
+  expect_manual_num_approx(res, "C2_GAP_DIFF", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "C2_STER_DIFF", 0, tol = 1e-10)
+  expect_manual_num_approx(res, "C2_XREG_DIFF", 0, tol = 1e-10)
+  expect_equal(manual_num(res, "C2_XREG_ORD"), 1)
+  expect_equal(manual_num(res, "RC_BAD_CUT"), 412)
+  expect_equal(manual_num(res, "RC_NOES_UNC"), 198)
 })

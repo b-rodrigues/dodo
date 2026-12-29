@@ -705,7 +705,9 @@ fn build_erm_matrices(model: &ErmFittedModel, level: f64) -> (StataMatrix, Stata
         let bv = model.b[j];
         let se = model.v[j][j].max(0.0).sqrt();
         let meta = &model.user_meta[j];
-        let (zv, pv, ll, ul) = if meta.is_var {
+        let (se, zv, pv, ll, ul) = if meta.is_omitted {
+            (0.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+        } else if meta.is_var {
             let ll = if bv > 0.0 && se.is_finite() {
                 (bv.ln() - z_crit * se / bv).exp()
             } else {
@@ -716,20 +718,20 @@ fn build_erm_matrices(model: &ErmFittedModel, level: f64) -> (StataMatrix, Stata
             } else {
                 f64::NAN
             };
-            (f64::NAN, f64::NAN, ll, ul)
+            (se, f64::NAN, f64::NAN, ll, ul)
         } else if meta.is_corr {
             let zv = if se > 0.0 { bv / se } else { f64::NAN };
             let pv = if zv.is_finite() { 2.0 * (1.0 - normal_cdf(zv.abs())) } else { f64::NAN };
             let c_b = bv.clamp(-0.9999999, 0.9999999);
             let at = c_b.atanh();
             let se_at = se / (1.0 - c_b * c_b).max(1e-12);
-            ((zv), (pv), (at - z_crit * se_at).tanh(), (at + z_crit * se_at).tanh())
+            (se, zv, pv, (at - z_crit * se_at).tanh(), (at + z_crit * se_at).tanh())
         } else if meta.eq_name.starts_with('/') {
-            (f64::NAN, f64::NAN, bv - z_crit * se, bv + z_crit * se)
+            (se, f64::NAN, f64::NAN, bv - z_crit * se, bv + z_crit * se)
         } else {
             let zv = if se > 0.0 { bv / se } else { f64::NAN };
             let pv = if zv.is_finite() { 2.0 * (1.0 - normal_cdf(zv.abs())) } else { f64::NAN };
-            (zv, pv, bv - z_crit * se, bv + z_crit * se)
+            (se, zv, pv, bv - z_crit * se, bv + z_crit * se)
         };
         r_data[j] = bv;
         r_data[p + j] = se;
@@ -752,7 +754,7 @@ fn build_erm_matrices(model: &ErmFittedModel, level: f64) -> (StataMatrix, Stata
 }
 
 /// Print formatted Stata 19 ERM estimation table.
-fn display_erm_model(model: &ErmFittedModel, level: f64, coeflegend: bool) {
+fn display_erm_model(model: &ErmFittedModel, level: f64, coeflegend: bool, noomitted: bool) {
     let ll_label = if matches!(model.vce_name.as_str(), "robust" | "cluster") {
         "Log pseudolikelihood"
     } else {
@@ -823,6 +825,9 @@ fn display_erm_model(model: &ErmFittedModel, level: f64, coeflegend: bool) {
     let mut in_aux_var_corr = false;
 
     for (j, meta) in model.user_meta.iter().enumerate() {
+        if meta.is_omitted && noomitted {
+            continue;
+        }
         let bv = model.b[j];
         let se = model.v[j][j].max(0.0).sqrt();
         if meta.is_var || meta.is_corr {
@@ -884,6 +889,10 @@ fn display_erm_model(model: &ErmFittedModel, level: f64, coeflegend: bool) {
                 format!("_b[{}:{}]", meta.eq_name, meta.coef_name)
             };
             println!("{lbl:>13} | {:>11}   {legend}", fmt_coef(bv));
+            continue;
+        }
+        if meta.is_omitted {
+            println!("{lbl:>13} | {:>11}  (omitted)", "0");
             continue;
         }
         if meta.is_var {
@@ -992,10 +1001,13 @@ impl Interpreter {
             }
             let mut level = model.level;
             let mut coeflegend = false;
+            let mut noomitted = false;
             for tok in split_erm_option_tokens(opts_part) {
                 let low = tok.to_ascii_lowercase();
                 if low == "coeflegend" || low == "coefl" {
                     coeflegend = true;
+                } else if low == "noomitted" {
+                    noomitted = true;
                 } else if let Some(lv_s) = parse_paren_option(&tok, &["level", "lev", "le"]) {
                     level = lv_s
                         .trim()
@@ -1003,7 +1015,7 @@ impl Interpreter {
                         .map_err(|_| rc_err(198, format!("invalid level({lv_s})")))?;
                 } else if matches!(
                     low.as_str(),
-                    "nocnsreport" | "noomitted" | "vsquish" | "noemptycells" | "baselevels"
+                    "nocnsreport" | "vsquish" | "noemptycells" | "baselevels"
                         | "allbaselevels" | "nofvlabel" | "noci" | "nopvalues" | "nolstretch"
                 ) || parse_paren_option(&tok, &["cformat", "pformat", "sformat", "fvwrap", "fvwrapon"]).is_some()
                 {
@@ -1015,7 +1027,7 @@ impl Interpreter {
             let (_, _, _, r_tbl) = build_erm_matrices(&model, level);
             self.r_matrices.insert("table".to_string(), r_tbl);
             if !quiet {
-                display_erm_model(&model, level, coeflegend);
+                display_erm_model(&model, level, coeflegend, noomitted);
             }
             return Ok(());
         }
@@ -1038,6 +1050,8 @@ impl Interpreter {
         let mut max_iter = 100usize;
         let mut show_log = !quiet;
         let mut coeflegend = false;
+        let mut noomitted = false;
+        let mut keep_collinear = false;
 
         for tok in split_erm_option_tokens(opts_part) {
             let low = tok.to_ascii_lowercase();
@@ -1116,10 +1130,14 @@ impl Interpreter {
                 show_log = !quiet;
             } else if low == "coeflegend" || low == "coefl" {
                 coeflegend = true;
+            } else if low == "noomitted" {
+                noomitted = true;
+            } else if low == "collinear" {
+                keep_collinear = true;
             } else if matches!(
                 low.as_str(),
-                "nocnsreport" | "noomitted" | "vsquish" | "noemptycells" | "baselevels"
-                    | "allbaselevels" | "nofvlabel" | "collinear" | "noci" | "nopvalues"
+                "nocnsreport" | "vsquish" | "noemptycells" | "baselevels"
+                    | "allbaselevels" | "nofvlabel" | "noci" | "nopvalues"
                     | "nolstretch" | "difficult"
             ) || parse_paren_option(&tok, &["technique", "tech", "from", "cformat", "pformat", "sformat", "fvwrap", "fvwrapon", "tolerance", "ltolerance", "nrtolerance"]).is_some()
             {
@@ -1836,6 +1854,7 @@ impl Interpreter {
                 cut_len: 0,
                 n_cuts_per_regime: 0,
                 rhs_cols: rcols,
+                direct_cuts: false,
             });
         }
 
@@ -1968,6 +1987,7 @@ impl Interpreter {
             cut_len: 0,
             n_cuts_per_regime: 0,
             rhs_cols: main_rhs_cols,
+            direct_cuts: false,
         });
 
         // Parse general linear constraints (cross-equation, multi-term, regression coeffs, and cutpoints)
@@ -2026,6 +2046,7 @@ impl Interpreter {
             constraints,
             panel_col,
             panel_name,
+            collinear: keep_collinear,
             cmdline,
         };
         let input = ErmBuildInput {
@@ -2202,7 +2223,10 @@ impl Interpreter {
         self.last_bayes = None;
 
         if !quiet {
-            display_erm_model(&model, level, coeflegend);
+            for note in &model.collin_notes {
+                println!("{note}");
+            }
+            display_erm_model(&model, level, coeflegend, noomitted);
         }
         Ok(())
     }
@@ -3225,9 +3249,11 @@ impl Interpreter {
         if base_rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
         }
-        // `noesample` disables unconditional IF (delta-method on out-of-sample rows)
-        if noesample {
-            is_uncond = false;
+        if noesample && is_uncond {
+            return Err(rc_err(
+                198,
+                "option noesample not allowed with vce(unconditional)",
+            ));
         }
         let sample_row_to_sidx: HashMap<usize, usize> = model
             .sample_rows
@@ -3334,24 +3360,32 @@ impl Interpreter {
             if is_treat_or_po {
                 return true;
             }
-            let mut saw_ind = false;
-            let mut saw_var = false;
-            for sp in &pred_specs {
-                for t in &model.equations[sp.eq_idx].terms {
+            let scan_eq = |eq_i: usize, saw_ind: &mut bool, saw_var: &mut bool| {
+                for t in &model.equations[eq_i].terms {
                     match t {
-                        ErmTerm::Ind { col: tc, .. } if *tc == col => saw_ind = true,
-                        ErmTerm::Var(tc) if *tc == col => saw_var = true,
+                        ErmTerm::Ind { col: tc, .. } if *tc == col => *saw_ind = true,
+                        ErmTerm::Var(tc) if *tc == col => *saw_var = true,
                         ErmTerm::Prod(ps) => {
                             for p in ps {
                                 match p {
-                                    ErmTerm::Ind { col: tc, .. } if *tc == col => saw_ind = true,
-                                    ErmTerm::Var(tc) if *tc == col => saw_var = true,
+                                    ErmTerm::Ind { col: tc, .. } if *tc == col => *saw_ind = true,
+                                    ErmTerm::Var(tc) if *tc == col => *saw_var = true,
                                     _ => {}
                                 }
                             }
                         }
                         _ => {}
                     }
+                }
+            };
+            let mut saw_ind = false;
+            let mut saw_var = false;
+            for sp in &pred_specs {
+                scan_eq(sp.eq_idx, &mut saw_ind, &mut saw_var);
+            }
+            if !saw_ind && !saw_var {
+                for eq_i in 0..model.equations.len() {
+                    scan_eq(eq_i, &mut saw_ind, &mut saw_var);
                 }
             }
             saw_ind && !saw_var
@@ -3387,6 +3421,14 @@ impl Interpreter {
                         if !model_cols.contains(&pf.col) {
                             model_cols.push(pf.col);
                         }
+                    }
+                }
+                let emit_eq_order: Vec<usize> = std::iter::once(model.main_idx)
+                    .chain((0..model.main_idx).rev())
+                    .collect();
+                for ei in emit_eq_order {
+                    for t in &model.equations[ei].terms {
+                        t.collect_cols(&mut model_cols);
                     }
                 }
                 for col in model_cols {
