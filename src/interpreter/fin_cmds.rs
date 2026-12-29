@@ -1827,7 +1827,7 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), r_tab);
         if !quiet && !self.options.quiet {
             let vlbl = match self.e_results.get("vcetype") {
-                Some(Cell::String(s)) => s.as_str(),
+                Some(Cell::String(s)) if !s.eq_ignore_ascii_case("unadjusted") => s.as_str(),
                 _ => "",
             };
             let stat_col = if df_t.is_some() { "t" } else { "z" };
@@ -2080,11 +2080,11 @@ impl Interpreter {
         a_mat.row_names = vec!["alpha".to_string()];
         a_mat.col_names = depvars.clone();
 
-        let (vce_str, vcetype_lbl) = match &vce_spec {
-            FinVceSpec::Unadjusted => ("unadjusted", "Unadjusted"),
-            FinVceSpec::Cluster(_) => ("cluster", "Robust"),
-            FinVceSpec::Hac { .. } => ("hac", "HAC"),
-            FinVceSpec::Robust => ("robust", "Robust"),
+        let (vce_str, vcetype_opt): (&str, Option<&str>) = match &vce_spec {
+            FinVceSpec::Unadjusted => ("unadjusted", None),
+            FinVceSpec::Cluster(_) => ("cluster", Some("Robust")),
+            FinVceSpec::Hac { .. } => ("hac", Some("HAC")),
+            FinVceSpec::Robust => ("robust", Some("Robust")),
         };
         let tmins = format_time_val(tmin, &tfmt, &self.cwd);
         let tmaxs = format_time_val(tmax, &tfmt, &self.cwd);
@@ -2110,7 +2110,9 @@ impl Interpreter {
         }
         self.e_results.insert("title".to_string(), Cell::String("Capital asset pricing model".to_string()));
         self.e_results.insert("vce".to_string(), Cell::String(vce_str.to_string()));
-        self.e_results.insert("vcetype".to_string(), Cell::String(vcetype_lbl.to_string()));
+        if let Some(vt) = vcetype_opt {
+            self.e_results.insert("vcetype".to_string(), Cell::String(vt.to_string()));
+        }
         if let Some(ref rv) = rfrate_var {
             self.e_results.insert("rfrate".to_string(), Cell::String(rv.clone()));
         }
@@ -2154,11 +2156,7 @@ impl Interpreter {
         if !quiet && !self.options.quiet {
             println!("Capital asset pricing model");
             println!("Sample: {tmins} thru {tmaxs}{:>26}Number of obs = {}", "", res.n_obs);
-            let vhdr = if matches!(vce_spec, FinVceSpec::Unadjusted) {
-                ""
-            } else {
-                vcetype_lbl
-            };
+            let vhdr = vcetype_opt.unwrap_or("");
             print_multi_eq_table(&res.b, &res.v, &labels, level, vhdr, "z", None, coeflegend, "");
             if let Some(ref rv) = rfrate_var {
                 let mut notes = vec![format!("Dependent variables adjusted for risk-free rate {rv}.")];

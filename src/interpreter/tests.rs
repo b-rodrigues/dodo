@@ -6798,6 +6798,67 @@ omit date 1sept*
     // Full month name and `sept`
     assert!(!cal.included_days.contains(&td("25dec2021")));
     assert!(!cal.included_days.contains(&td("1sep2022")));
+
+    // Multi-day if dow(Sa Su) without `omit dayofweek` so weekend dates are observable
+    let multi_dow_txt = "\
+version 1
+purpose \"Multi-day dow\"
+dateformat dmy
+range 01jan2021 31dec2023
+omit date 01jan* and (+1) if dow(Sa Su)
+";
+    let cal_md = crate::expression::parse_stbcal("multidow", multi_dow_txt, "multidow.stbcal")
+        .expect("parse_stbcal multi-day dow succeeds");
+    // 1 Jan 2022 is Saturday -> omits Jan 1 and Jan 2, keeps Jan 3
+    assert!(!cal_md.included_days.contains(&td("1jan2022")));
+    assert!(!cal_md.included_days.contains(&td("2jan2022")));
+    assert!(cal_md.included_days.contains(&td("3jan2022")));
+    // 1 Jan 2023 is Sunday -> omits Jan 1 and Jan 2, keeps Jan 3
+    assert!(!cal_md.included_days.contains(&td("1jan2023")));
+    assert!(!cal_md.included_days.contains(&td("2jan2023")));
+    assert!(cal_md.included_days.contains(&td("3jan2023")));
+    // 1 Jan 2021 is Friday -> omits Jan 1, keeps Jan 2
+    assert!(!cal_md.included_days.contains(&td("1jan2021")));
+    assert!(cal_md.included_days.contains(&td("2jan2021")));
+
+    // Multiple `and` clauses
+    let multi_and_txt = "\
+version 1
+purpose \"Multi-and\"
+dateformat dmy
+range 01jan2020 31dec2022
+omit date 04jul* and (-1) if dow(Sa) and (+1) if dow(Su)
+";
+    let cal_ma = crate::expression::parse_stbcal("multiand", multi_and_txt, "multiand.stbcal")
+        .expect("parse_stbcal multi-and succeeds");
+    // 4 Jul 2020 is Saturday -> omits Jul 3 and Jul 4, keeps Jul 6
+    assert!(!cal_ma.included_days.contains(&td("3jul2020")));
+    assert!(!cal_ma.included_days.contains(&td("4jul2020")));
+    assert!(cal_ma.included_days.contains(&td("6jul2020")));
+    // 4 Jul 2021 is Sunday -> omits Jul 4 and Jul 5, keeps Jul 2
+    assert!(!cal_ma.included_days.contains(&td("4jul2021")));
+    assert!(!cal_ma.included_days.contains(&td("5jul2021")));
+    assert!(cal_ma.included_days.contains(&td("2jul2021")));
+    // 4 Jul 2022 is Monday -> omits Jul 4, keeps Jul 3 and Jul 5
+    assert!(!cal_ma.included_days.contains(&td("4jul2022")));
+    assert!(cal_ma.included_days.contains(&td("3jul2022")));
+    assert!(cal_ma.included_days.contains(&td("5jul2022")));
+
+    // Invalid empty/unknown dow() conditions return None
+    let empty_dow_txt = "\
+version 1
+dateformat dmy
+range 01jan2021 31dec2021
+omit date 01jan* and (+1) if dow()
+";
+    assert!(crate::expression::parse_stbcal("bad1", empty_dow_txt, "bad1.stbcal").is_none());
+    let bad_dow_txt = "\
+version 1
+dateformat dmy
+range 01jan2021 31dec2021
+omit date 01jan* and (+1) if dow(Sa Foo)
+";
+    assert!(crate::expression::parse_stbcal("bad2", bad_dow_txt, "bad2.stbcal").is_none());
 }
 
 #[test]
@@ -7376,5 +7437,12 @@ fn fin_review2_edge_cases() {
     // 7. arimasoc forwards arimaopts(noconstant iterate(100)).
     itp.exec_snippet("arimasoc a, maxar(1) maxma(1) arimaopts(noconstant iterate(100))").unwrap();
     assert!(itp.r_matrices.contains_key("table"));
+
+    // 8. finregress capm, vce(unadjusted) leaves e(vcetype) unset and replays cleanly.
+    itp.exec_snippet("finregress capm b = a, vce(unadjusted)").unwrap();
+    assert_eq!(itp.e_results.get("vce"), Some(&Cell::String("unadjusted".into())));
+    assert_eq!(itp.e_results.get("vcetype"), None);
+    itp.exec_snippet("finregress").unwrap();
+    assert_eq!(itp.e_results.get("vcetype"), None);
 }
 

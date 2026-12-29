@@ -33,6 +33,9 @@ test_that("finregress capm manual 003: examples 1-2 match Stata manual and R ora
       "finregress, level(90)",
       'display "UNADJ"',
       "finregress capm lnr_acme lnr_bat = lnr_mkt, rfrate(rf) adjust vce(unadjusted)",
+      'display "UNADJ_VCETYPE=" e(vcetype)',
+      'display "UNADJ_REPLAY"',
+      "finregress",
       dodo_mat_display_lines("e(V)", "UNADJ_V", 4, 4),
       'display "HAC"',
       "finregress capm lnr_acme lnr_bat = lnr_mkt, rfrate(rf) adjust vce(hac nwest 4)",
@@ -78,6 +81,11 @@ test_that("finregress capm manual 003: examples 1-2 match Stata manual and R ora
 
   rep_sec <- manual_section(res, "REPLAY", "UNADJ")
   expect_manual_output_match(rep_sec, "\\[90% conf\\. interval\\]")
+  expect_equal(manual_tag(res, "UNADJ_VCETYPE"), ".")
+  unadj_sec <- manual_section(res, "UNADJ", "UNADJ_REPLAY")
+  unadj_rep <- manual_section(res, "UNADJ_REPLAY", "HAC")
+  expect_false(grepl("Unadjusted", unadj_sec$output, fixed = TRUE))
+  expect_false(grepl("Unadjusted", unadj_rep$output, fixed = TRUE))
   expect_manual_output_match(manual_section(res, "COEFLEG"), "_b\\[lnr_acme:lnr_mkt\\]")
 
   # Independent R oracle checks on e(b), e(V), e(alpha)
