@@ -54,6 +54,7 @@ pub(super) enum ForecastEquation {
         expr: Expr,
         raw_expr: String,
     },
+    Dsge(Box<crate::dsge::DsgeEstimation>),
 }
 
 impl ForecastEquation {
@@ -61,6 +62,7 @@ impl ForecastEquation {
         match self {
             Self::Linear { depvar, .. } => depvar,
             Self::Identity { lhs, .. } => lhs,
+            Self::Dsge(est) => est.model.observed.first().map(String::as_str).unwrap_or(""),
         }
     }
 }
@@ -766,6 +768,9 @@ impl Interpreter {
                     ForecastEquation::Identity { lhs, raw_expr, .. } => {
                         println!("  {lhs} = {raw_expr}");
                     }
+                    ForecastEquation::Dsge(est) => {
+                        println!("  DSGE ({})", est.model.observed.join(" "));
+                    }
                 }
             }
         }
@@ -800,6 +805,39 @@ impl Interpreter {
                 .map(|s| s.to_string())
                 .collect()
         });
+
+        if let Some(est) = self
+            .stored_eclass
+            .get(est_name)
+            .and_then(|s| s.dsge.clone())
+        {
+            let cmd_name = match est.model.kind {
+                crate::dsge::DsgeKind::Linear => "dsge",
+                crate::dsge::DsgeKind::Nonlinear => "dsgenl",
+            };
+            let model = self.active_forecast_model_mut()?;
+            for depvar in &est.model.observed {
+                if model.has_endog(depvar) {
+                    return Err(rc_err(
+                        110,
+                        format!("variable {depvar} is already endogenous in model {}", model.name),
+                    ));
+                }
+            }
+            for depvar in &est.model.observed {
+                model.endog.push(depvar.clone());
+            }
+            model.equations.push(ForecastEquation::Dsge(Box::new(est)));
+            let model_name = model.name.clone();
+            let n_endog = model.endog.len();
+            if !quiet {
+                println!("Added estimation results from {cmd_name}.");
+                println!(
+                    "Forecast model {model_name} now contains {n_endog} endogenous variables."
+                );
+            }
+            return Ok(());
+        }
 
         let (cmd_name, extracted) = if let Some(snap) = self.stored_eclass.get(est_name) {
             let cmd = match snap.e_results.get("cmd") {
@@ -920,8 +958,34 @@ impl Interpreter {
             return Err(rc_err(198, format!("unexpected token '{}'", main.trim())));
         }
         let mut opts = ParsedOptions::parse("forecast solve", options_raw);
-        let begin_opt = opts.value_f64(&["begin"])?;
-        let end_opt = opts.value_f64(&["end"])?;
+        let begin_opt = match opts.value(&["begin"]) {
+            Some(raw) => {
+                let s = raw.trim();
+                if let Ok(v) = s.parse::<f64>() {
+                    Some(v)
+                } else {
+                    match crate::expression::evaluate(s, &self.scalar_env())? {
+                        Cell::Number(v) if v.is_finite() => Some(v),
+                        _ => return Err(rc_err(198, format!("invalid begin({s})"))),
+                    }
+                }
+            }
+            None => None,
+        };
+        let end_opt = match opts.value(&["end"]) {
+            Some(raw) => {
+                let s = raw.trim();
+                if let Ok(v) = s.parse::<f64>() {
+                    Some(v)
+                } else {
+                    match crate::expression::evaluate(s, &self.scalar_env())? {
+                        Cell::Number(v) if v.is_finite() => Some(v),
+                        _ => return Err(rc_err(198, format!("invalid end({s})"))),
+                    }
+                }
+            }
+            None => None,
+        };
         let prefix = opts
             .value(&["prefix"])
             .map(|s| s.trim().to_string())
@@ -1018,6 +1082,75 @@ impl Interpreter {
             }
             let n_periods = solve_rows.len();
 
+            // If the model contains a DSGE estimation, solve via the Kalman filter.
+            let dsge_est_opt = model.equations.iter().find_map(|eq| match eq {
+                ForecastEquation::Dsge(est) => Some(est.as_ref()),
+                _ => None,
+            });
+            if let Some(est) = dsge_est_opt {
+                let n_endog = model.endog.len();
+                let begin_idx = time_rows
+                    .iter()
+                    .position(|&(tv, _)| tv >= begin_t - 1e-9)
+                    .unwrap_or(time_rows.len());
+                let mut y_all: Vec<Vec<Option<f64>>> = Vec::with_capacity(time_rows.len());
+                for &(_, r) in &time_rows {
+                    let mut yrow = Vec::with_capacity(est.model.observed.len());
+                    for vname in &est.model.observed {
+                        let v = col_map
+                            .get(&vname.to_ascii_lowercase())
+                            .and_then(|&c| ds.rows[r][c].as_number())
+                            .filter(|x| x.is_finite());
+                        yrow.push(v);
+                    }
+                    y_all.push(yrow);
+                }
+                let dynamic_from = if is_static { None } else { Some(begin_idx) };
+                let kf = crate::dsge::kalman_filter(
+                    &est.model,
+                    &est.sol,
+                    &y_all,
+                    &est.means,
+                    dynamic_from,
+                    true,
+                )?;
+                let mut sim_vals: Vec<Vec<f64>> = vec![vec![f64::NAN; nrows]; n_endog];
+                for (ti, &(tv, r)) in time_rows.iter().enumerate() {
+                    if tv > end_t + 1e-9 {
+                        continue;
+                    }
+                    for (j, vname) in est.model.observed.iter().enumerate() {
+                        if let Some(ei) = model.endog.iter().position(|e| e.eq_ignore_ascii_case(vname)) {
+                            sim_vals[ei][r] = if ti < begin_idx {
+                                y_all[ti][j].unwrap_or(f64::NAN)
+                            } else {
+                                kf.y_pred[ti][j]
+                            };
+                        }
+                    }
+                }
+                let mut new_vars: Vec<(String, Vec<Cell>)> = Vec::with_capacity(n_endog);
+                for (ei, ename) in model.endog.iter().enumerate() {
+                    let out_name = format!("{prefix}{ename}");
+                    let cells: Vec<Cell> = sim_vals[ei]
+                        .iter()
+                        .enumerate()
+                        .map(|(r, &v)| {
+                            let in_range = ds.rows[r][t_col]
+                                .as_number()
+                                .map(|tv| tv <= end_t + 1e-9)
+                                .unwrap_or(false);
+                            if in_range && v.is_finite() {
+                                Cell::Number(v)
+                            } else {
+                                Cell::Missing
+                            }
+                        })
+                        .collect();
+                    new_vars.push((out_name, cells));
+                }
+                (model.name.clone(), n_endog, begin_t, end_t, n_periods, new_vars)
+            } else {
             // Map each endogenous variable (lowercase) to its index in `model.endog`.
             let n_endog = model.endog.len();
             let mut endog_map: HashMap<String, usize> = HashMap::with_capacity(n_endog);
@@ -1168,6 +1301,7 @@ impl Interpreter {
                                 acc
                             }
                             ForecastEquation::Identity { expr, .. } => eval_expr(expr, &resolve_tok),
+                            ForecastEquation::Dsge(_) => f64::NAN,
                         };
 
                         if !raw_new.is_finite() {
@@ -1243,6 +1377,7 @@ impl Interpreter {
             }
 
             (model.name.clone(), n_endog, begin_t, end_t, n_periods, new_vars)
+            }
         };
 
         let _ = use_double;

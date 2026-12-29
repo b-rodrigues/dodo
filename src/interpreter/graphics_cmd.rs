@@ -1,6 +1,6 @@
 use super::*;
 
-type KdensityResult = Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String>;
+pub(super) type KdensityResult = Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String>;
 type ChartResult = Result<(String, usize, f64, f64, f64, usize, usize, usize), String>;
 type MarginBounds = (Vec<String>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
 type PanelSeries = Vec<(usize, Vec<(f64, f64, f64, f64, bool)>)>;
@@ -231,7 +231,84 @@ fn compute_kdensity(
     Ok((bw, mean, sd, xs, ds_vals))
 }
 
+pub(super) fn compute_kdensity_pub(
+    vals: &[f64],
+    n_grid: usize,
+) -> KdensityResult {
+    compute_kdensity(vals, None, "epanechnikov", n_grid, None, None)
+}
+
+fn parse_tline_date_literal(tok: &str) -> Option<f64> {
+    let t = tok.trim();
+    let low = t.to_ascii_lowercase();
+    if let Some(qpos) = low.find('q') {
+        let (ys, qs) = (&low[..qpos], &low[qpos + 1..]);
+        if let (Ok(y), Ok(q)) = (ys.parse::<i32>(), qs.parse::<i32>()) {
+            if (1..=4).contains(&q) {
+                return Some(((y - 1960) * 4 + (q - 1)) as f64);
+            }
+        }
+    }
+    if let Some(mpos) = low.find('m') {
+        let (ys, ms) = (&low[..mpos], &low[mpos + 1..]);
+        if let (Ok(y), Ok(m)) = (ys.parse::<i32>(), ms.parse::<i32>()) {
+            if (1..=12).contains(&m) {
+                return Some(((y - 1960) * 12 + (m - 1)) as f64);
+            }
+        }
+    }
+    None
+}
+
+fn extract_svg_body(svg: &str) -> (f64, f64, String) {
+    let Some(open_end) = svg.find('>') else {
+        return (600.0, 400.0, svg.to_string());
+    };
+    let header = &svg[..open_end];
+    let parse_attr = |name: &str| -> Option<f64> {
+        let pat = format!("{name}=\"");
+        let pos = header.find(&pat)?;
+        let rest = &header[pos + pat.len()..];
+        let end = rest.find('"')?;
+        rest[..end].parse::<f64>().ok()
+    };
+    let w = parse_attr("width").unwrap_or(600.0);
+    let h = parse_attr("height").unwrap_or(400.0);
+    let body = &svg[open_end + 1..];
+    let inner = match body.rfind("</svg>") {
+        Some(end) => &body[..end],
+        None => body,
+    };
+    (w, h, inner.to_string())
+}
+
 impl Interpreter {
+    pub(super) fn eval_scalar_expr_with_x(&self, expr: &str, x_val: f64) -> Result<f64, String> {
+        let ds = Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: vec![VariableMeta {
+                name: "x".to_string(),
+                storage_type: VariableType::Double,
+                format: "%9.0g".to_string(),
+                label: String::new(),
+                value_label: String::new(),
+            }],
+            rows: vec![vec![Cell::Number(x_val)]],
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        };
+        let mut env = self.scalar_env();
+        env.dataset = Some(&ds);
+        env.row = Some(0);
+        evaluate(expr, &env)?
+            .as_number()
+            .ok_or_else(|| format!("expression '{expr}' did not evaluate to a number"))
+    }
 
     pub(super) fn parse_graph_options(&self, opts_str: &str) -> (crate::graphics::GraphOptions, Option<(String, bool)>) {
         let mut gopts = crate::graphics::GraphOptions::default();
@@ -269,13 +346,17 @@ impl Interpreter {
                         gopts.ylines.push(v);
                     }
                 }
-            } else if let Some(inner) = parse_paren_option(&opt, &["xline", "xlin"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["xline", "xlin", "tline", "tlin"]) {
                 let (vals_part, _) = split_comma(&inner);
                 for tok in vals_part.split_whitespace() {
                     if let Ok(v) = tok.parse::<f64>() {
                         gopts.xlines.push(v);
+                    } else if let Some(v) = parse_tline_date_literal(tok) {
+                        gopts.xlines.push(v);
                     }
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["legend", "leg"]) {
+                let _ = inner;
             } else if let Some(inner) = parse_paren_option(&opt, &["m", "msymbol", "msym"]) {
                 let m = inner.trim().to_ascii_lowercase();
                 if m == "none" || m == "i" {
@@ -513,6 +594,66 @@ impl Interpreter {
             let (ptype, l_rest) = split_word(l_main.trim());
             let ptype_low = ptype.to_ascii_lowercase();
             if ptype_low.is_empty() {
+                continue;
+            }
+            if ptype_low == "function" || ptype_low == "func" || ptype_low == "fn" {
+                has_non_kdensity = true;
+                let (flbl, fexpr) = if let Some((l, e)) = l_rest.split_once('=') {
+                    (l.trim().to_string(), e.trim().to_string())
+                } else {
+                    ("y".to_string(), l_rest.trim().to_string())
+                };
+                let mut lo = 0.0_f64;
+                let mut hi = 1.0_f64;
+                let mut n_pts = 300usize;
+                let mut style = crate::graphics::SeriesStyle::default();
+                for opt in split_option_tokens(l_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                        let nums: Vec<f64> = inner
+                            .split_whitespace()
+                            .filter_map(|s| s.parse::<f64>().ok())
+                            .collect();
+                        if nums.len() >= 2 && nums[0].is_finite() && nums[1].is_finite() && nums[0] < nums[1] {
+                            lo = nums[0];
+                            hi = nums[1];
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                        n_pts = inner.trim().parse::<usize>().unwrap_or(300).max(2);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color"]) {
+                        style.color = crate::graphics::parse_stata_color(&inner);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
+                        if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
+                            style.dasharray = da;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
+                    }
+                }
+                let mut xs = Vec::with_capacity(n_pts);
+                let mut ys = Vec::with_capacity(n_pts);
+                let step = (hi - lo) / ((n_pts - 1) as f64);
+                for i in 0..n_pts {
+                    let xv = lo + (i as f64) * step;
+                    if let Ok(yv) = self.eval_scalar_expr_with_x(&fexpr, xv) {
+                        if yv.is_finite() {
+                            xs.push(xv);
+                            ys.push(yv);
+                        }
+                    }
+                }
+                if x_label.is_empty() {
+                    x_label = "x".to_string();
+                }
+                while gopts.series_styles.len() < all_series.len() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
+                all_series.push(crate::graphics::Series {
+                    label: flbl,
+                    kind: crate::graphics::PlotKind::Line,
+                    xs,
+                    ys,
+                });
+                gopts.series_styles.push(style);
                 continue;
             }
             if ptype_low == "kdensity" || ptype_low == "kd" || ptype_low == "kden" {
@@ -831,6 +972,87 @@ impl Interpreter {
             }
         } else if low == "twoway" || low == "tw" {
             return self.exec_twoway(subrest, quiet);
+        } else if low == "combine" || low == "comb" {
+            let (names_raw, opts_str) = split_comma(subrest);
+            let names = split_names(names_raw.trim());
+            if names.is_empty() {
+                return Err(rc_err(198, "graph combine requires at least one graph name"));
+            }
+            let mut panels: Vec<String> = Vec::new();
+            for nm in &names {
+                if let Some(svg) = self.named_graphs.get(nm) {
+                    panels.push(svg.clone());
+                } else {
+                    return Err(rc_err(111, format!("graph {nm} not found")));
+                }
+            }
+            let mut out_name: Option<String> = None;
+            let mut cols_opt: Option<usize> = None;
+            let mut title_opt: Option<String> = None;
+            let mut saving: Option<(String, bool)> = None;
+            for opt in split_option_tokens(opts_str) {
+                if let Some(inner) = parse_paren_option(&opt, &["name"]) {
+                    let (nm, _) = split_comma(&inner);
+                    if !nm.trim().is_empty() {
+                        out_name = Some(nm.trim().to_string());
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["cols", "col"]) {
+                    cols_opt = inner.trim().parse::<usize>().ok().filter(|&c| c > 0);
+                } else if let Some(inner) = parse_paren_option(&opt, &["title", "ti"]) {
+                    title_opt = Some(strip_quotes(inner.trim()).to_string());
+                } else if let Some(inner) = parse_paren_option(&opt, &["saving"]) {
+                    let (fnm, so) = split_comma(&inner);
+                    saving = Some((
+                        strip_quotes(fnm.trim()).to_string(),
+                        so.to_ascii_lowercase().contains("replace"),
+                    ));
+                }
+            }
+            let n = panels.len();
+            let cols = cols_opt.unwrap_or_else(|| (n as f64).sqrt().ceil() as usize).max(1);
+            let rows = n.div_ceil(cols);
+            let pw = 420.0_f64;
+            let ph = 300.0_f64;
+            let top_pad = if title_opt.is_some() { 34.0 } else { 8.0 };
+            let total_w = (cols as f64 * pw).round() as usize;
+            let total_h = (rows as f64 * ph + top_pad).round() as usize;
+            let mut svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"{total_h}\" viewBox=\"0 0 {total_w} {total_h}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#eaf2f3\"/>\n"
+            );
+            if let Some(ref t) = title_opt {
+                svg.push_str(&format!(
+                    "<text x=\"{:.1}\" y=\"22\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"14\" font-weight=\"bold\" fill=\"#1a1a1a\">{}</text>\n",
+                    total_w as f64 / 2.0,
+                    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+                ));
+            }
+            for (i, panel_svg) in panels.iter().enumerate() {
+                let r = i / cols;
+                let c = i % cols;
+                let ox = c as f64 * pw;
+                let oy = top_pad + r as f64 * ph;
+                // Extract inner contents of each child <svg ...>...</svg> and scale into cell
+                let (cw, ch, inner) = extract_svg_body(panel_svg);
+                let sx = (pw - 12.0) / cw.max(1.0);
+                let sy = (ph - 12.0) / ch.max(1.0);
+                let sc = sx.min(sy);
+                svg.push_str(&format!(
+                    "<g transform=\"translate({:.1},{:.1}) scale({:.4})\">{inner}</g>\n",
+                    ox + 6.0,
+                    oy + 6.0,
+                    sc
+                ));
+            }
+            svg.push_str("</svg>\n");
+            self.maybe_save_svg(&svg, saving)?;
+            if let Some(nm) = out_name {
+                self.named_graphs.insert(nm, svg.clone());
+            }
+            self.last_graph_svg = Some(svg);
+            if !quiet {
+                println!("(combined {} graphs)", names.len());
+            }
+            return Ok(());
         }
 
         if self.options.allow_gui_noop {

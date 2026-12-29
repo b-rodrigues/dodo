@@ -58,6 +58,8 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod dsge_cmds;
+mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
@@ -283,6 +285,7 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
 }
 
 #[derive(Debug, Clone)]
@@ -413,6 +416,10 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_dsge: Option<crate::dsge::DsgeEstimation>,
+    active_irf_key: Option<String>,
+    irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
+    named_graphs: HashMap<String, String>,
     last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
@@ -539,6 +546,10 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_dsge: None,
+            active_irf_key: None,
+            irf_store: HashMap::new(),
+            named_graphs: HashMap::new(),
             last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
@@ -1728,6 +1739,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_dsge = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1755,6 +1767,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_dsge = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -1793,6 +1806,7 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_dsge = None;
                 self.panel_var = None;
                 self.time_var = None;
                 for name in self.ado_loaded_programs.drain() {
@@ -1821,6 +1835,7 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_dsge = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -2926,6 +2941,18 @@ impl Interpreter {
             }
             "var" => {
                 self.exec_var(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsge" => {
+                self.exec_dsge(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsgenl" => {
+                self.exec_dsgenl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irf" => {
+                self.exec_irf(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "melogit" => {
