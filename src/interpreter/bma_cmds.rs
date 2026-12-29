@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter command handlers for Stata 19 Bayesian Model Averaging (`[BMA]`):
 //! `bmaregress`, `bmacoefsample`, `bmagraph`, `bmapredict`, `bmastats`, and
 //! `bayesstats summary` after `bmacoefsample`.
@@ -203,7 +204,7 @@ fn get_row_mask(
     if let Some(in_s) = in_expr {
         let (lo, hi) = parse_in_range(in_s, n)?;
         for (i, m) in mask.iter_mut().enumerate() {
-            *m = i + 1 >= lo && i + 1 <= hi;
+            *m = i + 1 >= lo && i < hi;
         }
     }
     if let Some(cond) = if_expr {
@@ -298,6 +299,7 @@ fn eval_bma_design_on_rows(
     Ok((x_cols, ok_row))
 }
 
+#[allow(clippy::type_complexity)]
 fn expand_bma_terms(
     interp: &Interpreter,
     raw_tokens: &[String],

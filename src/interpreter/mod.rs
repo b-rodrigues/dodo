@@ -24,8 +24,8 @@ use crate::regression::{
     fit_fractional_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mixed, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
-    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
-    fit_xtpoisson_re, fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
+    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle,
+    fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
     t_two_sided_p, FittedRegression, ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
 };
 

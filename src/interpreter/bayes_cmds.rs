@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Stata 19 Bayesian commands: `bayesmh`, `bayes:` prefix, `bayesstats`,
 //! `bayestest`, `bayesgraph`, `bayespredict`, `bayesselect`, `bayesvarstable`,
 //! `bayesfcast`, `bayesirf`.
@@ -1067,6 +1068,7 @@ impl Interpreter {
         Err(rc_err(198, format!("bayesmh likelihood '{lik_low}' not implemented")))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn exec_bayesmh_normal(
         &mut self,
         depvar: &str,
@@ -1396,6 +1398,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn exec_bayesmh_evaluator(
         &mut self,
         depvar: &str,
@@ -2592,7 +2595,7 @@ impl Interpreter {
 
         let mut n_eff = 0usize;
         for ch in &res.chains {
-            n_eff += (ch.draws.len() + step - 1) / step;
+            n_eff += ch.draws.len().div_ceil(step);
         }
         let mut mat_data = Vec::new();
         let mut out_names = Vec::new();

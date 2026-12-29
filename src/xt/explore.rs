@@ -10,6 +10,7 @@ use crate::xt::{build_panel_index, stata_quantile, value_label_text, xml_escape,
 // xtdescribe
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtdescribeResult {
     pub pvar: String,
@@ -37,6 +38,7 @@ pub struct XtdescribeResult {
     pub total_pattern: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_xtdescribe(
     ds: &Dataset,
     pcol: usize,

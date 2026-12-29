@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Implementation of Phase 4 Bayesian commands:
 //! - `bayesselect` (Horseshoe variable selection, Makalic & Schmidt 2016)
 //! - `bayes: var`, `bayesvarstable`, `bayesfcast compute|graph`, `bayesirf create|table|ctable|graph|cgraph|ograph`

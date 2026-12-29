@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for linear `[XT]` panel estimators and postestimation:
 //! - `xtreg` (`be`, `fe`, `re`, `mle`, `pa`, `cre`)
 //! - `xttest0`
@@ -75,7 +76,7 @@ fn expand_xt_varlist(ds: &Dataset, raw_tokens: &[String]) -> Result<Vec<String>,
 /// Evaluate a list of design terms on `rows` of `ds` with optional panel-key / time-val extraction.
 /// Uses Stata's exact listwise deletion across `depvar`, `panelvar`, optional `timevar`, optional `clustervar`,
 /// and all RHS design terms.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn extract_xt_design(
     ds: &Dataset,
     depvar: &str,
@@ -348,6 +349,7 @@ fn parse_dkraay_spec(raw: &str) -> Result<(HacKernel, Option<usize>, bool, Optio
 }
 
 /// Build integer-encoded factor arrays for `xtreg, fe absorb(...)`.
+#[allow(clippy::type_complexity)]
 fn build_absorbed_factors(
     ds: &Dataset,
     abs_vars: &[String],
@@ -408,6 +410,7 @@ impl Interpreter {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn print_xt_r2_header(
         &self,
         title: &str,

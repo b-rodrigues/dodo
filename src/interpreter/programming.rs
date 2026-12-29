@@ -2055,7 +2055,7 @@ impl Interpreter {
                             }
                             print!("{:>12}", "");
                             for c in start..end {
-                                print!(" {:>11}", &mat.col_names[c]);
+                                print!(" {:>11}", mat.col_names[c]);
                             }
                             println!();
                             for r in 0..mat.rows {

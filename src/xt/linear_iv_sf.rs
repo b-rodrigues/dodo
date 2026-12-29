@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Pure numerical engines for linear IV, Hausman–Taylor, and stochastic frontier
 //! panel estimators:
 //! - `xtivreg` (`fe`, `re` G2SLS/`ec2sls`/`nosa`, `be`, `fd`)
@@ -21,6 +22,7 @@ use crate::xt::{maximize_bfgs, oim_vcov, PanelKey};
 /// Fit linear 2SLS of `y` on `x` (length n × p) with instruments `z` (length n × l).
 /// Returns `(beta, bread, omitted, rank, resids)` where `bread = (X_hat' X_hat)^-1`
 /// and `resids = y - X * beta`.
+#[allow(clippy::type_complexity)]
 pub fn two_sls_core(
     y: &[f64],
     x: &[Vec<f64>],
@@ -113,6 +115,7 @@ pub enum XtivregModel {
     Fd,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtivregOutput {
     pub model: &'static str, // "fe", "be", "g2sls", "ec2sls", "fd"
@@ -986,6 +989,7 @@ pub fn fit_xthtaylor_engine(
 // 3. xtfrontier (Battese–Coelli 1992 ti / tvd, production / cost, constraints)
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtfrontierOutput {
     pub model: &'static str, // "ti" or "tvd"
@@ -1064,9 +1068,7 @@ pub fn fit_xtfrontier_engine(
     let fit_eta = is_tvd && !eta_zero_constrained;
     let d_free = p_b + 3 + if fit_eta { 1 } else { 0 };
     let mut init = vec![0.0; d_free];
-    for j in 0..p_b {
-        init[j] = b0[j];
-    }
+    init[..p_b].copy_from_slice(&b0[..p_b]);
     init[p_b] = (s2_0 * 2.0).ln();
     init[p_b + 1] = 0.0; // gamma = 0.5
     init[p_b + 2] = 0.0; // mu = 0
@@ -1214,6 +1216,7 @@ pub fn fit_xtfrontier_engine(
 }
 
 /// Compute Battese–Coelli (1992) panel frontier predictions `(u, m, te)` for each row.
+#[allow(clippy::too_many_arguments)]
 pub fn xtfrontier_predict_ume(
     y: &[f64],
     x: &[Vec<f64>],

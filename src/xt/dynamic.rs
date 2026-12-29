@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Numerical engines for Stata 19 dynamic panel GMM (`xtabond`, `xtdpd`,
 //! `xtdpdsys`) and panel VAR GMM (`xtvar` + stability/IRF postestimation).
 
@@ -290,7 +291,7 @@ pub fn companion_eigenvalues(a_mats: &[Vec<Vec<f64>>]) -> Vec<(f64, f64, f64)> {
         }
 
         // Exceptional shift every 10 iterations to break cycles.
-        let (s, t) = if iter > 0 && iter % 10 == 0 {
+        let (s, t) = if iter > 0 && iter.is_multiple_of(10) {
             let w = h[m - 1][m - 2].abs() + h[m - 2][m - 3].abs();
             let x = 0.75 * w + h[m - 1][m - 1];
             let y = -0.4375 * w * w;
@@ -628,6 +629,7 @@ impl DpdLgmmSpec {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct DpdSpec {
     pub cmd_kind: DpdCmdKind,
@@ -662,6 +664,7 @@ struct DpdPanelData {
     h1d: Vec<Vec<f64>>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct DpdResult {
     pub spec: DpdSpec,
@@ -2440,6 +2443,7 @@ pub fn fit_xtvar(ds: &Dataset, spec: &XtvarSpec) -> Result<XtvarResult, String> 
 }
 
 /// Stored impulse-response set created by `irf create` after `xtvar`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtIrfSet {
     pub name: String,
@@ -2454,6 +2458,7 @@ pub struct XtIrfSet {
     pub coirf: Vec<Vec<Vec<(f64, f64, f64)>>>,
 }
 
+#[allow(clippy::type_complexity)]
 fn eval_irf_point(
     a_mats: &[Vec<Vec<f64>>],
     chol: &[Vec<f64>],

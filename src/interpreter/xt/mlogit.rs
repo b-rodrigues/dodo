@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for Stata 19 `[XT] xtmlogit` and postestimation:
 //! - `xtmlogit` (RE with 5 `covariance()` structures & FE exact / `rsample()`)
 //! - `estat sd` (random-effects SDs and correlations with log & Fisher-atanh CIs)
@@ -19,6 +20,7 @@ use crate::xt::mlogit::{
 use crate::xt::{gh_rule, value_label_text, IntMethod, PanelKey};
 use dta::stata::dta::variable_type::VariableType;
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(in crate::interpreter) struct XtmlogitMeta {
     pub model: String, // "re" or "fe"
@@ -370,11 +372,7 @@ impl Interpreter {
         let ds = self.dataset.as_ref();
         for (eq_pos, &oi) in meta.nonbase_idxs.iter().enumerate() {
             let eq_nm = &meta.eq_names[oi];
-            let shown_eq = if eq_nm.len() > 12 {
-                eq_nm.clone()
-            } else {
-                eq_nm.clone()
-            };
+            let shown_eq = eq_nm.as_str();
             println!("{shown_eq:<12} |");
             let off = eq_pos * p_x;
             let mut last_factor_hdr: Option<String> = None;
@@ -1126,6 +1124,7 @@ impl Interpreter {
         let mut names = Vec::new();
         let mut vals = Vec::new();
         let mut ses = Vec::new();
+        #[allow(clippy::type_complexity)]
         let mut rows_print: Vec<(String, f64, f64, Option<f64>, Option<f64>, f64, f64)> = Vec::new();
 
         // Variances -> SDs
@@ -1489,7 +1488,7 @@ impl Interpreter {
             if ds_mut.variable_index(nm).is_some() {
                 return Err(rc_err(110, format!("variable {nm} already defined")));
             }
-            ds_mut.add_variable(nm.clone(), vtype.clone(), data)?;
+            ds_mut.add_variable(nm.clone(), vtype, data)?;
         }
         Ok(true)
     }

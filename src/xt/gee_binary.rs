@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Pure numerical engines for Stata 19 `[XT]` nonlinear panel models:
 //! - Population-averaged GEE (`xtgee`, `xtprobit, pa`, `xtlogit, pa`, `xtcloglog, pa`)
 //! - Random-effects binary MLE via 1D Gauss-Hermite quadrature (`xtprobit`, `xtlogit`, `xtcloglog`)
@@ -466,6 +467,7 @@ pub struct GeeInput {
     pub tol: f64,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct GeeResult {
     pub beta: Vec<f64>,
@@ -1397,6 +1399,7 @@ pub fn fit_xt_re_binary(inp: &ReBinaryInput, k_x: usize) -> Result<ReBinaryResul
     };
 
     // Evaluate (ll, grad, H, panel_scores) analytically
+    #[allow(clippy::type_complexity)]
     let eval_all = |th: &[f64],
                     mu: &[f64],
                     tau: &[f64],
@@ -1466,9 +1469,7 @@ pub fn fit_xt_re_binary(inp: &ReBinaryInput, k_x: usize) -> Result<ReBinaryResul
                             }
                         }
                     }
-                    for a in 0..p {
-                        gk[k][a] = x_sum_d1[a];
-                    }
+                    gk[k][..p].copy_from_slice(&x_sum_d1[..p]);
                     if use_v_space {
                         let v2s = (vk * vk) / sig2;
                         gk[k][p] = -0.5 + 0.5 * v2s;
@@ -1900,6 +1901,7 @@ pub struct ReOrderedInput {
     pub n_clust: Option<usize>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ReOrderedResult {
     /// Raw optimization parameters `[beta..., cut_1..cut_{K-1}, lnsig2u]`.
@@ -2153,6 +2155,7 @@ pub fn fit_xt_re_ordered(inp: &ReOrderedInput) -> Result<ReOrderedResult, String
         (mu, tau)
     };
 
+    #[allow(clippy::type_complexity)]
     let eval_all = |th: &[f64],
                     mu: &[f64],
                     tau: &[f64],

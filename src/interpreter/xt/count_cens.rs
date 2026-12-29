@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for Wave 6 count & censored `[XT]` commands:
 //! - `xtnbreg` (RE Beta, FE conditional HHG, PA via `xtgee`) + `predict` + `margins`
 //! - `xtpoisson` (RE Gamma, RE Gaussian `normal`, FE, PA via `xtgee`) + `predict`
@@ -94,29 +95,6 @@ fn fmt_g_cc(v: f64) -> String {
         "0".to_string()
     } else {
         trimmed.to_string()
-    }
-}
-
-fn eval_term_ov(t: &DesignTerm, cells: &[Cell], ov: Option<(usize, f64)>) -> Option<f64> {
-    match t {
-        DesignTerm::Continuous(c) => match ov {
-            Some((oc, val)) if oc == *c => Some(val),
-            _ => cells.get(*c).and_then(Cell::as_number),
-        },
-        DesignTerm::Indicator { col, level } => {
-            let v = match ov {
-                Some((oc, val)) if oc == *col => val,
-                _ => cells.get(*col).and_then(Cell::as_number)?,
-            };
-            Some(if (v - *level).abs() < 1e-9 { 1.0 } else { 0.0 })
-        }
-        DesignTerm::Product(parts) => {
-            let mut p = 1.0;
-            for pt in parts {
-                p *= eval_term_ov(pt, cells, ov)?;
-            }
-            Some(p)
-        }
     }
 }
 
@@ -306,6 +284,7 @@ fn parse_at_clause(
     Ok((ovs, desc))
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn print_cc_coef_rows(
     _ds: Option<&Dataset>,
     depvar: &str,

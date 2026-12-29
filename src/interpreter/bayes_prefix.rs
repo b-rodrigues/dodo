@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Implementation of the `bayes:` prefix command for Stata 19 single-level,
 //! multilevel (`mixed`, `me*`), and panel (`xt*`) Bayesian estimation models.
 
@@ -153,6 +154,7 @@ fn col_at_rows(interp: &Interpreter, var: &str, rows: &[usize]) -> Result<Vec<f6
         .collect())
 }
 
+#[allow(clippy::type_complexity)]
 fn group_indices(interp: &Interpreter, gvar: &str, rows: &[usize]) -> Result<(Vec<usize>, Vec<Vec<usize>>, Vec<i64>), String> {
     let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
     let c = ds
@@ -686,10 +688,7 @@ impl Interpreter {
             if let Some(i) = idx_sigma2 {
                 init_theta[i] = if ecmd == "meglm" { 1.0 } else { s20.max(0.1) };
             }
-        } else if ecmd == "glm" {
-            let ym = sample_mean(&y).max(0.1);
-            init_theta[p_beta - 1] = ym.ln();
-        } else if ecmd == "poisson" || ecmd == "nbreg" || ecmd == "gnbreg" || ecmd == "mepoisson" || ecmd == "menbreg" {
+        } else if matches!(ecmd.as_str(), "glm" | "poisson" | "nbreg" | "gnbreg" | "mepoisson" | "menbreg") {
             let ym = sample_mean(&y).max(0.1);
             init_theta[p_beta - 1] = ym.ln();
         } else if ecmd == "tpoisson" || ecmd == "tnbreg" {
@@ -2000,7 +1999,7 @@ impl Interpreter {
                         }
                     }
                 }
-                if !in_burn && (it - bopts.burnin) % bopts.thinning == 0 && draws.len() < bopts.mcmcsize {
+                if !in_burn && (it - bopts.burnin).is_multiple_of(bopts.thinning) && draws.len() < bopts.mcmcsize {
                     let mut d = Vec::with_capacity(params.len());
                     for e in 0..k_eq {
                         d.extend_from_slice(&beta[e]);
@@ -2720,7 +2719,7 @@ fn run_re_mcmc(
             scale_b = scale_b.clamp(1e-4, 2.0);
             acc_b = 0; tot_b = 0;
         }
-        if !in_burn && (it - burnin) % thinning == 0 && draws.len() < mcmcsize {
+        if !in_burn && (it - burnin).is_multiple_of(thinning) && draws.len() < mcmcsize {
             draws.push(th.clone());
             ll_v.push(0.0);
             lp_v.push(0.0);

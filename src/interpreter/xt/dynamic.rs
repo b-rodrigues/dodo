@@ -105,12 +105,7 @@ fn expand_dpd_varlist(ds: &Dataset, raw: &str) -> Result<Vec<(String, usize, usi
         if let Some((pfx, rest)) = tok.split_once(".(") {
             if let Some(inner) = rest.strip_suffix(')') {
                 let inner_vars = split_names(inner);
-                if pfx.contains('(') {
-                    for v in &inner_vars {
-                        expanded_toks.push(format!("{pfx}.{v}"));
-                    }
-                    continue;
-                } else if parse_lag_diff_prefix(pfx).is_some() {
+                if pfx.contains('(') || parse_lag_diff_prefix(pfx).is_some() {
                     for v in &inner_vars {
                         expanded_toks.push(format!("{pfx}.{v}"));
                     }
@@ -1767,7 +1762,7 @@ impl Interpreter {
             }
             if !namelist.is_empty() {
                 println!();
-                println!("{:>6} | {:<12} {}", "Est. #", "Name", "Title");
+                println!("{:>6} | {:<12} Title", "Est. #", "Name");
                 println!("{}", "-".repeat(48));
                 for r in &rows {
                     println!("{:>6} | {:<12} {}", r.idx_label, r.name, r.title);
@@ -2108,6 +2103,7 @@ impl Interpreter {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn render_irf_svg(title: &str, panels: &[(String, Vec<(f64, f64, f64)>)]) -> String {
         let n = panels.len().max(1);
         let ncols = (n as f64).sqrt().ceil() as usize;

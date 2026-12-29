@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Panel-data unit-root / stationarity (`xtunitroot`) and cointegration
 //! (`xtcointtest`) test engines.
 //!
@@ -2060,6 +2061,7 @@ pub fn run_kao(
     })
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PedroniResult {
     pub n_obs: usize,
@@ -2303,6 +2305,7 @@ pub fn run_pedroni(
     })
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct WesterlundResult {
     pub n_obs: usize,

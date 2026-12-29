@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for Stata 19 `[XT]` nonlinear panel commands (Wave 5A):
 //! - `xtgee` + `estat wcorrelation`
 //! - `xtprobit` (RE / PA)
@@ -22,6 +23,7 @@ use crate::xt::{gh_rule, IntMethod, PanelKey, QuadchkSpec};
 use dta::stata::dta::variable_type::VariableType;
 
 /// Stored metadata enabling replay, `estat wcorrelation`, `predict`, and `margins`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(in crate::interpreter) struct XtNonlinearMeta {
     pub cmd: String,
@@ -237,7 +239,7 @@ fn fmt_coef_val(v: f64) -> String {
         return "0".to_string();
     }
     let av = v.abs();
-    if av < 1.0 && av >= 1e-4 {
+    if (1e-4..1.0).contains(&av) {
         let s = format!("{v:.7}");
         let t = s.trim_end_matches('0').trim_end_matches('.');
         if let Some(r) = t.strip_prefix("-0.") {

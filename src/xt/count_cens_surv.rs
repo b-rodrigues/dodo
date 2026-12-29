@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Pure numerical engines for Wave 6 Stata 19 `[XT]` panel estimators:
 //! - `xtnbreg` (Beta RE, conditional HHG FE, pooled NB1 comparison)
 //! - `xtpoisson, re normal` (1D Gaussian RE Poisson via `mvaghermite` / `ghermite`)
@@ -1342,6 +1343,7 @@ pub enum ObsCens {
     Interval(f64, f64),
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtIntregResult {
     pub theta_full: Vec<f64>,     // [beta..., sigma_u, sigma_e]
@@ -1716,6 +1718,7 @@ impl SurvDist {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtstregResult {
     pub theta_full: Vec<f64>,     // [beta..., (aux: ln_p/lnsigma/lngamma), sigma2_u]
@@ -1911,6 +1914,7 @@ pub fn fit_xtstreg(
 // 5. Random-effects Heckman sample selection (`xtheckman`)
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtheckmanResult {
     pub theta_full: Vec<f64>,     // [beta..., alpha..., var_e, corr_e, var_u1, var_u2, (corr_u)]
@@ -1930,6 +1934,7 @@ pub struct XtheckmanResult {
     pub converged: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn heckman_obs_ll(
     y: Option<f64>,
     s: bool,
@@ -2241,9 +2246,7 @@ pub fn fit_xtheckman(
 
     let mut scales_h = col_rms_scales(x_mat);
     scales_h.extend(col_rms_scales(z_mat));
-    for _ in 0..k_aux {
-        scales_h.push(1.0);
-    }
+    scales_h.resize(scales_h.len() + k_aux, 1.0);
     if is_adapt {
         adapt_2d(&theta, &mut adapts, 20);
     }

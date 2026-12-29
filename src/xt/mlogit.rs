@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Pure numerical engines for Stata 19 `[XT] xtmlogit`:
 //! - Random-effects multinomial logistic regression (`re`, all 5 `covariance()`
 //!   structures, multi-dimensional Naylor-Smith `mvaghermite` and nonadaptive
@@ -81,6 +82,7 @@ pub struct XtmlogitReInput<'a> {
 }
 
 /// Output from `fit_xtmlogit_re`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtmlogitReResult {
     pub beta: Vec<Vec<f64>>,            // [r][p_x]
@@ -123,6 +125,7 @@ pub struct XtmlogitFeInput<'a> {
 }
 
 /// Output from `fit_xtmlogit_fe`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtmlogitFeResult {
     pub beta: Vec<Vec<f64>>,       // [r][p_x]
@@ -581,6 +584,7 @@ struct PanelAdapt {
 }
 
 /// Perform Naylor-Smith adaptation for all panels at fixed `(eta0, L)`.
+#[allow(clippy::too_many_arguments)]
 fn adapt_all_panels_nd(
     panels: &[Vec<usize>],
     y_idx: &[usize],
@@ -1459,6 +1463,7 @@ pub fn fit_xtmlogit_fe(inp: &XtmlogitFeInput<'_>) -> Result<XtmlogitFeResult, St
     }
 
     // Evaluate exact conditional log-likelihood, gradient, negative Hessian, and panel scores.
+    #[allow(clippy::type_complexity)]
     let eval_fgh = |th: &[f64], need_gh: bool| -> (f64, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>) {
         let mut total_ll = 0.0_f64;
         let mut grad = if need_gh { vec![0.0_f64; dim] } else { Vec::new() };

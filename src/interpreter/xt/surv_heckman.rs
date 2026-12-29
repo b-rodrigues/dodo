@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for Wave 6 survival & sample-selection `[XT]` commands:
 //! - `xtstreg` (RE parametric survival: exponential, weibull, lognormal, loglogistic)
 //! - `stcurve` (marginal/conditional survival/failure/hazard/cumhaz SVG plot)
@@ -302,6 +303,7 @@ fn trunc_cens_sh(stat: &str, xb: f64, sigma: f64, a: f64, b: f64) -> f64 {
 }
 
 /// Expand `at(age=(30(5)70) tenure =(0 5))` into Cartesian list of `(overrides, label)`.
+#[allow(clippy::type_complexity)]
 fn expand_at_grid(ds: &Dataset, raw: &str) -> Result<Vec<(Vec<(usize, f64)>, String)>, String> {
     // Normalize `= (` to `=(`
     let cleaned = raw.replace("= (", "=(").replace(" =(", "=(").replace("= ", "=");

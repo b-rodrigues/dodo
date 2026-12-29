@@ -40,6 +40,7 @@ pub fn value_label_text(ds: &Dataset, col: usize, val: f64) -> Option<String> {
 }
 
 /// Panel-level row grouping preserving panel order and within-panel time order.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PanelIndex {
     pub panel_col: usize,
@@ -123,6 +124,7 @@ pub fn build_panel_index(
 }
 
 /// Summary of `xtset` panel/time properties.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtsetInfo {
     pub panel_var: String,
@@ -427,6 +429,7 @@ fn format_plain_time(v: f64) -> String {
 /// `integral_{-inf}^{inf} f(x) exp(-x^2) dx ≈ sum_q w_q f(x_q)`.
 /// Also returns standard-normal nodes `z_q = sqrt(2) * x_q` and
 /// `log_w_q = ln(w_q / sqrt(pi))` for `E_{Z~N(0,1)}[g(Z)]`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct GhRule {
     pub x: Vec<f64>,
@@ -616,103 +619,8 @@ impl IntMethod {
     }
 }
 
-/// Evaluate panel marginal log-likelihood `ln integral f(y_i | u) phi(u) du`
-/// where `log_lik_fn(u)` returns `ln f(y_i | u)` for standard-normal random effect `u`.
-/// Supports nonadaptive `ghermite`, mean-only `aghermite`, and mean-variance
-/// adaptive `mvaghermite` (Liu-Pierce 1994 / Rabe-Hesketh et al. 2005).
-pub fn integrate_panel_1d<F>(rule: &GhRule, method: IntMethod, log_lik_fn: F) -> f64
-where
-    F: Fn(f64) -> f64,
-{
-    let q = rule.z.len();
-    let mut terms = Vec::with_capacity(q);
-    match method {
-        IntMethod::Ghermite => {
-            for k in 0..q {
-                terms.push(rule.log_w[k] + log_lik_fn(rule.z[k]));
-            }
-            log_sum_exp(&terms)
-        }
-        IntMethod::Aghermite | IntMethod::Mvaghermite => {
-            // Find posterior mode u_hat maximizing g(u) = log_lik_fn(u) - 0.5*u^2
-            // using damped Newton with central finite differences.
-            let g = |u: f64| log_lik_fn(u) - 0.5 * u * u;
-            let mut u_hat = 0.0_f64;
-            let mut g_cur = g(u_hat);
-            // Quick coarse search if starting near extreme likelihood
-            for cand in [-3.0, -1.5, 1.5, 3.0] {
-                let gc = g(cand);
-                if gc.is_finite() && gc > g_cur {
-                    u_hat = cand;
-                    g_cur = gc;
-                }
-            }
-            let h = 1e-4_f64;
-            let mut curv = 1.0_f64;
-            for _ in 0..25 {
-                let gp = g(u_hat + h);
-                let gm = g(u_hat - h);
-                if !gp.is_finite() || !gm.is_finite() || !g_cur.is_finite() {
-                    break;
-                }
-                let d1 = (gp - gm) / (2.0 * h);
-                let d2 = (gp - 2.0 * g_cur + gm) / (h * h);
-                let neg_d2 = -d2;
-                if neg_d2 > 1e-8 && neg_d2.is_finite() {
-                    curv = neg_d2;
-                }
-                let mut step = d1 / curv;
-                step = step.clamp(-3.0, 3.0);
-                if step.abs() < 1e-9 {
-                    break;
-                }
-                let mut alpha = 1.0;
-                let mut accepted = false;
-                while alpha > 1e-4 {
-                    let un = u_hat + alpha * step;
-                    let gn = g(un);
-                    if gn.is_finite() && gn >= g_cur - 1e-12 {
-                        u_hat = un;
-                        g_cur = gn;
-                        accepted = true;
-                        break;
-                    }
-                    alpha *= 0.5;
-                }
-                if !accepted {
-                    break;
-                }
-            }
-            let tau = match method {
-                IntMethod::Mvaghermite => {
-                    let gp = g(u_hat + h);
-                    let gm = g(u_hat - h);
-                    let d2 = (gp - 2.0 * g_cur + gm) / (h * h);
-                    let neg_d2 = if (-d2).is_finite() && -d2 > 1e-6 {
-                        -d2
-                    } else {
-                        1.0
-                    };
-                    (1.0 / neg_d2).sqrt().clamp(1e-3, 10.0)
-                }
-                _ => 1.0,
-            };
-            // integral exp(g(u)) / sqrt(2*pi) du
-            // with u = u_hat + tau * z_k = u_hat + sqrt(2) * tau * x_k:
-            // = tau * sum_k w_k/sqrt(pi) * exp(log_lik(u_k) - 0.5*u_k^2 + 0.5*z_k^2)
-            let log_tau = tau.ln();
-            for k in 0..q {
-                let zk = rule.z[k];
-                let uk = u_hat + tau * zk;
-                let val = log_tau + rule.log_w[k] + log_lik_fn(uk) - 0.5 * uk * uk + 0.5 * zk * zk;
-                terms.push(val);
-            }
-            log_sum_exp(&terms)
-        }
-    }
-}
-
 /// Snapshot stored by any quadrature-based RE estimator for `quadchk`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct QuadchkSpec {
     pub cmd: String,

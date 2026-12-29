@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Pure numerical engines for linear `[XT]` panel estimators:
 //! - `xtreg` (`be`, `fe` incl. `vce(dkraay)` & `absorb()`, `re`, `mle`, `cre`)
 //! - `xttest0` (Breusch–Pagan / Baltagi–Li LM test for random effects)
@@ -310,17 +311,6 @@ pub fn ols_with_omitted(
         }
     }
     (beta_full, inv_full, omitted, r)
-}
-
-/// Drop-in collinearity detection preserving Stata's order when constant is last column
-/// (`has_cons` keeps the constant column checked last; collinear non-constant vars are
-/// flagged in `omitted` while keeping `p` columns aligned).
-pub fn ols_with_omitted_keep_last(
-    x: &[Vec<f64>],
-    y: &[f64],
-    weights: Option<&[f64]>,
-) -> (Vec<f64>, Vec<Vec<f64>>, Vec<bool>, usize) {
-    ols_with_omitted(x, y, weights)
 }
 
 /// Compute cluster-robust meat matrix `sum_g (s_g s_g')` where `s_g = sum_{i in g} x_i * e_i`.
@@ -644,7 +634,7 @@ pub fn driscoll_kraay_vcov(
         let span = (t_max - t_min + 1) as usize;
         if span <= 100_000 {
             let mut grid = vec![vec![0.0; p]; span];
-            for (tv, row) in t_keys.iter().zip(g_t.into_iter()) {
+            for (tv, row) in t_keys.iter().zip(g_t) {
                 let idx = (tv.round() as i64 - t_min) as usize;
                 grid[idx] = row;
             }
@@ -868,51 +858,11 @@ pub fn apm_decompose_u_d_e(
     (u, d, e)
 }
 
-/// Count connected components between two categorical factor arrays (used for `df_a`
-/// adjustment when absorbing panelvar + 1 extra categorical variable).
-pub fn count_connected_components(a: &[usize], na: usize, b: &[usize], nb: usize) -> usize {
-    let total = na + nb;
-    let mut parent: Vec<usize> = (0..total).collect();
-    let mut rank = vec![0u8; total];
-    fn find(p: &mut [usize], mut x: usize) -> usize {
-        while p[x] != x {
-            p[x] = p[p[x]];
-            x = p[x];
-        }
-        x
-    }
-    let mut seen = vec![false; total];
-    for (&ia, &ib) in a.iter().zip(b) {
-        let u = ia;
-        let v = na + ib;
-        seen[u] = true;
-        seen[v] = true;
-        let ru = find(&mut parent, u);
-        let rv = find(&mut parent, v);
-        if ru != rv {
-            if rank[ru] < rank[rv] {
-                parent[ru] = rv;
-            } else if rank[ru] > rank[rv] {
-                parent[rv] = ru;
-            } else {
-                parent[rv] = ru;
-                rank[ru] += 1;
-            }
-        }
-    }
-    let mut comps = 0usize;
-    for i in 0..total {
-        if seen[i] && find(&mut parent, i) == i {
-            comps += 1;
-        }
-    }
-    comps
-}
-
 // ---------------------------------------------------------------------------
 // Unified output struct for xtreg
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtregOutput {
     pub model: &'static str, // "be", "fe", "re", "ml", "cre"
@@ -2297,6 +2247,7 @@ pub fn compute_xttest0(
 // 2. xtregar (Baltagi–Wu 1999 unequally-spaced AR(1) FE & RE)
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtregarOutput {
     pub model: &'static str, // "fe" or "re"
@@ -2448,6 +2399,7 @@ fn baltagi_wu_stats(
     (d1, lbi)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fit_xtregar_engine(
     y: &[f64],
     x: &[Vec<f64>],
@@ -2659,10 +2611,8 @@ pub fn fit_xtregar_engine(
         let (beta_s, xtx_inv_s, om_s, rank_s) = ols_with_omitted(&x_t_dm, &y_t_dm, None);
         let mut coefs = vec![0.0; p];
         let mut omitted = vec![false; p];
-        for j in 0..k {
-            coefs[j] = beta_s[j];
-            omitted[j] = om_s[j];
-        }
+        coefs[..k].copy_from_slice(&beta_s[..k]);
+        omitted[..k].copy_from_slice(&om_s[..k]);
         let mut cons_star = ys_grand;
         for j in 0..k {
             cons_star -= xs_grand[j] * coefs[j];
@@ -2934,6 +2884,7 @@ pub enum XtglsCorrMode {
     Unstructured,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtglsOutput {
     pub coefs: Vec<f64>,
@@ -3415,6 +3366,7 @@ pub fn fit_xtgls_engine(
 // 4. xtpcse (Beck–Katz 1995)
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtpcseOutput {
     pub coefs: Vec<f64>,
@@ -3714,6 +3666,7 @@ pub fn fit_xtpcse_engine(
 // 5. xtrc (Swamy 1970 random-coefficients regression)
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtrcOutput {
     pub coefs: Vec<f64>,

@@ -10,7 +10,7 @@ pub mod surv_heckman;
 pub mod tests_ur_coint;
 
 use super::*;
-use crate::xt::{analyze_xtset, parse_delta_spec};
+use crate::xt::parse_delta_spec;
 
 impl Interpreter {
     pub(super) fn resolve_xt_panel_var(&self, override_opt: Option<&str>) -> Result<String, String> {
@@ -85,44 +85,6 @@ impl Interpreter {
             }
         }
         1.0
-    }
-
-    /// Print Stata-style `xt*` panel group summary lines on the right side of header.
-    pub(super) fn print_xt_header_lines(
-        &self,
-        title: &str,
-        n_obs: usize,
-        panel_var: &str,
-        n_g: usize,
-        g_min: usize,
-        g_avg: f64,
-        g_max: usize,
-    ) {
-        println!(
-            "{title:<48}Number of obs     = {:>10}",
-            coef_table::fmt_int_commas(n_obs)
-        );
-        let grp_line = format!("Group variable: {panel_var}");
-        println!(
-            "{grp_line:<48}Number of groups  = {:>10}",
-            coef_table::fmt_int_commas(n_g)
-        );
-        println!();
-        println!(
-            "{:<48}Obs per group:",
-            ""
-        );
-        println!(
-            "{:<48}              min = {:>10}",
-            "",
-            coef_table::fmt_int_commas(g_min)
-        );
-        println!("{:<48}              avg = {:>10.1}", "", g_avg);
-        println!(
-            "{:<48}              max = {:>10}",
-            "",
-            coef_table::fmt_int_commas(g_max)
-        );
     }
 
     /// Store `xt*` panel group summary scalars (`N_g`, `g_min`, `g_avg`, `g_max`, `ivar`, `tvar`).
@@ -404,16 +366,5 @@ impl Interpreter {
     /// Re-export helper for delta parsing inside `xt/explore.rs`.
     pub(super) fn parse_xt_delta(raw: &str, unit: &str) -> Result<f64, String> {
         parse_delta_spec(raw, unit)
-    }
-
-    /// Re-export helper for `analyze_xtset`.
-    pub(super) fn get_xtset_info(
-        &self,
-        ds: &Dataset,
-        pcol: usize,
-        tcol: Option<usize>,
-    ) -> crate::xt::XtsetInfo {
-        let delta = self.resolve_xt_delta();
-        analyze_xtset(ds, pcol, tcol, delta, None)
     }
 }
