@@ -4369,6 +4369,8 @@ impl Interpreter {
                     e_sample: Some(full_mask.clone()),
                     bayes: None,
                     irt: None,
+                    choice_model: None,
+                    dsge: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

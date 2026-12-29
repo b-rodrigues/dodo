@@ -3464,7 +3464,8 @@ impl Interpreter {
             let x = (c as f64) * pw;
             let y = title_h + (r as f64) * ph;
             let vb = extract_svg_viewbox(p_svg);
-            let cleaned = strip_outer_svg_tag(p_svg);
+            let raw_cleaned = strip_outer_svg_tag(p_svg);
+            let cleaned = super::graphics_cmd::scope_svg_ids(&raw_cleaned, &format!("gc{idx}_"));
             svg.push_str(&format!(
                 "<svg x=\"{x:.1}\" y=\"{y:.1}\" width=\"{pw:.1}\" height=\"{ph:.1}\" viewBox=\"{vb}\" preserveAspectRatio=\"xMidYMid meet\">\n{cleaned}\n</svg>\n"
             ));

@@ -3703,7 +3703,7 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
-            let var = rest[close + 1..].trim();
+            let var = rest[close + 1..].trim().trim_start_matches(':').trim();
             if !eq.is_empty() && !var.is_empty() {
                 Some(format!("{eq}:{var}"))
             } else {

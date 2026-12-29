@@ -1,6 +1,6 @@
 use super::*;
 
-type KdensityResult = Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String>;
+pub(super) type KdensityResult = Result<(f64, f64, f64, Vec<Option<f64>>, Vec<Option<f64>>), String>;
 type ChartResult = Result<(String, usize, f64, f64, f64, usize, usize, usize), String>;
 type MarginBounds = (Vec<String>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
 type PanelSeries = Vec<(usize, Vec<(f64, f64, f64, f64, bool)>)>;
@@ -231,7 +231,139 @@ fn compute_kdensity(
     Ok((bw, mean, sd, xs, ds_vals))
 }
 
+pub(super) fn compute_kdensity_pub(
+    vals: &[f64],
+    n_grid: usize,
+) -> KdensityResult {
+    compute_kdensity(vals, None, "epanechnikov", n_grid, None, None)
+}
+
+fn parse_tline_date_literal(tok: &str) -> Option<f64> {
+    let t = tok.trim();
+    let low = t.to_ascii_lowercase();
+    if let Some(qpos) = low.find('q') {
+        let (ys, qs) = (&low[..qpos], &low[qpos + 1..]);
+        if let (Ok(y), Ok(q)) = (ys.parse::<i32>(), qs.parse::<i32>()) {
+            if (1..=4).contains(&q) {
+                return Some(((y - 1960) * 4 + (q - 1)) as f64);
+            }
+        }
+    }
+    if let Some(mpos) = low.find('m') {
+        let (ys, ms) = (&low[..mpos], &low[mpos + 1..]);
+        if let (Ok(y), Ok(m)) = (ys.parse::<i32>(), ms.parse::<i32>()) {
+            if (1..=12).contains(&m) {
+                return Some(((y - 1960) * 12 + (m - 1)) as f64);
+            }
+        }
+    }
+    None
+}
+
+fn find_svg_id_attr(s: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(rel) = s[offset..].find("id=\"") {
+        let pos = offset + rel;
+        if pos == 0 || s.as_bytes()[pos - 1].is_ascii_whitespace() {
+            return Some(pos);
+        }
+        offset = pos + 4;
+    }
+    None
+}
+
+pub(super) fn scope_svg_ids(inner: &str, prefix: &str) -> String {
+    // Rewrite id="X", url(#X), and href="#X" to avoid duplicate XML IDs in graph combine.
+    let mut out = String::with_capacity(inner.len() + 64);
+    let mut rest = inner;
+    while !rest.is_empty() {
+        let id_pos = find_svg_id_attr(rest);
+        let url_pos = rest.find("url(#");
+        let href_pos = rest.find("href=\"#");
+        let next = [
+            id_pos.map(|p| (p, 0usize)),
+            url_pos.map(|p| (p, 1usize)),
+            href_pos.map(|p| (p, 2usize)),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|&(p, _)| p);
+        let Some((pos, kind)) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..pos]);
+        match kind {
+            0 => {
+                out.push_str("id=\"");
+                out.push_str(prefix);
+                rest = &rest[pos + 4..];
+            }
+            1 => {
+                out.push_str("url(#");
+                out.push_str(prefix);
+                rest = &rest[pos + 5..];
+            }
+            _ => {
+                out.push_str("href=\"#");
+                out.push_str(prefix);
+                rest = &rest[pos + 7..];
+            }
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+fn extract_svg_body(svg: &str) -> (f64, f64, String) {
+    let Some(open_end) = svg.find('>') else {
+        return (600.0, 400.0, svg.to_string());
+    };
+    let header = &svg[..open_end];
+    let parse_attr = |name: &str| -> Option<f64> {
+        let pat = format!("{name}=\"");
+        let pos = header.find(&pat)?;
+        let rest = &header[pos + pat.len()..];
+        let end = rest.find('"')?;
+        rest[..end].parse::<f64>().ok()
+    };
+    let w = parse_attr("width").unwrap_or(600.0);
+    let h = parse_attr("height").unwrap_or(400.0);
+    let body = &svg[open_end + 1..];
+    let inner = match body.rfind("</svg>") {
+        Some(end) => &body[..end],
+        None => body,
+    };
+    (w, h, inner.to_string())
+}
+
 impl Interpreter {
+    pub(super) fn eval_scalar_expr_with_x(&self, expr: &str, x_val: f64) -> Result<f64, String> {
+        let ds = Dataset {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: vec![VariableMeta {
+                name: "x".to_string(),
+                storage_type: VariableType::Double,
+                format: "%9.0g".to_string(),
+                label: String::new(),
+                value_label: String::new(),
+            }],
+            rows: vec![vec![Cell::Number(x_val)]],
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        };
+        let mut env = self.scalar_env();
+        env.dataset = Some(&ds);
+        env.row = Some(0);
+        evaluate(expr, &env)?
+            .as_number()
+            .ok_or_else(|| format!("expression '{expr}' did not evaluate to a number"))
+    }
 
     pub(super) fn parse_graph_options(&self, opts_str: &str) -> (crate::graphics::GraphOptions, Option<(String, bool)>) {
         let mut gopts = crate::graphics::GraphOptions::default();
@@ -269,13 +401,17 @@ impl Interpreter {
                         gopts.ylines.push(v);
                     }
                 }
-            } else if let Some(inner) = parse_paren_option(&opt, &["xline", "xlin"]) {
+            } else if let Some(inner) = parse_paren_option(&opt, &["xline", "xlin", "tline", "tlin"]) {
                 let (vals_part, _) = split_comma(&inner);
                 for tok in vals_part.split_whitespace() {
                     if let Ok(v) = tok.parse::<f64>() {
                         gopts.xlines.push(v);
+                    } else if let Some(v) = parse_tline_date_literal(tok) {
+                        gopts.xlines.push(v);
                     }
                 }
+            } else if let Some(inner) = parse_paren_option(&opt, &["legend", "leg"]) {
+                let _ = inner;
             } else if let Some(inner) = parse_paren_option(&opt, &["m", "msymbol", "msym"]) {
                 let m = inner.trim().to_ascii_lowercase();
                 if m == "none" || m == "i" {
@@ -541,6 +677,66 @@ impl Interpreter {
             let (ptype, l_rest) = split_word(l_main.trim());
             let ptype_low = ptype.to_ascii_lowercase();
             if ptype_low.is_empty() {
+                continue;
+            }
+            if ptype_low == "function" || ptype_low == "func" || ptype_low == "fn" {
+                has_non_kdensity = true;
+                let (flbl, fexpr) = if let Some((l, e)) = l_rest.split_once('=') {
+                    (l.trim().to_string(), e.trim().to_string())
+                } else {
+                    ("y".to_string(), l_rest.trim().to_string())
+                };
+                let mut lo = 0.0_f64;
+                let mut hi = 1.0_f64;
+                let mut n_pts = 300usize;
+                let mut style = crate::graphics::SeriesStyle::default();
+                for opt in split_option_tokens(l_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                        let nums: Vec<f64> = inner
+                            .split_whitespace()
+                            .filter_map(|s| s.parse::<f64>().ok())
+                            .collect();
+                        if nums.len() >= 2 && nums[0].is_finite() && nums[1].is_finite() && nums[0] < nums[1] {
+                            lo = nums[0];
+                            hi = nums[1];
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
+                        n_pts = inner.trim().parse::<usize>().unwrap_or(300).max(2);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lcolor", "lc", "color"]) {
+                        style.color = crate::graphics::parse_stata_color(&inner);
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lpattern", "lp"]) {
+                        if let Some(da) = crate::graphics::parse_stata_lpattern(&inner) {
+                            style.dasharray = da;
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
+                    }
+                }
+                let mut xs = Vec::with_capacity(n_pts);
+                let mut ys = Vec::with_capacity(n_pts);
+                let step = (hi - lo) / ((n_pts - 1) as f64);
+                for i in 0..n_pts {
+                    let xv = lo + (i as f64) * step;
+                    if let Ok(yv) = self.eval_scalar_expr_with_x(&fexpr, xv) {
+                        if yv.is_finite() {
+                            xs.push(xv);
+                            ys.push(yv);
+                        }
+                    }
+                }
+                if x_label.is_empty() {
+                    x_label = "x".to_string();
+                }
+                while gopts.series_styles.len() < all_series.len() {
+                    gopts.series_styles.push(crate::graphics::SeriesStyle::default());
+                }
+                all_series.push(crate::graphics::Series {
+                    label: flbl,
+                    kind: crate::graphics::PlotKind::Line,
+                    xs,
+                    ys,
+                });
+                gopts.series_styles.push(style);
                 continue;
             }
             if ptype_low == "kdensity" || ptype_low == "kd" || ptype_low == "kden" {
@@ -6059,5 +6255,20 @@ impl Interpreter {
             println!("(rocregplot rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scope_svg_ids;
+
+    #[test]
+    fn scope_svg_ids_respects_attribute_boundary() {
+        let src = r##"<g data-id="keep"><clipPath id="clip0"></clipPath><rect clip-path="url(#clip0)" xlink:href="#clip0"/></g>"##;
+        let got = scope_svg_ids(src, "gc0_");
+        assert!(got.contains(r#"data-id="keep""#), "unexpected rewrite: {got}");
+        assert!(got.contains(r#"id="gc0_clip0""#), "missing id rewrite: {got}");
+        assert!(got.contains("url(#gc0_clip0)"), "missing url rewrite: {got}");
+        assert!(got.contains(r##"xlink:href="#gc0_clip0""##), "missing href rewrite: {got}");
     }
 }
