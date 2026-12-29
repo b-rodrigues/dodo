@@ -13,6 +13,7 @@
 # Stata Press manual example datasets are downloaded on demand, never commit
 /tests/r/manual-base/data/*.dta
 /tests/r/manual-bma/data/*.dta
+/tests/r/manual-cm/data/*.dta
 /tests/r/manual-data/data/*
 !/tests/r/manual-data/data/README.md
 /tests/r/manual-tables/data/*.dta
@@ -32,3 +33,6 @@
 # Stata Press Lasso manual example datasets and helper do-files (downloaded on demand)
 /tests/r/manual-lasso/data/*
 !/tests/r/manual-lasso/data/README.md
+
+# Stata Press DSGE manual example datasets (downloaded on demand)
+/tests/r/manual-dsge/data/*.dta

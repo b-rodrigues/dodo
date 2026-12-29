@@ -932,6 +932,8 @@ impl Interpreter {
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
         self.last_regression = None;
+        self.last_choice_model = None;
+        self.last_dsge = None;
         self.last_lasso = Some(state.clone());
 
         if !quiet && !self.options.quiet {
@@ -1111,6 +1113,8 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
 
         self.last_regression = self.build_lasso_inference_regression(state);
+        self.last_choice_model = None;
+        self.last_dsge = None;
         self.last_lasso = Some(state.clone());
 
         if !quiet && !self.options.quiet {

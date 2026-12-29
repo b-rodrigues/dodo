@@ -52,12 +52,16 @@
 
         rEnv = pkgs.rWrapper.override {
           packages = with pkgs.rPackages; [
+            KFAS
             did
             dplyr
+            geigen
             glmnet
             haven
             jsonlite
             mice
+            mlogit
+            numDeriv
             testthat
             tidyr
           ] ++ [ rheaR ];

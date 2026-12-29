@@ -37,6 +37,7 @@ pub(super) struct BayesIrfSet {
     #[allow(dead_code)]
     pub name: String,
     pub endog: Vec<String>,
+    pub impulses: Vec<String>,
     #[allow(dead_code)]
     pub order: Vec<String>,
     pub steps: usize,
@@ -74,6 +75,7 @@ pub(super) struct BayesCommonOpts {
     pub priors: Vec<(Vec<String>, BayesPrior)>,
     pub initials: Vec<(Vec<String>, f64)>,
     pub gibbs_blocks: Vec<String>,
+    pub custom_blocks: Vec<Vec<String>>,
     pub likelihood: Option<String>,
     pub evaluator: Option<(String, Vec<String>)>,
     pub extra_opts: Vec<String>,
@@ -101,6 +103,7 @@ impl BayesCommonOpts {
             priors: Vec::new(),
             initials: Vec::new(),
             gibbs_blocks: Vec::new(),
+            custom_blocks: Vec::new(),
             likelihood: None,
             evaluator: None,
             extra_opts: Vec::new(),
@@ -369,8 +372,11 @@ pub(super) fn parse_bayes_common_opts(
             }
         } else if let Some(inner) = opt_paren(&tok, &["block"]) {
             let (lhs, rhs) = split_top_comma(inner);
+            let refs = extract_param_refs(lhs);
             if rhs.to_ascii_lowercase().contains("gibbs") {
-                out.gibbs_blocks.extend(extract_param_refs(lhs));
+                out.gibbs_blocks.extend(refs);
+            } else if !refs.is_empty() {
+                out.custom_blocks.push(refs);
             }
         } else if let Some(inner) = opt_paren(&tok, &["likelihood"]) {
             out.likelihood = Some(inner.trim().to_string());
@@ -913,6 +919,7 @@ fn parse_bayes_stat_specs(spec_str: &str, res: &BayesResult) -> Vec<(String, Str
             .collect();
     }
     let mut out = Vec::new();
+    let mut expr_n = 0usize;
     for tok in toks {
         let t = tok.trim();
         if t.starts_with('(') && t.ends_with(')') {
@@ -920,7 +927,8 @@ fn parse_bayes_stat_specs(spec_str: &str, res: &BayesResult) -> Vec<(String, Str
             if let Some((lbl, expr)) = split_top_colon(inner) {
                 out.push((lbl.trim().to_string(), expr.trim().to_string(), None));
             } else {
-                out.push((inner.trim().to_string(), inner.trim().to_string(), None));
+                expr_n += 1;
+                out.push((format!("expr{expr_n}"), inner.trim().to_string(), None));
             }
         } else {
             let clean = t.trim_start_matches('{').trim_end_matches('}');
@@ -1262,6 +1270,7 @@ impl Interpreter {
             base_outcome: None,
             sample_range: None,
             var_state: None,
+            dsge_state: None,
             saving_file: opts.saving.clone(),
             pred_y: Some(y),
             pred_n_trials: None,
@@ -1374,6 +1383,7 @@ impl Interpreter {
             base_outcome: None,
             sample_range: None,
             var_state: None,
+            dsge_state: None,
             saving_file: opts.saving.clone(),
             pred_y: Some(y),
             pred_n_trials: Some(n_trials),
@@ -1697,6 +1707,7 @@ impl Interpreter {
             base_outcome: None,
             sample_range: None,
             var_state: None,
+            dsge_state: None,
             saving_file: opts.saving.clone(),
             pred_y: Some(y),
             pred_n_trials: None,
@@ -1868,6 +1879,7 @@ impl Interpreter {
             base_outcome: None,
             sample_range: None,
             var_state: None,
+            dsge_state: None,
             saving_file: opts.saving.clone(),
             pred_y: Some(y_all),
             pred_n_trials: None,
@@ -2761,47 +2773,142 @@ impl Interpreter {
             .clone()
             .ok_or_else(|| rc_err(301, "last Bayesian estimation results not found"))?;
         let (sub_raw, after) = split_word(rest.trim());
-        let (spec_raw, _) = split_top_comma(after);
+        let (spec_raw, opts_raw) = split_top_comma(after);
         let sub = sub_raw.to_ascii_lowercase();
-        let target_idxs: Vec<usize> = if spec_raw.trim().is_empty() || spec_raw.trim() == "_all" {
-            (0..res.params.len()).collect()
-        } else {
-            split_top_tokens(spec_raw)
-                .into_iter()
-                .filter_map(|t| res.param_index(&t))
-                .collect()
-        };
+        let target_items: Vec<(String, Vec<f64>)> =
+            if spec_raw.trim().is_empty() || spec_raw.trim() == "_all" {
+                (0..res.params.len())
+                    .map(|idx| (res.params[idx].short_name.clone(), res.pooled_draws(idx)))
+                    .collect()
+            } else {
+                let mut out = Vec::new();
+                for tok in split_top_tokens(spec_raw) {
+                    let t = tok.trim();
+                    if t.starts_with('(') && t.ends_with(')') {
+                        let inner = t[1..t.len() - 1].trim();
+                        let (lbl, expr) = if let Some((l, e)) = split_top_colon(inner) {
+                            (l.trim().to_string(), e.trim().to_string())
+                        } else {
+                            (inner.to_string(), inner.to_string())
+                        };
+                        let mut draws = Vec::new();
+                        for ch in &res.chains {
+                            for d in &ch.draws {
+                                let v = eval_bayes_expr(&expr, &res.params, d);
+                                if v.is_finite() {
+                                    draws.push(v);
+                                }
+                            }
+                        }
+                        if !draws.is_empty() {
+                            out.push((lbl, draws));
+                        }
+                    } else if let Some(idx) = res.param_index(t) {
+                        out.push((res.params[idx].short_name.clone(), res.pooled_draws(idx)));
+                    }
+                }
+                out
+            };
+
+        if matches!(sub.as_str(), "kdensity" | "kdens" | "kd") {
+            let mut add_fn: Option<(String, String)> = None;
+            let mut byparm = false;
+            let mut legend_lbl1: Option<String> = None;
+            for opt in split_top_tokens(opts_raw) {
+                let low = opt.to_ascii_lowercase();
+                if low == "byparm" {
+                    byparm = true;
+                } else if let Some(inner) = opt_paren(&opt, &["addplot"]) {
+                    let (fn_part, fn_opts) = split_top_comma(inner);
+                    let fpt = fn_part.trim();
+                    if let Some(rest_fn) = fpt
+                        .strip_prefix("function")
+                        .or_else(|| fpt.strip_prefix("func"))
+                        .or_else(|| fpt.strip_prefix("fn"))
+                    {
+                        let (flbl, fexpr) = if let Some((l, e)) = rest_fn.split_once('=') {
+                            (l.trim().to_string(), e.trim().to_string())
+                        } else {
+                            ("Prior".to_string(), rest_fn.trim().to_string())
+                        };
+                        add_fn = Some((flbl, fexpr));
+                    }
+                    for lo in split_top_tokens(fn_opts) {
+                        if let Some(linner) = opt_paren(&lo, &["legend"]) {
+                            if let Some(pos) = linner.to_ascii_lowercase().find("label(") {
+                                let rest_l = &linner[pos + 6..];
+                                if let Some(end) = rest_l.find(')') {
+                                    let (_, ltxt) = split_word(rest_l[..end].trim());
+                                    let clean = ltxt.trim().trim_matches('"').to_string();
+                                    if !clean.is_empty() {
+                                        legend_lbl1 = Some(clean);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = byparm;
+            let mut panels = Vec::new();
+            for (lbl, draws) in &target_items {
+                if draws.len() < 2 {
+                    continue;
+                }
+                let (_bw, _mean, _sd, xs_opt, ds_opt) =
+                    super::graphics_cmd::compute_kdensity_pub(draws, 80)?;
+                let xs: Vec<f64> = xs_opt
+                    .iter()
+                    .zip(&ds_opt)
+                    .filter_map(|(a, b)| a.zip(*b).map(|(x, _)| x))
+                    .collect();
+                let ys: Vec<f64> = xs_opt
+                    .iter()
+                    .zip(&ds_opt)
+                    .filter_map(|(a, b)| a.zip(*b).map(|(_, y)| y))
+                    .collect();
+                let post_lbl = legend_lbl1.clone().unwrap_or_else(|| "Posterior".to_string());
+                let mut series = vec![(post_lbl, xs.clone(), ys, None, "#1a476f")];
+                if let Some((ref flbl, ref fexpr)) = add_fn {
+                    let mut fys = Vec::with_capacity(xs.len());
+                    for &xv in &xs {
+                        let yv = self.eval_scalar_expr_with_x(fexpr, xv).unwrap_or(f64::NAN);
+                        fys.push(if yv.is_finite() { yv } else { 0.0 });
+                    }
+                    series.push((flbl.clone(), xs, fys, None, "#90353b"));
+                }
+                panels.push((format!("Density: {lbl}"), series));
+            }
+            let svg = render_band_chart_svg("Kernel density plots", &panels);
+            self.last_graph_svg = Some(svg);
+            return Ok(());
+        }
+
         let mut panels = Vec::new();
         let title = match sub.as_str() {
             "diagnostics" | "diag" => {
-                for idx in &target_idxs {
-                    let lbl = res.params[*idx].short_name.clone();
-                    let draws = res.pooled_draws(*idx);
+                for (lbl, draws) in &target_items {
                     panels.push((format!("{lbl} (Trace)"), draws.clone(), "trace"));
                     panels.push((format!("{lbl} (Histogram)"), draws.clone(), "hist"));
-                    panels.push((format!("{lbl} (Autocorrelation)"), autocorrelations(&draws, 40), "ac"));
+                    panels.push((format!("{lbl} (Autocorrelation)"), autocorrelations(draws, 40), "ac"));
                 }
                 "Bayesian diagnostic plots"
             }
             "ac" => {
-                for idx in &target_idxs {
-                    let lbl = res.params[*idx].short_name.clone();
-                    let draws = res.pooled_draws(*idx);
-                    panels.push((lbl, autocorrelations(&draws, 40), "ac"));
+                for (lbl, draws) in &target_items {
+                    panels.push((lbl.clone(), autocorrelations(draws, 40), "ac"));
                 }
                 "Autocorrelation plots"
             }
             "histogram" | "hist" => {
-                for idx in &target_idxs {
-                    let lbl = res.params[*idx].short_name.clone();
-                    panels.push((lbl, res.pooled_draws(*idx), "hist"));
+                for (lbl, draws) in &target_items {
+                    panels.push((lbl.clone(), draws.clone(), "hist"));
                 }
                 "Posterior histograms"
             }
             _ => {
-                for idx in &target_idxs {
-                    let lbl = res.params[*idx].short_name.clone();
-                    panels.push((lbl, res.pooled_draws(*idx), "trace"));
+                for (lbl, draws) in &target_items {
+                    panels.push((lbl.clone(), draws.clone(), "trace"));
                 }
                 "Trace plots"
             }

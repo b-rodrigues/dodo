@@ -54,6 +54,7 @@ pub(super) enum ForecastEquation {
         expr: Expr,
         raw_expr: String,
     },
+    Dsge(Box<crate::dsge::DsgeEstimation>),
 }
 
 impl ForecastEquation {
@@ -61,6 +62,7 @@ impl ForecastEquation {
         match self {
             Self::Linear { depvar, .. } => depvar,
             Self::Identity { lhs, .. } => lhs,
+            Self::Dsge(est) => est.model.observed.first().map(String::as_str).unwrap_or(""),
         }
     }
 }
@@ -766,6 +768,9 @@ impl Interpreter {
                     ForecastEquation::Identity { lhs, raw_expr, .. } => {
                         println!("  {lhs} = {raw_expr}");
                     }
+                    ForecastEquation::Dsge(est) => {
+                        println!("  DSGE ({})", est.model.observed.join(" "));
+                    }
                 }
             }
         }
@@ -800,6 +805,39 @@ impl Interpreter {
                 .map(|s| s.to_string())
                 .collect()
         });
+
+        if let Some(est) = self
+            .stored_eclass
+            .get(est_name)
+            .and_then(|s| s.dsge.clone())
+        {
+            let cmd_name = match est.model.kind {
+                crate::dsge::DsgeKind::Linear => "dsge",
+                crate::dsge::DsgeKind::Nonlinear => "dsgenl",
+            };
+            let model = self.active_forecast_model_mut()?;
+            for depvar in &est.model.observed {
+                if model.has_endog(depvar) {
+                    return Err(rc_err(
+                        110,
+                        format!("variable {depvar} is already endogenous in model {}", model.name),
+                    ));
+                }
+            }
+            for depvar in &est.model.observed {
+                model.endog.push(depvar.clone());
+            }
+            model.equations.push(ForecastEquation::Dsge(Box::new(est)));
+            let model_name = model.name.clone();
+            let n_endog = model.endog.len();
+            if !quiet {
+                println!("Added estimation results from {cmd_name}.");
+                println!(
+                    "Forecast model {model_name} now contains {n_endog} endogenous variables."
+                );
+            }
+            return Ok(());
+        }
 
         let (cmd_name, extracted) = if let Some(snap) = self.stored_eclass.get(est_name) {
             let cmd = match snap.e_results.get("cmd") {
@@ -920,8 +958,34 @@ impl Interpreter {
             return Err(rc_err(198, format!("unexpected token '{}'", main.trim())));
         }
         let mut opts = ParsedOptions::parse("forecast solve", options_raw);
-        let begin_opt = opts.value_f64(&["begin"])?;
-        let end_opt = opts.value_f64(&["end"])?;
+        let begin_opt = match opts.value(&["begin"]) {
+            Some(raw) => {
+                let s = raw.trim();
+                if let Ok(v) = s.parse::<f64>() {
+                    Some(v)
+                } else {
+                    match crate::expression::evaluate(s, &self.scalar_env())? {
+                        Cell::Number(v) if v.is_finite() => Some(v),
+                        _ => return Err(rc_err(198, format!("invalid begin({s})"))),
+                    }
+                }
+            }
+            None => None,
+        };
+        let end_opt = match opts.value(&["end"]) {
+            Some(raw) => {
+                let s = raw.trim();
+                if let Ok(v) = s.parse::<f64>() {
+                    Some(v)
+                } else {
+                    match crate::expression::evaluate(s, &self.scalar_env())? {
+                        Cell::Number(v) if v.is_finite() => Some(v),
+                        _ => return Err(rc_err(198, format!("invalid end({s})"))),
+                    }
+                }
+            }
+            None => None,
+        };
         let prefix = opts
             .value(&["prefix"])
             .map(|s| s.trim().to_string())
@@ -1041,6 +1105,74 @@ impl Interpreter {
                 }
             }
 
+            // Populate any DSGE equations via the Kalman filter first, preserving them
+            // if non-DSGE equations (identities or linear equations) are also present.
+            let mut dsge_endog = vec![false; n_endog];
+            let begin_idx = time_rows
+                .iter()
+                .position(|&(tv, _)| tv >= begin_t - 1e-9)
+                .unwrap_or(time_rows.len());
+            for eq in &model.equations {
+                if let ForecastEquation::Dsge(est) = eq {
+                    let raw_pairs: Vec<(f64, Vec<Option<f64>>)> = time_rows
+                        .iter()
+                        .map(|&(tv, r)| {
+                            let yrow = est
+                                .model
+                                .observed
+                                .iter()
+                                .map(|vname| {
+                                    col_map
+                                        .get(&vname.to_ascii_lowercase())
+                                        .and_then(|&c| ds.rows[r][c].as_number())
+                                        .filter(|x| x.is_finite())
+                                })
+                                .collect();
+                            (tv, yrow)
+                        })
+                        .collect();
+                    let (y_all, kf_pos) =
+                        super::dsge_cmds::pad_ts_gaps(&raw_pairs, est.model.observed.len());
+                    let dynamic_from = if is_static {
+                        None
+                    } else {
+                        kf_pos.get(begin_idx).copied()
+                    };
+                    let kf = crate::dsge::kalman_filter(
+                        &est.model,
+                        &est.sol,
+                        &y_all,
+                        &est.means,
+                        dynamic_from,
+                        true,
+                    )?;
+                    for (ti, &(tv, r)) in time_rows.iter().enumerate() {
+                        if tv > end_t + 1e-9 {
+                            continue;
+                        }
+                        let pos = kf_pos[ti];
+                        for (j, vname) in est.model.observed.iter().enumerate() {
+                            if let Some(ei) = model
+                                .endog
+                                .iter()
+                                .position(|e| e.eq_ignore_ascii_case(vname))
+                            {
+                                sim_vals[ei][r] = if ti < begin_idx {
+                                    raw_pairs[ti].1[j].unwrap_or(f64::NAN)
+                                } else {
+                                    kf.y_pred[pos][j]
+                                };
+                                dsge_endog[ei] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let has_non_dsge = model
+                .equations
+                .iter()
+                .any(|eq| !matches!(eq, ForecastEquation::Dsge(_)));
+
             // Time-offset lookup matching Stata's `eval_ts_op`.
             let lookup_time_row = |row: usize, delta: f64| -> Option<usize> {
                 let t_cur = ds.rows[row][t_col].as_number()?;
@@ -1093,6 +1225,7 @@ impl Interpreter {
                 }
             };
 
+            if has_non_dsge {
             // Resolve equation target indices up front.
             let eq_targets: Vec<usize> = model
                 .equations
@@ -1112,8 +1245,11 @@ impl Interpreter {
 
             // Solve period-by-period in ascending time order using Gauss-Seidel.
             for &(t_val, row) in &solve_rows {
-                // Ensure starting guesses for endogenous vars in this row are finite.
-                for vals in &mut sim_vals {
+                // Ensure starting guesses for non-DSGE endogenous vars in this row are finite.
+                for (ei, vals) in sim_vals.iter_mut().enumerate() {
+                    if dsge_endog[ei] {
+                        continue;
+                    }
                     if !vals[row].is_finite() {
                         let prev = lookup_time_row(row, -1.0)
                             .map(|pr| vals[pr])
@@ -1134,6 +1270,9 @@ impl Interpreter {
                     let mut any_nan = false;
 
                     for (eq_idx, eq) in model.equations.iter().enumerate() {
+                        if matches!(eq, ForecastEquation::Dsge(_)) {
+                            continue;
+                        }
                         let target_ei = eq_targets[eq_idx];
                         let old_val = sim_vals[target_ei][row];
 
@@ -1168,6 +1307,7 @@ impl Interpreter {
                                 acc
                             }
                             ForecastEquation::Identity { expr, .. } => eval_expr(expr, &resolve_tok),
+                            ForecastEquation::Dsge(_) => continue,
                         };
 
                         if !raw_new.is_finite() {
@@ -1221,6 +1361,7 @@ impl Interpreter {
                         ),
                     ));
                 }
+            }
             }
 
             // Build output variable columns:
