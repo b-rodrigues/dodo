@@ -1073,6 +1073,9 @@ impl Parser {
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
+                                Token::LParen => term_parts.push('('),
+                                Token::RParen => term_parts.push(')'),
+                                Token::Comma => term_parts.push(','),
                                 Token::Number(n) => {
                                     if n.fract() == 0.0 {
                                         term_parts.push_str(&format!("{n:.0}"));
@@ -1284,6 +1287,9 @@ impl Parser {
                                     Token::At => var_parts.push("@".to_string()),
                                     Token::Colon => var_parts.push(":".to_string()),
                                     Token::Minus => var_parts.push("-".to_string()),
+                                    Token::LParen => var_parts.push("(".to_string()),
+                                    Token::RParen => var_parts.push(")".to_string()),
+                                    Token::Comma => var_parts.push(",".to_string()),
                                     _ => {}
                                 }
                             }

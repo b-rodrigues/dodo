@@ -6031,6 +6031,39 @@ impl Interpreter {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
         match sub.to_ascii_lowercase().as_str() {
+            "policy" | "pol" | "poli" | "polic" => {
+                if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
+                    return self.exec_estat_dsge_policy(&full_after, quiet);
+                }
+                return Err(format!("estat {sub} is not implemented"));
+            }
+            "transition" | "trans" | "transi" | "transit" | "transiti" | "transitio" => {
+                if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
+                    return self.exec_estat_dsge_transition(&full_after, quiet);
+                }
+                return Err(format!("estat {sub} is not implemented"));
+            }
+            "stable" | "stab" | "stabl" => {
+                if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
+                    return self.exec_estat_dsge_stable(quiet);
+                }
+                return Err(format!("estat {sub} is not implemented"));
+            }
+            "steady" | "stead" | "stea" => {
+                if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge") {
+                    return Err(rc_err(321, "estat steady is only available after dsgenl"));
+                }
+                if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsgenl") {
+                    return self.exec_estat_dsge_steady(&full_after, quiet);
+                }
+                return Err(format!("estat {sub} is not implemented"));
+            }
+            "covariance" | "cov" | "cova" | "covar" | "covari" | "covaria" | "covarian" | "covarianc" => {
+                if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
+                    return self.exec_estat_dsge_covariance(&full_after, quiet);
+                }
+                return Err(format!("estat {sub} is not implemented"));
+            }
             "hettest" | "hett" => {}
             "vif" => return self.exec_estat_vif(&full_after, quiet),
             "ovtest" | "ovte" | "ovt" => return self.exec_estat_ovtest(&full_after, quiet),
@@ -7407,18 +7440,40 @@ impl Interpreter {
             r2_a: 0.0,
             rmse: 0.0,
             f_stat: None,
-            rank: p,
+            rank: self
+                .e_results
+                .get("rank")
+                .and_then(Cell::as_number)
+                .filter(|x| x.is_finite() && *x >= 0.0)
+                .map(|x| x.round() as usize)
+                .unwrap_or(p),
             vce: VceMode::Oim,
             n_clust: None,
-            ll: None,
-            ll_0: None,
-            chi2: None,
-            r2_p: None,
+            ll: self
+                .e_results
+                .get("ll")
+                .and_then(Cell::as_number)
+                .filter(|x| x.is_finite()),
+            ll_0: self
+                .e_results
+                .get("ll_0")
+                .and_then(Cell::as_number)
+                .filter(|x| x.is_finite()),
+            chi2: self
+                .e_results
+                .get("chi2")
+                .and_then(Cell::as_number)
+                .filter(|x| x.is_finite()),
+            r2_p: self
+                .e_results
+                .get("r2_p")
+                .and_then(Cell::as_number)
+                .filter(|x| x.is_finite()),
             offset_col: None,
             offset_is_log: false,
             categories: Vec::new(),
             base_outcome: None,
-            extra_e: HashMap::new(),
+            extra_e: self.e_results.clone(),
         })
     }
 
@@ -7492,7 +7547,8 @@ impl Interpreter {
             // Parse one or more `(name: expr)` or `(expr)` or bare `name: expr`
             let raw_items: Vec<String> =
                 if main.trim().starts_with('(') && find_top_level_char(main.trim(), '=').is_none() {
-                    split_parenthesized_exprs(main.trim())?
+                    split_parenthesized_exprs(main.trim())
+                        .unwrap_or_else(|_| vec![main.trim().to_string()])
                 } else {
                     vec![main.trim().to_string()]
                 };
@@ -7515,6 +7571,14 @@ impl Interpreter {
                 let mut bmap = HashMap::new();
                 for (j, name) in param_names.iter().enumerate() {
                     bmap.insert(name.clone(), b_vals[j]);
+                    if let Some((eq, bare)) = name.split_once(':') {
+                        bmap.entry(bare.to_string()).or_insert(b_vals[j]);
+                        if eq == "/" {
+                            bmap.entry(format!("/{bare}")).or_insert(b_vals[j]);
+                        } else if let Some(bare_eq) = eq.strip_prefix('/') {
+                            bmap.entry(format!("{bare_eq}:{bare}")).or_insert(b_vals[j]);
+                        }
+                    }
                 }
                 let mut env = self.scalar_env();
                 env.b_coefs = Some(&bmap);
@@ -11415,6 +11479,14 @@ impl Interpreter {
             let mut bmap = HashMap::new();
             for (j, name) in param_names.iter().enumerate() {
                 bmap.insert(name.clone(), b_vals[j]);
+                if let Some((eq, bare)) = name.split_once(':') {
+                    bmap.entry(bare.to_string()).or_insert(b_vals[j]);
+                    if eq == "/" {
+                        bmap.entry(format!("/{bare}")).or_insert(b_vals[j]);
+                    } else if let Some(bare_eq) = eq.strip_prefix('/') {
+                        bmap.entry(format!("{bare_eq}:{bare}")).or_insert(b_vals[j]);
+                    }
+                }
             }
             let mut env = self.scalar_env();
             env.b_coefs = Some(&bmap);
@@ -13564,6 +13636,53 @@ impl Interpreter {
                 return Err(rc_err(198, format!("estat summarize option not allowed: {opt}")));
             }
         }
+        if self.last_regression.is_none() {
+            if let Some(est) = self.last_dsge.clone() {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let cmd_name = match est.model.kind {
+                    crate::dsge::DsgeKind::Linear => "dsge",
+                    crate::dsge::DsgeKind::Nonlinear => "dsgenl",
+                };
+                let n_obs = est.sample_mask.iter().filter(|&&b| b).count();
+                if !quiet {
+                    println!("Estimation sample {cmd_name}                Number of obs = {n_obs}");
+                    println!("    Variable        Mean    Std. dev.       Min        Max");
+                    for vname in &est.model.observed {
+                        if let Ok(col) = ds.column_index(vname) {
+                            let vals: Vec<f64> = est
+                                .sample_mask
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(r, &s)| if s { ds.rows[r][col].as_number() } else { None })
+                                .collect();
+                            if !vals.is_empty() {
+                                let nf = vals.len() as f64;
+                                let mean = vals.iter().sum::<f64>() / nf;
+                                let sd = if vals.len() > 1 {
+                                    (vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt()
+                                } else {
+                                    0.0
+                                };
+                                let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
+                                let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                                println!(
+                                    "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
+                                    vname,
+                                    coef_table::fmt_g(mean, 9),
+                                    coef_table::fmt_g(sd, 9),
+                                    coef_table::fmt_g(min, 9),
+                                    coef_table::fmt_g(max, 9)
+                                );
+                            }
+                        }
+                    }
+                }
+                return Ok(());
+            }
+        }
         let reg = self
             .last_regression
             .clone()
@@ -14921,6 +15040,7 @@ impl Interpreter {
                 }
             }
         }
+        self.r_matrices.insert("V".to_string(), mat);
         Ok(())
     }
 
@@ -15188,6 +15308,9 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "dsge" || c == "dsgenl") {
+            return self.exec_predict_dsge(rest);
+        }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "boxcox") {
             let bc = self.last_boxcox.clone().ok_or_else(|| "last estimates not found".to_string())?;
             let (main, options) = split_comma(rest);
@@ -17965,9 +18088,13 @@ impl Interpreter {
                 for name in &raw_names {
                     if name == "." {
                         let snap = self.snapshot_eclass();
-                        if let Some(reg) = &self.last_regression {
+                        if let Some(reg) = self
+                            .last_regression
+                            .clone()
+                            .or_else(|| self.active_regression_or_eclass().ok())
+                        {
                             out_names.push(".".to_string());
-                            regs.push((".".to_string(), "Active".to_string(), reg.clone(), snap));
+                            regs.push((".".to_string(), "Active".to_string(), reg, snap));
                         } else {
                             return Err(rc_err(301, "last estimates not found"));
                         }
@@ -17980,6 +18107,7 @@ impl Interpreter {
                             regression: Some(reg.clone()),
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
+                            dsge: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18241,6 +18369,7 @@ impl Interpreter {
                         } else {
                             self.stored_eclass
                                 .get(raw_nm)
+                                .filter(|s| s.dsge.is_none())
                                 .and_then(|s| s.e_results.get("title"))
                                 .and_then(|c| match c {
                                     Cell::String(t) if !t.is_empty() => Some(t.as_str()),
@@ -18791,6 +18920,7 @@ impl Interpreter {
                                 regression: Some(reg.clone()),
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
+                                dsge: None,
                             })
                         })
                     };
@@ -19067,6 +19197,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
+            dsge: self.last_dsge.clone(),
         }
     }
 
@@ -19078,6 +19209,7 @@ impl Interpreter {
         self.last_regression = snap.regression;
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
+        self.last_dsge = snap.dsge;
     }
 }
 
@@ -19187,6 +19319,7 @@ impl SterEntry {
             regression: None,
             e_sample: None,
             bayes: None,
+            dsge: None,
         }
     }
 }
