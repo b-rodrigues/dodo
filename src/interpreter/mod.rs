@@ -286,6 +286,8 @@ pub(super) struct StoredEclass {
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
     pub(super) arima: Option<crate::interpreter::ts_models_cmd::LastArimaState>,
+    pub(super) capm: Option<crate::interpreter::fin_cmds::LastCapmState>,
+    pub(super) arch: Option<crate::interpreter::ts_models_cmd::LastArchState>,
 }
 
 #[derive(Debug, Clone)]

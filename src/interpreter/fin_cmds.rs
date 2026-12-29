@@ -12,11 +12,11 @@ use crate::expression::format_with_stata_fmt_in_dir;
 use crate::fin::{
     compute_capm, compute_finsummarize, compute_fmb, compute_grstest, compute_portfolio,
     compute_return_value, default_annual_freq, normal_var_quantile, stata_pctile, std_ged_quantile,
-    std_t_quantile, CapmResult, FinVceSpec, HacKernel, PortfolioMethod, ReturnKind,
+    std_t_quantile, CapmResult, FinVceSpec, FinWeightKind, HacKernel, PortfolioMethod, ReturnKind,
 };
 use crate::matrix::{resolve_matrix, StataMatrix};
-use crate::regression::{expand_rhs_design_with_cons, normal_cdf, normal_inv_cdf, t_inv_cdf, t_two_sided_p};
-use crate::ts_models::{fit_arch, fit_arima, fit_ewma, var_normal_z, ArchDist};
+use crate::regression::{expand_rhs_design_with_cons, normal_cdf, normal_inv_cdf, t_inv_cdf, t_two_sided_p, DesignTerm};
+use crate::ts_models::{diff_grid, fit_arch, fit_arima, fit_ewma, integrate_grid, var_normal_z, ArchDist};
 
 use super::coef_table::fmt_g;
 use super::options::ParsedOptions;
@@ -24,10 +24,11 @@ use super::parser::{split_qualifiers, split_word, strip_quotes};
 use super::{expand_varlist_columns, split_names, Interpreter};
 
 #[derive(Debug, Clone)]
-pub(super) struct LastCapmState {
+pub(crate) struct LastCapmState {
     pub(super) result: CapmResult,
     pub(super) depvars: Vec<String>,
     pub(super) indepvars_all: Vec<String>,   // raw names in design order (no _cons)
+    pub(super) indep_design_terms: Option<Vec<DesignTerm>>,
     pub(super) indepvars_adj: Vec<String>,
     #[allow(dead_code)]
     pub(super) indepvars_unadj: Vec<String>,
@@ -37,6 +38,7 @@ pub(super) struct LastCapmState {
     #[allow(dead_code)]
     pub(super) tmaxs: String,
     pub(super) tvar: String,
+    pub(super) delta: f64,
 }
 
 // ---------------------------------------------------------------------------
@@ -215,15 +217,24 @@ pub(super) fn make_r_table(
         let bj = b[j];
         let sej = v[j][j].max(0.0).sqrt();
         let zj = if sej > 0.0 { bj / sej } else { f64::NAN };
+        let is_sigma = (labels[j].0 == "/" && labels[j].1 == "sigma") || labels[j].1 == "/sigma";
         let pj = if zj.is_finite() {
-            match df_t {
-                Some(df) => t_two_sided_p(zj.abs(), df),
-                None => 2.0 * (1.0 - normal_cdf(zj.abs())),
+            if is_sigma {
+                1.0 - normal_cdf(zj.abs())
+            } else {
+                match df_t {
+                    Some(df) => t_two_sided_p(zj.abs(), df),
+                    None => 2.0 * (1.0 - normal_cdf(zj.abs())),
+                }
             }
         } else {
             f64::NAN
         };
-        let ll = bj - crit * sej;
+        let ll = if is_sigma {
+            (bj - crit * sej).max(0.0)
+        } else {
+            bj - crit * sej
+        };
         let ul = bj + crit * sej;
         data[j] = bj;
         data[p + j] = sej;
@@ -327,16 +338,25 @@ pub(super) fn print_multi_eq_table(
             };
             println!("{:>14} | {:>10}  {leg}", col, fmt_coef_cell(bj, 7));
         } else {
+            let is_sigma = (eq == "/" && col == "sigma") || col == "/sigma";
             let zj = if sej > 0.0 { bj / sej } else { f64::NAN };
             let pj = if zj.is_finite() {
-                match df_t {
-                    Some(df) => t_two_sided_p(zj.abs(), df),
-                    None => 2.0 * (1.0 - normal_cdf(zj.abs())),
+                if is_sigma {
+                    1.0 - normal_cdf(zj.abs())
+                } else {
+                    match df_t {
+                        Some(df) => t_two_sided_p(zj.abs(), df),
+                        None => 2.0 * (1.0 - normal_cdf(zj.abs())),
+                    }
                 }
             } else {
                 f64::NAN
             };
-            let ll = bj - crit * sej;
+            let ll = if is_sigma {
+                (bj - crit * sej).max(0.0)
+            } else {
+                bj - crit * sej
+            };
             let ul = bj + crit * sej;
             println!(
                 "{:>14} | {:>10}  {:>9}  {:>6.2}   {:>6.3}    {:>10}  {:>10}",
@@ -353,35 +373,94 @@ pub(super) fn print_multi_eq_table(
     println!("--------------------------------------------------------------------------------");
 }
 
+pub(super) fn get_ts_delta(interp: &Interpreter) -> f64 {
+    if let Some(ds) = interp.dataset.as_ref() {
+        if let Some(d) = ds
+            .characteristics
+            .iter()
+            .find(|c| {
+                matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && c.name() == "_TSdelta"
+            })
+            .and_then(|c| c.value().trim().parse::<f64>().ok())
+            .filter(|&d| d > 0.0 && d.is_finite())
+        {
+            return d;
+        }
+    }
+    match interp.r_results.get("tdelta") {
+        Some(Cell::Number(d)) if *d > 0.0 && d.is_finite() => *d,
+        _ => 1.0,
+    }
+}
+
 fn format_sample_and_delta(interp: &Interpreter) -> Result<(String, String, f64), String> {
     let tvar = interp
         .time_var
         .clone()
         .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
+    if interp.panel_var.is_some() {
+        return Err(rc_err(451, "command not allowed with panel data"));
+    }
     let ds = interp
         .dataset
         .as_ref()
         .ok_or_else(|| rc_err(3, "no data in memory"))?;
     let tcol = ds.column_index(&tvar)?;
     let tfmt = ds.variables[tcol].format.clone();
-    let delta = match interp.r_results.get("tdelta") {
-        Some(Cell::Number(d)) if *d > 0.0 && d.is_finite() => *d,
-        _ => 1.0,
-    };
+    let delta = get_ts_delta(interp);
     Ok((tvar, tfmt, delta))
 }
 
 /// Evaluate a list of variable/TS-operator tokens row-by-row on the dataset.
-pub(super) fn eval_var_or_ts_col(ds: &Dataset, tvar: &str, token: &str) -> Result<(String, String, Vec<Option<f64>>), String> {
+pub(super) fn eval_var_or_ts_col(
+    ds: &Dataset,
+    tvar: &str,
+    panel_var: Option<&str>,
+    delta: f64,
+    token: &str,
+) -> Result<(String, String, Vec<Option<f64>>), String> {
     let t = token.trim();
     if let Some((op, order, base)) = crate::dataset::parse_ts_op(t) {
         let base_idx = ds.column_index(base)?;
         let t_idx = ds.column_index(tvar)?;
+        let p_idx = match panel_var {
+            Some(pv) => Some(ds.column_index(pv)?),
+            None => None,
+        };
+        let eff_delta = if delta > 0.0 && delta.is_finite() { delta } else { 1.0 };
+        let int_delta = (eff_delta - eff_delta.round()).abs() < 1e-9;
+        let delta_i = eff_delta.round().max(1.0) as i64;
+        let time_key = |tv: f64| -> i64 {
+            if int_delta {
+                tv.round() as i64
+            } else {
+                (tv / eff_delta).round() as i64
+            }
+        };
+        let step_mul = if int_delta { delta_i } else { 1 };
         let n = ds.row_count();
-        let mut tmap: HashMap<i64, usize> = HashMap::with_capacity(n);
+        let mut pmap: HashMap<(String, i64), usize> = if p_idx.is_some() {
+            HashMap::with_capacity(n)
+        } else {
+            HashMap::new()
+        };
+        let mut tmap: HashMap<i64, usize> = if p_idx.is_none() {
+            HashMap::with_capacity(n)
+        } else {
+            HashMap::new()
+        };
         for (r, row) in ds.rows.iter().enumerate() {
             if let Some(tv) = row[t_idx].as_number() {
-                tmap.insert(tv.round() as i64, r);
+                let tk = time_key(tv);
+                if let Some(pi) = p_idx {
+                    let pk = super::format_cell_for_display(&row[pi]);
+                    pmap.insert((pk, tk), r);
+                } else {
+                    tmap.insert(tk, r);
+                }
             }
         }
         let mut vals = Vec::with_capacity(n);
@@ -390,9 +469,16 @@ pub(super) fn eval_var_or_ts_col(ds: &Dataset, tvar: &str, token: &str) -> Resul
                 vals.push(None);
                 continue;
             };
-            let ti = tv.round() as i64;
+            let ti = time_key(tv);
+            let pk_opt = p_idx.map(|pi| super::format_cell_for_display(&ds.rows[r][pi]));
             let get_at = |offset: i64| -> Option<f64> {
-                tmap.get(&(ti + offset)).and_then(|&ri| ds.rows[ri][base_idx].as_number())
+                let target_t = ti + offset * step_mul;
+                let ri = if let Some(ref pk) = pk_opt {
+                    pmap.get(&(pk.clone(), target_t))
+                } else {
+                    tmap.get(&target_t)
+                };
+                ri.and_then(|&idx| ds.rows[idx][base_idx].as_number())
             };
             let v = match op {
                 'L' => get_at(-(order as i64)),
@@ -439,11 +525,17 @@ pub(super) fn eval_var_or_ts_col(ds: &Dataset, tvar: &str, token: &str) -> Resul
 
 type TsVarCol = (String, String, Vec<Option<f64>>);
 
-fn expand_ts_or_varlist(ds: &Dataset, tvar: &str, raw: &str) -> Result<Vec<TsVarCol>, String> {
+fn expand_ts_or_varlist(
+    ds: &Dataset,
+    tvar: &str,
+    panel_var: Option<&str>,
+    delta: f64,
+    raw: &str,
+) -> Result<Vec<TsVarCol>, String> {
     let mut out = Vec::new();
     for tok in raw.split_whitespace() {
         if crate::dataset::parse_ts_op(tok).is_some() {
-            out.push(eval_var_or_ts_col(ds, tvar, tok)?);
+            out.push(eval_var_or_ts_col(ds, tvar, panel_var, delta, tok)?);
         } else {
             let cols = expand_varlist_columns(ds, tok)?;
             for c in cols {
@@ -474,6 +566,13 @@ fn extract_dep_indep_eq(main: &str) -> Result<(String, String), String> {
         .split_once('=')
         .ok_or_else(|| rc_err(198, "syntax requires depvars = indepvars"))?;
     Ok((lhs.trim().to_string(), rhs.trim().to_string()))
+}
+
+fn extract_dep_indep_eq_opt(main: &str) -> (String, String) {
+    match main.split_once('=') {
+        Some((lhs, rhs)) => (lhs.trim().to_string(), rhs.trim().to_string()),
+        None => (main.trim().to_string(), String::new()),
+    }
 }
 
 fn join_comma_and(items: &[String]) -> String {
@@ -664,17 +763,28 @@ impl Interpreter {
             let mask = self.selected_mask(ds, &qualifiers)?;
             let t_idx = ds.column_index(&tvar)?;
 
-            // Build time lookup map (rounded time -> row index)
+            // Build time lookup map (keyed by rounded integer or step index when delta is fractional)
+            let eff_delta = if delta > 0.0 && delta.is_finite() { delta } else { 1.0 };
+            let int_delta = (eff_delta - eff_delta.round()).abs() < 1e-9;
+            let delta_i = eff_delta.round().max(1.0) as i64;
+            let time_key = |tv: f64| -> i64 {
+                if int_delta {
+                    tv.round() as i64
+                } else {
+                    (tv / eff_delta).round() as i64
+                }
+            };
+            let step_back = if int_delta { delta_i } else { 1 };
             let mut tmap: HashMap<i64, usize> = HashMap::with_capacity(n_rows);
             for (r, row) in ds.rows.iter().enumerate() {
                 if let Some(tv) = row[t_idx].as_number() {
-                    tmap.insert(tv.round() as i64, r);
+                    tmap.insert(time_key(tv), r);
                 }
             }
-            let delta_i = delta.round() as i64;
 
             let mut new_cols: Vec<(String, String, Vec<Cell>)> = Vec::new();
             let mut all_newvars = Vec::new();
+            let mut seen_newvars: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut per_type_vars: Vec<(&'static str, Vec<String>)> = Vec::new();
             let mut per_var_generated: Vec<Vec<String>> = vec![Vec::new(); n_src];
             let mut r_meta: Vec<(String, String)> = Vec::new();
@@ -711,6 +821,9 @@ impl Interpreter {
                     }
                 };
                 for nm in &names {
+                    if !seen_newvars.insert(nm.to_ascii_lowercase()) {
+                        return Err(rc_err(110, format!("variable {nm} specified more than once")));
+                    }
                     if ds.variable_index(nm).is_some() && !replace {
                         return Err(rc_err(110, format!("variable {nm} already defined")));
                     }
@@ -757,7 +870,7 @@ impl Interpreter {
                             cells.push(Cell::Missing);
                             continue;
                         };
-                        let Some(&prev_r) = tmap.get(&(tv.round() as i64 - delta_i)) else {
+                        let Some(&prev_r) = tmap.get(&(time_key(tv) - step_back)) else {
                             cells.push(Cell::Missing);
                             continue;
                         };
@@ -870,8 +983,39 @@ impl Interpreter {
                     println!("{noun_phrase} returns generated for variable {sname}:");
                     let list_cmd = if let Some(ref ps) = preview_spec {
                         let ps_t = ps.trim();
-                        if ps_t.starts_with("in ") || ps_t.starts_with(',') {
+                        let ps_low = ps_t.to_ascii_lowercase();
+                        let first_word = ps_low
+                            .split(|c: char| c.is_whitespace() || c == '(' || c == ',')
+                            .next()
+                            .unwrap_or("");
+                        let is_list_opt = matches!(
+                            first_word,
+                            "noobs"
+                                | "clean"
+                                | "table"
+                                | "compress"
+                                | "fast"
+                                | "header"
+                                | "noheader"
+                                | "divider"
+                                | "nodivider"
+                                | "sep"
+                                | "separator"
+                                | "abbreviate"
+                                | "abbrev"
+                                | "abb"
+                                | "string"
+                                | "subvarname"
+                                | "nolabel"
+                                | "linesize"
+                                | "sum"
+                                | "mean"
+                                | "n"
+                        );
+                        if ps_low.starts_with("in ") || ps_low.starts_with("if ") || ps_low.starts_with(',') {
                             format!("list {tvar} {sname} {} {ps_t}", preview_rows[i].join(" "))
+                        } else if is_list_opt {
+                            format!("list {tvar} {sname} {}, {ps_t}", preview_rows[i].join(" "))
                         } else {
                             format!("list {ps_t}")
                         }
@@ -879,7 +1023,7 @@ impl Interpreter {
                         let max_r = self.dataset.as_ref().map(|d| d.row_count().min(10)).unwrap_or(0);
                         format!("list {tvar} {sname} {} in 1/{}", preview_rows[i].join(" "), max_r.max(1))
                     };
-                    let _ = self.exec_command_line(&list_cmd, false);
+                    self.exec_command_line(&list_cmd, false)?;
                 }
             }
         }
@@ -900,7 +1044,7 @@ impl Interpreter {
             other => return Err(rc_err(198, format!("unknown finportfolio method '{other}'"))),
         };
         let (var_part, qualifiers) = split_qualifiers(after_method)?;
-        let (tvar, tfmt, _delta) = format_sample_and_delta(self)?;
+        let (tvar, tfmt, delta) = format_sample_and_delta(self)?;
 
         let mut rfrate_var: Option<String> = None;
         let mut gen_var: Option<String> = None;
@@ -913,8 +1057,8 @@ impl Interpreter {
         let mut gamma_opt: Option<f64> = None;
         let mut at_raw: Option<String> = None;
         let mut nolog = false;
-        let mut max_iter: usize = 300;
-        let mut tol: f64 = 1e-8;
+        let mut max_iter: usize = 500;
+        let mut tol: f64 = 1e-10;
 
         for tok in split_top_options(options_raw) {
             let (name, arg_opt) = opt_name_and_arg(&tok);
@@ -934,7 +1078,22 @@ impl Interpreter {
                     }
                 }
                 "novarlabel" => novarlabel = true,
-                "sort" => sort_mode = arg_opt.map(|s| s.to_ascii_lowercase()),
+                "sort" => {
+                    let s = arg_opt
+                        .ok_or_else(|| rc_err(198, "sort() requires ascending, descending, or alphabetical"))?
+                        .trim()
+                        .to_ascii_lowercase();
+                    let canon = if s.len() >= 2 && "ascending".starts_with(&s) {
+                        "ascending"
+                    } else if !s.is_empty() && "descending".starts_with(&s) {
+                        "descending"
+                    } else if s.len() >= 2 && "alphabetical".starts_with(&s) {
+                        "alphabetical"
+                    } else {
+                        return Err(rc_err(198, format!("invalid sort({s})")));
+                    };
+                    sort_mode = Some(canon.to_string());
+                }
                 "target" => {
                     let s = arg_opt.ok_or_else(|| rc_err(198, "target() requires a number"))?;
                     target = Some(s.parse::<f64>().map_err(|_| rc_err(198, format!("invalid target({s})")))?);
@@ -988,7 +1147,7 @@ impl Interpreter {
                 })
                 .collect();
             let rf_col = match &rfrate_var {
-                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, rv)?.2),
+                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, rv)?.2),
                 None => None,
             };
             let t_col = ds.column_index(&tvar)?;
@@ -1062,22 +1221,37 @@ impl Interpreter {
                 } else if at_toks.len() == 1 && at_toks[0].parse::<f64>().is_err() {
                     let mat = resolve_matrix(at_toks[0], &self.matrices, &self.r_matrices, &self.e_matrices, self.last_regression.as_ref())
                         .ok_or_else(|| rc_err(111, format!("matrix '{}' not found", at_toks[0])))?;
-                    if is_copy || mat.col_names.is_empty() || mat.col_names.iter().all(|c| c.starts_with('c') && c[1..].chars().all(|ch| ch.is_ascii_digit())) {
-                        if mat.data.len() != k && is_copy {
+                    if mat.rows != 1 && mat.cols != 1 {
+                        return Err(rc_err(503, "conformability error: weight matrix must be a vector"));
+                    }
+                    let is_col_vec = mat.cols == 1 && mat.rows > 1;
+                    let names = if is_col_vec { &mat.row_names } else { &mat.col_names };
+                    let is_default_names = names.is_empty()
+                        || names.iter().all(|c| {
+                            (c.starts_with('c') || c.starts_with('r'))
+                                && c.len() > 1
+                                && c[1..].chars().all(|ch| ch.is_ascii_digit())
+                        });
+                    if is_copy || is_default_names {
+                        if mat.data.len() != k {
                             return Err(rc_err(503, "conformability error: weight matrix length does not match varlist"));
                         }
-                        for (i, &val) in mat.data.iter().take(k).enumerate() {
-                            fw[i] = val;
-                        }
+                        fw[..k].copy_from_slice(&mat.data[..k]);
                     } else {
-                        for (j, cn) in mat.col_names.iter().enumerate() {
-                            if let Some(pos) = var_names.iter().position(|v| v.eq_ignore_ascii_case(cn)) {
+                        for (j, nm) in names.iter().enumerate() {
+                            if let Some(pos) = var_names.iter().position(|v| v.eq_ignore_ascii_case(nm)) {
                                 fw[pos] = mat.data[j];
                             }
                         }
                     }
                 } else {
-                    for (i, ts) in at_toks.iter().take(k).enumerate() {
+                    if at_toks.len() > k {
+                        return Err(rc_err(
+                            198,
+                            format!("at() expects at most {k} weights, got {}", at_toks.len()),
+                        ));
+                    }
+                    for (i, ts) in at_toks.iter().enumerate() {
                         fw[i] = ts.parse::<f64>().map_err(|_| rc_err(198, format!("invalid weight '{ts}'")))?;
                     }
                 }
@@ -1218,7 +1392,15 @@ impl Interpreter {
         let (main_raw, options_raw) = split_top_comma(rest.trim());
         let (main_nowt, weight_opt) = strip_weight_clause(main_raw)?;
         let (var_part, qualifiers) = split_qualifiers(&main_nowt)?;
-        let (tvar, tfmt, _delta) = format_sample_and_delta(self)?;
+        let (tvar, tfmt, delta) = format_sample_and_delta(self)?;
+        let weight_kind = match weight_opt.as_ref().map(|(wt, _)| wt.as_str()) {
+            None => FinWeightKind::None,
+            Some("aweight") => FinWeightKind::Aweight,
+            Some("fweight") => FinWeightKind::Fweight,
+            Some(other) => {
+                return Err(rc_err(101, format!("{other} not allowed in finsummarize")));
+            }
+        };
 
         let mut rfrate_var: Option<String> = None;
         let mut bench_var: Option<String> = None;
@@ -1240,8 +1422,11 @@ impl Interpreter {
                     let inner = arg_opt.ok_or_else(|| rc_err(198, "benchmark() requires a variable name"))?;
                     let (bv, bo) = split_top_comma(&inner);
                     bench_var = Some(bv.trim().to_string());
-                    if bo.trim().eq_ignore_ascii_case("adjust") {
+                    let bo_t = bo.trim();
+                    if bo_t.eq_ignore_ascii_case("adjust") {
                         bench_adjust = true;
+                    } else if !bo_t.is_empty() {
+                        return Err(rc_err(198, format!("invalid benchmark() suboption '{bo_t}'")));
                     }
                 }
                 "statistics" | "stat" | "stats" => {
@@ -1259,7 +1444,11 @@ impl Interpreter {
                 "post" => post = true,
                 "vce" => {
                     let inner = arg_opt.ok_or_else(|| rc_err(198, "vce() requires a specification"))?;
-                    vce_spec = parse_fin_vce(&inner)?;
+                    let parsed = parse_fin_vce(&inner)?;
+                    if matches!(parsed, FinVceSpec::Unadjusted) {
+                        return Err(rc_err(198, "vce(unadjusted) not allowed in finsummarize"));
+                    }
+                    vce_spec = parsed;
                     vce_given = true;
                 }
                 "novarlabel" => novarlabel = true,
@@ -1269,6 +1458,9 @@ impl Interpreter {
         }
         if !detail && (nodfk || post || vce_given || coeflegend) {
             return Err(rc_err(198, "options nodfk, post, vce(), and coeflegend require detail"));
+        }
+        if bench_adjust && rfrate_var.is_none() {
+            return Err(rc_err(198, "benchmark(, adjust) requires rfrate()"));
         }
 
         let stat_flags: Vec<&str> = match &stats_opt {
@@ -1282,22 +1474,22 @@ impl Interpreter {
             }
         };
 
-        let (var_names, var_labels, rows, rf_vals, bench_vals, wt_vals, cluster_ids, tmin, tmax) = {
+        let (var_names, var_labels, rows, rf_vals, bench_vals, wt_vals, cluster_ids, sample_mask, tmin, tmax) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
-            let cols = expand_ts_or_varlist(ds, &tvar, &var_part)?;
+            let cols = expand_ts_or_varlist(ds, &tvar, None, delta, &var_part)?;
             if cols.is_empty() {
                 return Err(rc_err(198, "finsummarize requires at least one variable"));
             }
             let rf_col = match &rfrate_var {
-                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, rv)?.2),
+                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, rv)?.2),
                 None => None,
             };
             let bm_col = match &bench_var {
-                Some(bv) => Some(eval_var_or_ts_col(ds, &tvar, bv)?.2),
+                Some(bv) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, bv)?.2),
                 None => None,
             };
             let wt_col = match &weight_opt {
-                Some((_, wexp)) => Some(eval_var_or_ts_col(ds, &tvar, wexp)?.2),
+                Some((_, wexp)) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, wexp)?.2),
                 None => None,
             };
             let cl_idx = match &vce_spec {
@@ -1311,6 +1503,7 @@ impl Interpreter {
             let mut bench_vals = Vec::new();
             let mut wt_vals = Vec::new();
             let mut cluster_ids = Vec::new();
+            let mut sample_mask = vec![false; ds.row_count()];
             let mut tmin = f64::INFINITY;
             let mut tmax = f64::NEG_INFINITY;
             for (r, &sel) in mask.iter().enumerate() {
@@ -1325,22 +1518,33 @@ impl Interpreter {
                     }
                 }
                 if !ok { continue; }
-                if let Some(ref rc) = rf_col {
-                    let Some(v) = rc[r] else { continue; };
-                    rf_vals.push(v);
-                }
-                if let Some(ref bc) = bm_col {
-                    let Some(v) = bc[r] else { continue; };
-                    bench_vals.push(v);
-                }
-                if let Some(ref wc) = wt_col {
-                    let Some(v) = wc[r] else { continue; };
-                    if v < 0.0 { return Err(rc_err(402, "negative weights encountered")); }
-                    wt_vals.push(v);
-                }
+                let rf_v = match &rf_col {
+                    Some(rc) => match rc[r] { Some(v) => Some(v), None => continue },
+                    None => None,
+                };
+                let bm_v = match &bm_col {
+                    Some(bc) => match bc[r] { Some(v) => Some(v), None => continue },
+                    None => None,
+                };
+                let wt_v = match &wt_col {
+                    Some(wc) => match wc[r] {
+                        Some(v) if v < 0.0 => return Err(rc_err(402, "negative weights encountered")),
+                        Some(v) if weight_kind == FinWeightKind::Fweight && (v - v.round()).abs() > 1e-9 => {
+                            return Err(rc_err(401, "may not use noninteger frequency weights"));
+                        }
+                        Some(0.0) => continue,
+                        Some(v) => Some(v),
+                        None => continue,
+                    },
+                    None => None,
+                };
+                if let Some(v) = rf_v { rf_vals.push(v); }
+                if let Some(v) = bm_v { bench_vals.push(v); }
+                if let Some(v) = wt_v { wt_vals.push(v); }
                 if let Some(ci) = cl_idx {
                     cluster_ids.push(super::format_cell_for_display(&ds.rows[r][ci]));
                 }
+                sample_mask[r] = true;
                 if tv < tmin { tmin = tv; }
                 if tv > tmax { tmax = tv; }
                 rows.push(rv);
@@ -1350,7 +1554,7 @@ impl Interpreter {
             }
             let vn: Vec<String> = cols.iter().map(|(n, _, _)| n.clone()).collect();
             let vl: Vec<String> = cols.iter().map(|(n, l, _)| if l.is_empty() { n.clone() } else { l.clone() }).collect();
-            (vn, vl, rows, rf_vals, bench_vals, wt_vals, cluster_ids, tmin, tmax)
+            (vn, vl, rows, rf_vals, bench_vals, wt_vals, cluster_ids, sample_mask, tmin, tmax)
         };
 
         let res = compute_finsummarize(
@@ -1360,6 +1564,7 @@ impl Interpreter {
             bench_var.as_ref().map(|_| bench_vals.as_slice()),
             bench_adjust,
             weight_opt.as_ref().map(|_| wt_vals.as_slice()),
+            weight_kind,
             nodfk,
             &stat_flags,
             &vce_spec,
@@ -1413,9 +1618,10 @@ impl Interpreter {
                 self.e_matrices.clear();
                 self.e_results.insert("cmd".to_string(), Cell::String("finsummarize".to_string()));
                 self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
-                self.e_results.insert("N".to_string(), Cell::Number(rows.len() as f64));
+                self.e_results.insert("N".to_string(), Cell::Number(res.n_obs));
                 self.e_matrices.insert("b".to_string(), b_mat);
                 self.e_matrices.insert("V".to_string(), v_mat);
+                self.e_sample = Some(sample_mask);
                 let mut bmap = HashMap::new();
                 let mut semap = HashMap::new();
                 for (j, (eq, col)) in res.labels.iter().enumerate() {
@@ -1427,9 +1633,11 @@ impl Interpreter {
                 self.se_coefs = Some(semap);
                 self.last_regression = None;
                 self.last_capm = None;
+                self.last_arima = None;
+                self.last_arch = None;
             }
         } else {
-            self.r_results.insert("N".to_string(), Cell::Number(rows.len() as f64));
+            self.r_results.insert("N".to_string(), Cell::Number(res.n_obs));
             self.r_results.insert("stats".to_string(), Cell::String(stat_flags.join(" ")));
             let mut cols_names = vec!["mean".to_string(), "sd".to_string()];
             for s in &stat_flags {
@@ -1458,7 +1666,11 @@ impl Interpreter {
 
         if !quiet && !self.options.quiet {
             println!("Financial summary statistics");
-            println!("Number of obs = {}", rows.len());
+            if (res.n_obs - res.n_obs.round()).abs() < 1e-9 {
+                println!("Number of obs = {}", res.n_obs.round() as i64);
+            } else {
+                println!("Number of obs = {}", fmt_g(res.n_obs, 10));
+            }
             println!(
                 "Sample: {} thru {}",
                 format_time_val(tmin, &tfmt, &self.cwd),
@@ -1622,12 +1834,12 @@ impl Interpreter {
         let (main_raw, options_raw) = split_top_comma(rest.trim());
         let (main_nowt, weight_opt) = strip_weight_clause(main_raw)?;
         let (eq_part, qualifiers) = split_qualifiers(&main_nowt)?;
-        let (dep_raw, indep_raw) = extract_dep_indep_eq(&eq_part)?;
-        let (tvar, tfmt, _delta) = format_sample_and_delta(self)?;
+        let (dep_raw, indep_raw) = extract_dep_indep_eq_opt(&eq_part);
+        let (tvar, tfmt, delta) = format_sample_and_delta(self)?;
 
         let mut rfrate_var: Option<String> = None;
         let mut adjust_all = false;
-        let mut adjust_vars: Vec<String> = Vec::new();
+        let mut adjust_raw_args: Vec<String> = Vec::new();
         let mut noconstant = false;
         let mut vce_spec = FinVceSpec::Robust;
         let mut level = self.level;
@@ -1639,7 +1851,7 @@ impl Interpreter {
                 "rfrate" => rfrate_var = Some(arg_opt.ok_or_else(|| rc_err(198, "rfrate() requires a variable name"))?),
                 "adjust" => {
                     if let Some(inner) = arg_opt {
-                        adjust_vars.extend(split_names(&inner));
+                        adjust_raw_args.push(inner);
                     } else {
                         adjust_all = true;
                     }
@@ -1661,23 +1873,23 @@ impl Interpreter {
                 other => return Err(rc_err(198, format!("option {other} not allowed in finregress capm"))),
             }
         }
-        if (adjust_all || !adjust_vars.is_empty()) && rfrate_var.is_none() {
+        if (adjust_all || !adjust_raw_args.is_empty()) && rfrate_var.is_none() {
             return Err(rc_err(198, "option adjust requires rfrate()"));
         }
 
-        let (depvars, indep_names, adj_names, unadj_names, y_mat, x_mat, factors, wt_vals, cluster_ids, sample_mask, tmin, tmax) = {
+        let (depvars, indep_names, indep_design_terms, adj_names, unadj_names, y_mat, x_mat, factors, wt_vals, cluster_ids, sample_mask, tmin, tmax) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
-            let dep_cols = expand_ts_or_varlist(ds, &tvar, &dep_raw)?;
+            let dep_cols = expand_ts_or_varlist(ds, &tvar, None, delta, &dep_raw)?;
             if dep_cols.is_empty() {
                 return Err(rc_err(198, "finregress capm requires at least one dependent variable"));
             }
             let depvars: Vec<String> = dep_cols.iter().map(|(n, _, _)| n.clone()).collect();
             let rf_col = match &rfrate_var {
-                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, rv)?.2),
+                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, rv)?.2),
                 None => None,
             };
             let wt_col = match &weight_opt {
-                Some((_, wexp)) => Some(eval_var_or_ts_col(ds, &tvar, wexp)?.2),
+                Some((_, wexp)) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, wexp)?.2),
                 None => None,
             };
             let cl_idx = match &vce_spec {
@@ -1688,13 +1900,18 @@ impl Interpreter {
             let mask = self.selected_mask(ds, &qualifiers)?;
             let all_rows: Vec<usize> = (0..ds.row_count()).filter(|&r| mask[r]).collect();
 
-            // Support factor variables and time-series operators in indepvars.
+            // Support empty RHS (intercept-only), factor variables, and TS operators in indepvars.
             let indep_toks = split_names(&indep_raw);
-            let mut has_fv = indep_toks.iter().any(|t| t.contains('.') || t.contains('#'));
-            if has_fv && indep_toks.iter().all(|t| crate::dataset::parse_ts_op(t).is_some()) {
-                has_fv = false;
-            }
-            let (indep_names, x_full_all): (Vec<String>, Vec<Vec<Option<f64>>>) = if has_fv {
+            let has_fv = indep_toks
+                .iter()
+                .any(|t| (t.contains('.') || t.contains('#')) && crate::dataset::parse_ts_op(t).is_none());
+            type CapmDesign = (Vec<String>, Option<Vec<DesignTerm>>, Vec<Vec<Option<f64>>>);
+            let (indep_names, indep_design_terms, x_full_all): CapmDesign = if indep_toks.is_empty() {
+                if noconstant {
+                    return Err(rc_err(198, "no independent variables or constant specified"));
+                }
+                (Vec::new(), None, vec![Vec::new(); ds.row_count()])
+            } else if has_fv {
                 let (tnames, terms) =
                     expand_rhs_design_with_cons(ds, &indep_toks, &all_rows, false)?;
                 let mut rows_opt = vec![vec![None; tnames.len()]; ds.row_count()];
@@ -1703,9 +1920,9 @@ impl Interpreter {
                         rows_opt[r][j] = term.eval(&ds.rows[r]);
                     }
                 }
-                (tnames, rows_opt)
+                (tnames, Some(terms), rows_opt)
             } else {
-                let cols = expand_ts_or_varlist(ds, &tvar, &indep_raw)?;
+                let cols = expand_ts_or_varlist(ds, &tvar, None, delta, &indep_raw)?;
                 let names: Vec<String> = cols.iter().map(|(n, _, _)| n.clone()).collect();
                 let mut rows_opt = vec![vec![None; names.len()]; ds.row_count()];
                 for r in 0..ds.row_count() {
@@ -1713,8 +1930,37 @@ impl Interpreter {
                         rows_opt[r][j] = vals[r];
                     }
                 }
-                (names, rows_opt)
+                (names, None, rows_opt)
             };
+
+            let mut adjust_vars: Vec<String> = Vec::new();
+            for raw in &adjust_raw_args {
+                match expand_ts_or_varlist(ds, &tvar, None, delta, raw) {
+                    Ok(cols) => {
+                        for (nm, _, _) in cols {
+                            adjust_vars.push(nm);
+                        }
+                    }
+                    Err(e) => {
+                        if has_fv {
+                            for tok in split_names(raw) {
+                                if indep_names.iter().any(|n| n.eq_ignore_ascii_case(&tok)) {
+                                    adjust_vars.push(tok);
+                                } else {
+                                    return Err(rc_err(111, format!("variable {tok} not found in indepvars")));
+                                }
+                            }
+                        } else {
+                            return Err(e);
+                        }
+                    }
+                }
+            }
+            for av in &adjust_vars {
+                if !indep_names.iter().any(|nm| nm.eq_ignore_ascii_case(av)) {
+                    return Err(rc_err(111, format!("variable {av} not found in indepvars")));
+                }
+            }
 
             let mut is_adj = vec![false; indep_names.len()];
             let mut adj_names = Vec::new();
@@ -1778,7 +2024,7 @@ impl Interpreter {
                 x_mat.push(xrow);
                 factors.push(frow);
             }
-            (depvars, indep_names, adj_names, unadj_names, y_mat, x_mat, factors, wt_vals, cluster_ids, sample_mask, tmin, tmax)
+            (depvars, indep_names, indep_design_terms, adj_names, unadj_names, y_mat, x_mat, factors, wt_vals, cluster_ids, sample_mask, tmin, tmax)
         };
 
         let res = compute_capm(
@@ -1860,16 +2106,20 @@ impl Interpreter {
         self.b_coefs = Some(bmap);
         self.se_coefs = Some(semap);
         self.last_regression = None;
+        self.last_arima = None;
+        self.last_arch = None;
         self.last_capm = Some(LastCapmState {
             result: res.clone(),
             depvars: depvars.clone(),
             indepvars_all: indep_names.clone(),
+            indep_design_terms,
             indepvars_adj: adj_names.clone(),
             indepvars_unadj: unadj_names.clone(),
             rfrate: rfrate_var.clone(),
             tmins: tmins.clone(),
             tmaxs: tmaxs.clone(),
             tvar: tvar.clone(),
+            delta,
         });
         self.r_matrices.insert("table".to_string(), r_tab);
 
@@ -1994,14 +2244,18 @@ impl Interpreter {
         let cells = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let dep_vals = eval_var_or_ts_col(ds, &capm.tvar, &capm.depvars[eq_idx])?.2;
+            let dep_vals = eval_var_or_ts_col(ds, &capm.tvar, None, capm.delta, &capm.depvars[eq_idx])?.2;
             let rf_vals = match &capm.rfrate {
-                Some(rv) => Some(eval_var_or_ts_col(ds, &capm.tvar, rv)?.2),
+                Some(rv) => Some(eval_var_or_ts_col(ds, &capm.tvar, None, capm.delta, rv)?.2),
                 None => None,
             };
             let mut x_cols = Vec::with_capacity(capm.indepvars_all.len());
-            for iv in &capm.indepvars_all {
-                let vals = eval_var_or_ts_col(ds, &capm.tvar, iv)?.2;
+            for (j, iv) in capm.indepvars_all.iter().enumerate() {
+                let vals = if let Some(ref terms) = capm.indep_design_terms {
+                    (0..ds.row_count()).map(|r| terms[j].eval(&ds.rows[r])).collect()
+                } else {
+                    eval_var_or_ts_col(ds, &capm.tvar, None, capm.delta, iv)?.2
+                };
                 let adj = capm.indepvars_adj.iter().any(|a| a.eq_ignore_ascii_case(iv));
                 x_cols.push((vals, adj));
             }
@@ -2057,11 +2311,11 @@ impl Interpreter {
         let (main_raw, options_raw) = split_top_comma(rest.trim());
         let (eq_part, qualifiers) = split_qualifiers(main_raw)?;
         let (dep_raw, indep_raw) = extract_dep_indep_eq(&eq_part)?;
-        let (tvar, tfmt, _delta) = format_sample_and_delta(self)?;
+        let (tvar, tfmt, delta) = format_sample_and_delta(self)?;
 
         let mut rfrate_var: Option<String> = None;
         let mut adjust_all = false;
-        let mut adjust_vars: Vec<String> = Vec::new();
+        let mut adjust_raw_args: Vec<String> = Vec::new();
         let mut noconstant = false;
         let mut small = false;
         let mut dfk = false;
@@ -2077,7 +2331,7 @@ impl Interpreter {
                 "rfrate" => rfrate_var = Some(arg_opt.ok_or_else(|| rc_err(198, "rfrate() requires a variable name"))?),
                 "adjust" => {
                     if let Some(inner) = arg_opt {
-                        adjust_vars.extend(split_names(&inner));
+                        adjust_raw_args.push(inner);
                     } else {
                         adjust_all = true;
                     }
@@ -2100,19 +2354,30 @@ impl Interpreter {
                 other => return Err(rc_err(198, format!("option {other} not allowed in finregress fmb"))),
             }
         }
-        if (adjust_all || !adjust_vars.is_empty()) && rfrate_var.is_none() {
+        if (adjust_all || !adjust_raw_args.is_empty()) && rfrate_var.is_none() {
             return Err(rc_err(198, "option adjust requires rfrate()"));
         }
 
         let (depvars, indep_names, adj_names, unadj_names, y_mat, factors, row_indices, sample_mask, tmin, tmax) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
-            let dep_cols = expand_ts_or_varlist(ds, &tvar, &dep_raw)?;
-            let indep_cols = expand_ts_or_varlist(ds, &tvar, &indep_raw)?;
+            let dep_cols = expand_ts_or_varlist(ds, &tvar, None, delta, &dep_raw)?;
+            let indep_cols = expand_ts_or_varlist(ds, &tvar, None, delta, &indep_raw)?;
             if dep_cols.is_empty() || indep_cols.is_empty() {
                 return Err(rc_err(198, "finregress fmb requires dependent and independent variables"));
             }
             let depvars: Vec<String> = dep_cols.iter().map(|(n, _, _)| n.clone()).collect();
             let indep_names: Vec<String> = indep_cols.iter().map(|(n, _, _)| n.clone()).collect();
+            let mut adjust_vars: Vec<String> = Vec::new();
+            for raw in &adjust_raw_args {
+                for (nm, _, _) in expand_ts_or_varlist(ds, &tvar, None, delta, raw)? {
+                    adjust_vars.push(nm);
+                }
+            }
+            for av in &adjust_vars {
+                if !indep_names.iter().any(|nm| nm.eq_ignore_ascii_case(av)) {
+                    return Err(rc_err(111, format!("variable {av} not found in indepvars")));
+                }
+            }
             let mut is_adj = vec![false; indep_names.len()];
             let mut adj_names = Vec::new();
             let mut unadj_names = Vec::new();
@@ -2122,7 +2387,7 @@ impl Interpreter {
                 if a { adj_names.push(nm.clone()); } else { unadj_names.push(nm.clone()); }
             }
             let rf_col = match &rfrate_var {
-                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, rv)?.2),
+                Some(rv) => Some(eval_var_or_ts_col(ds, &tvar, None, delta, rv)?.2),
                 None => None,
             };
             let t_col = ds.column_index(&tvar)?;
@@ -2272,6 +2537,8 @@ impl Interpreter {
         self.se_coefs = Some(semap);
         self.last_regression = None;
         self.last_capm = None;
+        self.last_arima = None;
+        self.last_arch = None;
         self.r_matrices.insert("table".to_string(), r_tab);
 
         if !quiet && !self.options.quiet {
@@ -2318,10 +2585,16 @@ impl Interpreter {
         for tok in split_top_options(options_raw) {
             let (nm, arg) = opt_name_and_arg(&tok);
             match nm.as_str() {
-                "percentiles" | "percentile" | "pct" => pct_raw = arg,
-                "levels" | "level" => lvl_raw = arg,
+                "percentiles" | "percentile" | "pct" => {
+                    pct_raw = Some(arg.ok_or_else(|| rc_err(198, "percentiles() requires a numlist"))?);
+                }
+                "levels" | "level" => {
+                    lvl_raw = Some(arg.ok_or_else(|| rc_err(198, "levels() requires a numlist"))?);
+                }
                 "altdef" => altdef = true,
-                "model" => model_raw = arg,
+                "model" => {
+                    model_raw = Some(arg.ok_or_else(|| rc_err(198, "model() requires a model specification"))?);
+                }
                 "novarlabel" => novarlabel = true,
                 other => return Err(rc_err(198, format!("option {other} not allowed in finvalrisk"))),
             }
@@ -2331,7 +2604,7 @@ impl Interpreter {
         #[derive(Clone)]
         enum VaRModelSpec {
             None,
-            Arima { ar_lags: Vec<usize>, ma_lags: Vec<usize> },
+            Arima { ar_lags: Vec<usize>, d_order: usize, ma_lags: Vec<usize>, noconstant: bool },
             Ewma { lambda: Option<f64>, noconstant: bool },
             Arch {
                 ar_lags: Vec<usize>,
@@ -2353,7 +2626,9 @@ impl Interpreter {
             match mlow.as_str() {
                 "arima" => {
                     let mut ar_lags = Vec::new();
+                    let mut d_order = 0usize;
                     let mut ma_lags = Vec::new();
+                    let mut noconstant = false;
                     for tok in split_top_options(mo) {
                         let (tn, ta) = opt_name_and_arg(&tok);
                         match tn.as_str() {
@@ -2374,16 +2649,19 @@ impl Interpreter {
                             "arima" => {
                                 if let Some(s) = ta {
                                     let parts: Vec<usize> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                                    if parts.len() == 3 {
-                                        ar_lags = (1..=parts[0]).collect();
-                                        ma_lags = (1..=parts[2]).collect();
+                                    if parts.len() != 3 {
+                                        return Err(rc_err(198, format!("invalid arima({s})")));
                                     }
+                                    ar_lags = (1..=parts[0]).collect();
+                                    d_order = parts[1];
+                                    ma_lags = (1..=parts[2]).collect();
                                 }
                             }
+                            "noconstant" | "nocons" | "noconst" => noconstant = true,
                             _ => {}
                         }
                     }
-                    VaRModelSpec::Arima { ar_lags, ma_lags }
+                    VaRModelSpec::Arima { ar_lags, d_order, ma_lags, noconstant }
                 }
                 "ewma" => {
                     let lambda = if mrest.trim().is_empty() {
@@ -2459,7 +2737,7 @@ impl Interpreter {
             VaRModelSpec::None
         };
 
-        let (var_names, var_labels, series_vecs, tmin, tmax) = {
+        let (var_names, var_labels, series_vecs, grid_vecs, has_gaps, tmin, tmax) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
             let cols = expand_varlist_columns(ds, &var_part)?;
             if cols.is_empty() {
@@ -2483,6 +2761,22 @@ impl Interpreter {
             if valid_rows.len() < 2 {
                 return Err(rc_err(2000, "insufficient observations"));
             }
+            let obs0: Vec<(f64, usize, f64, Vec<f64>)> = valid_rows
+                .iter()
+                .map(|&(tv, r)| (tv, r, ds.rows[r][cols[0]].as_number().unwrap(), Vec::new()))
+                .collect();
+            let grid0 = super::ts_models_cmd::build_ts_grid(&obs0, 0, delta)?;
+            let has_gaps = grid0.has_gaps;
+            let mut gvecs = Vec::with_capacity(cols.len());
+            for &c in &cols {
+                let mut gv = vec![f64::NAN; grid0.row_idx.len()];
+                for (pos, &r_opt) in grid0.row_idx.iter().enumerate() {
+                    if let Some(r) = r_opt {
+                        gv[pos] = ds.rows[r][c].as_number().unwrap();
+                    }
+                }
+                gvecs.push(gv);
+            }
             let vn: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
             let vl: Vec<String> = cols
                 .iter()
@@ -2492,8 +2786,11 @@ impl Interpreter {
             for &c in &cols {
                 svecs.push(valid_rows.iter().map(|&(_, r)| ds.rows[r][c].as_number().unwrap()).collect::<Vec<f64>>());
             }
-            (vn, vl, svecs, tmin, tmax)
+            (vn, vl, svecs, gvecs, has_gaps, tmin, tmax)
         };
+        if has_gaps && matches!(model_spec, VaRModelSpec::Ewma { .. } | VaRModelSpec::Arch { .. }) {
+            return Err(rc_err(498, "sample may not contain gaps"));
+        }
 
         if !quiet && !self.options.quiet {
             match &model_spec {
@@ -2523,13 +2820,31 @@ impl Interpreter {
         for (i, ys) in series_vecs.iter().enumerate() {
             let fa = match &model_spec {
                 VaRModelSpec::None => FittedAsset::None,
-                VaRModelSpec::Arima { ar_lags, ma_lags } => {
-                    let fit = fit_arima(&var_names[i], ys, &[], &[], 0, ar_lags, ma_lags, true, 300)
+                VaRModelSpec::Arima { ar_lags, d_order, ma_lags, noconstant } => {
+                    let g_y = &grid_vecs[i];
+                    let y_work = diff_grid(g_y, *d_order);
+                    let empty_exog = vec![Vec::new(); y_work.len()];
+                    let fit = fit_arima(&var_names[i], &y_work, &[], &empty_exog, *d_order, ar_lags, ma_lags, !*noconstant, 300)
                         .map_err(|e| rc_err(498, e))?;
+                    let (mu_hat, next_mu) = if *d_order > 0 {
+                        let lvl_hat = integrate_grid(&fit.fitted_in_sample, g_y, *d_order);
+                        let mut ext_preds = vec![f64::NAN; g_y.len() + 1];
+                        ext_preds[..g_y.len()].copy_from_slice(&fit.fitted_in_sample);
+                        ext_preds[g_y.len()] = fit.forecast_1;
+                        let mut ext_y = vec![f64::NAN; g_y.len() + 1];
+                        ext_y[..g_y.len()].copy_from_slice(g_y);
+                        let ext_lvl = integrate_grid(&ext_preds, &ext_y, *d_order);
+                        let nm = *ext_lvl.last().unwrap_or(&f64::NAN);
+                        let finite_hat: Vec<f64> = lvl_hat.into_iter().filter(|v| v.is_finite()).collect();
+                        (finite_hat, nm)
+                    } else {
+                        let finite_hat: Vec<f64> = fit.fitted_in_sample.into_iter().filter(|v| v.is_finite()).collect();
+                        (finite_hat, fit.forecast_1)
+                    };
                     FittedAsset::Arima {
-                        mu_hat: fit.fitted_in_sample,
+                        mu_hat,
                         sigma: fit.sigma,
-                        next_mu: fit.forecast_1,
+                        next_mu,
                         next_se: fit.forecast_1_se,
                     }
                 }

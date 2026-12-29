@@ -520,25 +520,21 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
         }
     };
     let parse_dmy_or_wild = |spec: &str| -> Option<(i32, i32, Option<i32>)> {
-        let months = [
-            ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
-            ("may", 5), ("jun", 6), ("jul", 7), ("aug", 8),
-            ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
-        ];
         let sl = spec.trim().to_ascii_lowercase();
-        for (mstr, mnum) in months {
-            if let Some(pos) = sl.find(mstr) {
-                let d: i32 = sl[..pos].trim().parse().ok()?;
-                let ypart = sl[pos + 3..].trim();
-                let y = if ypart == "*" {
-                    None
-                } else {
-                    Some(ypart.parse::<i32>().ok()?)
-                };
-                return Some((mnum, d, y));
-            }
-        }
-        None
+        let alpha_start = sl.find(|c: char| c.is_ascii_alphabetic())?;
+        let alpha_end = sl[alpha_start..]
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .map(|off| alpha_start + off)
+            .unwrap_or(sl.len());
+        let d: i32 = sl[..alpha_start].trim().parse().ok()?;
+        let mnum = parse_month(&sl[alpha_start..alpha_end])?;
+        let ypart = sl[alpha_end..].trim();
+        let y = if ypart == "*" {
+            None
+        } else {
+            Some(ypart.parse::<i32>().ok()?)
+        };
+        Some((mnum, d, y))
     };
 
     for raw_line in text.lines() {
@@ -623,13 +619,12 @@ pub fn parse_stbcal(name: &str, text: &str, file_path: &str) -> Option<BusinessC
         for y in years {
             if let Some(df) = stata_mdy(m, d, y) {
                 let day = df.floor() as i64;
+                omit_dates.insert(day);
                 if let Some((offset, req_dow)) = shift_rule {
                     let dow = (day + 5).rem_euclid(7);
                     if dow == req_dow {
                         omit_dates.insert(day + offset);
                     }
-                } else {
-                    omit_dates.insert(day);
                 }
             }
         }

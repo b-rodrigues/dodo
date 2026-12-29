@@ -4068,6 +4068,9 @@ impl Interpreter {
                 Ok(())
             }
             "webcopy" => {
+                if self.options.sandbox {
+                    return Err(rc_err(603, "bcal webcopy is disabled in sandbox mode"));
+                }
                 let (main, options) = split_comma(after);
                 let raw_name = strip_quotes(main.trim()).to_string();
                 if raw_name.is_empty() {
@@ -4100,22 +4103,43 @@ impl Interpreter {
                     vec![format!("_{base_stem}.stbcal"), format!("{base_stem}.stbcal")]
                 };
                 let base_url = "https://www.stata.com/businesscals/r19/files/";
+                fs::create_dir_all(&target_dir)
+                    .map_err(|e| rc_err(603, format!("could not create directory {}: {e}", target_dir.display())))?;
                 let mut chosen: Option<(String, String, PathBuf)> = None;
                 let mut last_err = String::new();
                 for cand in candidates {
                     let url = format!("{base_url}{cand}");
-                    let tmp_path = std::env::temp_dir().join(format!(
-                        "dodo-bcal-{}-{}.stbcal",
-                        std::process::id(),
-                        self.temp_counter
-                    ));
-                    self.temp_counter += 1;
+                    let tmp_path = loop {
+                        let candidate = target_dir.join(format!(
+                            ".dodo-bcal-tmp-{}-{}.stbcal",
+                            std::process::id(),
+                            self.temp_counter
+                        ));
+                        self.temp_counter += 1;
+                        match fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&candidate)
+                        {
+                            Ok(_) => break candidate,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                            Err(e) => {
+                                return Err(rc_err(
+                                    603,
+                                    format!("could not create temp file in {}: {e}", target_dir.display()),
+                                ));
+                            }
+                        }
+                    };
                     let output = std::process::Command::new("curl")
-                        .args(["-fsSL", "-o"])
+                        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "60", "-o"])
                         .arg(&tmp_path)
                         .arg(&url)
                         .output()
-                        .map_err(|err| rc_err(603, format!("bcal webcopy: failed to run curl for {url}: {err}")))?;
+                        .map_err(|err| {
+                            let _ = fs::remove_file(&tmp_path);
+                            rc_err(603, format!("bcal webcopy: failed to run curl for {url}: {err}"))
+                        })?;
                     if output.status.success() {
                         chosen = Some((cand, url, tmp_path));
                         break;

@@ -97,10 +97,14 @@ pub fn compute_return_value(
             (curr / prev).ln()
         }
         ReturnKind::Annual => {
-            if prev <= 0.0 || curr <= 0.0 {
+            if prev <= 0.0 || curr < 0.0 {
                 return None;
             }
-            (curr / prev).powf(m) - 1.0
+            if curr == 0.0 {
+                -1.0
+            } else {
+                (curr / prev).powf(m) - 1.0
+            }
         }
         ReturnKind::LogAnnual => {
             if prev <= 0.0 || curr <= 0.0 {
@@ -231,10 +235,25 @@ pub(crate) fn sample_mean_cov(rows: &[Vec<f64>], ddof: usize) -> (Vec<f64>, Vec<
 /// Shared by `finportfolio` and `ts_models`.
 pub(crate) fn bfgs_minimize<F, G>(
     x0: &[f64],
+    f: F,
+    g: G,
+    max_iter: usize,
+    tol: f64,
+) -> (Vec<f64>, f64, bool)
+where
+    F: FnMut(&[f64]) -> f64,
+    G: FnMut(&[f64]) -> Vec<f64>,
+{
+    bfgs_minimize_logged(x0, f, g, max_iter, tol, None)
+}
+
+pub(crate) fn bfgs_minimize_logged<F, G>(
+    x0: &[f64],
     mut f: F,
     mut g: G,
     max_iter: usize,
     tol: f64,
+    mut trace: Option<&mut Vec<f64>>,
 ) -> (Vec<f64>, f64, bool)
 where
     F: FnMut(&[f64]) -> f64,
@@ -244,6 +263,9 @@ where
     let mut x = x0.to_vec();
     let mut fx = f(&x);
     let mut gx = g(&x);
+    if let Some(ref mut tr) = trace {
+        tr.push(fx);
+    }
     if n == 0 {
         return (x, fx, true);
     }
@@ -318,6 +340,9 @@ where
         x = x_new;
         fx = f_new;
         gx = g_new;
+        if let Some(ref mut tr) = trace {
+            tr.push(fx);
+        }
         if sy > 1e-14 && sy.is_finite() {
             let rho = 1.0 / sy;
             let hy = mat_vec(&h_inv, &y);
@@ -647,17 +672,16 @@ pub fn compute_portfolio(
                     (1..k).map(|j| -w[j] * (gw[j] - avg)).collect()
                 };
                 let u0 = vec![0.0; k.saturating_sub(1)];
-                let init_val = -neg_obj(&u0);
-                iter_log.push(format!(
-                    "Iteration 0: Penalized Sharpe ratio = {}",
-                    fmt_iter_num(init_val)
-                ));
-                let (u_opt, f_min, conv) = bfgs_minimize(&u0, neg_obj, neg_grad, max_iter.max(500), tol.min(1e-10));
+                let mut trace = Vec::new();
+                let (u_opt, _f_min, conv) =
+                    bfgs_minimize_logged(&u0, neg_obj, neg_grad, max_iter, tol, Some(&mut trace));
                 converged = conv;
-                iter_log.push(format!(
-                    "Iteration 1: Penalized Sharpe ratio = {}",
-                    fmt_iter_num(-f_min)
-                ));
+                for (it, &fv) in trace.iter().enumerate() {
+                    iter_log.push(format!(
+                        "Iteration {it}: Penalized Sharpe ratio = {}",
+                        fmt_iter_num(-fv)
+                    ));
+                }
                 softmax(&u_opt)
             }
         }
@@ -849,6 +873,13 @@ pub struct FinSummAssetStats {
     pub beta: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinWeightKind {
+    None,
+    Aweight,
+    Fweight,
+}
+
 #[derive(Debug, Clone)]
 pub struct FinSummDetailResult {
     pub stats_per_asset: Vec<FinSummAssetStats>,
@@ -856,6 +887,7 @@ pub struct FinSummDetailResult {
     pub b: Vec<f64>,
     pub v: Vec<Vec<f64>>,
     pub labels: Vec<(String, String)>, // (eqname=varname, stat_name)
+    pub n_obs: f64,
     pub n_clust: Option<usize>,
     pub hac_lag: Option<usize>,
 }
@@ -881,6 +913,7 @@ pub fn compute_finsummarize(
     bench: Option<&[f64]>,
     adjust_bench: bool,
     weights: Option<&[f64]>,
+    weight_kind: FinWeightKind,
     nodfk: bool,
     stat_flags: &[&str], // subset of ["sharpe", "treynor", "jensen", "beta"]
     vce: &FinVceSpec,
@@ -891,16 +924,30 @@ pub fn compute_finsummarize(
         return Err("insufficient observations".to_string());
     }
     let k = var_names.len();
-    let w_raw: Vec<f64> = match weights {
-        Some(ws) => ws.to_vec(),
-        None => vec![1.0; n],
+    let w_raw: Vec<f64> = match (weight_kind, weights) {
+        (FinWeightKind::None, _) | (_, None) => vec![1.0; n],
+        (_, Some(ws)) => ws.to_vec(),
     };
     let w_sum: f64 = w_raw.iter().sum();
-    if w_sum <= 0.0 {
+    if w_sum <= 0.0 || !w_sum.is_finite() {
         return Err("weights must sum to a positive value".to_string());
     }
     let nf = n as f64;
-    let c_df = if nodfk || n <= 1 { 1.0 } else { w_sum / (w_sum - 1.0) };
+    let (n_eff, w_scale): (f64, Vec<f64>) = match weight_kind {
+        FinWeightKind::None => (nf, vec![1.0; n]),
+        FinWeightKind::Aweight => (nf, w_raw.iter().map(|&wt| wt * nf / w_sum).collect()),
+        FinWeightKind::Fweight => {
+            if w_sum < 2.0 {
+                return Err("insufficient observations".to_string());
+            }
+            (w_sum, vec![1.0; n])
+        }
+    };
+    let c_df = if nodfk || n_eff <= 1.0 {
+        1.0
+    } else {
+        n_eff / (n_eff - 1.0)
+    };
     // Weighted mean and weighted variance matching summarize / detail
     let wmean = |v: &[f64]| -> f64 {
         v.iter().zip(w_raw.iter()).map(|(x, w)| x * w).sum::<f64>() / w_sum
@@ -974,7 +1021,6 @@ pub fn compute_finsummarize(
         let sd_e = var_e.max(0.0).sqrt();
         let sharpe = if sd_e > 0.0 { mu_e / sd_e } else { f64::NAN };
 
-        let w_scale: Vec<f64> = w_raw.iter().map(|&wt| wt * nf / w_sum).collect();
         let psi_mu: Vec<f64> = (0..n).map(|t| w_scale[t] * (y[t] - mu)).collect();
         let psi_sd: Vec<f64> = (0..n)
             .map(|t| {
@@ -1085,18 +1131,20 @@ pub fn compute_finsummarize(
         }
     }
 
-    let scale = 1.0 / (nf * nf);
+    let scale = 1.0 / (n_eff * n_eff);
     let mut n_clust = None;
     let mut hac_lag = None;
     let mut v_mat = vec![vec![0.0; p_dim]; p_dim];
+    let is_fw = matches!(weight_kind, FinWeightKind::Fweight);
     match vce {
         FinVceSpec::Cluster(_) => {
             let cids = cluster_ids.ok_or("cluster variable missing")?;
             let mut groups: std::collections::BTreeMap<&str, Vec<f64>> = std::collections::BTreeMap::new();
             for (t, cid) in cids.iter().enumerate() {
+                let wt = if is_fw { w_raw[t] } else { 1.0 };
                 let entry = groups.entry(cid.as_str()).or_insert_with(|| vec![0.0; p_dim]);
                 for a in 0..p_dim {
-                    entry[a] += scores[t][a];
+                    entry[a] += wt * scores[t][a];
                 }
             }
             n_clust = Some(groups.len());
@@ -1114,7 +1162,27 @@ pub fn compute_finsummarize(
             }
         }
         FinVceSpec::Hac { kernel, lag, opt_nw, opt_tune } => {
-            let (meat, used_lag) = compute_hac_meat(&scores, *kernel, *lag, *opt_nw, *opt_tune);
+            let hac_scores: Vec<Vec<f64>> = if is_fw {
+                scores
+                    .iter()
+                    .enumerate()
+                    .map(|(t, row)| row.iter().map(|&v| v * w_raw[t]).collect())
+                    .collect()
+            } else {
+                scores.clone()
+            };
+            let (mut meat, used_lag) = compute_hac_meat(&hac_scores, *kernel, *lag, *opt_nw, *opt_tune);
+            if is_fw {
+                // Replace quadratic w_t^2 lag-0 term with linear w_t replication term.
+                for (t, row) in scores.iter().enumerate() {
+                    let diff_w = w_raw[t] - w_raw[t] * w_raw[t];
+                    for a in 0..p_dim {
+                        for b in 0..p_dim {
+                            meat[a][b] += diff_w * row[a] * row[b];
+                        }
+                    }
+                }
+            }
             hac_lag = Some(used_lag);
             for a in 0..p_dim {
                 for b in 0..p_dim {
@@ -1123,9 +1191,10 @@ pub fn compute_finsummarize(
             }
         }
         FinVceSpec::Robust | FinVceSpec::Unadjusted => {
-            for row in &scores {
+            for (t, row) in scores.iter().enumerate() {
+                let wt = if is_fw { w_raw[t] } else { 1.0 };
                 for a in 0..p_dim {
-                    let ra = row[a];
+                    let ra = wt * row[a];
                     for b in 0..p_dim {
                         v_mat[a][b] += ra * row[b];
                     }
@@ -1144,6 +1213,7 @@ pub fn compute_finsummarize(
         b: b_vec,
         v: v_mat,
         labels,
+        n_obs: n_eff,
         n_clust,
         hac_lag,
     })
@@ -1387,14 +1457,18 @@ pub fn compute_grstest(capm: &CapmResult, finite: bool) -> Result<GrsResult, Str
             p: pval,
         })
     } else {
-        if t <= k + m || m == 0 {
+        if t <= k + m {
             return Err("insufficient degrees of freedom for finite-sample GRS test".to_string());
         }
         let tf = t as f64;
-        // Factor mean and population covariance Omega = (1/T) sum (x_t - xbar)(x_t - xbar)'
-        let (xbar, omega) = sample_mean_cov(&capm.factors, 0);
-        let om_inv = invert_matrix(&omega)?;
-        let factor_term = 1.0 + quad_form(&xbar, &om_inv);
+        let factor_term = if m == 0 {
+            1.0
+        } else {
+            // Factor mean and population covariance Omega = (1/T) sum (x_t - xbar)(x_t - xbar)'
+            let (xbar, omega) = sample_mean_cov(&capm.factors, 0);
+            let om_inv = invert_matrix(&omega)?;
+            1.0 + quad_form(&xbar, &om_inv)
+        };
         // Verified against Stata 19 output: Sigma_hat divisor is (T - M - 1), NOT (T - K - 1).
         let denom_sig = (t - m - 1) as f64;
         let mut sig = vec![vec![0.0; k]; k];
@@ -1660,10 +1734,10 @@ pub fn std_ged_quantile(p: f64, nu: f64) -> f64 {
     let lam = log_lam.exp();
     let a = 1.0 / nu;
     if p < 0.5 {
-        let q = crate::distributions::inv_gammap(a, 1.0 - 2.0 * p).unwrap_or(0.0);
+        let q = crate::distributions::inv_gammap(a, 1.0 - 2.0 * p).unwrap_or(f64::NAN);
         -lam * (2.0 * q).powf(1.0 / nu)
     } else if p > 0.5 {
-        let q = crate::distributions::inv_gammap(a, 2.0 * p - 1.0).unwrap_or(0.0);
+        let q = crate::distributions::inv_gammap(a, 2.0 * p - 1.0).unwrap_or(f64::NAN);
         lam * (2.0 * q).powf(1.0 / nu)
     } else {
         0.0

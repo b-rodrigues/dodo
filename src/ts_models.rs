@@ -163,26 +163,57 @@ fn kalman_arma_eval(
     let r = p.max(q + 1).max(1);
 
     let mut w = Vec::with_capacity(n);
+    let mut means = Vec::with_capacity(n);
+    let mut n_valid = 0usize;
     for t in 0..n {
         let mut mean_t = mu;
+        let mut ok = y[t].is_finite() && mean_t.is_finite();
         for (j, &bj) in exog_betas.iter().enumerate() {
-            mean_t += exog[t][j] * bj;
+            let xtj = exog[t][j];
+            if !xtj.is_finite() {
+                ok = false;
+                break;
+            }
+            mean_t += xtj * bj;
         }
-        w.push(y[t] - mean_t);
+        means.push(if ok || exog_betas.iter().enumerate().all(|(j, _)| exog[t][j].is_finite()) {
+            mean_t
+        } else {
+            f64::NAN
+        });
+        if ok {
+            w.push(y[t] - mean_t);
+            n_valid += 1;
+        } else {
+            w.push(f64::NAN);
+        }
+    }
+    if n_valid == 0 {
+        return None;
     }
 
     // Special fast path for pure white noise (p == 0, q == 0)
     if p == 0 && q == 0 {
         let s2 = sigma_override
             .map(|s| s * s)
-            .unwrap_or_else(|| w.iter().map(|&v| v * v).sum::<f64>() / (n as f64));
+            .unwrap_or_else(|| {
+                w.iter()
+                    .filter(|v| v.is_finite())
+                    .map(|&v| v * v)
+                    .sum::<f64>()
+                    / (n_valid as f64)
+            });
         if s2 <= 0.0 || !s2.is_finite() {
             return None;
         }
         let c0 = -0.5 * ((2.0 * std::f64::consts::PI).ln() + s2.ln());
-        let ll_obs: Vec<f64> = w.iter().map(|&v| c0 - 0.5 * v * v / s2).collect();
+        let ll_obs: Vec<f64> = w
+            .iter()
+            .filter(|v| v.is_finite())
+            .map(|&v| c0 - 0.5 * v * v / s2)
+            .collect();
         let ll: f64 = ll_obs.iter().sum();
-        let pred_y: Vec<f64> = (0..n).map(|t| y[t] - w[t]).collect();
+        let pred_y: Vec<f64> = means;
         let f_vals = vec![1.0; n];
         let next_mean = mu; // caller adds exog for out-of-sample
         return Some((ll, s2.sqrt(), ll_obs, pred_y, f_vals, next_mean, 1.0));
@@ -214,70 +245,94 @@ fn kalman_arma_eval(
         return None;
     }
 
-    let mut v_arr = Vec::with_capacity(n);
+    let mut obs_vf: Vec<(f64, f64)> = Vec::with_capacity(n_valid);
     let mut f_arr = Vec::with_capacity(n);
     let mut pred_y = Vec::with_capacity(n);
+    let t_tr = mat_transpose(&t_mat);
 
     for t in 0..n {
         let w_hat = state[0];
-        let vt = w[t] - w_hat;
         let ft = p_cov[0][0];
         if ft <= 1e-14 || !ft.is_finite() {
             return None;
         }
-        v_arr.push(vt);
         f_arr.push(ft);
-        pred_y.push((y[t] - w[t]) + w_hat);
+        pred_y.push(if means[t].is_finite() {
+            means[t] + w_hat
+        } else {
+            f64::NAN
+        });
 
-        // Kalman gain K = T * P[:,0] / F_t
-        let p_col0: Vec<f64> = (0..r).map(|i| p_cov[i][0]).collect();
-        let tp0 = mat_vec(&t_mat, &p_col0);
-        let k_gain: Vec<f64> = tp0.iter().map(|&val| val / ft).collect();
+        if w[t].is_finite() {
+            let vt = w[t] - w_hat;
+            obs_vf.push((vt, ft));
 
-        // Updated predicted state: a_{t+1|t} = T * a_{t|t-1} + K * v_t
-        let ta = mat_vec(&t_mat, &state);
-        for i in 0..r {
-            state[i] = ta[i] + k_gain[i] * vt;
-        }
+            // Kalman gain K = T * P[:,0] / F_t
+            let p_col0: Vec<f64> = (0..r).map(|i| p_cov[i][0]).collect();
+            let tp0 = mat_vec(&t_mat, &p_col0);
+            let k_gain: Vec<f64> = tp0.iter().map(|&val| val / ft).collect();
 
-        // Updated covariance: P_{t+1|t} = T * P * T' + R*R' - K * F_t * K'
-        // Compute (P_upd = P - p_col0 * p_col0' / F_t), then T * P_upd * T' + R*R'
-        let mut p_upd = vec![vec![0.0; r]; r];
-        for i in 0..r {
-            for j in 0..r {
-                p_upd[i][j] = p_cov[i][j] - p_col0[i] * p_col0[j] / ft;
+            // Updated predicted state: a_{t+1|t} = T * a_{t|t-1} + K * v_t
+            let ta = mat_vec(&t_mat, &state);
+            for i in 0..r {
+                state[i] = ta[i] + k_gain[i] * vt;
             }
-        }
-        let tp = mat_mul(&t_mat, &p_upd);
-        let t_tr = mat_transpose(&t_mat);
-        let mut p_next = mat_mul(&tp, &t_tr);
-        for i in 0..r {
-            for j in 0..r {
-                p_next[i][j] += rrt[i][j];
+
+            // Updated covariance: P_{t+1|t} = T * (P - p_col0 * p_col0' / F_t) * T' + R*R'
+            let mut p_upd = vec![vec![0.0; r]; r];
+            for i in 0..r {
+                for j in 0..r {
+                    p_upd[i][j] = p_cov[i][j] - p_col0[i] * p_col0[j] / ft;
+                }
             }
-        }
-        for i in 0..r {
-            for j in i + 1..r {
-                let avg = 0.5 * (p_next[i][j] + p_next[j][i]);
-                p_next[i][j] = avg;
-                p_next[j][i] = avg;
+            let tp = mat_mul(&t_mat, &p_upd);
+            let mut p_next = mat_mul(&tp, &t_tr);
+            for i in 0..r {
+                for j in 0..r {
+                    p_next[i][j] += rrt[i][j];
+                }
             }
+            for i in 0..r {
+                for j in i + 1..r {
+                    let avg = 0.5 * (p_next[i][j] + p_next[j][i]);
+                    p_next[i][j] = avg;
+                    p_next[j][i] = avg;
+                }
+            }
+            p_cov = p_next;
+        } else {
+            // Gap / missing observation: pure Kalman time prediction step
+            state = mat_vec(&t_mat, &state);
+            let tp = mat_mul(&t_mat, &p_cov);
+            let mut p_next = mat_mul(&tp, &t_tr);
+            for i in 0..r {
+                for j in 0..r {
+                    p_next[i][j] += rrt[i][j];
+                }
+            }
+            for i in 0..r {
+                for j in i + 1..r {
+                    let avg = 0.5 * (p_next[i][j] + p_next[j][i]);
+                    p_next[i][j] = avg;
+                    p_next[j][i] = avg;
+                }
+            }
+            p_cov = p_next;
         }
-        p_cov = p_next;
     }
 
-    let nf = n as f64;
+    let nf = n_valid as f64;
     let s2 = sigma_override
         .map(|s| s * s)
-        .unwrap_or_else(|| (0..n).map(|t| v_arr[t] * v_arr[t] / f_arr[t]).sum::<f64>() / nf);
+        .unwrap_or_else(|| obs_vf.iter().map(|&(vt, ft)| vt * vt / ft).sum::<f64>() / nf);
     if s2 <= 0.0 || !s2.is_finite() {
         return None;
     }
     let ln2pi = (2.0 * std::f64::consts::PI).ln();
-    let mut ll_obs = Vec::with_capacity(n);
+    let mut ll_obs = Vec::with_capacity(n_valid);
     let mut ll = 0.0;
-    for t in 0..n {
-        let lt = -0.5 * (ln2pi + s2.ln() + f_arr[t].ln() + (v_arr[t] * v_arr[t]) / (s2 * f_arr[t]));
+    for &(vt, ft) in &obs_vf {
+        let lt = -0.5 * (ln2pi + s2.ln() + ft.ln() + (vt * vt) / (s2 * ft));
         ll_obs.push(lt);
         ll += lt;
     }
@@ -333,10 +388,14 @@ pub fn fit_arima(
     max_iter: usize,
 ) -> Result<ArimaFit, String> {
     let n = y.len();
-    if n < 3 {
+    let n_exog = exog_names.len();
+    let valid_idx: Vec<usize> = (0..n)
+        .filter(|&t| y[t].is_finite() && (0..n_exog).all(|j| exog[t][j].is_finite()))
+        .collect();
+    let n_valid = valid_idx.len();
+    if n_valid < 3 {
         return Err("insufficient observations for arima".to_string());
     }
-    let n_exog = exog_names.len();
     let n_ar = ar_lags.len();
     let n_ma = ma_lags.len();
     let is_dense_ar = ar_lags.iter().enumerate().all(|(i, &l)| l == i + 1);
@@ -345,49 +404,60 @@ pub fn fit_arima(
     // OLS initial values for mu / exog
     let (init_mu, init_exog) = if n_exog == 0 {
         let mu = if has_const {
-            y.iter().sum::<f64>() / (n as f64)
+            valid_idx.iter().map(|&t| y[t]).sum::<f64>() / (n_valid as f64)
         } else {
             0.0
         };
         (mu, Vec::new())
     } else {
-        let _p_ols = n_exog + usize::from(has_const);
-        let mut x_ols = Vec::with_capacity(n);
-        for t in 0..n {
+        let mut x_ols = Vec::with_capacity(n_valid);
+        let mut y_ols = Vec::with_capacity(n_valid);
+        for &t in &valid_idx {
             let mut row = exog[t].clone();
             if has_const {
                 row.push(1.0);
             }
             x_ols.push(row);
+            y_ols.push(y[t]);
         }
-        let (beta, _, _) = crate::regression::solve_ols_qr(x_ols, y.to_vec());
+        let (beta, _, _) = crate::regression::solve_ols_qr(x_ols, y_ols);
         let mu = if has_const { beta[n_exog] } else { 0.0 };
         (mu, beta[..n_exog].to_vec())
     };
 
-    // Initial AR coefficients from OLS autoregression on residuals when possible.
+    // Initial AR coefficients from OLS autoregression on finite residual pairs.
     let mut init_ar = vec![0.0; n_ar];
     if n_ar > 0 {
         let max_l = *ar_lags.iter().max().unwrap();
-        if n > max_l + n_ar + 2 {
-            let mut x_ar = Vec::new();
-            let mut y_ar = Vec::new();
-            for t in max_l..n {
-                let mut cur_mean = init_mu;
+        let mut x_ar = Vec::new();
+        let mut y_ar = Vec::new();
+        for t in max_l..n {
+            if !y[t].is_finite() || !(0..n_exog).all(|j| exog[t][j].is_finite()) {
+                continue;
+            }
+            let mut cur_mean = init_mu;
+            for j in 0..n_exog {
+                cur_mean += exog[t][j] * init_exog[j];
+            }
+            let mut row = Vec::with_capacity(n_ar);
+            let mut ok = true;
+            for &lag in ar_lags {
+                if !y[t - lag].is_finite() || !(0..n_exog).all(|j| exog[t - lag][j].is_finite()) {
+                    ok = false;
+                    break;
+                }
+                let mut lm = init_mu;
                 for j in 0..n_exog {
-                    cur_mean += exog[t][j] * init_exog[j];
+                    lm += exog[t - lag][j] * init_exog[j];
                 }
-                let mut row = Vec::with_capacity(n_ar);
-                for &lag in ar_lags {
-                    let mut lm = init_mu;
-                    for j in 0..n_exog {
-                        lm += exog[t - lag][j] * init_exog[j];
-                    }
-                    row.push(y[t - lag] - lm);
-                }
+                row.push(y[t - lag] - lm);
+            }
+            if ok {
                 x_ar.push(row);
                 y_ar.push(y[t] - cur_mean);
             }
+        }
+        if y_ar.len() > n_ar + 2 {
             let (b_ar, _, _) = crate::regression::solve_ols_qr(x_ar, y_ar);
             if b_ar.iter().all(|v| v.is_finite()) {
                 init_ar = b_ar;
@@ -470,14 +540,14 @@ pub fn fit_arima(
     let p_opt = if p0.is_empty() {
         p0
     } else {
-        let (opt1, f1, _) = bfgs_minimize(&p0, nll, |x| numerical_grad(&nll, x), max_iter.max(200), 1e-8);
+        let (opt1, f1, _) = bfgs_minimize(&p0, nll, |x| numerical_grad(&nll, x), max_iter, 1e-8);
         if n_ma > 0 {
             // Try a second start with small nonzero MA coefficients to avoid flat regions
             let mut p_alt = p0.clone();
             for j in 0..n_ma {
                 p_alt[n_mean + n_ar + j] = 0.2 * if j % 2 == 0 { 1.0 } else { -1.0 };
             }
-            let (opt2, f2, _) = bfgs_minimize(&p_alt, nll, |x| numerical_grad(&nll, x), max_iter.max(200), 1e-8);
+            let (opt2, f2, _) = bfgs_minimize(&p_alt, nll, |x| numerical_grad(&nll, x), max_iter, 1e-8);
             if f2 < f1 { opt2 } else { opt1 }
         } else {
             opt1
@@ -541,7 +611,7 @@ pub fn fit_arima(
     };
 
     // OPG covariance: V = (sum_t g_t g_t')^{-1}
-    let mut g_obs = vec![vec![0.0; k_params]; n];
+    let mut g_obs = vec![vec![0.0; k_params]; n_valid];
     let mut bp = b.clone();
     let mut bm = b.clone();
     for j in 0..k_params {
@@ -551,8 +621,10 @@ pub fn fit_arima(
         let lp = eval_obs_nat(&bp);
         let lm = eval_obs_nat(&bm);
         if let (Some(vp), Some(vm)) = (lp, lm) {
-            for t in 0..n {
-                g_obs[t][j] = (vp[t] - vm[t]) / (2.0 * h);
+            if vp.len() == n_valid && vm.len() == n_valid {
+                for t in 0..n_valid {
+                    g_obs[t][j] = (vp[t] - vm[t]) / (2.0 * h);
+                }
             }
         }
         bp[j] = b[j];
@@ -607,7 +679,7 @@ pub fn fit_arima(
         ma_coefs,
         sigma,
         ll,
-        n_obs: n,
+        n_obs: n_valid,
         k_params,
         df_m,
         wald_chi2,
@@ -720,6 +792,63 @@ pub struct ArimaSocRow {
     pub hqic: f64,
 }
 
+/// Difference a regular-grid time series `d` times (`d >= 0`).
+pub fn diff_grid(vals: &[f64], d: usize) -> Vec<f64> {
+    let mut cur = vals.to_vec();
+    for _ in 0..d {
+        let mut next = vec![f64::NAN; cur.len()];
+        for t in 1..cur.len() {
+            if cur[t].is_finite() && cur[t - 1].is_finite() {
+                next[t] = cur[t] - cur[t - 1];
+            }
+        }
+        cur = next;
+    }
+    cur
+}
+
+/// Integrate `d`-th differenced predictions back to the level scale of `y_level`.
+/// Uses observed `y_level` when finite and previously predicted levels otherwise.
+pub fn integrate_grid(diff_preds: &[f64], y_level: &[f64], d: usize) -> Vec<f64> {
+    if d == 0 {
+        return diff_preds.to_vec();
+    }
+    let n = diff_preds.len().min(y_level.len());
+    let mut coeffs = Vec::with_capacity(d);
+    let mut binom = 1.0_f64;
+    for j in 1..=d {
+        binom = binom * ((d - j + 1) as f64) / (j as f64);
+        let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+        coeffs.push(sign * binom);
+    }
+    let mut out = vec![f64::NAN; n];
+    for t in d..n {
+        let dp = diff_preds[t];
+        if !dp.is_finite() {
+            continue;
+        }
+        let mut adj = 0.0_f64;
+        let mut ok = true;
+        for (idx, &c) in coeffs.iter().enumerate() {
+            let j = idx + 1;
+            let prev = if y_level[t - j].is_finite() {
+                y_level[t - j]
+            } else {
+                out[t - j]
+            };
+            if !prev.is_finite() {
+                ok = false;
+                break;
+            }
+            adj += c * prev;
+        }
+        if ok {
+            out[t] = dp - adj;
+        }
+    }
+    out
+}
+
 pub fn compute_arimasoc(
     depvar: &str,
     y: &[f64],
@@ -730,15 +859,15 @@ pub fn compute_arimasoc(
     n_override: Option<usize>,
     has_const: bool,
 ) -> Result<Vec<ArimaSocRow>, String> {
-    let n_ic = n_override.unwrap_or(y.len()) as f64;
-    let ln_n = n_ic.ln();
-    let ln_ln_n = ln_n.ln();
     let mut rows = Vec::new();
     for p in 0..=max_ar {
         let ar_lags: Vec<usize> = (1..=p).collect();
         for q in 0..=max_ma {
             let ma_lags: Vec<usize> = (1..=q).collect();
             let fit = fit_arima(depvar, y, exog_names, exog, 0, &ar_lags, &ma_lags, has_const, 300)?;
+            let n_ic = n_override.unwrap_or(fit.n_obs) as f64;
+            let ln_n = n_ic.ln();
+            let ln_ln_n = ln_n.ln();
             let df = fit.k_params;
             let dff = df as f64;
             let aic = -2.0 * fit.ll + 2.0 * dff;
@@ -790,6 +919,7 @@ pub struct ArchFit {
     pub h_in_sample: Vec<f64>,
     pub yhat_next: f64,
     pub h_next: f64,
+    pub s0: f64,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -810,7 +940,7 @@ fn eval_arch(
     dist: ArchDist,
     shape: Option<f64>,
     arch0_fixed: Option<f64>,
-) -> Option<(f64, Vec<f64>, Vec<f64>, Vec<f64>, f64, f64)> {
+) -> Option<(f64, Vec<f64>, Vec<f64>, Vec<f64>, f64, f64, f64)> {
     let n = y.len();
     if omega <= 1e-12 || !omega.is_finite() {
         return None;
@@ -937,7 +1067,7 @@ fn eval_arch(
     if !ll.is_finite() {
         return None;
     }
-    Some((ll, ll_obs, yhat, h, yhat_next, h_next))
+    Some((ll, ll_obs, yhat, h, yhat_next, h_next, s0))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1040,7 +1170,13 @@ pub fn fit_arch(
         if a_sum + g_sum > 1.5 {
             return 1e12;
         }
-        if ar.iter().any(|v| v.abs() > 0.995) || ma.iter().any(|v| v.abs() > 0.995) {
+        let ar_poly = expand_sparse_lags(ar_lags, &ar);
+        if !ar_poly.is_empty() && !is_poly_stationary(&ar_poly) {
+            return 1e12;
+        }
+        let ma_neg: Vec<f64> = ma.iter().map(|v| -v).collect();
+        let ma_poly = expand_sparse_lags(ma_lags, &ma_neg);
+        if !ma_poly.is_empty() && !is_poly_stationary(&ma_poly) {
             return 1e12;
         }
         match eval_arch(
@@ -1086,7 +1222,7 @@ pub fn fit_arch(
                 _ => {}
             }
         }
-        let (opt, val, _) = bfgs_minimize(&p0, nll, |x| numerical_grad(&nll, x), max_iter.max(400), 1e-10);
+        let (opt, val, _) = bfgs_minimize(&p0, nll, |x| numerical_grad(&nll, x), max_iter, 1e-10);
         if val < best_nll {
             best_nll = val;
             best_par = Some(opt);
@@ -1096,7 +1232,7 @@ pub fn fit_arch(
     let (mu, exog_betas, ar_coefs, ma_coefs, arch_coefs, garch_coefs, omega, shape_est) = unpack(&p_opt);
     let shape_final = shape_est.or(fixed_shape);
 
-    let (ll, _ll_obs, yhat_in_sample, h_in_sample, yhat_next, h_next) = eval_arch(
+    let (ll, _ll_obs, yhat_in_sample, h_in_sample, yhat_next, h_next, s0) = eval_arch(
         y, exog, mu, &exog_betas, ar_lags, &ar_coefs, ma_lags, &ma_coefs,
         arch_lags, &arch_coefs, garch_lags, &garch_coefs, omega, dist, shape_final, arch0_fixed,
     )
@@ -1253,26 +1389,35 @@ pub fn fit_arch(
         h_in_sample,
         yhat_next,
         h_next,
+        s0,
     })
 }
 
 /// Predict conditional mean, variance, and residuals from a fitted ARCH model.
 pub fn predict_arch_series(fit: &ArchFit, y_all: &[f64], exog_all: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n = y_all.len();
+    let s0 = if fit.s0.is_finite() && fit.s0 >= 0.0 {
+        fit.s0
+    } else {
+        0.0
+    };
     let mut u = vec![0.0; n];
     let mut e = vec![0.0; n];
+    let mut e_sq = vec![s0; n];
     let mut yhat = vec![f64::NAN; n];
     let mut h = vec![f64::NAN; n];
     let mut resid = vec![f64::NAN; n];
-    let s0 = if fit.h_in_sample.is_empty() {
-        1.0
-    } else {
-        let m = fit.mu;
-        fit.h_in_sample[0] / (1.0 + fit.arch_coefs.iter().sum::<f64>() + fit.garch_coefs.iter().sum::<f64>())
-            .clamp(1e-6, 1e12)
-            .max(0.0 * m)
-    };
+    let mut has_seen_obs = false;
+    let mut t_first = 0usize;
     for t in 0..n {
+        if !has_seen_obs {
+            if !y_all[t].is_finite() {
+                continue;
+            }
+            has_seen_obs = true;
+            t_first = t;
+        }
+        let rel_t = t - t_first;
         let mut m = fit.mu;
         for (j, &bj) in fit.exog_betas.iter().enumerate() {
             if let Some(val) = exog_all.get(t).and_then(|r| r.get(j)) {
@@ -1281,36 +1426,39 @@ pub fn predict_arch_series(fit: &ArchFit, y_all: &[f64], exog_all: &[Vec<f64>]) 
         }
         let mut ar_part = 0.0;
         for (&lag, &phi) in fit.ar_lags.iter().zip(fit.ar_coefs.iter()) {
-            if t >= lag {
+            if rel_t >= lag {
                 ar_part += phi * u[t - lag];
             }
         }
         let mut ma_part = 0.0;
         for (&lag, &theta) in fit.ma_lags.iter().zip(fit.ma_coefs.iter()) {
-            if t >= lag {
+            if rel_t >= lag {
                 ma_part += theta * e[t - lag];
             }
         }
         let yh = m + ar_part + ma_part;
         yhat[t] = yh;
+        let mut ht = fit.omega;
+        for (&lag, &a) in fit.arch_lags.iter().zip(fit.arch_coefs.iter()) {
+            let e2 = if rel_t >= lag { e_sq[t - lag] } else { s0 };
+            ht += a * e2;
+        }
+        for (&lag, &b) in fit.garch_lags.iter().zip(fit.garch_coefs.iter()) {
+            let hp = if rel_t >= lag && h[t - lag].is_finite() { h[t - lag] } else { s0 };
+            ht += b * hp;
+        }
+        let h_val = ht.max(0.0);
+        h[t] = h_val;
         if y_all[t].is_finite() {
             u[t] = y_all[t] - m;
             e[t] = y_all[t] - yh;
             resid[t] = e[t];
+            e_sq[t] = e[t] * e[t];
         } else {
             u[t] = ar_part + ma_part;
             e[t] = 0.0;
+            e_sq[t] = h_val;
         }
-        let mut ht = fit.omega;
-        for (&lag, &a) in fit.arch_lags.iter().zip(fit.arch_coefs.iter()) {
-            let e2 = if t >= lag { e[t - lag] * e[t - lag] } else { s0 };
-            ht += a * e2;
-        }
-        for (&lag, &b) in fit.garch_lags.iter().zip(fit.garch_coefs.iter()) {
-            let hp = if t >= lag && h[t - lag].is_finite() { h[t - lag] } else { s0 };
-            ht += b * hp;
-        }
-        h[t] = ht.max(0.0);
     }
     (yhat, h, resid)
 }
@@ -1449,4 +1597,81 @@ pub fn compute_archlm(resids: &[f64], lags: &[usize]) -> Result<Vec<ArchLmRow>, 
 
 pub fn var_normal_z(p_pct: f64) -> f64 {
     normal_inv_cdf(p_pct / 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predict_arch_series_matches_fit_h_in_sample_with_leading_nan() {
+        let mut y = Vec::with_capacity(120);
+        let mut e_prev = 0.0_f64;
+        for t in 0..120 {
+            let shock = ((t as f64 * 1.7).sin() + 0.5 * (t as f64 * 0.43).cos())
+                * if (20..40).contains(&t) || (70..85).contains(&t) { 2.5 } else { 0.8 };
+            let val = 0.2 + 0.15 * e_prev + shock;
+            e_prev = shock;
+            y.push(val);
+        }
+        let exog = vec![Vec::new(); y.len()];
+        let fit = fit_arch(
+            "y", &y, &[], &exog, true, &[1], &[], &[1], &[1], ArchDist::Normal, None, 400,
+        )
+        .expect("fit_arch succeeds");
+        let (_, h_pred, _) = predict_arch_series(&fit, &y, &exog);
+        for t in 0..y.len() {
+            assert!(
+                (h_pred[t] - fit.h_in_sample[t]).abs() < 1e-12,
+                "mismatch at t={t}: pred={} fit={}",
+                h_pred[t],
+                fit.h_in_sample[t]
+            );
+        }
+
+        // With leading missing observation, h[0] is NaN and h[1..] matches fit.h_in_sample exactly.
+        let mut y_lead = vec![f64::NAN];
+        y_lead.extend_from_slice(&y);
+        let exog_lead = vec![Vec::new(); y_lead.len()];
+        let (_, h_lead, _) = predict_arch_series(&fit, &y_lead, &exog_lead);
+        assert!(h_lead[0].is_nan());
+        for t in 0..y.len() {
+            assert!(
+                (h_lead[t + 1] - fit.h_in_sample[t]).abs() < 1e-12,
+                "leading-NaN mismatch at t={t}: pred={} fit={}",
+                h_lead[t + 1],
+                fit.h_in_sample[t]
+            );
+        }
+    }
+
+    #[test]
+    fn arch_stationarity_poly_allows_ar2_coef_gt_1_and_rejects_unit_root() {
+        assert!(is_poly_stationary(&[1.3, -0.5]));
+        assert!(!is_poly_stationary(&[0.6, 0.6]));
+
+        // Simulate stationary AR(2) with phi1=1.3, phi2=-0.5 using white-noise shocks.
+        let mut rng_state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next_u = || -> f64 {
+            rng_state ^= rng_state << 13;
+            rng_state ^= rng_state >> 7;
+            rng_state ^= rng_state << 17;
+            ((rng_state >> 11) as f64 / ((1u64 << 53) as f64)) - 0.5
+        };
+        let mut y = vec![0.0_f64; 250];
+        for t in 2..250 {
+            let eps = 2.0 * (next_u() + next_u() + next_u()) / 3.0;
+            y[t] = 1.3 * y[t - 1] - 0.5 * y[t - 2] + eps;
+        }
+        let exog = vec![Vec::new(); y.len()];
+        let fit = fit_arch(
+            "y", &y, &[], &exog, true, &[1, 2], &[], &[1], &[], ArchDist::Normal, None, 400,
+        )
+        .expect("fit_arch handles stationary AR(2)");
+        assert!(
+            fit.ar_coefs[0] > 1.1 && fit.ar_coefs[1] < -0.3,
+            "expected AR(2) near [1.3, -0.5], got {:?}",
+            fit.ar_coefs
+        );
+    }
 }

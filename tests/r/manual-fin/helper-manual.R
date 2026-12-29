@@ -639,6 +639,7 @@ oracle_var_arch <- function(x, p = 5, dist = "normal", shape = NULL) {
     ll = -opt$objective,
     par = pr,
     shape = nu,
+    h = em$h[1:T_n],
     hist = mean(em$yhat[1:T_n] + z * sqrt(em$h[1:T_n])),
     onestep = em$yhat[T_n + 1] + z * sqrt(em$h[T_n + 1])
   )

@@ -6770,3 +6770,414 @@ fn bma_enumeration_coefsample_predict_stats_and_graphs_work() {
     assert!(ds.variable_index("hi").is_some());
 }
 
+#[test]
+fn fin_review_stbcal_omit_and_full_months() {
+    let cal_txt = "\
+version 1
+purpose \"Test calendar\"
+dateformat dmy
+range 01jan2021 31dec2023
+omit dayofweek (Sa Su)
+omit date 25dec* and (+1) if dow(Su)
+omit date 25december2021
+omit date 1sept*
+";
+    let cal = crate::expression::parse_stbcal("test", cal_txt, "test.stbcal").expect("parse_stbcal succeeds");
+    let td = |s: &str| -> f64 {
+        let env = crate::expression::EvalEnv::scalar("tester", Path::new("."));
+        match crate::expression::evaluate(&format!("td({s})"), &env).unwrap() {
+            Cell::Number(v) => v,
+            other => panic!("expected numeric td({s}), got {other:?}"),
+        }
+    };
+    // 25 Dec 2023 is a Monday -> must be omitted unconditionally even with `and (+1) if dow(Su)`
+    assert!(!cal.included_days.contains(&td("25dec2023")), "Monday Dec 25 2023 must be omitted");
+    // 25 Dec 2022 is a Sunday -> both Dec 25 and Dec 26 must be omitted
+    assert!(!cal.included_days.contains(&td("25dec2022")));
+    assert!(!cal.included_days.contains(&td("26dec2022")));
+    // Full month name and `sept`
+    assert!(!cal.included_days.contains(&td("25dec2021")));
+    assert!(!cal.included_days.contains(&td("1sep2022")));
+}
+
+#[test]
+fn fin_review_finsummarize_weights_and_validation() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 6\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen y = cond(_n==1, 1, cond(_n==2, 2, cond(_n==3, 4, cond(_n==4, 3, cond(_n==5, 5, 6)))))\n\
+         gen m = cond(_n==1, 1, cond(_n==2, 1.5, cond(_n==3, 2, cond(_n==4, 2.5, cond(_n==5, 3, 4)))))\n\
+         gen double w1 = cond(_n<=3, 0.1, 0.7/3)\n\
+         gen double w2 = w1 * 1000\n\
+         finsummarize y [aw=w1], detail\n\
+         matrix B1 = r(b)\n\
+         matrix V1 = r(V)\n\
+         finsummarize y [aw=w2], detail\n\
+         matrix B2 = r(b)\n\
+         matrix V2 = r(V)\n",
+    )
+    .unwrap();
+    let b1 = it.matrices.get("B1").unwrap();
+    let b2 = it.matrices.get("B2").unwrap();
+    let v1 = it.matrices.get("V1").unwrap();
+    let v2 = it.matrices.get("V2").unwrap();
+    for j in 0..b1.cols {
+        assert!(b1.data[j].is_finite(), "aweight sum=1 produced non-finite b[{j}]");
+        assert!((b1.data[j] - b2.data[j]).abs() < 1e-12, "aweight not scale-invariant in b[{j}]");
+    }
+    for j in 0..v1.data.len() {
+        assert!((v1.data[j] - v2.data[j]).abs() < 1e-12, "aweight not scale-invariant in V[{j}]");
+    }
+
+    // fweight must match replicated observations on N, b, and V (robust and cluster)
+    it.exec_snippet(
+        "clear\n\
+         set obs 4\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen y = cond(_n==1, 1.0, cond(_n==2, 2.0, cond(_n==3, 4.0, 5.0)))\n\
+         gen g = cond(_n<=2, 1, 2)\n\
+         gen fw = cond(_n==1, 2, cond(_n==2, 1, cond(_n==3, 3, 2)))\n\
+         finsummarize y [fw=fw], detail post\n\
+         scalar N_FW = e(N)\n\
+         matrix B_FW = e(b)\n\
+         matrix V_FW = e(V)\n\
+         finsummarize y [fw=fw], detail vce(cluster g)\n\
+         matrix VC_FW = r(V)\n\
+         expand fw\n\
+         replace t = _n\n\
+         tsset t\n\
+         finsummarize y, detail post\n\
+         scalar N_REP = e(N)\n\
+         matrix B_REP = e(b)\n\
+         matrix V_REP = e(V)\n\
+         finsummarize y, detail vce(cluster g)\n\
+         matrix VC_REP = r(V)\n",
+    )
+    .unwrap();
+    assert_eq!(it.scalars.get("N_FW").and_then(Cell::as_number), Some(8.0));
+    assert_eq!(it.scalars.get("N_REP").and_then(Cell::as_number), Some(8.0));
+    let b_fw = it.matrices.get("B_FW").unwrap();
+    let b_rep = it.matrices.get("B_REP").unwrap();
+    let v_fw = it.matrices.get("V_FW").unwrap();
+    let v_rep = it.matrices.get("V_REP").unwrap();
+    let vc_fw = it.matrices.get("VC_FW").unwrap();
+    let vc_rep = it.matrices.get("VC_REP").unwrap();
+    for j in 0..b_fw.cols {
+        assert!((b_fw.data[j] - b_rep.data[j]).abs() < 1e-10);
+    }
+    for j in 0..v_fw.data.len() {
+        assert!((v_fw.data[j] - v_rep.data[j]).abs() < 1e-10);
+        assert!((vc_fw.data[j] - vc_rep.data[j]).abs() < 1e-10);
+    }
+
+    // Error checks: pw/iw r(101), non-integer fw r(401), vce(unadjusted) r(198), benchmark(, adjust) without rfrate() r(198)
+    it.exec_snippet("gen bad_fw = 1.5").unwrap();
+    assert!(it.exec_snippet("finsummarize y [pw=fw]").unwrap_err().contains("101"));
+    assert!(it.exec_snippet("finsummarize y [fw=bad_fw]").unwrap_err().contains("401"));
+    assert!(it.exec_snippet("finsummarize y, detail vce(unadjusted)").unwrap_err().contains("198"));
+    assert!(it.exec_snippet("finsummarize y, benchmark(y, adjust)").unwrap_err().contains("198"));
+}
+
+#[test]
+fn fin_review_tdelta_panel_and_gaps() {
+    let mut it = fuzz_interpreter();
+    // delta(2) persists across intervening r-class command (summarize)
+    it.exec_snippet(
+        "clear\n\
+         set obs 6\n\
+         gen t = _n * 2\n\
+         gen y = t * 10\n\
+         tsset t, delta(2)\n\
+         summarize y\n\
+         finreturns y, simple(ry) nopreview\n\
+         list t L.y in 1/3\n\
+         tsreport\n",
+    )
+    .unwrap();
+    let ds = it.dataset.as_ref().unwrap();
+    let ry_col = ds.variable_index("ry").unwrap();
+    assert!(ds.rows[0][ry_col].as_number().is_none());
+    assert!((ds.rows[1][ry_col].as_number().unwrap() - 1.0).abs() < 1e-12); // (40-20)/20
+    assert_eq!(it.r_results.get("N_gaps").and_then(|c| c.as_number()), Some(0.0));
+
+    // Panel list L.y must not collide across panels, and [FIN] rejects panel data with r(451)
+    let mut itp = fuzz_interpreter();
+    itp.exec_snippet(
+        "clear\n\
+         set obs 6\n\
+         gen id = cond(_n<=3, 1, 2)\n\
+         gen t = mod(_n-1, 3) + 1\n\
+         gen y = id * 100 + t\n\
+         xtset id t\n",
+    )
+    .unwrap();
+    let d_p = itp.dataset.as_ref().unwrap();
+    let (_, _, ly) = super::fin_cmds::eval_var_or_ts_col(d_p, "t", Some("id"), 1.0, "L.y").unwrap();
+    assert_eq!(ly[0], None);
+    assert_eq!(ly[1], Some(101.0));
+    assert_eq!(ly[3], None); // panel 2 t=1 must NOT pull from panel 1 t=1
+    assert_eq!(ly[4], Some(201.0));
+    assert!(itp.exec_snippet("finreturns y, simple(ry) nopreview").unwrap_err().contains("451"));
+
+    // Gapped time series: arima handles gap via Kalman step; arch & finvalrisk ewma/arch reject gaps with r(498)
+    let mut itg = fuzz_interpreter();
+    itg.exec_snippet(
+        "clear\n\
+         set obs 30\n\
+         gen t = _n\n\
+         gen y = sin(_n * 0.6) + 0.3 * cos(_n * 1.1)\n\
+         drop if t == 10\n\
+         tsset t\n\
+         arima y, ar(1) nolog\n",
+    )
+    .unwrap();
+    assert_eq!(itg.e_results.get("N").and_then(|c| c.as_number()), Some(29.0));
+    let ll_gapped = itg.e_results.get("ll").and_then(|c| c.as_number()).unwrap();
+    itg.exec_snippet("capture arch y, arch(1) nolog\n").unwrap();
+    assert!(itg.exec_snippet("arch y, arch(1) nolog").unwrap_err().contains("498"));
+    assert!(itg.exec_snippet("finvalrisk y, model(ewma)").unwrap_err().contains("498"));
+    assert!(itg.exec_snippet("finvalrisk y, model(arch, arch(1))").unwrap_err().contains("498"));
+    // Verify gap-collapsed series gives a different log-likelihood than the gapped Kalman fit
+    itg.exec_snippet(
+        "replace t = _n\n\
+         tsset t\n\
+         arima y, ar(1) nolog\n",
+    )
+    .unwrap();
+    let ll_dense = itg.e_results.get("ll").and_then(|c| c.as_number()).unwrap();
+    assert!((ll_gapped - ll_dense).abs() > 1e-6);
+}
+
+#[test]
+fn fin_review_arima_diff_predict_sigma_ci_and_var_esample() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 60\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen double x = sin(_n * 0.25) + 0.1 * _n\n\
+         gen double y = 2.0 * x + 0.05 * _n + cos(_n * 0.4)\n\
+         arima y x, arima(1,1,1) nolog\n\
+         matrix RT = r(table)\n\
+         predict double yhat\n\
+         predict double rhat, residuals\n\
+         estat summarize\n\
+         matrix ES = r(stats)\n",
+    )
+    .unwrap();
+    assert_eq!(it.e_results.get("depvar").and_then(|c| match c { Cell::String(s) => Some(s.as_str()), _ => None }), Some("y"));
+    let rt = it.matrices.get("RT").unwrap();
+    let sig_j = rt.col_names.iter().position(|c| c == "sigma").unwrap();
+    let ll_sig = rt.get(4, sig_j);
+    let p_sig = rt.get(3, sig_j);
+    let z_sig = rt.get(2, sig_j);
+    assert!(ll_sig >= 0.0, "/sigma CI lower bound must be truncated at 0, got {ll_sig}");
+    let one_sided_p = 1.0 - crate::regression::normal_cdf(z_sig.abs());
+    assert!((p_sig - one_sided_p).abs() < 1e-12, "/sigma p-value should be one-sided");
+
+    // On level scale, y[t] - yhat[t] == rhat[t]
+    let ds = it.dataset.as_ref().unwrap();
+    let yc = ds.variable_index("y").unwrap();
+    let yhc = ds.variable_index("yhat").unwrap();
+    let rc = ds.variable_index("rhat").unwrap();
+    for r in 2..ds.row_count() {
+        let diff = (ds.rows[r][yc].as_number().unwrap() - ds.rows[r][yhc].as_number().unwrap())
+            - ds.rows[r][rc].as_number().unwrap();
+        assert!(diff.abs() < 1e-10, "level prediction mismatch at row {r}: {diff}");
+    }
+    // estat summarize after arima populates r(stats) and excludes /sigma
+    let es = it.matrices.get("ES").unwrap();
+    assert!(es.row_names.iter().any(|n| n == "y"));
+    assert!(!es.row_names.iter().any(|n| n == "sigma"));
+
+    // var populates e(sample) and estat summarize works after var
+    it.exec_snippet(
+        "var y x, lags(1/2)\n\
+         estat summarize\n\
+         matrix VS = r(stats)\n",
+    )
+    .unwrap();
+    let e_samp = it.e_sample.as_ref().expect("var sets e(sample)");
+    assert_eq!(e_samp.iter().filter(|&&b| b).count(), 58);
+    assert_eq!(it.matrices.get("VS").unwrap().cols, 4);
+}
+
+#[test]
+fn fin_review_estimates_roundtrip_capm_and_arch() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 40\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen m = sin(_n * 0.5) + 0.2 * cos(_n * 1.1)\n\
+         gen y1 = 0.01 + 1.2 * m + 0.3 * sin(_n * 1.7)\n\
+         gen y2 = -0.02 + 0.8 * m + 0.25 * cos(_n * 1.3)\n\
+         finregress capm y1 y2 = m\n\
+         estimates store m_capm\n\
+         arch y1, arch(1) garch(1) nolog\n\
+         estimates store m_arch\n\
+         estimates restore m_capm\n\
+         estat grstest, finite\n\
+         predict p_capm\n\
+         estimates restore m_arch\n\
+         predict h_arch, variance\n",
+    )
+    .unwrap();
+    assert!(it.last_capm.is_none(), "restoring arch should clear stale last_capm");
+    assert!(it.last_arch.is_some());
+    let ds = it.dataset.as_ref().unwrap();
+    assert!(ds.variable_index("p_capm").is_some());
+    assert!(ds.variable_index("h_arch").is_some());
+}
+
+#[test]
+fn fin_review_capm_mixed_ts_fv_adjust_and_intercept_only() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 40\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen rf = 0.1\n\
+         gen f1 = sin(_n * 0.5)\n\
+         gen f2 = cos(_n * 0.7)\n\
+         gen grp = mod(_n, 2)\n\
+         gen y1 = 0.2 + 1.1 * f1 + 0.3 * f2 + 0.05 * sin(_n * 1.9)\n\
+         gen y2 = 0.1 + 0.7 * f1 - 0.2 * f2 + 0.05 * cos(_n * 1.5)\n\
+         finregress capm y1 = f1 L.f1\n\
+         finregress capm y1 = i.grp c.f1\n\
+         predict pf\n\
+         finregress capm y1 y2\n\
+         estat grstest, finite\n\
+         finregress capm y1 = f1 f2, rfrate(rf) adjust(f1-f2)\n",
+    )
+    .unwrap();
+    let ds = it.dataset.as_ref().unwrap();
+    let pfc = ds.variable_index("pf").unwrap();
+    assert!(ds.rows[5][pfc].as_number().is_some());
+    assert!(it.exec_snippet("finregress capm y1 = f1, rfrate(rf) adjust(typo)").unwrap_err().contains("111"));
+}
+
+#[test]
+fn fin_review_forecast_armax_and_simulate_stats() {
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 40\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen x = sin(_n * 0.4) + 0.05 * _n\n\
+         gen y = 1.0 + 2.0 * x + 0.3 * cos(_n * 0.9)\n\
+         arima y x, ar(1) nolog\n\
+         estimates store m_armax\n\
+         forecast create fc_m, replace\n\
+         forecast estimates m_armax\n\
+         set seed 12345\n\
+         forecast solve, begin(35) end(40) prefix(fa_) simulate(betas errors, reps(40) statistic(mean, prefix(m_)) statistic(variance, prefix(v_)) statistic(stddev, prefix(sd_)))\n",
+    )
+    .unwrap();
+    let ds = it.dataset.as_ref().unwrap();
+    let vc = ds.variable_index("v_y").unwrap();
+    let sdc = ds.variable_index("sd_y").unwrap();
+    let fac = ds.variable_index("fa_y").unwrap();
+    let f39 = ds.rows[39][fac].as_number().unwrap();
+    // Exogenous x at t=40 is ~4.0, so 1 + 2*4 ~ 9 (far from ~2 if exog were dropped)
+    assert!(f39 > 4.0, "ARMAX forecast should include exogenous x, got {f39}");
+    let v39 = ds.rows[39][vc].as_number().unwrap();
+    let sd39 = ds.rows[39][sdc].as_number().unwrap();
+    assert!(v39 > 0.0);
+    assert!((sd39 * sd39 - v39).abs() < 1e-10);
+
+    // Linear equation simulation produces nonzero stddev and unknown statistic errors r(198)
+    it.exec_snippet(
+        "regress y x\n\
+         estimates store m_lin\n\
+         forecast create fc_l, replace\n\
+         forecast estimates m_lin\n\
+         set seed 12345\n\
+         forecast solve, begin(35) end(40) prefix(fl_) simulate(betas errors, reps(30) statistic(stddev, prefix(sdl_)))\n",
+    )
+    .unwrap();
+    let sdl = it.dataset.as_ref().unwrap().variable_index("sdl_y").unwrap();
+    assert!(it.dataset.as_ref().unwrap().rows[39][sdl].as_number().unwrap() > 0.0);
+    assert!(
+        it.exec_snippet("forecast solve, begin(35) end(40) prefix(fx_) simulate(errors, reps(10) statistic(bogus, prefix(b_)))")
+            .unwrap_err()
+            .contains("198")
+    );
+}
+
+#[test]
+fn fin_review_bcal_sandbox_and_lower_severity_polish() {
+    // bcal webcopy blocked in sandbox mode with r(603)
+    let mut its = Interpreter::new(RunOptions {
+        workdir: temp_dir("sandbox_bcal"),
+        ignore_cd: true,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: false,
+        sandbox: true,
+        max_obs: 100_000,
+        max_loop_iters: 10_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+    });
+    assert!(its.exec_snippet("bcal webcopy _nyse").unwrap_err().contains("603"));
+
+    // ReturnKind::Annual allows curr == 0.0 -> -1.0
+    assert_eq!(
+        crate::fin::compute_return_value(crate::fin::ReturnKind::Annual, 10.0, 0.0, 12.0, None, None),
+        Some(-1.0)
+    );
+    // std_ged_quantile returns finite for normal input and does not crash
+    let q = crate::fin::std_ged_quantile(0.05, 1.5);
+    assert!(q.is_finite() && q < 0.0);
+
+    // finreturns duplicate newvars, preview(noobs), preview(if ...)
+    let mut it = fuzz_interpreter();
+    it.exec_snippet(
+        "clear\n\
+         set obs 5\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen p = 10 + _n\n\
+         gen q = 20 + _n\n\
+         gen r = 30 + _n\n",
+    )
+    .unwrap();
+    assert!(it.exec_snippet("finreturns p, simple(dup) log(dup)").unwrap_err().contains("110"));
+    assert!(it.dataset.as_ref().unwrap().variable_index("dup").is_none());
+    it.exec_snippet("finreturns p, simple(rp) preview(noobs)").unwrap();
+    it.exec_snippet("finreturns p, simple(rp2) preview(if !missing(rp2))").unwrap();
+
+    // finportfolio at() validation, column-vector row_names, sort(), iterate(2)
+    it.exec_snippet("matrix WCOL = (0.2 \\ 0.3 \\ 0.5)\nmatrix rownames WCOL = p q r\n").unwrap();
+    assert!(it.exec_snippet("finportfolio fixed p q r, at(0.1 0.2 0.3 0.4)").unwrap_err().contains("198"));
+    it.exec_snippet("matrix WBAD = (0.5, 0.5)").unwrap();
+    assert!(it.exec_snippet("finportfolio fixed p q r, at(WBAD)").unwrap_err().contains("503"));
+    it.exec_snippet("finportfolio fixed p q r, at(WCOL) sort(asc)").unwrap();
+    assert!(it.exec_snippet("finportfolio equal p q r, sort(bogus)").unwrap_err().contains("198"));
+
+    // finvalrisk bare options rejected and arima(1,1,0) noconstant forwarded
+    assert!(it.exec_snippet("finvalrisk p, model").unwrap_err().contains("198"));
+    assert!(it.exec_snippet("finvalrisk p, percentiles").unwrap_err().contains("198"));
+    assert!(it.exec_snippet("finvalrisk p, levels").unwrap_err().contains("198"));
+    it.exec_snippet(
+        "clear\n\
+         set obs 40\n\
+         gen t = _n\n\
+         tsset t\n\
+         gen y = _n + sin(_n * 0.5)\n\
+         finvalrisk y, model(arima, arima(1,1,0) noconstant)\n",
+    )
+    .unwrap();
+    assert!(it.r_matrices.get("table").unwrap().get(0, 3).is_finite());
+}
+

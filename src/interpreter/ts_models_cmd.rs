@@ -10,12 +10,12 @@ use crate::errors::rc_err;
 use crate::expression::format_with_stata_fmt_in_dir;
 use crate::matrix::StataMatrix;
 use crate::ts_models::{
-    compute_archlm, compute_arimasoc, fit_arch, fit_arima, predict_arch_series,
-    predict_arima_series, ArchDist, ArchFit, ArimaFit,
+    compute_archlm, compute_arimasoc, diff_grid, fit_arch, fit_arima, integrate_grid,
+    predict_arch_series, predict_arima_series, ArchDist, ArchFit, ArimaFit,
 };
 
 use super::fin_cmds::{
-    eval_var_or_ts_col as eval_var_col_pub, make_b_v_matrices as make_bv_pub,
+    eval_var_or_ts_col as eval_var_col_pub, get_ts_delta, make_b_v_matrices as make_bv_pub,
     make_r_table as make_rtab_pub, opt_name_and_arg as opt_name_arg_pub,
     print_multi_eq_table as print_coef_table_pub, split_top_comma as split_top_comma_pub,
     split_top_options as split_top_opts_pub,
@@ -27,18 +27,110 @@ use super::{split_names, Interpreter};
 pub(crate) struct LastArimaState {
     pub(super) fit: ArimaFit,
     pub(super) depvar: String,
+    pub(super) exog_names: Vec<String>,
+    pub(super) d_order: usize,
     pub(super) tvar: String,
+    pub(super) delta: f64,
     #[allow(dead_code)]
     pub(super) tfmt: String,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct LastArchState {
+pub(crate) struct LastArchState {
     pub(super) fit: ArchFit,
     pub(super) depvar: String,
     pub(super) tvar: String,
+    pub(super) delta: f64,
     #[allow(dead_code)]
     pub(super) tfmt: String,
+}
+
+pub(super) struct TsGrid {
+    pub(super) y: Vec<f64>,
+    pub(super) exog: Vec<Vec<f64>>,
+    pub(super) row_idx: Vec<Option<usize>>,
+    pub(super) tmin: f64,
+    pub(super) tmax: f64,
+    pub(super) has_gaps: bool,
+}
+
+const MAX_TS_GRID_LEN: usize = 1_000_000;
+
+/// Place time-sorted `(tv, row_idx, yv, exog_row)` observations onto a regular grid stepping by `delta`.
+pub(super) fn build_ts_grid(
+    obs: &[(f64, usize, f64, Vec<f64>)],
+    n_exog: usize,
+    delta: f64,
+) -> Result<TsGrid, String> {
+    if obs.is_empty() {
+        return Err(rc_err(2000, "insufficient observations"));
+    }
+    let eff_delta = if delta > 0.0 && delta.is_finite() { delta } else { 1.0 };
+    let tmin = obs.first().unwrap().0;
+    let tmax = obs.last().unwrap().0;
+    let n_grid_f = ((tmax - tmin) / eff_delta).round() + 1.0;
+    if !n_grid_f.is_finite() || n_grid_f < 1.0 || n_grid_f > (MAX_TS_GRID_LEN as f64) {
+        return Err(rc_err(498, "time grid size exceeds limit"));
+    }
+    let n_grid = n_grid_f as usize;
+    let mut y = vec![f64::NAN; n_grid];
+    let mut exog = vec![vec![f64::NAN; n_exog]; n_grid];
+    let mut row_idx: Vec<Option<usize>> = vec![None; n_grid];
+    let mut prev_t: Option<f64> = None;
+    for &(tv, r, yv, ref er) in obs {
+        if let Some(pt) = prev_t {
+            if (tv - pt).abs() < 1e-9 {
+                return Err(rc_err(451, "repeated time values in sample"));
+            }
+        }
+        prev_t = Some(tv);
+        let pos_f = (tv - tmin) / eff_delta;
+        let pos_r = pos_f.round();
+        if (pos_f - pos_r).abs() > 1e-6 || pos_r < 0.0 || (pos_r as usize) >= n_grid {
+            return Err(rc_err(451, "time values do not align with delta"));
+        }
+        let idx = pos_r as usize;
+        if row_idx[idx].is_some() {
+            return Err(rc_err(451, "repeated time values in sample"));
+        }
+        row_idx[idx] = Some(r);
+        y[idx] = yv;
+        if n_exog > 0 {
+            exog[idx] = er.clone();
+        }
+    }
+    let has_gaps = row_idx.iter().any(|x| x.is_none());
+    Ok(TsGrid {
+        y,
+        exog,
+        row_idx,
+        tmin,
+        tmax,
+        has_gaps,
+    })
+}
+
+/// Build a regular time grid spanning all dataset rows with numeric time values (missing values stay NaN).
+fn build_full_ds_ts_grid(
+    ds: &crate::dataset::Dataset,
+    tvar: &str,
+    delta: f64,
+    y_all: &[Option<f64>],
+    exog_cols: &[Vec<Option<f64>>],
+) -> Result<TsGrid, String> {
+    let t_col = ds.column_index(tvar)?;
+    let n_exog = exog_cols.len();
+    let mut order: Vec<(f64, usize, f64, Vec<f64>)> = Vec::new();
+    for r in 0..ds.row_count() {
+        let Some(tv) = ds.rows[r][t_col].as_number() else {
+            continue;
+        };
+        let yv = y_all[r].unwrap_or(f64::NAN);
+        let er: Vec<f64> = exog_cols.iter().map(|ec| ec[r].unwrap_or(f64::NAN)).collect();
+        order.push((tv, r, yv, er));
+    }
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    build_ts_grid(&order, n_exog, delta)
 }
 
 fn parse_lag_numlist(s: &str) -> Result<Vec<usize>, String> {
@@ -70,6 +162,10 @@ impl Interpreter {
             .time_var
             .clone()
             .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
+        if self.panel_var.is_some() {
+            return Err(rc_err(451, "sample may not include multiple panels"));
+        }
+        let delta = get_ts_delta(self);
 
         let mut ar_lags = Vec::new();
         let mut ma_lags = Vec::new();
@@ -119,22 +215,24 @@ impl Interpreter {
             }
         }
 
-        let (depvar, exog_names, y_vec, exog_mat, sample_mask, tmin, tmax, tfmt) = {
+        let (depvar, eq_depvar, exog_names, y_grid, exog_grid, sample_mask, tmin, tmax, tfmt) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
             let toks = split_names(&var_part);
             if toks.is_empty() {
                 return Err(rc_err(198, "arima requires a dependent variable"));
             }
-            let dep_tok = if d_order > 0 && !toks[0].contains('.') {
-                format!("D{d_order}.{}", toks[0])
+            let (depvar, _, y_all) = eval_var_col_pub(ds, &tvar, None, delta, &toks[0])?;
+            let eq_depvar = if d_order == 0 {
+                depvar.clone()
+            } else if d_order == 1 {
+                format!("D.{depvar}")
             } else {
-                toks[0].clone()
+                format!("D{d_order}.{depvar}")
             };
-            let (depvar, _, y_all) = eval_var_col_pub(ds, &tvar, &dep_tok)?;
             let mut exog_cols = Vec::new();
             let mut exog_names = Vec::new();
             for t in &toks[1..] {
-                let (en, _, ev) = eval_var_col_pub(ds, &tvar, t)?;
+                let (en, _, ev) = eval_var_col_pub(ds, &tvar, None, delta, t)?;
                 exog_names.push(en);
                 exog_cols.push(ev);
             }
@@ -142,37 +240,64 @@ impl Interpreter {
             let tfmt = ds.variables[t_col].format.clone();
             let mask = self.selected_mask(ds, &qualifiers)?;
             let mut order = Vec::new();
-            for (r, &sel) in mask.iter().enumerate() {
-                if !sel { continue; }
+            for r in 0..ds.row_count() {
                 let Some(tv) = ds.rows[r][t_col].as_number() else { continue; };
-                let Some(yv) = y_all[r] else { continue; };
-                let mut erow = Vec::with_capacity(exog_cols.len());
-                let mut ok = true;
-                for ec in &exog_cols {
-                    match ec[r] { Some(v) => erow.push(v), None => { ok = false; break; } }
+                if !mask[r] {
+                    continue;
                 }
-                if ok {
-                    order.push((tv, r, yv, erow));
-                }
+                let yv = y_all[r].unwrap_or(f64::NAN);
+                let erow: Vec<f64> = exog_cols.iter().map(|ec| ec[r].unwrap_or(f64::NAN)).collect();
+                order.push((tv, r, yv, erow));
             }
             order.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if order.len() < 3 {
+            let grid = build_ts_grid(&order, exog_cols.len(), delta)?;
+            let y_diff = diff_grid(&grid.y, d_order);
+            let mut exog_diff = vec![vec![f64::NAN; exog_cols.len()]; grid.y.len()];
+            for j in 0..exog_cols.len() {
+                let col_j: Vec<f64> = grid.exog.iter().map(|row| row[j]).collect();
+                let col_d = diff_grid(&col_j, d_order);
+                for t in 0..grid.y.len() {
+                    exog_diff[t][j] = col_d[t];
+                }
+            }
+            let mut sample_mask = vec![false; ds.row_count()];
+            let mut first_valid: Option<usize> = None;
+            let mut last_valid: Option<usize> = None;
+            for t in 0..grid.y.len() {
+                let ok = y_diff[t].is_finite() && exog_diff[t].iter().all(|v| v.is_finite());
+                if ok {
+                    if let Some(r) = grid.row_idx[t] {
+                        sample_mask[r] = true;
+                        if first_valid.is_none() {
+                            first_valid = Some(t);
+                        }
+                        last_valid = Some(t);
+                    }
+                }
+            }
+            let (Some(lo), Some(hi)) = (first_valid, last_valid) else {
+                return Err(rc_err(2000, "insufficient observations for arima"));
+            };
+            let n_valid = sample_mask.iter().filter(|&&b| b).count();
+            if n_valid < 3 {
                 return Err(rc_err(2000, "insufficient observations for arima"));
             }
-            let tmin = order.first().unwrap().0;
-            let tmax = order.last().unwrap().0;
-            let mut sample_mask = vec![false; ds.row_count()];
-            let mut y_vec = Vec::with_capacity(order.len());
-            let mut exog_mat = Vec::with_capacity(order.len());
-            for (_, r, yv, er) in order {
-                sample_mask[r] = true;
-                y_vec.push(yv);
-                exog_mat.push(er);
-            }
-            (depvar, exog_names, y_vec, exog_mat, sample_mask, tmin, tmax, tfmt)
+            let tmin = grid.tmin + (lo as f64) * delta;
+            let tmax = grid.tmin + (hi as f64) * delta;
+            (
+                depvar,
+                eq_depvar,
+                exog_names,
+                y_diff[lo..=hi].to_vec(),
+                exog_diff[lo..=hi].to_vec(),
+                sample_mask,
+                tmin,
+                tmax,
+                tfmt,
+            )
         };
 
-        let fit = fit_arima(&depvar, &y_vec, &exog_names, &exog_mat, d_order, &ar_lags, &ma_lags, !noconstant, max_iter)
+        let fit = fit_arima(&eq_depvar, &y_grid, &exog_names, &exog_grid, d_order, &ar_lags, &ma_lags, !noconstant, max_iter)
             .map_err(|e| rc_err(498, e))?;
 
         let (b_mat, v_mat) = make_bv_pub(&fit.b, &fit.v, &fit.param_labels);
@@ -213,7 +338,10 @@ impl Interpreter {
         self.last_arima = Some(LastArimaState {
             fit: fit.clone(),
             depvar: depvar.clone(),
+            exog_names: exog_names.clone(),
+            d_order,
             tvar,
+            delta,
             tfmt: tfmt.clone(),
         });
         self.r_matrices.insert("table".to_string(), r_tab);
@@ -254,7 +382,7 @@ impl Interpreter {
                     }
                 })
                 .collect();
-            print_coef_table_pub(&fit.b, &fit.v, &disp_labels, level, "OPG", "z", None, false, &depvar);
+            print_coef_table_pub(&fit.b, &fit.v, &disp_labels, level, "OPG", "z", None, false, &eq_depvar);
             println!("Note: The test of the variance against zero is one sided, and the two-sided");
             println!("      confidence interval is truncated at zero.");
         }
@@ -282,10 +410,18 @@ impl Interpreter {
             return Err(rc_err(198, "predict requires a new variable name"));
         };
         let mut want_resid = false;
+        let mut want_xb = false;
         for tok in split_top_opts_pub(opts_raw) {
             let (nm, _) = opt_name_arg_pub(&tok);
             match nm.as_str() {
-                "xb" | "y" => want_resid = false,
+                "xb" => {
+                    want_resid = false;
+                    want_xb = true;
+                }
+                "y" => {
+                    want_resid = false;
+                    want_xb = false;
+                }
                 "residuals" | "residual" | "resid" | "res" => want_resid = true,
                 _ => {}
             }
@@ -294,29 +430,35 @@ impl Interpreter {
         let cells = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let t_col = ds.column_index(&st.tvar)?;
-            let (_, _, y_all_raw) = eval_var_col_pub(ds, &st.tvar, &st.depvar)?;
+            let (_, _, y_all_raw) = eval_var_col_pub(ds, &st.tvar, None, st.delta, &st.depvar)?;
             let mut exog_cols = Vec::new();
-            for en in &st.fit.exog_names {
-                exog_cols.push(eval_var_col_pub(ds, &st.tvar, en)?.2);
+            for en in &st.exog_names {
+                exog_cols.push(eval_var_col_pub(ds, &st.tvar, None, st.delta, en)?.2);
             }
-            let mut order: Vec<(f64, usize)> = (0..ds.row_count())
-                .filter_map(|r| ds.rows[r][t_col].as_number().map(|tv| (tv, r)))
-                .collect();
-            order.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let y_ord: Vec<f64> = order.iter().map(|&(_, r)| y_all_raw[r].unwrap_or(f64::NAN)).collect();
-            let exog_ord: Vec<Vec<f64>> = order
-                .iter()
-                .map(|&(_, r)| exog_cols.iter().map(|ec| ec[r].unwrap_or(f64::NAN)).collect())
-                .collect();
-            let (preds, _ses) = predict_arima_series(&st.fit, &y_ord, &exog_ord);
+            let grid = build_full_ds_ts_grid(ds, &st.tvar, st.delta, &y_all_raw, &exog_cols)?;
+            let y_diff = diff_grid(&grid.y, st.d_order);
+            let mut exog_diff = vec![vec![f64::NAN; exog_cols.len()]; grid.y.len()];
+            for j in 0..exog_cols.len() {
+                let col_j: Vec<f64> = grid.exog.iter().map(|row| row[j]).collect();
+                let col_d = diff_grid(&col_j, st.d_order);
+                for t in 0..grid.y.len() {
+                    exog_diff[t][j] = col_d[t];
+                }
+            }
+            let (diff_preds, _ses) = predict_arima_series(&st.fit, &y_diff, &exog_diff);
+            let level_preds = if !want_resid && !want_xb && st.d_order > 0 {
+                integrate_grid(&diff_preds, &grid.y, st.d_order)
+            } else {
+                diff_preds.clone()
+            };
             let mut out = vec![Cell::Missing; ds.row_count()];
-            for (pos, &(_, r)) in order.iter().enumerate() {
+            for pos in 0..grid.row_idx.len() {
+                let Some(r) = grid.row_idx[pos] else { continue; };
                 if !mask[r] { continue; }
                 let val = if want_resid {
-                    if y_ord[pos].is_finite() { y_ord[pos] - preds[pos] } else { f64::NAN }
+                    if y_diff[pos].is_finite() { y_diff[pos] - diff_preds[pos] } else { f64::NAN }
                 } else {
-                    preds[pos]
+                    level_preds[pos]
                 };
                 if val.is_finite() {
                     out[r] = Cell::Number(val);
@@ -340,6 +482,10 @@ impl Interpreter {
             .time_var
             .clone()
             .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
+        if self.panel_var.is_some() {
+            return Err(rc_err(451, "sample may not include multiple panels"));
+        }
+        let delta = get_ts_delta(self);
 
         let mut max_ar = 2usize;
         let mut max_ma = 2usize;
@@ -376,17 +522,17 @@ impl Interpreter {
             }
         }
 
-        let (depvar, exog_names, y_vec, exog_mat, tmin, tmax, tfmt) = {
+        let (depvar, exog_names, y_vec, exog_mat, n_obs_valid, tmin, tmax, tfmt) = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
             let toks = split_names(&var_part);
             if toks.is_empty() {
                 return Err(rc_err(198, "arimasoc requires a dependent variable"));
             }
-            let (depvar, _, y_all) = eval_var_col_pub(ds, &tvar, &toks[0])?;
+            let (depvar, _, y_all) = eval_var_col_pub(ds, &tvar, None, delta, &toks[0])?;
             let mut exog_names = Vec::new();
             let mut exog_cols = Vec::new();
             for t in &toks[1..] {
-                let (en, _, ev) = eval_var_col_pub(ds, &tvar, t)?;
+                let (en, _, ev) = eval_var_col_pub(ds, &tvar, None, delta, t)?;
                 exog_names.push(en);
                 exog_cols.push(ev);
             }
@@ -397,25 +543,32 @@ impl Interpreter {
             for (r, &sel) in mask.iter().enumerate() {
                 if !sel { continue; }
                 let Some(tv) = ds.rows[r][t_col].as_number() else { continue; };
-                let Some(yv) = y_all[r] else { continue; };
-                let mut erow = Vec::with_capacity(exog_cols.len());
-                let mut ok = true;
-                for ec in &exog_cols {
-                    match ec[r] { Some(v) => erow.push(v), None => { ok = false; break; } }
-                }
-                if ok {
-                    order.push((tv, yv, erow));
-                }
+                let yv = y_all[r].unwrap_or(f64::NAN);
+                let erow: Vec<f64> = exog_cols.iter().map(|ec| ec[r].unwrap_or(f64::NAN)).collect();
+                order.push((tv, r, yv, erow));
             }
             order.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if order.len() < 3 {
+            let grid = build_ts_grid(&order, exog_cols.len(), delta)?;
+            let mut first_valid: Option<usize> = None;
+            let mut last_valid: Option<usize> = None;
+            let mut n_valid = 0usize;
+            for t in 0..grid.y.len() {
+                let ok = grid.y[t].is_finite() && grid.exog[t].iter().all(|v| v.is_finite());
+                if ok {
+                    if first_valid.is_none() { first_valid = Some(t); }
+                    last_valid = Some(t);
+                    n_valid += 1;
+                }
+            }
+            let (Some(lo), Some(hi)) = (first_valid, last_valid) else {
+                return Err(rc_err(2000, "insufficient observations for arimasoc"));
+            };
+            if n_valid < 3 {
                 return Err(rc_err(2000, "insufficient observations for arimasoc"));
             }
-            let tmin = order.first().unwrap().0;
-            let tmax = order.last().unwrap().0;
-            let y_vec: Vec<f64> = order.iter().map(|x| x.1).collect();
-            let exog_mat: Vec<Vec<f64>> = order.into_iter().map(|x| x.2).collect();
-            (depvar, exog_names, y_vec, exog_mat, tmin, tmax, tfmt)
+            let tmin = grid.tmin + (lo as f64) * delta;
+            let tmax = grid.tmin + (hi as f64) * delta;
+            (depvar, exog_names, grid.y[lo..=hi].to_vec(), grid.exog[lo..=hi].to_vec(), n_valid, tmin, tmax, tfmt)
         };
 
         let rows = compute_arimasoc(&depvar, &y_vec, &exog_names, &exog_mat, max_ar, max_ma, n_override, !noconstant)
@@ -442,7 +595,7 @@ impl Interpreter {
 
         self.r_results.clear();
         self.r_matrices.clear();
-        self.r_results.insert("N".to_string(), Cell::Number(y_vec.len() as f64));
+        self.r_results.insert("N".to_string(), Cell::Number(n_obs_valid as f64));
         self.r_results.insert("maxar".to_string(), Cell::Number(max_ar as f64));
         self.r_results.insert("maxma".to_string(), Cell::Number(max_ma as f64));
         self.r_results.insert("ll_model".to_string(), Cell::String(format!("ARMA({},{})", best_ll.p, best_ll.q)));
@@ -458,7 +611,7 @@ impl Interpreter {
                 "Sample: {} thru {:<20}Number of obs = {}",
                 fmt_t(tmin, &tfmt, &self.cwd),
                 fmt_t(tmax, &tfmt, &self.cwd),
-                y_vec.len()
+                n_obs_valid
             );
             println!();
             println!("       Model |          LL     df        AIC         BIC        HQIC");
@@ -491,6 +644,10 @@ impl Interpreter {
             .time_var
             .clone()
             .ok_or_else(|| rc_err(459, "time variable not set; use tsset"))?;
+        if self.panel_var.is_some() {
+            return Err(rc_err(451, "sample may not include multiple panels"));
+        }
+        let delta = get_ts_delta(self);
 
         let mut ar_lags = Vec::new();
         let mut ma_lags = Vec::new();
@@ -553,11 +710,11 @@ impl Interpreter {
             if toks.is_empty() {
                 return Err(rc_err(198, "arch requires a dependent variable"));
             }
-            let (depvar, _, y_all) = eval_var_col_pub(ds, &tvar, &toks[0])?;
+            let (depvar, _, y_all) = eval_var_col_pub(ds, &tvar, None, delta, &toks[0])?;
             let mut exog_names = Vec::new();
             let mut exog_cols = Vec::new();
             for t in &toks[1..] {
-                let (en, _, ev) = eval_var_col_pub(ds, &tvar, t)?;
+                let (en, _, ev) = eval_var_col_pub(ds, &tvar, None, delta, t)?;
                 exog_names.push(en);
                 exog_cols.push(ev);
             }
@@ -582,17 +739,15 @@ impl Interpreter {
             if order.len() < 5 {
                 return Err(rc_err(2000, "insufficient observations for arch"));
             }
-            let tmin = order.first().unwrap().0;
-            let tmax = order.last().unwrap().0;
-            let mut sample_mask = vec![false; ds.row_count()];
-            let mut y_vec = Vec::with_capacity(order.len());
-            let mut exog_mat = Vec::with_capacity(order.len());
-            for (_, r, yv, er) in order {
-                sample_mask[r] = true;
-                y_vec.push(yv);
-                exog_mat.push(er);
+            let grid = build_ts_grid(&order, exog_cols.len(), delta)?;
+            if grid.has_gaps {
+                return Err(rc_err(498, "sample may not contain gaps"));
             }
-            (depvar, exog_names, y_vec, exog_mat, sample_mask, tmin, tmax, tfmt)
+            let mut sample_mask = vec![false; ds.row_count()];
+            for r in grid.row_idx.iter().flatten() {
+                sample_mask[*r] = true;
+            }
+            (depvar, exog_names, grid.y, grid.exog, sample_mask, grid.tmin, grid.tmax, tfmt)
         };
 
         let fit = fit_arch(
@@ -645,6 +800,7 @@ impl Interpreter {
             fit: fit.clone(),
             depvar: depvar.clone(),
             tvar,
+            delta,
             tfmt: tfmt.clone(),
         });
         self.r_matrices.insert("table".to_string(), r_tab);
@@ -733,24 +889,16 @@ impl Interpreter {
         let cells = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
             let mask = self.selected_mask(ds, &qualifiers)?;
-            let t_col = ds.column_index(&st.tvar)?;
-            let (_, _, y_all_raw) = eval_var_col_pub(ds, &st.tvar, &st.depvar)?;
+            let (_, _, y_all_raw) = eval_var_col_pub(ds, &st.tvar, None, st.delta, &st.depvar)?;
             let mut exog_cols = Vec::new();
             for en in &st.fit.exog_names {
-                exog_cols.push(eval_var_col_pub(ds, &st.tvar, en)?.2);
+                exog_cols.push(eval_var_col_pub(ds, &st.tvar, None, st.delta, en)?.2);
             }
-            let mut order: Vec<(f64, usize)> = (0..ds.row_count())
-                .filter_map(|r| ds.rows[r][t_col].as_number().map(|tv| (tv, r)))
-                .collect();
-            order.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let y_ord: Vec<f64> = order.iter().map(|&(_, r)| y_all_raw[r].unwrap_or(f64::NAN)).collect();
-            let exog_ord: Vec<Vec<f64>> = order
-                .iter()
-                .map(|&(_, r)| exog_cols.iter().map(|ec| ec[r].unwrap_or(f64::NAN)).collect())
-                .collect();
-            let (yhat, h, resid) = predict_arch_series(&st.fit, &y_ord, &exog_ord);
+            let grid = build_full_ds_ts_grid(ds, &st.tvar, st.delta, &y_all_raw, &exog_cols)?;
+            let (yhat, h, resid) = predict_arch_series(&st.fit, &grid.y, &grid.exog);
             let mut out = vec![Cell::Missing; ds.row_count()];
-            for (pos, &(_, r)) in order.iter().enumerate() {
+            for pos in 0..grid.row_idx.len() {
+                let Some(r) = grid.row_idx[pos] else { continue; };
                 if !mask[r] { continue; }
                 let val = match mode {
                     "variance" => h[pos],

@@ -1843,7 +1843,7 @@ impl Interpreter {
             }
         }
         let maxlag = *lags.iter().max().unwrap_or(&2);
-        let (var_names, rows_all, sel_mask, time_vals, tfmt) = {
+        let (var_names, rows_all, sel_mask, time_vals, orig_rows, ds_nrows, tfmt) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -1867,9 +1867,11 @@ impl Interpreter {
             let mut rows_all: Vec<Option<Vec<f64>>> = Vec::with_capacity(order.len());
             let mut sel_mask: Vec<bool> = Vec::with_capacity(order.len());
             let mut time_vals: Vec<f64> = Vec::with_capacity(order.len());
+            let mut orig_rows: Vec<usize> = Vec::with_capacity(order.len());
             for (tv, r) in order {
                 time_vals.push(tv);
                 sel_mask.push(mask[r]);
+                orig_rows.push(r);
                 let mut vals = Vec::with_capacity(cols.len());
                 let mut ok = true;
                 for &c in &cols {
@@ -1883,7 +1885,7 @@ impl Interpreter {
                 rows_all.push(if ok { Some(vals) } else { None });
             }
             let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
-            (names, rows_all, sel_mask, time_vals, tfmt)
+            (names, rows_all, sel_mask, time_vals, orig_rows, ds.row_count(), tfmt)
         };
 
         let k_vars = var_names.len();
@@ -2154,7 +2156,11 @@ impl Interpreter {
             sig_flat.extend_from_slice(row);
         }
         self.e_matrices.clear();
-        self.e_sample = None;
+        let mut sample_mask = vec![false; ds_nrows];
+        for &t in &sample_t {
+            sample_mask[orig_rows[t]] = true;
+        }
+        self.e_sample = Some(sample_mask);
         self.last_regression = None;
         self.last_capm = None;
         self.last_arima = None;

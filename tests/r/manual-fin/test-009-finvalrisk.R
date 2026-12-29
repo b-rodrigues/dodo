@@ -38,6 +38,9 @@ test_that("finvalrisk manual 009: examples 1-8 match Stata manual and R oracles"
       "arch r_aaa, ar(1) arch(1) garch(1) nolog",
       "predict raaa_mean, xb",
       "predict raaa_variance, variance",
+      'display "EX6_H1=" %16.12g raaa_variance[2]',
+      'display "EX6_HMID=" %16.12g raaa_variance[390]',
+      'display "EX6_HLAST=" %16.12g raaa_variance[780]',
       "generate raaa_VaR_arch = raaa_mean + invnormal(0.05) * sqrt(raaa_variance)",
       'label variable raaa_VaR_arch "5th percentile, ARCH VaR"',
       "generate raaa_VaR_hist = -3.03",
@@ -185,6 +188,9 @@ test_that("finvalrisk manual 009: examples 1-8 match Stata manual and R oracles"
   expect_manual_output_match(e6a, sprintf("Log likelihood\\s*=\\s*%.1f", round(o_arch_n$ll, 1)))
   expect_manual_row_approx(e6a, "^\\s*_cons\\s+", c(o_arch_n$par[1]), tol = 2e-3)
   expect_manual_row_approx(e6a, "^\\s*L1\\.\\s+", c(o_arch_n$par[2]), tol = 2e-3)
+  expect_equal(manual_num(res, "EX6_H1"), o_arch_n$h[1], tolerance = 5e-3)
+  expect_equal(manual_num(res, "EX6_HMID"), o_arch_n$h[389], tolerance = 2e-2)
+  expect_equal(manual_num(res, "EX6_HLAST"), o_arch_n$h[779], tolerance = 2e-2)
   expect_manual_row_approx(e6v, "^\\s*AAA\\s+", c(q_t2[1], oracle_var_normal(r_aaa, 5), o_arch_n$hist, o_arch_n$onestep), tol = 5e-3)
 
   o_arch_g <- oracle_var_arch(r_aaa, p = 1, dist = "ged")

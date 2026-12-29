@@ -4497,7 +4497,13 @@ impl Interpreter {
                         .time_var
                         .as_deref()
                         .ok_or_else(|| rc_err(111, "time variable not set; use tsset"))?;
-                    let (name, _, vals) = super::fin_cmds::eval_var_or_ts_col(dataset, tvar, &tok)?;
+                    let (name, _, vals) = super::fin_cmds::eval_var_or_ts_col(
+                        dataset,
+                        tvar,
+                        self.panel_var.as_deref(),
+                        super::fin_cmds::get_ts_delta(self),
+                        &tok,
+                    )?;
                     let fmt = dataset
                         .variable_index(base)
                         .map(|ci| dataset.variables[ci].format.clone())
@@ -6373,7 +6379,7 @@ impl Interpreter {
                     !(matches!(
                         c.target(),
                         dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) && (c.name() == "_TSpanel" || c.name() == "_TStvar"))
+                    ) && matches!(c.name(), "_TSpanel" | "_TStvar" | "_TSdelta"))
                 });
             }
             return Ok(());
@@ -6423,7 +6429,7 @@ impl Interpreter {
                 self.r_results
                     .insert("timevar".to_string(), Cell::String(tv.clone()));
                 self.r_results
-                    .insert("tdelta".to_string(), Cell::Number(1.0));
+                    .insert("tdelta".to_string(), Cell::Number(super::fin_cmds::get_ts_delta(self)));
                 if let Some(ds) = &self.dataset {
                     if let Ok(tcol) = ds.column_index(tv) {
                         let unit1 = stata_time_unit_from_fmt(&ds.variables[tcol].format);
@@ -6536,13 +6542,13 @@ impl Interpreter {
         self.r_results.clear();
         self.panel_var = panel_name.clone();
         self.time_var = time_name.clone();
-        // Keep dataset `_dta[_TSpanel]`/`_dta[_TStvar]`/`_dta[iis]`/`_dta[tis]` synchronized with tsset/xtset
+        // Keep dataset `_dta[_TSpanel]`/`_dta[_TStvar]`/`_dta[_TSdelta]`/`_dta[iis]`/`_dta[tis]` synchronized with tsset/xtset
         if let Some(ds) = self.dataset.as_mut() {
             ds.characteristics.retain(|c| {
                 !(matches!(
                     c.target(),
                     dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                ) && matches!(c.name(), "iis" | "tis" | "_TSpanel" | "_TStvar"))
+                ) && matches!(c.name(), "iis" | "tis" | "_TSpanel" | "_TStvar" | "_TSdelta"))
             });
             if let Some(ref pv) = panel_name {
                 for cname in ["iis", "_TSpanel"] {
@@ -6564,6 +6570,13 @@ impl Interpreter {
                     ) {
                         ds.characteristics.push(ch);
                     }
+                }
+                if let Ok(ch) = crate::dataset::make_characteristic(
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                    "_TSdelta",
+                    &tdelta_val.to_string(),
+                ) {
+                    ds.characteristics.push(ch);
                 }
             }
         }
@@ -6726,25 +6739,7 @@ impl Interpreter {
             .clone()
             .ok_or_else(|| rc_err(111, "time variable not set; use tsset or xtset"))?;
         let panel_var = self.panel_var.clone();
-        let delta = match self.r_results.get("tdelta") {
-            Some(Cell::Number(d)) if *d > 0.0 && d.is_finite() => *d,
-            _ => self
-                .dataset
-                .as_ref()
-                .and_then(|ds| {
-                    ds.characteristics
-                        .iter()
-                        .find(|c| {
-                            matches!(
-                                c.target(),
-                                dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                            ) && c.name() == "_TSdelta"
-                        })
-                        .and_then(|c| c.value().trim().parse::<f64>().ok())
-                        .filter(|&d| d > 0.0 && d.is_finite())
-                })
-                .unwrap_or(1.0),
-        };
+        let delta = super::fin_cmds::get_ts_delta(self);
         let (n_obs, n_gaps, n_panels, tmin, tmax, tfmt) = {
             let ds = self
                 .dataset

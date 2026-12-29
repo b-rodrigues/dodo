@@ -13612,19 +13612,38 @@ impl Interpreter {
                 }
                 let mut seen = std::collections::HashSet::new();
                 let mut vars_to_print: Vec<String> = Vec::new();
-                if let Some(Cell::String(dv)) = self.e_results.get("depvar") {
-                    for w in dv.split_whitespace() {
-                        if seen.insert(w.to_ascii_lowercase()) {
-                            vars_to_print.push(w.to_string());
+                if cmd_name == "finsummarize" {
+                    for eq in &b_mat.col_eqs {
+                        if !eq.is_empty() && seen.insert(eq.to_ascii_lowercase()) {
+                            vars_to_print.push(eq.clone());
+                        }
+                    }
+                } else {
+                    if let Some(Cell::String(dv)) = self.e_results.get("depvar") {
+                        for w in dv.split_whitespace() {
+                            if seen.insert(w.to_ascii_lowercase()) {
+                                vars_to_print.push(w.to_string());
+                            }
+                        }
+                    }
+                    for j in 0..b_mat.cols {
+                        let eq = b_mat.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
+                        if eq == "/"
+                            || eq.eq_ignore_ascii_case("ARMA")
+                            || eq.eq_ignore_ascii_case("ARCH")
+                        {
+                            continue;
+                        }
+                        let cn = &b_mat.col_names[j];
+                        let clean = cn.split_once(':').map(|(_, r)| r).unwrap_or(cn.as_str());
+                        if clean != "_cons" && seen.insert(clean.to_ascii_lowercase()) {
+                            vars_to_print.push(clean.to_string());
                         }
                     }
                 }
-                for cn in &b_mat.col_names {
-                    let clean = cn.split_once(':').map(|(_, r)| r).unwrap_or(cn.as_str());
-                    if clean != "_cons" && seen.insert(clean.to_ascii_lowercase()) {
-                        vars_to_print.push(clean.to_string());
-                    }
-                }
+                let ts_delta = super::fin_cmds::get_ts_delta(self);
+                let mut stat_names: Vec<String> = Vec::new();
+                let mut stat_data: Vec<f64> = Vec::new();
                 for vn in &vars_to_print {
                     let vals: Vec<f64> = if let Some(col) = ds.variable_index(vn) {
                         sample_mask
@@ -13633,7 +13652,13 @@ impl Interpreter {
                             .filter_map(|(r, &s)| if s { ds.rows[r][col].as_number() } else { None })
                             .collect()
                     } else if let Some(tvar) = self.time_var.as_deref() {
-                        if let Ok((_, _, ts_vals)) = super::fin_cmds::eval_var_or_ts_col(ds, tvar, vn) {
+                        if let Ok((_, _, ts_vals)) = super::fin_cmds::eval_var_or_ts_col(
+                            ds,
+                            tvar,
+                            self.panel_var.as_deref(),
+                            ts_delta,
+                            vn,
+                        ) {
                             sample_mask
                                 .iter()
                                 .enumerate()
@@ -13645,7 +13670,7 @@ impl Interpreter {
                     } else {
                         continue;
                     };
-                    if vals.is_empty() || quiet {
+                    if vals.is_empty() {
                         continue;
                     }
                     let nf = vals.len() as f64;
@@ -13657,15 +13682,31 @@ impl Interpreter {
                     };
                     let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
                     let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                    println!(
-                        "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
-                        vn,
-                        coef_table::fmt_g(mean, 9),
-                        coef_table::fmt_g(sd, 9),
-                        coef_table::fmt_g(min, 9),
-                        coef_table::fmt_g(max, 9)
-                    );
+                    stat_names.push(vn.clone());
+                    stat_data.extend_from_slice(&[mean, sd, min, max]);
+                    if !quiet {
+                        println!(
+                            "{:>12}  {:>10}  {:>10} {:>10} {:>10}",
+                            vn,
+                            coef_table::fmt_g(mean, 9),
+                            coef_table::fmt_g(sd, 9),
+                            coef_table::fmt_g(min, 9),
+                            coef_table::fmt_g(max, 9)
+                        );
+                    }
                 }
+                let n_vars = stat_names.len();
+                let mut stats_mat = StataMatrix::new(n_vars, 4, stat_data);
+                stats_mat.row_names = stat_names;
+                stats_mat.col_names = vec![
+                    "mean".to_string(),
+                    "sd".to_string(),
+                    "min".to_string(),
+                    "max".to_string(),
+                ];
+                self.r_results.clear();
+                self.r_matrices.clear();
+                self.r_matrices.insert("stats".to_string(), stats_mat);
                 return Ok(());
             }
         }
@@ -18097,6 +18138,8 @@ impl Interpreter {
                             e_sample: Some(reg.sample_mask.clone()),
                             bayes: None,
                             arima: None,
+                            capm: None,
+                            arch: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18909,6 +18952,8 @@ impl Interpreter {
                                 e_sample: Some(reg.sample_mask.clone()),
                                 bayes: None,
                                 arima: None,
+                                capm: None,
+                                arch: None,
                             })
                         })
                     };
@@ -19186,6 +19231,8 @@ impl Interpreter {
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
             arima: self.last_arima.clone(),
+            capm: self.last_capm.clone(),
+            arch: self.last_arch.clone(),
         }
     }
 
@@ -19198,6 +19245,8 @@ impl Interpreter {
         self.e_sample = snap.e_sample;
         self.last_bayes = snap.bayes;
         self.last_arima = snap.arima;
+        self.last_capm = snap.capm;
+        self.last_arch = snap.arch;
     }
 }
 
@@ -19308,6 +19357,8 @@ impl SterEntry {
             e_sample: None,
             bayes: None,
             arima: None,
+            capm: None,
+            arch: None,
         }
     }
 }

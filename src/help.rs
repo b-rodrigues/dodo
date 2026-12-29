@@ -323,7 +323,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[FIN] finreturns",
         summary: "Generate simple, log, annualized, and forward-differenced financial returns",
-        syntax: "finreturns varlist [if] [in] [, simple|log|annual|logannual|fdiff replace]",
+        syntax: "finreturns varlist [if] [in] [, simple[(...)] log[(...)] annual[(...)] logannual[(...)] ratio[(...)] fdiff[(...)] replace]",
         manual_slug: "finfinreturns",
     },
     HelpEntry {
@@ -331,7 +331,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[FIN] finportfolio",
         summary: "Construct equal-weight, minimum-variance, and maximum-Sharpe portfolios",
-        syntax: "finportfolio varlist [if] [in] [, equal|minvariance|maxsharpe noshort rfrate(var)]",
+        syntax: "finportfolio {equal|fixed|minvariance|maxsharpe} varlist [if] [in] [, rfrate(var) target(#) noshort at(...) generate(newvar)]",
         manual_slug: "finfinportfolio",
     },
     HelpEntry {
@@ -339,7 +339,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[FIN] finsummarize",
         summary: "Summarize financial return statistics (mean, SD, Sharpe, Treynor, alpha, beta)",
-        syntax: "finsummarize varlist [if] [in] [, mkt(var) rfrate(var) detail post]",
+        syntax: "finsummarize varlist [if] [in] [weight] [, rfrate(var) benchmark(var[, adjust]) statistics(stats) detail post vce(vcetype)]",
         manual_slug: "finfinsummarize",
     },
     HelpEntry {
@@ -347,7 +347,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[FIN] finregress",
         summary: "Asset pricing regressions: CAPM time-series and Fama-MacBeth two-pass models",
-        syntax: "finregress capm varlist, mkt(var) [rfrate(var)]  |  finregress fmb varlist, factors(varlist)",
+        syntax: "finregress capm depvars [= [indepvars]] [if] [in] [weight] [, rfrate(var) adjust[(varlist)] vce(vcetype)]  |  finregress fmb depvars = indepvars [if] [in] [, rfrate(var) adjust[(varlist)] gls shanken]",
         manual_slug: "finfinregresscapm",
     },
     HelpEntry {
@@ -355,7 +355,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[FIN] finvalrisk",
         summary: "Value at risk (VaR) estimation via historical, normal, EWMA, ARIMA, and ARCH/GARCH",
-        syntax: "finvalrisk varlist [if] [in] [, model(name) levels(numlist) distribution(dist)]",
+        syntax: "finvalrisk varlist [if] [in] [, percentiles(numlist)|levels(numlist) model(arima|ewma|arch[, opts]) altdef]",
         manual_slug: "finfinvalrisk",
     },
     HelpEntry {
@@ -625,6 +625,8 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
         "cluster" => Some(&["kmeans", "kmedians"]),
         "fvset" => Some(&["base", "clear", "design", "report"]),
         "npregress" => Some(&["kernel", "series"]),
+        "finportfolio" => Some(&["equal", "fixed", "maxsharpe", "minvariance"]),
+        "finregress" => Some(&["capm", "fmb"]),
         "collect" => Some(&[
             "addtags", "clear", "combine", "composite", "copy", "create", "dims", "dir", "drop",
             "export", "fromframe", "get", "keep", "label", "layout", "levelsof", "notes",
