@@ -22,6 +22,16 @@ type EstRowsStat = (String, f64, f64, f64, f64, f64, f64, f64, f64);
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if matches!(
+            self.e_results.get("cmd"),
+            Some(Cell::String(c)) if matches!(
+                c.as_str(),
+                "eregress" | "xteregress" | "eintreg" | "xteintreg"
+                    | "eprobit" | "xteprobit" | "eoprobit" | "xteoprobit"
+            )
+        ) {
+            return self.exec_margins_erm(rest, quiet);
+        }
         if self.exec_cm_margins(rest, quiet)? {
             return Ok(());
         }
@@ -12347,60 +12357,75 @@ impl Interpreter {
             let mut out = Vec::new();
             for tok in split_names(ct) {
                 let tok_rw = rewrite_suest_eq(&tok);
-                if let Ok(idx) = find_param_index(&param_names, &tok_rw) {
-                    let mut row = vec![0.0; p];
-                    row[idx] = 1.0;
-                    out.push((row, 0.0));
+                let is_unqualified = !tok_rw.contains(':') && !tok_rw.contains('[');
+                let multi_eq_hits = if is_unqualified {
+                    let want = tok_rw.trim().to_ascii_lowercase();
+                    param_names
+                        .iter()
+                        .filter(|pn| {
+                            pn.split_once(':')
+                                .is_some_and(|(_, b)| b.eq_ignore_ascii_case(&want))
+                        })
+                        .count()
                 } else {
-                    let is_anova = matches!(
-                        self.e_results.get("cmd"),
-                        Some(Cell::String(s)) if s.eq_ignore_ascii_case("anova")
-                    );
-                    let want = tok.trim().to_ascii_lowercase();
-                    let mut matched = false;
-                    for (idx, pn) in param_names.iter().enumerate() {
-                        if pn == "_cons" || pn.contains('#') {
-                            continue;
-                        }
-                        let bare_eq = pn.split_once(':').map(|(_, b)| b).unwrap_or(pn);
-                        let base = bare_eq.rsplit('.').next().unwrap_or(bare_eq).trim().to_ascii_lowercase();
-                        if bare_eq.eq_ignore_ascii_case(&want) || base == want {
-                            let mut row = vec![0.0; p];
-                            row[idx] = 1.0;
-                            if is_anova {
-                                let main_lbl = pn.to_ascii_lowercase();
-                                let mut partner_terms: std::collections::BTreeMap<String, Vec<usize>> =
-                                    std::collections::BTreeMap::new();
-                                for (k, ipn) in param_names.iter().enumerate() {
-                                    if !ipn.contains('#') { continue; }
-                                    let parts_l: Vec<String> = ipn.split('#').map(|s| s.to_ascii_lowercase()).collect();
-                                    if parts_l.contains(&main_lbl) && parts_l.len() == 2 {
-                                        let other = parts_l.iter().find(|s| *s != &main_lbl).unwrap();
-                                        let other_var = other.rsplit('.').next().unwrap_or(other).to_string();
-                                        partner_terms.entry(other_var).or_default().push(k);
-                                    }
-                                }
-                                for (_ovar, o_idxs) in partner_terms {
-                                    let n_levels = (o_idxs.len() + 1) as f64;
-                                    for ok in o_idxs {
-                                        row[ok] += 1.0 / n_levels;
-                                    }
+                    0
+                };
+                if multi_eq_hits <= 1 {
+                    if let Ok(idx) = find_param_index(&param_names, &tok_rw) {
+                        let mut row = vec![0.0; p];
+                        row[idx] = 1.0;
+                        out.push((row, 0.0));
+                        continue;
+                    }
+                }
+                let is_anova = matches!(
+                    self.e_results.get("cmd"),
+                    Some(Cell::String(s)) if s.eq_ignore_ascii_case("anova")
+                );
+                let want = tok.trim().to_ascii_lowercase();
+                let mut matched = false;
+                for (idx, pn) in param_names.iter().enumerate() {
+                    if pn == "_cons" || pn.contains('#') {
+                        continue;
+                    }
+                    let bare_eq = pn.split_once(':').map(|(_, b)| b).unwrap_or(pn);
+                    let base = bare_eq.rsplit('.').next().unwrap_or(bare_eq).trim().to_ascii_lowercase();
+                    if bare_eq.eq_ignore_ascii_case(&want) || base == want {
+                        let mut row = vec![0.0; p];
+                        row[idx] = 1.0;
+                        if is_anova {
+                            let main_lbl = pn.to_ascii_lowercase();
+                            let mut partner_terms: std::collections::BTreeMap<String, Vec<usize>> =
+                                std::collections::BTreeMap::new();
+                            for (k, ipn) in param_names.iter().enumerate() {
+                                if !ipn.contains('#') { continue; }
+                                let parts_l: Vec<String> = ipn.split('#').map(|s| s.to_ascii_lowercase()).collect();
+                                if parts_l.contains(&main_lbl) && parts_l.len() == 2 {
+                                    let other = parts_l.iter().find(|s| *s != &main_lbl).unwrap();
+                                    let other_var = other.rsplit('.').next().unwrap_or(other).to_string();
+                                    partner_terms.entry(other_var).or_default().push(k);
                                 }
                             }
-                            out.push((row, 0.0));
-                            matched = true;
+                            for (_ovar, o_idxs) in partner_terms {
+                                let n_levels = (o_idxs.len() + 1) as f64;
+                                for ok in o_idxs {
+                                    row[ok] += 1.0 / n_levels;
+                                }
+                            }
                         }
+                        out.push((row, 0.0));
+                        matched = true;
                     }
-                    if !matched {
-                        let msg = if tok.to_ascii_lowercase().starts_with("i(") {
-                            "i not found".to_string()
-                        } else if tok.contains('-') && !tok.starts_with('-') {
-                            "- not found".to_string()
-                        } else {
-                            format!("{tok} not found")
-                        };
-                        return Err(rc_err(111, msg));
-                    }
+                }
+                if !matched {
+                    let msg = if tok.to_ascii_lowercase().starts_with("i(") {
+                        "i not found".to_string()
+                    } else if tok.contains('-') && !tok.starts_with('-') {
+                        "- not found".to_string()
+                    } else {
+                        format!("{tok} not found")
+                    };
+                    return Err(rc_err(111, msg));
                 }
             }
             Ok(out)
@@ -15440,6 +15465,16 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if matches!(
+            self.e_results.get("cmd"),
+            Some(Cell::String(c)) if matches!(
+                c.as_str(),
+                "eregress" | "xteregress" | "eintreg" | "xteintreg"
+                    | "eprobit" | "xteprobit" | "eoprobit" | "xteoprobit"
+            )
+        ) {
+            return self.exec_predict_erm(rest);
+        }
         if self.exec_cm_predict(rest)? {
             return Ok(());
         }
@@ -17851,8 +17886,10 @@ impl Interpreter {
                 let text = strip_quotes(after.trim()).to_string();
                 if text.is_empty() {
                     self.e_results.remove("title");
+                    self.e_results.remove("_user_title");
                 } else {
                     self.e_results.insert("title".to_string(), Cell::String(text));
+                    self.e_results.insert("_user_title".to_string(), Cell::Number(1.0));
                 }
                 Ok(())
             }
@@ -18173,11 +18210,16 @@ impl Interpreter {
                 let mut keep_vars: Vec<String> = Vec::new();
                 let mut drop_vars: Vec<String> = Vec::new();
                 let mut star_cutoffs: Option<[f64; 3]> = None;
+                let mut align_eq1 = false;
                 for opt in &opts {
                     let low = opt.to_ascii_lowercase();
                     if let Some(inner) = parse_paren_option(opt, &["stats", "stat", "s"]) {
                         for st in split_names(inner.trim()) {
                             stat_names.push(st);
+                        }
+                    } else if let Some(inner) = parse_paren_option(opt, &["equations", "equation", "eq"]) {
+                        if inner.trim() == "1" {
+                            align_eq1 = true;
                         }
                     } else if let Some(inner) = parse_paren_option(opt, &["keep"]) {
                         for kv in split_names(inner.trim()) {
@@ -18244,6 +18286,7 @@ impl Interpreter {
                             bayes: None,
                             choice_model: None,
                             dsge: None,
+                            erm: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -18252,11 +18295,19 @@ impl Interpreter {
                     }
                 }
                 let est_param_names = |reg: &FittedRegression| -> Vec<String> {
-                    reg.param_names()
-                        .into_iter()
+                    let raw = reg.param_names();
+                    let first_eq: Option<String> = if align_eq1 {
+                        raw.first().and_then(|nm| nm.split_once(':').map(|(e, _)| e.to_string()))
+                    } else {
+                        None
+                    };
+                    raw.into_iter()
                         .map(|nm| {
                             if reg.kind == ModelKind::Mlogit {
                                 if let Some((eq, bare)) = nm.split_once(':') {
+                                    if align_eq1 && first_eq.as_deref() == Some(eq) {
+                                        return bare.to_string();
+                                    }
                                     if let Some(lbl) = coef_table::lookup_value_label(
                                         self.dataset.as_ref(),
                                         &reg.depvar_name,
@@ -18307,6 +18358,12 @@ impl Interpreter {
                         None => (None, pl.as_str()),
                     };
                     if let Some((seq, svar)) = sl.split_once(':') {
+                        if seq == "#1" && align_eq1 {
+                            if peq.is_some() {
+                                return false;
+                            }
+                            return svar.is_empty() || matches_var_tok(pvar, svar);
+                        }
                         if !seq.is_empty() && peq != Some(seq) {
                             return false;
                         }
@@ -18505,7 +18562,7 @@ impl Interpreter {
                         } else {
                             self.stored_eclass
                                 .get(raw_nm)
-                                .filter(|s| s.dsge.is_none())
+                                .filter(|s| s.e_results.contains_key("_user_title") && s.dsge.is_none())
                                 .and_then(|s| s.e_results.get("title"))
                                 .and_then(|c| match c {
                                     Cell::String(t) if !t.is_empty() => Some(t.as_str()),
@@ -18686,7 +18743,6 @@ impl Interpreter {
                 let snap = entry.to_snapshot();
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
-                self.last_regression = None;
                 self.e_sample = None;
                 Ok(())
             }
@@ -18726,6 +18782,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.last_erm = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -18764,6 +18821,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.last_erm = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -18790,8 +18848,10 @@ impl Interpreter {
                     self.b_coefs = Some(reg.coef_map());
                     self.se_coefs = Some(reg.se_map());
                     self.last_regression = Some(reg);
+                    self.last_erm = None;
                 } else {
                     self.last_regression = None;
+                    self.last_erm = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19058,6 +19118,7 @@ impl Interpreter {
                                 bayes: None,
                                 choice_model: None,
                                 dsge: None,
+                                erm: None,
                             })
                         })
                     };
@@ -19336,6 +19397,7 @@ impl Interpreter {
             bayes: self.last_bayes.clone(),
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
+            erm: self.active_erm().ok(),
         }
     }
 
@@ -19349,6 +19411,7 @@ impl Interpreter {
         self.last_bayes = snap.bayes;
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
+        self.last_erm = snap.erm;
     }
 }
 
@@ -19362,6 +19425,8 @@ struct SterEntry {
     scalars: Vec<(String, String)>,
     strings: Vec<(String, String)>,
     matrices: Vec<SterMatrix>,
+    #[serde(default)]
+    erm: Option<crate::erm::SterErm>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -19413,7 +19478,12 @@ impl SterEntry {
                 col_eqs: m.col_eqs.clone(),
             });
         }
-        Self { scalars, strings, matrices }
+        Self {
+            scalars,
+            strings,
+            matrices,
+            erm: snap.erm.as_ref().map(crate::erm::SterErm::from),
+        }
     }
 
     fn to_snapshot(&self) -> StoredEclass {
@@ -19450,16 +19520,26 @@ impl SterEntry {
             m.col_eqs = sm.col_eqs.clone();
             e_matrices.insert(sm.name.clone(), m);
         }
+        let erm_model: Option<crate::erm::ErmFittedModel> = self.erm.clone().map(Into::into);
+        let (regression, b_coefs, se_coefs) = if let Some(ref em) = erm_model {
+            let comp = super::erm_cmds::build_companion_regression(em);
+            let bc = comp.coef_map();
+            let sc = comp.se_map();
+            (Some(comp), Some(bc), Some(sc))
+        } else {
+            (None, None, None)
+        };
         StoredEclass {
             e_results,
             e_matrices,
-            b_coefs: None,
-            se_coefs: None,
-            regression: None,
+            b_coefs,
+            se_coefs,
+            regression,
             e_sample: None,
             bayes: None,
             choice_model: None,
             dsge: None,
+            erm: erm_model,
         }
     }
 }

@@ -46,6 +46,7 @@ mod coef_table;
 mod base_cmds;
 mod bma_cmds;
 mod cm_cmds;
+mod erm_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -288,6 +289,7 @@ pub(super) struct StoredEclass {
     pub(super) bayes: Option<crate::bayes::BayesResult>,
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
+    pub(super) erm: Option<crate::erm::ErmFittedModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -432,6 +434,7 @@ pub struct Interpreter {
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
+    last_erm: Option<crate::erm::ErmFittedModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -575,6 +578,7 @@ impl Interpreter {
             last_factor: None,
             last_bma: None,
             last_choice_model: None,
+            last_erm: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -1820,6 +1824,7 @@ impl Interpreter {
                         self.s_results.clear();
                         self.last_regression = None;
                         self.last_dsge = None;
+                        self.last_erm = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1849,6 +1854,7 @@ impl Interpreter {
                         self.last_regression = None;
                         self.last_choice_model = None;
                         self.last_dsge = None;
+                        self.last_erm = None;
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -1894,6 +1900,7 @@ impl Interpreter {
                 self.last_regression = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
+                self.last_erm = None;
                 self.named_graphs.clear();
                 self.irf_store.clear();
                 self.bayes_irf_sets.clear();
@@ -1929,6 +1936,7 @@ impl Interpreter {
                 self.last_regression = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
+                self.last_erm = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -3070,6 +3078,15 @@ impl Interpreter {
             }
             "teffects" => {
                 self.exec_teffects(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "eregress" | "xteregress" | "eintreg" | "xteintreg" | "eprobit" | "xteprobit"
+            | "eoprobit" | "xteoprobit" => {
+                self.exec_erm_cmd(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "erm_estat" => {
+                self.exec_erm_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "didregress" => {

@@ -60,7 +60,10 @@
             jsonlite
             mice
             mlogit
+            mvtnorm
             numDeriv
+            sampleSelection
+            sandwich
             testthat
             tidyr
           ] ++ [ rheaR ];
