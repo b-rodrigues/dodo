@@ -341,3 +341,228 @@ test_that("IRT review 11-12: unique multi-group iif columns, graph combine viewB
   expect_true(grepl('viewBox="0 0 800 500"', svg_comb))
   expect_true(grepl('preserveAspectRatio="xMidYMid meet"', svg_comb))
 })
+
+test_that("IRT review pass 2 - lifecycle: active_irt gates stale models after regress, restore, and bootstrap", {
+  for (cmd in c("irt", "irtgraph icc", "estat report", "estat greport")) {
+    r <- run_manual_example(
+      c(
+        'use "masc1.dta", clear',
+        "irt 2pl q1-q5",
+        "regress q1 q2 q3",
+        cmd
+      ),
+      data = "masc1"
+    )
+    expect_true(r$status != 0L, info = paste("expected failure after regress for:", cmd, "\n", r$output))
+  }
+
+  r_restore <- run_manual_example(
+    c(
+      'use "masc1.dta", clear',
+      "irt 2pl q1-q5",
+      "regress q1 q2 q3",
+      "estimates store m_reg",
+      "estimates restore m_reg",
+      "irt"
+    ),
+    data = "masc1"
+  )
+  expect_true(r_restore$status != 0L, info = r_restore$output)
+
+  r_bs <- run_manual_example(
+    c(
+      'use "masc1.dta", clear',
+      "keep in 1/200",
+      "bootstrap _b, reps(5) seed(123): irt 1pl q1-q5",
+      'display "BS_VCE=" e(vce)',
+      "capture noisily irt",
+      'display "RC_REPLAY=" _rc',
+      "capture noisily irtgraph icc",
+      'display "RC_GRAPH=" _rc'
+    ),
+    data = "masc1"
+  )
+  expect_identical(r_bs$status, 0L, info = r_bs$output)
+  expect_equal(manual_tag(r_bs, "BS_VCE"), "bootstrap")
+  expect_true(manual_num(r_bs, "RC_REPLAY") != 0)
+  expect_true(manual_num(r_bs, "RC_GRAPH") != 0)
+})
+
+test_that("IRT review pass 2 - cns(), gsepguessing, and multi-group post unique column names", {
+  bad_cns <- list(
+    c('use "masc1.dta", clear', "irt (2pl q1, cns(b@k1)) (2pl q2, cns(b@k1)) (2pl q3-q5)"),
+    c('use "charity.dta", clear', "irt (gpcm ta1, cns(a@1 b2@0.5)) (gpcm ta2-ta5)"),
+    c('use "masc1.dta", clear', "irt (2pl q1, cns(a2@1)) (2pl q2-q5)"),
+    c('use "charity.dta", clear', "irt (grm ta1, cns(a@1 b9@2)) (grm ta2-ta5)"),
+    c('use "masc1.dta", clear', "irt (2pl q1, cns(c@0.2)) (2pl q2-q5)"),
+    c('use "masc1.dta", clear', "irt (3pl q1, cns(c@-0.1)) (3pl q2-q5)"),
+    c('use "masc1.dta", clear', "irt (3pl q1, cns(c@1.2)) (3pl q2-q5)"),
+    c('use "masc1.dta", clear', "irt 3pl q1-q5, gsepguessing")
+  )
+  for (code in bad_cns) {
+    r <- run_manual_example(code, data = c("masc1", "charity"))
+    expect_true(r$status != 0L, info = paste("expected cns/gsepguessing error for:", paste(code, collapse = " ; ")))
+  }
+
+  r_ok <- run_manual_example(
+    c(
+      'use "charity.dta", clear',
+      "irt (gpcm ta1, cns(a@1 b1@-1)) (gpcm ta2-ta5)",
+      'display "GPCM_PREFIX_OK=1"',
+      'use "masc2.dta", clear',
+      "irt 3pl q1-q5, group(female) gsepguessing",
+      "matrix B3 = e(b)",
+      'display "C0_COL=" %16.12g colnumb(B3, "/:c#0bn.female")',
+      'display "C1_COL=" %16.12g colnumb(B3, "/:c#1.female")',
+      'display "G3_BEGIN"',
+      "irt",
+      'display "G3_END"',
+      'irtgraph icc q1, saving("gsep_q1.svg", replace)',
+      "irt (0: 2pl q4) (1: 2pl q4) (2pl q1 q2 q3 q5), group(female)",
+      "estat report, post",
+      "matrix BP = e(b)",
+      'display "BP_UNIQUE_Q4_0=" %16.12g colnumb(BP, "0.q4:Diff")',
+      'display "BP_UNIQUE_Q4_1=" %16.12g colnumb(BP, "1.q4:Diff")',
+      'display "BP_MEAN1=" %16.12g colnumb(BP, "mean(Theta)#1")',
+      "test _b[0.q4:Diff] = _b[1.q4:Diff]",
+      'display "T_CHI2=" %16.12g r(chi2)',
+      "irt (0: 2pl q4) (1: 2pl q4) (2pl q1 q2 q3 q5), group(female)",
+      "estat greport, post",
+      "matrix BG = e(b)",
+      'display "BG_UNIQUE_Q4_0=" %16.12g colnumb(BG, "0.q4:Diff")',
+      'display "BG_UNIQUE_Q4_1=" %16.12g colnumb(BG, "1.q4:Diff")',
+      "test _b[0.q4:Diff] = _b[1.q4:Diff]",
+      'display "TG_CHI2=" %16.12g r(chi2)'
+    ),
+    data = c("charity", "masc2")
+  )
+  expect_identical(r_ok$status, 0L, info = r_ok$output)
+  expect_manual_num_approx(r_ok, "GPCM_PREFIX_OK", 1, tol = 0)
+  expect_true(manual_num(r_ok, "C0_COL") > 0)
+  expect_true(manual_num(r_ok, "C1_COL") > 0)
+  expect_true(manual_num(r_ok, "C0_COL") != manual_num(r_ok, "C1_COL"))
+  g3 <- manual_section(r_ok, "G3_BEGIN", "G3_END")
+  # One trailing Guess line per group (2 total across 2 groups, not 10)
+  expect_equal(sum(grepl("^\\s*Guess\\s+", g3$lines)), 2L)
+  expect_true(manual_num(r_ok, "BP_UNIQUE_Q4_0") > 0)
+  expect_true(manual_num(r_ok, "BP_UNIQUE_Q4_1") > 0)
+  expect_true(manual_num(r_ok, "BP_MEAN1") > 0)
+  expect_true(manual_num(r_ok, "T_CHI2") > 0)
+  expect_true(manual_num(r_ok, "BG_UNIQUE_Q4_0") > 0)
+  expect_true(manual_num(r_ok, "BG_UNIQUE_Q4_1") > 0)
+  expect_manual_num_approx(r_ok, "TG_CHI2", manual_num(r_ok, "T_CHI2"), tol = 1e-6)
+})
+
+test_that("IRT review pass 2 - XML prolog SVG, name() replace check, and validation parity", {
+  ext_svg <- tempfile(fileext = ".svg")
+  on.exit(unlink(ext_svg), add = TRUE)
+  writeLines(c(
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!-- external header comment -->',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300"><rect width="500" height="300" fill="#eef"/></svg>'
+  ), ext_svg)
+
+  r <- run_manual_example(
+    c(
+      'use "masc1.dta", clear',
+      "irt 2pl q1-q5",
+      'irtgraph icc q1, name(g_dup, replace)',
+      sprintf('graph combine "%s" g_dup, xsize(8) ysize(4)', ext_svg),
+      'graph export "ext_comb.svg", replace',
+      'display "R_BEGIN"',
+      "estat report q1-q3",
+      'display "R_END"'
+    ),
+    data = "masc1"
+  )
+  expect_identical(r$status, 0L, info = r$output)
+  svg_ext <- paste(readLines(file.path(r$workdir, "ext_comb.svg"), warn = FALSE), collapse = "\n")
+  expect_false(grepl("<\\?xml", svg_ext))
+  expect_false(grepl("external header comment", svg_ext))
+  expect_true(grepl('viewBox="0 0 500 300"', svg_ext))
+  sec_r <- manual_section(r, "R_BEGIN", "R_END")
+  expect_manual_output_match(sec_r, "^\\s*q1\\s*$")
+  expect_manual_output_match(sec_r, "^\\s*q3\\s*$")
+  expect_false(any(grepl("^\\s*q4\\s*$", sec_r$lines)))
+
+  bad_cmds <- list(
+    c('use "masc1.dta", clear', "irt 2pl q1-q5", "irtgraph icc q1, name(g_dup)", "irtgraph icc q2, name(g_dup)"),
+    c('use "masc1.dta", clear', "irt 2pl q1-q5", "irtgraph icc q1, name(g1)", "irtgraph icc q2, name(g2)", "graph combine g1 g2, name(g1)"),
+    c('use "masc1.dta", clear', "irt 2pl q1-q5", "estat report nonexistent"),
+    c('use "masc1.dta", clear', "irt 2pl q1-q5, from(no_such_mat)"),
+    c('use "masc2.dta", clear', "diflogistic q1-q5, group(female) items(q9)"),
+    c('use "masc2.dta", clear', "difmh q1-q5, group(female) items(q9)"),
+    c('use "masc1.dta", clear', "irt 2pl q1-q5", "estat report, bogusopt"),
+    c('use "masc1.dta", clear', "irt 2pl q1-q5", "estat greport, bogusopt"),
+    c('use "masc1.dta", clear', "irt 2pl q1-q5", "predict th, latent bogusopt"),
+    c('use "masc2.dta", clear', "diflogistic q1-q5, group(female) bogusopt"),
+    c('use "masc2.dta", clear', "difmh q1-q5, group(female) bogusopt")
+  )
+  for (code in bad_cmds) {
+    rb <- run_manual_example(code, data = c("masc1", "masc2"))
+    expect_true(rb$status != 0L, info = paste("expected validation error for:", paste(code, collapse = " ; ")))
+  }
+})
+
+test_that("IRT review pass 2 - svy: irt subpop/df_r, cluster, mcaghermite, ghermite, and dnumerical", {
+  r <- run_manual_example(
+    c(
+      'use "masc1.dta", clear',
+      "gen byte stratum = 1 + (_n > 400)",
+      "gen int psu = 1 + mod(_n - 1, 5) + 5 * (stratum - 1)",
+      "gen double pw = 1 + mod(_n, 2)",
+      "gen byte sub = (psu != 1)",
+      "svyset psu [pw=pw], strata(stratum)",
+      'display "SVY_BEGIN"',
+      "svy, subpop(sub): irt 1pl q1-q5",
+      'display "SVY_END"',
+      'display "SVY_STRATA=" %16.12g e(N_strata)',
+      'display "SVY_PSU=" %16.12g e(N_psu)',
+      'display "SVY_DFR=" %16.12g e(df_r)',
+      'display "SVY_PREFIX=" e(prefix)',
+      "matrix RT = r(table)",
+      'display "RT_DF=" %16.12g RT[7,1]',
+      'display "RT_CRIT=" %16.12g RT[8,1]',
+      "irt 2pl q1-q5",
+      "matrix V_OIM = e(V)",
+      'display "LL_MVAG=" %16.12g e(ll)',
+      'display "SE_OIM=" %16.12g sqrt(V_OIM[1,1])',
+      "irt 2pl q1-q5, vce(cluster psu)",
+      "matrix V_CL = e(V)",
+      'display "CL_VCE=" e(vce)',
+      'display "CL_N=" %16.12g e(N_clust)',
+      'display "SE_CL=" %16.12g sqrt(V_CL[1,1])',
+      "irt 2pl q1-q5, intmethod(mcaghermite)",
+      'display "MCAG_CONV=" %16.12g e(converged)',
+      'display "LL_MCAG=" %16.12g e(ll)',
+      "irt 2pl q1-q5, intmethod(ghermite) intpoints(15)",
+      'display "GH_CONV=" %16.12g e(converged)',
+      'display "LL_GH=" %16.12g e(ll)',
+      "irt 2pl q1-q5, dnumerical",
+      'display "DNUM_CONV=" %16.12g e(converged)',
+      'display "LL_DNUM=" %16.12g e(ll)'
+    ),
+    data = "masc1"
+  )
+  expect_identical(r$status, 0L, info = r$output)
+  sec_svy <- manual_section(r, "SVY_BEGIN", "SVY_END")
+  expect_manual_output_match(sec_svy, "P>\\|t\\|")
+  expect_manual_output_match(sec_svy, "Design df\\s*=\\s*8")
+  expect_manual_num_approx(r, "SVY_STRATA", 2, tol = 0)
+  expect_manual_num_approx(r, "SVY_PSU", 10, tol = 0)
+  expect_manual_num_approx(r, "SVY_DFR", 8, tol = 0)
+  expect_equal(manual_tag(r, "SVY_PREFIX"), "svy")
+  expect_manual_num_approx(r, "RT_DF", 8, tol = 0)
+  expect_manual_num_approx(r, "RT_CRIT", qt(0.975, 8), tol = 1e-6)
+
+  expect_equal(manual_tag(r, "CL_VCE"), "cluster")
+  expect_manual_num_approx(r, "CL_N", 10, tol = 0)
+  expect_true(abs(manual_num(r, "SE_CL") - manual_num(r, "SE_OIM")) > 1e-4)
+
+  expect_manual_num_approx(r, "MCAG_CONV", 1, tol = 0)
+  expect_manual_num_approx(r, "LL_MCAG", manual_num(r, "LL_MVAG"), tol = 0.05)
+  expect_manual_num_approx(r, "GH_CONV", 1, tol = 0)
+  expect_manual_num_approx(r, "LL_GH", manual_num(r, "LL_MVAG"), tol = 0.05)
+  expect_manual_num_approx(r, "DNUM_CONV", 1, tol = 0)
+  expect_manual_num_approx(r, "LL_DNUM", manual_num(r, "LL_MVAG"), tol = 0.01)
+})

@@ -2,7 +2,7 @@
 //! `irt`, `estat report`, `estat greport`, `predict`, `irtgraph`, `graph combine`,
 //! `diflogistic`, and `difmh`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -21,7 +21,9 @@ use crate::irt::{
     IrtModelKind, IrtParamKind, IrtReportRow, IrtStartValues, IrtSvySpec, SlotState,
 };
 use crate::matrix::StataMatrix;
-use crate::regression::{normal_cdf, normal_inv_cdf, FittedRegression, ModelKind, VceMode};
+use crate::regression::{
+    normal_cdf, normal_inv_cdf, t_inv_cdf, t_two_sided_p, FittedRegression, ModelKind, VceMode,
+};
 
 use super::parser::{
     parse_numlist, parse_paren_option, split_comma, split_names, split_option_tokens,
@@ -488,6 +490,58 @@ fn parse_opt_cformat(opts: &[String]) -> Option<String> {
 // Table printers (Stata 19 layout)
 // ---------------------------------------------------------------------------
 
+fn parse_irt_item_filter(model: &IrtFittedModel, main: &str) -> Result<Option<Vec<String>>, String> {
+    if main.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut list = Vec::new();
+    for tok in split_names(main) {
+        if let Some((a, b)) = tok.split_once('-') {
+            if !a.is_empty() && !b.is_empty() {
+                let ia = model
+                    .items
+                    .iter()
+                    .position(|it| it.name == a)
+                    .ok_or_else(|| rc_err(111, format!("variable {a} not found in model")))?;
+                let ib = model
+                    .items
+                    .iter()
+                    .position(|it| it.name == b)
+                    .ok_or_else(|| rc_err(111, format!("variable {b} not found in model")))?;
+                let (lo, hi) = if ia <= ib { (ia, ib) } else { (ib, ia) };
+                for it in &model.items[lo..=hi] {
+                    if !list.contains(&it.name) {
+                        list.push(it.name.clone());
+                    }
+                }
+                continue;
+            }
+        }
+        if tok.contains('*') || tok.contains('?') {
+            let mut matched = false;
+            for it in &model.items {
+                if glob_match(&tok, &it.name) {
+                    matched = true;
+                    if !list.contains(&it.name) {
+                        list.push(it.name.clone());
+                    }
+                }
+            }
+            if !matched {
+                return Err(rc_err(111, format!("no items match '{tok}'")));
+            }
+        } else {
+            if !model.items.iter().any(|it| it.name == tok) {
+                return Err(rc_err(111, format!("variable {tok} not found in model")));
+            }
+            if !list.contains(&tok) {
+                list.push(tok);
+            }
+        }
+    }
+    Ok(Some(list))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn print_irt_table(
     model: &IrtFittedModel,
@@ -499,7 +553,13 @@ fn print_irt_table(
     level: f64,
     cformat: Option<&str>,
 ) {
-    let z_crit = normal_inv_cdf(1.0 - (1.0 - level / 100.0).clamp(1e-6, 0.999999) / 2.0);
+    let df_r = model.df_r.map(|d| d as f64).filter(|&d| d > 0.0);
+    let alpha = (1.0 - level / 100.0).clamp(1e-6, 0.999999);
+    let crit = match df_r {
+        Some(df) => t_inv_cdf(1.0 - alpha / 2.0, df),
+        None => normal_inv_cdf(1.0 - alpha / 2.0),
+    };
+    let (stat_lbl, p_lbl) = if df_r.is_some() { ("t", "P>|t|") } else { ("z", "P>|z|") };
     let lv_disp = if (level - level.round()).abs() < 1e-9 {
         format!("{}", level.round() as i64)
     } else {
@@ -509,6 +569,10 @@ fn print_irt_table(
     if !noheader {
         let n_str = fmt_int_commas(model.n_obs);
         println!("{:<48} Number of obs = {:>6}", model.title, n_str);
+        if let (Some(nst), Some(npu), Some(dfr)) = (model.n_strata, model.n_psu, model.df_r) {
+            println!("Number of strata = {nst:<29} Number of PSUs = {npu:>5}");
+            println!("Design df        = {dfr:<6}");
+        }
         println!("Log likelihood = {:<12}", fmt_g_prec(model.ll, 8));
         if estmetric && !model.constraint_lines.is_empty() {
             for (idx, line) in model.constraint_lines.iter().enumerate() {
@@ -530,10 +594,10 @@ fn print_irt_table(
                 println!("{:>12}    {:>11}  Legend", "", "Coefficient");
                 println!("{:-<70}", "");
             } else if noci {
-                println!("{:>12}   Coefficient  Std. err.      z    P>|z|", "");
+                println!("{:>12}   Coefficient  Std. err.      {stat_lbl}    {p_lbl}", "");
                 println!("{:-<59}", "");
             } else {
-                println!("{:>12}   Coefficient  Std. err.      z    P>|z|     [{lv_disp}% conf. interval]", "");
+                println!("{:>12}   Coefficient  Std. err.      {stat_lbl}    {p_lbl}     [{lv_disp}% conf. interval]", "");
                 println!("{:-<79}", "");
             }
             let mut prev_eq = String::new();
@@ -553,7 +617,7 @@ fn print_irt_table(
                         let tag = if is_var { "(constrained)" } else { "(omitted)" };
                         println!("{lbl:>12}  {}  {tag}", fmt_g(b, 11));
                     } else {
-                        print_coef_row(lbl, b, se, is_var, is_var, false, false, z_crit, noci, coeflegend, &format!("[/]{}", sl.name), cformat);
+                        print_coef_row(lbl, b, se, is_var, is_var, false, false, crit, df_r, noci, coeflegend, &format!("[/]{}", sl.name), cformat);
                     }
                     continue;
                 }
@@ -572,7 +636,7 @@ fn print_irt_table(
                 let vdiag = model.ev[s * p + s];
                 let se = if vdiag > 0.0 && vdiag.is_finite() { vdiag.sqrt() } else { 0.0 };
                 let is_fixed = matches!(sl.state, SlotState::Fixed(_));
-                print_coef_row(disp_name, b, se, false, false, is_fixed, false, z_crit, noci, coeflegend, &format!("[{}]{}", sl.eq, sl.name), cformat);
+                print_coef_row(disp_name, b, se, false, false, is_fixed, false, crit, df_r, noci, coeflegend, &format!("[{}]{}", sl.eq, sl.name), cformat);
             }
             println!("{:-<79}", "");
         }
@@ -588,10 +652,10 @@ fn print_irt_table(
             println!("{:>12}    {:>11}  Legend", "", "Coefficient");
             println!("{:-<70}", "");
         } else if noci {
-            println!("{:>12}   Coefficient  Std. err.      z    P>|z|", "");
+            println!("{:>12}   Coefficient  Std. err.      {stat_lbl}    {p_lbl}", "");
             println!("{:-<59}", "");
         } else {
-            println!("{:>12}   Coefficient  Std. err.      z    P>|z|     [{lv_disp}% conf. interval]", "");
+            println!("{:>12}   Coefficient  Std. err.      {stat_lbl}    {p_lbl}     [{lv_disp}% conf. interval]", "");
             println!("{:-<79}", "");
         }
 
@@ -599,7 +663,7 @@ fn print_irt_table(
         // Print shared Discrim first for pure 1PL / PCM / RSM (non-hybrid)
         if !model.is_hybrid && matches!(model.eq_models[0], IrtModelKind::OnePl | IrtModelKind::Pcm | IrtModelKind::Rsm) {
             if let Some(dr) = g_rows.iter().find(|r| r.param_kind == IrtParamKind::Discrim) {
-                print_coef_row("Discrim", dr.value, dr.se, false, false, dr.is_constrained, false, z_crit, noci, coeflegend, &format!("_b[{}:{}]", dr.coef_eq, dr.coef_name), cformat);
+                print_coef_row("Discrim", dr.value, dr.se, false, false, dr.is_constrained, false, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", dr.coef_eq, dr.coef_name), cformat);
                 println!();
             }
         }
@@ -654,14 +718,14 @@ fn print_irt_table(
                     printed_diff_header_for = Some(key);
                 }
             }
-            print_coef_row(&r.label, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, z_crit, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, r.coef_name), cformat);
+            print_coef_row(&r.label, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, r.coef_name), cformat);
         }
 
         // Trailing shared Guess for pure 3PL without sepguessing
         if !model.is_hybrid && model.eq_models[0] == IrtModelKind::ThreePl && !model.eq_sepguess[0] {
             if let Some(gr) = g_rows.iter().find(|r| r.param_kind == IrtParamKind::Guess) {
                 println!();
-                print_coef_row("Guess", gr.value, gr.se, true, false, gr.is_constrained, false, z_crit, noci, coeflegend, &format!("_b[{}:{}]", gr.coef_eq, gr.coef_name), cformat);
+                print_coef_row("Guess", gr.value, gr.se, true, false, gr.is_constrained, false, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", gr.coef_eq, gr.coef_name), cformat);
             }
         }
 
@@ -669,7 +733,7 @@ fn print_irt_table(
         if model.groupvar.is_some() {
             println!();
             for r in g_rows.iter().filter(|r| r.param_kind == IrtParamKind::MeanTheta || r.param_kind == IrtParamKind::VarTheta) {
-                print_coef_row(&r.label, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, z_crit, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, r.coef_name), cformat);
+                print_coef_row(&r.label, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, r.coef_name), cformat);
             }
         }
         println!("{:-<79}", "");
@@ -685,7 +749,8 @@ fn print_coef_row(
     is_var: bool,
     is_constrained: bool,
     is_omitted: bool,
-    z_crit: f64,
+    crit: f64,
+    df_r: Option<f64>,
     noci: bool,
     coeflegend: bool,
     legend: &str,
@@ -710,9 +775,12 @@ fn print_coef_row(
     }
     let se_str = if se > 0.0 && se.is_finite() { fmt_g(se, 10) } else { format!("{:>10}", ".") };
     let (z_str, p_str) = if !omit_z && se > 0.0 && b.is_finite() {
-        let z = b / se;
-        let p = 2.0 * (1.0 - normal_cdf(z.abs()));
-        (format!("{z:>7.2}"), format!("{p:>8.3}"))
+        let stat = b / se;
+        let p = match df_r {
+            Some(df) => t_two_sided_p(stat.abs(), df),
+            None => 2.0 * (1.0 - normal_cdf(stat.abs())),
+        };
+        (format!("{stat:>7.2}"), format!("{p:>8.3}"))
     } else {
         ("       ".to_string(), "        ".to_string())
     };
@@ -722,9 +790,9 @@ fn print_coef_row(
         let (lo, hi) = if se > 0.0 && b.is_finite() {
             if is_var && b > 0.0 {
                 let s = se / b;
-                (b * (-z_crit * s).exp(), b * (z_crit * s).exp())
+                (b * (-crit * s).exp(), b * (crit * s).exp())
             } else {
-                (b - z_crit * se, b + z_crit * se)
+                (b - crit * se, b + crit * se)
             }
         } else {
             (f64::NAN, f64::NAN)
@@ -738,6 +806,22 @@ fn print_coef_row(
 // ---------------------------------------------------------------------------
 
 impl Interpreter {
+    pub(super) fn active_irt(&self) -> Option<&IrtFittedModel> {
+        let is_irt = matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "irt");
+        let is_resamp = matches!(
+            self.e_results.get("prefix"),
+            Some(Cell::String(p)) if matches!(p.as_str(), "bootstrap" | "jackknife")
+        ) || matches!(
+            self.e_results.get("vce"),
+            Some(Cell::String(v)) if matches!(v.as_str(), "bootstrap" | "jackknife")
+        );
+        if is_irt && !is_resamp {
+            self.last_irt.as_ref()
+        } else {
+            None
+        }
+    }
+
     pub(super) fn exec_irt(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
         // Replay mode: bare `irt` or `irt, options`
@@ -747,10 +831,10 @@ impl Interpreter {
             let (noheader, notable, estmetric, coeflegend, noci, lv_opt) = parse_display_opts(&opts);
             let cformat = parse_opt_cformat(&opts);
             let model = self
-                .last_irt
-                .as_ref()
+                .active_irt()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let level = lv_opt.unwrap_or(self.level);
+            let df_r = model.df_r.map(|d| d as f64).filter(|&d| d > 0.0);
             if !quiet {
                 print_irt_table(model, noheader, notable, estmetric, coeflegend, noci, level, cformat.as_deref());
             }
@@ -762,11 +846,12 @@ impl Interpreter {
             }).collect();
             let omit_z: Vec<bool> = model.slots.iter().map(|s| s.is_ln_var).collect();
             let is_var = omit_z.clone();
+            let stat_row = if df_r.is_some() { "t" } else { "z" };
             let rtbl = StataMatrix {
                 rows: 9,
                 cols: p,
-                data: build_r_table_data(&model.eb, &ses, &omit_z, &is_var, level),
-                row_names: vec!["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"].into_iter().map(String::from).collect(),
+                data: build_r_table_data(&model.eb, &ses, &omit_z, &is_var, level, df_r),
+                row_names: vec!["b", "se", stat_row, "pvalue", "ll", "ul", "df", "crit", "eform"].into_iter().map(String::from).collect(),
                 col_names: model.slots.iter().map(|s| s.name.clone()).collect(),
                 row_eqs: vec![String::new(); 9],
                 col_eqs: model.slots.iter().map(|s| s.eq.clone()).collect(),
@@ -977,7 +1062,8 @@ impl Interpreter {
             let (no_w, _) = extract_weight_clause(after_first);
             split_qualifiers(&no_w)?
         };
-        let mut mask = self.selected_mask(ds, &qualifiers)?;
+        let base_mask = self.selected_mask(ds, &qualifiers)?;
+        let mut mask = base_mask.clone();
         let (wtype, wexp, w_col_name) = if let Some((psu_c, strata_c, pw_c, sm_opt)) = svy_ctx {
             vce_mode = "svy".to_string();
             let _ = (psu_c, strata_c);
@@ -1151,14 +1237,59 @@ impl Interpreter {
             }
         }
 
+        let mut svy_design_psus: Option<Vec<(i64, i64)>> = None;
+        if vce_mode == "svy" {
+            let mut seen_psus: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for (r, &sel) in base_mask.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                if let Some(wc) = w_col {
+                    match ds.rows[r][wc].as_number() {
+                        Some(w) if w > 0.0 => {}
+                        _ => continue,
+                    }
+                }
+                let st = match svy_strata_col {
+                    Some(sc) => match ds.rows[r][sc].as_number() {
+                        Some(v) => v.round() as i64,
+                        None => continue,
+                    },
+                    None => 1,
+                };
+                let pu = match svy_psu_col {
+                    Some(pc) => match ds.rows[r][pc].as_number() {
+                        Some(v) => v.round() as i64,
+                        None => continue,
+                    },
+                    None => r as i64,
+                };
+                seen_psus.insert((st, pu));
+            }
+            svy_design_psus = Some(seen_psus.into_iter().collect());
+        }
+
         // Parse from() spec if present
         let mut from_vec = None;
         let mut from_overrides = HashMap::new();
         if let Some(ref fs) = from_spec {
             let (fmain, fopts_str) = split_comma(fs);
             let fopts = split_option_tokens(fopts_str);
-            let from_copy = fopts.iter().any(|o| o.eq_ignore_ascii_case("copy"));
+            let mut from_copy = false;
+            for o in &fopts {
+                let ol = o.to_ascii_lowercase();
+                if ol == "copy" {
+                    from_copy = true;
+                } else if ol == "skip" {
+                    // Unmatched columns are skipped silently.
+                } else {
+                    return Err(rc_err(198, format!("invalid from() option '{o}'")));
+                }
+            }
             let ftrim = fmain.trim();
+            if ftrim.is_empty() {
+                return Err(rc_err(198, "invalid from()"));
+            }
             if let Some(mat) = self.matrices.get(ftrim) {
                 if from_copy {
                     from_vec = Some(mat.data.clone());
@@ -1171,34 +1302,47 @@ impl Interpreter {
                     }
                 }
             } else if from_copy {
-                let vals: Result<Vec<f64>, _> = ftrim
-                    .split_whitespace()
-                    .map(|t| t.parse::<f64>())
-                    .collect();
-                if let Ok(v) = vals {
-                    if !v.is_empty() {
+                let toks: Vec<&str> = ftrim.split_whitespace().collect();
+                let vals: Result<Vec<f64>, _> = toks.iter().map(|t| t.parse::<f64>()).collect();
+                match vals {
+                    Ok(v) if !v.is_empty() => {
                         from_vec = Some(v);
+                    }
+                    _ if toks.len() == 1 => {
+                        return Err(rc_err(111, format!("matrix {ftrim} not found")));
+                    }
+                    _ => {
+                        return Err(rc_err(198, format!("invalid from({fs})")));
                     }
                 }
             } else {
-                // Parse `eq:name val ...` pairs
                 let toks: Vec<&str> = ftrim.split_whitespace().collect();
+                if toks.len() == 1 && !toks[0].contains(':') {
+                    return Err(rc_err(111, format!("matrix {ftrim} not found")));
+                }
+                if toks.is_empty() || !toks.len().is_multiple_of(2) {
+                    return Err(rc_err(198, format!("invalid from({fs})")));
+                }
                 let mut idx = 0;
                 while idx + 1 < toks.len() {
-                    if let Ok(v) = toks[idx + 1].parse::<f64>() {
-                        if let Some((eq, nm)) = toks[idx].split_once(':') {
-                            from_overrides.insert((eq.to_string(), nm.to_string()), v);
-                        }
-                        idx += 2;
-                    } else {
-                        break;
-                    }
+                    let (eq, nm) = toks[idx]
+                        .split_once(':')
+                        .ok_or_else(|| rc_err(198, format!("invalid from({fs})")))?;
+                    let v = toks[idx + 1]
+                        .parse::<f64>()
+                        .map_err(|_| rc_err(198, format!("invalid from({fs})")))?;
+                    from_overrides.insert((eq.to_string(), nm.to_string()), v);
+                    idx += 2;
                 }
             }
         }
 
         let svy_spec = if vce_mode == "svy" {
-            Some(IrtSvySpec { strata: svy_strata, psu: svy_psu })
+            Some(IrtSvySpec {
+                strata: svy_strata,
+                psu: svy_psu,
+                design_psus: svy_design_psus,
+            })
         } else {
             None
         };
@@ -1274,6 +1418,18 @@ impl Interpreter {
         self.e_results.insert("converged".to_string(), Cell::Number(if fitted.converged { 1.0 } else { 0.0 }));
         if let Some(nc) = fitted.n_clust {
             self.e_results.insert("N_clust".to_string(), Cell::Number(nc as f64));
+        }
+        if fitted.vce_mode == "svy" {
+            self.e_results.insert("prefix".to_string(), Cell::String("svy".to_string()));
+        }
+        if let Some(nst) = fitted.n_strata {
+            self.e_results.insert("N_strata".to_string(), Cell::Number(nst as f64));
+        }
+        if let Some(npu) = fitted.n_psu {
+            self.e_results.insert("N_psu".to_string(), Cell::Number(npu as f64));
+        }
+        if let Some(dfr) = fitted.df_r {
+            self.e_results.insert("df_r".to_string(), Cell::Number(dfr as f64));
         }
 
         for (i, eq_m) in fitted.eq_models.iter().enumerate() {
@@ -1424,11 +1580,13 @@ impl Interpreter {
         // Populate r(table)
         let omit_z: Vec<bool> = fitted.slots.iter().map(|s| s.is_ln_var).collect();
         let is_var = omit_z.clone();
+        let df_r = fitted.df_r.map(|d| d as f64).filter(|&d| d > 0.0);
+        let stat_row = if df_r.is_some() { "t" } else { "z" };
         let rtbl = StataMatrix {
             rows: 9,
             cols: p,
-            data: build_r_table_data(&fitted.eb, &ses, &omit_z, &is_var, level),
-            row_names: vec!["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"].into_iter().map(String::from).collect(),
+            data: build_r_table_data(&fitted.eb, &ses, &omit_z, &is_var, level, df_r),
+            row_names: vec!["b", "se", stat_row, "pvalue", "ll", "ul", "df", "crit", "eform"].into_iter().map(String::from).collect(),
             col_names: col_names.clone(),
             row_eqs: vec![String::new(); 9],
             col_eqs: col_eqs.clone(),
@@ -1451,7 +1609,7 @@ impl Interpreter {
             sample_mask: fitted.sample_mask.clone(),
             n_obs: fitted.n_obs,
             df_m: fitted.rank,
-            df_r: 0,
+            df_r: fitted.df_r.unwrap_or(0),
             df_a: None,
             absvar: None,
             mss: 0.0,
@@ -1488,8 +1646,8 @@ impl Interpreter {
 
     pub(super) fn exec_irt_estat_report(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let model = self
-            .last_irt
-            .clone()
+            .active_irt()
+            .cloned()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let (main, opts_str) = split_comma_outside_parens(rest);
         let opts = split_option_tokens(opts_str);
@@ -1540,27 +1698,17 @@ impl Interpreter {
                 if let Ok(lv) = inner.trim().parse::<f64>() {
                     level = lv;
                 }
+            } else if matches!(low.as_str(), "nopvalues" | "nolstretch")
+                || parse_paren_option(opt, &["cformat", "cfmt", "pformat", "pfmt", "sformat", "sfmt"]).is_some()
+            {
+                // Accepted reporting options
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
-        // Optional item subset
-        let filter_items: Option<Vec<String>> = if !main.trim().is_empty() {
-            let mut list = Vec::new();
-            for tok in split_names(main) {
-                if tok.contains('*') || tok.contains('?') {
-                    for it in &model.items {
-                        if glob_match(&tok, &it.name) && !list.contains(&it.name) {
-                            list.push(it.name.clone());
-                        }
-                    }
-                } else {
-                    list.push(tok);
-                }
-            }
-            Some(list)
-        } else {
-            None
-        };
+        // Optional item subset `[varlist]` supporting names, `a-b` ranges, and `*`/`?` globs
+        let filter_items = parse_irt_item_filter(&model, main)?;
 
         // Filter & sort rows
         let selected: Vec<IrtReportRow> = model
@@ -1606,7 +1754,13 @@ impl Interpreter {
         };
 
         // Print & collect output matrix
-        let z_crit = normal_inv_cdf(1.0 - (1.0 - level / 100.0).clamp(1e-6, 0.999999) / 2.0);
+        let df_r = model.df_r.map(|d| d as f64).filter(|&d| d > 0.0);
+        let alpha = (1.0 - level / 100.0).clamp(1e-6, 0.999999);
+        let crit = match df_r {
+            Some(df) => t_inv_cdf(1.0 - alpha / 2.0, df),
+            None => normal_inv_cdf(1.0 - alpha / 2.0),
+        };
+        let (stat_lbl, p_lbl) = if df_r.is_some() { ("t", "P>|t|") } else { ("z", "P>|z|") };
         let lv_disp = if (level - level.round()).abs() < 1e-9 { format!("{}", level.round() as i64) } else { format!("{level}") };
         let is_pure_1pl = !model.is_hybrid && model.eq_models[0] == IrtModelKind::OnePl;
         let is_pure_3pl_shared = !model.is_hybrid && model.eq_models[0] == IrtModelKind::ThreePl && !model.eq_sepguess[0];
@@ -1717,10 +1871,10 @@ impl Interpreter {
                     println!("{:>12}    {:>11}  Legend", "", "Coefficient");
                     println!("{:-<70}", "");
                 } else if noci {
-                    println!("{:>12}   Coefficient  Std. err.      z    P>|z|", "");
+                    println!("{:>12}   Coefficient  Std. err.      {stat_lbl}    {p_lbl}", "");
                     println!("{:-<59}", "");
                 } else {
-                    println!("{:>12}   Coefficient  Std. err.      z    P>|z|     [{lv_disp}% conf. interval]", "");
+                    println!("{:>12}   Coefficient  Std. err.      {stat_lbl}    {p_lbl}     [{lv_disp}% conf. interval]", "");
                     println!("{:-<79}", "");
                 }
                 let g_rows: Vec<&IrtReportRow> = out_rows.iter().filter(|r| r.group_idx == g).collect();
@@ -1732,7 +1886,7 @@ impl Interpreter {
                         if !verbose && (is_pure_1pl || is_pure_pcm_rsm) && r.param_kind == IrtParamKind::Discrim {
                             if !printed_disc_shared {
                                 printed_disc_shared = true;
-                                print_coef_row(&alabel, r.value, r.se, false, false, r.is_constrained, false, z_crit, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, alabel), cformat.as_deref());
+                                print_coef_row(&alabel, r.value, r.se, false, false, r.is_constrained, false, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, alabel), cformat.as_deref());
                             }
                             continue;
                         }
@@ -1740,7 +1894,7 @@ impl Interpreter {
                             if !printed_guess_shared {
                                 printed_guess_shared = true;
                                 println!();
-                                print_coef_row(&clabel, r.value, r.se, true, false, r.is_constrained, false, z_crit, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, clabel), cformat.as_deref());
+                                print_coef_row(&clabel, r.value, r.se, true, false, r.is_constrained, false, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, clabel), cformat.as_deref());
                             }
                             continue;
                         }
@@ -1768,7 +1922,7 @@ impl Interpreter {
                             IrtParamKind::Guess => clabel.as_str(),
                             _ => r.coef_name.as_str(),
                         };
-                        print_coef_row(&row_lbl, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, z_crit, noci, coeflegend, &format!("_b[{}:{pname}]", r.item_name), cformat.as_deref());
+                        print_coef_row(&row_lbl, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, crit, df_r, noci, coeflegend, &format!("_b[{}:{pname}]", r.coef_eq), cformat.as_deref());
                     }
                 } else {
                     let mut printed_disc_shared = false;
@@ -1776,7 +1930,7 @@ impl Interpreter {
                     if !verbose && (is_pure_1pl || is_pure_pcm_rsm) {
                         if let Some(dr) = g_rows.iter().find(|r| r.param_kind == IrtParamKind::Discrim) {
                             printed_disc_shared = true;
-                            print_coef_row(&alabel, dr.value, dr.se, false, false, dr.is_constrained, false, z_crit, noci, coeflegend, &format!("_b[{}:{alabel}]", dr.coef_eq), cformat.as_deref());
+                            print_coef_row(&alabel, dr.value, dr.se, false, false, dr.is_constrained, false, crit, df_r, noci, coeflegend, &format!("_b[{}:{alabel}]", dr.coef_eq), cformat.as_deref());
                             println!();
                         }
                     }
@@ -1805,12 +1959,12 @@ impl Interpreter {
                             IrtParamKind::Guess => clabel.clone(),
                             _ => r.label.clone(),
                         };
-                        print_coef_row(&row_lbl, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, z_crit, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, row_lbl), cformat.as_deref());
+                        print_coef_row(&row_lbl, r.value, r.se, r.omit_z, r.is_var, r.is_constrained, r.is_omitted, crit, df_r, noci, coeflegend, &format!("_b[{}:{}]", r.coef_eq, row_lbl), cformat.as_deref());
                     }
                     if !verbose && is_pure_3pl_shared {
                         if let Some(gr) = g_rows.iter().find(|r| r.param_kind == IrtParamKind::Guess) {
                             println!();
-                            print_coef_row(&clabel, gr.value, gr.se, true, false, gr.is_constrained, false, z_crit, noci, coeflegend, &format!("_b[{}:{clabel}]", gr.coef_eq), cformat.as_deref());
+                            print_coef_row(&clabel, gr.value, gr.se, true, false, gr.is_constrained, false, crit, df_r, noci, coeflegend, &format!("_b[{}:{clabel}]", gr.coef_eq), cformat.as_deref());
                         }
                     }
                 }
@@ -1878,11 +2032,12 @@ impl Interpreter {
             row_eqs: vec![String::new()],
             col_eqs: r_eqs.clone(),
         };
+        let stat_row = if df_r.is_some() { "t" } else { "z" };
         let rtbl = StataMatrix {
             rows: 9,
             cols: k,
-            data: build_r_table_data(&rb_data, &r_ses, &r_omit_z, &r_is_var, level),
-            row_names: vec!["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"].into_iter().map(String::from).collect(),
+            data: build_r_table_data(&rb_data, &r_ses, &r_omit_z, &r_is_var, level, df_r),
+            row_names: vec!["b", "se", stat_row, "pvalue", "ll", "ul", "df", "crit", "eform"].into_iter().map(String::from).collect(),
             col_names: r_nms.clone(),
             row_eqs: vec![String::new(); 9],
             col_eqs: r_eqs.clone(),
@@ -1906,8 +2061,8 @@ impl Interpreter {
 
     pub(super) fn exec_irt_estat_greport(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let model = self
-            .last_irt
-            .clone()
+            .active_irt()
+            .cloned()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let (main, opts_str) = split_comma_outside_parens(rest);
         let opts = split_option_tokens(opts_str);
@@ -1978,6 +2133,8 @@ impl Interpreter {
                 if !st.is_empty() {
                     p_fmt = Some(st.to_string());
                 }
+            } else if low == "b" {
+                // Coefficients are always displayed.
             } else if let Some(s) = parse_paren_option(opt, &["b"]) {
                 let st = strip_quotes(s.trim());
                 if !st.is_empty() {
@@ -1993,60 +2150,13 @@ impl Interpreter {
                 grlabels = Some(split_names(&s));
             } else if let Some(s) = parse_paren_option(opt, &["title", "ti"]) {
                 title = Some(strip_quotes(s.trim()).to_string());
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
         // Optional item subset `[varlist]` supporting names, `a-b` ranges, and `*`/`?` globs
-        let filter_items: Option<Vec<String>> = if !main.trim().is_empty() {
-            let mut list = Vec::new();
-            for tok in split_names(main) {
-                if let Some((a, b)) = tok.split_once('-') {
-                    if !a.is_empty() && !b.is_empty() {
-                        let ia = model
-                            .items
-                            .iter()
-                            .position(|it| it.name == a)
-                            .ok_or_else(|| rc_err(111, format!("variable {a} not found in model")))?;
-                        let ib = model
-                            .items
-                            .iter()
-                            .position(|it| it.name == b)
-                            .ok_or_else(|| rc_err(111, format!("variable {b} not found in model")))?;
-                        let (lo, hi) = if ia <= ib { (ia, ib) } else { (ib, ia) };
-                        for it in &model.items[lo..=hi] {
-                            if !list.contains(&it.name) {
-                                list.push(it.name.clone());
-                            }
-                        }
-                        continue;
-                    }
-                }
-                if tok.contains('*') || tok.contains('?') {
-                    let mut matched = false;
-                    for it in &model.items {
-                        if glob_match(&tok, &it.name) {
-                            matched = true;
-                            if !list.contains(&it.name) {
-                                list.push(it.name.clone());
-                            }
-                        }
-                    }
-                    if !matched {
-                        return Err(rc_err(111, format!("no items match '{tok}'")));
-                    }
-                } else {
-                    if !model.items.iter().any(|it| it.name == tok) {
-                        return Err(rc_err(111, format!("variable {tok} not found in model")));
-                    }
-                    if !list.contains(&tok) {
-                        list.push(tok);
-                    }
-                }
-            }
-            Some(list)
-        } else {
-            None
-        };
+        let filter_items = parse_irt_item_filter(&model, main)?;
 
         let headers: Vec<String> = grlabels.unwrap_or_else(|| {
             if model.groupvar.is_some() {
@@ -2399,8 +2509,8 @@ impl Interpreter {
 
     pub(super) fn exec_irt_predict(&mut self, rest: &str) -> Result<(), String> {
         let model = self
-            .last_irt
-            .clone()
+            .active_irt()
+            .cloned()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let (main, opts_str) = split_comma_outside_parens(rest);
         let (vars_part, qualifiers) = split_qualifiers(main)?;
@@ -2467,6 +2577,8 @@ impl Interpreter {
                 maxiter = inner.trim().parse::<usize>().unwrap_or(100);
             } else if let Some(inner) = parse_paren_option(opt, &["tolerance", "tol"]) {
                 tol = inner.trim().parse::<f64>().unwrap_or(1e-8);
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
@@ -2718,8 +2830,8 @@ impl Interpreter {
 
     pub(super) fn exec_irtgraph(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let model = self
-            .last_irt
-            .clone()
+            .active_irt()
+            .cloned()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let (subcmd_raw, subrest_raw) = split_word(rest);
         let (subcmd, subrest_owned) = if let Some((s, after_c)) = subcmd_raw.split_once(',') {
@@ -2739,7 +2851,7 @@ impl Interpreter {
         let mut title: Option<String> = None;
         let mut legend_off = false;
         let mut nodraw = false;
-        let mut graph_name: Option<String> = None;
+        let mut graph_name: Option<(String, bool)> = None;
         let mut saving: Option<(String, bool)> = None;
         let mut addplot_spec: Option<String> = None;
         let mut blocation = false;
@@ -2779,8 +2891,9 @@ impl Interpreter {
             } else if low == "nodraw" || low == "nodr" {
                 nodraw = true;
             } else if let Some(inner) = parse_paren_option(opt, &["name"]) {
-                let (nm, _) = split_comma(&inner);
-                graph_name = Some(strip_quotes(nm.trim()).to_string());
+                let (nm, nopts) = split_comma(&inner);
+                let rep = split_option_tokens(nopts).iter().any(|x| x.eq_ignore_ascii_case("replace"));
+                graph_name = Some((strip_quotes(nm.trim()).to_string(), rep));
             } else if let Some(inner) = parse_paren_option(opt, &["saving"]) {
                 let (fp, fo) = split_comma(&inner);
                 let rep = split_option_tokens(fo).iter().any(|x| x.eq_ignore_ascii_case("replace"));
@@ -3240,7 +3353,10 @@ impl Interpreter {
             !legend_off,
         );
 
-        if let Some(ref gn) = graph_name {
+        if let Some((ref gn, replace)) = graph_name {
+            if self.named_graphs.contains_key(gn) && !replace {
+                return Err(rc_err(110, format!("graph {gn} already exists")));
+            }
             self.named_graphs.insert(gn.clone(), svg.clone());
         }
         if !nodraw {
@@ -3274,7 +3390,7 @@ impl Interpreter {
         let mut cols: Option<usize> = None;
         let mut rows_opt: Option<usize> = None;
         let mut title: Option<String> = None;
-        let mut gname: Option<String> = None;
+        let mut gname: Option<(String, bool)> = None;
         let mut saving: Option<(String, bool)> = None;
         let mut xsize = 6.0_f64;
         let mut ysize = 4.0_f64;
@@ -3287,8 +3403,9 @@ impl Interpreter {
             } else if let Some(s) = parse_paren_option(opt, &["title", "ti"]) {
                 title = Some(strip_quotes(s.trim()).to_string());
             } else if let Some(s) = parse_paren_option(opt, &["name"]) {
-                let (nm, _) = split_comma(&s);
-                gname = Some(strip_quotes(nm.trim()).to_string());
+                let (nm, nopts) = split_comma(&s);
+                let rep = split_option_tokens(nopts).iter().any(|x| x.eq_ignore_ascii_case("replace"));
+                gname = Some((strip_quotes(nm.trim()).to_string(), rep));
             } else if let Some(s) = parse_paren_option(opt, &["saving"]) {
                 let (fp, fo) = split_comma(&s);
                 let rep = split_option_tokens(fo).iter().any(|x| x.eq_ignore_ascii_case("replace"));
@@ -3354,10 +3471,13 @@ impl Interpreter {
         }
         svg.push_str("</svg>\n");
 
-        self.last_graph_svg = Some(svg.clone());
-        if let Some(ref gn) = gname {
+        if let Some((ref gn, replace)) = gname {
+            if self.named_graphs.contains_key(gn) && !replace {
+                return Err(rc_err(110, format!("graph {gn} already exists")));
+            }
             self.named_graphs.insert(gn.clone(), svg.clone());
         }
+        self.last_graph_svg = Some(svg.clone());
         if let Some((ref sp, replace)) = saving {
             let p = self.resolve_path(sp)?;
             if p.exists() && !replace {
@@ -3389,6 +3509,13 @@ impl Interpreter {
         if trimmed.is_empty() || trimmed.starts_with(',') {
             let opts_str = trimmed.strip_prefix(',').unwrap_or("");
             let opts = split_option_tokens(opts_str);
+            for opt in &opts {
+                let allowed = parse_paren_option(opt, &["maxp", "sformat", "sfmt", "pformat", "pfmt"]).is_some()
+                    || (is_mh && parse_paren_option(opt, &["oformat", "ofmt"]).is_some());
+                if !allowed {
+                    return Err(rc_err(198, format!("option {opt} not allowed")));
+                }
+            }
             let res = self
                 .last_dif
                 .as_ref()
@@ -3424,10 +3551,18 @@ impl Interpreter {
                 items_opt = Some(s);
             } else if low == "nolistwise" || low == "nolistw" {
                 nolistwise = true;
-            } else if low == "noyates" || low == "noyat" {
+            } else if is_mh && (low == "noyates" || low == "noyat") {
                 yates = false;
-            } else if let Some(s) = parse_paren_option(opt, &["level", "lev"]) {
-                level = s.trim().parse::<f64>().unwrap_or(self.level);
+            } else if is_mh && parse_paren_option(opt, &["level", "lev"]).is_some() {
+                if let Some(s) = parse_paren_option(opt, &["level", "lev"]) {
+                    level = s.trim().parse::<f64>().unwrap_or(self.level);
+                }
+            } else if parse_paren_option(opt, &["maxp", "sformat", "sfmt", "pformat", "pfmt"]).is_some()
+                || (is_mh && parse_paren_option(opt, &["oformat", "ofmt"]).is_some())
+            {
+                // Parsed above by parse_dif_display_opts
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
@@ -3445,6 +3580,14 @@ impl Interpreter {
         } else {
             all_items.clone()
         };
+        for nm in &target_items {
+            if !all_items.contains(nm) {
+                return Err(rc_err(
+                    198,
+                    format!("{cmdname}: item '{nm}' in items() must be in varlist"),
+                ));
+            }
+        }
 
         let g_col = ds.column_index(&groupvar)?;
         let t_col = match totalvar {
@@ -3724,9 +3867,21 @@ fn is_group_invariant(model: &IrtFittedModel, item_idx: usize) -> bool {
     if insts.len() < model.n_groups {
         return false;
     }
-    let a0: Vec<f64> = insts[0].alpha_slots.iter().chain(&insts[0].beta_slots).map(|&s| model.psi[s]).collect();
+    let a0: Vec<f64> = insts[0]
+        .alpha_slots
+        .iter()
+        .chain(&insts[0].beta_slots)
+        .chain(insts[0].gamma_slot.iter())
+        .map(|&s| model.psi[s])
+        .collect();
     for inst in &insts[1..] {
-        let ai: Vec<f64> = inst.alpha_slots.iter().chain(&inst.beta_slots).map(|&s| model.psi[s]).collect();
+        let ai: Vec<f64> = inst
+            .alpha_slots
+            .iter()
+            .chain(&inst.beta_slots)
+            .chain(inst.gamma_slot.iter())
+            .map(|&s| model.psi[s])
+            .collect();
         if a0.len() != ai.len() || a0.iter().zip(&ai).any(|(x, y)| (x - y).abs() > 1e-6) {
             return false;
         }
@@ -4136,7 +4291,10 @@ fn extract_svg_viewbox(s: &str) -> String {
 }
 
 fn strip_outer_svg_tag(s: &str) -> &str {
-    let start = s.find('>').map(|i| i + 1).unwrap_or(0);
+    let start = s
+        .find("<svg")
+        .and_then(|svg_pos| s[svg_pos..].find('>').map(|rel| svg_pos + rel + 1))
+        .unwrap_or(0);
     let end = s.rfind("</svg>").unwrap_or(s.len());
     if start < end { &s[start..end] } else { s }
 }

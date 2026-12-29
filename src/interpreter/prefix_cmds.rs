@@ -1850,6 +1850,7 @@ impl Interpreter {
         self.e_results.insert("vce".to_string(), Cell::String("jackknife".to_string()));
         self.e_results.insert("vcetype".to_string(), Cell::String("Jackknife".to_string()));
         self.e_results.insert("prefix".to_string(), Cell::String("jackknife".to_string()));
+        self.last_irt = None;
         self.e_results.insert("cmdname".to_string(), Cell::String(cmdname.clone()));
         self.e_results.insert(
             "cmd".to_string(),

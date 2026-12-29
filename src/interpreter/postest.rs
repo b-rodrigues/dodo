@@ -6014,8 +6014,7 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let is_irt = matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "irt")
-            && self.last_irt.is_some();
+        let is_irt = self.active_irt().is_some();
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
@@ -15199,9 +15198,7 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
-        if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "irt")
-            && self.last_irt.is_some()
-        {
+        if self.active_irt().is_some() {
             return self.exec_irt_predict(rest);
         }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "boxcox") {
@@ -19085,7 +19082,7 @@ impl Interpreter {
             regression: self.last_regression.clone(),
             e_sample: self.e_sample.clone(),
             bayes: self.last_bayes.clone(),
-            irt: self.last_irt.clone(),
+            irt: self.active_irt().cloned(),
         }
     }
 

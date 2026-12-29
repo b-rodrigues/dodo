@@ -16,8 +16,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::errors::rc_err;
 use crate::regression::{
     chi2_sf, invert_matrix, normal_cdf, normal_inv_cdf, sandwich_matrix, solve_linear_system,
+    t_inv_cdf, t_two_sided_p,
 };
 
 // ---------------------------------------------------------------------------
@@ -140,6 +142,8 @@ pub struct IrtEquationSpec {
 pub struct IrtSvySpec {
     pub strata: Option<Vec<i64>>,
     pub psu: Option<Vec<i64>>,
+    /// All distinct `(stratum, psu)` pairs in the full survey design frame (before `subpop()`).
+    pub design_psus: Option<Vec<(i64, i64)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -335,6 +339,9 @@ pub struct IrtFittedModel {
     pub vce_mode: String,
     pub clustvar: Option<String>,
     pub n_clust: Option<usize>,
+    pub n_strata: Option<usize>,
+    pub n_psu: Option<usize>,
+    pub df_r: Option<usize>,
     pub wtype: String,
     pub wexp: String,
     pub rank: usize,
@@ -1548,9 +1555,12 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
     };
 
     for (eq_idx, eq) in opts.equations.iter().enumerate() {
+        if eq.gsepguessing && opts.groupvar.is_none() {
+            return Err(rc_err(198, "option gsepguessing is allowed only with group()"));
+        }
         eq_models.push(eq.model);
         eq_items.push(eq.items.clone());
-        eq_sepguess.push(eq.sepguessing || eq.gsepguessing);
+        eq_sepguess.push(eq.sepguessing);
         let target_groups: Vec<usize> = if let Some(gv) = eq.group_value {
             let gpos = opts
                 .group_values
@@ -1613,7 +1623,17 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                     IrtModelKind::ThreePl => {
                         let sa = push_slot(&mut slots, nm.clone(), theta_name, false, 0, Some(g), Some(item_idx));
                         let sb = push_slot(&mut slots, nm.clone(), cons_name, false, 0, Some(g), Some(item_idx));
-                        let sg = push_slot(&mut slots, "/".to_string(), if eq.sepguessing { format!("{nm}_c") } else { "c".to_string() }, false, 1, Some(g), Some(item_idx));
+                        let c_base = if eq.sepguessing {
+                            format!("{nm}_c")
+                        } else {
+                            "c".to_string()
+                        };
+                        let c_name = if is_multi_g {
+                            format!("{c_base}#{}", gv_label(g))
+                        } else {
+                            c_base
+                        };
+                        let sg = push_slot(&mut slots, "/".to_string(), c_name, false, 1, Some(g), Some(item_idx));
                         alpha_slots.push(sa);
                         beta_slots.push(sb);
                         gamma_slot = Some(sg);
@@ -1767,47 +1787,139 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                 }
                 for &iid in &item_group_insts {
                     let inst = &instances[iid];
-                    // Validate fixed b requires corresponding fixed a
+                    // Validate fixed a indices
+                    for &k in fixed_a_map.keys() {
+                        if k < 1 || k > inst.alpha_slots.len() {
+                            return Err(rc_err(
+                                198,
+                                format!("invalid constraint target 'a{k}' for item {nm}"),
+                            ));
+                        }
+                    }
+                    // Validate fixed b indices and requirements
                     if !fixed_b_map.is_empty() {
                         match inst.model {
+                            IrtModelKind::OnePl | IrtModelKind::TwoPl | IrtModelKind::ThreePl => {
+                                for &k in fixed_b_map.keys() {
+                                    if k != 1 {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target 'b{k}' for item {nm}"),
+                                        ));
+                                    }
+                                }
+                                if !fixed_a_map.contains_key(&1) {
+                                    return Err(rc_err(
+                                        198,
+                                        format!("constraint on b requires fixing a for item {nm}"),
+                                    ));
+                                }
+                            }
                             IrtModelKind::Nrm => {
                                 for &k in fixed_b_map.keys() {
+                                    if k < 1 || k > inst.beta_slots.len() {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target 'b{k}' for item {nm}"),
+                                        ));
+                                    }
                                     if !fixed_a_map.contains_key(&k) {
-                                        return Err(format!(
-                                            "constraint on b{k} requires fixing a{k} for item {nm}"
+                                        return Err(rc_err(
+                                            198,
+                                            format!("constraint on b{k} requires fixing a{k} for item {nm}"),
                                         ));
                                     }
                                 }
                             }
                             IrtModelKind::Rsm => {
+                                for &k in fixed_b_map.keys() {
+                                    if k < 1 || k >= inst.n_cats {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target 'b{k}' for item {nm}"),
+                                        ));
+                                    }
+                                }
                                 if !fixed_a_map.contains_key(&1) {
-                                    return Err(format!(
-                                        "constraint on b requires fixing a for item {nm}"
+                                    return Err(rc_err(
+                                        198,
+                                        format!("constraint on b requires fixing a for item {nm}"),
                                     ));
                                 }
                                 for k in 1..inst.n_cats {
                                     if !fixed_b_map.contains_key(&k) {
-                                        return Err(format!(
-                                            "rsm constraint on b requires fixing all b1..b{} for item {nm}",
-                                            inst.n_cats - 1
+                                        return Err(rc_err(
+                                            198,
+                                            format!(
+                                                "rsm constraint on b requires fixing all b1..b{} for item {nm}",
+                                                inst.n_cats - 1
+                                            ),
                                         ));
                                     }
                                 }
                             }
-                            _ => {
+                            IrtModelKind::Grm => {
+                                for &k in fixed_b_map.keys() {
+                                    if k < 1 || k > inst.beta_slots.len() {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target 'b{k}' for item {nm}"),
+                                        ));
+                                    }
+                                }
                                 if !fixed_a_map.contains_key(&1) {
-                                    return Err(format!(
-                                        "constraint on b requires fixing a for item {nm}"
+                                    return Err(rc_err(
+                                        198,
+                                        format!("constraint on b requires fixing a for item {nm}"),
+                                    ));
+                                }
+                            }
+                            IrtModelKind::Pcm | IrtModelKind::Gpcm => {
+                                for &k in fixed_b_map.keys() {
+                                    if k < 1 || k > inst.beta_slots.len() {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target 'b{k}' for item {nm}"),
+                                        ));
+                                    }
+                                    for j in 1..k {
+                                        if !fixed_b_map.contains_key(&j) {
+                                            return Err(rc_err(
+                                                198,
+                                                format!(
+                                                    "constraint on b{k} requires fixing b1..b{k} for item {nm}"
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                }
+                                if !fixed_a_map.contains_key(&1) {
+                                    return Err(rc_err(
+                                        198,
+                                        format!("constraint on b requires fixing a for item {nm}"),
                                     ));
                                 }
                             }
                         }
                     }
+                    // Validate fixed c
+                    if let Some(cv) = fixed_c {
+                        if inst.gamma_slot.is_none() {
+                            return Err(rc_err(
+                                198,
+                                format!("constraint on c is only allowed in 3pl models (item {nm})"),
+                            ));
+                        }
+                        if !cv.is_finite() || !(0.0..1.0).contains(&cv) {
+                            return Err(rc_err(
+                                198,
+                                format!("guessing parameter constraint c@{cv} must be in [0, 1)"),
+                            ));
+                        }
+                    }
                     // Apply fixed a
                     for (&k, &v) in &fixed_a_map {
-                        if k >= 1 && k <= inst.alpha_slots.len() {
-                            fixed_values.insert(inst.alpha_slots[k - 1], v);
-                        }
+                        fixed_values.insert(inst.alpha_slots[k - 1], v);
                     }
                     // Apply fixed b
                     match inst.model {
@@ -1821,18 +1933,14 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                             let av = fixed_a_map.get(&1).copied();
                             for (&k, &bv) in &fixed_b_map {
                                 if let Some(av) = av {
-                                    if k >= 1 && k <= inst.beta_slots.len() {
-                                        fixed_values.insert(inst.beta_slots[k - 1], av * bv);
-                                    }
+                                    fixed_values.insert(inst.beta_slots[k - 1], av * bv);
                                 }
                             }
                         }
                         IrtModelKind::Nrm => {
                             for (&k, &bv) in &fixed_b_map {
-                                if k >= 1 && k <= inst.beta_slots.len() {
-                                    if let Some(&av) = fixed_a_map.get(&k) {
-                                        fixed_values.insert(inst.beta_slots[k - 1], -av * bv);
-                                    }
+                                if let Some(&av) = fixed_a_map.get(&k) {
+                                    fixed_values.insert(inst.beta_slots[k - 1], -av * bv);
                                 }
                             }
                         }
@@ -1869,13 +1977,7 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                     }
                     // Apply fixed c
                     if let (Some(cv), Some(sg)) = (fixed_c, inst.gamma_slot) {
-                        let gval = if cv <= 0.0 {
-                            -25.0
-                        } else if cv >= 1.0 {
-                            25.0
-                        } else {
-                            logit(cv)
-                        };
+                        let gval = if cv == 0.0 { -25.0 } else { logit(cv) };
                         fixed_values.insert(sg, gval);
                     }
                     // Apply fixed alpha/beta and symbolic constraints
@@ -1883,21 +1985,57 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         match c {
                             IrtConstraint::Fixed { param, value } => {
                                 let (kind, idx) = parse_cns_param(param)?;
-                                if kind == "alpha" && idx <= inst.alpha_slots.len() {
+                                if kind == "alpha" {
+                                    if idx < 1 || idx > inst.alpha_slots.len() {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target '{param}' for item {nm}"),
+                                        ));
+                                    }
                                     fixed_values.insert(inst.alpha_slots[idx - 1], *value);
-                                } else if kind == "beta" && idx <= inst.beta_slots.len() {
+                                } else if kind == "beta" {
+                                    let max_beta = if inst.model == IrtModelKind::Rsm {
+                                        1
+                                    } else {
+                                        inst.beta_slots.len()
+                                    };
+                                    if idx < 1 || idx > max_beta {
+                                        return Err(rc_err(
+                                            198,
+                                            format!("invalid constraint target '{param}' for item {nm}"),
+                                        ));
+                                    }
                                     fixed_values.insert(inst.beta_slots[idx - 1], *value);
                                 }
                             }
                             IrtConstraint::Symbolic { param, symbol } => {
                                 let (kind, idx) = parse_cns_param(param)?;
+                                if kind == "b" {
+                                    return Err(rc_err(
+                                        198,
+                                        format!(
+                                            "symbolic constraint '{param}@{symbol}' is not allowed on difficulty b; use beta@{symbol} for intercepts or fix both a and b"
+                                        ),
+                                    ));
+                                }
                                 let target_slot = match kind.as_str() {
                                     "a" | "alpha" => inst.alpha_slots.get(idx - 1).copied(),
-                                    "b" | "beta" => inst.beta_slots.get(idx - 1).copied(),
-                                    "c" => inst.gamma_slot,
+                                    "beta" => {
+                                        if inst.model == IrtModelKind::Rsm && idx != 1 {
+                                            None
+                                        } else {
+                                            inst.beta_slots.get(idx - 1).copied()
+                                        }
+                                    }
+                                    "c" if idx == 1 => inst.gamma_slot,
                                     _ => None,
                                 }
-                                .ok_or_else(|| format!("invalid constraint target '{param}' for item {nm}"))?;
+                                .ok_or_else(|| {
+                                    rc_err(
+                                        198,
+                                        format!("invalid constraint target '{param}' for item {nm}"),
+                                    )
+                                })?;
                                 if let Some(&anchor) = symbol_anchors.get(symbol) {
                                     raw_ties.push((anchor, target_slot));
                                     if is_multi_g && slots[anchor].group_idx != Some(inst.group_idx) {
@@ -2826,6 +2964,9 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
     };
 
     let mut n_clust_out: Option<usize> = None;
+    let mut svy_n_strata: Option<usize> = None;
+    let mut svy_n_psu: Option<usize> = None;
+    let mut svy_df_r: Option<usize> = None;
     let v_free = if opts.noestimate || opts.vce_mode == "oim" {
         v_free_oim.clone()
     } else {
@@ -2912,8 +3053,17 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
             "svy" => {
                 let strata_opt = opts.svy.as_ref().and_then(|s| s.strata.as_deref());
                 let psu_opt = opts.svy.as_ref().and_then(|s| s.psu.as_deref());
-                // Group scores by (stratum, psu)
+                // Group scores by (stratum, psu), pre-seeding all design PSUs so zero-subpop PSUs stay in m_h.
                 let mut by_strata: BTreeMap<i64, HashMap<i64, Vec<f64>>> = BTreeMap::new();
+                if let Some(design_psus) = opts.svy.as_ref().and_then(|s| s.design_psus.as_deref()) {
+                    for &(st, pu) in design_psus {
+                        by_strata
+                            .entry(st)
+                            .or_default()
+                            .entry(pu)
+                            .or_insert_with(|| vec![0.0; n_free]);
+                    }
+                }
                 for (r, gr) in scores.iter().enumerate() {
                     let w = opts.weights[r];
                     let st = strata_opt.and_then(|v| v.get(r).copied()).unwrap_or(1);
@@ -2924,6 +3074,11 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
                         entry[d] += w * gr[d];
                     }
                 }
+                let n_st = by_strata.len();
+                let n_pu: usize = by_strata.values().map(|m| m.len()).sum();
+                svy_n_strata = Some(n_st);
+                svy_n_psu = Some(n_pu);
+                svy_df_r = Some(n_pu.saturating_sub(n_st).max(1));
                 for psu_map in by_strata.values() {
                     let mh = psu_map.len();
                     if mh <= 1 {
@@ -3068,6 +3223,9 @@ pub fn fit_irt(opts: &IrtFitOptions) -> Result<IrtFittedModel, String> {
         vce_mode: opts.vce_mode.clone(),
         clustvar: opts.clustvar.clone(),
         n_clust: n_clust_out,
+        n_strata: svy_n_strata,
+        n_psu: svy_n_psu,
+        df_r: svy_df_r,
         wtype: opts.wtype.clone(),
         wexp: opts.wexp.clone(),
         rank,
@@ -3158,8 +3316,8 @@ fn build_irt_report(
     group_mean_slots: &[usize],
     group_lnvar_slots: &[usize],
     is_multi_g: bool,
-    _group_values: &[f64],
-    group_labels: &[String],
+    group_values: &[f64],
+    _group_labels: &[String],
 ) -> (Vec<(String, String)>, Vec<f64>, Vec<f64>, Vec<u8>, Vec<IrtReportRow>) {
     let p_total = slots.len();
     // Each row stores `(val, sparse_jacobian_row, row_template)`
@@ -3173,16 +3331,14 @@ fn build_irt_report(
     let is_fixed = |s: usize| matches!(slots[s].state, SlotState::Fixed(_));
 
     for g in 0..n_groups {
-        let g_suffix = if is_multi_g {
-            format!(" ({})", group_labels[g])
-        } else {
-            String::new()
-        };
-        let _ = g_suffix;
-
         for inst in instances.iter().filter(|x| x.group_idx == g) {
             let item = &items[inst.item_idx];
             let nm = item.name.clone();
+            let eq_lbl = if is_multi_g {
+                format!("{}.{nm}", format_cat(group_values[g]))
+            } else {
+                nm.clone()
+            };
             let k_cats = inst.n_cats;
             match inst.model {
                 IrtModelKind::OnePl | IrtModelKind::TwoPl | IrtModelKind::ThreePl => {
@@ -3196,7 +3352,7 @@ fn build_irt_report(
                     // Discrim row
                     let idx_a = irt_b.len();
                     irt_b.push(a);
-                    irt_names.push((nm.clone(), "Discrim".to_string()));
+                    irt_names.push((eq_lbl.clone(), "Discrim".to_string()));
                     irt_pclass.push(0);
                     jac_rows.push(vec![(sa, 1.0)]);
                     rows.push(IrtReportRow {
@@ -3208,7 +3364,7 @@ fn build_irt_report(
                         param_kind: IrtParamKind::Discrim,
                         cat_idx: None,
                         label: "Discrim".to_string(),
-                        coef_eq: nm.clone(),
+                        coef_eq: eq_lbl.clone(),
                         coef_name: "Discrim".to_string(),
                         value: a,
                         se: 0.0,
@@ -3226,7 +3382,7 @@ fn build_irt_report(
                     // Diff row: b = -beta / alpha
                     let idx_b = irt_b.len();
                     irt_b.push(b_irt);
-                    irt_names.push((nm.clone(), "Diff".to_string()));
+                    irt_names.push((eq_lbl.clone(), "Diff".to_string()));
                     irt_pclass.push(0);
                     if a.abs() > 1e-12 {
                         jac_rows.push(vec![(sa, b_int / (a * a)), (sb, -1.0 / a)]);
@@ -3242,7 +3398,7 @@ fn build_irt_report(
                         param_kind: IrtParamKind::Diff,
                         cat_idx: None,
                         label: "Diff".to_string(),
-                        coef_eq: nm.clone(),
+                        coef_eq: eq_lbl.clone(),
                         coef_name: "Diff".to_string(),
                         value: b_irt,
                         se: 0.0,
@@ -3262,7 +3418,7 @@ fn build_irt_report(
                         let c = sigmoid(psi[sg]);
                         let idx_c = irt_b.len();
                         irt_b.push(c);
-                        irt_names.push((nm.clone(), "Guess".to_string()));
+                        irt_names.push((eq_lbl.clone(), "Guess".to_string()));
                         irt_pclass.push(1);
                         jac_rows.push(vec![(sg, c * (1.0 - c))]);
                         rows.push(IrtReportRow {
@@ -3274,7 +3430,7 @@ fn build_irt_report(
                             param_kind: IrtParamKind::Guess,
                             cat_idx: None,
                             label: "Guess".to_string(),
-                            coef_eq: nm.clone(),
+                            coef_eq: eq_lbl.clone(),
                             coef_name: "Guess".to_string(),
                             value: c,
                             se: 0.0,
@@ -3296,7 +3452,7 @@ fn build_irt_report(
                     let b1 = if a.abs() > 1e-12 { psi[inst.beta_slots[0]] / a } else { f64::NAN };
                     let idx_a = irt_b.len();
                     irt_b.push(a);
-                    irt_names.push((nm.clone(), "Discrim".to_string()));
+                    irt_names.push((eq_lbl.clone(), "Discrim".to_string()));
                     irt_pclass.push(0);
                     jac_rows.push(vec![(sa, 1.0)]);
                     rows.push(IrtReportRow {
@@ -3308,7 +3464,7 @@ fn build_irt_report(
                         param_kind: IrtParamKind::Discrim,
                         cat_idx: None,
                         label: "Discrim".to_string(),
-                        coef_eq: nm.clone(),
+                        coef_eq: eq_lbl.clone(),
                         coef_name: "Discrim".to_string(),
                         value: a,
                         se: 0.0,
@@ -3334,7 +3490,7 @@ fn build_irt_report(
                         };
                         let idx_b = irt_b.len();
                         irt_b.push(b_irt);
-                        irt_names.push((nm.clone(), lbl.clone()));
+                        irt_names.push((eq_lbl.clone(), lbl.clone()));
                         irt_pclass.push(1);
                         if a.abs() > 1e-12 {
                             jac_rows.push(vec![(sa, -bk / (a * a)), (sb, 1.0 / a)]);
@@ -3350,7 +3506,7 @@ fn build_irt_report(
                             param_kind: IrtParamKind::Diff,
                             cat_idx: Some(k),
                             label: lbl.clone(),
-                            coef_eq: nm.clone(),
+                            coef_eq: eq_lbl.clone(),
                             coef_name: lbl,
                             value: b_irt,
                             se: 0.0,
@@ -3377,7 +3533,7 @@ fn build_irt_report(
                         let lbl = format!("{cat_lbl} vs {base_lbl}");
                         let idx_a = irt_b.len();
                         irt_b.push(ak);
-                        irt_names.push((nm.clone(), format!("Discrim:{lbl}")));
+                        irt_names.push((eq_lbl.clone(), format!("Discrim:{lbl}")));
                         irt_pclass.push(0);
                         jac_rows.push(vec![(sa, 1.0)]);
                         rows.push(IrtReportRow {
@@ -3389,7 +3545,7 @@ fn build_irt_report(
                             param_kind: IrtParamKind::Discrim,
                             cat_idx: Some(k),
                             label: lbl,
-                            coef_eq: nm.clone(),
+                            coef_eq: eq_lbl.clone(),
                             coef_name: format!("a{k}"),
                             value: ak,
                             se: 0.0,
@@ -3414,7 +3570,7 @@ fn build_irt_report(
                         let lbl = format!("{cat_lbl} vs {base_lbl}");
                         let idx_b = irt_b.len();
                         irt_b.push(b_irt);
-                        irt_names.push((nm.clone(), format!("Diff:{lbl}")));
+                        irt_names.push((eq_lbl.clone(), format!("Diff:{lbl}")));
                         irt_pclass.push(0);
                         if ak.abs() > 1e-12 {
                             jac_rows.push(vec![(sa, bk / (ak * ak)), (sb, -1.0 / ak)]);
@@ -3430,7 +3586,7 @@ fn build_irt_report(
                             param_kind: IrtParamKind::Diff,
                             cat_idx: Some(k),
                             label: lbl,
-                            coef_eq: nm.clone(),
+                            coef_eq: eq_lbl.clone(),
                             coef_name: format!("b{k}"),
                             value: b_irt,
                             se: 0.0,
@@ -3452,7 +3608,7 @@ fn build_irt_report(
                     let b1 = if a.abs() > 1e-12 { -psi[inst.beta_slots[0]] / a } else { f64::NAN };
                     let idx_a = irt_b.len();
                     irt_b.push(a);
-                    irt_names.push((nm.clone(), "Discrim".to_string()));
+                    irt_names.push((eq_lbl.clone(), "Discrim".to_string()));
                     irt_pclass.push(0);
                     jac_rows.push(vec![(sa, 1.0)]);
                     rows.push(IrtReportRow {
@@ -3464,7 +3620,7 @@ fn build_irt_report(
                         param_kind: IrtParamKind::Discrim,
                         cat_idx: None,
                         label: "Discrim".to_string(),
-                        coef_eq: nm.clone(),
+                        coef_eq: eq_lbl.clone(),
                         coef_name: "Discrim".to_string(),
                         value: a,
                         se: 0.0,
@@ -3486,7 +3642,7 @@ fn build_irt_report(
                         let lbl = format!("{} vs {}", format_cat(item.categories[k]), format_cat(item.categories[k - 1]));
                         let idx_b = irt_b.len();
                         irt_b.push(b_irt);
-                        irt_names.push((nm.clone(), lbl.clone()));
+                        irt_names.push((eq_lbl.clone(), lbl.clone()));
                         irt_pclass.push(0);
                         let mut jr = Vec::new();
                         if a.abs() > 1e-12 {
@@ -3506,7 +3662,7 @@ fn build_irt_report(
                             param_kind: IrtParamKind::Diff,
                             cat_idx: Some(k),
                             label: lbl.clone(),
-                            coef_eq: nm.clone(),
+                            coef_eq: eq_lbl.clone(),
                             coef_name: format!("b{k}"),
                             value: b_irt,
                             se: 0.0,
@@ -3531,7 +3687,7 @@ fn build_irt_report(
                     let b1 = if a.abs() > 1e-12 { -(bi + d1) / a } else { f64::NAN };
                     let idx_a = irt_b.len();
                     irt_b.push(a);
-                    irt_names.push((nm.clone(), "Discrim".to_string()));
+                    irt_names.push((eq_lbl.clone(), "Discrim".to_string()));
                     irt_pclass.push(0);
                     jac_rows.push(vec![(sa, 1.0)]);
                     rows.push(IrtReportRow {
@@ -3543,7 +3699,7 @@ fn build_irt_report(
                         param_kind: IrtParamKind::Discrim,
                         cat_idx: None,
                         label: "Discrim".to_string(),
-                        coef_eq: nm.clone(),
+                        coef_eq: eq_lbl.clone(),
                         coef_name: "Discrim".to_string(),
                         value: a,
                         se: 0.0,
@@ -3565,7 +3721,7 @@ fn build_irt_report(
                         let lbl = format!("{} vs {}", format_cat(item.categories[k]), format_cat(item.categories[k - 1]));
                         let idx_b = irt_b.len();
                         irt_b.push(b_irt);
-                        irt_names.push((nm.clone(), lbl.clone()));
+                        irt_names.push((eq_lbl.clone(), lbl.clone()));
                         irt_pclass.push(0);
                         let mut jr = Vec::new();
                         if a.abs() > 1e-12 {
@@ -3588,7 +3744,7 @@ fn build_irt_report(
                             param_kind: IrtParamKind::Diff,
                             cat_idx: Some(k),
                             label: lbl.clone(),
-                            coef_eq: nm.clone(),
+                            coef_eq: eq_lbl.clone(),
                             coef_name: format!("b{k}"),
                             value: b_irt,
                             se: 0.0,
@@ -3627,7 +3783,7 @@ fn build_irt_report(
                 cat_idx: None,
                 label: "mean(Theta)".to_string(),
                 coef_eq: "/".to_string(),
-                coef_name: "mean(Theta)".to_string(),
+                coef_name: format!("mean(Theta)#{g}"),
                 value: mv,
                 se: 0.0,
                 omit_z: g == 0,
@@ -3655,7 +3811,7 @@ fn build_irt_report(
                 cat_idx: None,
                 label: "var(Theta)".to_string(),
                 coef_eq: "/".to_string(),
-                coef_name: "var(Theta)".to_string(),
+                coef_name: format!("var(Theta)#{g}"),
                 value: vv,
                 se: 0.0,
                 omit_z: true,
@@ -4362,17 +4518,22 @@ pub fn run_difmh(
     })
 }
 
-/// Helper to build Stata 9-row `r(table)` matrix (`b, se, z, pvalue, ll, ul, df, crit, eform`).
+/// Helper to build Stata 9-row `r(table)` matrix (`b, se, z|t, pvalue, ll, ul, df, crit, eform`).
 pub fn build_r_table_data(
     coefs: &[f64],
     ses: &[f64],
     omit_z: &[bool],
     is_var: &[bool],
     level: f64,
+    df_r: Option<f64>,
 ) -> Vec<f64> {
     let k = coefs.len();
     let alpha = (1.0 - level / 100.0).clamp(1e-6, 0.999999);
-    let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
+    let use_t = df_r.filter(|&df| df > 0.0 && df.is_finite());
+    let crit = match use_t {
+        Some(df) => t_inv_cdf(1.0 - alpha / 2.0, df),
+        None => normal_inv_cdf(1.0 - alpha / 2.0),
+    };
     let mut data = vec![f64::NAN; 9 * k];
     for j in 0..k {
         let b = coefs[j];
@@ -4380,21 +4541,25 @@ pub fn build_r_table_data(
         data[j] = b;
         data[k + j] = if se > 0.0 { se } else { f64::NAN };
         if !omit_z[j] && se > 0.0 && b.is_finite() {
-            let z = b / se;
-            data[2 * k + j] = z;
-            data[3 * k + j] = 2.0 * (1.0 - normal_cdf(z.abs()));
+            let stat = b / se;
+            data[2 * k + j] = stat;
+            data[3 * k + j] = match use_t {
+                Some(df) => t_two_sided_p(stat.abs(), df),
+                None => 2.0 * (1.0 - normal_cdf(stat.abs())),
+            };
         }
         if se > 0.0 && b.is_finite() {
             if is_var[j] && b > 0.0 {
                 let s = se / b;
-                data[4 * k + j] = b * (-z_crit * s).exp();
-                data[5 * k + j] = b * (z_crit * s).exp();
+                data[4 * k + j] = b * (-crit * s).exp();
+                data[5 * k + j] = b * (crit * s).exp();
             } else {
-                data[4 * k + j] = b - z_crit * se;
-                data[5 * k + j] = b + z_crit * se;
+                data[4 * k + j] = b - crit * se;
+                data[5 * k + j] = b + crit * se;
             }
         }
-        data[7 * k + j] = z_crit;
+        data[6 * k + j] = use_t.unwrap_or(f64::NAN);
+        data[7 * k + j] = crit;
         data[8 * k + j] = 0.0;
     }
     data

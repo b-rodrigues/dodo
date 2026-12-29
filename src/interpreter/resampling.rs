@@ -431,6 +431,7 @@ impl Interpreter {
         self.e_results.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
         self.e_results.insert("vcetype".to_string(), Cell::String("Bootstrap".to_string()));
         self.e_results.insert("prefix".to_string(), Cell::String("bootstrap".to_string()));
+        self.last_irt = None;
         if let Some(ref g) = cluster_groups {
             self.e_results.insert("N_clust".to_string(), Cell::Number(g.len() as f64));
         }
