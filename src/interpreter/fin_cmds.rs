@@ -1645,6 +1645,10 @@ impl Interpreter {
                 self.last_arch = None;
                 self.last_dsge = None;
                 self.last_choice_model = None;
+                self.last_irt = None;
+                self.last_dif = None;
+                self.last_fmm = None;
+                self.last_erm = None;
             }
         } else {
             self.r_results.insert("N".to_string(), Cell::Number(res.n_obs));
@@ -2142,6 +2146,10 @@ impl Interpreter {
         self.last_arch = None;
         self.last_dsge = None;
         self.last_choice_model = None;
+        self.last_irt = None;
+        self.last_dif = None;
+        self.last_fmm = None;
+        self.last_erm = None;
         self.last_capm = Some(LastCapmState {
             result: res.clone(),
             depvars: depvars.clone(),
@@ -2581,6 +2589,10 @@ impl Interpreter {
         self.last_arch = None;
         self.last_dsge = None;
         self.last_choice_model = None;
+        self.last_irt = None;
+        self.last_dif = None;
+        self.last_fmm = None;
+        self.last_erm = None;
         self.r_matrices.insert("table".to_string(), r_tab);
 
         if !quiet && !self.options.quiet {

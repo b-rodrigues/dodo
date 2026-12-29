@@ -170,6 +170,16 @@ impl Interpreter {
         }
 
         let n_miss = values.iter().filter(|c| c.is_missing()).count();
+        if matches!(
+            storage_type,
+            VariableType::FixedString(_) | VariableType::LongString
+        ) {
+            for cell in &mut values {
+                if cell.is_missing() {
+                    *cell = Cell::String(String::new());
+                }
+            }
+        }
         self.dataset
             .as_mut()
             .unwrap()
@@ -544,6 +554,7 @@ impl Interpreter {
                 | "ktau"
                 | "ratio"
                 | "total"
+                | "fmm"
         );
         if !direct_mutating && !direct_reporting && !iter_group_aware {
             return Err(crate::errors::rc_err(
@@ -5311,20 +5322,17 @@ impl Interpreter {
         if var_names.is_empty() || rules.is_empty() {
             return Err("recode requires varlist and at least one (rule)".to_string());
         }
-        if let Some(ref gvars) = gen_vars {
-            if gvars.len() != var_names.len() {
-                return Err("recode generate() count must match varlist count".to_string());
-            }
-        }
 
         let (indices, recoded_cols) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let mut indices = Vec::with_capacity(var_names.len());
-            for name in &var_names {
-                indices.push(dataset.column_index(name)?);
+            let indices = expand_varlist_columns(dataset, &var_names.join(" "))?;
+            if let Some(ref gvars) = gen_vars {
+                if gvars.len() != indices.len() {
+                    return Err("recode generate() count must match varlist count".to_string());
+                }
             }
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut out_cols = Vec::with_capacity(indices.len());

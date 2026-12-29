@@ -35,11 +35,22 @@ pub struct SeriesStyle {
     pub rarea_hi: Option<Vec<f64>>,
 }
 
+/// Parse a Stata color spec optionally carrying an opacity suffix (`%50`, `navy%50`, `navy`).
 pub fn parse_stata_color_with_opacity(raw: &str) -> (Option<String>, Option<f64>) {
     let t = raw.trim();
-    if let Some((c, op)) = t.split_once('%') {
-        let opacity = op.trim().parse::<f64>().ok().map(|v| (v / 100.0).clamp(0.0, 1.0));
-        (parse_stata_color(c), opacity)
+    if let Some((c_part, op_part)) = t.split_once('%') {
+        let color = if c_part.trim().is_empty() {
+            None
+        } else {
+            parse_stata_color(c_part.trim())
+        };
+        let opacity = op_part
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|pct| (pct / 100.0).clamp(0.0, 1.0));
+        (color, opacity)
     } else {
         (parse_stata_color(t), None)
     }
@@ -144,6 +155,8 @@ pub struct GraphOptions {
     pub bins: Option<usize>,
     pub discrete: bool,
     pub hist_mode: HistMode,
+    pub show_normal: bool,
+    pub addplot_series: Vec<Series>,
     pub series_styles: Vec<SeriesStyle>,
 }
 
@@ -302,10 +315,50 @@ pub fn render_histogram_svg(
             HistMode::Density => (c as f64) / (nf * width),
         })
         .collect();
-    let max_h = heights.iter().copied().fold(0.0_f64, f64::max).max(1e-9);
+    let mut max_h = heights.iter().copied().fold(0.0_f64, f64::max).max(1e-9);
+    let mut x_min_all = min_v;
+    let mut x_max_all = min_v + span;
+    let scale_factor = match opts.hist_mode {
+        HistMode::Density => 1.0,
+        HistMode::Fraction => width,
+        HistMode::Percent => 100.0 * width,
+        HistMode::Frequency => nf * width,
+    };
+    let normal_params = if opts.show_normal && n >= 2 {
+        let mean = vals.iter().sum::<f64>() / nf;
+        let var = vals
+            .iter()
+            .map(|&x| {
+                let d = x - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / (nf - 1.0);
+        let sd = var.sqrt();
+        if sd.is_finite() && sd > 0.0 {
+            let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+            max_h = max_h.max(scale_factor * inv_sqrt_2pi / sd);
+            Some((mean, sd))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    for ser in &opts.addplot_series {
+        for (&xv, &yv) in ser.xs.iter().zip(ser.ys.iter()) {
+            if xv.is_finite() {
+                x_min_all = x_min_all.min(xv);
+                x_max_all = x_max_all.max(xv);
+            }
+            if yv.is_finite() {
+                max_h = max_h.max(yv);
+            }
+        }
+    }
 
-    let mut x_lo_raw = min_v;
-    let mut x_hi_raw = min_v + span;
+    let mut x_lo_raw = x_min_all;
+    let mut x_hi_raw = x_max_all;
     for &xl in &opts.xlines {
         if xl.is_finite() {
             x_lo_raw = x_lo_raw.min(xl);
@@ -407,6 +460,80 @@ pub fn render_histogram_svg(
                 format_tick(xl),
                 mt + ph
             ));
+        }
+    }
+
+    // Optional overlaid fitted normal density curve
+    if let Some((mean, sd)) = normal_params {
+        let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+        let steps = 120usize;
+        let mut d = String::new();
+        for i in 0..=steps {
+            let frac = (i as f64) / (steps as f64);
+            let x = x_lo + frac * (x_hi - x_lo);
+            let z = (x - mean) / sd;
+            let y = scale_factor * (inv_sqrt_2pi / sd) * (-0.5 * z * z).exp();
+            let gx = sx(x);
+            let gy = sy(y);
+            if i == 0 {
+                d.push_str(&format!("M {gx:.2} {gy:.2}"));
+            } else {
+                d.push_str(&format!(" L {gx:.2} {gy:.2}"));
+            }
+        }
+        svg.push_str(&format!(
+            "<path d=\"{d}\" fill=\"none\" stroke=\"#1a476f\" stroke-width=\"1.6\"/>\n"
+        ));
+    }
+
+    // Optional addplot() overlay series
+    for (si, ser) in opts.addplot_series.iter().enumerate() {
+        let color = PALETTE[si % PALETTE.len()];
+        match ser.kind {
+            PlotKind::Line | PlotKind::Connected => {
+                let mut pts: Vec<(f64, f64)> = ser
+                    .xs
+                    .iter()
+                    .zip(ser.ys.iter())
+                    .filter(|(x, y)| x.is_finite() && y.is_finite())
+                    .map(|(&x, &y)| (x, y))
+                    .collect();
+                pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if !pts.is_empty() {
+                    let mut d = String::new();
+                    for (i, &(x, y)) in pts.iter().enumerate() {
+                        if i == 0 {
+                            d.push_str(&format!("M {:.2} {:.2}", sx(x), sy(y)));
+                        } else {
+                            d.push_str(&format!(" L {:.2} {:.2}", sx(x), sy(y)));
+                        }
+                    }
+                    svg.push_str(&format!(
+                        "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n"
+                    ));
+                }
+                if ser.kind == PlotKind::Connected {
+                    for &(x, y) in &pts {
+                        svg.push_str(&format!(
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"2.5\" fill=\"{color}\"/>\n",
+                            sx(x),
+                            sy(y)
+                        ));
+                    }
+                }
+            }
+            PlotKind::Scatter | PlotKind::Bar => {
+                for (&x, &y) in ser.xs.iter().zip(ser.ys.iter()) {
+                    if x.is_finite() && y.is_finite() {
+                        svg.push_str(&format!(
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"2.5\" fill=\"{color}\"/>\n",
+                            sx(x),
+                            sy(y)
+                        ));
+                    }
+                }
+            }
+            PlotKind::RArea => {}
         }
     }
 
@@ -1011,10 +1138,11 @@ pub fn render_twoway_svg(
         };
         match s.kind {
             PlotKind::Scatter => {
+                let fo = st.and_then(|x| x.fill_opacity).unwrap_or(0.85);
                 if !opts.hide_markers {
                     for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
                         svg.push_str(&format!(
-                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n",
+                            "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3.2\" fill=\"{color}\" fill-opacity=\"{fo:.2}\"/>\n",
                             sx(x),
                             sy(y)
                         ));
@@ -1048,6 +1176,7 @@ pub fn render_twoway_svg(
                 }
             }
             PlotKind::Bar => {
+                let fo = st.and_then(|x| x.fill_opacity).unwrap_or(0.85);
                 let n_bars = s.xs.len().max(1);
                 let bw = (pw / (n_bars as f64) * 0.65).clamp(2.0, 40.0);
                 let base_y = sy(opts.base.unwrap_or(0.0));
@@ -1057,7 +1186,7 @@ pub fn render_twoway_svg(
                     let top = py.min(base_y);
                     let rh = (base_y - py).abs();
                     svg.push_str(&format!(
-                        "<rect x=\"{px:.2}\" y=\"{top:.2}\" width=\"{bw:.2}\" height=\"{rh:.2}\" fill=\"{color}\" fill-opacity=\"0.85\"/>\n"
+                        "<rect x=\"{px:.2}\" y=\"{top:.2}\" width=\"{bw:.2}\" height=\"{rh:.2}\" fill=\"{color}\" fill-opacity=\"{fo:.2}\"/>\n"
                     ));
                 }
             }

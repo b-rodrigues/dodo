@@ -34,5 +34,14 @@
 /tests/r/manual-fin/data/*.dta
 /tests/r/manual-fin/data/*.stbcal
 
+# Stata Press IRT manual example datasets (downloaded on demand)
+/tests/r/manual-irt/data/*.dta
+
+# Stata Press ERM manual example datasets (downloaded on demand)
+/tests/r/manual-erm/data/*.dta
+
 # Stata Press DSGE manual example datasets (downloaded on demand)
 /tests/r/manual-dsge/data/*.dta
+
+# Stata Press FMM manual example datasets (downloaded on demand)
+/tests/r/manual-fmm/data/*.dta

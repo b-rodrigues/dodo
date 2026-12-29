@@ -2165,6 +2165,10 @@ impl Interpreter {
         self.last_arch = None;
         self.last_dsge = None;
         self.last_choice_model = None;
+        self.last_irt = None;
+        self.last_dif = None;
+        self.last_fmm = None;
+        self.last_erm = None;
         self.e_matrices.insert("b".to_string(), b_mat);
         self.e_matrices.insert("V".to_string(), v_mat);
         self.e_matrices

@@ -338,6 +338,10 @@ impl Interpreter {
         self.last_arch = None;
         self.last_dsge = None;
         self.last_choice_model = None;
+        self.last_irt = None;
+        self.last_dif = None;
+        self.last_fmm = None;
+        self.last_erm = None;
         self.last_arima = Some(LastArimaState {
             fit: fit.clone(),
             depvar: depvar.clone(),
@@ -828,6 +832,10 @@ impl Interpreter {
         self.last_arima = None;
         self.last_dsge = None;
         self.last_choice_model = None;
+        self.last_irt = None;
+        self.last_dif = None;
+        self.last_fmm = None;
+        self.last_erm = None;
         self.last_arch = Some(LastArchState {
             fit: fit.clone(),
             depvar: depvar.clone(),
