@@ -3,6 +3,7 @@
 pub mod dynamic;
 pub mod explore;
 pub mod linear;
+pub mod mlogit;
 pub mod nonlinear;
 pub mod tests_ur_coint;
 

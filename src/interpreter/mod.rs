@@ -451,6 +451,7 @@ pub struct Interpreter {
     last_quadchk: Option<crate::xt::QuadchkSpec>,
     quadchk_init_override: Option<Vec<f64>>,
     last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
+    last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
     xt_irf_sets: HashMap<String, crate::xt::dynamic::XtIrfSet>,
@@ -586,6 +587,7 @@ impl Interpreter {
             last_quadchk: None,
             quadchk_init_override: None,
             last_xt_nonlinear: None,
+            last_xtmlogit: None,
             last_dpd: None,
             last_xtvar: None,
             xt_irf_sets: HashMap::new(),
@@ -1310,6 +1312,7 @@ impl Interpreter {
                 | "xtcloglog"
                 | "xtologit"
                 | "xtoprobit"
+                | "xtmlogit"
                 | "xtpoisson"
                 | "truncreg"
                 | "clogit"
@@ -3158,6 +3161,10 @@ impl Interpreter {
             }
             "xtoprobit" => {
                 self.exec_xtoprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtmlogit" => {
+                self.exec_xtmlogit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtpoisson" => {

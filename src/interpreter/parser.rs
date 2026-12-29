@@ -5441,6 +5441,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "xtprobit"
             | "xtologit"
             | "xtoprobit"
+            | "xtmlogit"
             | "varwle"
             | "vargranger"
             | "varstable"

@@ -3780,6 +3780,9 @@ impl Interpreter {
         if self.exec_xt_nonlinear_predict(rest)? {
             return Ok(true);
         }
+        if self.exec_xtmlogit_predict(rest)? {
+            return Ok(true);
+        }
         if !matches!(
             cmd.as_str(),
             "xtreg" | "xtregar" | "xtgls" | "xtpcse" | "xtrc" | "xtivreg" | "xthtaylor" | "xtfrontier"

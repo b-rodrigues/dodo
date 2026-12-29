@@ -31,6 +31,9 @@ impl Interpreter {
         if self.exec_xt_nonlinear_margins(rest, quiet)? {
             return Ok(());
         }
+        if self.exec_xtmlogit_margins(rest, quiet)? {
+            return Ok(());
+        }
         let (main_with_qual, options) = split_comma(rest);
         let (main_owned, qualifiers) = split_qualifiers(main_with_qual)?;
         let main = main_owned.as_str();
@@ -7235,7 +7238,7 @@ impl Interpreter {
         let cmd2 = resolve_cmd(&names[1], m2);
         let mut common = Vec::new();
         for (i, n1) in m1.term_names.iter().enumerate() {
-            if !include_cons && n1 == "_cons" {
+            if !include_cons && (n1 == "_cons" || n1.ends_with(":_cons")) {
                 continue;
             }
             if let Some(j) = m2.term_names.iter().position(|n2| n2 == n1) {
@@ -13718,15 +13721,7 @@ impl Interpreter {
             if tname == "_cons" || !seen.insert(tname.clone()) {
                 continue;
             }
-            let disp_name = if let Some((pref, _)) = tname.split_once('.') {
-                if pref.chars().all(|c| c.is_ascii_digit()) {
-                    pref.to_string()
-                } else {
-                    tname.clone()
-                }
-            } else {
-                tname.clone()
-            };
+            let disp_name = tname.clone();
             let vals: Vec<f64> = reg
                 .sample_mask
                 .iter()
@@ -14265,6 +14260,9 @@ impl Interpreter {
     }
 
     fn exec_estat_sd(&mut self, quiet: bool) -> Result<(), String> {
+        if self.exec_xtmlogit_estat_sd(quiet)? {
+            return Ok(());
+        }
         let b_mat = self
             .e_matrices
             .get("b")
@@ -14903,6 +14901,8 @@ impl Interpreter {
         } else {
             v_mat
         };
+        let r_key = if correlation { "C" } else { "V" };
+        self.r_matrices.insert(r_key.to_string(), mat.clone());
         if !quiet {
             if correlation {
                 println!("Correlation matrix of coefficients of {cmd_name} model");
