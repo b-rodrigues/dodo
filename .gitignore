@@ -13,6 +13,7 @@
 # Stata Press manual example datasets are downloaded on demand, never commit
 /tests/r/manual-base/data/*.dta
 /tests/r/manual-bma/data/*.dta
+/tests/r/manual-cm/data/*.dta
 /tests/r/manual-data/data/*
 !/tests/r/manual-data/data/README.md
 /tests/r/manual-tables/data/*.dta
@@ -31,3 +32,23 @@
 
 # Stata Press XT manual example datasets (downloaded on demand)
 /tests/r/manual-xt/data/*.dta
+
+# Stata Press Lasso manual example datasets and helper do-files (downloaded on demand)
+/tests/r/manual-lasso/data/*
+!/tests/r/manual-lasso/data/README.md
+
+# Stata Press Financial Statistics manual example datasets and business calendars
+/tests/r/manual-fin/data/*.dta
+/tests/r/manual-fin/data/*.stbcal
+
+# Stata Press IRT manual example datasets (downloaded on demand)
+/tests/r/manual-irt/data/*.dta
+
+# Stata Press ERM manual example datasets (downloaded on demand)
+/tests/r/manual-erm/data/*.dta
+
+# Stata Press DSGE manual example datasets (downloaded on demand)
+/tests/r/manual-dsge/data/*.dta
+
+# Stata Press FMM manual example datasets (downloaded on demand)
+/tests/r/manual-fmm/data/*.dta

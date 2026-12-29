@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::println;
 
 impl Interpreter {
 
@@ -547,15 +548,13 @@ impl Interpreter {
         if groups.len() == 1 {
             groups.push((".".to_string(), vec![".".to_string()]));
         }
-        let resolve = |nm: &str| -> Result<&FittedRegression, String> {
+        let resolve = |nm: &str| -> Result<FittedRegression, String> {
             if nm == "." {
-                self.last_regression
-                    .as_ref()
-                    .ok_or_else(|| rc_err(301, "last estimates not found"))
+                self.active_regression_or_eclass()
+            } else if let Some(r) = self.stored_estimates.get(nm) {
+                Ok(r.clone())
             } else {
-                self.stored_estimates
-                    .get(nm)
-                    .ok_or_else(|| rc_err(111, format!("estimation '{nm}' not found")))
+                Err(rc_err(111, format!("estimation '{nm}' not found")))
             }
         };
         let sum_group = |mems: &[String]| -> Result<(f64, usize), String> {
@@ -1866,7 +1865,7 @@ impl Interpreter {
             }
         }
         let maxlag = *lags.iter().max().unwrap_or(&2);
-        let (var_names, rows_all, sel_mask) = {
+        let (var_names, rows_all, sel_mask, time_vals, orig_rows, ds_nrows, tfmt) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -1877,6 +1876,9 @@ impl Interpreter {
             }
             let mask = self.selected_mask(ds, &qualifiers)?;
             let tcol = self.time_var.as_ref().and_then(|tv| ds.variable_index(tv));
+            let tfmt = tcol
+                .map(|c| ds.variables[c].format.clone())
+                .unwrap_or_default();
             let mut order: Vec<(f64, usize)> = (0..ds.row_count())
                 .map(|r| {
                     let tv = tcol.and_then(|c| ds.rows[r][c].as_number()).unwrap_or(r as f64);
@@ -1886,8 +1888,12 @@ impl Interpreter {
             order.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut rows_all: Vec<Option<Vec<f64>>> = Vec::with_capacity(order.len());
             let mut sel_mask: Vec<bool> = Vec::with_capacity(order.len());
-            for (_, r) in order {
+            let mut time_vals: Vec<f64> = Vec::with_capacity(order.len());
+            let mut orig_rows: Vec<usize> = Vec::with_capacity(order.len());
+            for (tv, r) in order {
+                time_vals.push(tv);
                 sel_mask.push(mask[r]);
+                orig_rows.push(r);
                 let mut vals = Vec::with_capacity(cols.len());
                 let mut ok = true;
                 for &c in &cols {
@@ -1901,7 +1907,7 @@ impl Interpreter {
                 rows_all.push(if ok { Some(vals) } else { None });
             }
             let names: Vec<String> = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
-            (names, rows_all, sel_mask)
+            (names, rows_all, sel_mask, time_vals, orig_rows, ds.row_count(), tfmt)
         };
 
         let k_vars = var_names.len();
@@ -2010,6 +2016,9 @@ impl Interpreter {
         let xtx_inv = crate::regression::compute_xtx_inv_pub(&r_mat_shared, p_cols);
         let mut bmap = HashMap::new();
         let mut semap = HashMap::new();
+        let mut b_flat = Vec::with_capacity(k_vars * p_cols);
+        let mut col_names = Vec::with_capacity(k_vars * p_cols);
+        let mut col_eqs = Vec::with_capacity(k_vars * p_cols);
         for eq in 0..k_vars {
             let s_ii = sigma_ml[eq][eq] * t_f / denom_s;
             for j in 0..p_cols {
@@ -2017,25 +2026,151 @@ impl Interpreter {
                 let se = (s_ii * xtx_inv[j][j]).max(0.0).sqrt();
                 bmap.insert(key.clone(), betas[eq][j]);
                 semap.insert(key, se);
+                b_flat.push(betas[eq][j]);
+                col_names.push(reg_names[j].clone());
+                col_eqs.push(var_names[eq].clone());
             }
         }
+        let dim = k_vars * p_cols;
+        let mut v_flat = vec![0.0_f64; dim * dim];
+        for eq1 in 0..k_vars {
+            for eq2 in 0..k_vars {
+                let s_ij = sigma_ml[eq1][eq2] * t_f / denom_s;
+                for j1 in 0..p_cols {
+                    for j2 in 0..p_cols {
+                        v_flat[(eq1 * p_cols + j1) * dim + (eq2 * p_cols + j2)] =
+                            s_ij * xtx_inv[j1][j2];
+                    }
+                }
+            }
+        }
+        let mut b_mat = StataMatrix::new(1, dim, b_flat);
+        b_mat.col_names = col_names.clone();
+        b_mat.col_eqs = col_eqs.clone();
+        let mut v_mat = StataMatrix::new(dim, dim, v_flat);
+        v_mat.col_names = col_names.clone();
+        v_mat.col_eqs = col_eqs.clone();
+        v_mat.row_names = col_names;
+        v_mat.row_eqs = col_eqs;
+
+        // Per-equation Wald chi2 test of all non-constant lags = 0
+        let n_noncons = p_cols - usize::from(!noconstant);
+        let mut eq_chi2 = vec![0.0_f64; k_vars];
+        let mut eq_p = vec![f64::NAN; k_vars];
+        for eq in 0..k_vars {
+            if n_noncons > 0 {
+                let s_ii = sigma_ml[eq][eq] * t_f / denom_s;
+                let mut v_sub = vec![vec![0.0_f64; n_noncons]; n_noncons];
+                for a in 0..n_noncons {
+                    for b in 0..n_noncons {
+                        v_sub[a][b] = s_ii * xtx_inv[a][b];
+                    }
+                }
+                if let Ok(v_inv) = crate::regression::invert_matrix(&v_sub) {
+                    let mut q = 0.0_f64;
+                    for a in 0..n_noncons {
+                        for b in 0..n_noncons {
+                            q += betas[eq][a] * v_inv[a][b] * betas[eq][b];
+                        }
+                    }
+                    if q.is_finite() && q >= 0.0 {
+                        eq_chi2[eq] = q;
+                        eq_p[eq] = crate::regression::chi2_sf(q, n_noncons as f64);
+                    }
+                }
+            }
+        }
+
         if !quiet {
-            println!("Vector autoregression    Number of obs = {n_obs}   LL = {ll:.3}   AIC = {aic:.5}");
+            let fmt_tv = |v: f64| -> String {
+                if !tfmt.is_empty() && tfmt.starts_with('%') {
+                    crate::expression::format_with_stata_fmt_in_dir(v, &tfmt, Some(&self.cwd))
+                } else {
+                    super::coef_table::fmt_g(v, 10)
+                }
+            };
+            let tmin_s = sample_t.first().map(|&t| fmt_tv(time_vals[t])).unwrap_or_default();
+            let tmax_s = sample_t.last().map(|&t| fmt_tv(time_vals[t])).unwrap_or_default();
+            let zcrit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+            println!();
+            println!("Vector autoregression");
+            println!();
+            println!("Sample: {tmin_s} thru {tmax_s:<20}Number of obs     = {:>10}", n_obs);
+            println!("Log likelihood = {:<27.4}AIC               = {:>10.6}", ll, aic);
+            println!("FPE            = {:<27.6}HQIC              = {:>10.6}", fpe, hqic);
+            println!("Det(Sigma_ml)  = {:<27.6}SBIC              = {:>10.6}", det_sig, sbic);
+            println!();
+            println!("Equation           Parms      RMSE     R-sq      chi2        P>chi2");
+            println!("--------------------------------------------------------------------");
             for eq in 0..k_vars {
                 let rmse = (sigma_ml[eq][eq] * t_f / ((n_obs - p_cols) as f64)).sqrt();
-                println!("  Equation {:14}  Parms = {p_cols}  RMSE = {rmse:.6}  R-sq = {:.4}", var_names[eq], eq_r2[eq]);
+                println!(
+                    "{:<18} {:>5}  {:>9.6} {:>7.4}  {:>10.4}     {:>6.4}",
+                    var_names[eq], p_cols, rmse, eq_r2[eq], eq_chi2[eq], eq_p[eq]
+                );
+            }
+            println!("--------------------------------------------------------------------");
+            println!();
+            let level_i = if (self.level - self.level.round()).abs() < 1e-6 {
+                format!("{}", self.level.round() as i64)
+            } else {
+                format!("{}", self.level)
+            };
+            println!(
+                "{:>12} | Coefficient  Std. err.      z    P>|z|     [{}% conf. interval]",
+                "", level_i
+            );
+            println!("-------------+----------------------------------------------------------------");
+            for eq in 0..k_vars {
+                let s_ii = sigma_ml[eq][eq] * t_f / denom_s;
+                println!("{:<12} |", var_names[eq]);
+                for (vi, vn) in var_names.iter().enumerate() {
+                    println!("{:>12} |", vn);
+                    for (li, &lag) in lags.iter().enumerate() {
+                        let j = vi * lags.len() + li;
+                        let coef = betas[eq][j];
+                        let se = (s_ii * xtx_inv[j][j]).max(0.0).sqrt();
+                        let z = if se > 0.0 { coef / se } else { f64::NAN };
+                        let p = if z.is_finite() { 2.0 * crate::regression::normal_cdf(-z.abs()) } else { f64::NAN };
+                        let lo = coef - zcrit * se;
+                        let hi = coef + zcrit * se;
+                        println!(
+                            "{:>12} |  {:>10.7}  {:>9.7} {:>6.2}   {:>5.3}    {:>10.7}  {:>10.7}",
+                            format!("L{lag}."), coef, se, z, p, lo, hi
+                        );
+                    }
+                }
+                if !noconstant {
+                    let j = p_cols - 1;
+                    let coef = betas[eq][j];
+                    let se = (s_ii * xtx_inv[j][j]).max(0.0).sqrt();
+                    let z = if se > 0.0 { coef / se } else { f64::NAN };
+                    let p = if z.is_finite() { 2.0 * crate::regression::normal_cdf(-z.abs()) } else { f64::NAN };
+                    let lo = coef - zcrit * se;
+                    let hi = coef + zcrit * se;
+                    println!(
+                        "{:>12} |  {:>10.7}  {:>9.7} {:>6.2}   {:>5.3}    {:>10.7}  {:>10.7}",
+                        "_cons", coef, se, z, p, lo, hi
+                    );
+                }
+                println!("-------------+----------------------------------------------------------------");
             }
         }
         let mut e_map = HashMap::new();
         e_map.insert("cmd".to_string(), Cell::String("var".to_string()));
+        e_map.insert("depvar".to_string(), Cell::String(var_names.join(" ")));
+        e_map.insert("eqnames".to_string(), Cell::String(var_names.join(" ")));
         e_map.insert("N".to_string(), Cell::Number(t_f));
         e_map.insert("ll".to_string(), Cell::Number(ll));
         e_map.insert("fpe".to_string(), Cell::Number(fpe));
+        e_map.insert("detsig_ml".to_string(), Cell::Number(det_sig));
         e_map.insert("aic".to_string(), Cell::Number(aic));
         e_map.insert("hqic".to_string(), Cell::Number(hqic));
         e_map.insert("sbic".to_string(), Cell::Number(sbic));
         for eq in 0..k_vars {
             e_map.insert(format!("r2_{}", eq + 1), Cell::Number(eq_r2[eq]));
+            e_map.insert(format!("chi2_{}", eq + 1), Cell::Number(eq_chi2[eq]));
+            e_map.insert(format!("p_{}", eq + 1), Cell::Number(eq_p[eq]));
         }
         self.e_results = e_map;
         let mut sig_flat = Vec::with_capacity(k_vars * k_vars);
@@ -2043,8 +2178,23 @@ impl Interpreter {
             sig_flat.extend_from_slice(row);
         }
         self.e_matrices.clear();
-        self.e_sample = None;
+        let mut sample_mask = vec![false; ds_nrows];
+        for &t in &sample_t {
+            sample_mask[orig_rows[t]] = true;
+        }
+        self.e_sample = Some(sample_mask);
         self.last_regression = None;
+        self.last_capm = None;
+        self.last_arima = None;
+        self.last_arch = None;
+        self.last_dsge = None;
+        self.last_choice_model = None;
+        self.last_irt = None;
+        self.last_dif = None;
+        self.last_fmm = None;
+        self.last_erm = None;
+        self.e_matrices.insert("b".to_string(), b_mat);
+        self.e_matrices.insert("V".to_string(), v_mat);
         self.e_matrices
             .insert("Sigma".to_string(), StataMatrix::new(k_vars, k_vars, sig_flat));
         self.b_coefs = Some(bmap);

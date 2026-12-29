@@ -1,4 +1,3 @@
-#![allow(clippy::needless_range_loop)]
 //! Core Bayesian Model Averaging (BMA) engine matching Stata 19 `[BMA]`.
 //!
 //! Implements Zellner's g-prior linear regression model enumeration and MC3
@@ -7,6 +6,8 @@
 //! analytical and simulated predictions (`bmapredict`), log predictive scores
 //! (`bmastats lps`), jointness measures (`bmastats jointness`), and SVG
 //! renderers for `bmagraph`.
+
+#![allow(clippy::needless_range_loop)]
 
 use crate::rng::Mt64;
 use std::collections::HashMap;

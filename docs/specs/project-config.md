@@ -28,7 +28,7 @@ my-study/
 ## `dodo-config.toml` Schema
 
 - **`[project]`**: `name`, `description`, `authors`, `entrypoint` (used by `dodo run` when no script path is passed).
-- **`[runtime]`**: every `dodo run` CLI option (`workdir`, `stata_version`, `ignore_cd`, `username`, `quiet`, `allow_gui_noop`, `sandbox`, `max_obs`, `max_loop_iters`).
+- **`[runtime]`**: `dodo run` runtime options (`workdir`, `stata_version`, `ignore_cd`, `username`, `quiet`, `allow_gui_noop`, `sandbox`, `max_obs`, `max_loop_iters`, `timeout_secs`, `log`, `log_file`, `no_profile`).
 - **`[packages]`**:
   - `adopath = ["ado"]`: directories searched automatically for `<cmd>.ado` (both directly and under Stata's single-letter SSC subdirectory `<dir>/<first_letter>/<cmd>.ado`).
   - `[[packages.community]]`: community package declarations (`name`, `source = "ssc" | "github" | "local"`, `version`, `repo`, `path`, `enabled`).

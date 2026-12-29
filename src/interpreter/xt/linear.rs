@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::output::println;
 use crate::regression::{
     chi2_sf, expand_rhs_design_with_cons, f_sf, normal_inv_cdf, DesignTerm, FittedRegression,
     ModelKind, VceMode,

@@ -74,13 +74,7 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     }
     fn write_output(&mut self, text: &str) {
         if !self.quiet {
-            print!("{text}");
-            for path in self.interp.open_logs.values() {
-                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-                    use std::io::Write;
-                    let _ = f.write_all(text.as_bytes());
-                }
-            }
+            crate::output::emit_str(text);
         }
     }
     fn matrix(&self, name: &str) -> Option<StataMatrix> {
@@ -122,6 +116,7 @@ impl<'a> crate::mata::Host for MataHost<'a> {
                 self.interp.e_results.clear();
                 self.interp.e_matrices.clear();
                 self.interp.last_regression = None;
+                self.interp.last_lasso = None;
             }
             's' => {
                 self.interp.s_results.clear();

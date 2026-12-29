@@ -33,7 +33,7 @@ pub struct ReplOptions {
 /// Canonical implemented Stata commands used for completion & syntax highlighting.
 pub const STATA_COMMANDS: &[&str] = &[
     "about", "acprplot", "adopath", "alpha", "ameans", "anova", "append", "areg", "args",
-    "assert", "assertnested", "avplot", "avplots", "bayesboot", "bcal", "bcskew0", "betareg", "binreg", "biprobit",
+    "assert", "assertnested", "avplot", "avplots", "arch", "arima", "arimasoc", "bayesboot", "bcal", "bcskew0", "betareg", "binreg", "biprobit",
     "bitest", "bitesti", "bootstrap", "boxcox", "break", "brier", "browse", "bsample", "bsqreg",
     "bstat", "by", "bysort", "capture", "cat", "cc", "cchart", "cci", "cd", "centile", "cf",
     "cfprobit", "cfregress", "changeeol", "char", "checksum", "churdle", "ci", "cii", "clear", "c_local", "clogit",
@@ -41,20 +41,20 @@ pub const STATA_COMMANDS: &[&str] = &[
     "compare", "compress", "confirm", "constraint", "continue", "contract", "contrast", "copy",
     "corr2data", "correlate", "count", "cpoisson", "cprplot", "cross", "cs", "cscript", "csi", "cumul", "cusum", "cwf",
     "datasignature", "decode", "demandsys", "describe", "destring", "dfbeta", "dfuller",
-    "didregress", "dir", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
-    "dtable", "duplicates", "dydx", "dyngen", "egen", "eivreg", "else", "encode", "end", "erase", "ereturn",
+    "didregress", "diflogistic", "difmh", "dir", "discard", "display", "do", "dotplot", "drawnorm", "drop", "ds", "dstdize",
+    "dtable", "duplicates", "dydx", "dyngen", "egen", "eintreg", "eivreg", "else", "encode", "end", "eoprobit", "eprobit", "erase", "eregress", "ereturn",
     "error", "esize", "esizei", "estat", "est_expand", "estimates", "etable", "exit", "exlogistic",
     "expand", "expandcl", "expoisson", "export", "factor", "file", "filefilter", "fillin",
-    "findfile", "foreach", "forecast", "format", "forvalues", "fp", "fracplot", "fracpred",
+    "findfile", "finportfolio", "finregress", "finreturns", "finsummarize", "finvalrisk", "fmm", "foreach", "forecast", "format", "forvalues", "fp", "fracplot", "fracpred",
     "fracreg", "frame", "frames", "fralias", "frget", "frlink", "frunalias", "frontier", "fvexpand", "fvrevar", "fvset",
     "generate", "getmata", "gettoken", "gladder", "glm", "global", "gmm", "gnbreg", "graph",
     "gsort", "hausman", "heckman", "heckoprobit", "heckpoisson", "heckprobit", "help",
     "hetoprobit", "hetprobit", "hetregress", "hexdump", "histogram", "icc", "if", "import", "include",
-    "infile", "infix", "input", "insheet", "insobs", "inspect", "integ", "intreg", "ipolate", "iqreg", "ir", "iri",
+    "infile", "infix", "input", "insheet", "insobs", "inspect", "integ", "intreg", "ipolate", "iqreg", "ir", "iri", "irt", "irtgraph",
     "isid", "istdize", "ivfprobit", "ivpoisson", "ivprobit", "ivqregress", "ivregress", "ivtobit",
     "jackknife", "joinby", "kappa", "kapwgt", "kdensity", "keep", "ksmirnov", "ktau", "kwallis",
-    "label", "labelbook", "ladder", "levelsof", "lincom", "line", "linktest", "list", "lmbuild", "lnskew0",
-    "local", "log", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "ls", "lsens",
+    "label", "labelbook", "ladder", "lcstats", "levelsof", "lincom", "line", "linktest", "list", "lmbuild", "lnskew0",
+    "local", "log", "cmdlog", "logistic", "logit", "loneway", "lookfor", "lowess", "lpoly", "lroc", "lrtest", "ls", "lsens",
     "lv", "lvr2plot", "macro", "makespline", "margins", "marginsplot", "mark", "markout",
     "marksample", "mata", "mat_capp", "matlist", "matrix", "mcc", "mcci", "mean", "median",
     "melogit", "mepoisson", "merge", "mfp", "mhodds", "mi", "misstable", "mkdir", "mkf", "mkmat",
@@ -82,7 +82,8 @@ pub const STATA_COMMANDS: &[&str] = &[
     "tsset", "tsunab", "ttest", "ttesti", "twoway", "type", "unopvarlist", "unzipfile", "update", "use", "var",
     "varsoc", "varmanage", "version", "view", "vl", "vwls", "webuse", "which", "while", "wildbootstrap", "xchart",
     "quadchk", "xi", "xpose", "xtabond", "xtcloglog", "xtcointtest", "xtdata", "xtdescribe",
-    "xtdidregress", "xtdpd", "xtdpdsys", "xtfrontier", "xtgee", "xtgls", "xtheckman", "xthtaylor",
+    "xtdidregress", "xtdpd", "xtdpdsys", "xteintreg", "xteoprobit", "xteprobit", "xteregress",
+    "xtfrontier", "xtgee", "xtgls", "xtheckman", "xthtaylor",
     "xtile", "xtintreg", "xtivreg", "xtline", "xtlogit", "xtmixed", "xtmlogit", "xtnbreg",
     "xtologit", "xtoprobit", "xtpcse", "xtpoisson", "xtprobit", "xtrc", "xtreg", "xtregar",
     "xtset", "xtstreg", "xtsum", "xttab", "xttobit", "xttrans", "xtunitroot", "xtvar", "xtvarsoc",
@@ -198,7 +199,7 @@ fn file_extensions_for(cmd: &str, sub: Option<&str>) -> &'static [&'static str] 
             &["csv", "tsv", "txt"]
         }
         ("import" | "export", Some("excel")) => &["xlsx", "xls", "ods"],
-        ("log", Some("using")) => &["log", "smcl", "txt"],
+        ("log" | "cmdlog", Some("using")) => &["log", "smcl", "txt", "do"],
         ("graph", Some("export")) => &["svg", "png", "pdf"],
         _ => &[],
     }
@@ -239,7 +240,7 @@ fn is_file_command(cmd: &str, sub: Option<&str>) -> bool {
                 | "print",
             _
         ) | ("import" | "export", Some("delimited" | "excel"))
-            | ("log", Some("using"))
+            | ("log" | "cmdlog", Some("using"))
             | ("graph", Some("export" | "save" | "use"))
     )
 }
@@ -250,7 +251,7 @@ pub fn default_history_path() -> Option<PathBuf> {
             return Some(PathBuf::from(custom));
         }
     }
-    env::var_os("HOME").map(|h| PathBuf::from(h).join(".dodo_history"))
+    crate::output::home_dir().map(|h| h.join(".dodo_history"))
 }
 
 struct DodoHelper {
@@ -1334,6 +1335,11 @@ fn handle_dot_command(
             println!("  adopath:   {} dir(s)", snap.adopath_count);
             println!("  limits:    max_obs={}, max_loop_iters={}", snap.max_obs, snap.max_loop_iters);
             println!(
+                "  logs:      {} open, cmdlog {}",
+                snap.open_logs_count,
+                if snap.cmdlog_open { "on" } else { "off" }
+            );
+            println!(
                 "  display:   color={}, timing={}",
                 if opts.color { "on" } else { "off" },
                 if opts.timing { "on" } else { "off" }
@@ -1346,6 +1352,7 @@ fn handle_dot_command(
             }
             let t0 = Instant::now();
             if let Err(err) = interp.run_repl_do(arg) {
+                interp.log_error(&err);
                 print_repl_error(&err, opts.color);
             } else if opts.timing {
                 print_timing(t0.elapsed().as_secs_f64(), opts.color);
@@ -1453,6 +1460,17 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
         );
     }
 
+    // Automatically execute profile.do if present (matching Stata interactive startup)
+    if let Some(profile_path) = interp.find_profile_do() {
+        if !opts.no_banner {
+            println!("running {}", profile_path.display());
+        }
+        if let Err(err) = interp.run_profile_path(&profile_path) {
+            interp.log_error(&err);
+            print_repl_error(&err, opts.color);
+        }
+    }
+
     // Run optional startup snippet (-e) before entering the prompt
     if let Some(snippet) = opts.initial_snippet.take() {
         let t0 = Instant::now();
@@ -1463,7 +1481,10 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
                     print_timing(t0.elapsed().as_secs_f64(), opts.color);
                 }
             }
-            Err(err) => print_repl_error(&err, opts.color),
+            Err(err) => {
+                interp.log_error(&err);
+                print_repl_error(&err, opts.color);
+            }
         }
     }
 
@@ -1530,6 +1551,7 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
         let Some(line) = line_opt else {
             if !buffer.trim().is_empty() {
                 if let Err(err) = interp.exec_snippet(&buffer) {
+                    interp.log_error(&err);
                     print_repl_error(&err, opts.color);
                 }
             }
@@ -1574,7 +1596,10 @@ pub fn run_repl(interp: &mut Interpreter, mut opts: ReplOptions) -> Result<(), S
                         print_timing(t0.elapsed().as_secs_f64(), opts.color);
                     }
                 }
-                Err(err) => print_repl_error(&err, opts.color),
+                Err(err) => {
+                    interp.log_error(&err);
+                    print_repl_error(&err, opts.color);
+                }
             }
             buffer.clear();
             ml_state.reset();

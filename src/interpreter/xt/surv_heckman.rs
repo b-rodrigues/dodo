@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::output::println;
 use crate::bma::ln_gamma;
 use crate::dataset::{Cell, Dataset};
 use crate::regression::{

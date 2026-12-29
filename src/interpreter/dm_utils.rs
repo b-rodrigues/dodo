@@ -18,6 +18,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::*;
+use crate::output::{print, println};
 
 /// POSIX 1003.2 CRC-32 lookup table (MSB-first, polynomial 0x04C11DB7).
 const fn build_posix_crc32_table() -> [u32; 256] {
@@ -2303,6 +2304,7 @@ impl Interpreter {
     /// `[D] vl` suite: `set`, `dir`, `list`, `create`, `modify`, `label`, `move`, `drop`, `clear`, `substitute`, `rebuild`.
     pub(super) fn exec_vl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         const SYS_VLS: &[(&str, &str)] = &[
+            ("vldummy", "0/1 variables"),
             ("vlcategorical", "categorical variables"),
             ("vlcontinuous", "continuous variables"),
             ("vluncertain", "perhaps continuous, perhaps categorical variables"),
@@ -2322,6 +2324,12 @@ impl Interpreter {
             ds.characteristics
                 .iter()
                 .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == key)
+                .map(|c| c.value().to_string())
+        };
+        let get_var_char = |ds: &Dataset, var: &str, key: &str| -> Option<String> {
+            ds.characteristics
+                .iter()
+                .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Variable(v) if v == var) && c.name() == key)
                 .map(|c| c.value().to_string())
         };
         let get_vl_list = |ds: &Dataset, name: &str| -> Vec<String> {
@@ -2346,6 +2354,76 @@ impl Interpreter {
                     && c.name() == key)
             });
         };
+
+        // Hydrate legacy Dodo `_dta[vl_*]` metadata from native Stata `.dta` vl characteristics once.
+        if let Some(ds) = self.dataset.as_mut() {
+            let has_dodo_vl = get_char(ds, "vl_sys_set").is_some() || get_char(ds, "vl_user").is_some();
+            let has_stata_vl = get_char(ds, "_vl_version_1").is_some()
+                || get_char(ds, "_vlsysnames").is_some()
+                || get_char(ds, "_vlusernames").is_some()
+                || get_char(ds, "_vlfvnames").is_some();
+            if !has_dodo_vl && has_stata_vl {
+                if get_char(ds, "_vlsys_has_dummy").as_deref() == Some("1") {
+                    set_char(ds, "vl_has_dummy", "1");
+                }
+                let mut sys_map: HashMap<String, Vec<String>> = HashMap::new();
+                let mut user_map: HashMap<String, Vec<String>> = HashMap::new();
+                let mut user_order: Vec<String> = get_char(ds, "_vlusernames")
+                    .map(|s| split_names(&s))
+                    .unwrap_or_default();
+                let fv_order: Vec<String> = get_char(ds, "_vlfvnames")
+                    .map(|s| split_names(&s))
+                    .unwrap_or_default();
+                for (sname, _) in SYS_VLS {
+                    sys_map.insert((*sname).to_string(), Vec::new());
+                }
+                let var_names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
+                for vn in &var_names {
+                    if let Some(sname) = get_var_char(ds, vn, "_vlsysname") {
+                        let st = sname.trim();
+                        if !st.is_empty() {
+                            sys_map.entry(st.to_string()).or_default().push(vn.clone());
+                        }
+                    }
+                    if let Some(unames) = get_var_char(ds, vn, "_vlusernames") {
+                        for un in split_names(&unames) {
+                            if !user_order.contains(&un) {
+                                user_order.push(un.clone());
+                            }
+                            user_map.entry(un).or_default().push(vn.clone());
+                        }
+                    }
+                }
+                set_char(ds, "vl_sys_set", "1");
+                for (sname, _) in SYS_VLS {
+                    let list = sys_map.remove(*sname).unwrap_or_default();
+                    let joined = list.join(" ");
+                    if !joined.is_empty() || *sname != "vldummy" || get_char(ds, "vl_has_dummy").as_deref() == Some("1") {
+                        set_char(ds, &format!("vl_{sname}"), &joined);
+                        self.globals.insert((*sname).to_string(), joined);
+                    } else {
+                        self.globals.remove(*sname);
+                    }
+                }
+                for un in &user_order {
+                    let joined = user_map.remove(un).unwrap_or_default().join(" ");
+                    set_char(ds, &format!("vl_{un}"), &joined);
+                    self.globals.insert(un.clone(), joined);
+                }
+                for fv in &fv_order {
+                    if let Some(def) = get_char(ds, &format!("_vl__{fv}")) {
+                        set_char(ds, &format!("vl_def_{fv}"), &def);
+                        set_char(ds, &format!("vl_label_{fv}"), "factor-variable list");
+                    }
+                    if !user_order.contains(fv) {
+                        user_order.push(fv.clone());
+                    }
+                }
+                if !user_order.is_empty() {
+                    set_char(ds, "vl_user", &user_order.join(" "));
+                }
+            }
+        }
 
         let eval_vl_expr = |ds: &Dataset, expr: &str| -> Result<Vec<String>, String> {
             let mut result: Vec<String> = Vec::new();
@@ -2445,6 +2523,19 @@ impl Interpreter {
                     .collect()
             };
             let mut out: Vec<String> = Vec::new();
+            let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut push_dedup = |term: String| {
+                let key = if term.contains('#') {
+                    let mut parts: Vec<String> = term.split('#').map(|s| s.to_ascii_lowercase()).collect();
+                    parts.sort();
+                    parts.join("#")
+                } else {
+                    term.to_ascii_lowercase()
+                };
+                if seen_keys.insert(key) {
+                    out.push(term);
+                }
+            };
             let mut pos = 0usize;
             let bytes = rhs.as_bytes();
             let mut tokens: Vec<String> = Vec::new();
@@ -2479,14 +2570,14 @@ impl Interpreter {
                         None,
                     );
                     for a in &lhs_i {
-                        out.push(a.clone());
+                        push_dedup(a.clone());
                     }
                     for b in &rhs_plain {
-                        out.push(b.clone());
+                        push_dedup(b.clone());
                     }
                     for a in &lhs_i {
                         for b in &rhs_i {
-                            out.push(format!("{a}#{b}"));
+                            push_dedup(format!("{a}#{b}"));
                         }
                     }
                 } else if let Some((lhs_raw, rhs_raw)) = tok.split_once('#') {
@@ -2494,11 +2585,13 @@ impl Interpreter {
                     let rhs_i = expand_atom(rhs_raw, None);
                     for a in &lhs_i {
                         for b in &rhs_i {
-                            out.push(format!("{a}#{b}"));
+                            push_dedup(format!("{a}#{b}"));
                         }
                     }
                 } else {
-                    out.extend(expand_atom(&tok, None));
+                    for term in expand_atom(&tok, None) {
+                        push_dedup(term);
+                    }
                 }
             }
             out
@@ -2509,7 +2602,11 @@ impl Interpreter {
             println!("                  Macro  Values  Description");
             println!("-------------------------------------------------------------------------------");
             let sys_set = get_char(ds, "vl_sys_set").is_some();
+            let has_dummy = get_char(ds, "vl_has_dummy").as_deref() == Some("1") || has_vl(ds, "vldummy");
             for (sname, sdesc) in SYS_VLS {
+                if *sname == "vldummy" && !has_dummy {
+                    continue;
+                }
                 if sys_set || has_vl(ds, sname) {
                     let cnt = get_vl_list(ds, sname).len();
                     println!("{:>23}  {:>6}  {}", format!("${sname}"), cnt, sdesc);
@@ -2589,6 +2686,7 @@ impl Interpreter {
                 let mut nonotes = false;
                 let mut clear_lists = false;
                 let mut update_only = false;
+                let mut use_dummy = false;
                 let mut cat_thresh = 10usize;
                 let mut unc_thresh = 100usize;
                 for opt in split_option_tokens(options) {
@@ -2599,6 +2697,8 @@ impl Interpreter {
                         clear_lists = true;
                     } else if low == "update" {
                         update_only = true;
+                    } else if low == "dummy" {
+                        use_dummy = true;
                     } else if low == "redo" {
                         // reclassifies specified (or all) variables
                     } else if let Some(inner) = parse_paren_option(&opt, &["categorical", "cat"]) {
@@ -2612,20 +2712,21 @@ impl Interpreter {
                     }
                 }
                 let has_varlist = !main.trim().is_empty();
-                let (mut v_cat, mut v_cont, mut v_unc, mut v_oth) =
+                let (mut v_dum, mut v_cat, mut v_cont, mut v_unc, mut v_oth) =
                     if (has_varlist || update_only) && !clear_lists {
                         let ds = self
                             .dataset
                             .as_ref()
                             .ok_or_else(|| rc_err(3, "no data in memory"))?;
                         (
+                            get_vl_list(ds, "vldummy"),
                             get_vl_list(ds, "vlcategorical"),
                             get_vl_list(ds, "vlcontinuous"),
                             get_vl_list(ds, "vluncertain"),
                             get_vl_list(ds, "vlother"),
                         )
                     } else {
-                        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
                     };
                 {
                     let ds = self
@@ -2647,7 +2748,8 @@ impl Interpreter {
                         }
                         if update_only
                             && !clear_lists
-                            && (v_cat.contains(&vm.name)
+                            && (v_dum.contains(&vm.name)
+                                || v_cat.contains(&vm.name)
                                 || v_cont.contains(&vm.name)
                                 || v_unc.contains(&vm.name)
                                 || v_oth.contains(&vm.name))
@@ -2655,6 +2757,7 @@ impl Interpreter {
                             continue;
                         }
                         if has_varlist && !clear_lists {
+                            v_dum.retain(|n| n != &vm.name);
                             v_cat.retain(|n| n != &vm.name);
                             v_cont.retain(|n| n != &vm.name);
                             v_unc.retain(|n| n != &vm.name);
@@ -2663,6 +2766,8 @@ impl Interpreter {
                         let (kind, n_uniq, min_v, _, n_obs) = var_vl_info(ds, c);
                         if n_obs == 0 || n_uniq <= 1 {
                             v_oth.push(vm.name.clone());
+                        } else if use_dummy && kind == "0 and 1" {
+                            v_dum.push(vm.name.clone());
                         } else if kind == "noninteger" || min_v < 0.0 {
                             v_cont.push(vm.name.clone());
                         } else if n_uniq <= cat_thresh {
@@ -2676,6 +2781,16 @@ impl Interpreter {
                 }
                 let ds = self.dataset.as_mut().unwrap();
                 set_char(ds, "vl_sys_set", "1");
+                if use_dummy {
+                    set_char(ds, "vl_has_dummy", "1");
+                    let joined = v_dum.join(" ");
+                    set_char(ds, "vl_vldummy", &joined);
+                    self.globals.insert("vldummy".to_string(), joined);
+                } else if clear_lists {
+                    remove_char(ds, "vl_has_dummy");
+                    remove_char(ds, "vl_vldummy");
+                    self.globals.remove("vldummy");
+                }
                 for (name, vals) in [
                     ("vlcategorical", &v_cat),
                     ("vlcontinuous", &v_cont),
@@ -3143,6 +3258,9 @@ impl Interpreter {
                         set_char(ds, &format!("vl_{uname}"), &expanded);
                         self.globals.insert(uname.clone(), expanded);
                     }
+                }
+                if !quiet && !self.options.quiet {
+                    print_vl_dir(ds);
                 }
                 Ok(())
             }
@@ -4065,6 +4183,122 @@ impl Interpreter {
                 let cname = after.trim();
                 crate::expression::load_stbcal_from_dir(cname, &self.cwd)
                     .ok_or_else(|| rc_err(601, format!("business calendar {cname} not found")))?;
+                Ok(())
+            }
+            "webcopy" => {
+                if self.options.sandbox {
+                    return Err(rc_err(603, "bcal webcopy is disabled in sandbox mode"));
+                }
+                let (main, options) = split_comma(after);
+                let raw_name = strip_quotes(main.trim()).to_string();
+                if raw_name.is_empty() {
+                    return Err(rc_err(198, "bcal webcopy requires a calendar name"));
+                }
+                let stem_raw = raw_name.strip_suffix(".stbcal").unwrap_or(&raw_name);
+                let base_stem = stem_raw.strip_prefix('_').unwrap_or(stem_raw);
+                if !crate::expression::is_safe_bcal_name(base_stem) {
+                    return Err(rc_err(198, format!("invalid business calendar name '{raw_name}'")));
+                }
+                let mut replace = false;
+                let mut target_dir = self.cwd.clone();
+                for opt in split_option_tokens(options) {
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else if opt.eq_ignore_ascii_case("public") {
+                        // accepted
+                    } else if let Some(inner) = parse_paren_option(&opt, &["dir"]) {
+                        let d = strip_quotes(inner.trim());
+                        if !d.is_empty() {
+                            target_dir = self.resolve_path(d)?;
+                        }
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed in bcal webcopy")));
+                    }
+                }
+                let candidates: Vec<String> = if stem_raw.starts_with('_') {
+                    vec![format!("{stem_raw}.stbcal"), format!("{base_stem}.stbcal")]
+                } else {
+                    vec![format!("_{base_stem}.stbcal"), format!("{base_stem}.stbcal")]
+                };
+                let base_url = "https://www.stata.com/businesscals/r19/files/";
+                fs::create_dir_all(&target_dir)
+                    .map_err(|e| rc_err(603, format!("could not create directory {}: {e}", target_dir.display())))?;
+                let mut chosen: Option<(String, String, PathBuf)> = None;
+                let mut last_err = String::new();
+                for cand in candidates {
+                    let url = format!("{base_url}{cand}");
+                    let tmp_path = loop {
+                        let candidate = target_dir.join(format!(
+                            ".dodo-bcal-tmp-{}-{}.stbcal",
+                            std::process::id(),
+                            self.temp_counter
+                        ));
+                        self.temp_counter += 1;
+                        match fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&candidate)
+                        {
+                            Ok(_) => break candidate,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                            Err(e) => {
+                                return Err(rc_err(
+                                    603,
+                                    format!("could not create temp file in {}: {e}", target_dir.display()),
+                                ));
+                            }
+                        }
+                    };
+                    let output = std::process::Command::new("curl")
+                        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "60", "-o"])
+                        .arg(&tmp_path)
+                        .arg(&url)
+                        .output()
+                        .map_err(|err| {
+                            let _ = fs::remove_file(&tmp_path);
+                            rc_err(603, format!("bcal webcopy: failed to run curl for {url}: {err}"))
+                        })?;
+                    if output.status.success() {
+                        chosen = Some((cand, url, tmp_path));
+                        break;
+                    } else {
+                        let _ = fs::remove_file(&tmp_path);
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        last_err = format!("failed to download {url}: {}", stderr.trim());
+                    }
+                }
+                let Some((fname, url, tmp_path)) = chosen else {
+                    return Err(rc_err(601, format!("bcal webcopy: {last_err}")));
+                };
+                let dest = validate_safe_zip_target(&target_dir, Path::new(&fname))?;
+                if fs::symlink_metadata(&dest).is_ok() && !replace {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(rc_err(602, format!("file {fname} already exists")));
+                }
+                let data = fs::read(&tmp_path).map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    rc_err(603, format!("could not read downloaded {fname}: {e}"))
+                })?;
+                let _ = fs::remove_file(&tmp_path);
+                if let Some(parent) = dest.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                }
+                fs::write(&dest, &data)
+                    .map_err(|e| rc_err(603, format!("could not write {}: {e}", dest.display())))?;
+                let cal_stem = fname.strip_suffix(".stbcal").unwrap_or(&fname);
+                let _ = crate::expression::load_stbcal_from_dir(cal_stem, &target_dir);
+                self.r_results.clear();
+                self.r_results
+                    .insert("webfrom".to_string(), Cell::String(url));
+                self.r_results
+                    .insert("webcalfile".to_string(), Cell::String(fname.clone()));
+                self.r_results
+                    .insert("webcalname".to_string(), Cell::String(cal_stem.to_string()));
+                if !quiet && !self.options.quiet {
+                    println!("(business calendar {fname} copied to working directory)");
+                }
                 Ok(())
             }
             "create" => {

@@ -202,49 +202,122 @@ pub(super) fn logistic(x: f64) -> f64 {
     }
 }
 
-pub(super) fn normal_pdf(x: f64) -> f64 {
+pub fn normal_pdf(x: f64) -> f64 {
     const INV_SQRT_2PI: f64 = 0.3989422804014327;
     INV_SQRT_2PI * (-0.5 * x * x).exp()
 }
 
+/// W. J. Cody's rational Chebyshev approximation for `erfc(x)` (`x >= 0`),
+/// accurate to full IEEE-754 double precision (~1e-15) with zero loops.
+#[inline]
+#[allow(clippy::excessive_precision)]
+fn erfc_cody(x: f64) -> f64 {
+    const SQRTPI_INV: f64 = 0.56418958354775628695;
+    const THRESH: f64 = 0.46875;
+    if x <= THRESH {
+        const A: [f64; 5] = [
+            3.16112374387056560e0,
+            1.13864154151050156e2,
+            3.77485237685302021e2,
+            3.20937758913846947e3,
+            1.85777706184603153e-1,
+        ];
+        const B: [f64; 4] = [
+            2.36012909523441209e1,
+            2.44024637934444173e2,
+            1.28261652607737228e3,
+            2.84423683343917062e3,
+        ];
+        let ysq = x * x;
+        let mut xnum = A[4] * ysq;
+        let mut xden = ysq;
+        for i in 0..3 {
+            xnum = (xnum + A[i]) * ysq;
+            xden = (xden + B[i]) * ysq;
+        }
+        let erf_x = x * (xnum + A[3]) / (xden + B[3]);
+        return 1.0 - erf_x;
+    }
+    if x <= 4.0 {
+        const C: [f64; 9] = [
+            5.64188496988670089e-1,
+            8.88314979438837594e0,
+            6.61191906371416295e1,
+            2.98635138197400131e2,
+            8.81952221241769090e2,
+            1.71204761263407058e3,
+            2.05107837782607147e3,
+            1.23033935479799725e3,
+            2.15311535474403846e-8,
+        ];
+        const D: [f64; 8] = [
+            1.57449261107098347e1,
+            1.17693950891312499e2,
+            5.37181101862009858e2,
+            1.62138957456669019e3,
+            3.29079923573345963e3,
+            4.36261909014324716e3,
+            3.43936767414372164e3,
+            1.23033935480374942e3,
+        ];
+        let mut xnum = C[8] * x;
+        let mut xden = x;
+        for i in 0..7 {
+            xnum = (xnum + C[i]) * x;
+            xden = (xden + D[i]) * x;
+        }
+        let res = (xnum + C[7]) / (xden + D[7]);
+        let ysq = (x * 16.0).trunc() / 16.0;
+        let del = (x - ysq) * (x + ysq);
+        return (-ysq * ysq).exp() * (-del).exp() * res;
+    }
+    const P: [f64; 6] = [
+        3.05326634961232344e-1,
+        3.60344899949804439e-1,
+        1.25781726111229246e-1,
+        1.60837851487422766e-2,
+        6.58749161529837803e-4,
+        1.63153871373020978e-2,
+    ];
+    const Q: [f64; 5] = [
+        2.56852019228982242e0,
+        1.87295284992346047e0,
+        5.27905102951428412e-1,
+        6.05183413124413191e-2,
+        2.33520497626869185e-3,
+    ];
+    let ysq = 1.0 / (x * x);
+    let mut xnum = P[5] * ysq;
+    let mut xden = ysq;
+    for i in 0..4 {
+        xnum = (xnum + P[i]) * ysq;
+        xden = (xden + Q[i]) * ysq;
+    }
+    let res = ysq * (xnum + P[4]) / (xden + Q[4]);
+    let res = (SQRTPI_INV - res) / x;
+    let ysq_t = (x * 16.0).trunc() / 16.0;
+    let del = (x - ysq_t) * (x + ysq_t);
+    (-ysq_t * ysq_t).exp() * (-del).exp() * res
+}
+
+#[inline]
 pub fn normal_cdf(x: f64) -> f64 {
-    // Double-precision standard normal CDF (~1e-15 absolute): Taylor series near
-    // the centre and a continued fraction for the tails, instead of the ~1e-7
-    // Abramowitz-Stegun approximation (Stata's normal(0) is exactly 0.5).
+    // Double-precision standard normal CDF (~1e-15 absolute) via Cody's rational `erfc`.
     if x.is_nan() {
         return f64::NAN;
+    }
+    if x == 0.0 {
+        return 0.5;
     }
     let ax = x.abs();
     if ax > 38.0 {
         return if x > 0.0 { 1.0 } else { 0.0 };
     }
-    if ax <= 3.0 {
-        // Phi(a) = 1/2 + phi(a) * sum_{n>=0} a^(2n+1) / (1*3*5*...*(2n+1))
-        let x2 = ax * ax;
-        let mut term = ax;
-        let mut sum = ax;
-        let mut k = 1.0;
-        for _ in 0..200 {
-            k += 2.0;
-            term *= x2 / k;
-            sum += term;
-            if term <= 1e-17 * sum {
-                break;
-            }
-        }
-        let upper = 0.5 + normal_pdf(ax) * sum;
-        return if x >= 0.0 { upper } else { 1.0 - upper };
-    }
-    // Upper tail Q(a) = phi(a) / (a + 1/(a + 2/(a + 3/(a + ...))))
-    let mut f = 0.0;
-    for n in (1..=300).rev() {
-        f = n as f64 / (ax + f);
-    }
-    let q = normal_pdf(ax) / (ax + f);
+    let tail = 0.5 * erfc_cody(ax * std::f64::consts::FRAC_1_SQRT_2);
     if x > 0.0 {
-        1.0 - q
+        1.0 - tail
     } else {
-        q
+        tail
     }
 }
 
@@ -929,7 +1002,7 @@ pub fn ln_normal_cdf(z: f64) -> f64 {
 }
 
 /// Numerically stable inverse Mills ratio phi(z) / Phi(z) for all finite z.
-pub(super) fn inv_mills(z: f64) -> f64 {
+pub fn inv_mills(z: f64) -> f64 {
     if z > -6.0 {
         normal_pdf(z) / normal_cdf(z).max(1e-300)
     } else {

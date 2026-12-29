@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use calamine::{open_workbook_auto, Data, Reader};
@@ -14,6 +15,7 @@ use crate::errors::{error_to_rc, rc_err, subcommand_err};
 use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
+use crate::output::{println, LogFormat, OutputHub, TeeLog};
 use crate::mi::{
     impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
     impute_pmm_draws, impute_poisson_draws, impute_regress_draws, rubin_combine, sq_to_matrix,
@@ -45,6 +47,9 @@ mod gs_cmd;
 mod coef_table;
 mod base_cmds;
 mod bma_cmds;
+mod irt_cmds;
+mod cm_cmds;
+mod erm_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -58,10 +63,16 @@ mod iv_cmds;
 pub(crate) mod table_collect;
 mod forecast;
 mod dm_utils;
+mod fin_cmds;
+mod ts_models_cmd;
+mod fmm_cmds;
+mod dsge_cmds;
+mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
 mod xt;
+mod lasso_cmds;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -137,6 +148,7 @@ pub struct RunOptions {
     pub max_loop_iters: usize,
     pub timeout_secs: Option<u64>,
     pub adopath: Vec<PathBuf>,
+    pub no_profile: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -186,6 +198,8 @@ pub struct ReplSnapshot {
     pub adopath_count: usize,
     pub max_obs: usize,
     pub max_loop_iters: usize,
+    pub open_logs_count: usize,
+    pub cmdlog_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -268,7 +282,7 @@ struct Grouping {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Qualifiers {
+pub(super) struct Qualifiers {
     condition: Option<String>,
     in_range: Option<String>,
 }
@@ -284,6 +298,15 @@ pub(super) struct StoredEclass {
     pub(super) regression: Option<FittedRegression>,
     pub(super) e_sample: Option<Vec<bool>>,
     pub(super) bayes: Option<crate::bayes::BayesResult>,
+    pub(super) lasso: Option<crate::lasso::LassoState>,
+    pub(super) arima: Option<crate::interpreter::ts_models_cmd::LastArimaState>,
+    pub(super) capm: Option<crate::interpreter::fin_cmds::LastCapmState>,
+    pub(super) arch: Option<crate::interpreter::ts_models_cmd::LastArchState>,
+    pub(super) irt: Option<crate::irt::IrtFittedModel>,
+    pub(super) fmm: Option<crate::fmm::FmmResult>,
+    pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
+    pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
+    pub(super) erm: Option<crate::erm::ErmFittedModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -408,12 +431,19 @@ pub struct Interpreter {
     staged_e_matrices: Option<HashMap<String, StataMatrix>>,
     staged_sreturn: Option<HashMap<String, Cell>>,
     program_raw_args: Option<String>,
-    open_logs: HashMap<String, PathBuf>,
+    output: Rc<RefCell<OutputHub>>,
+    cmd_log: Option<CmdLog>,
+    default_logtype: LogFormat,
+    logmsg: bool,
     open_files: HashMap<String, fs::File>,
     rng_state: RefCell<crate::rng::Mt64>,
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    last_dsge: Option<crate::dsge::DsgeEstimation>,
+    active_irf_key: Option<String>,
+    irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
+    named_graphs: HashMap<String, String>,
     last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
@@ -423,6 +453,15 @@ pub struct Interpreter {
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
     last_bma: Option<crate::bma::BmaResult>,
+    last_lasso: Option<crate::lasso::LassoState>,
+    last_capm: Option<fin_cmds::LastCapmState>,
+    last_arima: Option<ts_models_cmd::LastArimaState>,
+    last_arch: Option<ts_models_cmd::LastArchState>,
+    last_irt: Option<crate::irt::IrtFittedModel>,
+    last_dif: Option<crate::irt::DifResult>,
+    last_fmm: Option<crate::fmm::FmmResult>,
+    last_choice_model: Option<crate::choice::ChoiceModelState>,
+    last_erm: Option<crate::erm::ErmFittedModel>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -431,6 +470,7 @@ pub struct Interpreter {
     stored_estimates: HashMap<String, FittedRegression>,
     held_estimates: HashMap<String, Option<FittedRegression>>,
     stored_eclass: HashMap<String, StoredEclass>,
+    stored_eclass_order: Vec<String>,
     held_eclass: HashMap<String, Option<StoredEclass>>,
     held_restore_stack: Vec<Vec<String>>,
     postfiles: HashMap<String, PostFileHandle>,
@@ -499,17 +539,96 @@ pub struct Interpreter {
     rng_stream_base_seed: u64,
     rngseed_mt64s: String,
     command_history: Vec<String>,
-    results_buffer: Vec<String>,
     forecast_models: forecast::ForecastState,
     collections: table_collect::CollectionStore,
     collect_settings: table_collect::CollectSettings,
 }
 
+struct CmdLog {
+    path: PathBuf,
+    canon_path: PathBuf,
+    file: std::io::LineWriter<fs::File>,
+    paused: bool,
+}
+
 impl Drop for Interpreter {
     fn drop(&mut self) {
+        self.output.borrow_mut().flush_all();
+        if let Some(ref mut cl) = self.cmd_log {
+            use std::io::Write;
+            let _ = cl.file.flush();
+        }
         for path in &self.temp_files {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+fn line_is_cmdlog(line: &str) -> bool {
+    let mut rest = line.trim();
+    loop {
+        if let Some((_, after)) = strip_colon_prefix(rest) {
+            rest = after;
+            continue;
+        }
+        if let Some(after) = strip_prefix_word(rest, "capture")
+            .or_else(|| strip_prefix_word(rest, "captur"))
+            .or_else(|| strip_prefix_word(rest, "captu"))
+            .or_else(|| strip_prefix_word(rest, "capt"))
+            .or_else(|| strip_prefix_word(rest, "cap"))
+            .or_else(|| strip_prefix_word(rest, "quietly"))
+            .or_else(|| strip_prefix_word(rest, "quietl"))
+            .or_else(|| strip_prefix_word(rest, "quiet"))
+            .or_else(|| strip_prefix_word(rest, "quie"))
+            .or_else(|| strip_prefix_word(rest, "qui"))
+            .or_else(|| strip_prefix_word(rest, "noisily"))
+            .or_else(|| strip_prefix_word(rest, "noisil"))
+            .or_else(|| strip_prefix_word(rest, "noisi"))
+            .or_else(|| strip_prefix_word(rest, "nois"))
+            .or_else(|| strip_prefix_word(rest, "noi"))
+            .or_else(|| strip_prefix_word(rest, "no"))
+            .or_else(|| strip_prefix_word(rest, "n"))
+            .or_else(|| strip_prefix_word(rest, "novarabbrev"))
+            .or_else(|| strip_prefix_word(rest, "varabbrev"))
+            .or_else(|| strip_prefix_word(rest, "break").filter(|a| !a.trim().is_empty()))
+        {
+            rest = after.trim_start_matches(':').trim_start();
+            continue;
+        }
+        break;
+    }
+    let first = split_word(rest).0;
+    first.split(',').next().unwrap_or("").eq_ignore_ascii_case("cmdlog")
+}
+
+fn contains_cmdlog_statement(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Command(line) => line_is_cmdlog(line),
+        Stmt::If {
+            then_body,
+            else_body,
+            ..
+        } => contains_cmdlog_statement(then_body) || contains_cmdlog_statement(else_body),
+        Stmt::ForEach { body, .. }
+        | Stmt::ForValues { body, .. }
+        | Stmt::While { body, .. }
+        | Stmt::PrefixBlock { body, .. }
+        | Stmt::MacroPrefixedBlock { body, .. }
+        | Stmt::FrameBlock { body, .. }
+        | Stmt::DyngenBlock { body, .. } => contains_cmdlog_statement(body),
+        Stmt::ProgramDefine { .. } | Stmt::Input { .. } | Stmt::MataBlock(_) => false,
+    })
+}
+
+/// Recognized Stata command families that Dodo deliberately does not implement.
+/// Checked only after user programs and .ado files fail to resolve, so users can
+/// still define their own programs with these names.
+fn unimplemented_subsystem_hint(cmd: &str) -> Option<&'static str> {
+    match cmd {
+        "h2o" | "h2oframe" | "_h2oframe" | "h2oml" | "h2omlest" | "h2omlestat"
+        | "h2omlexplore" | "h2omlgof" | "h2omlgraph" | "h2omlpostestframe"
+        | "h2omlpredict" | "h2omlselect" | "h2omltree" => Some("Machine Learning using H2O"),
+        _ => None,
     }
 }
 
@@ -544,12 +663,19 @@ impl Interpreter {
             staged_e_matrices: None,
             staged_sreturn: None,
             program_raw_args: None,
-            open_logs: HashMap::new(),
+            output: Rc::new(RefCell::new(OutputHub::new())),
+            cmd_log: None,
+            default_logtype: LogFormat::Smcl,
+            logmsg: true,
             open_files: HashMap::new(),
             rng_state: RefCell::new(crate::rng::Mt64::default()),
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            last_dsge: None,
+            active_irf_key: None,
+            irf_store: HashMap::new(),
+            named_graphs: HashMap::new(),
             last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
@@ -559,6 +685,15 @@ impl Interpreter {
             e_sample: None,
             last_factor: None,
             last_bma: None,
+            last_lasso: None,
+            last_capm: None,
+            last_arima: None,
+            last_arch: None,
+            last_irt: None,
+            last_dif: None,
+            last_fmm: None,
+            last_choice_model: None,
+            last_erm: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -571,6 +706,7 @@ impl Interpreter {
             stored_estimates: HashMap::new(),
             held_estimates: HashMap::new(),
             stored_eclass: HashMap::new(),
+            stored_eclass_order: Vec::new(),
             held_eclass: HashMap::new(),
             held_restore_stack: Vec::new(),
             postfiles: HashMap::new(),
@@ -635,44 +771,279 @@ impl Interpreter {
             rng_stream_base_seed: crate::rng::DEFAULT_SEED,
             rngseed_mt64s: String::new(),
             command_history: Vec::new(),
-            results_buffer: Vec::new(),
             forecast_models: forecast::ForecastState::default(),
             collections: table_collect::CollectionStore::default(),
             collect_settings: table_collect::CollectSettings::default(),
         }
     }
 
+    /// Record an error message and return code into active logs, tee log, and `@Results`
+    /// without duplicating it to stdout (callers print to stderr).
+    pub fn log_error(&self, err: &str) {
+        let rc = error_to_rc(err);
+        let msg = crate::errors::strip_rc(err);
+        self.output
+            .borrow_mut()
+            .record_logs_only(&format!("{msg}\nr({rc});\n"));
+    }
+
+    /// Check whether `canon` is already open in `open_logs`, `tee_log`, or `cmd_log`.
+    pub(super) fn is_log_path_open(&self, canon: &Path) -> bool {
+        {
+            let out = self.output.borrow();
+            if out.open_logs.iter().any(|l| l.canon_path == canon) {
+                return true;
+            }
+            if out
+                .tee_log
+                .as_ref()
+                .is_some_and(|t| t.canon_path == canon)
+            {
+                return true;
+            }
+        }
+        self.cmd_log
+            .as_ref()
+            .is_some_and(|c| c.canon_path == canon)
+    }
+
+    fn arm_deadline(&mut self) -> bool {
+        if self.deadline.is_none() {
+            if let Some(secs) = self.options.timeout_secs {
+                self.deadline = Some(Instant::now() + Duration::from_secs(secs));
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn begin_timeout_budget(&mut self) -> bool {
+        self.arm_deadline()
+    }
+
+    pub fn end_timeout_budget(&mut self, armed: bool) {
+        if armed {
+            self.deadline = None;
+        }
+    }
+
+    /// Start a cross-platform plain-text CLI tee log (writes header to file only, not stdout).
+    pub fn start_tee_log(&mut self, raw_path: &str, append: bool) -> Result<PathBuf, String> {
+        let path = self.resolve_path(raw_path)?;
+        let canon = crate::output::canonical_target_path(&path);
+        if self.is_log_path_open(&canon) {
+            return Err(rc_err(
+                604,
+                format!("log file {} already open", path.display()),
+            ));
+        }
+        let mut file = crate::output::open_log_file(&path, append)
+            .map_err(|err| rc_err(603, format!("file {} could not be opened: {err}", path.display())))?;
+        let canon = path.canonicalize().unwrap_or(canon);
+        if self.is_log_path_open(&canon) {
+            return Err(rc_err(
+                604,
+                format!("log file {} already open", path.display()),
+            ));
+        }
+        let timestamp = crate::output::current_log_timestamp();
+        let header = format!(
+            "{}\n      name:  <session>\n       log:  {}\n  log type:  text\n opened on:  {timestamp}\n\n",
+            "-".repeat(79),
+            path.display()
+        );
+        use std::io::Write;
+        file.write_all(header.as_bytes())
+            .map_err(|err| rc_err(603, format!("file {} could not be written: {err}", path.display())))?;
+        file.flush()
+            .map_err(|err| rc_err(603, format!("file {} could not be flushed: {err}", path.display())))?;
+        self.output.borrow_mut().tee_log = Some(TeeLog {
+            path: path.clone(),
+            canon_path: canon,
+            file,
+        });
+        Ok(path)
+    }
+
+    /// Close and flush any active CLI tee log, writing a plain-text footer to the file only.
+    pub fn finish_tee_log(&mut self) {
+        let tee_opt = self.output.borrow_mut().tee_log.take();
+        if let Some(mut tee) = tee_opt {
+            let timestamp = crate::output::current_log_timestamp();
+            use std::io::Write;
+            let _ = write!(
+                tee.file,
+                "\n      name:  <session>\n       log:  {}\n  log type:  text\n closed on:  {timestamp}\n{}\n",
+                tee.path.display(),
+                "-".repeat(79)
+            );
+            let _ = tee.file.flush();
+        }
+    }
+
+    /// Locate `profile.do` if startup loading is enabled.
+    pub fn find_profile_do(&self) -> Option<PathBuf> {
+        if self.options.no_profile {
+            return None;
+        }
+        if let Some(val) = std::env::var_os("DODO_NO_PROFILE") {
+            let s = val.to_string_lossy();
+            if !s.is_empty() && s != "0" {
+                return None;
+            }
+        }
+        let workdir_canon = self.options.workdir.canonicalize().ok();
+        let allowed_in_sandbox = |p: &Path| -> bool {
+            if !self.options.sandbox {
+                return true;
+            }
+            match (&workdir_canon, p.canonicalize().ok()) {
+                (Some(wd), Some(cp)) => cp.starts_with(wd),
+                _ => false,
+            }
+        };
+        if let Some(custom) = std::env::var_os("DODO_PROFILE") {
+            if !custom.is_empty() {
+                let raw = PathBuf::from(custom);
+                let p = if raw.is_absolute() {
+                    raw
+                } else {
+                    self.options.workdir.join(raw)
+                };
+                if p.is_file() && allowed_in_sandbox(&p) {
+                    return Some(p);
+                }
+            }
+        }
+        let local = self.options.workdir.join("profile.do");
+        if local.is_file() && allowed_in_sandbox(&local) {
+            return Some(local);
+        }
+        if !self.options.sandbox {
+            for dir in &self.options.adopath {
+                let candidate = dir.join("profile.do");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            if let Some(home) = crate::output::home_dir() {
+                let dodo_prof = home.join(".dodo").join("profile.do");
+                if dodo_prof.is_file() {
+                    return Some(dodo_prof);
+                }
+                let home_prof = home.join("profile.do");
+                if home_prof.is_file() {
+                    return Some(home_prof);
+                }
+            }
+        }
+        None
+    }
+
+    /// Execute `profile.do` if found, preserving globals, settings, open logs, dataset, and programs.
+    pub fn run_profile(&mut self) -> Result<Option<PathBuf>, String> {
+        let Some(path) = self.find_profile_do() else {
+            return Ok(None);
+        };
+        self.run_profile_path(&path)?;
+        Ok(Some(path))
+    }
+
+    /// Execute a specific `profile.do` path, preserving globals, settings, open logs, dataset, and programs.
+    pub fn run_profile_path(&mut self, path: &Path) -> Result<(), String> {
+        let _out_guard = crate::output::activate(Rc::clone(&self.output));
+        let armed = self.arm_deadline();
+        let res = (|| {
+            let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+            let text = String::from_utf8_lossy(&bytes);
+            let lines = prepare_lines(&text);
+            let mut index = 0usize;
+            let statements = parse_statements(&lines, &mut index, false, 0)?;
+            let saved_locals = std::mem::take(&mut self.locals);
+            self.depth += 1;
+            let exec_res = self.exec_block(&statements);
+            self.depth -= 1;
+            self.locals = saved_locals;
+            match exec_res? {
+                Flow::Normal | Flow::Exit(0) => Ok(()),
+                Flow::Exit(code) => Err(rc_err(code, format!("profile.do exited with status {code}"))),
+                Flow::Break => Err("break is only allowed inside a loop".to_string()),
+                Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+            }
+        })();
+        if armed {
+            self.deadline = None;
+        }
+        res
+    }
+
+    fn exec_top_level_with_cmdlog(
+        &mut self,
+        lines: &[String],
+        items: &[SpannedStmts],
+    ) -> Result<Flow, String> {
+        for (stmts, span) in items {
+            if self.depth == 0 && !contains_cmdlog_statement(stmts) {
+                if let Some(ref mut cl) = self.cmd_log {
+                    if !cl.paused {
+                        use std::io::Write;
+                        for raw_line in &lines[span.clone()] {
+                            let _ = writeln!(cl.file, "{raw_line}");
+                        }
+                        let _ = cl.file.flush();
+                    }
+                }
+            }
+            let flow = self.exec_block(stmts)?;
+            if !matches!(flow, Flow::Normal) {
+                return Ok(flow);
+            }
+        }
+        Ok(Flow::Normal)
+    }
+
     pub fn run_file(&mut self, path: &Path) -> Result<(), String> {
-        if let Some(secs) = self.options.timeout_secs {
-            self.deadline = Some(Instant::now() + Duration::from_secs(secs));
+        let _out_guard = crate::output::activate(Rc::clone(&self.output));
+        let armed = self.arm_deadline();
+        let res = (|| {
+            let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+            let text = String::from_utf8_lossy(&bytes);
+            let lines = prepare_lines(&text);
+            let items = parse_top_level_with_spans(&lines)?;
+            self.locals.clear();
+            match self.exec_top_level_with_cmdlog(&lines, &items)? {
+                Flow::Normal | Flow::Exit(0) => Ok(()),
+                Flow::Exit(code) => Err(rc_err(code, format!("do-file exited with status {code}"))),
+                Flow::Break => Err("break is only allowed inside a loop".to_string()),
+                Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+            }
+        })();
+        if armed {
+            self.deadline = None;
         }
-        let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let lines = prepare_lines(&text);
-        let mut index = 0usize;
-        let statements = parse_statements(&lines, &mut index, false, 0)?;
-        self.locals.clear();
-        match self.exec_block(&statements)? {
-            Flow::Normal | Flow::Exit(0) => Ok(()),
-            Flow::Exit(code) => Err(rc_err(code, format!("do-file exited with status {code}"))),
-            Flow::Break => Err("break is only allowed inside a loop".to_string()),
-            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
-        }
+        res
     }
 
     /// Execute an interactive REPL snippet, keeping dataset, macros, scalars,
     /// matrices, frames, and programs alive across turns. Returns `Ok(true)` if
     /// the user invoked `exit`.
     pub fn exec_snippet(&mut self, text: &str) -> Result<bool, String> {
-        let lines = prepare_lines(text);
-        let mut index = 0usize;
-        let statements = parse_statements(&lines, &mut index, false, 0)?;
-        match self.exec_block(&statements)? {
-            Flow::Normal => Ok(false),
-            Flow::Exit(_) => Ok(true),
-            Flow::Break => Err("break is only allowed inside a loop".to_string()),
-            Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+        let _out_guard = crate::output::activate(Rc::clone(&self.output));
+        let armed = self.arm_deadline();
+        let res = (|| {
+            let lines = prepare_lines(text);
+            let items = parse_top_level_with_spans(&lines)?;
+            match self.exec_top_level_with_cmdlog(&lines, &items)? {
+                Flow::Normal => Ok(false),
+                Flow::Exit(_) => Ok(true),
+                Flow::Break => Err("break is only allowed inside a loop".to_string()),
+                Flow::Continue => Err("continue is only allowed inside a loop".to_string()),
+            }
+        })();
+        if armed {
+            self.deadline = None;
         }
+        res
     }
 
     /// Atomically write the current in-memory dataset to a `.dta` file without
@@ -852,6 +1223,8 @@ impl Interpreter {
             adopath_count: self.options.adopath.len(),
             max_obs: self.options.max_obs,
             max_loop_iters: self.options.max_loop_iters,
+            open_logs_count: self.output.borrow().open_logs.len(),
+            cmdlog_open: self.cmd_log.is_some(),
         }
     }
 
@@ -865,7 +1238,7 @@ impl Interpreter {
             match statement {
                 Stmt::Command(line) => {
                     let flow = self
-                        .exec_command_line(line, self.options.quiet)
+                        .exec_command_line_impl(line, self.options.quiet, true)
                         .map_err(|err| {
                             if err.contains("unexpected end of expression") {
                                 format!("{err} (at: {line})")
@@ -1028,6 +1401,7 @@ impl Interpreter {
                             Err(msg) => {
                                 if *quiet == Some(false) {
                                     eprintln!("{}", crate::errors::strip_rc(msg));
+                                    self.log_error(msg);
                                 }
                                 error_to_rc(msg)
                             }
@@ -1066,6 +1440,7 @@ impl Interpreter {
                             Err(msg) => {
                                 if quiet == Some(false) {
                                     eprintln!("{}", crate::errors::strip_rc(msg));
+                                    self.log_error(msg);
                                 }
                                 error_to_rc(msg)
                             }
@@ -1173,7 +1548,26 @@ impl Interpreter {
     }
 
     fn exec_command_line(&mut self, line: &str, inherited_quiet: bool) -> Result<Flow, String> {
+        self.exec_command_line_impl(line, inherited_quiet, false)
+    }
+
+    fn exec_command_line_impl(
+        &mut self,
+        line: &str,
+        inherited_quiet: bool,
+        echo_command: bool,
+    ) -> Result<Flow, String> {
         let expanded = self.expand_macros(line);
+        if echo_command
+            && !inherited_quiet
+            && self.active_ado_ns.is_empty()
+            && self.caller_locals_stack.is_empty()
+        {
+            let trimmed = expanded.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('*') && !trimmed.starts_with("//") {
+                self.output.borrow_mut().record_command_echo(trimmed);
+            }
+        }
         let mut rest = expanded.trim().to_string();
         let mut capture = false;
         let mut quiet = inherited_quiet;
@@ -1338,6 +1732,13 @@ impl Interpreter {
                 | "cpoisson"
                 | "hetoprobit"
                 | "heckoprobit"
+                | "cmclogit"
+                | "cmmixlogit"
+                | "cmxtmixlogit"
+                | "cmmprobit"
+                | "cmrologit"
+                | "cmroprobit"
+                | "nlogit"
         ) && !self.programs.contains_key(&first)
         {
             parse_level_option(line)?
@@ -1348,32 +1749,10 @@ impl Interpreter {
         let saved_quiet = self.options.quiet;
         self.level = level.unwrap_or(self.default_level);
         self.options.quiet = quiet;
-        if !quiet && self.active_ado_ns.is_empty() {
-            let trimmed_cmd = line.trim();
-            if !trimmed_cmd.is_empty() {
-                self.results_buffer.push(format!(". {trimmed_cmd}"));
-            }
-            if !self.open_logs.is_empty() {
-                self.echo_to_open_logs(line);
-            }
-        }
         let result = self.exec_command_inner(line, quiet);
         self.options.quiet = saved_quiet;
         self.level = saved;
         result
-    }
-
-    #[inline(never)]
-    fn echo_to_open_logs(&self, line: &str) {
-        let trimmed_cmd = line.trim();
-        if !trimmed_cmd.is_empty() {
-            for path in self.open_logs.values() {
-                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-                    use std::io::Write;
-                    let _ = writeln!(f, ". {trimmed_cmd}");
-                }
-            }
-        }
     }
 
     fn exec_command_inner(&mut self, line: &str, quiet: bool) -> Result<Flow, String> {
@@ -1661,6 +2040,91 @@ impl Interpreter {
                 self.exec_bmastats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "irt" => {
+                self.exec_irt(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irt," => {
+                self.exec_irt(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irtgraph" => {
+                self.exec_irtgraph(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "diflogistic" => {
+                self.exec_diflogistic(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "diflogistic," => {
+                self.exec_diflogistic(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "difmh" => {
+                self.exec_difmh(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "difmh," => {
+                self.exec_difmh(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmset" => {
+                self.exec_cmset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsample" => {
+                self.exec_cmsample(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmchoiceset" => {
+                self.exec_cmchoiceset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmsummarize" | "cmsummariz" | "cmsummari" | "cmsummar" | "cmsumma" | "cmsumm"
+            | "cmsum" => {
+                self.exec_cmsummarize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmtab" => {
+                self.exec_cmtab(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmclogit" => {
+                self.exec_cmclogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmixlogit" => {
+                self.exec_cmmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmxtmixlogit" => {
+                self.exec_cmxtmixlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmmprobit" => {
+                self.exec_cmmprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmrologit" => {
+                self.exec_cmrologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cmroprobit" => {
+                self.exec_cmroprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogitgen" => {
+                self.exec_nlogitgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogittree" => {
+                self.exec_nlogittree(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "nlogit" => {
+                self.exec_nlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "splitsample" => {
                 self.exec_splitsample(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -1769,6 +2233,15 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.last_lasso = None;
+                        self.last_capm = None;
+                        self.last_arima = None;
+                        self.last_arch = None;
+                        self.last_irt = None;
+                        self.last_dif = None;
+                        self.last_fmm = None;
+                        self.last_dsge = None;
+                        self.last_erm = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -1796,6 +2269,21 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.last_lasso = None;
+                        self.last_capm = None;
+                        self.last_arima = None;
+                        self.last_arch = None;
+                        self.last_irt = None;
+                        self.last_dif = None;
+                        self.last_fmm = None;
+                        self.last_choice_model = None;
+                        self.last_dsge = None;
+                        self.last_erm = None;
+                        self.named_graphs.clear();
+                        self.irf_store.clear();
+                        self.bayes_irf_sets.clear();
+                        self.active_irf_key = None;
+                        self.active_irf_file = None;
                         self.panel_var = None;
                         self.time_var = None;
                         self.programs.clear();
@@ -1834,6 +2322,21 @@ impl Interpreter {
                 self.scalars.clear();
                 self.matrices.clear();
                 self.last_regression = None;
+                self.last_lasso = None;
+                self.last_capm = None;
+                self.last_arima = None;
+                self.last_arch = None;
+                self.last_irt = None;
+                self.last_dif = None;
+                self.last_fmm = None;
+                self.last_choice_model = None;
+                self.last_dsge = None;
+                self.last_erm = None;
+                self.named_graphs.clear();
+                self.irf_store.clear();
+                self.bayes_irf_sets.clear();
+                self.active_irf_key = None;
+                self.active_irf_file = None;
                 self.panel_var = None;
                 self.time_var = None;
                 for name in self.ado_loaded_programs.drain() {
@@ -1862,6 +2365,16 @@ impl Interpreter {
                 self.e_sample = None;
                 self.s_results.clear();
                 self.last_regression = None;
+                self.last_lasso = None;
+                self.last_capm = None;
+                self.last_arima = None;
+                self.last_arch = None;
+                self.last_irt = None;
+                self.last_dif = None;
+                self.last_fmm = None;
+                self.last_choice_model = None;
+                self.last_dsge = None;
+                self.last_erm = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -2570,6 +3083,94 @@ impl Interpreter {
                 self.exec_bayesmh(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "lasso" => {
+                self.exec_lasso_cmd(crate::lasso::LassoCmdKind::Lasso, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "elasticnet" => {
+                self.exec_lasso_cmd(crate::lasso::LassoCmdKind::Elasticnet, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sqrtlasso" => {
+                self.exec_lasso_cmd(crate::lasso::LassoCmdKind::Sqrtlasso, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Dsregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dslogit" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Dslogit, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dspoisson" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Dspoisson, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "poregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Poregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pologit" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Pologit, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "popoisson" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Popoisson, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "poivregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Poivregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xporegress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xporegress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xpologit" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xpologit, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xpopoisson" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xpopoisson, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xpoivregress" => {
+                self.exec_lasso_inference(crate::lasso::LassoCmdKind::Xpoivregress, format!("{raw_command} {rest}").trim(), rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassoknots" => {
+                self.exec_lassoknots(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassocoef" => {
+                self.exec_lassocoef(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassoinfo" => {
+                self.exec_lassoinfo(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassogof" => {
+                self.exec_lassogof(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lassoselect" => {
+                self.exec_lassoselect(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "coefpath" => {
+                self.exec_lasso_plot("coefpath", rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cvplot" => {
+                self.exec_lasso_plot("cvplot", rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "bicplot" => {
+                self.exec_lasso_plot("bicplot", rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "bayesstats" => {
                 let is_bma = matches!(
                     self.e_results.get("cmd"),
@@ -2604,6 +3205,22 @@ impl Interpreter {
             }
             "bayesvarstable" => {
                 self.exec_bayesvarstable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm" => {
+                self.exec_fmm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm:" => {
+                self.exec_fmm(&format!(": {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "fmm," => {
+                self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "lcstats" => {
+                self.exec_lcstats(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "bayesfcast" => {
@@ -2668,6 +3285,38 @@ impl Interpreter {
             }
             "tsreport" => {
                 self.exec_tsreport(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "finreturns" => {
+                self.exec_finreturns(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "finportfolio" => {
+                self.exec_finportfolio(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "finsummarize" => {
+                self.exec_finsummarize(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "finregress" => {
+                self.exec_finregress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "finvalrisk" => {
+                self.exec_finvalrisk(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "arima" => {
+                self.exec_arima(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "arimasoc" => {
+                self.exec_arimasoc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "arch" => {
+                self.exec_arch(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "split" => {
@@ -2983,6 +3632,18 @@ impl Interpreter {
                 self.exec_var(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "dsge" => {
+                self.exec_dsge(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "dsgenl" => {
+                self.exec_dsgenl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "irf" => {
+                self.exec_irf(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "melogit" => {
                 self.exec_melogit(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3013,6 +3674,15 @@ impl Interpreter {
             }
             "teffects" => {
                 self.exec_teffects(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "eregress" | "xteregress" | "eintreg" | "xteintreg" | "eprobit" | "xteprobit"
+            | "eoprobit" | "xteoprobit" => {
+                self.exec_erm_cmd(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "erm_estat" => {
+                self.exec_erm_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "didregress" => {
@@ -4200,10 +4870,6 @@ impl Interpreter {
                 self.exec_varstable(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "irf" => {
-                self.exec_irf(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
             "tabstat" => {
                 self.exec_tabstat(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -4429,13 +5095,6 @@ impl Interpreter {
                 if !quiet {
                     let line = render_smcl(&rendered);
                     println!("{line}");
-                    self.results_buffer.push(line.clone());
-                    for path in self.open_logs.values() {
-                        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-                            use std::io::Write;
-                            let _ = writeln!(f, "{line}");
-                        }
-                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -4599,6 +5258,10 @@ impl Interpreter {
             }
             "log" => {
                 self.exec_log(rest)?;
+                Ok(Flow::Normal)
+            }
+            "cmdlog" => {
+                self.exec_cmdlog(rest)?;
                 Ok(Flow::Normal)
             }
             "notes" | "note" | "notes:" | "note:" => {
@@ -5089,6 +5752,13 @@ impl Interpreter {
                             format!("ado-file for '{eff_cmd}' did not define program '{eff_cmd}'")
                         })?;
                     self.call_user_program(&prog, eff_rest, quiet)
+                } else if let Some(subsystem) = unimplemented_subsystem_hint(&eff_cmd) {
+                    Err(rc_err(
+                        199,
+                        format!(
+                            "{subsystem} is currently not implemented in Dodo (command: {eff_cmd})"
+                        ),
+                    ))
                 } else {
                     Err(rc_err(199, format!("command {command} is unrecognized")))
                 }
@@ -5226,6 +5896,7 @@ impl Interpreter {
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_lasso = None;
         self.last_test_rq = None;
     }
 
@@ -5274,6 +5945,9 @@ impl Interpreter {
         env.level = self.default_level;
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
+        env.linesize = self.linesize;
+        env.logtype = self.default_logtype.as_str();
+        env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
         env.allow_file_io = true;
@@ -5384,13 +6058,16 @@ impl Interpreter {
         env.level = self.default_level;
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
+        env.linesize = self.linesize;
+        env.logtype = self.default_logtype.as_str();
+        env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
         env.workdir = &self.options.workdir;
         env.allow_file_io = true;
         env
     }
 
-    fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
+    pub(super) fn selected_mask(&self, dataset: &Dataset, qualifiers: &Qualifiers) -> Result<Vec<bool>, String> {
         let row_count = dataset.row_count();
         let mut mask = vec![true; row_count];
         if let Some(condition) = &qualifiers.condition {
@@ -5571,6 +6248,8 @@ impl Interpreter {
             println!("    set dp              period");
             println!("    set linesize        {}", self.linesize);
             println!("    set pagesize        {}", self.pagesize);
+            println!("    set logtype         {}", self.default_logtype.as_str());
+            println!("    set logmsg          {}", if self.logmsg { "on" } else { "off" });
             println!("    set level           {}", coef_table::fmt_level(self.default_level));
             if let Some(cf) = coef_table::get_cformat() {
                 println!("    set cformat         {cf}");
@@ -5641,6 +6320,8 @@ impl Interpreter {
                     self.pagesize = 24;
                     self.linesize = 80;
                     self.default_level = 95.0;
+                    self.default_logtype = LogFormat::Smcl;
+                    self.logmsg = true;
                     coef_table::reset_display_settings();
                     println!("-> set more off");
                     println!("-> set linesize 80");
@@ -5967,7 +6648,7 @@ impl Interpreter {
             return Err(format!("file {} already exists", dst.display()));
         }
         let content = if src_raw.eq_ignore_ascii_case("@results") {
-            self.results_buffer.join("\n")
+            self.output.borrow().results_text()
         } else if src_raw.starts_with('@') {
             String::new()
         } else {
@@ -6028,7 +6709,7 @@ impl Interpreter {
             Some(ext)
         };
         let content = if raw.eq_ignore_ascii_case("@results") {
-            self.results_buffer.join("\n")
+            self.output.borrow().results_text()
         } else if raw.starts_with('@') {
             String::new()
         } else {
@@ -6168,7 +6849,35 @@ impl Interpreter {
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid set linesize value '{value}'")))?;
+                if !(40..=255).contains(&sz) {
+                    return Err(rc_err(198, "linesize must be between 40 and 255"));
+                }
                 self.linesize = sz;
+                Ok(())
+            }
+            "logtype" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                let low = val.trim().to_ascii_lowercase();
+                if !low.is_empty() && "text".starts_with(&low) {
+                    self.default_logtype = LogFormat::Text;
+                } else if !low.is_empty() && "smcl".starts_with(&low) {
+                    self.default_logtype = LogFormat::Smcl;
+                } else {
+                    return Err(rc_err(198, format!("invalid set logtype value '{value}'")));
+                }
+                Ok(())
+            }
+            "logmsg" => {
+                let (val, opts) = split_comma(value);
+                if !opts.trim().is_empty() {
+                    return Err(rc_err(198, format!("option {opts} not allowed")));
+                }
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "on" => self.logmsg = true,
+                    "off" => self.logmsg = false,
+                    _ => return Err(rc_err(198, format!("invalid set logmsg value '{value}'"))),
+                }
                 Ok(())
             }
             "httpproxy" => {
@@ -6313,6 +7022,18 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            "maxvar" => {
+                let (val, opts) = split_comma(value);
+                validate_permanently_opt(opts)?;
+                let sz: usize = val
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::errors::rc_err(198, format!("invalid set maxvar value '{value}'")))?;
+                if !(2048..=120_000).contains(&sz) {
+                    return Err(crate::errors::rc_err(198, "maxvar must be between 2048 and 120000"));
+                }
+                Ok(())
+            }
             "level" => {
                 let lvl: f64 = value
                     .trim()
@@ -6382,7 +7103,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "trace" | "mem" | "memory" | "logtype"
+            "trace" | "mem" | "memory"
             | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
                 Ok(())

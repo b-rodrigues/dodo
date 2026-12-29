@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::output::println;
 use crate::regression::{
     ln_gamma, ln_normal_cdf, reg_incomplete_beta, sandwich_matrix, solve_linear_system,
     t_inv_two_sided, t_two_sided_p, DesignTerm,

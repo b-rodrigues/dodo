@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::println;
 
 
 pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
@@ -97,11 +98,52 @@ pub(super) fn parse_statements(
     inside_block: bool,
     depth: usize,
 ) -> Result<Vec<Stmt>, String> {
+    parse_statements_inner(lines, index, inside_block, depth, false)
+}
+
+pub(super) type SpannedStmts = (Vec<Stmt>, std::ops::Range<usize>);
+
+pub(super) fn parse_top_level_with_spans(
+    lines: &[String],
+) -> Result<Vec<SpannedStmts>, String> {
+    let mut index = 0usize;
+    let mut out = Vec::new();
+    while index < lines.len() {
+        while index < lines.len() && lines[index].trim().is_empty() {
+            index += 1;
+        }
+        if index >= lines.len() {
+            break;
+        }
+        let start = index;
+        let stmts = parse_statements_inner(lines, &mut index, false, 0, true)?;
+        if index == start {
+            index += 1;
+        }
+        let end = index;
+        if !stmts.is_empty() {
+            out.push((stmts, start..end));
+        }
+    }
+    Ok(out)
+}
+
+fn parse_statements_inner(
+    lines: &[String],
+    index: &mut usize,
+    inside_block: bool,
+    depth: usize,
+    single: bool,
+) -> Result<Vec<Stmt>, String> {
     if depth > MAX_NESTING_DEPTH {
         return Err(format!("if block nesting limit ({MAX_NESTING_DEPTH}) exceeded"));
     }
     let mut statements = Vec::new();
+    let mut consumed_empty_block = false;
     while *index < lines.len() {
+        if single && (!statements.is_empty() || consumed_empty_block) {
+            return Ok(statements);
+        }
         let line = lines[*index].trim().to_string();
         if line.is_empty() {
             *index += 1;
@@ -322,6 +364,7 @@ pub(super) fn parse_statements(
             *index += 1;
             let body = parse_statements(lines, index, true, depth + 1)?;
             statements.extend(body);
+            consumed_empty_block = true;
             continue;
         }
         if line.starts_with("while ") && line.ends_with('{') {
@@ -3703,7 +3746,7 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
-            let raw_var = rest[close + 1..].trim();
+            let raw_var = rest[close + 1..].trim().trim_start_matches(':').trim();
             let var = raw_var
                 .strip_prefix("_b[")
                 .and_then(|s| s.strip_suffix(']'))
@@ -3723,7 +3766,7 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     let target = normalized.as_deref().unwrap_or(cleaned);
     let alt_target = if let Some(eq) = target.strip_prefix('/') {
         let eq = eq.trim();
-        (!eq.is_empty()).then(|| format!("{eq}:_cons"))
+        (!eq.is_empty() && !eq.contains(':') && !eq.contains('#')).then(|| format!("{eq}:_cons"))
     } else if let Some((eq, var)) = target.split_once(':') {
         let eq = eq.trim();
         let var = var.trim();
@@ -3732,14 +3775,23 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         None
     };
     let canon_factor = |s: &str| -> String {
-        let (eq_opt, body) = match s.split_once(':') {
-            Some((eq, b)) => (Some(eq.to_ascii_lowercase()), b),
-            None => (None, s),
+        let st = s.trim();
+        let (eq_opt, body) = if let Some((e, b)) = st.split_once(':') {
+            (Some(e.trim().to_ascii_lowercase()), b.trim())
+        } else if st.starts_with('/') {
+            if let Some((e, b)) = st.split_once('#') {
+                (Some(e.trim().to_ascii_lowercase()), b.trim())
+            } else {
+                (None, st)
+            }
+        } else {
+            (None, st)
         };
-        let norm_body = body
+        let mut parts: Vec<String> = body
             .split('#')
             .map(|part| {
-                if let Some((op, v)) = part.split_once('.') {
+                let p = part.trim();
+                if let Some((op, v)) = p.split_once('.') {
                     let ol = op.to_ascii_lowercase();
                     if let Some(num) = ol.strip_suffix("bn").or_else(|| ol.strip_suffix('b')).or_else(|| ol.strip_suffix('o')) {
                         if !num.is_empty() && num.parse::<f64>().is_ok() {
@@ -3755,13 +3807,15 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                         _ => {}
                     }
                 }
-                part.to_ascii_lowercase()
+                p.to_ascii_lowercase()
             })
-            .collect::<Vec<_>>()
-            .join("#");
-        match eq_opt {
-            Some(eq) => format!("{eq}:{norm_body}"),
-            None => norm_body,
+            .collect();
+        parts.sort();
+        let joined = parts.join("#");
+        if let Some(eq) = eq_opt {
+            format!("{eq}:{joined}")
+        } else {
+            joined
         }
     };
     let target_canon = canon_factor(target);
@@ -3781,30 +3835,31 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         }
     }
     // Also match `#` interactions regardless of part order and optional `c.` prefix
-    // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`).
-    if target.contains('#') {
-        let sorted_parts = |s: &str| -> Vec<String> {
-            let mut v: Vec<String> = canon_factor(s)
+    // (e.g. `smokes#3.agecat` matching `3.agecat#c.smokes`), preserving equation prefix.
+    if target_canon.contains('#') {
+        let sorted_eq_parts = |s: &str| -> (Option<String>, Vec<String>) {
+            let cf = canon_factor(s);
+            let (eq_opt, body) = match cf.split_once(':') {
+                Some((e, b)) => (Some(e.to_string()), b),
+                None => (None, cf.as_str()),
+            };
+            let mut v: Vec<String> = body
                 .split('#')
-                .map(|part| {
-                    part.strip_prefix("c.")
-                        .unwrap_or(part)
-                        .to_string()
-                })
+                .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
                 .collect();
             v.sort();
-            v
+            (eq_opt, v)
         };
-        let t_parts = sorted_parts(target);
+        let t_parts = sorted_eq_parts(target);
         if let Some(pos) = param_names
             .iter()
-            .position(|p| p.contains('#') && sorted_parts(p) == t_parts)
+            .position(|p| sorted_eq_parts(p) == t_parts)
         {
             return Ok(pos);
         }
     }
     // If no equation was specified (`1.cc`, `1.cc#1.tv`, `1.south`), match against the
-    // bare term name within the first equation (e.g., `thk:1.cc`, `union:1.south`).
+    // bare term name within the first equation (e.g., `thk:1.cc`, `union:1.south`, ERM eq #1).
     if !target.contains(':') {
         let first_eq = param_names
             .iter()
@@ -3819,19 +3874,21 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                 return Ok(pos);
             }
             if target.contains('#') {
-                let sorted_parts = |s: &str| -> Vec<String> {
-                    let body = s.split_once(':').map(|(_, b)| b).unwrap_or(s);
-                    let mut v: Vec<String> = canon_factor(body)
+                let eq_lc = feq.to_ascii_lowercase();
+                let norm_parts = |s: &str| -> Vec<String> {
+                    let mut v: Vec<String> = canon_factor(s)
                         .split('#')
                         .map(|part| part.strip_prefix("c.").unwrap_or(part).to_string())
                         .collect();
                     v.sort();
                     v
                 };
-                let t_parts = sorted_parts(target);
+                let t_parts = norm_parts(target);
                 if let Some(pos) = param_names.iter().position(|p| {
-                    p.split_once(':').is_some_and(|(eq, b)| {
-                        eq.eq_ignore_ascii_case(&feq) && b.contains('#') && sorted_parts(b) == t_parts
+                    p.split_once(':').is_some_and(|(pe, pb)| {
+                        pe.to_ascii_lowercase() == eq_lc
+                            && pb.contains('#')
+                            && norm_parts(pb) == t_parts
                     })
                 }) {
                     return Ok(pos);
@@ -5327,6 +5384,7 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "loc"
             | "local"
             | "log"
+            | "cmdlog"
             | "logit"
             | "loneway"
             | "joinby"

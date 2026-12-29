@@ -9,6 +9,7 @@ use super::parser::{parse_program, BinOp, ClassDef, Expr, FuncDef, Stmt, Sub, To
 use super::value::{Mat, Object, SMat, Value, MISSING};
 use crate::errors::rc_err;
 use crate::matrix::StataMatrix;
+use crate::output::{print, println};
 
 /// Bridge from the Mata engine to the surrounding Stata interpreter.
 pub trait Host {

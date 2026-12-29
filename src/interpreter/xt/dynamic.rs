@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 
 use super::*;
+use crate::output::println;
 use crate::regression::{chi2_sf, normal_cdf, DesignTerm};
 use crate::xt::dynamic::{
     companion_eigenvalues, compute_dpd_ar_test, compute_xtvar_irf, eval_panel_diff_lag_vec,
@@ -2014,40 +2015,7 @@ impl Interpreter {
     // irf suite (create, set, graph, cgraph)
     // -----------------------------------------------------------------------
 
-    pub(in crate::interpreter) fn exec_irf(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (sub_raw, after) = split_word(rest.trim());
-        match sub_raw.to_ascii_lowercase().as_str() {
-            "create" => self.exec_xt_irf_create(after, quiet),
-            "set" => self.exec_xt_irf_set(after, quiet),
-            "graph" => self.exec_xt_irf_graph(after),
-            "cgraph" => self.exec_xt_irf_cgraph(after),
-            other => Err(rc_err(198, format!("irf subcommand {other} not implemented"))),
-        }
-    }
-
-    fn exec_xt_irf_set(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (fnm, opts) = split_comma(rest.trim());
-        let base = strip_quotes(fnm.trim());
-        let fname = if base.ends_with(".irf") {
-            base.to_string()
-        } else {
-            format!("{base}.irf")
-        };
-        let replace = opts.to_ascii_lowercase().contains("replace");
-        let path = self.cwd.join(&fname);
-        let existed = path.exists() && !replace;
-        let _ = fs::write(&path, b"xtirf\n");
-        self.active_irf_file = Some(path);
-        if !quiet {
-            if !existed {
-                println!("(file {fname} created)");
-            }
-            println!("(file {fname} now active)");
-        }
-        Ok(())
-    }
-
-    fn exec_xt_irf_create(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+    pub(in crate::interpreter) fn exec_xt_irf_create(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let res = self
             .last_xtvar
             .clone()
@@ -2184,7 +2152,7 @@ impl Interpreter {
         svg
     }
 
-    fn exec_xt_irf_graph(&mut self, rest: &str) -> Result<(), String> {
+    pub(in crate::interpreter) fn exec_xt_irf_graph(&mut self, rest: &str) -> Result<(), String> {
         let (stat_raw, opts_raw) = split_comma(rest.trim());
         let stat = stat_raw.split_whitespace().next().unwrap_or("irf");
         let mut irf_name: Option<String> = None;
@@ -2216,7 +2184,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn exec_xt_irf_cgraph(&mut self, rest: &str) -> Result<(), String> {
+    pub(in crate::interpreter) fn exec_xt_irf_cgraph(&mut self, rest: &str) -> Result<(), String> {
         let (main, _) = split_comma(rest.trim());
         let mut panels = Vec::new();
         let mut pos = 0usize;

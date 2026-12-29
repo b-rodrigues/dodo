@@ -23,7 +23,7 @@ pub use self::counts_censored::*;
 pub use self::survival_svy::*;
 pub use self::causal::*;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum VceMode {
     Ols,
     Oim,
@@ -70,7 +70,7 @@ pub struct WeightSpec {
     pub col: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum DesignTerm {
     Continuous(usize),
     Indicator { col: usize, level: f64 },

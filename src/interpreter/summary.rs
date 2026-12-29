@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 
 type TwowayMats = (Vec<Cell>, Vec<Cell>, Vec<Vec<usize>>);
 type NormalitySeries = (usize, Vec<(String, Vec<(usize, f64)>)>);

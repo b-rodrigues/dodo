@@ -10,6 +10,7 @@
 //!   * `.titles` prints the title row followed by a middle separator.
 
 use super::*;
+use crate::output::println;
 
 #[derive(Debug, Clone)]
 pub(super) struct TabObj {

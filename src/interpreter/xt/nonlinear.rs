@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use super::*;
+use crate::output::{print, println};
 use crate::dataset::{Cell, Dataset};
 use crate::regression::{
     chi2_sf, expand_rhs_design, fit_clogit, normal_cdf, DesignTerm, FittedRegression, ModelKind,

@@ -1,9 +1,10 @@
-#![allow(clippy::needless_range_loop)]
 //! Core Bayesian estimation engine: probability densities, samplers, adaptive
 //! Metropolis-Hastings and conjugate Gibbs MCMC, posterior summaries,
 //! convergence diagnostics (ESS, MCSE, Gelman-Rubin Rc), model comparison
 //! (DIC, Laplace-Metropolis log ML, Bayes factors), companion-matrix
 //! eigenvalue solver for `bayesvarstable`, and SVG graph rendering.
+
+#![allow(clippy::needless_range_loop)]
 
 use crate::rng::Mt64;
 use std::f64::consts::PI;
@@ -641,6 +642,7 @@ pub struct BayesResult {
     pub base_outcome: Option<String>,
     pub sample_range: Option<String>,
     pub var_state: Option<BayesVarState>,
+    pub dsge_state: Option<crate::dsge::DsgeBayesState>,
     /// Optional saved MCMC data file (via `saving()`)
     pub saving_file: Option<String>,
     /// Cached prediction quantities for `bayespredict`
@@ -1563,12 +1565,15 @@ pub fn render_bayes_diagnostics_svg(
     svg
 }
 
+type BandChartSeries<'a> = (String, Vec<f64>, Vec<f64>, Option<(Vec<f64>, Vec<f64>)>, &'a str);
+pub type BandChartPanel<'a> = (String, Vec<BandChartSeries<'a>>);
+
 /// Render a line/band SVG chart for forecasts and IRFs.
 /// Each series has `(label, xs, ys, optional_band (lo, hi), color)`.
 #[allow(clippy::type_complexity)]
 pub fn render_band_chart_svg(
     title: &str,
-    panels: &[(String, Vec<(String, Vec<f64>, Vec<f64>, Option<(Vec<f64>, Vec<f64>)>, &str)>)],
+    panels: &[BandChartPanel<'_>],
 ) -> String {
     let n = panels.len().max(1);
     let cols = if n == 1 { 1 } else { 2 };

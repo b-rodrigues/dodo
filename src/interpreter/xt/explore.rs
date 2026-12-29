@@ -2,6 +2,7 @@
 //! `xtset`, `tsset`, `xtdescribe`, `xtsum`, `xttab`, `xttrans`, `xtdata`, `xtline`.
 
 use super::*;
+use crate::output::{print, println};
 use crate::xt::explore::{
     compute_xtdescribe, compute_xtsum_var, compute_xttab, compute_xttrans, render_xtline_svg,
     XtlinePanel,

@@ -2,6 +2,7 @@
 //! and panel cointegration (`xtcointtest`) commands.
 
 use super::*;
+use crate::output::println;
 use crate::xt::tests_ur_coint::{
     cross_sectional_demean, run_breitung, run_fisher, run_hadri, run_ht, run_ips, run_kao,
     run_llc, run_pedroni, run_westerlund, DetSpec, KernelLagMode, KernelType, LagSpec,

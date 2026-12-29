@@ -2,6 +2,7 @@
 //! `ameans`, `bitest`/`bitesti`, `brier`, and `centile`.
 
 use super::*;
+use crate::output::println;
 use crate::errors::rc_err;
 use crate::regression::{
     ln_gamma, ncf_cdf, normal_cdf, normal_inv_cdf, npnf, npnt, reg_incomplete_beta, t_inv_two_sided,

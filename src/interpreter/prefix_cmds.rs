@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 use super::coef_table::{fmt_g, fmt_int_commas, fmt_level, lookup_value_label};
 use crate::regression::{
     chi2_sf, expand_rhs_design, f_inv, f_sf, fit_ols, invtukeyprob, invert_matrix, normal_cdf,
@@ -1850,6 +1851,7 @@ impl Interpreter {
         self.e_results.insert("vce".to_string(), Cell::String("jackknife".to_string()));
         self.e_results.insert("vcetype".to_string(), Cell::String("Jackknife".to_string()));
         self.e_results.insert("prefix".to_string(), Cell::String("jackknife".to_string()));
+        self.last_irt = None;
         self.e_results.insert("cmdname".to_string(), Cell::String(cmdname.clone()));
         self.e_results.insert(
             "cmd".to_string(),
@@ -4413,6 +4415,15 @@ impl Interpreter {
                     regression: self.last_regression.clone(),
                     e_sample: Some(full_mask.clone()),
                     bayes: None,
+                    lasso: None,
+                    arima: None,
+                    capm: None,
+                    arch: None,
+                    irt: None,
+                    fmm: None,
+                    choice_model: None,
+                    dsge: None,
+                    erm: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

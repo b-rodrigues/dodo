@@ -4,6 +4,7 @@
 //! `makespline`, `mkspline`, `linktest`, `lroc`, `lsens`, `roctab`, `roccomp`.
 
 use super::*;
+use crate::output::{print, println};
 use crate::regression::{
     chi2_sf, fit_ols, invert_matrix, jacobi_eigen_symmetric, ln_gamma, normal_cdf, normal_inv_cdf,
     t_two_sided_p,
@@ -1613,13 +1614,17 @@ impl Interpreter {
             gopts.series_styles = vec![
                 crate::graphics::SeriesStyle {
                     color: Some("#90353b".to_string()),
+                    fill_opacity: None,
                     dasharray: None,
                     stroke_width: Some(1.5),
+                    ..Default::default()
                 },
                 crate::graphics::SeriesStyle {
                     color: Some("#1a476f".to_string()),
+                    fill_opacity: None,
                     dasharray: None,
                     stroke_width: Some(1.0),
+                    ..Default::default()
                 },
             ];
             crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?

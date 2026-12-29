@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{print, println};
 
 pub(super) struct ByVarMeta {
     pub(super) name: String,
@@ -170,6 +171,16 @@ impl Interpreter {
         }
 
         let n_miss = values.iter().filter(|c| c.is_missing()).count();
+        if matches!(
+            storage_type,
+            VariableType::FixedString(_) | VariableType::LongString
+        ) {
+            for cell in &mut values {
+                if cell.is_missing() {
+                    *cell = Cell::String(String::new());
+                }
+            }
+        }
         self.dataset
             .as_mut()
             .unwrap()
@@ -544,6 +555,7 @@ impl Interpreter {
                 | "ktau"
                 | "ratio"
                 | "total"
+                | "fmm"
         );
         if !direct_mutating && !direct_reporting && !iter_group_aware {
             return Err(crate::errors::rc_err(
@@ -5434,20 +5446,17 @@ impl Interpreter {
         if var_names.is_empty() || rules.is_empty() {
             return Err("recode requires varlist and at least one (rule)".to_string());
         }
-        if let Some(ref gvars) = gen_vars {
-            if gvars.len() != var_names.len() {
-                return Err("recode generate() count must match varlist count".to_string());
-            }
-        }
 
         let (indices, recoded_cols) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let mut indices = Vec::with_capacity(var_names.len());
-            for name in &var_names {
-                indices.push(dataset.column_index(name)?);
+            let indices = expand_varlist_columns(dataset, &var_names.join(" "))?;
+            if let Some(ref gvars) = gen_vars {
+                if gvars.len() != indices.len() {
+                    return Err("recode generate() count must match varlist count".to_string());
+                }
             }
             let mask = self.selected_mask(dataset, &qualifiers)?;
             let mut out_cols = Vec::with_capacity(indices.len());
@@ -6507,7 +6516,7 @@ impl Interpreter {
                     !(matches!(
                         c.target(),
                         dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) && (c.name() == "_TSpanel" || c.name() == "_TStvar"))
+                    ) && matches!(c.name(), "_TSpanel" | "_TStvar" | "_TSdelta"))
                 });
             }
             return Ok(());
@@ -6553,11 +6562,14 @@ impl Interpreter {
                 self.r_results
                     .insert("panelvar".to_string(), Cell::String(pv.clone()));
             }
+            let mut disp_bal: Option<String> = None;
+            let mut disp_tmin: Option<f64> = None;
+            let mut disp_tmax: Option<f64> = None;
             if let Some(ref tv) = time_name {
                 self.r_results
                     .insert("timevar".to_string(), Cell::String(tv.clone()));
                 self.r_results
-                    .insert("tdelta".to_string(), Cell::Number(1.0));
+                    .insert("tdelta".to_string(), Cell::Number(super::fin_cmds::get_ts_delta(self)));
                 if let Some(ds) = &self.dataset {
                     if let Ok(tcol) = ds.column_index(tv) {
                         let unit1 = stata_time_unit_from_fmt(&ds.variables[tcol].format);
@@ -6578,12 +6590,15 @@ impl Interpreter {
                         if tmin.is_finite() {
                             self.r_results.insert("tmin".to_string(), Cell::Number(tmin));
                             self.r_results.insert("tmax".to_string(), Cell::Number(tmax));
+                            disp_tmin = Some(tmin);
+                            disp_tmax = Some(tmax);
                         }
                         if let Some(ref pv) = panel_name {
                             if let Ok(pcol) = ds.column_index(pv) {
                                 let (bal, imin, imax) = compute_panel_balance(ds, pcol, tcol);
                                 self.r_results
                                     .insert("balanced".to_string(), Cell::String(bal.to_string()));
+                                disp_bal = Some(bal.to_string());
                                 if imin.is_finite() {
                                     self.r_results.insert("imin".to_string(), Cell::Number(imin));
                                     self.r_results.insert("imax".to_string(), Cell::Number(imax));
@@ -6595,7 +6610,18 @@ impl Interpreter {
             }
             if !quiet {
                 match (&panel_name, &time_name) {
-                    (Some(pv), Some(tv)) => println!("Panel variable: {pv}, Time variable: {tv}"),
+                    (Some(pv), Some(tv)) => {
+                        if let Some(bal) = &disp_bal {
+                            println!("Panel variable: {pv} ({bal})");
+                        } else {
+                            println!("Panel variable: {pv}");
+                        }
+                        if let (Some(lo), Some(hi)) = (disp_tmin, disp_tmax) {
+                            println!("Time variable: {tv}, {} to {}", coef_table::fmt_g(lo, 9), coef_table::fmt_g(hi, 9));
+                        } else {
+                            println!("Time variable: {tv}");
+                        }
+                    }
                     (Some(pv), None) => println!("Panel variable: {pv}"),
                     (None, Some(tv)) => println!("Time variable: {tv}"),
                     (None, None) => {}
@@ -6670,13 +6696,13 @@ impl Interpreter {
         self.r_results.clear();
         self.panel_var = panel_name.clone();
         self.time_var = time_name.clone();
-        // Keep dataset `_dta[_TSpanel]`/`_dta[_TStvar]`/`_dta[iis]`/`_dta[tis]` synchronized with tsset/xtset
+        // Keep dataset `_dta[_TSpanel]`/`_dta[_TStvar]`/`_dta[_TSdelta]`/`_dta[iis]`/`_dta[tis]` synchronized with tsset/xtset
         if let Some(ds) = self.dataset.as_mut() {
             ds.characteristics.retain(|c| {
                 !(matches!(
                     c.target(),
                     dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                ) && matches!(c.name(), "iis" | "tis" | "_TSpanel" | "_TStvar"))
+                ) && matches!(c.name(), "iis" | "tis" | "_TSpanel" | "_TStvar" | "_TSdelta"))
             });
             if let Some(ref pv) = panel_name {
                 for cname in ["iis", "_TSpanel"] {
@@ -6698,6 +6724,13 @@ impl Interpreter {
                     ) {
                         ds.characteristics.push(ch);
                     }
+                }
+                if let Ok(ch) = crate::dataset::make_characteristic(
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                    "_TSdelta",
+                    &tdelta_val.to_string(),
+                ) {
+                    ds.characteristics.push(ch);
                 }
             }
         }
@@ -6860,16 +6893,14 @@ impl Interpreter {
             .clone()
             .ok_or_else(|| rc_err(111, "time variable not set; use tsset or xtset"))?;
         let panel_var = self.panel_var.clone();
-        let delta = match self.r_results.get("tdelta") {
-            Some(Cell::Number(d)) if *d > 0.0 && d.is_finite() => *d,
-            _ => 1.0,
-        };
-        let (n_obs, n_gaps, n_panels, tmin, tmax) = {
+        let delta = super::fin_cmds::get_ts_delta(self);
+        let (n_obs, n_gaps, n_panels, tmin, tmax, tfmt) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let tcol = ds.column_index(&time_var)?;
+            let tfmt = ds.variables[tcol].format.clone();
             let pcol = match panel_var.as_deref() {
                 Some(p) => Some(ds.column_index(p)?),
                 None => None,
@@ -6910,7 +6941,7 @@ impl Interpreter {
                     }
                 }
             }
-            (n_obs, n_gaps, by_panel.len(), tmin, tmax)
+            (n_obs, n_gaps, by_panel.len(), tmin, tmax, tfmt)
         };
         self.r_results.clear();
         self.r_results
@@ -6928,7 +6959,31 @@ impl Interpreter {
                 .insert("end".to_string(), Cell::Number(tmax));
         }
         if !quiet {
-            println!("Number of gaps in sample:  {n_gaps}");
+            let fmt_commas = |n: usize| -> String {
+                let s = n.to_string();
+                let mut out = String::new();
+                for (i, ch) in s.chars().rev().enumerate() {
+                    if i > 0 && i % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                out.chars().rev().collect()
+            };
+            let fmt_tv = |v: f64| -> String {
+                if !v.is_finite() {
+                    ".".to_string()
+                } else if !tfmt.is_empty() && tfmt.starts_with('%') {
+                    crate::expression::format_with_stata_fmt_in_dir(v, &tfmt, Some(&self.cwd))
+                } else {
+                    super::coef_table::fmt_g(v, 10)
+                }
+            };
+            println!("Time variable: {time_var}");
+            println!("Starting period = {}", fmt_tv(tmin));
+            println!("Ending period   = {}", fmt_tv(tmax));
+            println!("Number of obs   = {}", fmt_commas(n_obs));
+            println!("Number of gaps  = {}", fmt_commas(n_gaps));
         }
         Ok(())
     }
