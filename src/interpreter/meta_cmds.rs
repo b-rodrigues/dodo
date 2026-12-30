@@ -307,20 +307,33 @@ fn parse_dich_spec(raw: &str) -> DichSpec {
     }
 }
 
-fn parse_impute_spec(raw: &str) -> ImputeSpec {
+fn parse_impute_spec(raw: &str) -> Result<ImputeSpec, String> {
     let (m, sub) = split_comma(raw);
-    match m.trim().to_ascii_lowercase().as_str() {
-        "perfect" => ImputeSpec::Perfect,
-        "mean" => ImputeSpec::Mean,
-        "wmean" => ImputeSpec::Wmean,
-        "none" => ImputeSpec::None,
-        _ => {
-            let seed = split_option_tokens(sub)
-                .iter()
-                .find_map(|tok| parse_paren_option(tok, &["seed", "rseed"]))
-                .and_then(|s| s.trim().parse::<u64>().ok());
-            ImputeSpec::Bootstrap { seed }
+    let mt = m.trim();
+    if stata_abbrev(mt, "perfect", 4) {
+        Ok(ImputeSpec::Perfect)
+    } else if stata_abbrev(mt, "mean", 4) {
+        Ok(ImputeSpec::Mean)
+    } else if stata_abbrev(mt, "wmean", 5) {
+        Ok(ImputeSpec::Wmean)
+    } else if stata_abbrev(mt, "none", 4) {
+        Ok(ImputeSpec::None)
+    } else if stata_abbrev(mt, "bootstrap", 4) {
+        let mut seed = None;
+        for tok in split_option_tokens(sub) {
+            if let Some(s) = opt_paren(&tok, "rseed", 5).or_else(|| opt_paren(&tok, "seed", 4)) {
+                let sv: u64 = s
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid seed({s}) in impute()")))?;
+                seed = Some(sv);
+            } else {
+                return Err(rc_err(198, format!("invalid impute() suboption: {tok}")));
+            }
         }
+        Ok(ImputeSpec::Bootstrap { seed })
+    } else {
+        Err(rc_err(198, format!("invalid impute({raw})")))
     }
 }
 
@@ -607,14 +620,24 @@ fn parse_se_adj(opts: &[String]) -> Result<(bool, bool), String> {
     let mut trunc = false;
     for opt in opts {
         if let Some(inner) = opt_paren(opt, "se", 2) {
-            let toks = split_option_tokens(&inner);
+            let toks: Vec<&str> = inner
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if toks.is_empty() {
+                return Err(rc_err(198, format!("invalid se({inner})")));
+            }
             for t in toks {
-                let tl = t.trim().to_ascii_lowercase();
-                if tl == "khartung" || tl == "kh" || tl.starts_with("khart") {
+                if stata_abbrev(t, "khartung", 2) || t.eq_ignore_ascii_case("kh") {
                     kh = true;
-                } else if tl == "truncated" || tl.starts_with("trunc") {
+                } else if stata_abbrev(t, "truncated", 5) {
                     trunc = true;
+                } else {
+                    return Err(rc_err(198, format!("invalid se({inner})")));
                 }
+            }
+            if !kh {
+                return Err(rc_err(198, format!("invalid se({inner})")));
             }
         }
     }
@@ -1257,7 +1280,7 @@ impl Interpreter {
             } else if opt_flag(opt, "small", 5) {
                 small = true;
             } else if let Some(v) = opt_paren(opt, "impute", 6) {
-                impute = parse_impute_spec(&v);
+                impute = parse_impute_spec(&v)?;
             } else if let Some(v) = opt_paren(opt, "studylabel", 6) {
                 studylabel = Some(v.trim().to_string());
             } else if let Some(v) = opt_paren(opt, "eslabel", 3) {
@@ -1375,24 +1398,49 @@ impl Interpreter {
         let mut new_ydich: Option<DichSpec> = None;
         let mut new_small: Option<bool> = None;
         let mut psycorr_changed = false;
+        let mut esize_changed = false;
 
         for opt in &opts {
             if let Some(v) = opt_paren(opt, "esize", 3) {
+                esize_changed = true;
                 let (em, esub) = split_comma(&v);
                 let em_t = em.trim().to_ascii_lowercase();
                 if !em_t.is_empty() {
                     new_esize = Some(em_t);
                 }
                 for sopt in split_option_tokens(esub) {
-                    match sopt.trim().to_ascii_lowercase().as_str() {
-                        "exact" => exact = true,
-                        "holkinse" => holkinse = true,
-                        "unequal" => unequal = true,
-                        "fisherz" => fisherz = true,
-                        "correlation" | "corr" => correlation = true,
-                        _ => {}
+                    let st = sopt.trim();
+                    if stata_abbrev(st, "exact", 5) {
+                        exact = true;
+                    } else if stata_abbrev(st, "holkinse", 5) {
+                        holkinse = true;
+                    } else if stata_abbrev(st, "unequal", 4) {
+                        unequal = true;
+                    } else if stata_abbrev(st, "fisherz", 5) {
+                        fisherz = true;
+                        correlation = false;
+                    } else if stata_abbrev(st, "correlation", 4) {
+                        correlation = true;
+                        fisherz = false;
                     }
                 }
+            } else if opt_flag(opt, "exact", 5) {
+                exact = true;
+                esize_changed = true;
+            } else if opt_flag(opt, "holkinse", 5) {
+                holkinse = true;
+                esize_changed = true;
+            } else if opt_flag(opt, "unequal", 4) {
+                unequal = true;
+                esize_changed = true;
+            } else if opt_flag(opt, "fisherz", 5) {
+                fisherz = true;
+                correlation = false;
+                esize_changed = true;
+            } else if opt_flag(opt, "correlation", 4) {
+                correlation = true;
+                fisherz = false;
+                esize_changed = true;
             } else if let Some(v) = opt_paren(opt, "zerocells", 5) {
                 let (vm, vo) = split_comma(&v);
                 let vml = vm.trim().to_ascii_lowercase();
@@ -1467,6 +1515,9 @@ impl Interpreter {
             }
         }
 
+        if let Some(ref ss) = new_studysize {
+            let _ = read_num_col(ds, ss)?;
+        }
         if ms.is_psycorr && psycorr_changed {
             let dvars = split_names(&ms.datavars);
             if dvars.len() == 2 {
@@ -1482,7 +1533,7 @@ impl Interpreter {
                 if let Some(v) = new_xdich { popts.xdich = Some(v); }
                 if let Some(v) = new_ydich { popts.ydich = Some(v); }
                 if let Some(v) = new_small { popts.small = v; }
-                if let Some(ref s) = new_impute { popts.impute = parse_impute_spec(s); }
+                if let Some(ref s) = new_impute { popts.impute = parse_impute_spec(s)?; }
                 popts.studylabel = new_studylabel.clone().or_else(|| ms.studylabel_var.clone());
                 if let Some(lbl) = new_eslabel.clone() {
                     popts.eslabel = Some(lbl);
@@ -1513,7 +1564,7 @@ impl Interpreter {
             }
         }
 
-        if (new_esize.is_some() || new_zc.is_some()) && !ms.datavars.is_empty() && ms.datatype != "Generic" && !ms.is_psycorr {
+        if (esize_changed || new_esize.is_some() || new_zc.is_some()) && !ms.datavars.is_empty() && ms.datatype != "Generic" && !ms.is_psycorr {
             let vars = split_names(&ms.datavars);
             let restored_zc = match ms.zcopt.as_deref() {
                 Some("none") => ZeroCellsMode::None,
@@ -1532,8 +1583,17 @@ impl Interpreter {
                 }
                 None => ZeroCellsMode::Default,
             };
+            let esize_eff = new_esize.clone().or_else(|| {
+                if vars.len() == 2 && fisherz {
+                    Some("fisherz".to_string())
+                } else if vars.len() == 2 && correlation {
+                    Some("correlation".to_string())
+                } else {
+                    Some(ms.estype.clone())
+                }
+            });
             let eopts = MetaEsizeOptions {
-                esize: new_esize.clone().or_else(|| Some(ms.estype.clone())),
+                esize: esize_eff,
                 exact,
                 holkinse,
                 unequal,
@@ -1818,49 +1878,6 @@ impl Interpreter {
         }
         let binary_2x2 = read_binary_2x2(ds, &ms, &rows);
         let icma_weights = read_icma_weights(ds, &ms, &rows);
-        if let Some(ref sgvar_raw) = subgroup_var {
-            let sgvars = split_names(sgvar_raw.trim());
-            for gv in &sgvars {
-                let _ = ds
-                    .column_index(gv)
-                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
-            }
-            let keep: Vec<usize> = (0..rows.len())
-                .filter(|&li| sgvars.iter().all(|gv| !is_group_cell_missing(ds, gv, rows[li])))
-                .collect();
-            rows = keep.iter().map(|&li| rows[li]).collect();
-            es = keep.iter().map(|&li| es[li]).collect();
-            se = keep.iter().map(|&li| se[li]).collect();
-            labels = keep.iter().map(|&li| labels[li].clone()).collect();
-        } else if let Some(ref cvar_raw) = cumulative_var {
-            let (cv_main, cv_opts) = split_comma(cvar_raw);
-            let cvar = cv_main.trim();
-            let order_col = read_num_col(ds, cvar)?;
-            let by_var = split_option_tokens(cv_opts)
-                .iter()
-                .find_map(|o| opt_paren(o, "by", 2))
-                .map(|s| s.trim().to_string());
-            if let Some(ref gv) = by_var {
-                let _ = ds
-                    .column_index(gv)
-                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
-            }
-            let keep: Vec<usize> = (0..rows.len())
-                .filter(|&li| {
-                    order_col[rows[li]].is_finite()
-                        && by_var
-                            .as_deref()
-                            .is_none_or(|gv| !is_group_cell_missing(ds, gv, rows[li]))
-                })
-                .collect();
-            rows = keep.iter().map(|&li| rows[li]).collect();
-            es = keep.iter().map(|&li| es[li]).collect();
-            se = keep.iter().map(|&li| se[li]).collect();
-            labels = keep.iter().map(|&li| labels[li].clone()).collect();
-        }
-        if rows.is_empty() {
-            return Err(rc_err(2000, "no observations"));
-        }
 
         let popts = PoolOptions {
             model,
@@ -1880,6 +1897,13 @@ impl Interpreter {
             ..Default::default()
         };
         let pool = pool_studies(&es, &se, &popts)?;
+        if let Some(ref sv_raw) = sort_var {
+            let (sv_main, _) = split_comma(sv_raw);
+            let sv_name = sv_main.trim();
+            if !matches!(sv_name, "se" | "_meta_se" | "es" | "_meta_es" | "_meta_weight") {
+                let _ = read_num_col(ds, sv_name)?;
+            }
+        }
         let ns_opt: Option<Vec<f64>> = ms
             .nvar
             .as_deref()
@@ -1990,9 +2014,10 @@ impl Interpreter {
                         "se" | "_meta_se" => Some(se.clone()),
                         "es" | "_meta_es" => Some(es.clone()),
                         "_meta_weight" => Some(pool.pct_weights.clone()),
-                        other => read_num_col(ds, other)
-                            .ok()
-                            .map(|c| rows.iter().map(|&r| c[r]).collect()),
+                        other => {
+                            let c = read_num_col(ds, other)?;
+                            Some(rows.iter().map(|&r| c[r]).collect())
+                        }
                     };
                     if let Some(scol) = col_opt {
                         order.sort_by(|&a, &b| {
@@ -2398,9 +2423,10 @@ impl Interpreter {
                         "se" | "_meta_se" => Some(se.clone()),
                         "es" | "_meta_es" => Some(es.clone()),
                         "_meta_weight" => Some(pool.pct_weights.clone()),
-                        other => read_num_col(ds, other)
-                            .ok()
-                            .map(|c| rows.iter().map(|&r| c[r]).collect()),
+                        other => {
+                            let c = read_num_col(ds, other)?;
+                            Some(rows.iter().map(|&r| c[r]).collect())
+                        }
                     };
                     if let Some(scol) = col_opt {
                         order.sort_by(|&a, &b| {
@@ -2645,6 +2671,12 @@ impl Interpreter {
             model = MetaModel::Random;
             method = MetaMethod::Reml;
         }
+        if matches!(method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+            return Err(rc_err(
+                198,
+                format!("method {} not allowed with meta regress", method.as_str()),
+            ));
+        }
         let (kh, trunc) = parse_se_adj(&opts)?;
         let level = parse_level_opt(&opts, ms.level)?;
         let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
@@ -2665,6 +2697,12 @@ impl Interpreter {
             .into_iter()
             .filter(|t| t != "_cons")
             .collect();
+        if model == MetaModel::Common && !rhs_tokens.is_empty() {
+            return Err(rc_err(
+                498,
+                "common-effect meta-regression with moderators is not allowed",
+            ));
+        }
         let mut x_rows: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
         let mut mod_names: Vec<String> = Vec::new();
         let mut mod_terms: Vec<DesignTerm> = Vec::new();
@@ -3758,9 +3796,10 @@ impl Interpreter {
                     "se" | "_meta_se" => Some(se.clone()),
                     "es" | "_meta_es" => Some(es.clone()),
                     "_meta_weight" => Some(pool.pct_weights.clone()),
-                    other => read_num_col(ds, other)
-                        .ok()
-                        .map(|c| rows.iter().map(|&r| c[r]).collect()),
+                    other => {
+                        let c = read_num_col(ds, other)?;
+                        Some(rows.iter().map(|&r| c[r]).collect())
+                    }
                 };
                 if let Some(scol) = col_opt {
                     order.sort_by(|&a, &b| {
@@ -4466,6 +4505,17 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let (_, opts_str) = split_comma(trimmed);
             let opts = split_option_tokens(opts_str);
+            reject_unknown_opts(
+                &opts,
+                &[
+                    ("variance", 3), ("stddeviations", 3), ("noheader", 6),
+                    ("nofetable", 6), ("nogroup", 5), ("nolrtest", 5),
+                ],
+                &[
+                    ("level", 2), ("cformat", 4), ("cfmt", 4), ("pformat", 4),
+                    ("pfmt", 4), ("sformat", 4),
+                ],
+            )?;
             let mut variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
             if opts.iter().any(|o| opt_flag(o, "stddeviations", 3)) {
                 variance = false;
@@ -4550,6 +4600,20 @@ impl Interpreter {
         let mut all_opts = split_option_tokens(&global_opts_str);
         let noconstant_fe = fixed_opts.iter().any(|o| opt_flag(o, "noconstant", 5));
         all_opts.extend(fixed_opts);
+        reject_unknown_opts(
+            &all_opts,
+            &[
+                ("mle", 2), ("reml", 4), ("variance", 3), ("stddeviations", 3),
+                ("noheader", 6), ("nofetable", 6), ("noconstant", 5), ("nolog", 5),
+                ("log", 3), ("nogroup", 5), ("nolrtest", 5),
+            ],
+            &[
+                ("essevariable", 4), ("esvarvariable", 5), ("level", 2),
+                ("cformat", 4), ("cfmt", 4), ("pformat", 4), ("pfmt", 4), ("sformat", 4),
+                ("iterate", 4), ("tolerance", 3), ("emiterate", 4), ("emtolerance", 5),
+                ("from", 4), ("ltolerance", 5), ("nrtolerance", 5),
+            ],
+        )?;
 
         let mut reml = true;
         let mut variance = false;
@@ -4559,6 +4623,7 @@ impl Interpreter {
         let mut essevar = None;
         let mut esvarvar = None;
         let last_re_opts = split_option_tokens(&last_re_opts_str);
+        reject_unknown_opts(&last_re_opts, &[("noconstant", 5)], &[("covariance", 3)])?;
         let last_cov_opt: Option<String> = last_re_opts
             .iter()
             .find_map(|o| opt_paren(o, "covariance", 3))
@@ -4660,6 +4725,7 @@ impl Interpreter {
             };
             let lvl_var = lvl_var_raw.trim().to_string();
             let ropts = split_option_tokens(ropts_s);
+            reject_unknown_opts(&ropts, &[("noconstant", 5)], &[("covariance", 3)])?;
             let mut re_nc = ropts.iter().any(|o| opt_flag(o, "noconstant", 5));
             if !re_nc && li == re_parts.len() - 1 && last_re_nc {
                 re_nc = true;
@@ -4789,6 +4855,17 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let (_, opts_str) = split_comma(trimmed);
             let opts = split_option_tokens(opts_str);
+            reject_unknown_opts(
+                &opts,
+                &[
+                    ("variance", 3), ("stddeviations", 3), ("noheader", 6),
+                    ("nofetable", 6), ("nogroup", 5), ("nolrtest", 5),
+                ],
+                &[
+                    ("level", 2), ("cformat", 4), ("cfmt", 4), ("pformat", 4),
+                    ("pfmt", 4), ("sformat", 4),
+                ],
+            )?;
             let mut variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
             if opts.iter().any(|o| opt_flag(o, "stddeviations", 3)) {
                 variance = false;
@@ -4805,6 +4882,20 @@ impl Interpreter {
         let (main, opts_str) = split_comma(rest);
         let (fe_vars_str, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &[
+                ("mle", 2), ("reml", 4), ("variance", 3), ("stddeviations", 3),
+                ("noheader", 6), ("nofetable", 6), ("noconstant", 5), ("nolog", 5),
+                ("log", 3), ("nogroup", 5), ("nolrtest", 5),
+            ],
+            &[
+                ("essevariable", 4), ("esvarvariable", 5), ("relevels", 5), ("level", 2),
+                ("cformat", 4), ("cfmt", 4), ("pformat", 4), ("pfmt", 4), ("sformat", 4),
+                ("iterate", 4), ("tolerance", 3), ("emiterate", 4), ("emtolerance", 5),
+                ("from", 4),
+            ],
+        )?;
         let fe_tokens = split_names(&fe_vars_str);
         if fe_tokens.is_empty() {
             return Err(rc_err(198, "meta multilevel requires a dependent variable"));
@@ -5291,6 +5382,17 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let (_, opts_str) = split_comma(trimmed_mv);
             let opts = split_option_tokens(opts_str);
+            reject_unknown_opts(
+                &opts,
+                &[
+                    ("variance", 3), ("stddeviations", 3), ("noheader", 6),
+                    ("notable", 5), ("nofetable", 6),
+                ],
+                &[
+                    ("level", 2), ("cformat", 4), ("cfmt", 4), ("pformat", 4),
+                    ("pfmt", 4), ("sformat", 4),
+                ],
+            )?;
             let mut variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
             if opts.iter().any(|o| opt_flag(o, "stddeviations", 3)) {
                 variance = false;
@@ -5305,6 +5407,21 @@ impl Interpreter {
         let (main, opts_str) = split_comma(rest);
         let (eq_str, qualifiers) = split_qualifiers(main)?;
         let opts = split_option_tokens(opts_str);
+        reject_unknown_opts(
+            &opts,
+            &[
+                ("fixed", 2), ("fe", 2), ("random", 3), ("re", 2),
+                ("variance", 3), ("stddeviations", 3), ("noconstant", 5),
+                ("noheader", 6), ("notable", 5), ("nofetable", 6),
+                ("nolog", 5), ("log", 3), ("tdistribution", 5),
+            ],
+            &[
+                ("wcovvariables", 4), ("wsevariables", 3), ("wcorrelations", 5),
+                ("random", 3), ("level", 2), ("cformat", 4), ("cfmt", 4),
+                ("pformat", 4), ("pfmt", 4), ("sformat", 4), ("iterate", 4),
+                ("tolerance", 3), ("from", 4),
+            ],
+        )?;
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
 
         let (dep_str, indep_str) = if let Some((l, r)) = eq_str.split_once('=') {
@@ -5387,10 +5504,33 @@ impl Interpreter {
                             return Err(rc_err(198, format!("unknown covariance({cv})")));
                         }
                     } else if let Some(sv) = opt_paren(&ro, "se", 2) {
-                        se_mode = match sv.trim().to_ascii_lowercase().as_str() {
-                            "jriley" | "jr" => MvSeMode::JRiley,
-                            "truncjriley" | "tjr" => MvSeMode::TruncJRiley,
-                            _ => MvSeMode::Default,
+                        let toks: Vec<&str> = sv
+                            .split(|c: char| c == ',' || c.is_whitespace())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if toks.is_empty() {
+                            return Err(rc_err(198, format!("invalid se({sv})")));
+                        }
+                        let mut saw_jr = false;
+                        let mut saw_tjr = false;
+                        let mut saw_trunc = false;
+                        for tok in toks {
+                            if stata_abbrev(tok, "truncjriley", 6) || tok.eq_ignore_ascii_case("tjr") {
+                                saw_tjr = true;
+                            } else if stata_abbrev(tok, "jriley", 2) || tok.eq_ignore_ascii_case("jr") {
+                                saw_jr = true;
+                            } else if stata_abbrev(tok, "truncated", 5) {
+                                saw_trunc = true;
+                            } else {
+                                return Err(rc_err(198, format!("invalid se({sv})")));
+                            }
+                        }
+                        se_mode = if saw_tjr || (saw_jr && saw_trunc) {
+                            MvSeMode::TruncJRiley
+                        } else if saw_jr {
+                            MvSeMode::JRiley
+                        } else {
+                            return Err(rc_err(198, format!("invalid se({sv})")));
                         };
                     }
                 }
@@ -6724,10 +6864,20 @@ impl Interpreter {
             } else {
                 (None, false)
             };
-            let relevel_idx = opts
+            let relevel_idx = if let Some(nm) = opts
                 .iter()
                 .find_map(|o| opt_paren(o, "relevel", 5).or_else(|| opt_paren(o, "rl", 2)))
-                .and_then(|nm| res.levels.iter().position(|l| l.var_name == nm.trim()));
+            {
+                let nt = nm.trim();
+                Some(
+                    res.levels
+                        .iter()
+                        .position(|l| l.var_name == nt)
+                        .ok_or_else(|| rc_err(198, format!("level {nt} not found")))?,
+                )
+            } else {
+                None
+            };
 
             if stat == "reffects" || stat == "reses" {
                 // Build flat list of (level_idx, col_idx) slots matching Stata ordering
@@ -6868,16 +7018,41 @@ impl Interpreter {
             } else {
                 (None, false)
             };
-            let dv_idx = opts
+            let dv_idx = if let Some(v) = opts
                 .iter()
                 .find_map(|o| opt_paren(o, "equation", 2).or_else(|| opt_paren(o, "depvar", 3)))
-                .and_then(|v| {
-                    let vt = v.trim().trim_start_matches('#');
-                    vt.parse::<usize>()
-                        .ok()
-                        .map(|n| n.saturating_sub(1))
-                        .or_else(|| res.depvars.iter().position(|nm| nm == vt))
-                });
+            {
+                let vt = v.trim();
+                if let Some(num_s) = vt.strip_prefix('#') {
+                    let n: usize = num_s
+                        .parse()
+                        .map_err(|_| rc_err(198, format!("invalid equation({vt})")))?;
+                    if n == 0 || n > res.d {
+                        return Err(rc_err(
+                            198,
+                            format!("equation {vt} out of range (1..={})", res.d),
+                        ));
+                    }
+                    Some(n - 1)
+                } else if let Ok(n) = vt.parse::<usize>() {
+                    if n == 0 || n > res.d {
+                        return Err(rc_err(
+                            198,
+                            format!("equation {vt} out of range (1..={})", res.d),
+                        ));
+                    }
+                    Some(n - 1)
+                } else {
+                    Some(
+                        res.depvars
+                            .iter()
+                            .position(|nm| nm == vt)
+                            .ok_or_else(|| rc_err(111, format!("equation {vt} not found")))?,
+                    )
+                }
+            } else {
+                None
+            };
 
             if stat == "reffects" || stat == "reses" {
                 let targets = expand_stub_vars(&varlist, res.d);

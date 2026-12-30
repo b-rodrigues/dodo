@@ -116,6 +116,9 @@ pub fn run_meta_set(
         return Err(rc_err(2000, "no observations"));
     }
 
+    if let Some(ref ss) = opts.studysize {
+        let _ = read_num_col(ds, ss)?;
+    }
     let prev_studysize = opts.studysize.clone();
     clear_meta_all(ds);
 

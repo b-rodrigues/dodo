@@ -569,3 +569,98 @@ test_that("third-pass audit hardening: filtered pools, df_r, abbreviations, cust
   expect_manual_num_approx(res, "PSY_BVIRR_NONU_RC", 198, tol = 1e-12)
   expect_manual_num_approx(res, "UPD_ZC_ES2", manual_num(res, "REF_ZC_ES2"), tol = 1e-10)
 })
+
+test_that("fourth-pass audit hardening: bare meta update flags, se() parsing, regress guards, strict validation", {
+  res <- run_manual_example(
+    c(
+      # 1. Bare meta update flags: fisherz & holkinse
+      'use "adherence.dta", clear',
+      "meta esize rho n, correlation",
+      "meta update, fisherz",
+      'display "UPD_FZ_ES1=" _meta_es[1]',
+      'display "UPD_FZ_REF1=" atanh(rho[1])',
+      'use "metaescnt.dta", clear',
+      "meta esize n1 m1 sd1 n2 m2 sd2",
+      'display "CNT_SE_DEF=" _meta_se[1]',
+      "meta update, holkinse",
+      'display "CNT_SE_HOLK=" _meta_se[1]',
+      # 2. mvregress se(jriley, truncated) matches se(truncjriley); invalid se() -> r(198)
+      'use "periodontal.dta", clear',
+      "meta mvregress y1 y2 = pubyear, wcovvariables(v*) random(reml, se(jriley, truncated))",
+      'display "JR_TWOTOK_SE=" _se[y1:pubyear]',
+      "meta mvregress y1 y2 = pubyear, wcovvariables(v*) random(reml, se(truncjriley))",
+      'display "JR_ONE_SE=" _se[y1:pubyear]',
+      "capture noisily meta mvregress y1 y2 = pubyear, wcovvariables(v*) random(reml, se(bogus))",
+      'display "MV_SE_BOGUS_RC=" _rc',
+      "capture noisily meta mvregress, bogusopt",
+      'display "MV_REP_BOGUS_RC=" _rc',
+      "capture noisily meta mvregress y1 y2 = pubyear, wcovvariables(v*) bogusopt",
+      'display "MV_FIT_BOGUS_RC=" _rc',
+      # 3. predict strict equation() validation
+      "meta mvregress y1 y2 = pubyear, wcovvariables(v*)",
+      "capture noisily predict double f_bad, xb equation(bad_eq)",
+      'display "PRED_EQ_BAD_RC=" _rc',
+      "capture noisily predict double f_oob, xb equation(#99)",
+      'display "PRED_EQ_OOB_RC=" _rc',
+      # 4. meta summarize se(bogus), sort(no_such_var), meta regress guards
+      'use "bcgset.dta", clear',
+      "capture noisily meta summarize, se(bogus)",
+      'display "SUM_SE_BOGUS_RC=" _rc',
+      "capture noisily meta summarize, sort(no_such_var)",
+      'display "SUM_SORT_BAD_RC=" _rc',
+      "capture noisily meta forestplot, sort(no_such_var)",
+      'display "FP_SORT_BAD_RC=" _rc',
+      "capture noisily meta regress latitude_c, common",
+      'display "REG_COM_MOD_RC=" _rc',
+      "capture noisily meta regress latitude_c, fixed(mhaenszel)",
+      'display "REG_MH_RC=" _rc',
+      # 5. meta set / meta update studysize validation
+      "capture noisily meta set _meta_es _meta_se, studysize(no_such_var)",
+      'display "SET_SS_BAD_RC=" _rc',
+      "capture noisily meta update, studysize(no_such_var)",
+      'display "UPD_SS_BAD_RC=" _rc',
+      # 6. meta meregress / meta multilevel unknown options & predict strict relevel()
+      'use "schoolcal.dta", clear',
+      "capture noisily meta meregress stdmdiff || district:, essevariable(se) bogusopt",
+      'display "ME_FIT_BOGUS_RC=" _rc',
+      "meta meregress stdmdiff || district:, essevariable(se)",
+      "capture noisily meta meregress, bogusopt",
+      'display "ME_REP_BOGUS_RC=" _rc',
+      "capture noisily predict double u_badlvl, reffects relevel(bad_level)",
+      'display "PRED_RL_BAD_RC=" _rc',
+      "capture noisily meta multilevel stdmdiff, relevels(district) essevariable(se) bogusopt",
+      'display "ML_FIT_BOGUS_RC=" _rc',
+      # 7. meta psycorr impute(perf) valid abbreviation; impute(bogus) -> r(198)
+      'use "mapsycorr_uvirr.dta", clear',
+      "capture noisily meta psycorr rho n, xreliability(rxxr) impute(perf)",
+      'display "PSY_IMP_PERF_RC=" _rc',
+      "capture noisily meta psycorr rho n, xreliability(rxxr) impute(bogus)",
+      'display "PSY_IMP_BOGUS_RC=" _rc'
+    ),
+    data = c("adherence", "metaescnt", "periodontal", "bcgset", "schoolcal", "mapsycorr_uvirr")
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_num_approx(res, "UPD_FZ_ES1", manual_num(res, "UPD_FZ_REF1"), tol = 1e-10)
+  expect_true(is.finite(manual_num(res, "CNT_SE_DEF")) && is.finite(manual_num(res, "CNT_SE_HOLK")))
+  expect_true(abs(manual_num(res, "CNT_SE_HOLK") - manual_num(res, "CNT_SE_DEF")) > 1e-6)
+  expect_manual_num_approx(res, "JR_TWOTOK_SE", manual_num(res, "JR_ONE_SE"), tol = 1e-10)
+  expect_manual_num_approx(res, "MV_SE_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "MV_REP_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "MV_FIT_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "PRED_EQ_BAD_RC", 111, tol = 1e-12)
+  expect_manual_num_approx(res, "PRED_EQ_OOB_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "SUM_SE_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "SUM_SORT_BAD_RC", 111, tol = 1e-12)
+  expect_manual_num_approx(res, "FP_SORT_BAD_RC", 111, tol = 1e-12)
+  expect_manual_num_approx(res, "REG_COM_MOD_RC", 498, tol = 1e-12)
+  expect_manual_num_approx(res, "REG_MH_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "SET_SS_BAD_RC", 111, tol = 1e-12)
+  expect_manual_num_approx(res, "UPD_SS_BAD_RC", 111, tol = 1e-12)
+  expect_manual_num_approx(res, "ME_FIT_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "ME_REP_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "PRED_RL_BAD_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "ML_FIT_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "PSY_IMP_PERF_RC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "PSY_IMP_BOGUS_RC", 198, tol = 1e-12)
+})
