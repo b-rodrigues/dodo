@@ -750,16 +750,40 @@ impl Interpreter {
                 let mut lo = 0.0_f64;
                 let mut hi = 1.0_f64;
                 let mut n_pts = 300usize;
+                let mut horizontal = false;
                 let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
-                    if let Some(inner) = parse_paren_option(&opt, &["range"]) {
-                        let nums: Vec<f64> = inner
-                            .split_whitespace()
+                    let olow = opt.to_ascii_lowercase();
+                    if olow == "horizontal" || olow == "horiz" {
+                        horizontal = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                        let toks: Vec<&str> = inner.split_whitespace().collect();
+                        let nums: Vec<f64> = toks
+                            .iter()
                             .filter_map(|s| s.parse::<f64>().ok())
                             .collect();
                         if nums.len() >= 2 && nums[0].is_finite() && nums[1].is_finite() && nums[0] < nums[1] {
                             lo = nums[0];
                             hi = nums[1];
+                        } else if toks.len() == 1 {
+                            if let Some(ds) = self.dataset.as_ref() {
+                                if let Some(idx) = ds.variable_index(toks[0]) {
+                                    let mut vmin = f64::INFINITY;
+                                    let mut vmax = f64::NEG_INFINITY;
+                                    for row in &ds.rows {
+                                        if let Some(v) = row[idx].as_number() {
+                                            if v.is_finite() {
+                                                vmin = vmin.min(v);
+                                                vmax = vmax.max(v);
+                                            }
+                                        }
+                                    }
+                                    if vmin.is_finite() && vmax.is_finite() && vmin < vmax {
+                                        lo = vmin;
+                                        hi = vmax;
+                                    }
+                                }
+                            }
                         }
                     } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                         n_pts = inner.trim().parse::<usize>().unwrap_or(300).max(2);
@@ -780,8 +804,13 @@ impl Interpreter {
                     let xv = lo + (i as f64) * step;
                     if let Ok(yv) = self.eval_scalar_expr_with_x(&fexpr, xv) {
                         if yv.is_finite() {
-                            xs.push(xv);
-                            ys.push(yv);
+                            if horizontal {
+                                xs.push(yv);
+                                ys.push(xv);
+                            } else {
+                                xs.push(xv);
+                                ys.push(yv);
+                            }
                         }
                     }
                 }
@@ -6479,6 +6508,111 @@ impl Interpreter {
         self.last_graph_svg = Some(svg);
         if !quiet {
             println!("(rocregplot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_qnorm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts_str) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let names = split_names(&var_str);
+        let Some(vname) = names.first() else {
+            return Err(rc_err(198, "qnorm requires a variable name"));
+        };
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| rc_err(2000, "no dataset loaded"))?;
+        let mask = self.selected_mask(ds, &qualifiers)?;
+        let vidx = ds
+            .variable_index(vname)
+            .ok_or_else(|| rc_err(111, format!("variable {vname} not found")))?;
+        let mut vals: Vec<f64> = Vec::new();
+        for (i, &keep) in mask.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            if let Some(v) = ds.rows[i][vidx].as_number() {
+                if v.is_finite() {
+                    vals.push(v);
+                }
+            }
+        }
+        if vals.len() < 2 {
+            return Err(rc_err(2001, "insufficient observations for qnorm"));
+        }
+        vals.sort_by(|a, b| a.total_cmp(b));
+        let n = vals.len();
+        let mean = vals.iter().sum::<f64>() / (n as f64);
+        let var = vals.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / ((n - 1) as f64);
+        let sd = var.sqrt();
+        let mut xs = Vec::with_capacity(n);
+        for i in 0..n {
+            let p = ((i + 1) as f64) / ((n + 1) as f64);
+            xs.push(mean + sd * normal_inv_cdf(p));
+        }
+        let lo = xs.first().copied().unwrap_or(0.0).min(vals[0]);
+        let hi = xs.last().copied().unwrap_or(1.0).max(vals[n - 1]);
+        let series = vec![
+            crate::graphics::Series {
+                label: vname.clone(),
+                kind: crate::graphics::PlotKind::Scatter,
+                xs,
+                ys: vals,
+            },
+            crate::graphics::Series {
+                label: "Normal".to_string(),
+                kind: crate::graphics::PlotKind::Line,
+                xs: vec![lo, hi],
+                ys: vec![lo, hi],
+            },
+        ];
+        let mut gopts = crate::graphics::GraphOptions::default();
+        let mut save_path: Option<(String, bool)> = None;
+        let mut name_opt: Option<String> = None;
+        for opt in split_option_tokens(opts_str) {
+            if let Some(v) = parse_paren_option(&opt, &["title"]) {
+                gopts.title = Some(strip_quotes(v.trim()).to_string());
+            } else if let Some(v) = parse_paren_option(&opt, &["name"]) {
+                let (nm, _) = split_comma(&v);
+                name_opt = Some(nm.trim().to_string());
+            } else if let Some(v) = parse_paren_option(&opt, &["saving"]) {
+                let (fnm, fopts) = split_comma(&v);
+                save_path = Some((
+                    strip_quotes(fnm.trim()).to_string(),
+                    fopts.to_ascii_lowercase().contains("replace"),
+                ));
+            }
+        }
+        gopts.ytitle = Some(vname.clone());
+        let svg = crate::graphics::render_twoway_svg(&series, "Inverse Normal", &gopts)?;
+        if let Some(nm) = name_opt {
+            if !nm.is_empty() {
+                self.named_graphs.insert(nm, svg.clone());
+            }
+        }
+        if let Some((fnm, replace)) = save_path {
+            let mut path = self.resolve_path(&fnm)?;
+            if path.extension().is_none() {
+                path.set_extension("svg");
+            }
+            if path.exists() && !replace {
+                return Err(rc_err(
+                    602,
+                    format!("file {} already exists; specify replace", path.display()),
+                ));
+            }
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = fs::create_dir_all(parent);
+                }
+            }
+            fs::write(&path, &svg)
+                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        }
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(qnorm graph rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
     }
