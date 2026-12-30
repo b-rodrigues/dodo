@@ -1885,20 +1885,29 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            // Common reduced sample: start stored period at `t_min + (p_max + 1) * delta` (for FOD).
-            let min_t_all = ds
-                .rows
+            // Exact common sample across lags (including unbalanced panels with staggered starts):
+            // fit `p_max` first and intersect `if_mask` with its `sample_mask`.
+            let mut sp_max = base.spec.clone();
+            sp_max.lags = p_max;
+            sp_max.min_eval_time = None;
+            let r_max = fit_xtvar(ds, &sp_max)?;
+            let common_mask: Vec<bool> = base
+                .spec
+                .if_mask
                 .iter()
-                .enumerate()
-                .filter(|(ri, _)| base.spec.if_mask.get(*ri).copied().unwrap_or(true))
-                .filter_map(|(_, r)| r[base.spec.time_col].as_number())
-                .fold(f64::INFINITY, f64::min);
-            let min_eval_time = min_t_all + ((p_max + 1) as f64) * base.spec.delta;
+                .zip(r_max.sample_mask.iter())
+                .map(|(&a, &b)| a && b)
+                .collect();
             for p in minlag..=p_max {
-                let mut sp = base.spec.clone();
-                sp.lags = p;
-                sp.min_eval_time = Some(min_eval_time);
-                let r = fit_xtvar(ds, &sp)?;
+                let r = if p == p_max {
+                    r_max.clone()
+                } else {
+                    let mut sp = base.spec.clone();
+                    sp.lags = p;
+                    sp.if_mask = common_mask.clone();
+                    sp.min_eval_time = None;
+                    fit_xtvar(ds, &sp)?
+                };
                 let n = r.n_obs as f64;
                 let df_j = r.df_j as f64;
                 let ok = r.df_j > 0 && r.j_stat.is_finite() && n > 2.0;
@@ -2243,16 +2252,15 @@ impl Interpreter {
     // -----------------------------------------------------------------------
 
     pub(in crate::interpreter) fn exec_xt_irf_create(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let res = self
-            .last_xtvar
-            .clone()
-            .ok_or_else(|| rc_err(301, "last xtvar estimates not found"))?;
         let (name_raw, opts_raw) = split_comma(rest.trim());
         let irf_name = strip_quotes(name_raw.trim()).to_string();
         let mut steps = 8usize;
         let mut set_file: Option<(String, bool)> = None;
         let mut order: Option<Vec<String>> = None;
+        let mut est_name: Option<String> = None;
+        let mut level = self.level;
         for opt in split_top_options(opts_raw) {
+            let low = opt.trim().to_ascii_lowercase();
             if let Some(inner) = parse_nested_paren(&opt, &["step", "steps"]) {
                 steps = inner
                     .trim()
@@ -2269,9 +2277,34 @@ impl Interpreter {
                 set_file = Some((fname, sub.to_ascii_lowercase().contains("replace")));
             } else if let Some(inner) = parse_nested_paren(&opt, &["order"]) {
                 order = Some(split_names(inner));
+            } else if let Some(inner) = parse_nested_paren(&opt, &["estimates", "est"]) {
+                let nm = strip_quotes(inner.trim());
+                if !nm.is_empty() && nm != "." {
+                    est_name = Some(nm.to_string());
+                }
+            } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l"]) {
+                level = parse_level_option(inner)?;
+            } else if matches!(low.as_str(), "replace" | "nose" | "nodots") {
+                // accepted flags
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let iset = compute_xtvar_irf(&res, irf_name.clone(), steps, order.as_deref(), self.level);
+        let res = if let Some(ref ename) = est_name {
+            let snap = self
+                .stored_eclass
+                .get(ename)
+                .ok_or_else(|| rc_err(111, format!("estimation result {ename} not found")))?;
+            snap.xt_state
+                .last_xtvar
+                .clone()
+                .ok_or_else(|| rc_err(301, format!("estimation result {ename} is not from xtvar")))?
+        } else {
+            self.last_xtvar
+                .clone()
+                .ok_or_else(|| rc_err(301, "last xtvar estimates not found"))?
+        };
+        let iset = compute_xtvar_irf(&res, irf_name.clone(), steps, order.as_deref(), level);
         self.xt_irf_sets.insert(irf_name.clone(), iset.clone());
         let store_key = if let Some((ref fname, _)) = set_file {
             self.active_irf_key = Some(fname.clone());
@@ -2283,7 +2316,7 @@ impl Interpreter {
                 k
             })
         };
-        let z_crit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0)).max(1e-9);
+        let z_crit = crate::regression::normal_inv_cdf(0.5 + 0.5 * (level / 100.0)).max(1e-9);
         #[allow(clippy::type_complexity)]
         let to_freq = |arr: &[Vec<Vec<(f64, f64, f64)>>]| -> irf_cmds::IrfGrid {
             arr.iter()
@@ -2305,7 +2338,7 @@ impl Interpreter {
             impulses: iset.depvars.clone(),
             responses: iset.depvars.clone(),
             steps: iset.steps,
-            clevel: self.level,
+            clevel: level,
             irf: to_freq(&iset.irf),
             oirf: Some(to_freq(&iset.oirf)),
             cirf: Some(to_freq(&iset.cirf)),

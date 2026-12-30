@@ -314,8 +314,21 @@ impl Interpreter {
                 ds.sort_rows(&keys);
             }
 
-            // Check duplicate or sub-delta time values (r(451))
+            // Check integer, duplicate, or off-grid / sub-delta time values (r(451))
             if let Some(tc) = tcol {
+                if delta_raw.is_none() {
+                    for row in &ds.rows {
+                        if let Some(t) = row[tc].as_number() {
+                            if (t - t.round()).abs() > 1e-9 {
+                                return Err(rc_err(
+                                    451,
+                                    "time variable must contain only integer values",
+                                ));
+                            }
+                        }
+                    }
+                }
+                let mut has_non_multiple = false;
                 if let Some(pc) = pcol {
                     let mut prev_pk: Option<crate::xt::PanelKey> = None;
                     let mut prev_t: Option<f64> = None;
@@ -332,11 +345,17 @@ impl Interpreter {
                                             "repeated time values within panel",
                                         ));
                                     }
-                                    if delta_raw.is_some() && diff < tdelta_val * (1.0 - 1e-9) {
+                                    if diff < tdelta_val * (1.0 - 1e-9) {
                                         return Err(rc_err(
                                             451,
                                             "time values with period less than delta() found",
                                         ));
+                                    }
+                                    let steps = diff / tdelta_val;
+                                    if (diff - steps.round() * tdelta_val).abs()
+                                        > 1e-6 * tdelta_val.max(1.0)
+                                    {
+                                        has_non_multiple = true;
                                     }
                                 }
                             }
@@ -356,16 +375,28 @@ impl Interpreter {
                                 if diff.abs() <= 1e-12 {
                                     return Err(rc_err(451, "repeated time values in sample"));
                                 }
-                                if delta_raw.is_some() && diff < tdelta_val * (1.0 - 1e-9) {
+                                if diff < tdelta_val * (1.0 - 1e-9) {
                                     return Err(rc_err(
                                         451,
                                         "time values with period less than delta() found",
                                     ));
                                 }
+                                let steps = diff / tdelta_val;
+                                if (diff - steps.round() * tdelta_val).abs()
+                                    > 1e-6 * tdelta_val.max(1.0)
+                                {
+                                    has_non_multiple = true;
+                                }
                             }
                             prev_t = Some(t);
                         }
                     }
+                }
+                if has_non_multiple {
+                    return Err(rc_err(
+                        451,
+                        "time values with period not a multiple of delta() found",
+                    ));
                 }
             }
 
@@ -630,7 +661,16 @@ impl Interpreter {
                     .filter(|&i| !crate::xt::is_string_var(&ds.variables[i]))
                     .collect::<Vec<_>>()
             } else {
-                expand_varlist_columns(ds, &var_str)?
+                let cols = expand_varlist_columns(ds, &var_str)?;
+                for &c in &cols {
+                    if crate::xt::is_string_var(&ds.variables[c]) {
+                        return Err(rc_err(
+                            109,
+                            format!("type mismatch: {} is a string variable", ds.variables[c].name),
+                        ));
+                    }
+                }
+                cols
             };
             vcols
                 .into_iter()
@@ -980,7 +1020,16 @@ impl Interpreter {
                     })
                     .collect()
             } else {
-                expand_varlist_columns(ds, &var_str)?
+                let cols = expand_varlist_columns(ds, &var_str)?;
+                for &c in &cols {
+                    if crate::xt::is_string_var(&ds.variables[c]) {
+                        return Err(rc_err(
+                            109,
+                            format!("type mismatch: {} is a string variable", ds.variables[c].name),
+                        ));
+                    }
+                }
+                cols
             };
             let _idx = crate::xt::build_panel_index(ds, pcol, tcol, &mask);
 
@@ -989,11 +1038,6 @@ impl Interpreter {
 
             if is_be {
                 let mut keep_cols = vec![pcol];
-                if let Some(tc) = tcol {
-                    if !keep_cols.contains(&tc) && var_str.trim().is_empty() {
-                        keep_cols.push(tc);
-                    }
-                }
                 for &c in &target_cols {
                     if !keep_cols.contains(&c) {
                         keep_cols.push(c);
@@ -1044,9 +1088,7 @@ impl Interpreter {
                         out.variables[c].storage_type = VariableType::Double;
                     }
                 }
-                if !var_str.trim().is_empty() {
-                    out.retain_variables(&keep_cols)?;
-                }
+                out.retain_variables(&keep_cols)?;
             } else if is_fe {
                 // Stata's `xtdata, fe` applies casewise deletion across all variables
                 // being converted before computing grand and panel means.

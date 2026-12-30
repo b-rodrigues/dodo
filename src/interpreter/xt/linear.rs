@@ -496,6 +496,7 @@ impl Interpreter {
         let mut show_theta = false;
         let mut nouitest = false;
         let mut nosigmau = false;
+        let mut nonest = false;
         let mut panel_opt: Option<String> = None;
         let mut absorb_vars: Vec<String> = Vec::new();
         let mut vce_mode = VceMode::Ols;
@@ -530,7 +531,10 @@ impl Interpreter {
                 nouitest = true;
             } else if low == "nosigmau" {
                 nosigmau = true;
-            } else if low == "nolog" || low == "nonest" {
+            } else if low == "nolog" {
+                pa_passthrough.push(opt);
+            } else if low == "nonest" {
+                nonest = true;
                 pa_passthrough.push(opt);
             } else if low == "dfabsorb" || low == "nomeans" {
                 return Err(rc_err(198, format!("option {opt} is not yet implemented")));
@@ -669,7 +673,7 @@ impl Interpreter {
                 return Err(rc_err(301, "last estimates not found"));
             }
             if is_fe || is_be || is_re || is_mle || is_pa || is_cre || wls || use_sa
-                || nouitest || nosigmau || panel_opt.is_some() || !absorb_vars.is_empty()
+                || nouitest || nosigmau || nonest || panel_opt.is_some() || !absorb_vars.is_empty()
                 || vce_is_robust || cluster_var.is_some() || dkraay_spec.is_some()
                 || !pa_only_seen.is_empty()
             {
@@ -695,6 +699,52 @@ impl Interpreter {
                 this.r_matrices.insert("table".to_string(), r_tab);
                 this.r_results.insert("level".to_string(), Cell::Number(eff_level));
                 if !quiet {
+                    let n_obs = this.e_results.get("N").and_then(Cell::as_number).map(|v| v.max(0.0) as usize).unwrap_or(reg.n_obs);
+                    let n_g = this.e_results.get("N_g").and_then(Cell::as_number).map(|v| v.max(0.0) as usize).unwrap_or(0);
+                    let g_min = this.e_results.get("g_min").and_then(Cell::as_number).map(|v| v.max(0.0) as usize).unwrap_or(0);
+                    let g_avg = this.e_results.get("g_avg").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                    let g_max = this.e_results.get("g_max").and_then(Cell::as_number).map(|v| v.max(0.0) as usize).unwrap_or(0);
+                    let ivar = this.e_results.get("ivar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
+                    let title = match active_model.as_str() {
+                        "fe" => "Fixed-effects (within) regression",
+                        "be" => "Between regression (regression on group means)",
+                        "ml" | "mle" => "Random-effects ML regression",
+                        "cre" => "Correlated random-effects regression",
+                        _ => "Random-effects GLS regression",
+                    };
+                    if let (Some(r2_w), Some(r2_b), Some(r2_o)) = (
+                        this.e_results.get("r2_w").and_then(Cell::as_number),
+                        this.e_results.get("r2_b").and_then(Cell::as_number),
+                        this.e_results.get("r2_o").and_then(Cell::as_number),
+                    ) {
+                        let (stat_lbl, stat_val, p_val) = if let Some(f_v) = this.e_results.get("F").and_then(Cell::as_number) {
+                            (
+                                format!("F({}, {})", reg.df_m, reg.df_r),
+                                f_v,
+                                this.e_results.get("p").and_then(Cell::as_number).unwrap_or(f64::NAN),
+                            )
+                        } else {
+                            (
+                                format!("Wald chi2({})", reg.df_m),
+                                this.e_results.get("chi2").and_then(Cell::as_number).unwrap_or(f64::NAN),
+                                this.e_results.get("p").and_then(Cell::as_number).unwrap_or(f64::NAN),
+                            )
+                        };
+                        let corr_lbl = match this.e_results.get("corr").and_then(Cell::as_number) {
+                            Some(cr) if active_model == "fe" => format!("corr(u_i, Xb) = {cr:>6.4}"),
+                            Some(cr) => format!("corr(u_i, X) = {cr:>6.4}"),
+                            None => String::new(),
+                        };
+                        this.print_xt_r2_header(
+                            title, n_obs, ivar, n_g, r2_w, r2_b, r2_o,
+                            g_min, g_avg, g_max, &stat_lbl, stat_val, &corr_lbl, p_val,
+                        );
+                    } else {
+                        println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(n_obs));
+                        if n_g > 0 {
+                            println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {ivar}"), coef_table::fmt_int_commas(n_g));
+                        }
+                    }
                     if show_theta && active_model == "re" {
                         if let (Some(t0), Some(t1), Some(t2), Some(t3), Some(t4)) = (
                             this.e_results.get("thta_min").and_then(Cell::as_number),
@@ -707,6 +757,12 @@ impl Interpreter {
                             println!("        min        5%     median       95%       max");
                             println!("     {:>6.4}    {:>6.4}     {:>6.4}    {:>6.4}    {:>6.4}", t0, t1, t2, t3, t4);
                         }
+                    }
+                    if let (Some(nc), Some(cv)) = (
+                        this.e_results.get("N_clust").and_then(Cell::as_number),
+                        this.e_results.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }),
+                    ) {
+                        println!("{:>78}", format!("(Std. err. adjusted for {} clusters in {cv})", coef_table::fmt_int_commas(nc.round() as usize)));
                     }
                     let use_t = matches!(active_model.as_str(), "be" | "fe");
                     let stat_name = if use_t { "t" } else { "z" };
@@ -738,6 +794,22 @@ impl Interpreter {
                         print_coef_row(&reg.term_names[j], b, se, st, pv, b - crit * se, b + crit * se);
                     }
                     println!("{}", "-".repeat(78));
+                    if let (Some(su), Some(se_u), Some(rho)) = (
+                        this.e_results.get("sigma_u").and_then(Cell::as_number),
+                        this.e_results.get("sigma_e").and_then(Cell::as_number),
+                        this.e_results.get("rho").and_then(Cell::as_number),
+                    ) {
+                        println!("     sigma_u | {:>11}", coef_table::fmt_g(su, 10));
+                        println!("     sigma_e | {:>11}", coef_table::fmt_g(se_u, 10));
+                        println!("         rho | {:>11}   (fraction of variance due to u_i)", coef_table::fmt_g(rho, 10));
+                    }
+                    if let (Some(ff), Some(pf)) = (
+                        this.e_results.get("F_f").and_then(Cell::as_number),
+                        this.e_results.get("p_f").and_then(Cell::as_number),
+                    ) {
+                        let df_a = this.e_results.get("df_a").and_then(Cell::as_number).unwrap_or(0.0).round() as usize;
+                        println!("F test that all u_i=0: F({df_a}, {}) = {ff:.2}         Prob > F = {pf:.4}", reg.df_r);
+                    }
                 }
             });
             return Ok(());
@@ -786,6 +858,16 @@ impl Interpreter {
             None
         };
 
+        let panels_nested = if cluster_var.is_some() && (is_fe || is_re || is_cre) {
+            let nested = crate::xt::linear::are_keys_nested(&pkeys, &ckeys);
+            if !nested && (is_re || is_cre || !nonest) {
+                return Err(rc_err(498, "panels are not nested within clusters"));
+            }
+            nested
+        } else {
+            true
+        };
+
         let out = if is_be {
             fit_xtreg_be_engine(&y, &x, &pkeys, wls)?
         } else if is_fe {
@@ -799,7 +881,10 @@ impl Interpreter {
                     delta: self.resolve_xt_delta(),
                 }
             } else if eff_cluster_var.is_some() {
-                XtregFeVce::Cluster(&ckeys)
+                XtregFeVce::Cluster {
+                    keys: &ckeys,
+                    panels_nested,
+                }
             } else {
                 XtregFeVce::Conventional
             };
@@ -1862,6 +1947,27 @@ impl Interpreter {
                     coef_table::fmt_int_commas(n_g.max(0.0) as usize)
                 );
             }
+            if let (Some(g_min), Some(g_avg), Some(g_max)) = (
+                self.e_results.get("g_min").and_then(Cell::as_number),
+                self.e_results.get("g_avg").and_then(Cell::as_number),
+                self.e_results.get("g_max").and_then(Cell::as_number),
+            ) {
+                println!("{:<48}Obs per group:", "");
+                println!("{:<48}              min = {:>10}", "", coef_table::fmt_int_commas(g_min.round() as usize));
+                println!("{:<48}              avg = {:>10.1}", "", g_avg);
+                println!("{:<48}              max = {:>10}", "", coef_table::fmt_int_commas(g_max.round() as usize));
+            }
+            if let Some(chi2_v) = self.e_results.get("chi2").and_then(Cell::as_number) {
+                let df_m = self.e_results.get("df_m").and_then(Cell::as_number).unwrap_or(0.0).round() as usize;
+                let pv = self.e_results.get("p").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                println!("{:<48}Wald chi2({})      = {:>10.2}", "", df_m, chi2_v);
+                println!("{:<48}Prob > chi2       = {:>10.4}", "", pv);
+            } else if let Some(f_v) = self.e_results.get("F").and_then(Cell::as_number) {
+                let df_m = self.e_results.get("df_m").and_then(Cell::as_number).unwrap_or(0.0).round() as usize;
+                let pv = self.e_results.get("p").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                println!("{:<48}F({df_m}, {df_r})       = {:>10.2}", "", f_v);
+                println!("{:<48}Prob > F          = {:>10.4}", "", pv);
+            }
             if let Some(vt) = self
                 .e_results
                 .get("vcetype")
@@ -1884,7 +1990,9 @@ impl Interpreter {
                 let b = coefs[j];
                 let se = ses[j];
                 let st = if se > 0.0 && se.is_finite() { b / se } else { 0.0 };
-                let pv = if use_t {
+                let pv = if !st.is_finite() {
+                    f64::NAN
+                } else if use_t {
                     crate::regression::t_two_sided_p(st.abs(), df_r as f64)
                 } else {
                     2.0 * (1.0 - crate::regression::normal_cdf(st.abs()))
@@ -1892,6 +2000,18 @@ impl Interpreter {
                 print_coef_row(&pnames[j], b, se, st, pv, b - crit * se, b + crit * se);
             }
             println!("{}", "-".repeat(78));
+            if let Some(rho_ar) = self.e_results.get("rho_ar").and_then(Cell::as_number) {
+                println!("      rho_ar | {:>11}", coef_table::fmt_g(rho_ar, 10));
+            }
+            if let (Some(su), Some(se_u), Some(rho)) = (
+                self.e_results.get("sigma_u").and_then(Cell::as_number),
+                self.e_results.get("sigma_e").and_then(Cell::as_number),
+                self.e_results.get("rho").and_then(Cell::as_number),
+            ) {
+                println!("     sigma_u | {:>11}", coef_table::fmt_g(su, 10));
+                println!("     sigma_e | {:>11}", coef_table::fmt_g(se_u, 10));
+                println!("         rho | {:>11}", coef_table::fmt_g(rho, 10));
+            }
         }
         Ok(())
     }

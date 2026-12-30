@@ -373,7 +373,7 @@ test_that("review P0/P1/P2: dates, strict vce(), xtstreg, xtgls, xtdata, list, b
   expect_equal(manual_num(res, "XTUR_EXTRA_RC"), 103)
   expect_true(manual_num(res, "XTCOINT_WILD_NG") > 0)
   expect_equal(manual_num(res, "XTTOB_ROB_RC"), 198)
-  expect_equal(manual_num(res, "XTST_ROB_RC"), 198)
+  expect_equal(manual_num(res, "XTST_ROB_RC"), 0)
   expect_manual_num_approx(res, "ST_DOFF", 0.5, tol = 1e-9)
   expect_true(manual_num(res, "ST_MED_MIN") > 0)
   expect_true(manual_num(res, "ST_MARG_V11") > 0)

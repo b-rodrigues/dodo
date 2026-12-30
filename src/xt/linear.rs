@@ -1075,7 +1075,10 @@ pub fn fit_xtreg_be_engine(
 #[derive(Debug, Clone)]
 pub enum XtregFeVce<'a> {
     Conventional,
-    Cluster(&'a [PanelKey]),
+    Cluster {
+        keys: &'a [PanelKey],
+        panels_nested: bool,
+    },
     Dkraay {
         time_vals: &'a [f64],
         kernel: HacKernel,
@@ -1084,6 +1087,39 @@ pub enum XtregFeVce<'a> {
         opt_tuning: Option<f64>,
         delta: f64,
     },
+}
+
+/// Returns `true` iff every distinct key in `inner` maps to a single key in `outer`.
+pub fn are_keys_nested(inner: &[PanelKey], outer: &[PanelKey]) -> bool {
+    let mut map: HashMap<&PanelKey, &PanelKey> = HashMap::new();
+    for (i_key, o_key) in inner.iter().zip(outer.iter()) {
+        if let Some(&prev) = map.get(i_key) {
+            if prev != o_key {
+                return false;
+            }
+        } else {
+            map.insert(i_key, o_key);
+        }
+    }
+    true
+}
+
+/// Returns `true` iff every distinct integer level `0..n_levels` in `factor` maps to a single key in `outer`.
+fn are_factor_levels_nested(factor: &[usize], n_levels: usize, outer: &[PanelKey]) -> bool {
+    let mut map: Vec<Option<&PanelKey>> = vec![None; n_levels];
+    for (&lv, o_key) in factor.iter().zip(outer.iter()) {
+        if lv >= n_levels {
+            continue;
+        }
+        if let Some(prev) = map[lv] {
+            if prev != o_key {
+                return false;
+            }
+        } else {
+            map[lv] = Some(o_key);
+        }
+    }
+    true
 }
 
 pub fn fit_xtreg_fe_engine(
@@ -1403,12 +1439,31 @@ pub fn fit_xtreg_fe_engine(
 
     let (vcov, df_r, n_clust, hac_lag) = match vce {
         XtregFeVce::Conventional => (scale_mat(&xtx_inv, s2), df_r_conv, None, None),
-        XtregFeVce::Cluster(ckeys) => {
+        XtregFeVce::Cluster {
+            keys: ckeys,
+            panels_nested,
+        } => {
             let (meat, g) = cluster_meat(&x_tr, &resids, ckeys, &omitted);
             if g < 2 {
                 return Err("vce(cluster) requires at least 2 clusters".to_string());
             }
-            let scale = ((n.saturating_sub(1) as f64) / (n.saturating_sub(rank).max(1) as f64))
+            // Note: `rank` = `rank_s + 1` already includes the intercept `_cons`.
+            let panel_absorbed_dof = if !panels_nested {
+                n_g.saturating_sub(1)
+            } else {
+                0
+            };
+            let non_nested_absorb_dof: usize = if let Some((ef, el)) = extra_factors {
+                ef.iter()
+                    .zip(el.iter())
+                    .filter(|(f, &lv)| !are_factor_levels_nested(f, lv, ckeys))
+                    .map(|(_, &lv)| lv.saturating_sub(1))
+                    .sum()
+            } else {
+                0
+            };
+            let eff_k = rank + panel_absorbed_dof + non_nested_absorb_dof;
+            let scale = ((n.saturating_sub(1) as f64) / (n.saturating_sub(eff_k).max(1) as f64))
                 * ((g as f64) / ((g - 1) as f64));
             let v = sandwich_matrix(&xtx_inv, &meat, scale);
             (v, g - 1, Some(g), None)

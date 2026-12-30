@@ -298,7 +298,7 @@ pub(crate) struct XtAbsorbState {
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-struct XtEstState {
+pub(super) struct XtEstState {
     last_quadchk: Option<crate::xt::QuadchkSpec>,
     last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
     last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
@@ -370,7 +370,7 @@ pub(super) struct StoredEclass {
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
-    xt_state: XtEstState,
+    pub(super) xt_state: XtEstState,
 }
 
 #[derive(Debug, Clone)]

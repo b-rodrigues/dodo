@@ -1740,7 +1740,7 @@ impl SurvDist {
             "weibull" | "weib" | "wei" | "w" => Ok(Self::Weibull),
             "lognormal" | "lnorm" | "ln" => Ok(Self::Lognormal),
             "loglogistic" | "llogistic" | "llog" => Ok(Self::Loglogistic),
-            other => Err(format!("invalid distribution({other})")),
+            other => Err(crate::errors::rc_err(198, format!("invalid distribution({other})"))),
         }
     }
 
@@ -1844,6 +1844,8 @@ pub fn fit_xtstreg(
     aft: bool,
     method: IntMethod,
     n_quad: usize,
+    cluster_ids: Option<&[usize]>,
+    n_clust: usize,
 ) -> Result<XtstregResult, String> {
     let p_x = x_mat[0].len();
     let has_aux = dist != SurvDist::Exponential;
@@ -1889,7 +1891,7 @@ pub fn fit_xtstreg(
         scales_s.push(1.0);
     }
     scales_s.push(1.0);
-    let (raw_theta, nh, ll, _ads, conv) = optimize_1d_re(
+    let (raw_theta, nh, ll, adapts, conv) = optimize_1d_re(
         panels.len(),
         &init,
         &scales_s,
@@ -1915,7 +1917,40 @@ pub fn fit_xtstreg(
             s
         },
     );
-    let raw_v = safe_invert_sym(&nh)?;
+    let oim_raw_v = safe_invert_sym(&nh)?;
+    let raw_v = if let Some(cids) = cluster_ids {
+        if n_clust < 2 {
+            return Err(crate::errors::rc_err(
+                498,
+                "insufficient clusters to compute robust variance",
+            ));
+        }
+        let mut pscores = Vec::with_capacity(panels.len());
+        for pi in 0..panels.len() {
+            let ad_one = [adapts[pi]];
+            pscores.push(fd_grad(
+                &|th| {
+                    let aux = if has_aux { th[p_x] } else { 0.0 };
+                    let su = (0.5 * th[ls2_idx].clamp(-12.0, 10.0)).exp();
+                    eval_panels_1d_ll(1, &rule, method, &ad_one, |_, u| {
+                        let u_val = su * u;
+                        panels[pi]
+                            .iter()
+                            .map(|&row| {
+                                let eta: f64 = off[row]
+                                    + (0..p_x).map(|j| x_mat[row][j] * th[j]).sum::<f64>();
+                                surv_obs_ll(dist, aft, t_vec[row], d_vec[row], eta + u_val, aux)
+                            })
+                            .sum()
+                    })
+                },
+                &raw_theta,
+            ));
+        }
+        cluster_sandwich(&oim_raw_v, &pscores, cids, n_clust)
+    } else {
+        oim_raw_v
+    };
     let map_nat = |th: &[f64]| -> Vec<f64> {
         let mut out = th[..ls2_idx].to_vec();
         out.push(th[ls2_idx].exp());

@@ -783,7 +783,7 @@ impl IntMethod {
             "mvaghermite" | "mvag" | "mv" => Ok(Self::Mvaghermite),
             "aghermite" | "agh" | "ag" => Ok(Self::Aghermite),
             "ghermite" | "gh" => Ok(Self::Ghermite),
-            other => Err(format!("invalid intmethod({other})")),
+            other => Err(crate::errors::rc_err(198, format!("invalid intmethod({other})"))),
         }
     }
 

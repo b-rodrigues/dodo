@@ -63,6 +63,8 @@ pub(in crate::interpreter) struct XtNonlinearMeta {
     pub phi: f64,
     pub nmp: bool,
     pub vcetype: String,
+    #[serde(default)]
+    pub clustvar: Option<String>,
     pub df_pear: usize,
     pub pearson_chi2: f64,
     pub deviance: f64,
@@ -755,7 +757,7 @@ impl Interpreter {
                 let cv = if meta.vcetype.is_empty() {
                     None
                 } else {
-                    Some(meta.ivar.as_str())
+                    meta.clustvar.as_deref().or(Some(meta.ivar.as_str()))
                 };
                 let off_disp = meta.offset_name.as_ref().map(|v| {
                     if meta.offset_is_log && !v.starts_with("ln(") {
@@ -1043,6 +1045,11 @@ impl Interpreter {
             phi: res.phi,
             nmp,
             vcetype: vcetype_s.clone(),
+            clustvar: if robust {
+                clust_var_opt.clone().or_else(|| Some(panel_var.clone()))
+            } else {
+                None
+            },
             df_pear: res.df_pear,
             pearson_chi2: res.pearson_chi2,
             deviance: res.deviance,
@@ -1087,7 +1094,11 @@ impl Interpreter {
                 "Coefficient"
             };
             let vt = if robust { Some(vcetype_s.as_str()) } else { None };
-            let cv = if robust { Some(panel_var.as_str()) } else { None };
+            let cv = if robust {
+                meta.clustvar.as_deref().or(Some(panel_var.as_str()))
+            } else {
+                None
+            };
             let off_disp = offset_var.as_ref().map(|v| {
                 if offset_is_log && !v.starts_with("ln(") {
                     format!("ln({v})")
@@ -1445,7 +1456,9 @@ impl Interpreter {
                 let col_hdr = if is_or { "Odds ratio" } else { "Coefficient" };
                 let vt = if meta.vcetype.is_empty() { None } else { Some(meta.vcetype.as_str()) };
                 let cv = if vt.is_some() {
-                    self.e_results.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                    meta.clustvar.as_deref().or_else(|| {
+                        self.e_results.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                    })
                 } else {
                     None
                 };
@@ -1731,6 +1744,25 @@ impl Interpreter {
             fitted
                 .extra_e
                 .insert("converged".to_string(), Cell::Number(1.0));
+            let is_rob = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
+            let eff_clust = match &vce {
+                VceMode::Cluster(cv) => Some(cv.clone()),
+                VceMode::Robust => Some(ivar.clone()),
+                _ => None,
+            };
+            if is_rob {
+                let nc = fitted.n_clust.unwrap_or(n_g);
+                fitted.n_clust = Some(nc);
+                fitted.extra_e.insert(
+                    "vce".to_string(),
+                    Cell::String(if matches!(vce, VceMode::Cluster(_)) { "cluster" } else { "robust" }.to_string()),
+                );
+                fitted.extra_e.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+                if let Some(ref cv) = eff_clust {
+                    fitted.extra_e.insert("clustvar".to_string(), Cell::String(cv.clone()));
+                }
+                fitted.extra_e.insert("N_clust".to_string(), Cell::Number(nc as f64));
+            }
             let ll_v = fitted.ll.unwrap_or(0.0);
             let chi2_v = fitted.chi2.unwrap_or(0.0);
             let p_v = chi2_sf(chi2_v, fitted.df_m.max(1) as f64);
@@ -1769,15 +1801,27 @@ impl Interpreter {
                     "",
                     coef_table::fmt_int_commas(g_max)
                 );
-                println!(
-                    "{:<48}LR chi2({})        = {:>10.2}",
-                    "", fitted.df_m, chi2_v
-                );
-                println!(
-                    "{:<48}Prob > chi2       = {:>10.4}",
-                    format!("Log likelihood = {ll_v:.4}"),
-                    p_v
-                );
+                if is_rob {
+                    println!(
+                        "{:<48}Wald chi2({})      = {:>10.2}",
+                        "", fitted.df_m, chi2_v
+                    );
+                    println!(
+                        "{:<48}Prob > chi2       = {:>10.4}",
+                        format!("Log pseudolikelihood = {ll_v:.4}"),
+                        p_v
+                    );
+                } else {
+                    println!(
+                        "{:<48}LR chi2({})        = {:>10.2}",
+                        "", fitted.df_m, chi2_v
+                    );
+                    println!(
+                        "{:<48}Prob > chi2       = {:>10.4}",
+                        format!("Log likelihood = {ll_v:.4}"),
+                        p_v
+                    );
+                }
                 print_xt_nl_coef_table(
                     self.dataset.as_ref(),
                     &fitted.depvar_name,
@@ -1785,8 +1829,8 @@ impl Interpreter {
                     &fitted.coefs,
                     &fitted.ses,
                     if show_or { "Odds ratio" } else { "Coefficient" },
-                    None,
-                    None,
+                    if is_rob { Some("Robust") } else { None },
+                    eff_clust.as_deref(),
                     level_opt.unwrap_or(self.level),
                     show_or,
                     false,
@@ -1847,7 +1891,8 @@ impl Interpreter {
                 alpha: 0.0,
                 phi: 1.0,
                 nmp: false,
-                vcetype: String::new(),
+                vcetype: if is_rob { "Robust".to_string() } else { String::new() },
+                clustvar: eff_clust,
                 df_pear: 0,
                 pearson_chi2: 0.0,
                 deviance: 0.0,
@@ -2160,7 +2205,7 @@ impl Interpreter {
         if let Some(nc) = n_clust_opt {
             extra_e.insert("N_clust".to_string(), Cell::Number(nc as f64));
             extra_e.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
-            extra_e.insert("clustvar".to_string(), Cell::String(clust_var_str));
+            extra_e.insert("clustvar".to_string(), Cell::String(clust_var_str.clone()));
             extra_e.insert(
                 "vce".to_string(),
                 Cell::String(if matches!(vce, VceMode::Cluster(_)) { "cluster" } else { "robust" }.to_string()),
@@ -2286,6 +2331,7 @@ impl Interpreter {
             phi: 1.0,
             nmp: false,
             vcetype: if robust { "Robust".to_string() } else { String::new() },
+            clustvar: if robust { Some(clust_var_str) } else { None },
             df_pear: 0,
             pearson_chi2: 0.0,
             deviance: 0.0,
@@ -2587,6 +2633,7 @@ impl Interpreter {
             phi: 1.0,
             nmp: false,
             vcetype: if robust { "Robust".to_string() } else { String::new() },
+            clustvar: if robust { Some(clust_var_str.clone()) } else { None },
             df_pear: 0,
             pearson_chi2: 0.0,
             deviance: 0.0,
@@ -2611,15 +2658,6 @@ impl Interpreter {
             sigma2_u: res.sigma2_u,
             sigma2_u_se: res.sigma2_u_se,
         };
-
-        if !quiet {
-            if !nolog {
-                for &(it, llv) in &res.iter_log {
-                    println!("Iteration {it}:   Log likelihood = {llv:.4}");
-                }
-            }
-            self.print_xt_ordered_output(&meta, show_or, level_opt.unwrap_or(self.level));
-        }
 
         let kind = match link {
             OrderedLink::Logit => ModelKind::Ologit,
@@ -2733,8 +2771,16 @@ impl Interpreter {
             orig_coefs: res.coefs,
             orig_raw_theta: res.raw_theta,
         });
-        self.last_xt_nonlinear = Some(meta);
+        self.last_xt_nonlinear = Some(meta.clone());
         self.last_regression = Some(fitted);
+        if !quiet {
+            if !nolog {
+                for &(it, llv) in &res.iter_log {
+                    println!("Iteration {it}:   Log likelihood = {llv:.4}");
+                }
+            }
+            self.print_xt_ordered_output(&meta, show_or, eff_level_ord);
+        }
         Ok(())
     }
 
@@ -2820,7 +2866,9 @@ impl Interpreter {
             if meta.vcetype.is_empty() {
                 None
             } else {
-                self.e_results.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                meta.clustvar.as_deref().or_else(|| {
+                    self.e_results.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                })
             },
             level,
             show_or && is_logit,

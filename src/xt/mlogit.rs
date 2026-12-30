@@ -30,7 +30,7 @@ impl XtmlogitCov {
             "shared" | "sha" => Ok(Self::Shared),
             "identity" | "id" | "iden" => Ok(Self::Identity),
             "exchangeable" | "exc" | "exch" => Ok(Self::Exchangeable),
-            other => Err(format!("invalid covariance({other})")),
+            other => Err(crate::errors::rc_err(198, format!("invalid covariance({other})"))),
         }
     }
 

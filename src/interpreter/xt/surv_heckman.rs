@@ -57,6 +57,12 @@ pub(in crate::interpreter) struct XtstregMeta {
     pub intmethod: IntMethod,
     pub n_quad: usize,
     pub converged: bool,
+    #[serde(default)]
+    pub vcetype: String,
+    #[serde(default)]
+    pub clustvar: Option<String>,
+    #[serde(default)]
+    pub n_clust: Option<usize>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -435,10 +441,6 @@ fn infer_st_var_names(ds: &Dataset) -> (String, String) {
     }
     let fail_out = if !fail_bt.is_empty() {
         fail_bt
-    } else if !fail_v.is_empty() && fail_v != "_d" {
-        fail_v
-    } else if let Some(v) = ds.variables.iter().find(|v| v.name == "infect" || v.name == "fail" || v.name == "died") {
-        v.name.clone()
     } else if !fail_v.is_empty() {
         fail_v
     } else {
@@ -446,10 +448,6 @@ fn infer_st_var_names(ds: &Dataset) -> (String, String) {
     };
     let time_out = if !time_bt.is_empty() {
         time_bt
-    } else if !time_v.is_empty() && time_v != "_t" {
-        time_v
-    } else if let Some(v) = ds.variables.iter().find(|v| v.name == "time" || v.name == "t") {
-        v.name.clone()
     } else if !time_v.is_empty() {
         time_v
     } else {
@@ -533,8 +531,11 @@ impl Interpreter {
         let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.accept_value(&["startgrid"]);
         opts.finish()?;
-        if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
-            return Err(rc_err(198, "vce(robust)/vce(cluster) not allowed with xtstreg"));
+        match &vce {
+            VceMode::Oim | VceMode::Robust | VceMode::Cluster(_) => {}
+            _ => {
+                return Err(rc_err(198, "specified vce() option not allowed with xtstreg"));
+            }
         }
 
         let (main_no_w, _w) = split_weight_clause(main_raw)?;
@@ -546,7 +547,13 @@ impl Interpreter {
             if active_cmd2 != "xtstreg" {
                 return Err(rc_err(301, "last estimates not found"));
             }
-            if aft_flag || noconstant || intm_raw.is_some() || intpts_raw.is_some() || off_raw.is_some() {
+            if aft_flag
+                || noconstant
+                || intm_raw.is_some()
+                || intpts_raw.is_some()
+                || off_raw.is_some()
+                || matches!(vce, VceMode::Robust | VceMode::Cluster(_))
+            {
                 return Err(rc_err(198, "estimation options not allowed on replay"));
             }
             let meta = self.last_xtstreg.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
@@ -601,6 +608,16 @@ impl Interpreter {
                 }
             });
             let pcol = ds.column_index(&ivar)?;
+            let use_rob = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
+            let cl_col = match &vce {
+                VceMode::Cluster(cv) => Some(ds.column_index(cv)?),
+                _ => None,
+            };
+            let clustvar_opt = match &vce {
+                VceMode::Cluster(cv) => Some(cv.clone()),
+                VceMode::Robust => Some(ivar.clone()),
+                _ => None,
+            };
             let off_col = match off_raw {
                 Some(ref ov) => Some(ds.column_index(ov)?),
                 None => None,
@@ -625,6 +642,9 @@ impl Interpreter {
                 let t0v = t0_col.and_then(|c| cells.get(c)).and_then(Cell::as_number).unwrap_or(0.0);
                 if cells.get(d_col).and_then(Cell::as_number).is_none() { continue; }
                 let Some(pk) = cells.get(pcol).and_then(PanelKey::from_cell) else { continue; };
+                if let Some(cc) = cl_col {
+                    if cells.get(cc).and_then(PanelKey::from_cell).is_none() { continue; }
+                }
                 if eval_x_sh(&terms, cells, has_cons, &[]).is_none() { continue; }
                 let sid = st_id_col.and_then(|c| cells.get(c)).and_then(PanelKey::from_cell);
                 subj_spells.entry((pk.clone(), sid)).or_default().push((t0v, tv));
@@ -667,12 +687,30 @@ impl Interpreter {
                 }
                 panels_loc.push(pl);
             }
+            let (cl_ids, n_cl_val) = if use_rob {
+                Self::build_nested_panel_clusters(ds, &pmap, cl_col)?
+            } else {
+                (Vec::new(), 0)
+            };
             let n_obs = t_vec.len();
             let n_groups = panels_loc.len();
             let g_min = panels_loc.iter().map(|g| g.len()).min().unwrap_or(0);
             let g_max = panels_loc.iter().map(|g| g.len()).max().unwrap_or(0);
             let g_avg = n_obs as f64 / n_groups as f64;
-            let res = fit_xtstreg(&panels_loc, &t_vec, &d_vec, &x_mat, &off_vec, has_cons, dist, aft, intmethod, n_quad)?;
+            let res = fit_xtstreg(
+                &panels_loc,
+                &t_vec,
+                &d_vec,
+                &x_mat,
+                &off_vec,
+                has_cons,
+                dist,
+                aft,
+                intmethod,
+                n_quad,
+                if use_rob { Some(&cl_ids) } else { None },
+                n_cl_val,
+            )?;
             XtstregMeta {
                 dist, aft, ivar, fail_var, time_var, term_names, terms, noconstant,
                 offset_col: off_col, offset_is_log: false,
@@ -683,6 +721,9 @@ impl Interpreter {
                 ll: res.ll, ll_c: res.ll_c, chi2: res.chi2, df_m: res.df_m,
                 p_val: res.p_val, chi2_c: res.chi2_c, p_c: res.p_c,
                 intmethod, n_quad, converged: res.converged,
+                vcetype: if use_rob { "Robust".to_string() } else { String::new() },
+                clustvar: clustvar_opt,
+                n_clust: if use_rob { Some(n_cl_val) } else { None },
             }
         };
 
@@ -709,7 +750,17 @@ impl Interpreter {
         e_map.insert("df_m".to_string(), Cell::Number(meta.df_m as f64));
         e_map.insert("n_quad".to_string(), Cell::Number(meta.n_quad as f64));
         e_map.insert("converged".to_string(), Cell::Number(if meta.converged { 1.0 } else { 0.0 }));
-        e_map.insert("vce".to_string(), Cell::String("oim".to_string()));
+        if let (Some(nc), Some(ref cv)) = (meta.n_clust, &meta.clustvar) {
+            e_map.insert(
+                "vce".to_string(),
+                Cell::String(if matches!(vce, VceMode::Cluster(_)) { "cluster" } else { "robust" }.to_string()),
+            );
+            e_map.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
+            e_map.insert("clustvar".to_string(), Cell::String(cv.clone()));
+            e_map.insert("N_clust".to_string(), Cell::Number(nc as f64));
+        } else {
+            e_map.insert("vce".to_string(), Cell::String("oim".to_string()));
+        }
         e_map.insert("ll".to_string(), Cell::Number(meta.ll));
         e_map.insert("ll_c".to_string(), Cell::Number(meta.ll_c));
         e_map.insert("chi2".to_string(), Cell::Number(meta.chi2));
@@ -747,7 +798,7 @@ impl Interpreter {
             df_r: 0, df_a: None, absvar: None,
             mss: 0.0, rss: 0.0, r2: 0.0, r2_a: 0.0, rmse: 0.0, f_stat: None,
             ll: Some(meta.ll), ll_0: Some(meta.ll_c), chi2: Some(meta.chi2), r2_p: None,
-            rank: k_tot, vce: VceMode::Oim, n_clust: None,
+            rank: k_tot, vce, n_clust: meta.n_clust,
             offset_col: meta.offset_col, offset_is_log: meta.offset_is_log,
             categories: Vec::new(), base_outcome: None, extra_e: e_map.clone(),
         };
@@ -789,9 +840,16 @@ impl Interpreter {
         println!("{:<48}              max = {:>10}", "", meta.g_max);
         println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
         println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
-        println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
+        let ll_lbl = if meta.vcetype.is_empty() { "Log likelihood" } else { "Log pseudolikelihood" };
+        println!("{:<48}Prob > chi2       = {:>10.4}", format!("{ll_lbl} = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
+        if let (Some(nc), Some(ref cv)) = (meta.n_clust, &meta.clustvar) {
+            println!("{:>78}", format!("(Std. err. adjusted for {nc} clusters in {cv})"));
+        }
         let line = "-".repeat(78);
         println!("{line}");
+        if !meta.vcetype.is_empty() {
+            println!("{:>12} | {:>11} {:>10}", "", "", meta.vcetype);
+        }
         let est_hdr = if show_hr { "Haz. ratio" } else if show_tr { "Time ratio" } else { "Coefficient" };
         println!("{:>12} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]", "_t", est_hdr, "Std. err.", "z", "P>|z|");
         println!("{:-<13}+{:-<64}", "", "");
@@ -830,10 +888,12 @@ impl Interpreter {
             println!("Note: Estimates are transformed only in the first equation to hazard ratios.");
             println!("Note: _cons estimates baseline hazard (conditional on zero random effects).");
         }
-        println!(
-            "LR test vs. {} model: chibar2(01) = {:.2}   Prob >= chibar2 = {:.4}",
-            meta.dist.display_name(), meta.chi2_c, meta.p_c
-        );
+        if meta.vcetype.is_empty() {
+            println!(
+                "LR test vs. {} model: chibar2(01) = {:.2}   Prob >= chibar2 = {:.4}",
+                meta.dist.display_name(), meta.chi2_c, meta.p_c
+            );
+        }
     }
 
     pub(in crate::interpreter) fn exec_xtstreg_predict(&mut self, rest: &str) -> Result<bool, String> {

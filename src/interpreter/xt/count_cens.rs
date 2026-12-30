@@ -407,13 +407,7 @@ impl Interpreter {
                 build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level, if irr { p_x } else { 0 }),
             );
             if !quiet {
-                let title = if meta.model == "fe" {
-                    "Conditional FE negative binomial regression"
-                } else {
-                    "Random-effects negative binomial regression"
-                };
-                println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
-                print_cc_coef_rows(self.dataset.as_ref(), &meta.depvar, &meta.term_names, &meta.theta_full, &meta.ses_full, if irr { Some("IRR") } else { None }, eff_level, meta.offset_name.as_deref(), meta.offset_is_log, &[]);
+                self.print_xtnbreg_output(&meta, eff_level, irr);
             }
             return Ok(());
         }
@@ -479,7 +473,7 @@ impl Interpreter {
             .as_ref()
             .map(|o| if off_is_log { format!("ln({o})") } else { o.clone() });
 
-        let (meta, res_r, res_s, res_ln_r, res_ln_s, res_ln_r_se, res_ln_s_se) = {
+        let (meta, res_r, res_s, _res_ln_r, _res_ln_s, _res_ln_r_se, _res_ln_s_se) = {
             let ds = self
                 .dataset
                 .as_ref()
@@ -719,51 +713,65 @@ impl Interpreter {
         self.last_xt_count_cens = Some(meta.clone());
 
         if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_nb / 100.0));
-            let title = if meta.model == "fe" {
-                "Conditional FE negative binomial regression"
-            } else {
-                "Random-effects negative binomial regression"
-            };
-            println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
-            println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
-            if meta.model == "re" {
-                println!("{:<48}Obs per group:", "Random effects u_i ~ Beta");
-            } else {
-                println!("{:<48}Obs per group:", "");
-            }
-            println!("{:<48}              min = {:>10}", "", meta.g_min);
-            println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
-            println!("{:<48}              max = {:>10}", "", meta.g_max);
-            println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
-            println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
-            let mut extra = Vec::new();
-            if meta.model == "re" {
-                extra.push(("/ln_r", res_ln_r, res_ln_r_se, None, None, res_ln_r - zc * res_ln_r_se, res_ln_r + zc * res_ln_r_se));
-                extra.push(("/ln_s", res_ln_s, res_ln_s_se, None, None, res_ln_s - zc * res_ln_s_se, res_ln_s + zc * res_ln_s_se));
-                extra.push(("r", res_r, res_r * res_ln_r_se, None, None, (res_ln_r - zc * res_ln_r_se).exp(), (res_ln_r + zc * res_ln_r_se).exp()));
-                extra.push(("s", res_s, res_s * res_ln_s_se, None, None, (res_ln_s - zc * res_ln_s_se).exp(), (res_ln_s + zc * res_ln_s_se).exp()));
-            }
-            print_cc_coef_rows(
-                self.dataset.as_ref(),
-                &meta.depvar,
-                &meta.term_names,
-                &meta.theta_full,
-                &meta.ses_full,
-                if irr { Some("IRR") } else { None },
-                eff_level_nb,
-                meta.offset_name.as_deref(),
-                meta.offset_is_log,
-                &extra,
-            );
-            if meta.model == "re" {
-                println!(
-                    "LR test vs. pooled: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}",
-                    meta.chi2_c, meta.p_c
-                );
-            }
+            self.print_xtnbreg_output(&meta, eff_level_nb, irr);
         }
         Ok(())
+    }
+
+    fn print_xtnbreg_output(&self, meta: &XtCountCensMeta, eff_level: f64, irr: bool) {
+        let p_x = meta.term_names.len();
+        let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level / 100.0));
+        let title = if meta.model == "fe" {
+            "Conditional FE negative binomial regression"
+        } else {
+            "Random-effects negative binomial regression"
+        };
+        println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
+        println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
+        if meta.model == "re" {
+            println!("{:<48}Obs per group:", "Random effects u_i ~ Beta");
+        } else {
+            println!("{:<48}Obs per group:", "");
+        }
+        println!("{:<48}              min = {:>10}", "", meta.g_min);
+        println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
+        println!("{:<48}              max = {:>10}", "", meta.g_max);
+        println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
+        println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
+        let mut extra = Vec::new();
+        if meta.model == "re" {
+            if let (Some(&ln_r), Some(&ln_s), Some(&ln_r_se), Some(&ln_s_se)) = (
+                meta.theta_full.get(p_x),
+                meta.theta_full.get(p_x + 1),
+                meta.ses_full.get(p_x),
+                meta.ses_full.get(p_x + 1),
+            ) {
+                let r = ln_r.exp();
+                let s = ln_s.exp();
+                extra.push(("/ln_r", ln_r, ln_r_se, None, None, ln_r - zc * ln_r_se, ln_r + zc * ln_r_se));
+                extra.push(("/ln_s", ln_s, ln_s_se, None, None, ln_s - zc * ln_s_se, ln_s + zc * ln_s_se));
+                extra.push(("r", r, r * ln_r_se, None, None, (ln_r - zc * ln_r_se).exp(), (ln_r + zc * ln_r_se).exp()));
+                extra.push(("s", s, s * ln_s_se, None, None, (ln_s - zc * ln_s_se).exp(), (ln_s + zc * ln_s_se).exp()));
+            }
+        }
+        print_cc_coef_rows(
+            self.dataset.as_ref(),
+            &meta.depvar,
+            &meta.term_names,
+            &meta.theta_full,
+            &meta.ses_full,
+            if irr { Some("IRR") } else { None },
+            eff_level,
+            meta.offset_name.as_deref(),
+            meta.offset_is_log,
+            &extra,
+        );
+        if meta.model == "re" {
+            println!(
+                "LR test vs. pooled: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}",
+                meta.chi2_c, meta.p_c
+            );
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -842,13 +850,7 @@ impl Interpreter {
                 build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level, if show_irr { p_x } else { 0 }),
             );
             if !quiet {
-                let title = if meta.model == "fe" {
-                    "Conditional fixed-effects Poisson regression"
-                } else {
-                    "Random-effects Poisson regression"
-                };
-                println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
-                print_cc_coef_rows(self.dataset.as_ref(), &meta.depvar, &meta.term_names, &meta.theta_full, &meta.ses_full, if show_irr { Some("IRR") } else { None }, eff_level, meta.offset_name.as_deref(), meta.offset_is_log, &[]);
+                self.print_xtpoisson_output(&meta, eff_level, show_irr);
             }
             return Ok(());
         }
@@ -916,7 +918,7 @@ impl Interpreter {
                 Some(ref s) => s.trim().parse::<usize>().map_err(|_| rc_err(198, format!("invalid intpoints({s})")))?.max(2),
                 None => 12,
             };
-            let (meta, lnsig2u, lnsig2u_se, n_clust_opt, clust_var_opt) = {
+            let (meta, _lnsig2u, _lnsig2u_se, n_clust_opt, clust_var_opt) = {
                 let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
                 let dep_col = ds.column_index(&depvar_name)?;
                 let depvar = ds.variables[dep_col].name.clone();
@@ -1123,31 +1125,13 @@ impl Interpreter {
             });
             self.last_xt_count_cens = Some(meta.clone());
             if !quiet {
-                let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_pn / 100.0));
-                println!("{:<48}Number of obs     = {:>10}", "Random-effects Poisson regression", coef_table::fmt_int_commas(meta.n_obs));
-                println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
-                println!("{:<48}Obs per group:", "Random effects u_i ~ Gaussian");
-                println!("{:<48}              min = {:>10}", "", meta.g_min);
-                println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
-                println!("{:<48}              max = {:>10}", "", meta.g_max);
-                println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
-                println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
-                println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
-                if let (Some(nc), Some(ref cv)) = (n_clust_opt, &clust_var_opt) {
-                    println!("{:>78}", format!("(Std. err. adjusted for {nc} clusters in {cv})"));
-                }
-                let extra = vec![
-                    ("/lnsig2u", lnsig2u, lnsig2u_se, None, None, lnsig2u - zc * lnsig2u_se, lnsig2u + zc * lnsig2u_se),
-                    ("sigma_u", meta.sigma_u, 0.5 * meta.sigma_u * lnsig2u_se, None, None, (0.5 * (lnsig2u - zc * lnsig2u_se)).exp(), (0.5 * (lnsig2u + zc * lnsig2u_se)).exp()),
-                ];
-                print_cc_coef_rows(self.dataset.as_ref(), &meta.depvar, &meta.term_names, &meta.theta_full, &meta.ses_full, if show_irr { Some("IRR") } else { None }, eff_level_pn, meta.offset_name.as_deref(), meta.offset_is_log, &extra);
-                println!("LR test of sigma_u=0: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}", meta.chi2_c, meta.p_c);
+                self.print_xtpoisson_output(&meta, eff_level_pn, show_irr);
             }
             return Ok(());
         }
 
         // Default RE Gamma or FE using existing verified fit_xtpoisson_re / fit_xtpoisson_fe
-        let (fitted, n_g, g_min, g_avg, g_max, p_val, ll_c, chi2_c, p_c, alpha_v, lna_v, lna_se) = {
+        let (fitted, n_g, g_min, g_avg, g_max, p_val, ll_c, chi2_c, p_c, _alpha_v, _lna_v, _lna_se) = {
             let dataset = self.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
             let depvar_col = dataset.column_index(&depvar_name)?;
             let group_col = dataset.column_index(&ivar)?;
@@ -1203,7 +1187,7 @@ impl Interpreter {
             ivar: ivar.clone(),
             term_names: bare_terms.clone(),
             terms: fitted.terms.clone(),
-            noconstant,
+            noconstant: is_fe || noconstant,
             offset_col: fitted.offset_col,
             offset_is_log: fitted.offset_is_log,
             offset_name: off_label,
@@ -1224,52 +1208,6 @@ impl Interpreter {
             intmethod: IntMethod::Mvaghermite, n_quad: 0, converged: true,
         };
         let eff_level_pg = level_opt.unwrap_or(self.level);
-        if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_pg / 100.0));
-            let title = if is_fe {
-                "Conditional fixed-effects Poisson regression"
-            } else {
-                "Random-effects Poisson regression"
-            };
-            println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(fitted.n_obs));
-            println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {ivar}"), coef_table::fmt_int_commas(n_g));
-            if !is_fe {
-                println!("{:<48}Obs per group:", "Random effects u_i ~ Gamma");
-            } else {
-                println!("{:<48}Obs per group:", "");
-            }
-            println!("{:<48}              min = {:>10}", "", g_min);
-            println!("{:<48}              avg = {:>10.1}", "", g_avg);
-            println!("{:<48}              max = {:>10}", "", g_max);
-            println!("{:<48}Wald chi2({})      = {:>10.2}", "", fitted.df_m, fitted.chi2.unwrap_or(0.0));
-            println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)), p_val);
-            if let (Some(nc), Some(cv)) = (
-                fitted.n_clust,
-                fitted.extra_e.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }),
-            ) {
-                println!("{:>78}", format!("(Std. err. adjusted for {nc} clusters in {cv})"));
-            }
-            let mut extra = Vec::new();
-            if !is_fe && lna_v.is_finite() {
-                extra.push(("/lnalpha", lna_v, lna_se, None, None, lna_v - zc * lna_se, lna_v + zc * lna_se));
-                extra.push(("alpha", alpha_v, alpha_v * lna_se, None, None, (lna_v - zc * lna_se).exp(), (lna_v + zc * lna_se).exp()));
-            }
-            print_cc_coef_rows(
-                self.dataset.as_ref(),
-                &fitted.depvar_name,
-                &bare_terms,
-                &fitted.coefs,
-                &fitted.ses,
-                if show_irr { Some("IRR") } else { None },
-                eff_level_pg,
-                meta.offset_name.as_deref(),
-                meta.offset_is_log,
-                &extra,
-            );
-            if !is_fe {
-                println!("LR test of alpha=0: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}", chi2_c, p_c);
-            }
-        }
         let e_res_saved = fitted.to_e_results();
         let b_map_saved = fitted.coef_map();
         let se_map_saved = fitted.se_map();
@@ -1280,8 +1218,79 @@ impl Interpreter {
         self.se_coefs = Some(se_map_saved);
         self.r_results.insert("level".to_string(), Cell::Number(eff_level_pg));
         self.r_matrices.insert("table".to_string(), r_tab_saved);
-        self.last_xt_count_cens = Some(meta);
+        self.last_xt_count_cens = Some(meta.clone());
+        if !quiet {
+            self.print_xtpoisson_output(&meta, eff_level_pg, show_irr);
+        }
         Ok(())
+    }
+
+    fn print_xtpoisson_output(&self, meta: &XtCountCensMeta, eff_level: f64, show_irr: bool) {
+        let p_x = meta.term_names.len();
+        let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level / 100.0));
+        let is_fe = meta.model == "fe";
+        let is_normal = !is_fe && meta.n_quad > 0;
+        let title = if is_fe {
+            "Conditional fixed-effects Poisson regression"
+        } else {
+            "Random-effects Poisson regression"
+        };
+        println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
+        println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
+        if is_normal {
+            println!("{:<48}Obs per group:", "Random effects u_i ~ Gaussian");
+        } else if !is_fe {
+            println!("{:<48}Obs per group:", "Random effects u_i ~ Gamma");
+        } else {
+            println!("{:<48}Obs per group:", "");
+        }
+        println!("{:<48}              min = {:>10}", "", meta.g_min);
+        println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
+        println!("{:<48}              max = {:>10}", "", meta.g_max);
+        if is_normal {
+            println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
+        }
+        println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
+        println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
+        let n_clust_opt = self.e_results.get("N_clust").and_then(Cell::as_number).map(|v| v.round() as usize);
+        let clust_var_opt = self.e_results.get("clustvar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None });
+        if let (Some(nc), Some(cv)) = (n_clust_opt, clust_var_opt) {
+            println!("{:>78}", format!("(Std. err. adjusted for {nc} clusters in {cv})"));
+        }
+        let mut extra = Vec::new();
+        if is_normal {
+            if let (Some(&lnsig2u), Some(&lnsig2u_se)) = (meta.theta_full.get(p_x), meta.ses_full.get(p_x)) {
+                if lnsig2u.is_finite() {
+                    extra.push(("/lnsig2u", lnsig2u, lnsig2u_se, None, None, lnsig2u - zc * lnsig2u_se, lnsig2u + zc * lnsig2u_se));
+                    extra.push(("sigma_u", meta.sigma_u, 0.5 * meta.sigma_u * lnsig2u_se, None, None, (0.5 * (lnsig2u - zc * lnsig2u_se)).exp(), (0.5 * (lnsig2u + zc * lnsig2u_se)).exp()));
+                }
+            }
+        } else if !is_fe {
+            if let (Some(&lna_v), Some(&lna_se)) = (meta.theta_full.get(p_x), meta.ses_full.get(p_x)) {
+                if lna_v.is_finite() {
+                    let alpha_v = lna_v.exp();
+                    extra.push(("/lnalpha", lna_v, lna_se, None, None, lna_v - zc * lna_se, lna_v + zc * lna_se));
+                    extra.push(("alpha", alpha_v, alpha_v * lna_se, None, None, (lna_v - zc * lna_se).exp(), (lna_v + zc * lna_se).exp()));
+                }
+            }
+        }
+        print_cc_coef_rows(
+            self.dataset.as_ref(),
+            &meta.depvar,
+            &meta.term_names,
+            &meta.theta_full,
+            &meta.ses_full,
+            if show_irr { Some("IRR") } else { None },
+            eff_level,
+            meta.offset_name.as_deref(),
+            meta.offset_is_log,
+            &extra,
+        );
+        if is_normal {
+            println!("LR test of sigma_u=0: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}", meta.chi2_c, meta.p_c);
+        } else if !is_fe {
+            println!("LR test of alpha=0: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}", meta.chi2_c, meta.p_c);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1732,8 +1741,28 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed in predict")));
             }
         }
-        if stat == "pr0" && (!matches!(meta.cmd.as_str(), "xtnbreg" | "xtpoisson") || meta.model != "re") {
+        let is_count = matches!(meta.cmd.as_str(), "xtnbreg" | "xtpoisson");
+        let is_cens = matches!(meta.cmd.as_str(), "xttobit" | "xtintreg");
+        if is_count && matches!(stat.as_str(), "pr" | "e" | "ystar" | "stdf") {
+            return Err(rc_err(198, format!("option {stat} not allowed after {}", meta.cmd)));
+        }
+        if is_cens && matches!(stat.as_str(), "nu0" | "iru0" | "pr0" | "n") {
+            return Err(rc_err(198, format!("option {stat} not allowed after {}", meta.cmd)));
+        }
+        if stat == "pr0" && (!is_count || meta.model != "re") {
             return Err(rc_err(198, format!("pr0() is only allowed after {}, re", meta.cmd)));
+        }
+        if stat == "pr0" {
+            let (a, b) = pr0_bounds.unwrap();
+            if a.is_finite() && (a < 0.0 || (a - a.round()).abs() > 1e-9) {
+                return Err(rc_err(198, "argument to pr0() must be a nonnegative integer"));
+            }
+            if b.is_finite() && (b < 0.0 || (b - b.round()).abs() > 1e-9) {
+                return Err(rc_err(198, "argument to pr0() must be a nonnegative integer"));
+            }
+            if a.is_finite() && b.is_finite() && b < a - 1e-9 {
+                return Err(rc_err(198, "upper bound of pr0() must be >= lower bound"));
+            }
         }
         if stat == "n" && !(meta.cmd == "xtpoisson" && meta.model == "re" && meta.n_quad > 0) {
             return Err(rc_err(198, "option n is only allowed after xtpoisson, re normal"));
@@ -1806,24 +1835,36 @@ impl Interpreter {
                     "n" => off_val.map(|o| (xb_no + o + 0.5 * meta.sigma_u * meta.sigma_u).exp()),
                     "pr0" => {
                         let (a, b) = pr0_bounds.unwrap();
-                        let delta = meta.s_val / (meta.r_val - 1.0).max(1e-9);
                         let is_pois = meta.cmd == "xtpoisson";
-                        off_val.map(|o| {
-                            let mu = (xb_no + o).exp();
-                            let pmf = |k: usize| if is_pois { pois_pmf(k, mu) } else { nb_re_pmf(k, mu, delta) };
-                            if b.is_infinite() {
-                                let k0 = a.max(0.0).round() as usize;
-                                let mut cdf = 0.0;
-                                for k in 0..k0 { cdf += pmf(k); }
-                                (1.0 - cdf).clamp(0.0, 1.0)
-                            } else {
-                                let k0 = a.max(0.0).round() as usize;
-                                let k1 = b.max(0.0).round() as usize;
-                                let mut s = 0.0;
-                                for k in k0..=k1 { s += pmf(k); }
-                                s.clamp(0.0, 1.0)
+                        let delta_opt = if is_pois {
+                            Some(0.0)
+                        } else if meta.r_val.is_finite()
+                            && meta.r_val > 1.0
+                            && meta.s_val.is_finite()
+                            && meta.s_val > 0.0
+                        {
+                            Some(meta.s_val / (meta.r_val - 1.0))
+                        } else {
+                            None
+                        };
+                        match (off_val, delta_opt) {
+                            (Some(o), Some(delta)) => {
+                                let mu = (xb_no + o).exp();
+                                let pmf = |k: usize| if is_pois { pois_pmf(k, mu) } else { nb_re_pmf(k, mu, delta) };
+                                let k0 = if a.is_finite() { a.max(0.0).round() as usize } else { 0 };
+                                if b.is_infinite() {
+                                    let mut cdf = 0.0;
+                                    for k in 0..k0 { cdf += pmf(k); }
+                                    Some((1.0 - cdf).clamp(0.0, 1.0))
+                                } else {
+                                    let k1 = b.max(0.0).round() as usize;
+                                    let mut s = 0.0;
+                                    for k in k0..=k1 { s += pmf(k); }
+                                    Some(s.clamp(0.0, 1.0))
+                                }
                             }
-                        })
+                            _ => None,
+                        }
                     }
                     "pr" | "e" | "ystar" => {
                         let xb_use = if nooffset { Some(xb_no) } else { off_val.map(|o| xb_no + o) };
