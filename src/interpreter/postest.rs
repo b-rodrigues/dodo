@@ -111,6 +111,9 @@ fn rewrite_bare_eq_refs(expr: &str) -> String {
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if self.active_me().is_some() {
+            return self.exec_margins_me(rest, quiet);
+        }
         if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
             && self.last_fmm.is_some()
         {
@@ -6147,6 +6150,9 @@ impl Interpreter {
         } else {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
+        if self.exec_me_estat(sub, &full_after, quiet)? {
+            return Ok(());
+        }
         if is_fmm {
             match sub.to_ascii_lowercase().as_str() {
                 "eform" | "efor" | "efo" => return self.exec_fmm_estat_eform(&full_after, quiet),
@@ -8097,6 +8103,7 @@ impl Interpreter {
         let mut mcompare_method = "noadjust".to_string();
         let mut mc_adjustall = false;
         let mut noestimcheck = false;
+        let mut small_opt = false;
         let mut level = self.level;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -8112,6 +8119,7 @@ impl Interpreter {
                 "overall" => do_overall = true,
                 "asobserved" | "asobs" => asobserved = true,
                 "noestimcheck" => noestimcheck = true,
+                "small" => small_opt = true,
                 "or" => eform_label = Some("Odds ratio".to_string()),
                 "irr" => eform_label = Some("IRR".to_string()),
                 "eform" => eform_label = Some("exp(b)".to_string()),
@@ -8604,6 +8612,14 @@ impl Interpreter {
         let mut stored_contrast_names: Vec<String> = Vec::new();
         let mut stored_contrast_vecs: Vec<Vec<f64>> = Vec::new();
         let mut stored_contrast_errors: Vec<f64> = Vec::new();
+        let me_small_model: Option<crate::me::MeFittedModel> = if small_opt {
+            self.active_me()
+                .filter(|m| m.df_method.is_some())
+                .cloned()
+        } else {
+            None
+        };
+        let me_small_ddfs: std::cell::RefCell<Vec<f64>> = std::cell::RefCell::new(Vec::new());
         let mut last_run_reg: FittedRegression = reg.clone();
         let mut last_run_p = p;
         let mut last_run_pnames = pnames.clone();
@@ -8624,13 +8640,25 @@ impl Interpreter {
                             r.df_r = r.n_obs.saturating_sub(eqs[0].2);
                         }
                     }
+                    if let Some(ref me_m) = me_small_model {
+                        let v_src = me_m.v_kr.as_ref().unwrap_or(&me_m.vcov);
+                        let pk = me_m.k_f;
+                        #[allow(clippy::needless_range_loop)]
+                        for i in 0..pk.min(r.vcov.len()).min(v_src.len()) {
+                            for j in 0..pk.min(r.vcov[i].len()).min(v_src[i].len()) {
+                                r.vcov[i][j] = v_src[i][j];
+                            }
+                            r.ses[i] = r.vcov[i][i].max(0.0).sqrt();
+                        }
+                    }
                     r
                 }
             };
             let reg = &active_reg;
             let pnames = reg.param_names();
             let p = pnames.len();
-            use_f = reg.df_r > 0 && matches!(reg.kind, ModelKind::Ols | ModelKind::Areg);
+            use_f = me_small_model.is_some()
+                || (reg.df_r > 0 && matches!(reg.kind, ModelKind::Ols | ModelKind::Areg));
             effective_df_r = reg.df_r;
             base_crit = if use_f {
                 crate::regression::t_inv_two_sided(alpha, reg.df_r as f64)
@@ -9187,7 +9215,13 @@ impl Interpreter {
                     return Err(rc_err(506, "singular matrix in estimation/test"));
                 }
                 let w = (diff * diff) / var;
-                let (stat, pv) = if use_f {
+                let (stat, pv) = if let Some(ref me_m) = me_small_model {
+                    let (ddf, sc) = crate::me::mixed::compute_linear_contrast_df(me_m, l_rows, None)
+                        .unwrap_or((reg.df_r.max(1) as f64, 1.0));
+                    me_small_ddfs.borrow_mut().push(ddf);
+                    let fv = w * sc;
+                    (fv, crate::regression::f_sf(fv, 1.0, ddf))
+                } else if use_f {
                     (w, crate::regression::f_sf(w, 1.0, reg.df_r as f64))
                 } else {
                     (w, crate::regression::chi2_sf(w, 1.0))
@@ -9236,7 +9270,13 @@ impl Interpreter {
                 return Err(rc_err(506, "singular matrix in estimation/test"));
             }
             w = w.max(0.0);
-            let (stat, pv) = if use_f {
+            let (stat, pv) = if let Some(ref me_m) = me_small_model {
+                let (ddf, sc) = crate::me::mixed::compute_linear_contrast_df(me_m, l_rows, None)
+                    .unwrap_or((reg.df_r.max(1) as f64, 1.0));
+                me_small_ddfs.borrow_mut().push(ddf);
+                let f_val = (w / (rank as f64)) * sc;
+                (f_val, crate::regression::f_sf(f_val, rank as f64, ddf))
+            } else if use_f {
                 let f_val = w / (rank as f64);
                 (f_val, crate::regression::f_sf(f_val, rank as f64, reg.df_r as f64))
             } else {
@@ -11299,7 +11339,10 @@ impl Interpreter {
                 if emptycells_reweight {
                     println!("Empty cells: reweight");
                 }
-                let line_w = if has_mcompare { 72 } else { 60 };
+                let me_ddfs_vec = me_small_ddfs.borrow();
+                let me_small_active = me_small_model.is_some();
+                let mut me_ddf_cursor = 0usize;
+                let line_w = if has_mcompare { 72 } else if me_small_active { 68 } else { 60 };
                 println!("{}", "-".repeat(line_w));
                 if has_mcompare {
                     if use_f {
@@ -11309,6 +11352,8 @@ impl Interpreter {
                         println!("{:>34}   {:>4}   {:>8}   {:>11}   {:>10}", "", "", "", "", mctitle);
                         println!("{:>34}   {:>4}   {:>8}   {:>11}   {:>10}", "", "df", "chi2", "Prob > chi2", "Prob > chi2");
                     }
+                } else if me_small_active {
+                    println!("{:>34}   {:>4}   {:>7}   {:>8}   {:>8}", "", "df", "ddf", "F", "Prob > F");
                 } else if use_f {
                     println!("{:>34}   {:>4}   {:>8}   {:>8}", "", "df", "F", "Prob > F");
                 } else {
@@ -11332,6 +11377,13 @@ impl Interpreter {
                         println!("{:>34}   {:>4}   (denominator)", wr.label, wr.df);
                     } else if !wr.testable {
                         println!("{:>34}   (not testable)", wr.label);
+                    } else if me_small_active {
+                        let ddf_v = me_ddfs_vec.get(me_ddf_cursor).copied().unwrap_or(f64::NAN);
+                        me_ddf_cursor += 1;
+                        println!(
+                            "{:>34}   {:>4}   {:>7.2}   {:>8.2}   {:>8.4}",
+                            wr.label, wr.df, ddf_v, wr.stat, wr.p_raw
+                        );
                     } else if has_mcompare && !wr.is_joint {
                         let m = mc_m_for_term(wr.term_idx);
                         let p_adj = if mcompare_method == "scheffe" {
@@ -11355,7 +11407,7 @@ impl Interpreter {
                         );
                     }
                 }
-                if use_f {
+                if use_f && !me_small_active {
                     println!("{:>34}   {:>4}", "Denominator", effective_df_r);
                 }
                 println!("{}", "-".repeat(line_w));
@@ -12071,10 +12123,13 @@ impl Interpreter {
         let mut accumulate = false;
         let mut notest = false;
         let mut show_coef = false;
+        let mut small_opt = false;
         let mut mtest_mode: Option<String> = None;
         for tok in &opts_toks {
             let low = tok.to_ascii_lowercase();
-            if matches!(low.as_str(), "cons" | "con" | "const" | "consta" | "constan" | "constant") {
+            if low == "small" {
+                small_opt = true;
+            } else if matches!(low.as_str(), "cons" | "con" | "const" | "consta" | "constan" | "constant") {
                 include_cons = true;
             } else if matches!(low.as_str(), "common" | "commo" | "comm" | "com") {
                 has_common = true;
@@ -12751,6 +12806,22 @@ impl Interpreter {
             return Ok(());
         }
 
+        if small_opt {
+            if let Some((f_val, df_num, df_den, p_val)) = self.exec_me_small_wald(&kept_r, quiet)? {
+                let mut r_map = HashMap::new();
+                r_map.insert("df".to_string(), Cell::Number(df_num));
+                r_map.insert("df_r".to_string(), Cell::Number(df_den));
+                r_map.insert("F".to_string(), Cell::Number(f_val));
+                r_map.insert("p".to_string(), Cell::Number(p_val));
+                if !quiet {
+                    println!();
+                    println!("       F({:>3}, {:>6.2}) = {:>7.2}", df_num.round() as usize, df_den, f_val);
+                    println!("            Prob > F = {:>7.4}", p_val);
+                }
+                self.r_results = r_map;
+                return Ok(());
+            }
+        }
         let res = compute_wald_test(&reg, &kept_r, &kept_q)?;
         let mut r_map = HashMap::new();
         r_map.insert("df".to_string(), Cell::Number(res.df as f64));
@@ -12907,9 +12978,12 @@ impl Interpreter {
         let (main, options) = split_comma(rest);
         let opts_toks = split_option_tokens(options);
         let mut equal_opt = false;
+        let mut small_opt = false;
         for tok in &opts_toks {
             let low = tok.to_ascii_lowercase();
-            if matches!(low.as_str(), "equal" | "equa" | "equ" | "eq") {
+            if low == "small" {
+                small_opt = true;
+            } else if matches!(low.as_str(), "equal" | "equa" | "equ" | "eq") {
                 equal_opt = true;
             }
         }
@@ -13146,6 +13220,25 @@ impl Interpreter {
             return Err("all constraints dropped in testparm".to_string());
         }
         self.last_test_rq = Some((r_mat.clone(), q_vec.clone()));
+        if small_opt {
+            if let Some((f_val, df_num, df_den, p_val)) = self.exec_me_small_wald(&r_mat, quiet)? {
+                if !quiet {
+                    for (ri, lbl) in labels.iter().enumerate() {
+                        println!(" ({:>2})  {lbl}", ri + 1);
+                    }
+                    println!();
+                    println!("       F({:>3}, {:>6.2}) = {:>7.2}", df_num.round() as usize, df_den, f_val);
+                    println!("            Prob > F = {:>7.4}", p_val);
+                }
+                let mut r_map = HashMap::new();
+                r_map.insert("df".to_string(), Cell::Number(df_num));
+                r_map.insert("df_r".to_string(), Cell::Number(df_den));
+                r_map.insert("F".to_string(), Cell::Number(f_val));
+                r_map.insert("p".to_string(), Cell::Number(p_val));
+                self.r_results = r_map;
+                return Ok(());
+            }
+        }
         let res = compute_wald_test(&reg, &r_mat, &q_vec)?;
         if !quiet {
             for (ri, lbl) in labels.iter().enumerate() {
@@ -15681,6 +15774,9 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if self.active_me().is_some() {
+            return self.exec_predict_me(rest);
+        }
         if self.active_lasso().is_some() {
             return self.exec_predict_lasso(rest);
         }
@@ -18536,6 +18632,7 @@ impl Interpreter {
                             choice_model: None,
                             dsge: None,
                             erm: None,
+                            me: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -19447,6 +19544,7 @@ impl Interpreter {
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
+                                me: None,
                             })
                         })
                     };
@@ -19739,6 +19837,7 @@ impl Interpreter {
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
+            me: self.active_me().cloned(),
         }
     }
 
@@ -19759,6 +19858,7 @@ impl Interpreter {
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
+        self.last_me = snap.me;
     }
 }
 
@@ -19914,6 +20014,7 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
+            me: None,
         }
     }
 }

@@ -5,7 +5,11 @@ impl Interpreter {
 
     pub(super) fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
-        let (main, options) = split_comma(trimmed);
+        let (stage1_str, stage2_str) = match trimmed.split_once("||") {
+            Some((a, b)) => (a.trim(), Some(b.trim())),
+            None => (trimmed, None),
+        };
+        let (main, options) = split_comma(stage1_str);
         let clear_opt = trimmed.eq_ignore_ascii_case("clear")
             || split_option_tokens(options)
                 .iter()
@@ -111,11 +115,19 @@ impl Interpreter {
         let mut vce: Option<String> = None;
         let mut singleunit: Option<String> = None;
         let mut dof: Option<f64> = None;
+        let mut pweight = pweight;
+        let mut wtype = wtype;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["strata", "strat", "str"]) {
                 let s = inner.trim();
                 if !s.is_empty() {
                     strata = Some(s.to_string());
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
+                let s = inner.trim();
+                if !s.is_empty() {
+                    pweight = Some(s.to_string());
+                    wtype = Some("pweight".to_string());
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["fpc"]) {
                 let s = inner.trim();
@@ -148,6 +160,18 @@ impl Interpreter {
                 pweight.as_deref().unwrap_or("<none>")
             );
         }
+        let mut stage2_weight: Option<String> = None;
+        if let Some(s2) = stage2_str {
+            let (_, s2_opts) = split_comma(s2);
+            for opt in split_option_tokens(s2_opts) {
+                if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
+                    let s = inner.trim();
+                    if !s.is_empty() {
+                        stage2_weight = Some(s.to_string());
+                    }
+                }
+            }
+        }
         self.svy_design = Some(SvyDesign {
             psu,
             strata,
@@ -157,6 +181,7 @@ impl Interpreter {
             vce,
             singleunit,
             dof,
+            stage2_weight,
         });
         // Populate r() to match Stata svyset
         self.exec_svyset("", true)
@@ -822,7 +847,26 @@ impl Interpreter {
             let t = rest.trim();
             let (first_tok, _) = split_word(t);
             let fl = first_tok.to_ascii_lowercase();
-            if matches!(fl.as_str(), "fmm" | "fmm:" | "fmm,") {
+            if matches!(
+                fl.as_str(),
+                "fmm"
+                    | "fmm:"
+                    | "fmm,"
+                    | "meglm"
+                    | "melogit"
+                    | "meprobit"
+                    | "mecloglog"
+                    | "meologit"
+                    | "meoprobit"
+                    | "mepoisson"
+                    | "menbreg"
+                    | "metobit"
+                    | "meintreg"
+                    | "mestreg"
+                    | "mixed"
+                    | "xtmixed"
+                    | "menl"
+            ) {
                 ("", t)
             } else {
                 match t.split_once(':') {
@@ -910,6 +954,27 @@ impl Interpreter {
 
         let (subcmd, subrest) = split_word(after_colon);
         let low = subcmd.to_ascii_lowercase();
+        if let Some(me_cmd) = match low.as_str() {
+            "meglm" => Some(crate::me::MeCommand::Meglm),
+            "melogit" | "meqrlogit" => Some(crate::me::MeCommand::Melogit),
+            "meprobit" => Some(crate::me::MeCommand::Meprobit),
+            "mecloglog" => Some(crate::me::MeCommand::Mecloglog),
+            "meologit" => Some(crate::me::MeCommand::Meologit),
+            "meoprobit" => Some(crate::me::MeCommand::Meoprobit),
+            "mepoisson" | "meqrpoisson" => Some(crate::me::MeCommand::Mepoisson),
+            "menbreg" => Some(crate::me::MeCommand::Menbreg),
+            _ => None,
+        } {
+            return self.exec_me_svy(
+                me_cmd,
+                subrest,
+                design.psu.as_deref(),
+                design.strata.as_deref(),
+                design.pweight.as_deref(),
+                design.stage2_weight.as_deref(),
+                quiet,
+            );
+        }
         if low == "irt" {
             let sm = {
                 let ds = self

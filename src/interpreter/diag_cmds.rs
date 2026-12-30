@@ -1637,6 +1637,88 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_qnorm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, opts) = split_comma(rest);
+        let (var_str, qualifiers) = split_qualifiers(main)?;
+        let (mut gopts, saving) = self.parse_graph_options(opts);
+        let svg = {
+            let ds = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds, &qualifiers)?;
+            let cols = expand_varlist_columns(ds, &var_str)?;
+            if cols.is_empty() {
+                return Err(rc_err(102, "varlist required"));
+            }
+            if cols.len() > 1 {
+                return Err(rc_err(103, "too many variables specified"));
+            }
+            let col = cols[0];
+            if is_string_type(ds.variables[col].storage_type) {
+                return Err(rc_err(109, "type mismatch"));
+            }
+            let vname = ds.variables[col].name.clone();
+            let mut vals: Vec<f64> = ds
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(r, _)| mask[*r])
+                .filter_map(|(_, row)| row[col].as_number())
+                .filter(|v| v.is_finite())
+                .collect();
+            if vals.len() < 2 {
+                return Err(rc_err(2000, "insufficient observations"));
+            }
+            vals.sort_by(|a, b| a.total_cmp(b));
+            let n = vals.len();
+            let nf = n as f64;
+            let mean: f64 = vals.iter().sum::<f64>() / nf;
+            let ss: f64 = vals.iter().map(|x| (x - mean) * (x - mean)).sum();
+            let sd = (ss / (nf - 1.0)).sqrt();
+            if sd == 0.0 || !sd.is_finite() {
+                return Err(rc_err(2000, "no observations: variable is constant"));
+            }
+            let mut xs = Vec::with_capacity(n);
+            let mut ys = Vec::with_capacity(n);
+            for (i, &x) in vals.iter().enumerate() {
+                let p = ((i + 1) as f64 / (nf + 1.0)).clamp(1e-9, 1.0 - 1e-9);
+                xs.push(mean + sd * crate::regression::normal_inv_cdf(p));
+                ys.push(x);
+            }
+            let min_v = vals[0].min(xs[0]);
+            let max_v = vals[n - 1].max(xs[n - 1]);
+            if gopts.xtitle.is_none() {
+                gopts.xtitle = Some("Inverse Normal".to_string());
+            }
+            if gopts.ytitle.is_none() {
+                gopts.ytitle = Some(vname.clone());
+            }
+            let x_label = gopts.xtitle.clone().unwrap_or_else(|| "Inverse Normal".to_string());
+            let series = vec![
+                crate::graphics::Series {
+                    label: "Reference".to_string(),
+                    kind: crate::graphics::PlotKind::Line,
+                    xs: vec![min_v, max_v],
+                    ys: vec![min_v, max_v],
+                },
+                crate::graphics::Series {
+                    label: vname,
+                    kind: crate::graphics::PlotKind::Scatter,
+                    xs,
+                    ys,
+                },
+            ];
+            crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?
+        };
+        self.maybe_save_svg(&svg, saving)?;
+        self.last_graph_svg = Some(svg);
+        if !quiet {
+            println!("(qnorm plot rendered; use `graph export file.svg, replace` to save)");
+        }
+        Ok(())
+    }
+
     // =======================================================================
     // 4. lnskew0 — Zero-skewness log transform
     // =======================================================================

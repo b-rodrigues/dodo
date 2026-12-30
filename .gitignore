@@ -49,3 +49,6 @@
 
 # Stata Press FMM manual example datasets (downloaded on demand)
 /tests/r/manual-fmm/data/*.dta
+
+# Stata Press Multilevel Mixed-Effects manual example datasets (downloaded on demand)
+/tests/r/manual-me/data/*.dta

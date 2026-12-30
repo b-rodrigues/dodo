@@ -20,6 +20,7 @@ mod lasso;
 mod lexer;
 mod mata;
 mod matrix;
+mod me;
 mod mi;
 mod output;
 mod pkg;

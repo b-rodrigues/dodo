@@ -2260,25 +2260,59 @@ impl Interpreter {
                 col_vals.sort_by(crate::dataset::compare_cells);
                 let rkeys: Vec<String> = row_vals.iter().map(format_cell_for_display).collect();
                 let ckeys: Vec<String> = col_vals.iter().map(format_cell_for_display).collect();
+                let fmt_tab_label = |cell: &Cell, fallback: &str| -> String {
+                    match cell {
+                        Cell::Number(v) if v.is_finite() => {
+                            if (*v - v.round()).abs() < 1e-9 && v.abs() < 1e12 {
+                                format!("{}", v.round() as i64)
+                            } else if *v == 0.0 {
+                                "0".to_string()
+                            } else {
+                                let av = v.abs();
+                                let exp10 = av.log10().floor() as i32;
+                                let decimals = (6 - exp10).clamp(0, 12) as usize;
+                                let mut s = format!("{v:.decimals$}");
+                                if s.contains('.') {
+                                    while s.ends_with('0') {
+                                        s.pop();
+                                    }
+                                    if s.ends_with('.') {
+                                        s.pop();
+                                    }
+                                }
+                                if let Some(rest) = s.strip_prefix("0.") {
+                                    format!(".{rest}")
+                                } else if let Some(rest) = s.strip_prefix("-0.") {
+                                    format!("-.{rest}")
+                                } else {
+                                    s
+                                }
+                            }
+                        }
+                        _ => fallback.to_string(),
+                    }
+                };
                 let rlabels: Vec<String> = rkeys
                     .iter()
-                    .map(|k| {
+                    .zip(row_vals.iter())
+                    .map(|(k, cell)| {
                         if opts.nolabel {
-                            k.clone()
+                            fmt_tab_label(cell, k)
                         } else {
                             super::coef_table::lookup_value_label(Some(dataset), row_var, k)
-                                .unwrap_or_else(|| k.clone())
+                                .unwrap_or_else(|| fmt_tab_label(cell, k))
                         }
                     })
                     .collect();
                 let clabels: Vec<String> = ckeys
                     .iter()
-                    .map(|k| {
+                    .zip(col_vals.iter())
+                    .map(|(k, cell)| {
                         if opts.nolabel {
-                            k.clone()
+                            fmt_tab_label(cell, k)
                         } else {
                             super::coef_table::lookup_value_label(Some(dataset), col_var, k)
-                                .unwrap_or_else(|| k.clone())
+                                .unwrap_or_else(|| fmt_tab_label(cell, k))
                         }
                     })
                     .collect();

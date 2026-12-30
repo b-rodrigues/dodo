@@ -828,7 +828,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         }
 
         if ch == '.'
-            && !matches!(tokens.last(), Some(Token::Ident(_)))
+            && !matches!(tokens.last(), Some(Token::Ident(_)) | Some(Token::Number(_)))
             && index + 1 < chars.len()
             && chars[index + 1].is_ascii_lowercase()
             && !chars
@@ -1202,9 +1202,21 @@ impl Parser {
                     if name == "_b" || name == "_se" || name == "_coef" {
                         let is_se = name == "_se";
                         let mut term_parts = String::new();
+                        let mut depth = 1usize;
                         while let Some(tok) = self.next() {
                             match tok {
-                                Token::RBracket => break,
+                                Token::LBracket => {
+                                    depth += 1;
+                                    term_parts.push('[');
+                                }
+                                Token::RBracket => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                    term_parts.push(']');
+                                }
+                                Token::Greater => term_parts.push('>'),
                                 Token::Ident(s) => term_parts.push_str(&s),
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),

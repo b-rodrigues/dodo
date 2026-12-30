@@ -1864,6 +1864,7 @@ impl Interpreter {
                 vce: Some(vce),
                 singleunit,
                 dof: None,
+                stage2_weight: None,
             });
         } else {
             self.svy_design = None;

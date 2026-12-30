@@ -96,6 +96,19 @@ impl StataMatrix {
         m
     }
 
+    pub fn from_vec_row(data: Vec<f64>, col_eqs: Vec<String>, col_names: Vec<String>) -> Self {
+        let k = data.len();
+        Self {
+            rows: 1,
+            cols: k,
+            data,
+            row_names: vec!["y1".to_string()],
+            row_eqs: vec![String::new()],
+            col_names,
+            col_eqs,
+        }
+    }
+
     pub fn from_regression_b(reg: &FittedRegression) -> Self {
         let pnames = reg.param_names();
         let k = pnames.len();
