@@ -1894,6 +1894,41 @@ impl Interpreter {
         Ok(())
     }
 
+    fn sync_xt_ts_after_var_drop(&mut self) {
+        let Some(dataset) = self.dataset.as_mut() else {
+            return;
+        };
+        let had_panel = self.panel_var.is_some();
+        let panel_removed = self
+            .panel_var
+            .as_ref()
+            .is_some_and(|pv| dataset.variable_index(pv).is_none());
+        if panel_removed {
+            self.panel_var = None;
+            dataset.characteristics.retain(|ch| {
+                !matches!(
+                    ch.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) || !matches!(ch.name(), "_TSpanel" | "iis")
+            });
+        }
+        let time_removed = self
+            .time_var
+            .as_ref()
+            .is_some_and(|tv| dataset.variable_index(tv).is_none());
+        // Dropping panelvar from an xtset dataset clears both panelvar and timevar in Stata;
+        // dropping timevar alone retains panel-only xtset.
+        if time_removed || (had_panel && panel_removed) {
+            self.time_var = None;
+            dataset.characteristics.retain(|ch| {
+                !matches!(
+                    ch.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) || !matches!(ch.name(), "_TStvar" | "tis" | "_TSdelta")
+            });
+        }
+    }
+
     pub(super) fn exec_drop(&mut self, rest: &str) -> Result<(), String> {
         let (main, qualifiers) = split_qualifiers(rest.trim())?;
         if qualifiers.condition.is_some() || qualifiers.in_range.is_some() {
@@ -1954,28 +1989,7 @@ impl Interpreter {
         for name in names {
             dataset.drop_variable(&name)?;
         }
-        if let Some(ref tv) = self.time_var.clone() {
-            if dataset.variable_index(tv).is_none() {
-                self.time_var = None;
-                dataset.characteristics.retain(|ch| {
-                    !matches!(
-                        ch.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) || !matches!(ch.name(), "_TStvar" | "tis" | "_TSdelta")
-                });
-            }
-        }
-        if let Some(ref pv) = self.panel_var.clone() {
-            if dataset.variable_index(pv).is_none() {
-                self.panel_var = None;
-                dataset.characteristics.retain(|ch| {
-                    !matches!(
-                        ch.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) || !matches!(ch.name(), "_TSpanel" | "iis")
-                });
-            }
-        }
+        self.sync_xt_ts_after_var_drop();
         Ok(())
     }
 
@@ -2014,28 +2028,7 @@ impl Interpreter {
             return Err(rc_err(111, "no variables found"));
         }
         dataset.retain_variables(&keep_indices)?;
-        if let Some(ref tv) = self.time_var.clone() {
-            if dataset.variable_index(tv).is_none() {
-                self.time_var = None;
-                dataset.characteristics.retain(|ch| {
-                    !matches!(
-                        ch.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) || !matches!(ch.name(), "_TStvar" | "tis" | "_TSdelta")
-                });
-            }
-        }
-        if let Some(ref pv) = self.panel_var.clone() {
-            if dataset.variable_index(pv).is_none() {
-                self.panel_var = None;
-                dataset.characteristics.retain(|ch| {
-                    !matches!(
-                        ch.target(),
-                        dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) || !matches!(ch.name(), "_TSpanel" | "iis")
-                });
-            }
-        }
+        self.sync_xt_ts_after_var_drop();
         Ok(())
     }
 

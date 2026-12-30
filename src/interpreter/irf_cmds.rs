@@ -331,7 +331,11 @@ impl Interpreter {
                         .into_iter()
                         .find_map(|tok| parse_paren_option(&tok, &["irf"]));
                     match req {
-                        Some(nm) => self.xt_irf_sets.contains_key(nm.trim()),
+                        Some(nm) => {
+                            let names = split_names(&nm);
+                            names.iter().any(|n| self.xt_irf_sets.contains_key(n))
+                                || self.irf_store.values().all(HashMap::is_empty)
+                        }
                         None => {
                             matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
                                 || self.irf_store.values().all(HashMap::is_empty)

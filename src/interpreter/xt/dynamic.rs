@@ -8,8 +8,20 @@ use std::fs;
 use super::*;
 use crate::output::println;
 use crate::regression::{chi2_sf, normal_cdf, DesignTerm};
+pub(crate) fn format_ts_table_label(lag: usize, diff: usize) -> String {
+    match (lag, diff) {
+        (0, 0) => "--.".to_string(),
+        (l, 0) => format!("L{l}."),
+        (0, d) => format!("D{d}."),
+        (1, 1) => "LD.".to_string(),
+        (l, 1) => format!("L{l}D."),
+        (1, d) => format!("LD{d}."),
+        (l, d) => format!("L{l}D{d}."),
+    }
+}
+
 use crate::xt::dynamic::{
-    companion_eigenvalues, compute_dpd_ar_test, compute_xtvar_irf, eval_panel_diff_lag_vec,
+    companion_eigenvalues, compute_dpd_ar_test, compute_xtvar_irf, eval_panel_lag_diff_vec,
     eval_panel_lag_vec, fit_dpd, fit_xtvar, pinv_sym_scaled, DpdCmdKind, DpdDgmmSpec,
     DpdLgmmSpec, DpdSpec, DpdVarLag, XtIrfSet, XtvarSpec,
 };
@@ -300,13 +312,13 @@ fn print_grouped_ts_table(
     );
     println!("{}", "-".repeat(78));
 
-    // Determine which base variable names appear with any lag >= 1.
-    let mut has_lag_var: HashMap<String, bool> = HashMap::new();
+    // Determine which base variable names appear with any lag >= 1 or diff >= 1.
+    let mut has_ts_var: HashMap<String, bool> = HashMap::new();
     for nm in names {
         if let Some((pfx, base)) = nm.split_once('.') {
-            if let Some((lag, _)) = parse_lag_diff_prefix(pfx) {
-                if lag >= 1 {
-                    has_lag_var.insert(base.to_string(), true);
+            if let Some((lag, diff)) = parse_lag_diff_prefix(pfx) {
+                if lag >= 1 || diff >= 1 {
+                    has_ts_var.insert(base.to_string(), true);
                 }
             }
         }
@@ -316,14 +328,14 @@ fn print_grouped_ts_table(
         let (base_var, lag_label, is_grouped) = if nm == "_cons" {
             ("_cons".to_string(), "_cons".to_string(), false)
         } else if let Some((pfx, base)) = nm.split_once('.') {
-            if let Some((lag, _)) = parse_lag_diff_prefix(pfx) {
-                let grp = has_lag_var.get(base).copied().unwrap_or(false);
-                (base.to_string(), format!("L{lag}."), grp)
+            if let Some((lag, diff)) = parse_lag_diff_prefix(pfx) {
+                let grp = has_ts_var.get(base).copied().unwrap_or(false);
+                (base.to_string(), format_ts_table_label(lag, diff), grp)
             } else {
                 (nm.clone(), nm.clone(), false)
             }
         } else {
-            let grp = has_lag_var.get(nm).copied().unwrap_or(false);
+            let grp = has_ts_var.get(nm).copied().unwrap_or(false);
             (nm.clone(), "--.".to_string(), grp)
         };
 
@@ -439,6 +451,7 @@ impl Interpreter {
         let mut maxlags: Option<usize> = None;
         let mut pre_raws: Vec<String> = Vec::new();
         let mut endog_raws: Vec<String> = Vec::new();
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_top_options(options) {
             let low = opt.to_ascii_lowercase();
@@ -475,8 +488,9 @@ impl Interpreter {
                 pre_raws.push(inner.to_string());
             } else if let Some(inner) = parse_nested_paren(&opt, &["endogenous", "endog", "endo"]) {
                 endog_raws.push(inner.to_string());
-            } else if parse_nested_paren(&opt, &["level", "l", "lev"]).is_some()
-                || matches!(low.as_str(), "vsquish" | "nolstretch" | "coeflegend" | "diffvars")
+            } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
+                level_opt = Some(parse_level_option(inner)?);
+            } else if matches!(low.as_str(), "vsquish" | "nolstretch" | "coeflegend" | "diffvars")
             {
                 // accepted reporting options
             } else {
@@ -496,7 +510,10 @@ impl Interpreter {
         if var_items.is_empty() {
             return Err(rc_err(102, "varlist required"));
         }
-        let (depvar, dep_col, _, _) = var_items[0].clone();
+        let (depvar, dep_col, dep_lag, dep_diff) = var_items[0].clone();
+        if dep_lag > 0 || dep_diff > 0 {
+            return Err(rc_err(198, "time-series operators not allowed on dependent variable"));
+        }
 
         // Build x_specs: L1..L<lags>.depvar, then pre()/endogenous() vars, then exogenous varlist.
         let mut x_specs: Vec<DpdVarLag> = Vec::new();
@@ -505,6 +522,7 @@ impl Interpreter {
                 var: depvar.clone(),
                 col: dep_col,
                 lag: l,
+                diff: 0,
             });
         }
         let mut dgmm_specs: Vec<DpdDgmmSpec> = vec![DpdDgmmSpec {
@@ -539,12 +557,16 @@ impl Interpreter {
                 }
             }
             let vars = expand_dpd_varlist(ds, vpart)?;
-            for (vname, vcol, _, _) in vars {
+            for (vname, vcol, _, vdiff) in vars {
+                if vdiff > 0 {
+                    return Err(rc_err(198, "difference operator D. not allowed in pre() or endogenous()"));
+                }
                 for l in 0..=p_lags {
                     x_specs.push(DpdVarLag {
                         var: vname.clone(),
                         col: vcol,
                         lag: l,
+                        diff: 0,
                     });
                 }
                 dgmm_specs.push(DpdDgmmSpec {
@@ -574,11 +596,12 @@ impl Interpreter {
         }
 
         let mut div_specs: Vec<(DpdVarLag, bool)> = Vec::new();
-        for (vname, vcol, lag, _) in var_items.into_iter().skip(1) {
+        for (vname, vcol, lag, diff) in var_items.into_iter().skip(1) {
             let vl = DpdVarLag {
                 var: vname,
                 col: vcol,
                 lag,
+                diff,
             };
             x_specs.push(vl.clone());
             div_specs.push((vl, false));
@@ -607,7 +630,7 @@ impl Interpreter {
             if_mask,
         };
         let cmdline = format!("{} {rest}", kind.as_str());
-        self.finish_dpd_command(spec, cmdline, quiet)
+        self.finish_dpd_command(spec, cmdline, level_opt, quiet)
     }
 
     pub(in crate::interpreter) fn exec_xtdpd(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -630,6 +653,7 @@ impl Interpreter {
         let mut div_raws: Vec<String> = Vec::new();
         let mut liv_raws: Vec<String> = Vec::new();
         let mut iv_raws: Vec<String> = Vec::new();
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_top_options(options) {
             let low = opt.to_ascii_lowercase();
@@ -665,8 +689,9 @@ impl Interpreter {
                 } else {
                     return Err(rc_err(198, format!("vce({inner}) not allowed")));
                 }
-            } else if parse_nested_paren(&opt, &["level", "l", "lev"]).is_some()
-                || matches!(low.as_str(), "vsquish" | "nolstretch" | "coeflegend")
+            } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
+                level_opt = Some(parse_level_option(inner)?);
+            } else if matches!(low.as_str(), "vsquish" | "nolstretch" | "coeflegend")
             {
                 // accepted reporting options
             } else {
@@ -690,14 +715,18 @@ impl Interpreter {
         if var_items.is_empty() {
             return Err(rc_err(102, "varlist required"));
         }
-        let (depvar, dep_col, _, _) = var_items[0].clone();
+        let (depvar, dep_col, _, dep_diff) = var_items[0].clone();
+        if dep_diff > 0 {
+            return Err(rc_err(198, "difference operator D. not allowed on dependent variable"));
+        }
         let x_specs: Vec<DpdVarLag> = var_items
             .into_iter()
             .skip(1)
-            .map(|(v, c, lag, _)| DpdVarLag {
+            .map(|(v, c, lag, diff)| DpdVarLag {
                 var: v,
                 col: c,
                 lag,
+                diff,
             })
             .collect();
 
@@ -715,7 +744,10 @@ impl Interpreter {
                     return Err(rc_err(198, format!("invalid dgmmiv option: {sub}")));
                 }
             }
-            for (v, c, base_lag, _) in expand_dpd_varlist(ds, vpart)? {
+            for (v, c, base_lag, vdiff) in expand_dpd_varlist(ds, vpart)? {
+                if vdiff > 0 {
+                    return Err(rc_err(198, "difference operator D. not allowed in dgmmiv()"));
+                }
                 dgmm_specs.push(DpdDgmmSpec {
                     var: v,
                     col: c,
@@ -740,7 +772,10 @@ impl Interpreter {
                     return Err(rc_err(198, format!("invalid lgmmiv option: {sub}")));
                 }
             }
-            for (v, c, base_lag, _) in expand_dpd_varlist(ds, vpart)? {
+            for (v, c, base_lag, vdiff) in expand_dpd_varlist(ds, vpart)? {
+                if vdiff > 0 {
+                    return Err(rc_err(198, "difference operator D. not allowed in lgmmiv()"));
+                }
                 lgmm_specs.push(DpdLgmmSpec {
                     var: v,
                     col: c,
@@ -760,12 +795,13 @@ impl Interpreter {
         for raw in &div_raws {
             let (vpart, opart) = split_comma(raw);
             let nodiff = opart.to_ascii_lowercase().contains("nodiff");
-            for (v, c, lag, _) in expand_dpd_varlist(ds, vpart)? {
+            for (v, c, lag, diff) in expand_dpd_varlist(ds, vpart)? {
                 div_specs.push((
                     DpdVarLag {
                         var: v,
                         col: c,
                         lag,
+                        diff,
                     },
                     nodiff,
                 ));
@@ -773,22 +809,24 @@ impl Interpreter {
         }
         let mut liv_specs = Vec::new();
         for raw in &liv_raws {
-            for (v, c, lag, _) in expand_dpd_varlist(ds, raw)? {
+            for (v, c, lag, diff) in expand_dpd_varlist(ds, raw)? {
                 liv_specs.push(DpdVarLag {
                     var: v,
                     col: c,
                     lag,
+                    diff,
                 });
             }
         }
         for raw in &iv_raws {
             let (vpart, opart) = split_comma(raw);
             let nodiff = opart.to_ascii_lowercase().contains("nodiff");
-            for (v, c, lag, _) in expand_dpd_varlist(ds, vpart)? {
+            for (v, c, lag, diff) in expand_dpd_varlist(ds, vpart)? {
                 let vl = DpdVarLag {
                     var: v,
                     col: c,
                     lag,
+                    diff,
                 };
                 div_specs.push((vl.clone(), nodiff));
                 liv_specs.push(vl);
@@ -818,10 +856,14 @@ impl Interpreter {
             if_mask,
         };
         let cmdline = format!("xtdpd {rest}");
-        self.finish_dpd_command(spec, cmdline, quiet)
+        self.finish_dpd_command(spec, cmdline, level_opt, quiet)
     }
 
-    fn finish_dpd_command(&mut self, spec: DpdSpec, cmdline: String, quiet: bool) -> Result<(), String> {
+    fn finish_dpd_command(&mut self, spec: DpdSpec, cmdline: String, level_opt: Option<f64>, quiet: bool) -> Result<(), String> {
+        self.with_display_level(level_opt, |interp| interp.finish_dpd_command_inner(spec, cmdline, quiet))
+    }
+
+    fn finish_dpd_command_inner(&mut self, spec: DpdSpec, cmdline: String, quiet: bool) -> Result<(), String> {
         let res = {
             let ds = self
                 .dataset
@@ -1057,6 +1099,8 @@ impl Interpreter {
         self.b_coefs = Some(bc);
         self.se_coefs = Some(sc);
         self.r_results.clear();
+        self.r_results
+            .insert("level".to_string(), Cell::Number(self.level));
         self.r_matrices.clear();
         self.r_matrices.insert("table".to_string(), r_table);
         self.clear_xt_est_state();
@@ -1175,6 +1219,7 @@ impl Interpreter {
         let mut exog_raws: Vec<String> = Vec::new();
         let mut endog_raws: Vec<String> = Vec::new();
         let mut predet_raws: Vec<String> = Vec::new();
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_top_options(options) {
             let low = opt.to_ascii_lowercase();
@@ -1223,8 +1268,9 @@ impl Interpreter {
                 } else {
                     return Err(rc_err(198, format!("invalid winitial({inner})")));
                 }
-            } else if parse_nested_paren(&opt, &["level", "l", "lev"]).is_some()
-                || matches!(low.as_str(), "coeflegend" | "vsquish" | "nolstretch")
+            } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
+                level_opt = Some(parse_level_option(inner)?);
+            } else if matches!(low.as_str(), "coeflegend" | "vsquish" | "nolstretch")
             {
                 // accepted reporting options
             } else {
@@ -1251,22 +1297,37 @@ impl Interpreter {
             if dep_items.is_empty() {
                 return Err(rc_err(102, "varlist required"));
             }
-            let depvars: Vec<(String, usize)> = dep_items.into_iter().map(|(v, c, _, _)| (v, c)).collect();
+            let mut depvars: Vec<(String, usize)> = Vec::with_capacity(dep_items.len());
+            for (v, c, lag, diff) in dep_items {
+                if lag > 0 || diff > 0 {
+                    return Err(rc_err(198, "time-series operators not allowed in xtvar varlist"));
+                }
+                depvars.push((v, c));
+            }
             let mut exog = Vec::new();
             for r in &exog_raws {
-                for (v, c, _, _) in expand_dpd_varlist(ds, r)? {
+                for (v, c, lag, diff) in expand_dpd_varlist(ds, r)? {
+                    if lag > 0 || diff > 0 {
+                        return Err(rc_err(198, "time-series operators not allowed in exogenous()"));
+                    }
                     exog.push((v, c));
                 }
             }
             let mut endog = Vec::new();
             for r in &endog_raws {
-                for (v, c, _, _) in expand_dpd_varlist(ds, r)? {
+                for (v, c, lag, diff) in expand_dpd_varlist(ds, r)? {
+                    if lag > 0 || diff > 0 {
+                        return Err(rc_err(198, "time-series operators not allowed in endogenous()"));
+                    }
                     endog.push((v, c));
                 }
             }
             let mut predet = Vec::new();
             for r in &predet_raws {
-                for (v, c, _, _) in expand_dpd_varlist(ds, r)? {
+                for (v, c, lag, diff) in expand_dpd_varlist(ds, r)? {
+                    if lag > 0 || diff > 0 {
+                        return Err(rc_err(198, "time-series operators not allowed in predetermined()"));
+                    }
                     predet.push((v, c));
                 }
             }
@@ -1307,6 +1368,7 @@ impl Interpreter {
         let mut inst_vars = dep_names.clone();
         inst_vars.extend(endog_names.iter().cloned());
 
+        let eff_level = level_opt.unwrap_or(self.level);
         if !quiet {
             println!(
                 "{:<48}Number of obs     = {:>10}",
@@ -1342,11 +1404,11 @@ impl Interpreter {
                     "Two-step results"
                 }
             );
-            let zc = z_crit_from_level(self.level);
-            let lvl_s = if (self.level - self.level.round()).abs() < 1e-9 {
-                format!("{:.0}", self.level.round())
+            let zc = z_crit_from_level(eff_level);
+            let lvl_s = if (eff_level - eff_level.round()).abs() < 1e-9 {
+                format!("{:.0}", eff_level.round())
             } else {
-                format!("{}", self.level)
+                format!("{eff_level}")
             };
             println!("{}", "-".repeat(78));
             println!("{:>12} | {:>11} {:>10}", "", "", vcetype_hdr);
@@ -1509,7 +1571,7 @@ impl Interpreter {
             row_eqs: col_eqs.clone(),
             col_eqs: col_eqs.clone(),
         };
-        let r_table = build_r_table(&res.theta, &res.vcov, &col_names, &col_eqs, self.level);
+        let r_table = build_r_table(&res.theta, &res.vcov, &col_names, &col_eqs, eff_level);
 
         let fitted = FittedRegression {
             kind: ModelKind::Ols,
@@ -1561,6 +1623,8 @@ impl Interpreter {
         self.b_coefs = Some(bc);
         self.se_coefs = Some(sc);
         self.r_results.clear();
+        self.r_results
+            .insert("level".to_string(), Cell::Number(eff_level));
         self.r_matrices.clear();
         self.r_matrices.insert("table".to_string(), r_table);
         self.clear_xt_est_state();
@@ -2211,70 +2275,131 @@ impl Interpreter {
     pub(in crate::interpreter) fn exec_xt_irf_graph(&mut self, rest: &str) -> Result<(), String> {
         let (stat_raw, opts_raw) = split_comma(rest.trim());
         let stat = stat_raw.split_whitespace().next().unwrap_or("irf");
-        let mut irf_name: Option<String> = None;
-        let mut impulses: Vec<String> = Vec::new();
-        let mut responses: Vec<String> = Vec::new();
+        let mut irf_names_opt: Option<Vec<String>> = None;
+        let mut impulses_opt: Option<Vec<String>> = None;
+        let mut responses_opt: Option<Vec<String>> = None;
+        let mut level_opt: Option<f64> = None;
         for opt in split_top_options(opts_raw) {
             if let Some(inner) = parse_nested_paren(&opt, &["irf"]) {
-                irf_name = Some(inner.trim().to_string());
+                let mut seen = std::collections::HashSet::new();
+                let names: Vec<String> = split_names(inner)
+                    .into_iter()
+                    .filter(|n| seen.insert(n.clone()))
+                    .collect();
+                if names.is_empty() {
+                    return Err(rc_err(198, "option irf() incorrectly specified"));
+                }
+                irf_names_opt = Some(names);
             } else if let Some(inner) = parse_nested_paren(&opt, &["impulse", "imp"]) {
-                impulses = split_names(inner);
+                let names = split_names(inner);
+                if names.is_empty() {
+                    return Err(rc_err(198, "option impulse() incorrectly specified"));
+                }
+                impulses_opt = Some(names);
             } else if let Some(inner) = parse_nested_paren(&opt, &["response", "res"]) {
-                responses = split_names(inner);
+                let names = split_names(inner);
+                if names.is_empty() {
+                    return Err(rc_err(198, "option response() incorrectly specified"));
+                }
+                responses_opt = Some(names);
+            } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
+                level_opt = Some(parse_level_option(inner)?);
             }
         }
-        let iset = match irf_name {
-            Some(nm) => self
-                .xt_irf_sets
-                .get(&nm)
-                .ok_or_else(|| rc_err(111, format!("irf result {nm} not found")))?,
+        let irf_names: Vec<String> = match irf_names_opt {
+            Some(names) => {
+                for nm in &names {
+                    if !self.xt_irf_sets.contains_key(nm) {
+                        return Err(rc_err(111, format!("irf result {nm} not found")));
+                    }
+                }
+                names
+            }
             None => {
-                let first_key = self
-                    .xt_irf_sets
-                    .keys()
-                    .min()
-                    .cloned()
-                    .ok_or_else(|| rc_err(301, "no irf results found"))?;
-                self.xt_irf_sets.get(&first_key).unwrap()
+                let mut keys: Vec<String> = self.xt_irf_sets.keys().cloned().collect();
+                keys.sort();
+                if keys.is_empty() {
+                    return Err(rc_err(301, "no irf results found"));
+                }
+                keys
             }
         };
-        let imp_idxs: Vec<usize> = if impulses.is_empty() {
-            (0..iset.depvars.len()).collect()
-        } else {
-            let mut v = Vec::with_capacity(impulses.len());
-            for nm in &impulses {
-                let idx = iset
-                    .depvars
-                    .iter()
-                    .position(|d| d.eq_ignore_ascii_case(nm))
-                    .ok_or_else(|| rc_err(111, format!("variable {nm} not found in irf")))?;
-                v.push(idx);
+        let mut union_vars: Vec<String> = Vec::new();
+        for nm in &irf_names {
+            for v in &self.xt_irf_sets[nm].depvars {
+                if !union_vars.iter().any(|u| u.eq_ignore_ascii_case(v)) {
+                    union_vars.push(v.clone());
+                }
             }
-            v
-        };
-        let resp_idxs: Vec<usize> = if responses.is_empty() {
-            (0..iset.depvars.len()).collect()
-        } else {
-            let mut v = Vec::with_capacity(responses.len());
-            for nm in &responses {
-                let idx = iset
-                    .depvars
-                    .iter()
-                    .position(|d| d.eq_ignore_ascii_case(nm))
-                    .ok_or_else(|| rc_err(111, format!("variable {nm} not found in irf")))?;
-                v.push(idx);
+        }
+        let impulses: Vec<String> = match impulses_opt {
+            Some(list) => {
+                for v in &list {
+                    if !union_vars.iter().any(|u| u.eq_ignore_ascii_case(v)) {
+                        return Err(rc_err(111, format!("variable {v} not found in irf")));
+                    }
+                }
+                list
             }
-            v
+            None => union_vars.clone(),
         };
+        let responses: Vec<String> = match responses_opt {
+            Some(list) => {
+                for v in &list {
+                    if !union_vars.iter().any(|u| u.eq_ignore_ascii_case(v)) {
+                        return Err(rc_err(111, format!("variable {v} not found in irf")));
+                    }
+                }
+                list
+            }
+            None => union_vars.clone(),
+        };
+        let eff_level = level_opt.unwrap_or(self.level);
+        let z_eff = z_crit_from_level(eff_level);
         let mut panels = Vec::new();
-        for &imp in &imp_idxs {
-            for &resp in &resp_idxs {
-                let series = Self::irf_series(iset, stat, imp, resp).to_vec();
-                panels.push((
-                    format!("{}, {}, {}", iset.name, iset.depvars[imp], iset.depvars[resp]),
-                    series,
-                ));
+        for nm in &irf_names {
+            let iset = &self.xt_irf_sets[nm];
+            let z_orig = z_crit_from_level(iset.clevel).max(1e-9);
+            let scale = if (eff_level - iset.clevel).abs() > 1e-9 {
+                z_eff / z_orig
+            } else {
+                1.0
+            };
+            for imp_nm in &impulses {
+                let Some(imp) = iset
+                    .depvars
+                    .iter()
+                    .position(|d| d.eq_ignore_ascii_case(imp_nm))
+                else {
+                    continue;
+                };
+                for resp_nm in &responses {
+                    let Some(resp) = iset
+                        .depvars
+                        .iter()
+                        .position(|d| d.eq_ignore_ascii_case(resp_nm))
+                    else {
+                        continue;
+                    };
+                    let series: Vec<(f64, f64, f64)> = Self::irf_series(iset, stat, imp, resp)
+                        .iter()
+                        .map(|&(est, lo, hi)| {
+                            if (scale - 1.0).abs() > 1e-12 {
+                                (est, est + (lo - est) * scale, est + (hi - est) * scale)
+                            } else {
+                                (est, lo, hi)
+                            }
+                        })
+                        .collect();
+                    panels.push((
+                        format!("{}, {}, {}", iset.name, iset.depvars[imp], iset.depvars[resp]),
+                        series,
+                    ));
+                }
             }
+        }
+        if panels.is_empty() {
+            return Err(rc_err(111, "no matching impulse-response combinations found"));
         }
         let title = format!("IRF graph ({stat})");
         self.last_graph_svg = Some(Self::render_irf_svg(&title, &panels));
@@ -2497,11 +2622,14 @@ impl Interpreter {
             return Err(rc_err(198, "option difference not allowed with stdp"));
         }
 
+        let ds = self
+            .dataset
+            .as_ref()
+            .ok_or_else(|| "no data in memory".to_string())?;
+        if ds.variable_index(&newvar).is_some() {
+            return Err(rc_err(110, format!("variable {newvar} already defined")));
+        }
         let vals = {
-            let ds = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
             let n = ds.row_count();
             let if_mask = self.selected_mask(ds, &qualifiers)?;
             let k = dpd.coef_names.len();
@@ -2511,52 +2639,32 @@ impl Interpreter {
                 if nm == "_cons" {
                     x_vecs.push(vec![if diff_opt { 0.0 } else { 1.0 }; n]);
                 } else {
-                    let (col, lag) = if let Some((pfx, base)) = nm.split_once('.') {
-                        let (l, _) = parse_lag_diff_prefix(pfx).unwrap_or((0, 0));
-                        (ds.column_index(base)?, l)
+                    let (col, lag, diff) = if let Some((pfx, base)) = nm.split_once('.') {
+                        let (l, d) = parse_lag_diff_prefix(pfx).unwrap_or((0, 0));
+                        (ds.column_index(base)?, l, d)
                     } else {
-                        (ds.column_index(nm)?, 0)
+                        (ds.column_index(nm)?, 0, 0)
                     };
-                    if diff_opt {
-                        x_vecs.push(eval_panel_diff_lag_vec(
-                            ds,
-                            dpd.spec.panel_col,
-                            dpd.spec.time_col,
-                            dpd.spec.delta,
-                            col,
-                            lag,
-                        ));
-                    } else {
-                        x_vecs.push(eval_panel_lag_vec(
-                            ds,
-                            dpd.spec.panel_col,
-                            dpd.spec.time_col,
-                            dpd.spec.delta,
-                            col,
-                            lag,
-                        ));
-                    }
+                    x_vecs.push(eval_panel_lag_diff_vec(
+                        ds,
+                        dpd.spec.panel_col,
+                        dpd.spec.time_col,
+                        dpd.spec.delta,
+                        col,
+                        lag,
+                        diff + usize::from(diff_opt),
+                    ));
                 }
             }
-            let y_vec = if diff_opt {
-                eval_panel_diff_lag_vec(
-                    ds,
-                    dpd.spec.panel_col,
-                    dpd.spec.time_col,
-                    dpd.spec.delta,
-                    dpd.spec.dep_col,
-                    0,
-                )
-            } else {
-                eval_panel_lag_vec(
-                    ds,
-                    dpd.spec.panel_col,
-                    dpd.spec.time_col,
-                    dpd.spec.delta,
-                    dpd.spec.dep_col,
-                    0,
-                )
-            };
+            let y_vec = eval_panel_lag_diff_vec(
+                ds,
+                dpd.spec.panel_col,
+                dpd.spec.time_col,
+                dpd.spec.delta,
+                dpd.spec.dep_col,
+                0,
+                usize::from(diff_opt),
+            );
 
             let mut out = vec![Cell::Missing; n];
             for r in 0..n {

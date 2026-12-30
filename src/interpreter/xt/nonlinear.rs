@@ -690,7 +690,7 @@ impl Interpreter {
             .unwrap_or(1e-6);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_flag(&["coef", "asis"]);
-        opts.accept_value(&["level", "l"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.finish()?;
 
         let (main_no_w, _) = split_weight_clause(main)?;
@@ -725,12 +725,18 @@ impl Interpreter {
             {
                 return Err(rc_err(198, "estimation options not allowed on replay"));
             }
+            let eff_level_gee = level_opt.unwrap_or(self.level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level_gee));
+            let is_pois_eform = eform
+                && matches!(
+                    meta.gee_family,
+                    Some(GeeFamily::Poisson | GeeFamily::NBinomial(_))
+                );
+            self.r_matrices.insert(
+                "table".to_string(),
+                build_r_table_raw(&meta.full_param_names, &meta.full_coefs, &meta.full_ses, eff_level_gee, eform),
+            );
             if !quiet && !nodisplay {
-                let is_pois_eform = eform
-                    && matches!(
-                        meta.gee_family,
-                        Some(GeeFamily::Poisson | GeeFamily::NBinomial(_))
-                    );
                 let col_hdr = if is_pois_eform {
                     "IRR"
                 } else if eform && meta.gee_link == Some(GeeLink::Logit) {
@@ -767,7 +773,7 @@ impl Interpreter {
                     col_hdr,
                     vt,
                     cv,
-                    self.level,
+                    eff_level_gee,
                     eform,
                     is_pois_eform,
                     off_disp.as_deref(),
@@ -1098,7 +1104,7 @@ impl Interpreter {
                 col_hdr,
                 vt,
                 cv,
-                self.level,
+                level_opt.unwrap_or(self.level),
                 eform,
                 is_pois_eform,
                 off_disp.as_deref(),
@@ -1210,9 +1216,11 @@ impl Interpreter {
             .insert("R".to_string(), corr_vec_to_matrix(&res.corr_mat));
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        let eff_level_gee = level_opt.unwrap_or(self.level);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_gee));
         self.r_matrices.insert(
             "table".to_string(),
-            build_r_table_raw(&param_names, &res.beta, &res.ses, self.level, eform),
+            build_r_table_raw(&param_names, &res.beta, &res.ses, eff_level_gee, eform),
         );
         self.e_sample = Some(fitted.sample_mask.clone());
         self.clear_xt_est_state();
@@ -1364,7 +1372,7 @@ impl Interpreter {
         }
         let vce = vce_override.unwrap_or(VceMode::Oim);
         opts.accept_flag(&["coef", "asis", "force"]);
-        let level_opt = opts.value(&["level", "l"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.accept_value(&["tolerance", "tol"]);
         opts.finish()?;
 
@@ -1406,13 +1414,7 @@ impl Interpreter {
                 .last_xt_nonlinear
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let eff_level = match level_opt {
-                Some(ref s) => s
-                    .trim()
-                    .parse::<f64>()
-                    .map_err(|_| rc_err(198, format!("invalid level({s})")))?,
-                None => self.level,
-            };
+            let eff_level = level_opt.unwrap_or(self.level);
             let is_or = show_or && link == ReBinaryLink::Logit;
             if meta.model == "pa" {
                 let mut gopts = vec![format!("level({eff_level})")];
@@ -1421,6 +1423,7 @@ impl Interpreter {
                 }
                 return self.exec_xtgee_v2(&format!(", {}", gopts.join(" ")), quiet);
             }
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level));
             self.r_matrices.insert(
                 "table".to_string(),
                 build_r_table_raw(&meta.full_param_names, &meta.full_coefs, &meta.full_ses, eff_level, is_or),
@@ -1500,6 +1503,9 @@ impl Interpreter {
             }
             if nolog {
                 gopts.push("nolog".to_string());
+            }
+            if let Some(lv) = level_opt {
+                gopts.push(format!("level({lv})"));
             }
             if show_or {
                 gopts.push("eform".to_string());
@@ -1723,7 +1729,7 @@ impl Interpreter {
                     if show_or { "Odds ratio" } else { "Coefficient" },
                     None,
                     None,
-                    self.level,
+                    level_opt.unwrap_or(self.level),
                     show_or,
                     false,
                     offset_raw.as_deref(),
@@ -1740,9 +1746,11 @@ impl Interpreter {
             self.e_matrices.insert("V".to_string(), v_mat);
             self.b_coefs = Some(fitted.coef_map());
             self.se_coefs = Some(fitted.se_map());
+            let eff_level_fe = level_opt.unwrap_or(self.level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level_fe));
             self.r_matrices.insert(
                 "table".to_string(),
-                build_r_table_raw(&fitted.term_names, &fitted.coefs, &fitted.ses, self.level, show_or),
+                build_r_table_raw(&fitted.term_names, &fitted.coefs, &fitted.ses, eff_level_fe, show_or),
             );
             self.e_sample = Some(fitted.sample_mask.clone());
             self.clear_xt_est_state();
@@ -1971,7 +1979,8 @@ impl Interpreter {
 
         let lns2 = res.theta[p];
         let se_lns2 = res.ses[p];
-        let z_crit = crate::xt::gee_binary::inv_normal_cdf(0.5 + self.level / 200.0);
+        let eff_level_re = level_opt.unwrap_or(self.level);
+        let z_crit = crate::xt::gee_binary::inv_normal_cdf(0.5 + eff_level_re / 200.0);
         let lns_lo = lns2 - z_crit * se_lns2;
         let lns_hi = lns2 + z_crit * se_lns2;
         let sig_lo = (0.5 * lns_lo).exp();
@@ -2045,7 +2054,7 @@ impl Interpreter {
                 col_hdr,
                 if robust { Some("Robust") } else { None },
                 if robust { Some(clust_var_str.as_str()) } else { None },
-                self.level,
+                eff_level_re,
                 show_or && link == ReBinaryLink::Logit,
                 false,
                 offset_var.as_deref(),
@@ -2146,9 +2155,10 @@ impl Interpreter {
         self.e_matrices.insert("V_modelbased".to_string(), vmb_mat);
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_re));
         self.r_matrices.insert(
             "table".to_string(),
-            build_r_table_raw(&full_names, &res.theta, &res.ses, self.level, false),
+            build_r_table_raw(&full_names, &res.theta, &res.ses, eff_level_re, false),
         );
         self.e_sample = Some(sample_mask.clone());
 
@@ -2282,7 +2292,8 @@ impl Interpreter {
             .unwrap_or(100);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.accept_flag(&["coef"]);
-        opts.accept_value(&["level", "l", "tolerance", "tol"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
+        opts.accept_value(&["tolerance", "tol"]);
         opts.finish()?;
 
         let (main_no_w, _) = split_weight_clause(main)?;
@@ -2310,8 +2321,14 @@ impl Interpreter {
             {
                 return Err(rc_err(198, "estimation options not allowed on replay"));
             }
+            let eff_level_ord = level_opt.unwrap_or(self.level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level_ord));
+            self.r_matrices.insert(
+                "table".to_string(),
+                build_r_table_raw(&meta.full_param_names, &meta.full_coefs, &meta.full_ses, eff_level_ord, show_or),
+            );
             if !quiet {
-                self.print_xt_ordered_output(&meta, show_or, self.level);
+                self.print_xt_ordered_output(&meta, show_or, eff_level_ord);
             }
             return Ok(());
         }
@@ -2543,7 +2560,7 @@ impl Interpreter {
                     println!("Iteration {it}:   Log likelihood = {llv:.4}");
                 }
             }
-            self.print_xt_ordered_output(&meta, show_or, self.level);
+            self.print_xt_ordered_output(&meta, show_or, level_opt.unwrap_or(self.level));
         }
 
         let kind = match link {
@@ -2631,9 +2648,11 @@ impl Interpreter {
         self.e_matrices.insert("cat".to_string(), cat_mat);
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        let eff_level_ord = level_opt.unwrap_or(self.level);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_ord));
         self.r_matrices.insert(
             "table".to_string(),
-            build_r_table_raw(&full_names, &res.coefs, &res.ses, self.level, show_or),
+            build_r_table_raw(&full_names, &res.coefs, &res.ses, eff_level_ord, show_or),
         );
         self.e_sample = Some(sample_mask.clone());
         self.clear_xt_est_state();
@@ -2995,8 +3014,12 @@ impl Interpreter {
                 other => return Err(rc_err(198, format!("predict option {other} not implemented"))),
             };
             let ds_m = self.dataset.as_mut().unwrap();
+            for (nm, _) in &new_cols {
+                if ds_m.variable_index(nm).is_some() {
+                    return Err(rc_err(110, format!("variable {nm} already defined")));
+                }
+            }
             for (nm, vals) in new_cols {
-                let _ = ds_m.drop_variable(&nm);
                 ds_m.add_variable(nm, vtype, vals)?;
             }
             return Ok(true);
@@ -3094,7 +3117,9 @@ impl Interpreter {
                 other => return Err(rc_err(198, format!("predict option {other} not implemented"))),
             };
             let ds_m = self.dataset.as_mut().unwrap();
-            let _ = ds_m.drop_variable(&newvar);
+            if ds_m.variable_index(&newvar).is_some() {
+                return Err(rc_err(110, format!("variable {newvar} already defined")));
+            }
             ds_m.add_variable(newvar, vtype, vals)?;
             return Ok(true);
         }
@@ -3155,7 +3180,9 @@ impl Interpreter {
                 other => return Err(rc_err(198, format!("predict option {other} not implemented"))),
             };
             let ds_m = self.dataset.as_mut().unwrap();
-            let _ = ds_m.drop_variable(&newvar);
+            if ds_m.variable_index(&newvar).is_some() {
+                return Err(rc_err(110, format!("variable {newvar} already defined")));
+            }
             ds_m.add_variable(newvar, vtype, vals)?;
             return Ok(true);
         }
@@ -3306,7 +3333,9 @@ impl Interpreter {
             other => return Err(rc_err(198, format!("predict option {other} not implemented"))),
         };
         let ds_m = self.dataset.as_mut().unwrap();
-        let _ = ds_m.drop_variable(&newvar);
+        if ds_m.variable_index(&newvar).is_some() {
+            return Err(rc_err(110, format!("variable {newvar} already defined")));
+        }
         ds_m.add_variable(newvar, vtype, vals)?;
         Ok(true)
     }

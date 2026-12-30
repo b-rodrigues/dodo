@@ -487,6 +487,42 @@ impl PanelTimeMap {
             })
             .collect()
     }
+    /// Evaluate `D<diff>L<lag>.col` = `sum_{k=0}^{diff} (-1)^k C(diff, k) L<lag+k>.col`.
+    fn eval_lag_diff(&self, ds: &Dataset, col: usize, lag: usize, diff: usize) -> Vec<f64> {
+        if diff == 0 {
+            return self.eval_lag(ds, col, lag);
+        }
+        if diff == 1 {
+            return self.eval_diff_lag(ds, col, lag);
+        }
+        let n = ds.row_count();
+        let mut acc = vec![0.0_f64; n];
+        let mut ok = vec![true; n];
+        let mut binom = 1.0_f64;
+        for k in 0..=diff {
+            let Some(lk) = lag.checked_add(k) else {
+                return vec![f64::NAN; n];
+            };
+            let vals = self.eval_lag(ds, col, lk);
+            let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+            for r in 0..n {
+                if ok[r] && vals[r].is_finite() {
+                    acc[r] += sign * binom * vals[r];
+                } else {
+                    ok[r] = false;
+                }
+            }
+            if k < diff {
+                binom = binom * ((diff - k) as f64) / ((k + 1) as f64);
+            }
+        }
+        for r in 0..n {
+            if !ok[r] {
+                acc[r] = f64::NAN;
+            }
+        }
+        acc
+    }
 }
 
 /// Evaluate `L<lag>.col` for every row using panel/time variables (public helper for `predict`).
@@ -502,17 +538,18 @@ pub fn eval_panel_lag_vec(
     ptm.eval_lag(ds, col, lag)
 }
 
-/// Evaluate `L<lag>D.col` for every row using panel/time variables (public helper for `predict`).
-pub fn eval_panel_diff_lag_vec(
+/// Evaluate `L<lag>D<diff>.col` for every row using panel/time variables.
+pub fn eval_panel_lag_diff_vec(
     ds: &Dataset,
     panel_col: usize,
     time_col: usize,
     delta: f64,
     col: usize,
     lag: usize,
+    diff: usize,
 ) -> Vec<f64> {
     let ptm = PanelTimeMap::build(ds, panel_col, time_col, delta);
-    ptm.eval_diff_lag(ds, col, lag)
+    ptm.eval_lag_diff(ds, col, lag, diff)
 }
 
 fn time_index(all_times: &[f64], t: f64, delta: f64) -> Option<usize> {
@@ -558,30 +595,32 @@ pub struct DpdVarLag {
     pub var: String,
     pub col: usize,
     pub lag: usize,
+    pub diff: usize,
 }
 
 impl DpdVarLag {
     pub fn coef_name(&self) -> String {
-        if self.lag == 0 {
-            self.var.clone()
-        } else {
-            format!("L{}.{}", self.lag, self.var)
+        match (self.lag, self.diff) {
+            (0, 0) => self.var.clone(),
+            (l, 0) => format!("L{l}.{}", self.var),
+            (0, d) => format!("D{d}.{}", self.var),
+            (l, 1) => format!("L{l}D.{}", self.var),
+            (l, d) => format!("L{l}D{d}.{}", self.var),
         }
     }
 
     pub fn diff_label(&self, nodiff: bool) -> String {
         if nodiff {
-            if self.lag == 0 {
-                self.var.clone()
-            } else {
-                format!("L{}.{}", self.lag, self.var)
-            }
-        } else if self.lag == 0 {
-            format!("D.{}", self.var)
-        } else if self.lag == 1 {
-            format!("LD.{}", self.var)
-        } else {
-            format!("L{}D.{}", self.lag, self.var)
+            return self.coef_name();
+        }
+        let d = self.diff + 1;
+        match (self.lag, d) {
+            (0, 1) => format!("D.{}", self.var),
+            (0, d) => format!("D{d}.{}", self.var),
+            (1, 1) => format!("LD.{}", self.var),
+            (l, 1) => format!("L{l}D.{}", self.var),
+            (1, d) => format!("LD{d}.{}", self.var),
+            (l, d) => format!("L{l}D{d}.{}", self.var),
         }
     }
 }
@@ -761,19 +800,19 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
     let xl_raw: Vec<Vec<f64>> = spec
         .x_specs
         .iter()
-        .map(|s| ptm.eval_lag(ds, s.col, s.lag))
+        .map(|s| ptm.eval_lag_diff(ds, s.col, s.lag, s.diff))
         .collect();
 
     let d_level_raw: Vec<Vec<f64>> = spec
         .div_specs
         .iter()
-        .map(|(s, _)| ptm.eval_lag(ds, s.col, s.lag))
+        .map(|(s, _)| ptm.eval_lag_diff(ds, s.col, s.lag, s.diff))
         .collect();
 
     let l_std_raw: Vec<Vec<f64>> = spec
         .liv_specs
         .iter()
-        .map(|s| ptm.eval_lag(ds, s.col, s.lag))
+        .map(|s| ptm.eval_lag_diff(ds, s.col, s.lag, s.diff))
         .collect();
 
     let has_level_eq = spec.has_cons || !spec.lgmm_specs.is_empty() || !spec.liv_specs.is_empty();
@@ -914,16 +953,16 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
         let xd: Vec<Vec<f64>> = spec
             .x_specs
             .iter()
-            .map(|s| ptm.eval_diff_lag(ds, s.col, s.lag))
+            .map(|s| ptm.eval_lag_diff(ds, s.col, s.lag, s.diff + 1))
             .collect();
         let d_tr: Vec<Vec<f64>> = spec
             .div_specs
             .iter()
             .map(|(s, nodiff)| {
                 if *nodiff {
-                    ptm.eval_lag(ds, s.col, s.lag)
+                    ptm.eval_lag_diff(ds, s.col, s.lag, s.diff)
                 } else {
-                    ptm.eval_diff_lag(ds, s.col, s.lag)
+                    ptm.eval_lag_diff(ds, s.col, s.lag, s.diff + 1)
                 }
             })
             .collect();

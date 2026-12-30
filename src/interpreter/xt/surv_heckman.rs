@@ -394,10 +394,41 @@ impl Interpreter {
         let intpts_raw = opts.value(&["intpoints", "intp"]);
         let off_raw = opts.value(&["offset", "off"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_value(&["level", "l", "startgrid"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
+        opts.accept_value(&["startgrid"]);
         opts.finish()?;
         if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
             return Err(rc_err(198, "vce(robust)/vce(cluster) not allowed with xtstreg"));
+        }
+
+        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
+        let rhs_tokens = split_names(&varlist_s);
+
+        if rhs_tokens.is_empty() && dist_raw.is_none() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd2 = self.e_results.get("cmd2").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
+            if active_cmd2 != "xtstreg" {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if aft_flag || noconstant || intm_raw.is_some() || intpts_raw.is_some() || off_raw.is_some() {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let meta = self.last_xtstreg.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let show_hr = !meta.aft && !nohr && matches!(meta.dist, SurvDist::Exponential | SurvDist::Weibull);
+            let show_tr = tratio && meta.aft;
+            let p_x = meta.term_names.len();
+            let mut pnames = meta.term_names.clone();
+            if let Some(ref an) = meta.aux_name { pnames.push(an.clone()); }
+            pnames.push("/sigma2_u".to_string());
+            let eform_p = if show_hr || show_tr { p_x } else { 0 };
+            self.with_display_level(level_opt, |this| {
+                this.r_results.insert("level".to_string(), Cell::Number(this.level));
+                this.r_matrices.insert("table".to_string(), build_r_table_sh(&pnames, &meta.theta_full, &meta.ses_full, this.level, eform_p));
+                if !quiet {
+                    this.print_xtstreg_table(&meta, show_hr, show_tr);
+                }
+            });
+            return Ok(());
         }
 
         let dist = match dist_raw {
@@ -416,9 +447,6 @@ impl Interpreter {
             None => 12,
         };
         let ivar = self.resolve_xt_panel_var(None)?;
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
-        let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
-        let rhs_tokens = split_names(&varlist_s);
 
         let meta = {
             let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
@@ -597,72 +625,79 @@ impl Interpreter {
         self.e_sample = Some(meta.sample_mask.clone());
         self.last_regression = Some(fitted);
         let eform_p = if show_hr || show_tr { p_x } else { 0 };
-        self.r_matrices.insert("table".to_string(), build_r_table_sh(&pnames, &meta.theta_full, &meta.ses_full, self.level, eform_p));
         self.last_xtstreg = Some(meta.clone());
+        self.with_display_level(level_opt, |this| {
+            this.r_results.insert("level".to_string(), Cell::Number(this.level));
+            this.r_matrices.insert("table".to_string(), build_r_table_sh(&pnames, &meta.theta_full, &meta.ses_full, this.level, eform_p));
+            if !quiet {
+                this.print_xtstreg_table(&meta, show_hr, show_tr);
+            }
+        });
+        Ok(())
+    }
 
-        if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
-            let lvl_s = coef_table::fmt_level(self.level);
-            println!("        Failure _d: {}", meta.fail_var);
-            println!("  Analysis time _t: {}", meta.time_var);
-            println!();
-            let metric = if meta.aft { "AFT" } else { "PH" };
-            let title = format!("Random-effects {} {metric} regression", meta.dist.display_name());
-            println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
-            println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
-            println!("{:<48}Obs per group:", "");
-            println!("{:<48}              min = {:>10}", "", meta.g_min);
-            println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
-            println!("{:<48}              max = {:>10}", "", meta.g_max);
-            println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
-            println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
-            println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
-            let line = "-".repeat(78);
-            println!("{line}");
-            let est_hdr = if show_hr { "Haz. ratio" } else if show_tr { "Time ratio" } else { "Coefficient" };
-            println!("{:>12} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]", "_t", est_hdr, "Std. err.", "z", "P>|z|");
-            println!("{:-<13}+{:-<64}", "", "");
-            for (j, tn) in meta.term_names.iter().enumerate() {
-                let b = meta.theta_full[j];
-                let se = meta.ses_full[j];
-                let z = if se > 0.0 { b / se } else { f64::NAN };
-                let p = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
-                let (eo, so, lo, hi) = if show_hr || show_tr {
-                    let eb = b.exp();
-                    (eb, eb * se, (b - zc * se).exp(), (b + zc * se).exp())
-                } else {
-                    (b, se, b - zc * se, b + zc * se)
-                };
-                println!(
-                    "{tn:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}",
-                    fmt_sh(eo), fmt_sh(so), format!("{z:.2}"), format!("{p:.3}"), fmt_sh(lo), fmt_sh(hi)
-                );
-            }
-            println!("{:-<13}+{:-<64}", "", "");
-            if let Some(ref an) = meta.aux_name {
-                let av = meta.theta_full[p_x];
-                let ase = meta.ses_full[p_x];
-                println!("{an:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", fmt_sh(av), fmt_sh(ase), "", "", fmt_sh(av - zc * ase), fmt_sh(av + zc * ase));
-            }
-            let s2 = meta.sigma2_u;
-            let s2se = meta.sigma2_u_se;
-            let (s2lo, s2hi) = if s2 > 0.0 {
-                let ls = s2.ln();
-                let sls = s2se / s2;
-                ((ls - zc * sls).exp(), (ls + zc * sls).exp())
-            } else { (0.0, 0.0) };
-            println!("{:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", "/sigma2_u", fmt_sh(s2), fmt_sh(s2se), "", "", fmt_sh(s2lo), fmt_sh(s2hi));
-            println!("{line}");
-            if show_hr {
-                println!("Note: Estimates are transformed only in the first equation to hazard ratios.");
-                println!("Note: _cons estimates baseline hazard (conditional on zero random effects).");
-            }
+    fn print_xtstreg_table(&self, meta: &XtstregMeta, show_hr: bool, show_tr: bool) {
+        let p_x = meta.term_names.len();
+        let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+        let lvl_s = coef_table::fmt_level(self.level);
+        println!("        Failure _d: {}", meta.fail_var);
+        println!("  Analysis time _t: {}", meta.time_var);
+        println!();
+        let metric = if meta.aft { "AFT" } else { "PH" };
+        let title = format!("Random-effects {} {metric} regression", meta.dist.display_name());
+        println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
+        println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
+        println!("{:<48}Obs per group:", "");
+        println!("{:<48}              min = {:>10}", "", meta.g_min);
+        println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
+        println!("{:<48}              max = {:>10}", "", meta.g_max);
+        println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
+        println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
+        println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
+        let line = "-".repeat(78);
+        println!("{line}");
+        let est_hdr = if show_hr { "Haz. ratio" } else if show_tr { "Time ratio" } else { "Coefficient" };
+        println!("{:>12} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]", "_t", est_hdr, "Std. err.", "z", "P>|z|");
+        println!("{:-<13}+{:-<64}", "", "");
+        for (j, tn) in meta.term_names.iter().enumerate() {
+            let b = meta.theta_full[j];
+            let se = meta.ses_full[j];
+            let z = if se > 0.0 { b / se } else { f64::NAN };
+            let p = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
+            let (eo, so, lo, hi) = if show_hr || show_tr {
+                let eb = b.exp();
+                (eb, eb * se, (b - zc * se).exp(), (b + zc * se).exp())
+            } else {
+                (b, se, b - zc * se, b + zc * se)
+            };
             println!(
-                "LR test vs. {} model: chibar2(01) = {:.2}   Prob >= chibar2 = {:.4}",
-                meta.dist.display_name(), meta.chi2_c, meta.p_c
+                "{tn:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}",
+                fmt_sh(eo), fmt_sh(so), format!("{z:.2}"), format!("{p:.3}"), fmt_sh(lo), fmt_sh(hi)
             );
         }
-        Ok(())
+        println!("{:-<13}+{:-<64}", "", "");
+        if let Some(ref an) = meta.aux_name {
+            let av = meta.theta_full[p_x];
+            let ase = meta.ses_full[p_x];
+            println!("{an:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", fmt_sh(av), fmt_sh(ase), "", "", fmt_sh(av - zc * ase), fmt_sh(av + zc * ase));
+        }
+        let s2 = meta.sigma2_u;
+        let s2se = meta.sigma2_u_se;
+        let (s2lo, s2hi) = if s2 > 0.0 {
+            let ls = s2.ln();
+            let sls = s2se / s2;
+            ((ls - zc * sls).exp(), (ls + zc * sls).exp())
+        } else { (0.0, 0.0) };
+        println!("{:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", "/sigma2_u", fmt_sh(s2), fmt_sh(s2se), "", "", fmt_sh(s2lo), fmt_sh(s2hi));
+        println!("{line}");
+        if show_hr {
+            println!("Note: Estimates are transformed only in the first equation to hazard ratios.");
+            println!("Note: _cons estimates baseline hazard (conditional on zero random effects).");
+        }
+        println!(
+            "LR test vs. {} model: chibar2(01) = {:.2}   Prob >= chibar2 = {:.4}",
+            meta.dist.display_name(), meta.chi2_c, meta.p_c
+        );
     }
 
     pub(in crate::interpreter) fn exec_xtstreg_predict(&mut self, rest: &str) -> Result<bool, String> {
@@ -989,7 +1024,8 @@ impl Interpreter {
         let intm_raw = opts.value(&["intmethod", "intm"]);
         let intpts_raw = opts.value(&["intpoints", "intp"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_value(&["level", "l", "technique"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
+        opts.accept_value(&["technique"]);
         opts.finish()?;
 
         let sel_spec = select_raw.ok_or_else(|| rc_err(198, "option select() required"))?;
@@ -1228,12 +1264,14 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(meta.sample_mask.clone());
         self.last_regression = Some(fitted);
-        self.r_matrices.insert("table".to_string(), build_r_table_sh(&meta.full_param_names, &meta.theta_full, &meta.ses_full, self.level, 0));
+        let eff_level_hk = level_opt.unwrap_or(self.level);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_hk));
+        self.r_matrices.insert("table".to_string(), build_r_table_sh(&meta.full_param_names, &meta.theta_full, &meta.ses_full, eff_level_hk, 0));
         self.last_xtheckman = Some(meta.clone());
 
         if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
-            let lvl_s = coef_table::fmt_level(self.level);
+            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_hk / 100.0));
+            let lvl_s = coef_table::fmt_level(eff_level_hk);
             println!("{:<48}Number of obs     = {:>10}", "Random-effects regression with selection", coef_table::fmt_int_commas(meta.n_obs));
             println!("{:<48}        Selected  = {:>10}", "", coef_table::fmt_int_commas(meta.n_selected));
             println!("{:<48}     Nonselected  = {:>10}", "", coef_table::fmt_int_commas(meta.n_nonselected));

@@ -2193,16 +2193,21 @@ pub(super) fn parse_postfile_varlist(spec: &str) -> Result<Vec<VariableMeta>, St
 }
 
 pub(super) fn build_r_table(fitted: &FittedRegression) -> StataMatrix {
+    build_r_table_with_level(fitted, 95.0)
+}
+
+pub(super) fn build_r_table_with_level(fitted: &FittedRegression, level: f64) -> StataMatrix {
     let col_names = fitted.param_names();
     let k = col_names.len();
     let use_t = matches!(
         fitted.kind,
         ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg
     ) && fitted.df_r > 0;
+    let alpha = 1.0 - level / 100.0;
     let crit = if use_t {
-        t_inv_two_sided(0.05, fitted.df_r as f64)
+        t_inv_two_sided(alpha, fitted.df_r as f64)
     } else {
-        normal_inv_cdf(0.975)
+        normal_inv_cdf(1.0 - alpha / 2.0)
     };
     let mut data = vec![f64::NAN; 6 * k];
     for j in 0..k {
@@ -5293,7 +5298,30 @@ pub(super) fn format_stata_number(value: f64) -> String {
     }
 }
 
+pub(super) fn canonical_xt_summary_cmd(cmd: &str) -> Option<&'static str> {
+    if cmd == "xtsum" || (cmd.len() >= 4 && "xtsummarize".starts_with(cmd)) {
+        Some("xtsum")
+    } else if cmd == "xttab" || (cmd.len() >= 4 && "xttabulate".starts_with(cmd)) {
+        Some("xttab")
+    } else if cmd.len() >= 4 && "xttrans".starts_with(cmd) {
+        Some("xttrans")
+    } else if cmd.len() >= 4 && "xtdata".starts_with(cmd) {
+        Some("xtdata")
+    } else if cmd.len() >= 4 && "xtline".starts_with(cmd) {
+        Some("xtline")
+    } else if cmd.len() >= 5 && "xtdescribe".starts_with(cmd) {
+        Some("xtdescribe")
+    } else if cmd.len() >= 5 && "quadchk".starts_with(cmd) {
+        Some("quadchk")
+    } else {
+        None
+    }
+}
+
 pub(super) fn is_builtin_command(cmd: &str) -> bool {
+    if canonical_xt_summary_cmd(cmd).is_some() {
+        return true;
+    }
     matches!(
         cmd,
         "append"
@@ -5529,16 +5557,6 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "datasig"
             | "unab"
             | "xtset"
-            | "xtsum"
-            | "xtsumm"
-            | "xtsummarize"
-            | "xttab"
-            | "xttabul"
-            | "xttabulate"
-            | "xttrans"
-            | "xtdata"
-            | "xtline"
-            | "quadchk"
             | "pkexamine" | "pkcollapse" | "pkshape" | "pkcross" | "pkequiv" | "pksumm"
             | "jackknife" | "permute" | "wildbootstrap" | "rwgen" | "nestreg" | "stepwise"
             | "suest" | "predictnl" | "pwcompare" | "pwmean"

@@ -410,7 +410,9 @@ impl Interpreter {
         }
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());
+        let r_tab = crate::interpreter::parser::build_r_table_with_level(&fitted, self.level);
         self.store_fitted_regression(fitted);
+        self.r_matrices.insert("table".to_string(), r_tab);
         for (k, m) in extra_mats {
             self.e_matrices.insert(k, m);
         }
@@ -502,6 +504,7 @@ impl Interpreter {
         let mut dkraay_spec: Option<(HacKernel, Option<usize>, bool, Option<f64>)> = None;
         let mut pa_passthrough: Vec<String> = Vec::new();
         let mut pa_only_seen: Vec<String> = Vec::new();
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -576,8 +579,9 @@ impl Interpreter {
                     }
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
-                let _ = inner;
-                pa_passthrough.push(opt);
+                let lv = parse_level_option(&inner)?;
+                level_opt = Some(lv);
+                pa_passthrough.push(format!("level({lv})"));
             } else if is_pa
                 || opt.to_ascii_lowercase().starts_with("corr(")
                 || opt.to_ascii_lowercase().starts_with("offset(")
@@ -595,11 +599,6 @@ impl Interpreter {
             .count();
         if n_modes > 1 {
             return Err(rc_err(198, "only one of be, fe, re, mle, pa, cre may be specified"));
-        }
-        if n_modes == 0 {
-            let _ = is_re;
-            is_re = true;
-            let _ = is_re;
         }
 
         // Delegate `xtreg ..., pa` directly to `exec_xtgee` with Stata metadata parity
@@ -655,6 +654,97 @@ impl Interpreter {
         let (main_no_w, _) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self
+                .e_results
+                .get("cmd")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            let active_cmd2 = self
+                .e_results
+                .get("cmd2")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            if active_cmd != "xtreg" && active_cmd2 != "xtreg" {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if is_fe || is_be || is_re || is_mle || is_pa || is_cre || wls || use_sa
+                || nouitest || nosigmau || panel_opt.is_some() || !absorb_vars.is_empty()
+                || vce_is_robust || cluster_var.is_some() || dkraay_spec.is_some()
+                || !pa_only_seen.is_empty()
+            {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let active_model = self
+                .e_results
+                .get("model")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("")
+                .to_string();
+            if active_model == "pa" {
+                let eff_level = level_opt.unwrap_or(self.level);
+                return self.exec_xtgee_v2(&format!(", level({eff_level})"), quiet);
+            }
+            let reg = self
+                .last_regression
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            self.with_display_level(level_opt, |this| {
+                let eff_level = this.level;
+                let r_tab = crate::interpreter::parser::build_r_table_with_level(&reg, eff_level);
+                this.r_matrices.insert("table".to_string(), r_tab);
+                this.r_results.insert("level".to_string(), Cell::Number(eff_level));
+                if !quiet {
+                    if show_theta && active_model == "re" {
+                        if let (Some(t0), Some(t1), Some(t2), Some(t3), Some(t4)) = (
+                            this.e_results.get("thta_min").and_then(Cell::as_number),
+                            this.e_results.get("thta_5").and_then(Cell::as_number),
+                            this.e_results.get("thta_50").and_then(Cell::as_number),
+                            this.e_results.get("thta_95").and_then(Cell::as_number),
+                            this.e_results.get("thta_max").and_then(Cell::as_number),
+                        ) {
+                            println!("                        theta");
+                            println!("        min        5%     median       95%       max");
+                            println!("     {:>6.4}    {:>6.4}     {:>6.4}    {:>6.4}    {:>6.4}", t0, t1, t2, t3, t4);
+                        }
+                    }
+                    let use_t = matches!(active_model.as_str(), "be" | "fe");
+                    let stat_name = if use_t { "t" } else { "z" };
+                    let alpha = 1.0 - eff_level / 100.0;
+                    let crit = if use_t {
+                        crate::regression::t_inv_two_sided(alpha, reg.df_r as f64)
+                    } else {
+                        normal_inv_cdf(1.0 - alpha / 2.0)
+                    };
+                    println!("{}", "-".repeat(78));
+                    println!(
+                        "{:>12}   {:>11} {:>10} {stat_name:>7} {:>8}     [{}% conf. interval]",
+                        reg.depvar_name,
+                        "Coefficient",
+                        "Std. err.",
+                        format!("P>|{stat_name}|"),
+                        coef_table::fmt_level(eff_level)
+                    );
+                    println!("{}", "-".repeat(78));
+                    for j in 0..reg.term_names.len() {
+                        let b = reg.coefs[j];
+                        let se = reg.ses[j];
+                        let st = if se > 0.0 { b / se } else { 0.0 };
+                        let pv = if use_t {
+                            crate::regression::t_two_sided_p(st.abs(), reg.df_r as f64)
+                        } else {
+                            2.0 * (1.0 - crate::regression::normal_cdf(st.abs()))
+                        };
+                        print_coef_row(&reg.term_names[j], b, se, st, pv, b - crit * se, b + crit * se);
+                    }
+                    println!("{}", "-".repeat(78));
+                }
+            });
+            return Ok(());
+        }
+        if n_modes == 0 {
+            is_re = true;
+        }
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtreg requires a dependent variable"));
         };
@@ -1027,7 +1117,8 @@ impl Interpreter {
             }
             let use_t = is_be || is_fe;
             let stat_name = if use_t { "t" } else { "z" };
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_xr = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_xr / 100.0;
             let crit = if use_t {
                 crate::regression::t_inv_two_sided(alpha, out.df_r as f64)
             } else {
@@ -1045,7 +1136,7 @@ impl Interpreter {
                 "Coefficient",
                 "Std. err.",
                 format!("P>|{stat_name}|"),
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_xr)
             );
             println!("{}", "-".repeat(78));
 
@@ -1259,7 +1350,32 @@ impl Interpreter {
         if let Some(ref cv) = eff_cluster_var {
             ex.push(("__xt_clust".to_string(), Cell::String(cv.clone())));
         }
-        self.commit_xt_regression(fitted, "xtreg", format!("xtreg {rest}"), ex, Vec::new());
+        let abs_state = if is_fe && abs_data.is_some() && !nouitest && !out.absorbed_d.is_empty() {
+            let n_total_rows = fitted.sample_mask.len();
+            let mut panel_u = HashMap::new();
+            let groups = group_indices(&pkeys);
+            for (gid, (pk, _)) in groups.into_iter().enumerate() {
+                if let Some(&ug) = out.panel_u.get(gid) {
+                    panel_u.insert(pk, ug);
+                }
+            }
+            let mut obs_d = vec![None; n_total_rows];
+            for (i, &r) in est_rows.iter().enumerate() {
+                if let Some(&dv) = out.absorbed_d.get(i) {
+                    obs_d[r] = Some(dv);
+                }
+            }
+            Some(crate::interpreter::XtAbsorbState { panel_u, obs_d })
+        } else {
+            None
+        };
+        let cmdline_xr = format!("xtreg {rest}");
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtreg", cmdline_xr, ex, Vec::new());
+        });
+        if let Some(st) = abs_state {
+            self.last_xt_absorb = Some(st);
+        }
         Ok(())
     }
 
@@ -1532,6 +1648,7 @@ impl Interpreter {
         let mut rhotype = "dw".to_string();
         let mut rhof: Option<f64> = None;
         let mut panel_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -1556,7 +1673,8 @@ impl Interpreter {
                 );
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -1708,7 +1826,8 @@ impl Interpreter {
                     out.p,
                 );
             }
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_ar = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_ar / 100.0;
             let crit = if is_fe {
                 crate::regression::t_inv_two_sided(alpha, out.df_r as f64)
             } else {
@@ -1721,7 +1840,7 @@ impl Interpreter {
                 "Coefficient",
                 "Std. err.",
                 format!("P>|{st_lbl}|"),
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_ar)
             );
             println!("{}", "-".repeat(78));
             let k = terms.len();
@@ -1807,7 +1926,9 @@ impl Interpreter {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        self.commit_xt_regression(fitted, "xtregar", format!("xtregar {rest}"), extra, Vec::new());
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtregar", format!("xtregar {rest}"), extra, Vec::new());
+        });
         Ok(())
     }
 
@@ -1831,6 +1952,7 @@ impl Interpreter {
         let mut max_iter = 16000usize;
         let mut tol = 1e-7_f64;
         let mut panel_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -1855,7 +1977,8 @@ impl Interpreter {
                 tol = inner.trim().parse::<f64>().unwrap_or(1e-7);
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -2064,7 +2187,8 @@ impl Interpreter {
                     out.p
                 );
             }
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_gl = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_gl / 100.0;
             let crit = normal_inv_cdf(1.0 - alpha / 2.0);
             println!("{}", "-".repeat(78));
             println!(
@@ -2073,7 +2197,7 @@ impl Interpreter {
                 "Std. err.",
                 "z",
                 "P>|z|",
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_gl)
             );
             println!("{}", "-".repeat(78));
             for j in 0..pnames.len() {
@@ -2121,7 +2245,9 @@ impl Interpreter {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        self.commit_xt_regression(fitted, "xtgls", format!("xtgls {rest}"), extra, extra_mats);
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtgls", format!("xtgls {rest}"), extra, extra_mats);
+        });
         Ok(())
     }
 
@@ -2146,6 +2272,7 @@ impl Interpreter {
         let mut noconstant = false;
         let mut rhotype = "regress".to_string();
         let mut panel_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -2183,7 +2310,8 @@ impl Interpreter {
                 rhotype = inner.trim().to_ascii_lowercase();
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -2345,7 +2473,8 @@ impl Interpreter {
                 "Estimated coefficients     = {:>9}      Prob > chi2        = {:>9.4}",
                 out.n_cf, out.p
             );
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_pc = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_pc / 100.0;
             let crit = normal_inv_cdf(1.0 - alpha / 2.0);
             println!("{}", "-".repeat(78));
             match panels_mode {
@@ -2359,7 +2488,7 @@ impl Interpreter {
                 "std. err.",
                 "z",
                 "P>|z|",
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_pc)
             );
             println!("{}", "-".repeat(78));
             for j in 0..pnames.len() {
@@ -2413,7 +2542,9 @@ impl Interpreter {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        self.commit_xt_regression(fitted, "xtpcse", format!("xtpcse {rest}"), extra, extra_mats);
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtpcse", format!("xtpcse {rest}"), extra, extra_mats);
+        });
         Ok(())
     }
 
@@ -2430,6 +2561,8 @@ impl Interpreter {
         let mut noconstant = false;
         let mut show_betas = false;
         let mut panel_opt: Option<String> = None;
+        let mut offset_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if low == "noconstant" || low == "nocons" || low == "nocon" {
@@ -2438,7 +2571,14 @@ impl Interpreter {
                 show_betas = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l", "offset"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["offset", "off"]) {
+                let ov = inner.trim();
+                if ov.is_empty() {
+                    return Err(rc_err(198, "offset() requires a variable name"));
+                }
+                offset_opt = Some(ov.to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -2451,22 +2591,46 @@ impl Interpreter {
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtrc requires a dependent variable"));
         };
-        let (dep_col, dep_name, term_names, terms, _, sample_mask, y, mut x, pkeys, _, _) = {
+        let (dep_col, dep_name, term_names, terms, sample_mask, y, mut x, pkeys, offset_col, offset_name) = {
             let ds = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
+            let off_c = match offset_opt {
+                Some(ref ov) => Some(ds.column_index(ov)?),
+                None => None,
+            };
+            let off_nm = off_c.map(|c| ds.variables[c].name.clone());
             let mask = self.selected_mask(ds, &qualifiers)?;
-            extract_xt_design(
-                ds,
-                depvar,
-                rhs_tokens,
-                &panel_var,
-                time_var.as_deref(),
-                None,
-                &mask,
-                false,
-            )?
+            let (dep_col, dep_name, term_names, terms, est_idx, mut smask, mut yv, mut xv, mut pks, _, _) =
+                extract_xt_design(
+                    ds,
+                    depvar,
+                    rhs_tokens,
+                    &panel_var,
+                    time_var.as_deref(),
+                    None,
+                    &mask,
+                    false,
+                )?;
+            if let Some(oc) = off_c {
+                let mut yf = Vec::with_capacity(yv.len());
+                let mut xf = Vec::with_capacity(xv.len());
+                let mut pkf = Vec::with_capacity(pks.len());
+                for (i, &r) in est_idx.iter().enumerate() {
+                    if let Some(ov) = ds.rows[r][oc].as_number() {
+                        yf.push(yv[i] - ov);
+                        xf.push(xv[i].clone());
+                        pkf.push(pks[i].clone());
+                    } else {
+                        smask[r] = false;
+                    }
+                }
+                yv = yf;
+                xv = xf;
+                pks = pkf;
+            }
+            (dep_col, dep_name, term_names, terms, smask, yv, xv, pks, off_c, off_nm)
         };
         if !noconstant {
             for row in &mut x {
@@ -2519,6 +2683,9 @@ impl Interpreter {
         if let Some(ref tv) = time_var {
             extra.push(("tvar".to_string(), Cell::String(tv.clone())));
         }
+        if let Some(ref on) = offset_name {
+            extra.push(("offset".to_string(), Cell::String(on.clone())));
+        }
 
         if !quiet {
             println!(
@@ -2543,7 +2710,8 @@ impl Interpreter {
                 "", out.df_m, out.chi2
             );
             println!("{:<48}Prob > chi2       = {:>9.4}", "", out.p);
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_rc = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_rc / 100.0;
             let crit = normal_inv_cdf(1.0 - alpha / 2.0);
             println!("{}", "-".repeat(78));
             println!(
@@ -2552,7 +2720,7 @@ impl Interpreter {
                 "Std. err.",
                 "z",
                 "P>|z|",
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_rc)
             );
             println!("{}", "-".repeat(78));
             for j in 0..p {
@@ -2561,6 +2729,9 @@ impl Interpreter {
                 let z = if se > 0.0 { b / se } else { 0.0 };
                 let pv = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
                 print_coef_row(&pnames[j], b, se, z, pv, b - crit * se, b + crit * se);
+            }
+            if let Some(ref on) = offset_name {
+                println!("{on:>12}   {:>11}  (offset)", "1");
             }
             println!("{}", "-".repeat(78));
             println!(
@@ -2607,13 +2778,15 @@ impl Interpreter {
             rank: p,
             vce: VceMode::Ols,
             n_clust: None,
-            offset_col: None,
+            offset_col,
             offset_is_log: false,
             categories: Vec::new(),
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        self.commit_xt_regression(fitted, "xtrc", format!("xtrc {rest}"), extra, extra_mats);
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtrc", format!("xtrc {rest}"), extra, extra_mats);
+        });
         Ok(())
     }
 
@@ -2637,6 +2810,7 @@ impl Interpreter {
         let mut robust = false;
         let mut cluster_var: Option<String> = None;
         let mut panel_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -2679,7 +2853,8 @@ impl Interpreter {
                     "conventional" | "ols" => {}
                     other => return Err(rc_err(198, format!("vcetype '{other}' not allowed"))),
                 }
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -3259,7 +3434,8 @@ impl Interpreter {
                 let cv = eff_cluster.as_deref().unwrap_or(&panel_var);
                 println!("(Std. err. adjusted for {nc} clusters in {cv})");
             }
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_iv = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_iv / 100.0;
             let use_t = small && out.df_rz > 0;
             let crit = if use_t {
                 crate::regression::t_inv_cdf(1.0 - alpha / 2.0, out.df_rz as f64)
@@ -3273,7 +3449,7 @@ impl Interpreter {
                 "Std. err.",
                 if use_t { "t" } else { "z" },
                 if use_t { "P>|t|" } else { "P>|z|" },
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_iv)
             );
             println!("{}", "-".repeat(78));
             let ds_opt = self.dataset.as_ref();
@@ -3343,7 +3519,9 @@ impl Interpreter {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        self.commit_xt_regression(fitted, "xtivreg", format!("xtivreg {rest}"), extra, Vec::new());
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtivreg", format!("xtivreg {rest}"), extra, Vec::new());
+        });
         Ok(())
     }
 
@@ -3362,6 +3540,7 @@ impl Interpreter {
         let mut vary_vars: Vec<String> = Vec::new();
         let mut amacurdy = false;
         let mut panel_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -3375,7 +3554,13 @@ impl Interpreter {
                 vary_vars = split_names(&inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l", "vce"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                let vl = inner.trim().to_ascii_lowercase();
+                if !matches!(vl.as_str(), "conventional" | "conv" | "ols") {
+                    return Err(rc_err(198, format!("vcetype '{inner}' not allowed in xthtaylor")));
+                }
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -3546,7 +3731,8 @@ impl Interpreter {
                 "Random effects u_i ~ i.i.d.", out.df_m, out.chi2
             );
             println!("{:<48}Prob > chi2       = {:>9.4}", "", out.p);
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_ht = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_ht / 100.0;
             let crit = normal_inv_cdf(1.0 - alpha / 2.0);
             println!("{}", "-".repeat(78));
             println!(
@@ -3555,7 +3741,7 @@ impl Interpreter {
                 "Std. err.",
                 "z",
                 "P>|z|",
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_ht)
             );
             println!("{}", "-".repeat(78));
             let mut cursor = 0usize;
@@ -3632,7 +3818,9 @@ impl Interpreter {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        self.commit_xt_regression(fitted, "xthtaylor", format!("xthtaylor {rest}"), extra, Vec::new());
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xthtaylor", format!("xthtaylor {rest}"), extra, Vec::new());
+        });
         Ok(())
     }
 
@@ -3647,9 +3835,11 @@ impl Interpreter {
     ) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut is_tvd = false;
+        let mut is_ti = false;
         let mut is_cost = false;
         let mut eta_zero = false;
         let mut panel_opt: Option<String> = None;
+        let mut level_opt: Option<f64> = None;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
@@ -3657,6 +3847,7 @@ impl Interpreter {
                 is_tvd = true;
             } else if low == "ti" {
                 is_tvd = false;
+                is_ti = true;
             } else if low == "cost" {
                 is_cost = true;
             } else if low == "nolog" {
@@ -3681,16 +3872,64 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["level", "l"]).is_some() {
+            } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
+                level_opt = Some(parse_level_option(&inner)?);
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
-        let time_var = self.resolve_xt_time_var(None);
         let (main_no_w, _) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self
+                .e_results
+                .get("cmd")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            if active_cmd != "xtfrontier" {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if is_ti || is_tvd || is_cost || eta_zero || panel_opt.is_some() {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let reg = self
+                .last_regression
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            self.with_display_level(level_opt, |this| {
+                let eff_level = this.level;
+                let r_tab = crate::interpreter::parser::build_r_table_with_level(&reg, eff_level);
+                this.r_matrices.insert("table".to_string(), r_tab);
+                this.r_results.insert("level".to_string(), Cell::Number(eff_level));
+                if !quiet {
+                    let alpha = 1.0 - eff_level / 100.0;
+                    let crit = normal_inv_cdf(1.0 - alpha / 2.0);
+                    println!("{}", "-".repeat(78));
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
+                        reg.depvar_name,
+                        "Coefficient",
+                        "Std. err.",
+                        "z",
+                        "P>|z|",
+                        coef_table::fmt_level(eff_level)
+                    );
+                    println!("{}", "-".repeat(78));
+                    for j in 0..reg.term_names.len() {
+                        let b = reg.coefs[j];
+                        let se = reg.ses[j];
+                        let z = if se > 0.0 { b / se } else { 0.0 };
+                        let pv = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
+                        print_coef_row(&reg.term_names[j], b, se, z, pv, b - crit * se, b + crit * se);
+                    }
+                    println!("{}", "-".repeat(78));
+                }
+            });
+            return Ok(());
+        }
+        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
+        let time_var = self.resolve_xt_time_var(None);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtfrontier requires a dependent variable"));
         };
@@ -3800,7 +4039,8 @@ impl Interpreter {
                 "Log likelihood = {:<31.4}Prob > chi2       = {:>9.4}",
                 out.ll, out.p
             );
-            let alpha = 1.0 - self.level / 100.0;
+            let eff_level_fr = level_opt.unwrap_or(self.level);
+            let alpha = 1.0 - eff_level_fr / 100.0;
             let crit = normal_inv_cdf(1.0 - alpha / 2.0);
             println!("{}", "-".repeat(78));
             println!(
@@ -3809,7 +4049,7 @@ impl Interpreter {
                 "Std. err.",
                 "z",
                 "P>|z|",
-                coef_table::fmt_level(self.level)
+                coef_table::fmt_level(eff_level_fr)
             );
             println!("{}", "-".repeat(78));
             for j in 0..=k {
@@ -3918,7 +4158,9 @@ impl Interpreter {
         // Override rank with free parameter count (7 for tvd, 6 for ti) so estat ic computes exact AIC/BIC!
         let k_ic = (k + 1 + 3 + if is_tvd && !eta_zero { 1 } else { 0 }) as f64;
         ex.push(("rank".to_string(), Cell::Number(k_ic)));
-        self.commit_xt_regression(fitted, "xtfrontier", format!("xtfrontier {rest}"), ex, Vec::new());
+        self.with_display_level(level_opt, |this| {
+            this.commit_xt_regression(fitted, "xtfrontier", format!("xtfrontier {rest}"), ex, Vec::new());
+        });
         Ok(())
     }
 
@@ -4001,10 +4243,13 @@ impl Interpreter {
             .ok_or_else(|| rc_err(198, "predict requires a new variable name"))?;
         let mut stat = "xb".to_string();
         let mut group_arg: Option<f64> = None;
+        let mut nooffset = false;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
-            if matches!(low.as_str(), "xb" | "stdp" | "ue" | "xbu" | "u" | "e" | "m" | "te") {
+            if matches!(low.as_str(), "xb" | "stdp" | "ue" | "xbu" | "u" | "e" | "m" | "te" | "d" | "xbd") {
                 stat = low;
+            } else if low == "nooffset" || low == "nooff" {
+                nooffset = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["group"]) {
                 stat = "group".to_string();
                 group_arg = Some(
@@ -4017,9 +4262,21 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        // Validate disallowed stats for xtivreg, fd
+        // Validate disallowed stats across linear XT estimators
         if cmd == "xtivreg" && model == "fd" && matches!(stat.as_str(), "ue" | "xbu" | "u") {
             return Err(rc_err(198, format!("option {stat} not allowed after xtivreg, fd")));
+        }
+        if matches!(stat.as_str(), "m" | "te") && cmd != "xtfrontier" {
+            return Err(rc_err(198, format!("option {stat} not allowed")));
+        }
+        if matches!(stat.as_str(), "u" | "e" | "ue" | "xbu") && matches!(cmd.as_str(), "xtgls" | "xtpcse" | "xtrc") {
+            return Err(rc_err(198, format!("option {stat} not allowed")));
+        }
+        if matches!(stat.as_str(), "d" | "xbd") && !(cmd == "xtreg" && self.last_xt_absorb.is_some()) {
+            return Err(rc_err(198, format!("option {stat} not allowed")));
+        }
+        if stat == "group" && cmd != "xtrc" {
+            return Err(rc_err(198, "option group() not allowed"));
         }
 
         let k = reg.terms.len();
@@ -4145,6 +4402,11 @@ impl Interpreter {
                     let xm = cre_xbar.get(&pk)?;
                     for j in 0..k {
                         s += xm[j] * b[k + j];
+                    }
+                }
+                if !nooffset {
+                    if let Some(oc) = reg.offset_col {
+                        s += ds.rows[r][oc].as_number()?;
                     }
                 }
                 Some(s)
@@ -4316,31 +4578,38 @@ impl Interpreter {
                     }
                 }
                 out
-            } else if matches!(stat.as_str(), "xb" | "ue" | "xbu" | "u" | "e") {
-                // Compute u_i on estimation sample (panel mean of y - xb)
+            } else if matches!(stat.as_str(), "xb" | "ue" | "xbu" | "u" | "e" | "d" | "xbd") {
+                let abs_state = if cmd == "xtreg" { self.last_xt_absorb.as_ref() } else { None };
+                // Compute u_i on estimation sample (use APM-decomposed panel_u when absorb() is active)
                 let mut u_map: BTreeMap<PanelKey, f64> = BTreeMap::new();
                 if matches!(stat.as_str(), "xbu" | "u" | "e") {
-                    let pc = pcol.ok_or_else(|| rc_err(459, "panel variable not found"))?;
-                    let mut sum_map: BTreeMap<PanelKey, (f64, usize)> = BTreeMap::new();
-                    for (r, &in_s) in reg.sample_mask.iter().enumerate() {
-                        if !in_s {
-                            continue;
+                    if let Some(abs) = abs_state {
+                        for (pk, &ug) in &abs.panel_u {
+                            u_map.insert(pk.clone(), ug);
                         }
-                        let Some(pk) = PanelKey::from_cell(&ds.rows[r][pc]) else {
-                            continue;
-                        };
-                        let Some(yv) = ds.rows[r][reg.depvar_col].as_number() else {
-                            continue;
-                        };
-                        let Some(xb) = eval_xb(r, &reg.coefs, cons) else {
-                            continue;
-                        };
-                        let e = sum_map.entry(pk).or_insert((0.0, 0));
-                        e.0 += yv - xb;
-                        e.1 += 1;
-                    }
-                    for (pk, (s, c)) in sum_map {
-                        u_map.insert(pk, s / (c as f64));
+                    } else {
+                        let pc = pcol.ok_or_else(|| rc_err(459, "panel variable not found"))?;
+                        let mut sum_map: BTreeMap<PanelKey, (f64, usize)> = BTreeMap::new();
+                        for (r, &in_s) in reg.sample_mask.iter().enumerate() {
+                            if !in_s {
+                                continue;
+                            }
+                            let Some(pk) = PanelKey::from_cell(&ds.rows[r][pc]) else {
+                                continue;
+                            };
+                            let Some(yv) = ds.rows[r][reg.depvar_col].as_number() else {
+                                continue;
+                            };
+                            let Some(xb) = eval_xb(r, &reg.coefs, cons) else {
+                                continue;
+                            };
+                            let e = sum_map.entry(pk).or_insert((0.0, 0));
+                            e.0 += yv - xb;
+                            e.1 += 1;
+                        }
+                        for (pk, (s, c)) in sum_map {
+                            u_map.insert(pk, s / (c as f64));
+                        }
                     }
                 }
                 let mut out = vec![Cell::Missing; n];
@@ -4348,16 +4617,29 @@ impl Interpreter {
                     if !mask[r] {
                         continue;
                     }
-                    let starred = matches!(stat.as_str(), "u" | "e");
+                    let starred = matches!(stat.as_str(), "u" | "e" | "d" | "xbd");
                     if starred && !reg.sample_mask[r] {
                         continue;
                     }
                     let Some(xb) = eval_xb(r, &reg.coefs, cons) else {
                         continue;
                     };
+                    let d_val = abs_state.and_then(|abs| abs.obs_d.get(r).copied().flatten());
                     let val = match stat.as_str() {
                         "xb" => Some(xb),
-                        "ue" => ds.rows[r][reg.depvar_col].as_number().map(|yv| yv - xb),
+                        "d" => d_val,
+                        "xbd" => d_val.map(|dv| xb + dv),
+                        "ue" => {
+                            let yv = ds.rows[r][reg.depvar_col].as_number();
+                            if abs_state.is_some() {
+                                match (yv, d_val) {
+                                    (Some(yy), Some(dv)) => Some(yy - xb - dv),
+                                    _ => None,
+                                }
+                            } else {
+                                yv.map(|yy| yy - xb)
+                            }
+                        }
                         "u" => pcol
                             .and_then(|pc| PanelKey::from_cell(&ds.rows[r][pc]))
                             .and_then(|pk| u_map.get(&pk).copied()),
@@ -4370,9 +4652,16 @@ impl Interpreter {
                             let u = pcol
                                 .and_then(|pc| PanelKey::from_cell(&ds.rows[r][pc]))
                                 .and_then(|pk| u_map.get(&pk).copied());
-                            match (yv, u) {
-                                (Some(yy), Some(uu)) => Some(yy - xb - uu),
-                                _ => None,
+                            if abs_state.is_some() {
+                                match (yv, u, d_val) {
+                                    (Some(yy), Some(uu), Some(dv)) => Some(yy - xb - uu - dv),
+                                    _ => None,
+                                }
+                            } else {
+                                match (yv, u) {
+                                    (Some(yy), Some(uu)) => Some(yy - xb - uu),
+                                    _ => None,
+                                }
                             }
                         }
                         _ => None,

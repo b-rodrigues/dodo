@@ -933,6 +933,7 @@ pub struct XtregOutput {
     pub apm_converged: bool,
     pub absorbed_levels: Vec<usize>,
     pub panel_u: Vec<f64>,
+    pub absorbed_d: Vec<f64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1063,6 +1064,7 @@ pub fn fit_xtreg_be_engine(
         apm_converged: true,
         absorbed_levels: Vec::new(),
         panel_u: Vec::new(),
+        absorbed_d: Vec::new(),
     })
 }
 
@@ -1329,9 +1331,9 @@ pub fn fit_xtreg_fe_engine(
     };
 
     // Panel fixed effects u_i and corr(u_i, Xb)
-    let (panel_u, sigma_u, corr, f_u_absorb) = if let Some((ef, el)) = extra_factors {
+    let (panel_u, absorbed_d, sigma_u, corr, f_u_absorb) = if let Some((ef, el)) = extra_factors {
         if nouitest {
-            (vec![0.0; n_g], 0.0, 0.0, None)
+            (vec![0.0; n_g], Vec::new(), 0.0, 0.0, None)
         } else {
             let u_hat: Vec<f64> = (0..n)
                 .map(|i| {
@@ -1339,7 +1341,7 @@ pub fn fit_xtreg_fe_engine(
                     y[i] - xbi
                 })
                 .collect();
-            let (u_obs, _d_obs, _e_obs) =
+            let (u_obs, d_obs, _e_obs) =
                 apm_decompose_u_d_e(&u_hat, &panel_factor, n_g, ef, el, 1e-10, 2000);
             apm_iters_u = 1;
             let mut u_grp = vec![0.0; n_g];
@@ -1383,6 +1385,7 @@ pub fn fit_xtreg_fe_engine(
             };
             (
                 u_grp,
+                d_obs,
                 su,
                 cr,
                 Some((f_f.max(0.0), f_sf(f_f.max(0.0), df_u as f64, df_r_conv as f64))),
@@ -1390,7 +1393,7 @@ pub fn fit_xtreg_fe_engine(
         }
     } else {
         let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);
-        (u_g, su, cr, None)
+        (u_g, Vec::new(), su, cr, None)
     };
     let rho = if sigma_u * sigma_u + sigma_e * sigma_e > 0.0 {
         (sigma_u * sigma_u) / (sigma_u * sigma_u + sigma_e * sigma_e)
@@ -1515,6 +1518,7 @@ pub fn fit_xtreg_fe_engine(
         apm_converged,
         absorbed_levels,
         panel_u,
+        absorbed_d,
     })
 }
 
@@ -1756,6 +1760,7 @@ pub fn fit_xtreg_re_engine(
         apm_converged: true,
         absorbed_levels: Vec::new(),
         panel_u: Vec::new(),
+        absorbed_d: Vec::new(),
     })
 }
 
@@ -1963,6 +1968,7 @@ pub fn fit_xtreg_cre_engine(
         apm_converged: true,
         absorbed_levels: Vec::new(),
         panel_u: Vec::new(),
+        absorbed_d: Vec::new(),
     })
 }
 
@@ -2213,6 +2219,7 @@ pub fn fit_xtreg_mle_engine(
         apm_converged: true,
         absorbed_levels: Vec::new(),
         panel_u: Vec::new(),
+        absorbed_d: Vec::new(),
     })
 }
 

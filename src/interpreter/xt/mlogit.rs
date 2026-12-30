@@ -504,7 +504,7 @@ impl Interpreter {
         let rsample_raw = opts.value(&["rsample", "rsamp"]);
         let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_value(&["level", "l"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.finish()?;
 
         let (main_no_w, _w) = split_weight_clause(main_raw)?;
@@ -530,9 +530,26 @@ impl Interpreter {
                 .last_xtmlogit
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            if !quiet {
-                self.print_xtmlogit_table(&meta, rrr);
+            if is_fe || noconstant || cov_raw.is_some() || base_raw.is_some()
+                || intm_raw.is_some() || intpts_raw.is_some() || rsample_raw.is_some()
+                || ivar_opt.is_some() || matches!(vce, VceMode::Robust | VceMode::Cluster(_))
+            {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
             }
+            self.with_display_level(level_opt, |this| {
+                let r_tbl = build_r_table_ml(
+                    &meta.full_param_names,
+                    &meta.theta_full,
+                    &meta.ses_full,
+                    this.level,
+                    rrr,
+                );
+                this.r_matrices.insert("table".to_string(), r_tbl);
+                this.r_results.insert("level".to_string(), Cell::Number(this.level));
+                if !quiet {
+                    this.print_xtmlogit_table(&meta, rrr);
+                }
+            });
             return Ok(());
         }
         if is_fe && matches!(vce, VceMode::Cluster(_)) {
@@ -1051,13 +1068,15 @@ impl Interpreter {
             se_map.insert(pn.clone(), meta.ses_full[j]);
         }
 
-        let r_tbl = build_r_table_ml(
-            &meta.full_param_names,
-            &meta.theta_full,
-            &meta.ses_full,
-            self.level,
-            rrr,
-        );
+        let r_tbl = self.with_display_level(level_opt, |this| {
+            build_r_table_ml(
+                &meta.full_param_names,
+                &meta.theta_full,
+                &meta.ses_full,
+                this.level,
+                rrr,
+            )
+        });
 
         let fitted = FittedRegression {
             kind: ModelKind::Mlogit,
@@ -1107,9 +1126,12 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), r_tbl);
         self.last_xtmlogit = Some(meta.clone());
 
-        if !quiet {
-            self.print_xtmlogit_table(&meta, rrr);
-        }
+        self.with_display_level(level_opt, |this| {
+            this.r_results.insert("level".to_string(), Cell::Number(this.level));
+            if !quiet {
+                this.print_xtmlogit_table(&meta, rrr);
+            }
+        });
         Ok(())
     }
 

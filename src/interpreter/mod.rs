@@ -289,6 +289,12 @@ pub(super) struct Qualifiers {
 
 const MAX_NESTING_DEPTH: usize = 32;
 
+#[derive(Debug, Clone)]
+pub(crate) struct XtAbsorbState {
+    pub panel_u: HashMap<crate::xt::PanelKey, f64>,
+    pub obs_d: Vec<Option<f64>>,
+}
+
 #[derive(Debug, Clone, Default)]
 struct XtEstState {
     last_quadchk: Option<crate::xt::QuadchkSpec>,
@@ -299,6 +305,7 @@ struct XtEstState {
     last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
+    last_xt_absorb: Option<XtAbsorbState>,
 }
 
 #[derive(Debug, Clone)]
@@ -510,6 +517,7 @@ pub struct Interpreter {
     last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
+    last_xt_absorb: Option<XtAbsorbState>,
     xt_irf_sets: HashMap<String, crate::xt::dynamic::XtIrfSet>,
     active_irf_file: Option<PathBuf>,
     bayes_irf_sets: HashMap<String, bayes_cmds::BayesIrfSet>,
@@ -745,6 +753,7 @@ impl Interpreter {
             last_xtheckman: None,
             last_dpd: None,
             last_xtvar: None,
+            last_xt_absorb: None,
             xt_irf_sets: HashMap::new(),
             active_irf_file: None,
             bayes_irf_sets: HashMap::new(),
@@ -4821,32 +4830,17 @@ impl Interpreter {
                 self.exec_etable(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "xtdescribe" | "xtdescrib" | "xtdescri" | "xtdescr" | "xtdesc" | "xtdes" => {
-                self.exec_xtdescribe_v2(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "xtsum" | "xtsu" => {
-                self.exec_xtsum(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "xttab" | "xtta" => {
-                self.exec_xttab(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "xttrans" | "xttran" | "xttra" | "xttr" => {
-                self.exec_xttrans(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "xtdata" | "xtdat" | "xtda" => {
-                self.exec_xtdata(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "xtline" | "xtlin" | "xtli" => {
-                self.exec_xtline(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "quadchk" | "quadch" | "quadc" => {
-                self.exec_quadchk(rest, quiet)?;
+            cmd if parser::canonical_xt_summary_cmd(cmd).is_some() => {
+                match parser::canonical_xt_summary_cmd(cmd).unwrap() {
+                    "xtdescribe" => self.exec_xtdescribe_v2(rest, quiet)?,
+                    "xtsum" => self.exec_xtsum(rest, quiet)?,
+                    "xttab" => self.exec_xttab(rest, quiet)?,
+                    "xttrans" => self.exec_xttrans(rest, quiet)?,
+                    "xtdata" => self.exec_xtdata(rest, quiet)?,
+                    "xtline" => self.exec_xtline(rest, quiet)?,
+                    "quadchk" => self.exec_quadchk(rest, quiet)?,
+                    _ => unreachable!(),
+                }
                 Ok(Flow::Normal)
             }
             "xtunitroot" => {
@@ -5918,6 +5912,7 @@ impl Interpreter {
         self.last_xtheckman = None;
         self.last_dpd = None;
         self.last_xtvar = None;
+        self.last_xt_absorb = None;
     }
 
     fn snapshot_xt_est_state(&self) -> XtEstState {
@@ -5930,6 +5925,7 @@ impl Interpreter {
             last_xtheckman: self.last_xtheckman.clone(),
             last_dpd: self.last_dpd.clone(),
             last_xtvar: self.last_xtvar.clone(),
+            last_xt_absorb: self.last_xt_absorb.clone(),
         }
     }
 
@@ -5942,6 +5938,7 @@ impl Interpreter {
         self.last_xtheckman = st.last_xtheckman;
         self.last_dpd = st.last_dpd;
         self.last_xtvar = st.last_xtvar;
+        self.last_xt_absorb = st.last_xt_absorb;
     }
 
     pub(super) fn store_fitted_regression(&mut self, fitted: FittedRegression) {

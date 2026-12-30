@@ -55,6 +55,36 @@ pub(super) fn fmt_margin_num(v: f64) -> String {
     }
 }
 
+/// Parse and validate Stata's `level(#)` option (`10.0 <= # <= 99.99`).
+pub(in crate::interpreter) fn parse_level_option(raw: &str) -> Result<f64, String> {
+    let trimmed = raw.trim();
+    let lv = trimmed
+        .parse::<f64>()
+        .map_err(|_| rc_err(198, format!("invalid level({trimmed})")))?;
+    if !lv.is_finite() || !(10.0..=99.99).contains(&lv) {
+        return Err(rc_err(198, "level() must be between 10 and 99.99"));
+    }
+    Ok(lv)
+}
+
+impl Interpreter {
+    /// Run `f` with `self.level` temporarily overridden when `level_opt` is `Some`,
+    /// restoring session `c(level)` unconditionally afterward.
+    pub(in crate::interpreter) fn with_display_level<T>(
+        &mut self,
+        level_opt: Option<f64>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.level;
+        if let Some(lv) = level_opt {
+            self.level = lv;
+        }
+        let out = f(self);
+        self.level = saved;
+        out
+    }
+}
+
 /// Parsed options shared across custom `[XT]` `margins` handlers.
 #[derive(Debug, Default)]
 pub(super) struct XtMarginsOpts {
@@ -97,14 +127,7 @@ pub(super) fn parse_xt_margins_opts(
         } else if allow_outcome && parse_paren_option(&opt, &["outcome", "out"]).is_some() {
             out.outcome_raw = parse_paren_option(&opt, &["outcome", "out"]);
         } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
-            let lv = inner
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
-            if !(10.0..=99.99).contains(&lv) {
-                return Err(rc_err(198, "level() must be between 10 and 99.99"));
-            }
-            out.level = Some(lv);
+            out.level = Some(parse_level_option(&inner)?);
         } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
             let v = inner.trim().to_ascii_lowercase();
             if v != "delta" {

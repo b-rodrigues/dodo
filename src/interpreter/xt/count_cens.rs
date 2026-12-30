@@ -365,7 +365,7 @@ impl Interpreter {
         let scale_opt = opts.value(&["scale"]);
         let iter_opt = opts.value(&["iterate", "iter"]);
         let tol_opt = opts.value(&["tolerance", "tol"]);
-        let level_opt = opts.value(&["level", "l"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.finish()?;
 
@@ -387,10 +387,7 @@ impl Interpreter {
             {
                 return Err(rc_err(198, "estimation options not allowed on replay"));
             }
-            let eff_level = match level_opt {
-                Some(ref s) => s.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({s})")))?,
-                None => self.level,
-            };
+            let eff_level = level_opt.unwrap_or(self.level);
             let active_model = self.e_results.get("model").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
             if active_model == "pa" {
                 let mut gopts = vec![format!("level({eff_level})")];
@@ -404,6 +401,7 @@ impl Interpreter {
                 pnames.push("/ln_r".to_string());
                 pnames.push("/ln_s".to_string());
             }
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level));
             self.r_matrices.insert(
                 "table".to_string(),
                 build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level, if irr { p_x } else { 0 }),
@@ -715,11 +713,13 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(meta.sample_mask.clone());
         self.last_regression = Some(fitted);
-        self.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, self.level, if irr { p_x } else { 0 }));
+        let eff_level_nb = level_opt.unwrap_or(self.level);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_nb));
+        self.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level_nb, if irr { p_x } else { 0 }));
         self.last_xt_count_cens = Some(meta.clone());
 
         if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_nb / 100.0));
             let title = if meta.model == "fe" {
                 "Conditional FE negative binomial regression"
             } else {
@@ -751,7 +751,7 @@ impl Interpreter {
                 &meta.theta_full,
                 &meta.ses_full,
                 if irr { Some("IRR") } else { None },
-                self.level,
+                eff_level_nb,
                 meta.offset_name.as_deref(),
                 meta.offset_is_log,
                 &extra,
@@ -796,7 +796,7 @@ impl Interpreter {
         let scale_opt = opts.value(&["scale"]);
         let iter_opt = opts.value(&["iterate", "iter"]);
         let tol_opt = opts.value(&["tolerance", "tol"]);
-        let level_opt = opts.value(&["level", "l"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         let intm_raw = opts.value(&["intmethod", "intm"]);
         let intpts_raw = opts.value(&["intpoints", "intp"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
@@ -821,10 +821,7 @@ impl Interpreter {
             {
                 return Err(rc_err(198, "estimation options not allowed on replay"));
             }
-            let eff_level = match level_opt {
-                Some(ref s) => s.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({s})")))?,
-                None => self.level,
-            };
+            let eff_level = level_opt.unwrap_or(self.level);
             let active_model = self.e_results.get("model").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
             if active_model == "pa" {
                 let mut gopts = vec![format!("level({eff_level})")];
@@ -839,6 +836,7 @@ impl Interpreter {
             } else if meta.model == "re" {
                 pnames.push("/lnalpha".to_string());
             }
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level));
             self.r_matrices.insert(
                 "table".to_string(),
                 build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level, if show_irr { p_x } else { 0 }),
@@ -1101,7 +1099,9 @@ impl Interpreter {
             self.se_coefs = Some(se_map);
             self.e_sample = Some(meta.sample_mask.clone());
             self.last_regression = Some(fitted);
-            self.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, self.level, if show_irr { p_x } else { 0 }));
+            let eff_level_pn = level_opt.unwrap_or(self.level);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_pn));
+        self.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level_pn, if show_irr { p_x } else { 0 }));
             self.last_quadchk = Some(QuadchkSpec {
                 cmd: "xtpoisson".to_string(),
                 depvar: meta.depvar.clone(),
@@ -1123,7 +1123,7 @@ impl Interpreter {
             });
             self.last_xt_count_cens = Some(meta.clone());
             if !quiet {
-                let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+                let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_pn / 100.0));
                 println!("{:<48}Number of obs     = {:>10}", "Random-effects Poisson regression", coef_table::fmt_int_commas(meta.n_obs));
                 println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
                 println!("{:<48}Obs per group:", "Random effects u_i ~ Gaussian");
@@ -1140,7 +1140,7 @@ impl Interpreter {
                     ("/lnsig2u", lnsig2u, lnsig2u_se, None, None, lnsig2u - zc * lnsig2u_se, lnsig2u + zc * lnsig2u_se),
                     ("sigma_u", meta.sigma_u, 0.5 * meta.sigma_u * lnsig2u_se, None, None, (0.5 * (lnsig2u - zc * lnsig2u_se)).exp(), (0.5 * (lnsig2u + zc * lnsig2u_se)).exp()),
                 ];
-                print_cc_coef_rows(self.dataset.as_ref(), &meta.depvar, &meta.term_names, &meta.theta_full, &meta.ses_full, if show_irr { Some("IRR") } else { None }, self.level, meta.offset_name.as_deref(), meta.offset_is_log, &extra);
+                print_cc_coef_rows(self.dataset.as_ref(), &meta.depvar, &meta.term_names, &meta.theta_full, &meta.ses_full, if show_irr { Some("IRR") } else { None }, eff_level_pn, meta.offset_name.as_deref(), meta.offset_is_log, &extra);
                 println!("LR test of sigma_u=0: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}", meta.chi2_c, meta.p_c);
             }
             return Ok(());
@@ -1223,8 +1223,9 @@ impl Interpreter {
             n_unc: 0, n_lc: 0, n_rc: 0, n_int: 0, ll_lim: None, ul_lim: None,
             intmethod: IntMethod::Mvaghermite, n_quad: 0, converged: true,
         };
+        let eff_level_pg = level_opt.unwrap_or(self.level);
         if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_pg / 100.0));
             let title = if is_fe {
                 "Conditional fixed-effects Poisson regression"
             } else {
@@ -1260,7 +1261,7 @@ impl Interpreter {
                 &fitted.coefs,
                 &fitted.ses,
                 if show_irr { Some("IRR") } else { None },
-                self.level,
+                eff_level_pg,
                 meta.offset_name.as_deref(),
                 meta.offset_is_log,
                 &extra,
@@ -1272,11 +1273,12 @@ impl Interpreter {
         let e_res_saved = fitted.to_e_results();
         let b_map_saved = fitted.coef_map();
         let se_map_saved = fitted.se_map();
-        let r_tab_saved = build_r_table(&fitted);
+        let r_tab_saved = crate::interpreter::parser::build_r_table_with_level(&fitted, eff_level_pg);
         self.store_fitted_regression(fitted);
         self.e_results = e_res_saved;
         self.b_coefs = Some(b_map_saved);
         self.se_coefs = Some(se_map_saved);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_pg));
         self.r_matrices.insert("table".to_string(), r_tab_saved);
         self.last_xt_count_cens = Some(meta);
         Ok(())
@@ -1320,7 +1322,7 @@ impl Interpreter {
         let intm_raw = opts.value(&["intmethod", "intm"]);
         let intpts_raw = opts.value(&["intpoints", "intp"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_value(&["level", "l"]);
+        let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.finish()?;
         if matches!(vce, VceMode::Robust | VceMode::Cluster(_)) {
             return Err(rc_err(198, format!("vcetype robust/cluster not allowed in {cmd_name}")));
@@ -1329,6 +1331,52 @@ impl Interpreter {
         let (main_no_w, _w) = split_weight_clause(main_raw)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_s);
+
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self.e_results.get("cmd").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
+            if active_cmd != cmd_name {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if noconstant || ll_raw.is_some() || ul_raw.is_some() || ivar_opt.is_some()
+                || off_raw.is_some() || intm_raw.is_some() || intpts_raw.is_some()
+            {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let meta = self.last_xt_count_cens.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            if meta.cmd != cmd_name {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            let mut pnames = meta.term_names.clone();
+            pnames.push("/sigma_u".to_string());
+            pnames.push("/sigma_e".to_string());
+            let tbl_dep = meta.depvar.split_whitespace().next().unwrap_or(&meta.depvar).to_string();
+            let su_se = meta.ses_full.get(meta.term_names.len()).copied().unwrap_or(0.0);
+            let se_se = meta.ses_full.get(meta.term_names.len() + 1).copied().unwrap_or(0.0);
+            self.with_display_level(level_opt, |this| {
+                let eff_level = this.level;
+                this.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level, 0));
+                this.r_results.insert("level".to_string(), Cell::Number(eff_level));
+                if !quiet {
+                    let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level / 100.0));
+                    let title = if is_intreg { "Random-effects interval regression" } else { "Random-effects tobit regression" };
+                    println!("{title:<48}Number of obs     = {:>10}", coef_table::fmt_int_commas(meta.n_obs));
+                    let (r_lo, r_hi) = if meta.rho > 0.0 && meta.rho < 1.0 && meta.rho_se.is_finite() {
+                        let lg = (meta.rho / (1.0 - meta.rho)).ln();
+                        let se_lg = meta.rho_se / (meta.rho * (1.0 - meta.rho));
+                        (1.0 / (1.0 + (-(lg - zc * se_lg)).exp()), 1.0 / (1.0 + (-(lg + zc * se_lg)).exp()))
+                    } else {
+                        (0.0, 1.0)
+                    };
+                    let extra = vec![
+                        ("/sigma_u", meta.sigma_u, su_se, None, None, meta.sigma_u - zc * su_se, meta.sigma_u + zc * su_se),
+                        ("/sigma_e", meta.sigma_e, se_se, None, None, meta.sigma_e - zc * se_se, meta.sigma_e + zc * se_se),
+                        ("rho", meta.rho, meta.rho_se, None, None, r_lo, r_hi),
+                    ];
+                    print_cc_coef_rows(this.dataset.as_ref(), &tbl_dep, &meta.term_names, &meta.theta_full, &meta.ses_full, None, eff_level, None, false, &extra);
+                }
+            });
+            return Ok(());
+        }
         let ivar = self.resolve_xt_panel_var(ivar_opt.as_deref())?;
         let intmethod = match intm_raw {
             Some(ref s) => IntMethod::parse(s)?,
@@ -1547,7 +1595,9 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(meta.sample_mask.clone());
         self.last_regression = Some(fitted);
-        self.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, self.level, 0));
+        let eff_level_cc = level_opt.unwrap_or(self.level);
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level_cc));
+        self.r_matrices.insert("table".to_string(), build_r_table_cc(&pnames, &meta.theta_full, &meta.ses_full, eff_level_cc, 0));
         let mut quad_extra = HashMap::new();
         if let Some(ll) = meta.ll_lim {
             quad_extra.insert("ll".to_string(), format!("{ll}"));
@@ -1577,7 +1627,7 @@ impl Interpreter {
         self.last_xt_count_cens = Some(meta.clone());
 
         if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (self.level / 100.0));
+            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_cc / 100.0));
             let title = if is_intreg {
                 "Random-effects interval regression"
             } else {
@@ -1624,7 +1674,7 @@ impl Interpreter {
                 ("rho", meta.rho, meta.rho_se, None, None, r_lo, r_hi),
             ];
             let tbl_dep = meta.depvar.split_whitespace().next().unwrap_or(&meta.depvar);
-            print_cc_coef_rows(self.dataset.as_ref(), tbl_dep, &meta.term_names, &meta.theta_full, &meta.ses_full, None, self.level, None, false, &extra);
+            print_cc_coef_rows(self.dataset.as_ref(), tbl_dep, &meta.term_names, &meta.theta_full, &meta.ses_full, None, eff_level_cc, None, false, &extra);
             println!("LR test of sigma_u=0: chibar2(01) = {:.2}   Prob >= chibar2 = {:.3}", meta.chi2_c, meta.p_c);
         }
         Ok(())
