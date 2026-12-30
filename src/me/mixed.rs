@@ -3219,6 +3219,11 @@ pub fn predict_mixed(
                     1.0
                 };
                 if let Some(yc) = live_y_col {
+                    let live_w1_col = m
+                        .wexp
+                        .as_deref()
+                        .map(|we| we.trim().trim_start_matches('=').trim())
+                        .and_then(|wn| dataset.column_index(wn).ok());
                     if is_diag_r && cache.res_layout.n_by <= 1 {
                         let sd_e = if cache.res_layout.explicit_scale_param {
                             cache.theta_opt[cache.res_layout.offset + cache.res_layout.n_params - 1]
@@ -3229,7 +3234,11 @@ pub fn predict_mixed(
                         };
                         for r in 0..n_total {
                             if let (Some(y), Some(xb)) = (dataset.rows[r][yc].as_number(), eval_xb(r)) {
-                                vals[r] = Some((y - xb - zu[r]) / sd_e);
+                                let w1 = live_w1_col
+                                    .and_then(|wc| dataset.rows[r][wc].as_number())
+                                    .unwrap_or(1.0)
+                                    .max(1e-15);
+                                vals[r] = Some((y - xb - zu[r]) * w1.sqrt() / sd_e);
                             }
                         }
                     } else {
@@ -3267,8 +3276,24 @@ pub fn predict_mixed(
                             let ck = live_cluster_key(&dataset.rows[r]);
                             live_clusters.entry(ck).or_default().push(r);
                         }
-                        for (_, live_rows) in live_clusters {
+                        for (_, mut live_rows) in live_clusters {
+                            if let Some(tc) = live_t_col {
+                                live_rows.sort_by(|&a, &b| {
+                                    let ta = dataset.rows[a][tc].as_number().unwrap_or(0.0);
+                                    let tb = dataset.rows[b][tc].as_number().unwrap_or(0.0);
+                                    ta.total_cmp(&tb)
+                                });
+                            }
                             let n = live_rows.len();
+                            let w1_vec: Vec<f64> = live_rows
+                                .iter()
+                                .map(|&r| {
+                                    live_w1_col
+                                        .and_then(|wc| dataset.rows[r][wc].as_number())
+                                        .unwrap_or(1.0)
+                                        .max(1e-15)
+                                })
+                                .collect();
                             let raw_r: Vec<f64> = live_rows
                                 .iter()
                                 .map(|&r| {
@@ -3339,7 +3364,7 @@ pub fn predict_mixed(
                                 local_idx: Vec::new(),
                                 y: vec![0.0; n],
                                 x: Vec::new(),
-                                w1: vec![1.0; n],
+                                w1: w1_vec,
                                 w2: 1.0,
                                 t_vals,
                                 t_idx,
@@ -3567,8 +3592,19 @@ pub fn fit_mixed_model(
     fe_weights_opt: Option<&[Option<f64>]>,
     re_weights_opt: Option<&[Option<f64>]>,
 ) -> Result<MeFittedModel, String> {
-    if parsed.df_method.is_some() && !parsed.reml {
-        return Err(rc_err(198, "dfmethod() requires reml estimation"));
+    if parsed.df_method.is_some() {
+        if !parsed.reml {
+            return Err(rc_err(198, "dfmethod() requires reml estimation"));
+        }
+        if fe_weights_opt.is_some() || re_weights_opt.is_some() {
+            return Err(rc_err(198, "dfmethod() may not be combined with weights"));
+        }
+        if parsed.vce != MeVce::Oim {
+            return Err(rc_err(198, "dfmethod() requires vce(oim)"));
+        }
+    }
+    if parsed.dftable.is_some() && parsed.df_method.is_none() {
+        return Err(rc_err(198, "dftable() requires dfmethod()"));
     }
     // 1. Parse depvar + FE RHS
     let fe_tokens: Vec<String> = parsed
@@ -3790,17 +3826,22 @@ pub fn fit_mixed_model(
         let mut key_to_id: BTreeMap<String, usize> = BTreeMap::new();
         let mut counts: Vec<usize> = Vec::new();
         for (i, &r) in sample_rows.iter().enumerate() {
-            let mut key = String::new();
-            for prev in 0..=lvl_idx {
-                if prev > 0 {
-                    key.push('\x1f');
+            let key = if ivars[lvl_idx].eq_ignore_ascii_case("_all") {
+                "_all".to_string()
+            } else {
+                let mut k = String::new();
+                for prev in 0..=lvl_idx {
+                    if prev > 0 {
+                        k.push('\x1f');
+                    }
+                    if let Some(c) = ivar_cols[prev] {
+                        k.push_str(&cell_key(&dataset.rows[r][c]));
+                    } else {
+                        k.push_str("_all");
+                    }
                 }
-                if let Some(c) = ivar_cols[prev] {
-                    key.push_str(&cell_key(&dataset.rows[r][c]));
-                } else {
-                    key.push_str("_all");
-                }
-            }
+                k
+            };
             let gid = if let Some(&id) = key_to_id.get(&key) {
                 counts[id] += 1;
                 id
@@ -4509,7 +4550,13 @@ pub fn fit_mixed_model(
             .iter()
             .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
             .unwrap_or(0);
-        let label = if let Some(ref rv) = sp.r_var {
+        let label = if sp.is_all {
+            if let Some(ref rv) = sp.r_var {
+                format!("_all>R.{rv}")
+            } else {
+                "_all".to_string()
+            }
+        } else if let Some(ref rv) = sp.r_var {
             format!("{}>R.{rv}", ivars[..=lvl_idx].join(">"))
         } else {
             ivars[..=lvl_idx].join(">")
@@ -4767,6 +4814,38 @@ pub fn fit_mixed_model(
                 r_ses.push(2.0 * var * se_lns);
                 r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
                 r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
+            }
+            let mut k_off = nt;
+            for i in 0..nt {
+                for j in (i + 1)..nt {
+                    if k_off >= res_b_idxs.len() {
+                        break;
+                    }
+                    let bi_i = res_b_idxs[i];
+                    let bi_j = res_b_idxs[j];
+                    let bi_r = res_b_idxs[k_off];
+                    let si = b_full[bi_i].exp();
+                    let sj = b_full[bi_j].exp();
+                    let rho = b_full[bi_r].tanh();
+                    let cval = si * sj * rho;
+                    let grad = [cval, cval, si * sj * (1.0 - rho * rho)];
+                    let idxs3 = [bi_i, bi_j, bi_r];
+                    let mut vc = 0.0;
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            vc += grad[a] * grad[b] * vcov[idxs3[a]][idxs3[b]];
+                        }
+                    }
+                    let se_c = vc.max(0.0).sqrt();
+                    let tli = format_t_label(cache.t_levels[i]);
+                    let tlj = format_t_label(cache.t_levels[j]);
+                    r_labels.push(format!("cov(e{tli},e{tlj})"));
+                    r_ests.push(cval);
+                    r_ses.push(se_c);
+                    r_lo.push(cval - z_crit * se_c);
+                    r_hi.push(cval + z_crit * se_c);
+                    k_off += 1;
+                }
             }
             full_cov = Some(fc);
         }

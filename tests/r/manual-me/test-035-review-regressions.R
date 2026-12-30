@@ -311,8 +311,8 @@ test_that("Audit 1.5, 1.6 & 2.1: 3-level block-diag GLMM, unbalanced exchangeabl
   expect_identical(res_ord$status, 0L, info = res_ord$output)
   sec_a <- manual_section(res_ord, "A_BEGIN", "B_BEGIN")
   sec_b <- manual_section(res_ord, "B_BEGIN")
-  ll_a <- as.numeric(sub(".*=", "", regmatches(sec_a, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", sec_a))))
-  ll_b <- as.numeric(sub(".*=", "", regmatches(sec_b, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", sec_b))))
+  ll_a <- as.numeric(sub(".*=", "", regmatches(sec_a$output, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", sec_a$output))))
+  ll_b <- as.numeric(sub(".*=", "", regmatches(sec_b$output, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", sec_b$output))))
   expect_equal(ll_a, ll_b, tolerance = 1e-2)
 
   # 4. `cov(fixed(M))` in mixed keeps G = M unscaled (not multiplied by sigma_e^2)
@@ -508,4 +508,257 @@ test_that("Audit 2.5: menl 3-way ## expansion and define() depending on tsinit()
   )
   expect_identical(res_ts$status, 0L, info = res_ts$output)
   expect_manual_row_approx(res_ts, "PH_LL=", -436.36896, tol = 0.5, label = "phenobarb tsinit LL")
+})
+
+test_that("Audit2 1.1: estat sd handles exchangeable, identity (q>=2), and fixed RE blocks", {
+  res_ex <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'mixed c_use urban age || district: i.children, cov(exchangeable) nolog',
+      'display "EX_SD"',
+      'estat sd',
+      'display "EX_VAR"',
+      'estat sd, variance'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_ex$status, 0L, info = res_ex$output)
+  ex_sd <- manual_section(res_ex, "EX_SD", "EX_VAR")
+  expect_manual_output_match(ex_sd, "sd\\(1\\.children\\)")
+  expect_manual_output_match(ex_sd, "sd\\(2\\.children\\)")
+  expect_manual_output_match(ex_sd, "sd\\(3\\.children\\)")
+  expect_manual_output_match(ex_sd, "sd\\(_cons\\)")
+  expect_manual_output_match(ex_sd, "corr\\(1\\.children,2\\.children\\)")
+
+  # Verify SD equals sqrt(var) for every children term (not exp(atanh(rho)))
+  ex_var <- manual_section(res_ex, "EX_VAR")
+  v_line <- ex_var$lines[grep("var\\(1\\.children", ex_var$lines)[1]]
+  v_num <- as.numeric(strsplit(trimws(sub(".*\\|", "", v_line)), "\\s+")[[1]][1])
+  expect_manual_row_approx(ex_sd, "sd\\(1\\.children\\)", sqrt(v_num), tol = 1e-4, label = "exch sd1")
+  expect_manual_row_approx(ex_sd, "sd\\(2\\.children\\)", sqrt(v_num), tol = 1e-4, label = "exch sd2")
+  expect_manual_row_approx(ex_sd, "sd\\(3\\.children\\)", sqrt(v_num), tol = 1e-4, label = "exch sd3")
+
+  # Identity with q>=2 and Fixed(M)
+  res_id <- run_manual_example(
+    c(
+      'use "productivity.dta", clear',
+      'mixed gsp private emp || region: hwy unemp, cov(identity) nolog',
+      'display "ID_SD"',
+      'estat sd',
+      'use "pig.dta", clear',
+      'matrix M = (16)',
+      'mixed weight week || id:, cov(fixed(M)) nolog',
+      'display "FIX_SD"',
+      'estat sd'
+    ),
+    data = c("productivity", "pig")
+  )
+  expect_identical(res_id$status, 0L, info = res_id$output)
+  id_sd <- manual_section(res_id, "ID_SD", "FIX_SD")
+  expect_manual_output_match(id_sd, "sd\\(hwy unemp")
+  fix_sd <- manual_section(res_id, "FIX_SD")
+  expect_manual_row_approx(fix_sd, "sd\\(_cons\\)", 4.0, tol = 1e-4, label = "fixed sd(_cons)=sqrt(16)")
+})
+
+test_that("Audit2 1.2: standalone reses, combined mixed reses(), arity r(102), and bad option r(198)", {
+  res_mx <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id: week, cov(unstructured) nolog',
+      'predict se_only*, reses',
+      'predict u1 u0, reffects reses(su1 su0)',
+      'gen d_se = abs(se_only1 - su1)',
+      'capture noisily predict bad_u*, reffects reses(only_one)',
+      'display "ARITY_RC=" _rc',
+      'capture noisily predict bad_o, bogusopt',
+      'display "OPT_RC=" _rc',
+      'display "SUM_SE"',
+      'summarize d_se'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_mx$status, 0L, info = res_mx$output)
+  expect_manual_output_match(res_mx, "ARITY_RC=102")
+  expect_manual_output_match(res_mx, "OPT_RC=198")
+  s_se <- manual_section(res_mx, "SUM_SE")
+  expect_manual_row_approx(s_se, "^\\s*d_se\\s+", c(432, 0, 0, 0, 0), tol = 1e-6, label = "mixed standalone==combined reses")
+
+  res_gl <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age || district:, nolog',
+      'predict gse, reses',
+      'predict gu, reffects reses(gse2)',
+      'gen dg = abs(gse - gse2)',
+      'display "GL_SUM"',
+      'summarize dg'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_gl$status, 0L, info = res_gl$output)
+  expect_manual_row_approx(manual_section(res_gl, "GL_SUM"), "^\\s*dg\\s+", c(1934, 0, 0, 0, 0), tol = 1e-6, label = "glmm standalone reses")
+})
+
+test_that("Audit2 1.3: margins use_small (Satterthwaite vs KR default), multi-token outcome, space varlist, post, atmeans, menl AME", {
+  res_df <- run_manual_example(
+    c(
+      'use "veneer.dta", clear',
+      'mixed gcf followup base_gcf cda age || patient: followup, cov(un) || tooth:, reml nolog dfmethod(satterthwaite)',
+      'display "SAT_SMALL"',
+      'margins, small',
+      'mixed gcf followup base_gcf cda age || patient: followup, cov(un) || tooth:, reml nolog dfmethod(kroger)',
+      'display "KR_NOSMALL"',
+      'margins'
+    ),
+    data = "veneer"
+  )
+  expect_identical(res_df$status, 0L, info = res_df$output)
+  expect_manual_output_match(manual_section(res_df, "SAT_SMALL", "KR_NOSMALL"), "P>\\|t\\|")
+  expect_manual_output_match(manual_section(res_df, "KR_NOSMALL"), "P>\\|z\\|")
+
+  res_ol <- run_manual_example(
+    c(
+      'use "tvsfpors.dta", clear',
+      'meologit thk prethk i.cc || school:, nolog',
+      'display "OUT1"',
+      'margins, predict(pr outcome(1))',
+      'display "OUT2"',
+      'margins, predict(pr outcome(2))'
+    ),
+    data = "tvsfpors"
+  )
+  expect_identical(res_ol$status, 0L, info = res_ol$output)
+  o1 <- manual_section(res_ol, "OUT1", "OUT2")
+  o2 <- manual_section(res_ol, "OUT2")
+  m1 <- as.numeric(strsplit(trimws(sub(".*\\|", "", o1$lines[grep("_cons", o1$lines)[1]])), "\\s+")[[1]][1])
+  m2 <- as.numeric(strsplit(trimws(sub(".*\\|", "", o2$lines[grep("_cons", o2$lines)[1]])), "\\s+")[[1]][1])
+  expect_true(is.finite(m1) && is.finite(m2) && abs(m1 - m2) > 0.01)
+
+  res_sp <- run_manual_example(
+    c(
+      'use "clippings.dta", clear',
+      'egen wpunit = group(nitrogen block)',
+      'mixed chlorophyll i.nitrogen i.thatch || wpunit:, reml nolog',
+      'capture noisily margins, atmeans',
+      'display "ATM_RC=" _rc',
+      'display "SP_MARG"',
+      'margins i.thatch i.nitrogen, post',
+      'display "POST_CMD=" e(cmd)'
+    ),
+    data = "clippings"
+  )
+  expect_identical(res_sp$status, 0L, info = res_sp$output)
+  expect_manual_output_match(res_sp, "POST_CMD=margins")
+  expect_manual_output_match(res_sp, "ATM_RC=198")
+  expect_manual_output_match(manual_section(res_sp, "SP_MARG"), "Urea")
+
+  # menl AME on orange.dta vs exact analytical derivative averaged over age_i (not at mean age!)
+  or <- read_me_dta("orange")
+  names(or) <- c("tree", "age", "y")
+  b1 <- 191.049; b2 <- 722.556; b3 <- 344.1624
+  e_i <- exp(-(or$age - b2) / b3)
+  ame_exact <- mean((b1 / b3) * e_i / (1 + e_i)^2)
+  e_bar <- exp(-(mean(or$age) - b2) / b3)
+  atmeans_val <- (b1 / b3) * e_bar / (1 + e_bar)^2
+  expect_true(abs(ame_exact - atmeans_val) > 0.02)
+
+  res_nl <- run_manual_example(
+    c(
+      'use "orange.dta", clear',
+      'menl circumf = ({b1}+{U1[tree]})/(1+exp(-(age-{b2})/{b3}))',
+      'display "NL_AME"',
+      'margins, dydx(age)'
+    ),
+    data = "orange"
+  )
+  expect_identical(res_nl$status, 0L, info = res_nl$output)
+  expect_manual_row_approx(manual_section(res_nl, "NL_AME"), "^\\s*age\\s+", ame_exact, tol = 5e-3, label = "menl true AME")
+})
+
+test_that("Audit2 2.1-2.4 & 3.1-3.2: dftable df col, dfmethod validation, post-deletion svy, _all label, non-mutating replay, rstandard sort, unstruct cov", {
+  # 2.1 & 2.4: dftable(pvalue|ci) shows df col; errors without dfmethod/reml/oim/weights; non-mutating replay
+  res_dt <- run_manual_example(
+    c(
+      'use "t43.dta", clear',
+      'mixed score i.drug || person:, reml dfmethod(repeated) stddeviations nolog',
+      'display "PV_BEGIN"',
+      'mixed, dftable(pvalue) noretable',
+      'display "CI_BEGIN"',
+      'mixed, dftable(ci) noretable',
+      'display "BARE_BEGIN"',
+      'mixed, level(90)',
+      'capture noisily mixed score i.drug || person:, reml dftable(pvalue)',
+      'display "NODF_RC=" _rc',
+      'capture noisily mixed score i.drug || person:, reml dfmethod(repeated) vce(robust)',
+      'display "ROBDF_RC=" _rc'
+    ),
+    data = "t43"
+  )
+  expect_identical(res_dt$status, 0L, info = res_dt$output)
+  expect_manual_output_match(manual_section(res_dt, "PV_BEGIN", "CI_BEGIN"), "\\bdf\\b\\s+t\\s+P>\\|t\\|")
+  expect_manual_output_match(manual_section(res_dt, "CI_BEGIN", "BARE_BEGIN"), "\\bdf\\b\\s+\\[95% conf\\. interval\\]")
+  bare <- manual_section(res_dt, "BARE_BEGIN")
+  expect_manual_output_match(bare, "sd\\(_cons\\)")
+  expect_manual_output_match(bare, "90% conf\\. interval")
+  expect_manual_output_match(res_dt, "NODF_RC=198")
+  expect_manual_output_match(res_dt, "ROBDF_RC=198")
+
+  # 2.2: svy: melogit post-deletion counts match e(N)
+  res_svy <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'replace age = . if district == 1',
+      'svyset district',
+      'svy: melogit c_use urban age || district:',
+      'display "SVY_N=" e(N) " NPSU=" e(N_psu) " DFR=" e(df_r)'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_svy$status, 0L, info = res_svy$output)
+  expect_manual_output_match(res_svy, "NPSU=59")
+  expect_manual_output_match(res_svy, "DFR=58")
+
+  # 2.3: || id: || _all: R.week reports _all as 1 group and _all>R.week label
+  res_all <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id: || _all: R.week, nolog'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_all$status, 0L, info = res_all$output)
+  expect_manual_output_match(res_all, "_all\\s+1\\s+432\\s+432\\.0\\s+432")
+  expect_manual_output_match(res_all, "^_all>R\\.week:")
+  expect_false(any(grepl("id>_all", res_all$lines)))
+
+  # 3.1: rstandard invariant to non-time sort on AR(1) residuals
+  res_ar <- run_manual_example(
+    c(
+      'use "ovary.dta", clear',
+      'mixed follicles sin1 cos1 || mare:, residuals(ar 1, t(time)) reml nolog',
+      'predict rs0, rstandard',
+      'sort follicles mare',
+      'predict rs1, rstandard',
+      'gen d_ar = abs(rs0 - rs1)',
+      'display "AR_DIFF"',
+      'summarize d_ar'
+    ),
+    data = "ovary"
+  )
+  expect_identical(res_ar$status, 0L, info = res_ar$output)
+  expect_manual_row_approx(manual_section(res_ar, "AR_DIFF"), "^\\s*d_ar\\s+", c(308, 0, 0, 0, 0), tol = 1e-6, label = "ar1 rstandard sort")
+
+  # 3.2: residuals(unstructured) prints off-diagonal cov(e...,e...) rows
+  res_un <- run_manual_example(
+    c(
+      'use "childweight.dta", clear',
+      'gen int occ = round(age * 4)',
+      'keep if occ <= 3',
+      'bysort id occ: keep if _n == 1',
+      'mixed weight age girl || id:, residuals(unstructured, t(occ)) nolog'
+    ),
+    data = "childweight"
+  )
+  expect_identical(res_un$status, 0L, info = res_un$output)
+  expect_manual_output_match(res_un, "cov\\(e")
 })

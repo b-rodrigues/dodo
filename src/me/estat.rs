@@ -531,62 +531,242 @@ pub fn exec_estat_sd(
                 j_rows.push(g);
             }
         } else {
-            // SDs
-            for j in 0..q.min(blk.b_indices.len()) {
-                let bi = blk.b_indices[j];
-                let lns = m.b[bi];
-                let se_lns = m.vcov[bi][bi].max(0.0).sqrt();
-                let sd = lns.exp();
-                let sd_se = sd * se_lns;
-                let lo = (lns - z_crit * se_lns).exp();
-                let hi = (lns + z_crit * se_lns).exp();
-                let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
-                out.push_str(&format!(
-                    "{:>28} | {} {}   {} {}\n",
-                    lbl,
-                    fmt_stata_num(sd, 11),
-                    fmt_stata_num(sd_se, 10),
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11),
-                ));
-                b_vals.push(sd);
-                b_eqs.push(blk.label.clone());
-                b_names.push(lbl);
-                let mut g = vec![0.0; nb];
-                g[bi] = sd;
-                j_rows.push(g);
-            }
-            // Correlations (for unstructured/exchangeable)
-            if matches!(blk.cov_type, ReCovType::Unstructured | ReCovType::Exchangeable) {
-                let mut k = q;
-                for i in 0..q {
-                    for j in (i + 1)..q {
-                        if k >= blk.b_indices.len() {
-                            break;
-                        }
-                        let bi = blk.b_indices[k];
-                        let atr = m.b[bi];
-                        let se_atr = m.vcov[bi][bi].max(0.0).sqrt();
-                        let rho = atr.tanh();
-                        let rho_se = (1.0 - rho * rho) * se_atr;
-                        let lo = (atr - z_crit * se_atr).tanh();
-                        let hi = (atr + z_crit * se_atr).tanh();
-                        let lbl = format!("corr({},{})", blk.term_names[i], blk.term_names[j]);
+            match &blk.cov_type {
+                ReCovType::Identity => {
+                    if let Some(&bi) = blk.b_indices.first() {
+                        let lns = m.b[bi];
+                        let se_lns = m.vcov[bi][bi].max(0.0).sqrt();
+                        let sd = lns.exp();
+                        let sd_se = sd * se_lns;
+                        let lo = (lns - z_crit * se_lns).exp();
+                        let hi = (lns + z_crit * se_lns).exp();
+                        let lbl = if let Some(ref rv) = blk.r_var {
+                            format!("sd(R.{rv})")
+                        } else {
+                            format!("sd({})", blk.term_names.join(" "))
+                        };
                         out.push_str(&format!(
                             "{:>28} | {} {}   {} {}\n",
                             lbl,
-                            fmt_stata_num(rho, 11),
-                            fmt_stata_num(rho_se, 10),
+                            fmt_stata_num(sd, 11),
+                            fmt_stata_num(sd_se, 10),
                             fmt_stata_num(lo, 11),
                             fmt_stata_num(hi, 11),
                         ));
-                        b_vals.push(rho);
+                        b_vals.push(sd);
                         b_eqs.push(blk.label.clone());
                         b_names.push(lbl);
                         let mut g = vec![0.0; nb];
-                        g[bi] = 1.0 - rho * rho;
+                        g[bi] = sd;
                         j_rows.push(g);
-                        k += 1;
+                    }
+                }
+                ReCovType::Exchangeable => {
+                    if blk.b_indices.len() >= 2 {
+                        let bi_lns = blk.b_indices[0];
+                        let bi_atr = blk.b_indices[1];
+                        let lns = m.b[bi_lns];
+                        let se_lns = m.vcov[bi_lns][bi_lns].max(0.0).sqrt();
+                        let sd = lns.exp();
+                        let sd_se = sd * se_lns;
+                        let lo = (lns - z_crit * se_lns).exp();
+                        let hi = (lns + z_crit * se_lns).exp();
+                        for tn in &blk.term_names {
+                            let lbl = format!("sd({tn})");
+                            out.push_str(&format!(
+                                "{:>28} | {} {}   {} {}\n",
+                                lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10),
+                                fmt_stata_num(lo, 11),
+                                fmt_stata_num(hi, 11),
+                            ));
+                            b_vals.push(sd);
+                            b_eqs.push(blk.label.clone());
+                            b_names.push(lbl);
+                            let mut g = vec![0.0; nb];
+                            g[bi_lns] = sd;
+                            j_rows.push(g);
+                        }
+                        let atr = m.b[bi_atr];
+                        let se_atr = m.vcov[bi_atr][bi_atr].max(0.0).sqrt();
+                        let rho = atr.tanh();
+                        let rho_se = (1.0 - rho * rho) * se_atr;
+                        let c_lo = (atr - z_crit * se_atr).tanh();
+                        let c_hi = (atr + z_crit * se_atr).tanh();
+                        for i in 0..q {
+                            for j in (i + 1)..q {
+                                let lbl = format!("corr({},{})", blk.term_names[i], blk.term_names[j]);
+                                out.push_str(&format!(
+                                    "{:>28} | {} {}   {} {}\n",
+                                    lbl,
+                                    fmt_stata_num(rho, 11),
+                                    fmt_stata_num(rho_se, 10),
+                                    fmt_stata_num(c_lo, 11),
+                                    fmt_stata_num(c_hi, 11),
+                                ));
+                                b_vals.push(rho);
+                                b_eqs.push(blk.label.clone());
+                                b_names.push(lbl);
+                                let mut g = vec![0.0; nb];
+                                g[bi_atr] = 1.0 - rho * rho;
+                                j_rows.push(g);
+                            }
+                        }
+                    }
+                }
+                ReCovType::Independent => {
+                    if blk.is_r_factor {
+                        if let Some(&bi) = blk.b_indices.first() {
+                            let lns = m.b[bi];
+                            let se_lns = m.vcov[bi][bi].max(0.0).sqrt();
+                            let sd = lns.exp();
+                            let sd_se = sd * se_lns;
+                            let lo = (lns - z_crit * se_lns).exp();
+                            let hi = (lns + z_crit * se_lns).exp();
+                            let rv = blk.r_var.as_deref().unwrap_or("");
+                            let lbl = format!("sd(R.{rv})");
+                            out.push_str(&format!(
+                                "{:>28} | {} {}   {} {}\n",
+                                lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10),
+                                fmt_stata_num(lo, 11),
+                                fmt_stata_num(hi, 11),
+                            ));
+                            b_vals.push(sd);
+                            b_eqs.push(blk.label.clone());
+                            b_names.push(lbl);
+                            let mut g = vec![0.0; nb];
+                            g[bi] = sd;
+                            j_rows.push(g);
+                        }
+                    } else {
+                        for j in 0..q.min(blk.b_indices.len()) {
+                            let bi = blk.b_indices[j];
+                            let lns = m.b[bi];
+                            let se_lns = m.vcov[bi][bi].max(0.0).sqrt();
+                            let sd = lns.exp();
+                            let sd_se = sd * se_lns;
+                            let lo = (lns - z_crit * se_lns).exp();
+                            let hi = (lns + z_crit * se_lns).exp();
+                            let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
+                            out.push_str(&format!(
+                                "{:>28} | {} {}   {} {}\n",
+                                lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10),
+                                fmt_stata_num(lo, 11),
+                                fmt_stata_num(hi, 11),
+                            ));
+                            b_vals.push(sd);
+                            b_eqs.push(blk.label.clone());
+                            b_names.push(lbl);
+                            let mut g = vec![0.0; nb];
+                            g[bi] = sd;
+                            j_rows.push(g);
+                        }
+                    }
+                }
+                ReCovType::Unstructured => {
+                    for j in 0..q.min(blk.b_indices.len()) {
+                        let bi = blk.b_indices[j];
+                        let lns = m.b[bi];
+                        let se_lns = m.vcov[bi][bi].max(0.0).sqrt();
+                        let sd = lns.exp();
+                        let sd_se = sd * se_lns;
+                        let lo = (lns - z_crit * se_lns).exp();
+                        let hi = (lns + z_crit * se_lns).exp();
+                        let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
+                        out.push_str(&format!(
+                            "{:>28} | {} {}   {} {}\n",
+                            lbl,
+                            fmt_stata_num(sd, 11),
+                            fmt_stata_num(sd_se, 10),
+                            fmt_stata_num(lo, 11),
+                            fmt_stata_num(hi, 11),
+                        ));
+                        b_vals.push(sd);
+                        b_eqs.push(blk.label.clone());
+                        b_names.push(lbl);
+                        let mut g = vec![0.0; nb];
+                        g[bi] = sd;
+                        j_rows.push(g);
+                    }
+                    let mut k = q;
+                    for i in 0..q {
+                        for j in (i + 1)..q {
+                            if k >= blk.b_indices.len() {
+                                break;
+                            }
+                            let bi = blk.b_indices[k];
+                            let atr = m.b[bi];
+                            let se_atr = m.vcov[bi][bi].max(0.0).sqrt();
+                            let rho = atr.tanh();
+                            let rho_se = (1.0 - rho * rho) * se_atr;
+                            let lo = (atr - z_crit * se_atr).tanh();
+                            let hi = (atr + z_crit * se_atr).tanh();
+                            let lbl = format!("corr({},{})", blk.term_names[i], blk.term_names[j]);
+                            out.push_str(&format!(
+                                "{:>28} | {} {}   {} {}\n",
+                                lbl,
+                                fmt_stata_num(rho, 11),
+                                fmt_stata_num(rho_se, 10),
+                                fmt_stata_num(lo, 11),
+                                fmt_stata_num(hi, 11),
+                            ));
+                            b_vals.push(rho);
+                            b_eqs.push(blk.label.clone());
+                            b_names.push(lbl);
+                            let mut g = vec![0.0; nb];
+                            g[bi] = 1.0 - rho * rho;
+                            j_rows.push(g);
+                            k += 1;
+                        }
+                    }
+                }
+                ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
+                    for j in 0..q {
+                        let sd = blk.cov_mat[j][j].max(0.0).sqrt();
+                        let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
+                        out.push_str(&format!(
+                            "{:>28} | {} {}   {} {}\n",
+                            lbl,
+                            fmt_stata_num(sd, 11),
+                            fmt_stata_num(0.0, 10),
+                            fmt_stata_num(sd, 11),
+                            fmt_stata_num(sd, 11),
+                        ));
+                        b_vals.push(sd);
+                        b_eqs.push(blk.label.clone());
+                        b_names.push(lbl);
+                        j_rows.push(vec![0.0; nb]);
+                    }
+                    for i in 0..q {
+                        for j in (i + 1)..q {
+                            if blk.cov_mat[i][j].abs() > 1e-12 {
+                                let sd_i = blk.cov_mat[i][i].max(0.0).sqrt();
+                                let sd_j = blk.cov_mat[j][j].max(0.0).sqrt();
+                                let rho = if sd_i > 0.0 && sd_j > 0.0 {
+                                    (blk.cov_mat[i][j] / (sd_i * sd_j)).clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                let lbl = format!("corr({},{})", blk.term_names[i], blk.term_names[j]);
+                                out.push_str(&format!(
+                                    "{:>28} | {} {}   {} {}\n",
+                                    lbl,
+                                    fmt_stata_num(rho, 11),
+                                    fmt_stata_num(0.0, 10),
+                                    fmt_stata_num(rho, 11),
+                                    fmt_stata_num(rho, 11),
+                                ));
+                                b_vals.push(rho);
+                                b_eqs.push(blk.label.clone());
+                                b_names.push(lbl);
+                                j_rows.push(vec![0.0; nb]);
+                            }
+                        }
                     }
                 }
             }

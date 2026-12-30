@@ -48,6 +48,7 @@ pub struct ParsedMeCommand {
     // Display options
     pub level: f64,
     pub show_variance: bool,
+    pub show_variance_explicit: Option<bool>,
     pub show_eform: bool,
     pub eform_label: Option<String>,
     pub nohr: bool,
@@ -396,6 +397,7 @@ pub fn parse_me_command(
         is_replay: false,
         level: default_level,
         show_variance: true,
+        show_variance_explicit: None,
         show_eform: matches!(cmd, MeCommand::Mestreg),
         eform_label: None,
         nohr: false,
@@ -575,8 +577,10 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             parsed.reml = false;
         } else if low == "variance" || low == "var" {
             parsed.show_variance = true;
+            parsed.show_variance_explicit = Some(true);
         } else if low == "stddeviations" || low == "stddev" || low == "std" {
             parsed.show_variance = false;
+            parsed.show_variance_explicit = Some(false);
         } else if low == "or" {
             parsed.show_eform = true;
             parsed.eform_label = Some("Odds ratio".to_string());

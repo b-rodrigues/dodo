@@ -33,10 +33,10 @@ const TWO_PI: f64 = std::f64::consts::TAU;
 
 #[derive(Debug, Clone)]
 pub struct SvyGlmmInfo {
-    pub pop_size: Option<f64>,
-    pub n_psu: usize,
-    pub n_strata: usize,
-    pub df_r: usize,
+    /// Dataset column index of PSU variable (`None` for single-stage observation/cluster PSUs).
+    pub psu_col: Option<usize>,
+    /// Dataset column index of strata variable (`None` if unstratified).
+    pub strata_col: Option<usize>,
     /// Per-dataset-row PSU key (supports numeric and string PSU vars).
     pub psu_keys: Vec<String>,
     /// Per-dataset-row stratum key (supports numeric and string strata vars; empty string if unstratified).
@@ -536,7 +536,7 @@ fn logit_clamped(p: f64) -> f64 {
 
 /// Incomplete beta integral `B_{2/3, 2/3}(x) = \int_0^x t^{-1/3} (1-t)^{-1/3} dt`.
 /// Substitutes `t = u^3` so `dt = 3 u^2 du` removes the `t^{-1/3}` singularity at `t = 0`:
-/// `B_{2/3, 2/3}(x) = 3 \int_0^{x^{1/3}} (1 - u^3)^{-1/3} du`, using symmetry around `x = 0.5`.
+/// `B_{2/3, 2/3}(x) = 3 \int_0^{x^{1/3}} u (1 - u^3)^{-1/3} du`, using symmetry around `x = 0.5`.
 pub fn beta_2_3_inc(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
     // 16-point Gauss-Legendre nodes/weights on [-1, 1]
@@ -3562,10 +3562,6 @@ pub fn fit_glmm_model(
     svy_info: Option<&SvyGlmmInfo>,
 ) -> Result<MeFittedModel, String> {
     let is_svy = svy_info.is_some();
-    let svy_pop_size = svy_info.and_then(|s| s.pop_size);
-    let svy_n_psu = svy_info.map(|s| s.n_psu);
-    let svy_n_strata = svy_info.map(|s| s.n_strata);
-    let svy_df_r = svy_info.map(|s| s.df_r);
     let family = parsed.family;
     let link = parsed.link;
     let fe_tokens: Vec<String> = parsed.fe_varlist.split_whitespace().map(|s| s.to_string()).collect();
@@ -3692,6 +3688,14 @@ pub fn fit_glmm_model(
     }
     if let Some(ref cv) = parsed.clustvar {
         req_cols.push(dataset.column_index(cv)?);
+    }
+    if let Some(svy) = svy_info {
+        if let Some(pc) = svy.psu_col {
+            req_cols.push(pc);
+        }
+        if let Some(sc) = svy.strata_col {
+            req_cols.push(sc);
+        }
     }
 
     let prelim_rows: Vec<usize> = (0..dataset.row_count())
@@ -3922,15 +3926,20 @@ pub fn fit_glmm_model(
         let mut map: BTreeMap<String, usize> = BTreeMap::new();
         let mut counts = Vec::new();
         for (i, &r) in sample_rows.iter().enumerate() {
-            let mut key = String::new();
-            for prev in 0..=lvl_idx {
-                if prev > 0 { key.push('\x1f'); }
-                if let Some(c) = ivar_cols[prev] {
-                    key.push_str(&cell_key(&dataset.rows[r][c]));
-                } else {
-                    key.push_str("_all");
+            let key = if ivars[lvl_idx].eq_ignore_ascii_case("_all") {
+                "_all".to_string()
+            } else {
+                let mut k = String::new();
+                for prev in 0..=lvl_idx {
+                    if prev > 0 { k.push('\x1f'); }
+                    if let Some(c) = ivar_cols[prev] {
+                        k.push_str(&cell_key(&dataset.rows[r][c]));
+                    } else {
+                        k.push_str("_all");
+                    }
                 }
-            }
+                k
+            };
             let gid = if let Some(&id) = map.get(&key) {
                 counts[id] += 1;
                 id
@@ -4831,7 +4840,7 @@ pub fn fit_glmm_model(
                         }
                     }
                 }
-                (MeVce::Robust, None, Some(total_psu.max(svy.n_psu)))
+                (MeVce::Robust, None, Some(total_psu))
             } else if parsed.vce == MeVce::Cluster {
                 if let Some(ref cv) = parsed.clustvar {
                     let cv_col = dataset.column_index(cv)?;
@@ -4917,7 +4926,13 @@ pub fn fit_glmm_model(
             .iter()
             .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
             .unwrap_or(0);
-        let label = if let Some(ref rv) = sp.r_var {
+        let label = if sp.is_all {
+            if let Some(ref rv) = sp.r_var {
+                format!("_all>R.{rv}")
+            } else {
+                "_all".to_string()
+            }
+        } else if let Some(ref rv) = sp.r_var {
             format!("{}>R.{rv}", ivars[..=lvl_idx].join(">"))
         } else {
             ivars[..=lvl_idx].join(">")
@@ -5116,6 +5131,35 @@ pub fn fit_glmm_model(
     for (k, &j) in non_omitted_fe_idx.iter().enumerate() {
         beta_full[j] = b_est[k];
     }
+
+    // Compute survey design metadata post listwise deletion on final `sample_rows`
+    let (svy_pop_size, svy_n_psu, svy_n_strata, svy_df_r) = if let Some(svy) = svy_info {
+        let mut strata_set = std::collections::BTreeSet::new();
+        let mut sp_set = std::collections::BTreeSet::new();
+        let mut pop = 0.0_f64;
+        for &r in &sample_rows {
+            let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
+            strata_set.insert(sk.clone());
+            if svy.psu_col.is_some() {
+                let pk = svy.psu_keys.get(r).cloned().unwrap_or_default();
+                sp_set.insert((sk, pk));
+            }
+            let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+            let b = re_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+            pop += a * b;
+        }
+        let ns = strata_set.len().max(1);
+        let np = if svy.psu_col.is_some() {
+            sp_set.len()
+        } else if !cache.top_nodes.is_empty() {
+            n_clust.unwrap_or(cache.top_nodes.len())
+        } else {
+            sample_rows.len()
+        };
+        (Some(pop), Some(np), Some(ns), Some(np.saturating_sub(ns)))
+    } else {
+        (None, None, None, None)
+    };
 
     // Model Wald chi2 (or F for svy)
     let non_cons_idx: Vec<usize> = (0..p_fe)

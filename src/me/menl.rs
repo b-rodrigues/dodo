@@ -1360,6 +1360,8 @@ struct EvalCtx<'a> {
     depvar_override: Option<f64>,
     /// Optional column overrides `(col_idx, value)` used by `margins` / counterfactual evaluation.
     overrides: &'a [(usize, f64)],
+    /// Optional additive shift `(col_idx, delta)` applied to each row's value for AME derivatives.
+    col_shift: Option<(usize, f64)>,
 }
 
 fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
@@ -1367,22 +1369,34 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
         Expr::Num(v) => *v,
         Expr::Var(name) => {
             if let Some(&c) = ctx.st.var_cols.get(name) {
-                if let Some(&(_, ov)) = ctx.overrides.iter().find(|&&(col, _)| col == c) {
-                    return ov;
+                let mut v = if let Some(&(_, ov)) = ctx.overrides.iter().find(|&&(col, _)| col == c) {
+                    ov
+                } else {
+                    ctx.ds.rows[ctx.row_idx][c].as_number().unwrap_or(f64::NAN)
+                };
+                if let Some((sc, delta)) = ctx.col_shift {
+                    if sc == c {
+                        v += delta;
+                    }
                 }
-                ctx.ds.rows[ctx.row_idx][c].as_number().unwrap_or(f64::NAN)
+                v
             } else {
                 f64::NAN
             }
         }
         Expr::FactorInd { var, level } => {
             if let Some(&c) = ctx.st.var_cols.get(var) {
-                let val_opt = ctx
+                let mut val_opt = ctx
                     .overrides
                     .iter()
                     .find(|&&(col, _)| col == c)
                     .map(|&(_, ov)| ov)
                     .or_else(|| ctx.ds.rows[ctx.row_idx][c].as_number());
+                if let Some((sc, delta)) = ctx.col_shift {
+                    if sc == c {
+                        val_opt = val_opt.map(|v| v + delta);
+                    }
+                }
                 match val_opt {
                     Some(v) => if (v - level).abs() < 1e-12 { 1.0 } else { 0.0 },
                     None => f64::NAN,
@@ -1513,6 +1527,7 @@ fn eval_cluster_rows(
         max_lvl_opt,
         target_ref,
         &[],
+        None,
     )
 }
 
@@ -1527,6 +1542,7 @@ fn eval_cluster_rows_ov(
     max_lvl_opt: Option<usize>,
     target_ref: Option<&str>,
     overrides: &[(usize, f64)],
+    col_shift: Option<(usize, f64)>,
 ) -> Vec<f64> {
     let n_re = st.re_names.len();
     let mut out = Vec::with_capacity(rows.len());
@@ -1566,6 +1582,7 @@ fn eval_cluster_rows_ov(
                         prev_refs: &prev_refs,
                         depvar_override: None,
                         overrides,
+                        col_shift,
                     };
                     let v = eval_expr(ex, &ctx);
                     if v.is_finite() {
@@ -1587,6 +1604,7 @@ fn eval_cluster_rows_ov(
                         prev_refs: &prev_refs,
                         depvar_override: None,
                         overrides,
+                        col_shift,
                     };
                     let v = eval_expr(&def.expr, &ctx);
                     if v.is_finite() {
@@ -1605,6 +1623,7 @@ fn eval_cluster_rows_ov(
                         prev_refs: &prev_refs,
                         depvar_override: None,
                         overrides,
+                        col_shift,
                     };
                     let v = eval_expr(ex, &ctx);
                     if v.is_finite() {
@@ -1626,6 +1645,7 @@ fn eval_cluster_rows_ov(
                     prev_refs: &prev_refs,
                     depvar_override: None,
                     overrides,
+                    col_shift,
                 };
                 eval_expr(&st.main_expr, &ctx)
             };
@@ -1649,6 +1669,7 @@ fn eval_cluster_rows_ov(
                     prev_refs: &prev_refs,
                     depvar_override: None,
                     overrides,
+                    col_shift,
                 };
                 let v = eval_expr(&def.expr, &ctx);
                 cur_refs.insert(def.name.clone(), v);
@@ -1664,6 +1685,7 @@ fn eval_cluster_rows_ov(
                 prev_refs: &prev_refs,
                 depvar_override: None,
                 overrides,
+                col_shift,
             };
             let yhat = eval_expr(&st.main_expr, &ctx);
             cur_refs.insert(st.depvar_name.clone(), yhat);
@@ -1686,6 +1708,17 @@ pub fn eval_menl_fixed_mean(
     beta: &[f64],
     overrides: &[(usize, f64)],
 ) -> f64 {
+    eval_menl_fixed_mean_shift(st, ds, sample_rows, beta, overrides, None)
+}
+
+fn eval_menl_fixed_mean_shift(
+    st: &MenlState,
+    ds: &Dataset,
+    sample_rows: &[usize],
+    beta: &[f64],
+    overrides: &[(usize, f64)],
+    col_shift: Option<(usize, f64)>,
+) -> f64 {
     let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds);
     let zero_u: Vec<Vec<f64>> = st
         .re_names
@@ -1706,6 +1739,7 @@ pub fn eval_menl_fixed_mean(
             None,
             None,
             overrides,
+            col_shift,
         );
         for (&r, &v) in rows.iter().zip(vals.iter()) {
             if sample_set.contains(&r) && v.is_finite() {
@@ -1715,6 +1749,36 @@ pub fn eval_menl_fixed_mean(
         }
     }
     if cnt > 0 { sum / cnt as f64 } else { f64::NAN }
+}
+
+/// Evaluate true average marginal effect `mean_i [df(x_i)/dx_col]` via central finite differences
+/// shifting each observation's own `x_i` by `±h` (not evaluating at `mean(x)`).
+pub fn eval_menl_fixed_deriv(
+    st: &MenlState,
+    ds: &Dataset,
+    sample_rows: &[usize],
+    beta: &[f64],
+    overrides: &[(usize, f64)],
+    col: usize,
+) -> f64 {
+    let mut sum_abs = 0.0;
+    let mut cnt = 0usize;
+    for &r in sample_rows {
+        let x_opt = overrides
+            .iter()
+            .find(|&&(c, _)| c == col)
+            .map(|&(_, v)| v)
+            .or_else(|| ds.rows[r][col].as_number());
+        if let Some(xv) = x_opt {
+            sum_abs += xv.abs();
+            cnt += 1;
+        }
+    }
+    let scale = if cnt > 0 { sum_abs / cnt as f64 } else { 0.0 };
+    let h = 1e-5 * (1.0 + scale);
+    let fp = eval_menl_fixed_mean_shift(st, ds, sample_rows, beta, overrides, Some((col, h)));
+    let fm = eval_menl_fixed_mean_shift(st, ds, sample_rows, beta, overrides, Some((col, -h)));
+    (fp - fm) / (2.0 * h)
 }
 
 // ---------------------------------------------------------------------------
@@ -2768,6 +2832,7 @@ pub fn fit_menl_model(
                     prev_refs: &prev_refs,
                     depvar_override: None,
                     overrides: &[],
+                    col_shift: None,
                 };
                 let v = eval_expr(&def.expr, &ctx);
                 if v.is_finite() {
@@ -2785,6 +2850,7 @@ pub fn fit_menl_model(
                 prev_refs: &prev_refs,
                 depvar_override: None,
                 overrides: &[],
+                col_shift: None,
             };
             let va = eval_expr(ea, &ctx);
             let vb = eval_expr(eb, &ctx);

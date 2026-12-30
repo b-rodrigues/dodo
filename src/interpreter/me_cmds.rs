@@ -301,34 +301,36 @@ impl Interpreter {
         let parsed = parse_me_command(cmd, rest, self.level, split_qualifiers)?;
 
         if parsed.is_replay {
-            let mut m = self
+            let mut disp = self
                 .active_me()
                 .cloned()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            m.level = parsed.level;
-            m.show_variance = parsed.show_variance;
+            if parsed.dftable.is_some() && disp.df_method.is_none() {
+                return Err(rc_err(198, "dftable() requires dfmethod()"));
+            }
+            disp.level = parsed.level;
+            if let Some(sv) = parsed.show_variance_explicit {
+                disp.show_variance = sv;
+            }
             if parsed.show_eform {
-                m.show_eform = true;
-                m.eform_label = parsed.eform_label.clone();
+                disp.show_eform = true;
+                disp.eform_label = parsed.eform_label.clone();
             } else if parsed.nohr {
-                m.show_eform = false;
-            } else if parsed.cmd == MeCommand::Mestreg {
-                // Keep previous show_eform unless explicitly toggled
+                disp.show_eform = false;
             }
             if parsed.dftable.is_some() {
-                m.dftable = parsed.dftable.clone();
+                disp.dftable = parsed.dftable.clone();
             }
-            m.nofetable = parsed.nofetable;
-            m.noretable = parsed.noretable;
-            m.coeflegend = parsed.coeflegend;
-            m.estmetric = parsed.estmetric;
-            m.nogroup = parsed.nogroup;
-            m.noheader = parsed.noheader;
-            m.notable = parsed.notable;
+            disp.nofetable = parsed.nofetable;
+            disp.noretable = parsed.noretable;
+            disp.coeflegend = parsed.coeflegend;
+            disp.estmetric = parsed.estmetric;
+            disp.nogroup = parsed.nogroup;
+            disp.noheader = parsed.noheader;
+            disp.notable = parsed.notable;
             if !quiet {
-                print!("{}", format_me_output(&m, self.dataset.as_ref()));
+                print!("{}", format_me_output(&disp, self.dataset.as_ref()));
             }
-            self.sync_me_eclass(m);
             return Ok(());
         }
 
@@ -482,49 +484,27 @@ impl Interpreter {
             }
         };
         let n_rows = dataset.row_count();
-        let psu_keys: Vec<String> = if let Some(pv) = psu {
-            let pc = dataset.column_index(pv)?;
+        let psu_col = match psu {
+            Some(pv) => Some(dataset.column_index(pv)?),
+            None => None,
+        };
+        let strata_col = match strata {
+            Some(sv) => Some(dataset.column_index(sv)?),
+            None => None,
+        };
+        let psu_keys: Vec<String> = if let Some(pc) = psu_col {
             (0..n_rows).map(|r| cell_to_key(&dataset.rows[r][pc])).collect()
         } else {
-            // Without explicit PSU variable, each observation is its own PSU (or top RE group inside glmm)
             (0..n_rows).map(|r| r.to_string()).collect()
         };
-        let strata_keys: Vec<String> = if let Some(sv) = strata {
-            let sc = dataset.column_index(sv)?;
+        let strata_keys: Vec<String> = if let Some(sc) = strata_col {
             (0..n_rows).map(|r| cell_to_key(&dataset.rows[r][sc])).collect()
         } else {
             vec![String::new(); n_rows]
         };
-        let mut strata_set = std::collections::BTreeSet::new();
-        let mut sp_set = std::collections::BTreeSet::new();
-        for (r, &m) in sample_mask.iter().enumerate() {
-            if m {
-                strata_set.insert(strata_keys[r].clone());
-                if psu.is_some() {
-                    sp_set.insert((strata_keys[r].clone(), psu_keys[r].clone()));
-                }
-            }
-        }
-        let n_strata = strata_set.len().max(1);
-        let n_psu = if psu.is_some() {
-            sp_set.len()
-        } else {
-            sample_mask.iter().filter(|&&m| m).count()
-        };
-        let pop_size: f64 = (0..n_rows)
-            .filter(|&r| sample_mask[r])
-            .map(|r| {
-                let a = fe_w.as_ref().and_then(|v| v[r]).unwrap_or(1.0);
-                let b = re_w.as_ref().and_then(|v| v[r]).unwrap_or(1.0);
-                a * b
-            })
-            .sum();
-        let df_r = n_psu.saturating_sub(n_strata);
         let svy_info = crate::me::glmm::SvyGlmmInfo {
-            pop_size: Some(pop_size),
-            n_psu,
-            n_strata,
-            df_r,
+            psu_col,
+            strata_col,
             psu_keys,
             strata_keys,
         };
@@ -725,7 +705,6 @@ impl Interpreter {
             if !quiet {
                 print!("{}", format_me_output(&m, self.dataset.as_ref()));
             }
-            self.sync_me_eclass(m);
             return Ok(());
         }
         let ds = self
@@ -918,6 +897,10 @@ impl Interpreter {
                 is_resid = true;
             } else if "reffects".starts_with(&low) && low.len() >= 3 {
                 is_reffects = true;
+            } else if low == "reses" {
+                is_reses = true;
+            } else if low == "yhat" || low == "nooffset" || low == "fixed" {
+                // Supported no-op / default flags across [ME] predict
             } else if "ebmodes".starts_with(&low) && low.len() >= 4 {
                 use_modes = true;
                 cond_mode = GlmmCondMode::EbModes;
@@ -928,6 +911,8 @@ impl Interpreter {
                 cond_mode = GlmmCondMode::Marginal;
             } else if "fixedonly".starts_with(&low) && low.len() >= 5 {
                 cond_mode = GlmmCondMode::FixedOnly;
+            } else if low == "conditional" || low == "cond" {
+                cond_mode = GlmmCondMode::EbMeans;
             } else if let Some(inner) = parse_paren_option(&opt, &["conditional", "cond"]) {
                 let il = inner.trim().to_ascii_lowercase();
                 if il.starts_with("fix") {
@@ -940,7 +925,12 @@ impl Interpreter {
                     use_modes = false;
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["outcome", "out"]) {
-                if let Ok(ov) = inner.trim().parse::<f64>() {
+                let t = inner.trim();
+                if let Some(rest_num) = t.strip_prefix('#') {
+                    if let Ok(idx) = rest_num.parse::<usize>() {
+                        outcome_idx = Some(idx.saturating_sub(1));
+                    }
+                } else if let Ok(ov) = t.parse::<f64>() {
                     outcome_idx = model.categories.iter().position(|&c| (c - ov).abs() < 1e-12);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["reses"]) {
@@ -948,6 +938,8 @@ impl Interpreter {
                 reses_names = Some(inner.split_whitespace().map(|s| s.to_string()).collect());
             } else if let Some(rl) = parse_paren_option(&opt, &["relevel", "rel"]) {
                 relevel = Some(rl.trim().to_string());
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
@@ -1124,6 +1116,16 @@ impl Interpreter {
                 } else {
                     se_raw
                 };
+                if se_targets.len() != se_list.len() {
+                    return Err(rc_err(
+                        102,
+                        format!(
+                            "expected {} new variable(s) in reses(), got {}",
+                            se_list.len(),
+                            se_targets.len()
+                        ),
+                    ));
+                }
                 for (nm, (lbl, vals)) in se_targets.iter().zip(se_list) {
                     let cells: Vec<Cell> = vals
                         .into_iter()
@@ -1147,6 +1149,7 @@ impl Interpreter {
             return Ok(());
         }
 
+        let relevel_for_se = relevel.clone();
         let mode = if is_reffects {
             MixedPredictMode::Reffects { relevel }
         } else if is_reses {
@@ -1164,6 +1167,15 @@ impl Interpreter {
         };
 
         let preds = predict_mixed(&model, ds_ref, &mode)?;
+        let se_preds = if is_reffects && is_reses {
+            Some(predict_mixed(
+                &model,
+                ds_ref,
+                &MixedPredictMode::Reses { relevel: relevel_for_se },
+            )?)
+        } else {
+            None
+        };
 
         // Resolve stub* expansion if single token ends with '*'
         let target_names: Vec<String> = if var_names.len() == 1 && var_names[0].ends_with('*') {
@@ -1201,6 +1213,43 @@ impl Interpreter {
             ds.add_variable(nm.clone(), var_type, cells)?;
             if let Some(col_idx) = ds.variable_index(nm) {
                 ds.variables[col_idx].label = lbl;
+            }
+        }
+        if let (Some(se_list), Some(se_raw)) = (se_preds, reses_names) {
+            let se_targets: Vec<String> = if se_raw.len() == 1 && se_raw[0].ends_with('*') {
+                let prefix = se_raw[0].trim_end_matches('*');
+                (1..=se_list.len()).map(|i| format!("{prefix}{i}")).collect()
+            } else {
+                se_raw
+            };
+            if se_targets.len() != se_list.len() {
+                return Err(rc_err(
+                    102,
+                    format!(
+                        "expected {} new variable(s) in reses(), got {}",
+                        se_list.len(),
+                        se_targets.len()
+                    ),
+                ));
+            }
+            for (nm, (lbl, vals)) in se_targets.iter().zip(se_list) {
+                let cells: Vec<Cell> = vals
+                    .into_iter()
+                    .enumerate()
+                    .map(|(r, opt_v)| {
+                        if !mask.get(r).copied().unwrap_or(false) {
+                            Cell::Missing
+                        } else if let Some(v) = opt_v.filter(|v| v.is_finite()) {
+                            Cell::Number(v)
+                        } else {
+                            Cell::Missing
+                        }
+                    })
+                    .collect();
+                ds.add_variable(nm.clone(), var_type, cells)?;
+                if let Some(col_idx) = ds.variable_index(nm) {
+                    ds.variables[col_idx].label = lbl;
+                }
             }
         }
         Ok(())
@@ -1278,6 +1327,7 @@ impl Interpreter {
         let mut at_groups: Vec<Vec<(String, Vec<f64>)>> = Vec::new();
         let mut noatlegend = false;
         let mut small_opt = false;
+        let mut do_post = false;
         let mut level = m.level;
 
         let parse_at_clause = |inner: &str| -> Result<Vec<(String, Vec<f64>)>, String> {
@@ -1324,6 +1374,8 @@ impl Interpreter {
                 noatlegend = true;
             } else if low == "small" {
                 small_opt = true;
+            } else if low == "post" {
+                do_post = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["dydx"]) {
                 dydx_raw = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["predict", "pred"]) {
@@ -1337,6 +1389,11 @@ impl Interpreter {
                 if let Ok(lv) = inner.trim().parse::<f64>() {
                     level = lv;
                 }
+            } else {
+                return Err(rc_err(
+                    198,
+                    format!("margins option {opt} is not supported for [ME] models"),
+                ));
             }
         }
         let _ = noatlegend;
@@ -1436,17 +1493,20 @@ impl Interpreter {
             } else {
                 let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
                 let mut outcome_idx = 0usize;
-                if let Some(oi) = parse_paren_option(&pred_raw, &["outcome"]) {
-                    let t = oi.trim().trim_start_matches('#');
-                    if let Ok(v) = t.parse::<usize>() {
-                        outcome_idx = if oi.trim().starts_with('#') {
-                            v.saturating_sub(1)
-                        } else {
-                            m.categories
+                for tok in split_option_tokens(&pred_raw) {
+                    if let Some(oi) = parse_paren_option(&tok, &["outcome", "out"]) {
+                        let t = oi.trim();
+                        if let Some(rest_num) = t.strip_prefix('#') {
+                            if let Ok(v) = rest_num.parse::<usize>() {
+                                outcome_idx = v.saturating_sub(1);
+                            }
+                        } else if let Ok(v) = t.parse::<f64>() {
+                            outcome_idx = m
+                                .categories
                                 .iter()
-                                .position(|&c| (c - v as f64).abs() < 1e-9)
-                                .unwrap_or(0)
-                        };
+                                .position(|&c| (c - v).abs() < 1e-9)
+                                .unwrap_or(0);
+                        }
                     }
                 }
                 MarginsMePred::GlmmMu { outcome_idx, fixedonly }
@@ -1692,27 +1752,7 @@ impl Interpreter {
         let eval_mean_deriv = |b_vec: &[f64], base_ov: &[(usize, f64)], col: usize| -> f64 {
             if matches!(pred_kind, MarginsMePred::MenlPred) {
                 if let Some(ref st) = m.menl_state {
-                    let mut x_vals = Vec::new();
-                    for &r in &rows {
-                        if let Some(v) = ds.rows[r][col].as_number() {
-                            x_vals.push(v);
-                        }
-                    }
-                    let mean_x = if x_vals.is_empty() {
-                        0.0
-                    } else {
-                        x_vals.iter().sum::<f64>() / x_vals.len() as f64
-                    };
-                    let h = 1e-5 * (1.0 + mean_x.abs());
-                    let mut ov_p = base_ov.to_vec();
-                    let mut ov_m = base_ov.to_vec();
-                    ov_p.retain(|&(c, _)| c != col);
-                    ov_m.retain(|&(c, _)| c != col);
-                    ov_p.push((col, mean_x + h));
-                    ov_m.push((col, mean_x - h));
-                    return (crate::me::menl::eval_menl_fixed_mean(st, ds, &rows, b_vec, &ov_p)
-                        - crate::me::menl::eval_menl_fixed_mean(st, ds, &rows, b_vec, &ov_m))
-                        / (2.0 * h);
+                    return crate::me::menl::eval_menl_fixed_deriv(st, ds, &rows, b_vec, base_ov, col);
                 }
             }
             let mut sum = 0.0;
@@ -1921,120 +1961,125 @@ impl Interpreter {
                     }
                 }
             }
-        } else if !margin_var.is_empty() && margin_var.contains('#') {
-            let var_names: Vec<&str> = margin_var.split('#').map(str::trim).filter(|s| !s.is_empty()).collect();
-            let mut cols = Vec::with_capacity(var_names.len());
-            let mut uniq_lists = Vec::with_capacity(var_names.len());
-            for vn in &var_names {
-                let (clean_vn, _, _) = strip_fv_prefix(vn);
-                let col = ds.column_index(&clean_vn)?;
-                let mut uniq: Vec<f64> = Vec::new();
-                for &r in &rows {
-                    if let Some(v) = ds.rows[r][col].as_number() {
-                        if !uniq.iter().any(|&u| (u - v).abs() < 1e-12) {
-                            uniq.push(v);
+        } else if !margin_var.is_empty() {
+            for mterm in margin_var.split_whitespace() {
+                if mterm.contains('#') {
+                    let var_names: Vec<&str> = mterm.split('#').map(str::trim).filter(|s| !s.is_empty()).collect();
+                    let mut cols = Vec::with_capacity(var_names.len());
+                    let mut uniq_lists = Vec::with_capacity(var_names.len());
+                    for vn in &var_names {
+                        let (clean_vn, _, _) = strip_fv_prefix(vn);
+                        let col = ds.column_index(&clean_vn)?;
+                        let mut uniq: Vec<f64> = Vec::new();
+                        for &r in &rows {
+                            if let Some(v) = ds.rows[r][col].as_number() {
+                                if !uniq.iter().any(|&u| (u - v).abs() < 1e-12) {
+                                    uniq.push(v);
+                                }
+                            }
+                        }
+                        uniq.sort_by(|a, b| a.total_cmp(b));
+                        cols.push((clean_vn, col));
+                        uniq_lists.push(uniq);
+                    }
+                    let mut combos: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
+                    let mut lbl_combos: Vec<Vec<String>> = vec![Vec::new()];
+                    for (vi, (vn, col)) in cols.iter().enumerate() {
+                        let mut next_c = Vec::new();
+                        let mut next_l = Vec::new();
+                        for (c, lc) in combos.iter().zip(lbl_combos.iter()) {
+                            for &v in &uniq_lists[vi] {
+                                let mut cc = c.clone();
+                                cc.push((*col, v));
+                                let vs = if (v - v.round()).abs() < 1e-9 {
+                                    format!("{}", v.round() as i64)
+                                } else {
+                                    format!("{v}")
+                                };
+                                let mut ll = lc.clone();
+                                ll.push(format!("{vs}.{vn}"));
+                                next_c.push(cc);
+                                next_l.push(ll);
+                            }
+                        }
+                        combos = next_c;
+                        lbl_combos = next_l;
+                    }
+                    for (at_lbl, at_ov) in &at_scenarios {
+                        for (ov, lc) in combos.iter().zip(lbl_combos.iter()) {
+                            let mut full_ov = at_ov.clone();
+                            for &(c, v) in ov {
+                                full_ov.retain(|&(ec, _)| ec != c);
+                                full_ov.push((c, v));
+                            }
+                            let est = eval_mean_override(&m.b, &full_ov);
+                            let mut g = vec![0.0; k_b];
+                            for j in 0..k_b {
+                                let mut bp = m.b.clone();
+                                let mut bm = m.b.clone();
+                                bp[j] += h_vec[j];
+                                bm[j] -= h_vec[j];
+                                g[j] = (eval_mean_override(&bp, &full_ov) - eval_mean_override(&bm, &full_ov))
+                                    / (2.0 * h_vec[j]);
+                            }
+                            let lbl = if at_lbl.is_empty() {
+                                lc.join("#")
+                            } else {
+                                format!("{}@{at_lbl}", lc.join("#"))
+                            };
+                            labels.push(lbl);
+                            ests.push(est);
+                            grads.push(g);
                         }
                     }
-                }
-                uniq.sort_by(|a, b| a.total_cmp(b));
-                cols.push((clean_vn, col));
-                uniq_lists.push(uniq);
-            }
-            let mut combos: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
-            let mut lbl_combos: Vec<Vec<String>> = vec![Vec::new()];
-            for (vi, (vn, col)) in cols.iter().enumerate() {
-                let mut next_c = Vec::new();
-                let mut next_l = Vec::new();
-                for (c, lc) in combos.iter().zip(lbl_combos.iter()) {
-                    for &v in &uniq_lists[vi] {
-                        let mut cc = c.clone();
-                        cc.push((*col, v));
-                        let vs = if (v - v.round()).abs() < 1e-9 {
-                            format!("{}", v.round() as i64)
-                        } else {
-                            format!("{v}")
-                        };
-                        let mut ll = lc.clone();
-                        ll.push(format!("{vs}.{vn}"));
-                        next_c.push(cc);
-                        next_l.push(ll);
+                } else {
+                    let (clean_mv, _, _) = strip_fv_prefix(mterm);
+                    let col = ds.column_index(&clean_mv)?;
+                    let mut uniq: Vec<f64> = Vec::new();
+                    for &r in &rows {
+                        if let Some(v) = ds.rows[r][col].as_number() {
+                            if !uniq.iter().any(|&u| (u - v).abs() < 1e-12) {
+                                uniq.push(v);
+                            }
+                        }
                     }
-                }
-                combos = next_c;
-                lbl_combos = next_l;
-            }
-            for (at_lbl, at_ov) in &at_scenarios {
-                for (ov, lc) in combos.iter().zip(lbl_combos.iter()) {
-                    let mut full_ov = at_ov.clone();
-                    for &(c, v) in ov {
-                        full_ov.retain(|&(ec, _)| ec != c);
-                        full_ov.push((c, v));
+                    uniq.sort_by(|a, b| a.total_cmp(b));
+                    for (at_lbl, at_ov) in &at_scenarios {
+                        for &lvl in &uniq {
+                            let mut ov = at_ov.clone();
+                            ov.retain(|&(c, _)| c != col);
+                            ov.push((col, lvl));
+                            let est = eval_mean_override(&m.b, &ov);
+                            let mut g = vec![0.0; k_b];
+                            for j in 0..k_b {
+                                let mut bp = m.b.clone();
+                                let mut bm = m.b.clone();
+                                bp[j] += h_vec[j];
+                                bm[j] -= h_vec[j];
+                                g[j] = (eval_mean_override(&bp, &ov) - eval_mean_override(&bm, &ov))
+                                    / (2.0 * h_vec[j]);
+                            }
+                            let raw_lbl = if (lvl - lvl.round()).abs() < 1e-9 {
+                                format!("{}", lvl.round() as i64)
+                            } else {
+                                format!("{lvl}")
+                            };
+                            let base_lbl = if m.nofvlabel {
+                                raw_lbl
+                            } else {
+                                super::coef_table::lookup_value_label(Some(ds), &clean_mv, &raw_lbl)
+                                    .unwrap_or(raw_lbl)
+                            };
+                            let lbl = if at_lbl.is_empty() {
+                                base_lbl
+                            } else {
+                                format!("{base_lbl}@{at_lbl}")
+                            };
+                            labels.push(lbl);
+                            ests.push(est);
+                            grads.push(g);
+                        }
                     }
-                    let est = eval_mean_override(&m.b, &full_ov);
-                    let mut g = vec![0.0; k_b];
-                    for j in 0..k_b {
-                        let mut bp = m.b.clone();
-                        let mut bm = m.b.clone();
-                        bp[j] += h_vec[j];
-                        bm[j] -= h_vec[j];
-                        g[j] = (eval_mean_override(&bp, &full_ov) - eval_mean_override(&bm, &full_ov))
-                            / (2.0 * h_vec[j]);
-                    }
-                    let lbl = if at_lbl.is_empty() {
-                        lc.join("#")
-                    } else {
-                        format!("{}@{at_lbl}", lc.join("#"))
-                    };
-                    labels.push(lbl);
-                    ests.push(est);
-                    grads.push(g);
-                }
-            }
-        } else if !margin_var.is_empty() {
-            let (clean_mv, _, _) = strip_fv_prefix(margin_var);
-            let col = ds.column_index(&clean_mv)?;
-            let mut uniq: Vec<f64> = Vec::new();
-            for &r in &rows {
-                if let Some(v) = ds.rows[r][col].as_number() {
-                    if !uniq.iter().any(|&u| (u - v).abs() < 1e-12) {
-                        uniq.push(v);
-                    }
-                }
-            }
-            uniq.sort_by(|a, b| a.total_cmp(b));
-            for (at_lbl, at_ov) in &at_scenarios {
-                for &lvl in &uniq {
-                    let mut ov = at_ov.clone();
-                    ov.retain(|&(c, _)| c != col);
-                    ov.push((col, lvl));
-                    let est = eval_mean_override(&m.b, &ov);
-                    let mut g = vec![0.0; k_b];
-                    for j in 0..k_b {
-                        let mut bp = m.b.clone();
-                        let mut bm = m.b.clone();
-                        bp[j] += h_vec[j];
-                        bm[j] -= h_vec[j];
-                        g[j] = (eval_mean_override(&bp, &ov) - eval_mean_override(&bm, &ov)) / (2.0 * h_vec[j]);
-                    }
-                    let raw_lbl = if (lvl - lvl.round()).abs() < 1e-9 {
-                        format!("{}", lvl.round() as i64)
-                    } else {
-                        format!("{lvl}")
-                    };
-                    let base_lbl = if m.nofvlabel {
-                        raw_lbl
-                    } else {
-                        super::coef_table::lookup_value_label(Some(ds), &clean_mv, &raw_lbl)
-                            .unwrap_or(raw_lbl)
-                    };
-                    let lbl = if at_lbl.is_empty() {
-                        base_lbl
-                    } else {
-                        format!("{base_lbl}@{at_lbl}")
-                    };
-                    labels.push(lbl);
-                    ests.push(est);
-                    grads.push(g);
                 }
             }
         } else if !at_groups.is_empty() {
@@ -2072,7 +2117,7 @@ impl Interpreter {
             grads.push(g);
         }
 
-        let use_small = (small_opt || m.df_method.is_some()) && m.v_kr.is_some() && m.k_f <= k_b;
+        let use_small = small_opt && m.df_method.is_some() && m.k_f <= k_b;
         let v_src_mat = if use_small {
             // Substitute KR covariance on the fixed-effect subblock `0..m.k_f`.
             let mut combined = m.vcov.clone();
@@ -2210,9 +2255,43 @@ impl Interpreter {
         self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
         self.r_results.insert("level".to_string(), Cell::Number(level));
         self.r_results.insert("N".to_string(), Cell::Number(rows.len() as f64));
-        self.r_matrices.insert("b".to_string(), r_b);
-        self.r_matrices.insert("V".to_string(), r_v);
+        self.r_matrices.insert("b".to_string(), r_b.clone());
+        self.r_matrices.insert("V".to_string(), r_v.clone());
         self.r_matrices.insert("table".to_string(), r_table);
+        if do_post {
+            let mut b_coefs = HashMap::new();
+            let mut se_coefs = HashMap::new();
+            let mut coefs = Vec::with_capacity(mm);
+            let mut ses_post = Vec::with_capacity(mm);
+            let mut vcov_post = vec![vec![0.0; mm]; mm];
+            for i in 0..mm {
+                let nm = r_b.col_names.get(i).cloned().unwrap_or_default();
+                let bv = r_b.get(0, i);
+                let sv = r_v.get(i, i).max(0.0).sqrt();
+                b_coefs.insert(nm.clone(), bv);
+                se_coefs.insert(nm, sv);
+                coefs.push(bv);
+                ses_post.push(sv);
+                for j in 0..mm {
+                    vcov_post[i][j] = r_v.get(i, j);
+                }
+            }
+            let mut posted = self.build_me_companion_regression(&m);
+            posted.term_names = r_b.col_names.clone();
+            posted.terms.clear();
+            posted.coefs = coefs;
+            posted.ses = ses_post;
+            posted.vcov = vcov_post;
+            posted.noconstant = true;
+            posted.rank = mm;
+            posted.extra_e.insert("cmd".to_string(), Cell::String("margins".to_string()));
+            self.e_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
+            self.e_matrices.insert("b".to_string(), r_b);
+            self.e_matrices.insert("V".to_string(), r_v);
+            self.b_coefs = Some(b_coefs);
+            self.se_coefs = Some(se_coefs);
+            self.last_regression = Some(posted);
+        }
         Ok(())
     }
 

@@ -407,17 +407,33 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
             ));
             out.push_str("---------------+----------------------------------------------------------------\n");
         } else if show_p {
-            out.push_str(&format!(
-                "{:>14} | {:>11} {:>10} {:>7} {:>7}\n",
-                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), stat_hdr, p_hdr
-            ));
-            out.push_str("---------------+-------------------------------------------\n");
+            if use_t {
+                out.push_str(&format!(
+                    "{:>14} | {:>11} {:>10} {:>7} {:>7} {:>7}\n",
+                    dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), "df", stat_hdr, p_hdr
+                ));
+                out.push_str("---------------+---------------------------------------------------\n");
+            } else {
+                out.push_str(&format!(
+                    "{:>14} | {:>11} {:>10} {:>7} {:>7}\n",
+                    dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), stat_hdr, p_hdr
+                ));
+                out.push_str("---------------+-------------------------------------------\n");
+            }
         } else {
-            out.push_str(&format!(
-                "{:>14} | {:>11} {:>10}  [{}% conf. interval]\n",
-                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), level_lbl
-            ));
-            out.push_str("---------------+------------------------------------------------\n");
+            if use_t {
+                out.push_str(&format!(
+                    "{:>14} | {:>11} {:>10} {:>7}  [{}% conf. interval]\n",
+                    dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), "df", level_lbl
+                ));
+                out.push_str("---------------+--------------------------------------------------------\n");
+            } else {
+                out.push_str(&format!(
+                    "{:>14} | {:>11} {:>10}  [{}% conf. interval]\n",
+                    dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), level_lbl
+                ));
+                out.push_str("---------------+------------------------------------------------\n");
+            }
         }
 
         // Pre-count how many non-omitted main-effect rows share each factor variable name
@@ -547,15 +563,18 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                     ));
                 }
             } else {
-                let (stat, pval, crit) = if use_t {
-                    let df = m
-                        .df_vec
+                let df_val = if use_t {
+                    m.df_vec
                         .as_ref()
                         .and_then(|v| v.get(bi).copied())
-                        .unwrap_or(100.0);
+                        .unwrap_or(100.0)
+                } else {
+                    f64::NAN
+                };
+                let (stat, pval, crit) = if use_t {
                     let t = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
-                    let p = if t.is_finite() { t_two_sided_p(t.abs(), df) } else { f64::NAN };
-                    let c = t_inv_two_sided(alpha, df);
+                    let p = if t.is_finite() { t_two_sided_p(t.abs(), df_val) } else { f64::NAN };
+                    let c = t_inv_two_sided(alpha, df_val);
                     (t, p, c)
                 } else {
                     let z = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
@@ -576,13 +595,35 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         fmt_stata_num(hi, 11)
                     ));
                 } else if show_p {
+                    if use_t {
+                        out.push_str(&format!(
+                            "{:>14} | {} {} {:>7.1} {:>7.2} {:>7.3}\n",
+                            display_nm,
+                            fmt_stata_num(b_raw, 11),
+                            fmt_stata_num(se_raw, 10),
+                            df_val,
+                            stat,
+                            pval,
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{:>14} | {} {} {:>7.2} {:>7.3}\n",
+                            display_nm,
+                            fmt_stata_num(b_raw, 11),
+                            fmt_stata_num(se_raw, 10),
+                            stat,
+                            pval,
+                        ));
+                    }
+                } else if use_t {
                     out.push_str(&format!(
-                        "{:>14} | {} {} {:>7.2} {:>7.3}\n",
+                        "{:>14} | {} {} {:>7.1}  {} {}\n",
                         display_nm,
                         fmt_stata_num(b_raw, 11),
                         fmt_stata_num(se_raw, 10),
-                        stat,
-                        pval,
+                        df_val,
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11)
                     ));
                 } else {
                     out.push_str(&format!(

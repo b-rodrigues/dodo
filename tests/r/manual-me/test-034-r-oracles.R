@@ -714,10 +714,10 @@ test_that("ME R oracle 034: mestreg AFT distributions cross-checked via survival
     m <- regmatches(s, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", s))
     as.numeric(sub(".*=", "", m))
   }
-  expect_gt(extract_ll(lns), ll_ln0 - 0.05)
-  expect_gt(extract_ll(lls), ll_ll0 - 0.05)
-  expect_manual_row_approx(lns, "chibar2\\(01\\)\\s*=", max(0, 2 * (extract_ll(lns) - ll_ln0)), tol = 0.25, label = "lnorm LR vs survreg")
-  expect_manual_row_approx(lls, "chibar2\\(01\\)\\s*=", max(0, 2 * (extract_ll(lls) - ll_ll0)), tol = 0.25, label = "llog LR vs survreg")
+  expect_gt(extract_ll(lns$output), ll_ln0 - 0.05)
+  expect_gt(extract_ll(lls$output), ll_ll0 - 0.05)
+  expect_manual_row_approx(lns, "chibar2\\(01\\)\\s*=", max(0, 2 * (extract_ll(lns$output) - ll_ln0)), tol = 0.25, label = "lnorm LR vs survreg")
+  expect_manual_row_approx(lls, "chibar2\\(01\\)\\s*=", max(0, 2 * (extract_ll(lls$output) - ll_ll0)), tol = 0.25, label = "llog LR vs survreg")
 
   # Verify AFT coefficients have matching sign and expected magnitude vs non-frailty survival::survreg
   expect_manual_row_approx(ws, "^\\s*female\\s+", unname(coef(s_weib)["female"]), tol = 0.5, label = "weibull female vs survreg")
