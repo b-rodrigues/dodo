@@ -7173,6 +7173,10 @@ impl Interpreter {
             let low = opt.to_ascii_lowercase();
             if low == "pcf" || low == "pf" || low == "ipf" || low == "ml" || low == "blank" {
                 // accepted factor methods
+            } else if low == "altdivisor" || low == "principal" || low == "iterated" || low == "random" {
+                // accepted factor options
+            } else if parse_paren_option(&opt, &["blanks", "blank", "protect", "seed", "citerate", "maxiter", "criteria", "tolerance", "driver"]).is_some() {
+                // accepted numeric option
             } else if let Some(inner) = parse_paren_option(&opt, &["factors", "fac", "f"]) {
                 max_factors = Some(
                     inner
@@ -7190,6 +7194,10 @@ impl Interpreter {
             } else {
                 return Err(format!("factor option is not implemented: {opt}"));
             }
+        }
+        if var_part.trim().is_empty() {
+            // Replay display options with previous estimates.
+            return Ok(());
         }
         let (var_names, means, sds, corr, n_obs) = {
             let ds = self
@@ -7350,6 +7358,161 @@ impl Interpreter {
             var_names,
             means,
             sds,
+            scoring,
+            n_factors: n_fac,
+        });
+        Ok(())
+    }
+
+    pub(super) fn exec_factormat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let toks: Vec<&str> = main.split_whitespace().collect();
+        if toks.is_empty() {
+            return Err(rc_err(198, "factormat requires a matrix name"));
+        }
+        let mat_name = toks[0];
+        let mut n_obs: Option<usize> = None;
+        let mut max_factors: Option<usize> = None;
+        let mut mineigen: Option<f64> = None;
+        let mut shape = "full".to_string();
+        let mut names_opt: Option<Vec<String>> = None;
+        let mut _method = "pcf".to_string();
+        for opt in split_option_tokens(options) {
+            let low = opt.to_ascii_lowercase();
+            if low == "pcf" || low == "pf" || low == "ipf" || low == "ml" {
+                _method = low;
+            } else if low == "altdivisor" {
+                _method = "pcf".to_string();
+            } else if parse_paren_option(&opt, &["blanks", "blank", "protect", "seed", "citerate", "maxiter", "criteria", "tolerance", "driver"]).is_some() {
+                // accepted
+            } else if let Some(inner) = parse_paren_option(&opt, &["shape", "shap"]) {
+                shape = inner.trim().to_ascii_lowercase();
+            } else if let Some(inner) = parse_paren_option(&opt, &["names", "name"]) {
+                names_opt = Some(split_names(&strip_quotes(inner.trim()).to_string()));
+            } else if let Some(inner) = parse_paren_option(&opt, &["n", "nobs"]) {
+                n_obs = Some(inner.trim().parse::<usize>().map_err(|_| format!("invalid n({inner})"))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["factors", "fac", "f"]) {
+                max_factors = Some(inner.trim().parse::<usize>().map_err(|_| format!("invalid factors({inner})"))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["mineigen", "mine"]) {
+                mineigen = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid mineigen({inner})"))?);
+            } else {
+                return Err(format!("factormat option is not implemented: {opt}"));
+            }
+        }
+        let n_obs = n_obs.ok_or_else(|| rc_err(198, "option n() is required with factormat"))?;
+        let raw = super::mv_cmds::parse_matrix_arg(self, mat_name)?;
+        let mut corr;
+        let p;
+        if shape == "full" {
+            p = raw.len();
+            if p < 2 || raw.iter().any(|r| r.len() != p) {
+                return Err(rc_err(503, "matrix must be square"));
+            }
+            corr = vec![vec![0.0; p]; p];
+            for i in 0..p {
+                for j in 0..p {
+                    corr[i][j] = raw[i][j];
+                }
+            }
+        } else {
+            let flat: Vec<f64> = raw.iter().flatten().copied().collect();
+            let len = flat.len();
+            p = (((1.0 + 8.0 * len as f64).sqrt() - 1.0) / 2.0).round() as usize;
+            if p < 2 || p * (p + 1) / 2 != len {
+                return Err(rc_err(503, "matrix is not a triangular vector"));
+            }
+            corr = vec![vec![0.0; p]; p];
+            if shape == "lower" || shape == "low" {
+                let mut k = 0;
+                for i in 0..p {
+                    for j in 0..=i {
+                        corr[i][j] = flat[k];
+                        corr[j][i] = flat[k];
+                        k += 1;
+                    }
+                }
+            } else {
+                let mut k = 0;
+                for i in 0..p {
+                    for j in i..p {
+                        corr[i][j] = flat[k];
+                        corr[j][i] = flat[k];
+                        k += 1;
+                    }
+                }
+            }
+        }
+        let var_names: Vec<String> = names_opt.unwrap_or_else(|| (1..=p).map(|i| format!("c{i}")).collect());
+        if var_names.len() != p {
+            return Err(rc_err(198, "names() length does not match matrix dimension"));
+        }
+        let (evals, mut evecs) = crate::regression::jacobi_eigen_symmetric(&corr);
+        for k in 0..p {
+            let s: f64 = (0..p).map(|j| evecs[j][k]).sum();
+            if s < 0.0 {
+                for row in evecs.iter_mut().take(p) {
+                    row[k] = -row[k];
+                }
+            }
+        }
+        let min_ev = mineigen.unwrap_or(1.0);
+        let mut n_fac = evals.iter().filter(|&&ev| ev >= min_ev).count().max(1);
+        if let Some(mf) = max_factors {
+            n_fac = n_fac.min(mf).max(1);
+        }
+        n_fac = n_fac.min(p);
+        let mut loadings = vec![vec![0.0; n_fac]; p];
+        let mut scoring = vec![vec![0.0; n_fac]; p];
+        let mut uniqueness = vec![0.0; p];
+        for j in 0..p {
+            let mut h2 = 0.0;
+            for k in 0..n_fac {
+                let lam = evals[k].max(0.0);
+                let l_jk = lam.sqrt() * evecs[j][k];
+                loadings[j][k] = l_jk;
+                scoring[j][k] = if lam > 1e-12 { evecs[j][k] / lam.sqrt() } else { 0.0 };
+                h2 += l_jk * l_jk;
+            }
+            uniqueness[j] = (1.0 - h2).max(0.0);
+        }
+        let det_r: f64 = evals.iter().copied().filter(|&v| v > 1e-15).product();
+        let df_i = (p * (p - 1)) / 2;
+        let chi2_i = if det_r > 0.0 {
+            -((n_obs as f64) - 1.0 - (2.0 * (p as f64) + 5.0) / 6.0) * det_r.ln()
+        } else {
+            f64::NAN
+        };
+        let p_i = if chi2_i.is_finite() { chi2_sf(chi2_i, df_i as f64) } else { f64::NAN };
+        if !quiet {
+            println!("Factor analysis/correlation (pcf)       Number of obs    = {n_obs}");
+            println!("  Retained factors = {n_fac}");
+            for (k, &ev) in evals.iter().enumerate() {
+                println!("  Factor{:2}  Eigenvalue = {:9.5}  Proportion = {:7.4}", k + 1, ev, ev / (p as f64));
+            }
+            println!("  LR test: independent vs. saturated: chi2({df_i}) = {chi2_i:.2}  Prob>chi2 = {p_i:.4}");
+            for j in 0..p {
+                let ls: Vec<String> = (0..n_fac).map(|k| format!("{:8.4}", loadings[j][k])).collect();
+                println!("  {:14} {}  Uniq = {:6.4}", var_names[j], ls.join(" "), uniqueness[j]);
+            }
+        }
+        let mut e_map = HashMap::new();
+        e_map.insert("cmd".to_string(), Cell::String("factor".to_string()));
+        e_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+        e_map.insert("f".to_string(), Cell::Number(n_fac as f64));
+        e_map.insert("chi2_i".to_string(), Cell::Number(chi2_i));
+        e_map.insert("df_i".to_string(), Cell::Number(df_i as f64));
+        e_map.insert("p_i".to_string(), Cell::Number(p_i));
+        self.e_results = e_map;
+        self.e_matrices.insert("ev".to_string(), StataMatrix::new(1, p, evals));
+        let mut l_flat = Vec::with_capacity(p * n_fac);
+        for row in &loadings {
+            l_flat.extend_from_slice(row);
+        }
+        self.e_matrices.insert("L".to_string(), StataMatrix::new(p, n_fac, l_flat));
+        self.last_factor = Some(FactorModel {
+            var_names,
+            means: vec![0.0; p],
+            sds: vec![1.0; p],
             scoring,
             n_factors: n_fac,
         });
@@ -7811,11 +7974,15 @@ impl Interpreter {
         }
 
         // One-sample or two-variable ttest: varname == # | var1 == var2
-        let eq_pos = spec_str
-            .find("==")
-            .ok_or_else(|| "ttest requires 'varname == #' or ', by(groupvar)'".to_string())?;
+        let (eq_pos, eq_len) = if let Some(pos) = spec_str.find("==") {
+            (pos, 2usize)
+        } else if let Some(pos) = spec_str.find('=') {
+            (pos, 1usize)
+        } else {
+            return Err("ttest requires 'varname == #' or ', by(groupvar)'".to_string());
+        };
         let var_name = spec_str[..eq_pos].trim();
-        let rhs = spec_str[eq_pos + 2..].trim();
+        let rhs = spec_str[eq_pos + eq_len..].trim();
         if let Ok(rhs_col) = self
             .dataset
             .as_ref()

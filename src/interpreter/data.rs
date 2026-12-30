@@ -7929,11 +7929,27 @@ impl Interpreter {
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let mut words = rest.split_whitespace();
-                let variable = words
+                let variable_in = words
                     .next()
                     .ok_or_else(|| "label values requires a variable name".to_string())?;
+                let variable = if dataset.column_index(variable_in).is_ok() {
+                    variable_in.to_string()
+                } else {
+                    let low = variable_in.to_ascii_lowercase();
+                    let matches: Vec<String> = dataset
+                        .variables
+                        .iter()
+                        .filter(|v| v.name.to_ascii_lowercase().starts_with(&low))
+                        .map(|v| v.name.clone())
+                        .collect();
+                    if matches.len() == 1 {
+                        matches[0].clone()
+                    } else {
+                        variable_in.to_string()
+                    }
+                };
                 let label_name = words.next().unwrap_or(".");
-                dataset.set_value_label_name(variable, label_name)
+                dataset.set_value_label_name(&variable, label_name)
             }
             "drop" => {
                 let (name, _) = split_word(rest.trim());

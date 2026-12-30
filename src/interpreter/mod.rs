@@ -72,6 +72,12 @@ mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
 mod lasso_cmds;
+mod mv_cmds;
+mod mv_models;
+mod mv_cluster;
+mod mv_ca;
+mod mv_mds;
+mod mv_discrim;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -451,6 +457,7 @@ pub struct Interpreter {
     last_ivqr: Option<IvqrState>,
     e_sample: Option<Vec<bool>>,
     last_factor: Option<FactorModel>,
+    mv_state: mv_cmds::MvState,
     last_bma: Option<crate::bma::BmaResult>,
     last_lasso: Option<crate::lasso::LassoState>,
     last_capm: Option<fin_cmds::LastCapmState>,
@@ -673,6 +680,7 @@ impl Interpreter {
             last_ivqr: None,
             e_sample: None,
             last_factor: None,
+            mv_state: mv_cmds::MvState::default(),
             last_bma: None,
             last_lasso: None,
             last_capm: None,
@@ -1831,11 +1839,22 @@ impl Interpreter {
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
                 | "rename" | "ren" | "sort" | "gsort" | "input" | "append" | "merge"
                 | "collapse" | "reshape" | "xpose" | "recode" | "destring" | "tostring" | "encode"
-                | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
+                | "decode" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
                 | "separate" | "xtset" | "tsset" | "svyset" | "range" => {
                     self.data_changed = true;
+                }
+                "label" | "la" | "lab" => {
+                    let sub = rest.trim_start().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    let display_only = matches!(
+                        sub.as_str(),
+                        "list" | "li" | "l" | "dir" | "directory" | "bookmark" | "bookmarks"
+                            | "books" | "language" | "lang"
+                    );
+                    if !display_only {
+                        self.data_changed = true;
+                    }
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
                     self.data_changed = true;
@@ -3557,8 +3576,88 @@ impl Interpreter {
                 self.exec_factor(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "factormat" => {
+                self.exec_factormat(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "alpha" => {
-                self.exec_alpha(rest, quiet)?;
+                self.exec_alpha_mv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hotelling" | "hotel" | "hot" => {
+                self.exec_hotelling(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mvtest" => {
+                self.exec_mvtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pca" => {
+                mv_models::exec_pca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pcamat" => {
+                mv_models::exec_pcamat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "canon" => {
+                mv_models::exec_canon_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "manova" => {
+                mv_models::exec_manova_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "manovatest" => {
+                mv_models::exec_manovatest(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "procrustes" => {
+                mv_models::exec_procrustes_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ca" => {
+                mv_ca::exec_ca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "camat" => {
+                mv_ca::exec_camat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mca" => {
+                mv_ca::exec_mca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mds" => {
+                mv_mds::exec_mds_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mdslong" => {
+                mv_mds::exec_mdslong_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mdsmat" => {
+                mv_mds::exec_mdsmat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "discrim" => {
+                mv_discrim::exec_discrim_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "candisc" => {
+                mv_discrim::exec_candisc_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "biplot" | "loadingplot" | "scoreplot" | "screeplot" | "scree" | "cabiplot" | "caprojection" | "mcaplot" | "mcaprojection" | "mdsconfig" | "mdsshepard" | "mdsshepard" | "procoverlay" | "plotcmd" => {
+                mv_cmds::exec_mv_plot(self, command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rotatemat" => {
+                mv_cmds::exec_rotatemat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rotate" => {
+                mv_cmds::exec_rotate_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "varsoc" => {
@@ -3655,7 +3754,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "cluster" | "clust" | "clus" => {
-                self.exec_cluster(rest, quiet)?;
+                mv_cluster::exec_cluster(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "clustermat" => {
+                mv_cluster::exec_clustermat(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "rcof" => {
@@ -4565,7 +4668,12 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "matrix" | "mat" => {
-                self.exec_matrix(rest, quiet)?;
+                let (mw, mafter) = split_word(rest.trim());
+                if matches!(mw.to_ascii_lowercase().as_str(), "dissim" | "dissimilarity") {
+                    mv_models::exec_matrix_dissimilarity(self, mafter, quiet)?;
+                } else {
+                    self.exec_matrix(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "mat_capp" => {
