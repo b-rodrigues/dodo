@@ -4501,6 +4501,10 @@ impl Interpreter {
                 self.exec_power(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "ciwidth" => {
+                self.exec_ciwidth(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "gsbounds" => {
                 self.exec_gsbounds(rest, quiet)?;
                 Ok(Flow::Normal)

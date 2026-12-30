@@ -23,6 +23,7 @@ mod matrix;
 mod mi;
 mod output;
 mod pkg;
+mod pss;
 mod regression;
 mod repl;
 mod rng;
