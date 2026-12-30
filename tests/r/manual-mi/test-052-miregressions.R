@@ -862,3 +862,114 @@ test_that("Review 3: early reg check, intreg subsample, mvn !force/N_imputed, co
   expect_manual_num_approx(res_misc, "RC_SYS", 198, tol = 0)
   expect_manual_num_approx(res_misc, "M_INT", 2, tol = 0)
 })
+
+test_that("Review 4 polish: stale mi_est_cache, flongsep m=0 persistence, predictnl ci() arity, dftable eform mcerror", {
+  # 1. Stale mi_est_cache replay invalidated by non-MI estimation, clear results, and clear all
+  res_cache <- run_manual_example(c(
+    "drop _all",
+    "set obs 30",
+    "set seed 42",
+    "gen x = rnormal()",
+    "gen y = 1 + x + rnormal()",
+    "replace x = . in 1/5",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y, add(3) rseed(42)",
+    "mi estimate: regress y x",
+    "capture mi estimate",
+    "display \"RC_REPLAY_OK=\" _rc",
+    "regress y x",
+    "capture mi estimate",
+    "display \"RC_AFTER_REG=\" _rc",
+    "mi estimate: regress y x",
+    "clear results",
+    "capture mi estimate",
+    "display \"RC_AFTER_CR=\" _rc",
+    "mi estimate: regress y x",
+    "clear all",
+    "capture mi estimate",
+    "display \"RC_AFTER_CA=\" _rc"
+  ))
+  expect_equal(res_cache$status, 0L, info = res_cache$output)
+  expect_manual_num_approx(res_cache, "RC_REPLAY_OK", 0, tol = 0)
+  expect_manual_num_approx(res_cache, "RC_AFTER_REG", 301, tol = 0)
+  expect_manual_num_approx(res_cache, "RC_AFTER_CR", 301, tol = 0)
+  expect_manual_num_approx(res_cache, "RC_AFTER_CA", 301, tol = 0)
+
+  # 2. flongsep root <name>.dta persisted on disk after register, rename, update, and tsset
+  res_fs <- run_manual_example(c(
+    "drop _all",
+    "input id t y x z",
+    "1 1 1.0 2.0 3.0",
+    "2 2 . 2.5 3.5",
+    "3 3 3.0 3.0 4.0",
+    "4 4 4.0 3.5 4.5",
+    "5 5 5.0 4.0 5.0",
+    "6 6 6.0 4.5 5.5",
+    "end",
+    "mi set flong",
+    "mi register imputed y",
+    "mi set M = 2",
+    "mi convert flongsep fs_persist, clear",
+    "mi register imputed z",
+    "mi rename x x_ren",
+    "mi update",
+    "mi tsset t",
+    "use fs_persist, clear",
+    "confirm variable x_ren",
+    "display \"CONFIRM_XREN=\" _rc",
+    "display \"IVARS=\" \"`_dta[_mi_ivars]'\"",
+    "display \"TVAR=\" \"`_dta[_TSpanel]'\" \"|\" \"`_dta[_TStvar]'\"",
+    "mi query",
+    "display \"Q_STYLE=\" r(style)",
+    "mi erase fs_persist, clear"
+  ))
+  expect_equal(res_fs$status, 0L, info = res_fs$output)
+  expect_manual_num_approx(res_fs, "CONFIRM_XREN", 0, tol = 0)
+  ivars_val <- manual_tag(res_fs, "IVARS")
+  expect_true(grepl("\\by\\b", ivars_val) && grepl("\\bz\\b", ivars_val), info = res_fs$output)
+  expect_true(grepl("\\|t$", manual_tag(res_fs, "TVAR")), info = res_fs$output)
+  expect_identical(manual_tag(res_fs, "Q_STYLE"), "flongsep")
+
+  # 3. mi predictnl ci() arity validation -> rc 198
+  res_ci <- run_manual_example(c(
+    "drop _all",
+    "set obs 30",
+    "set seed 55",
+    "gen x = rnormal()",
+    "gen y = 1 + x + rnormal()",
+    "replace x = . in 1/4",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y, add(3) rseed(55)",
+    "mi estimate, saving(ci_t, replace): regress y x",
+    "capture mi predictnl p1 = predict(xb) using ci_t, ci(lo)",
+    "display \"RC_CI1=\" _rc",
+    "capture mi predictnl p2 = predict(xb) using ci_t, ci(lo hi extra)",
+    "display \"RC_CI3=\" _rc"
+  ))
+  expect_equal(res_ci$status, 0L, info = res_ci$output)
+  expect_manual_num_approx(res_ci, "RC_CI1", 198, tol = 0)
+  expect_manual_num_approx(res_ci, "RC_CI3", 198, tol = 0)
+
+  # 4. mi estimate, or dftable mcerror aligns dftable point estimate/SE scale with eform MCE
+  res_dfe <- run_manual_example(c(
+    "use mheart1s20, clear",
+    "mi estimate, or dftable mcerror: logit attack smokes age bmi hsgrad female"
+  ), data = "mheart1s20")
+  expect_equal(res_dfe$status, 0L, info = res_dfe$output)
+  expect_manual_output_match(res_dfe, "Odds ratio")
+  expect_manual_output_match(res_dfe, "Monte Carlo error estimates")
+  or_smokes <- exp(1.198595)
+  se_or_smokes <- or_smokes * 0.3578195
+  mce_or_smokes <- or_smokes * 0.0068541
+  lines <- strsplit(res_dfe$output, "\n", fixed = TRUE)[[1]]
+  sm_idx <- grep("^\\s*smokes\\s*\\|", lines)[1]
+  expect_true(!is.na(sm_idx), info = res_dfe$output)
+  sm_nums <- as.numeric(strsplit(trimws(sub("^[^|]+\\|", "", lines[sm_idx])), "\\s+")[[1]])
+  mce_nums <- as.numeric(strsplit(trimws(sub("^[^|]+\\|", "", lines[sm_idx + 1])), "\\s+")[[1]])
+  expect_equal(sm_nums[1], or_smokes, tolerance = 5e-3)
+  expect_equal(sm_nums[2], se_or_smokes, tolerance = 5e-3)
+  expect_equal(mce_nums[1], mce_or_smokes, tolerance = 5e-3)
+  expect_true(is.finite(mce_nums[5]) && is.finite(mce_nums[6]))
+})

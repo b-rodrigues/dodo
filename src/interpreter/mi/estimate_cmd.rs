@@ -481,17 +481,24 @@ fn print_mi_tables(
     }
 
     if show_df {
+        let coef_hdr = eform_label.unwrap_or("Coefficient");
         println!("------------------------------------------------------------------------------");
         println!(
             "{:>12} | {:>11} {:>10} {:>7} {:>7} {:>10} {:>12}",
-            depvar, "Coefficient", "Std. err.", "t", "P>|t|", "df", "% inc. se"
+            depvar, coef_hdr, "Std. err.", "t", "P>|t|", "df", "% inc. se"
         );
         println!("-------------+----------------------------------------------------------------");
         for (i, name) in rubin.base.param_names.iter().enumerate() {
+            let (b_disp, se_disp) = if eform_label.is_some() {
+                let eb = rubin.base.b_mi[i].exp();
+                (eb, eb * rubin.base.se_mi[i])
+            } else {
+                (rubin.base.b_mi[i], rubin.base.se_mi[i])
+            };
             println!(
                 "{name:>12} | {:>11.7} {:>10.7} {:>7.2} {:>7.3} {:>10.1} {:>12.2}",
-                rubin.base.b_mi[i],
-                rubin.base.se_mi[i],
+                b_disp,
+                se_disp,
                 rubin.t_mi[i],
                 rubin.p_mi[i],
                 rubin.base.df_mi[i],
@@ -953,6 +960,10 @@ impl Interpreter {
         }
 
         // Case 3: Replay `mi estimate [, opts]`
+        if self.e_results.get("mi") != Some(&Cell::String("mi".to_string())) {
+            self.mi_est_cache = None;
+            return Err(rc_err(301, "last estimates not found"));
+        }
         let Some(cache) = self.mi_est_cache.clone() else {
             return Err(rc_err(301, "last estimates not found"));
         };

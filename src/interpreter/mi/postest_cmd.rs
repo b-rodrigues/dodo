@@ -1158,9 +1158,10 @@ impl Interpreter {
         for opt in split_option_tokens(opt_str) {
             if let Some(inner) = parse_paren_option(&opt, &["ci"]) {
                 let parts = split_names(&inner);
-                if parts.len() == 2 {
-                    ci_vars = Some((parts[0].clone(), parts[1].clone()));
+                if parts.len() != 2 {
+                    return Err(rc_err(198, "ci() requires exactly two variable names"));
                 }
+                ci_vars = Some((parts[0].clone(), parts[1].clone()));
             } else if let Some(inner) = parse_paren_option(&opt, &["fmi"]) {
                 fmi_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["df"]) {

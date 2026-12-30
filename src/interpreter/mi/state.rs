@@ -897,6 +897,9 @@ impl Interpreter {
             }
         }
         self.touch_mi_update();
+        if let Some(MiStyle::Flongsep(name)) = self.mi.style.clone() {
+            self.save_flongsep_m0(&name)?;
+        }
         Ok(())
     }
 

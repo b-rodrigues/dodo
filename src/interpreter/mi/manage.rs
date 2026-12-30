@@ -234,11 +234,14 @@ impl Interpreter {
                         self.write_flongsep_sub(name, m, m0.clone())?;
                     }
                     self.mi.m_count = target_m;
+                    self.touch_mi_update();
                     self.save_flongsep_m0(name)?;
                 }
             }
             self.mi.m_count = target_m;
-            self.touch_mi_update();
+            if !matches!(style, MiStyle::Flongsep(_)) {
+                self.touch_mi_update();
+            }
             if !quiet {
                 let word = if add_n == 1 {
                     "imputation"
@@ -282,11 +285,14 @@ impl Interpreter {
                         let _ = std::fs::remove_file(p);
                     }
                     self.mi.m_count = target_m;
+                    self.touch_mi_update();
                     self.save_flongsep_m0(name)?;
                 }
             }
             self.mi.m_count = target_m;
-            self.touch_mi_update();
+            if !matches!(style, MiStyle::Flongsep(_)) {
+                self.touch_mi_update();
+            }
             if !quiet {
                 let word = if drop_n == 1 {
                     "imputation"
@@ -387,11 +393,14 @@ impl Interpreter {
                     self.write_flongsep_sub(name, idx + 1, ds_sub)?;
                 }
                 self.mi.m_count = new_m;
+                self.touch_mi_update();
                 self.save_flongsep_m0(name)?;
             }
         }
         self.mi.m_count = new_m;
-        self.touch_mi_update();
+        if !matches!(style, MiStyle::Flongsep(_)) {
+            self.touch_mi_update();
+        }
         if !quiet {
             let n_drop = to_drop.len();
             let word = if n_drop == 1 {
@@ -489,6 +498,9 @@ impl Interpreter {
                     }
                 }
                 self.touch_mi_update();
+                if let MiStyle::Flongsep(ref name) = style {
+                    self.save_flongsep_m0(name)?;
+                }
                 let _ = quiet;
                 Ok(())
             }
@@ -518,6 +530,9 @@ impl Interpreter {
                     }
                 }
                 self.touch_mi_update();
+                if let MiStyle::Flongsep(ref name) = style {
+                    self.save_flongsep_m0(name)?;
+                }
                 Ok(())
             }
             "regular" | "reg" => {
@@ -533,6 +548,9 @@ impl Interpreter {
                     }
                 }
                 self.touch_mi_update();
+                if let MiStyle::Flongsep(ref name) = style {
+                    self.save_flongsep_m0(name)?;
+                }
                 Ok(())
             }
             other => Err(rc_err(198, format!("mi register '{other}' is invalid"))),
@@ -1877,6 +1895,9 @@ impl Interpreter {
             }
         }
         self.touch_mi_update();
+        if let MiStyle::Flongsep(ref name) = style {
+            self.save_flongsep_m0(name)?;
+        }
         Ok(())
     }
 
@@ -2270,6 +2291,9 @@ impl Interpreter {
             }
         }
         self.touch_mi_update();
+        if let MiStyle::Flongsep(ref name) = style {
+            self.save_flongsep_m0(name)?;
+        }
         if !quiet {
             let word = if reset_count == 1 { "value" } else { "values" };
             println!("({reset_count} {word} reset)");
@@ -2541,6 +2565,9 @@ impl Interpreter {
         }
         self.dataset = Some(ds);
         self.touch_mi_update();
+        if let MiStyle::Flongsep(ref name) = style {
+            self.save_flongsep_m0(name)?;
+        }
         Ok(())
     }
 }

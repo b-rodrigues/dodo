@@ -2196,6 +2196,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
@@ -2233,6 +2234,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
