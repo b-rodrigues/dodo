@@ -12,7 +12,24 @@ pub fn fit_binary_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_binary_mle_with_offset(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    kind: ModelKind,
+    weights: Option<WeightSpec>,
+    offset_col: Option<usize>,
+    offset_is_log: bool,
+) -> Result<FittedRegression, String> {
+    let offset = offset_col.map(|c| (c, offset_is_log));
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false, offset)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -27,7 +44,7 @@ pub fn fit_binary_mle_asis(
     weights: Option<WeightSpec>,
     asis: bool,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, asis)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, asis, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -41,7 +58,7 @@ pub fn fit_fractional_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true, false)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true, false, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -56,6 +73,7 @@ fn fit_binary_mle_impl(
     weights: Option<WeightSpec>,
     fractional: bool,
     asis: bool,
+    offset: Option<(usize, bool)>,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -68,6 +86,7 @@ fn fit_binary_mle_impl(
     let wt_col = weights.map(|w| w.col);
     let wt_kind = weights.map(|w| w.kind);
     let mut est_rows = Vec::new();
+    let mut off_vec: Vec<f64> = Vec::new();
     let mut sample_mask = vec![false; dataset.row_count()];
     for (row_idx, row) in dataset.rows.iter().enumerate() {
         if !mask[row_idx] {
@@ -93,7 +112,23 @@ fn fit_binary_mle_impl(
                 _ => continue,
             }
         }
+        let off_val = if let Some((ocol, is_log)) = offset {
+            let Some(ov) = row[ocol].as_number() else {
+                continue;
+            };
+            if is_log {
+                if ov <= 0.0 {
+                    continue;
+                }
+                ov.ln()
+            } else {
+                ov
+            }
+        } else {
+            0.0
+        };
         est_rows.push(row_idx);
+        off_vec.push(off_val);
         sample_mask[row_idx] = true;
     }
 
@@ -211,18 +246,21 @@ fn fit_binary_mle_impl(
             let mut new_x = Vec::new();
             let mut new_y = Vec::new();
             let mut new_wt = Vec::new();
+            let mut new_off = Vec::new();
             for i in 0..n {
                 if keep_row[i] {
                     new_rows.push(est_rows[i]);
                     new_x.push(x[i].clone());
                     new_y.push(y[i]);
                     new_wt.push(wt[i]);
+                    new_off.push(off_vec[i]);
                 }
             }
             est_rows = new_rows;
             x = new_x;
             y = new_y;
             wt = new_wt;
+            off_vec = new_off;
         }
     }
     let n = est_rows.len();
@@ -291,7 +329,7 @@ fn fit_binary_mle_impl(
     let eval_ll = |b: &[f64]| -> f64 {
         let mut ll = 0.0;
         for i in 0..n {
-            let mut eta = 0.0;
+            let mut eta = off_vec[i];
             for j in 0..k_act {
                 eta += x_sub[i][j] * b[j];
             }
@@ -316,7 +354,7 @@ fn fit_binary_mle_impl(
         info_sub = vec![vec![0.0; k_act]; k_act];
         let mut grad = vec![0.0; k_act];
         for i in 0..n {
-            let mut eta = 0.0;
+            let mut eta = off_vec[i];
             for j in 0..k_act {
                 eta += x_sub[i][j] * beta_sub[j];
             }
@@ -410,7 +448,7 @@ fn fit_binary_mle_impl(
     // Recompute final Fisher information & observation scores at converged beta.
     info_sub = vec![vec![0.0; k_act]; k_act];
     for i in 0..n {
-        let mut eta = 0.0;
+        let mut eta = off_vec[i];
         for j in 0..k_act {
             eta += x_sub[i][j] * beta_sub[j];
         }
@@ -560,8 +598,8 @@ fn fit_binary_mle_impl(
     let mut n_cdf = 0usize;
     let mut n_cds = 0usize;
     if matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
-        for row in x_sub.iter().take(n) {
-            let mut eta = 0.0;
+        for (i, row) in x_sub.iter().enumerate().take(n) {
+            let mut eta = off_vec[i];
             for (x, b) in row.iter().zip(beta_sub.iter().take(k_act)) {
                 eta += x * b;
             }
@@ -611,8 +649,8 @@ fn fit_binary_mle_impl(
         rank: k_act,
         vce,
         n_clust,
-        offset_col: None,
-        offset_is_log: false,
+        offset_col: offset.map(|(c, _)| c),
+        offset_is_log: offset.is_some_and(|(_, is_log)| is_log),
         categories: Vec::new(),
         base_outcome: None,
         extra_e,

@@ -1,5 +1,6 @@
+use super::estimate_cmd::substitute_coef_refs;
 use super::*;
-use crate::mi::rubin::{mi_wald_test, rubin_full, SterFile};
+use crate::mi::rubin::{mi_wald_test, rubin_full, SterEst, SterFile};
 use crate::output::println;
 
 fn resolve_ster_path(cwd: &std::path::Path, raw: &str) -> std::path::PathBuf {
@@ -13,33 +14,521 @@ fn resolve_ster_path(cwd: &std::path::Path, raw: &str) -> std::path::PathBuf {
     }
 }
 
-fn eval_linear_pred(est: &crate::mi::rubin::SterEst, row: &[Cell]) -> Option<f64> {
-    let mut xb = 0.0;
-    for (j, term) in est.terms.iter().enumerate() {
-        xb += term.eval(row)? * est.coefs.get(j).copied()?;
+fn parse_optional_type_and_name(raw: &str) -> (VariableType, String) {
+    let toks: Vec<&str> = raw.split_whitespace().collect();
+    if toks.len() >= 2 {
+        let t = match toks[0].to_ascii_lowercase().as_str() {
+            "double" => VariableType::Double,
+            "float" => VariableType::Float,
+            "long" => VariableType::Long,
+            "int" => VariableType::Int,
+            "byte" => VariableType::Byte,
+            _ => return (VariableType::Double, toks[0].to_string()),
+        };
+        (t, toks[1].to_string())
+    } else if let Some(&vn) = toks.first() {
+        (VariableType::Double, vn.to_string())
+    } else {
+        (VariableType::Double, String::new())
     }
-    if !est.noconstant {
-        xb += est.coefs.get(est.terms.len()).copied().unwrap_or(0.0);
+}
+
+fn filter_ster_ests(
+    ster: &SterFile,
+    imp_list: Option<&[usize]>,
+    est_list: Option<&[usize]>,
+    nimp_opt: Option<usize>,
+) -> Result<Vec<SterEst>, String> {
+    let n_opts = usize::from(imp_list.is_some())
+        + usize::from(est_list.is_some())
+        + usize::from(nimp_opt.is_some());
+    if n_opts > 1 {
+        return Err(rc_err(
+            198,
+            "only one of imputations(), nimputations(), or estimations() may be specified",
+        ));
+    }
+    let chosen: Vec<SterEst> = if let Some(imps) = imp_list {
+        ster.ests
+            .iter()
+            .filter(|e| e.rc == 0 && imps.contains(&e.m_id))
+            .cloned()
+            .collect()
+    } else if let Some(elist) = est_list {
+        elist
+            .iter()
+            .filter_map(|&idx| ster.ests.get(idx.saturating_sub(1)))
+            .filter(|e| e.rc == 0)
+            .cloned()
+            .collect()
+    } else if let Some(ni) = nimp_opt {
+        ster.ests
+            .iter()
+            .filter(|e| e.rc == 0)
+            .take(ni)
+            .cloned()
+            .collect()
+    } else {
+        ster.ests.iter().filter(|e| e.rc == 0).cloned().collect()
+    };
+    if chosen.len() < 2 {
+        return Err(rc_err(
+            198,
+            "mi predict requires at least 2 valid imputations",
+        ));
+    }
+    Ok(chosen)
+}
+
+fn est_has_cons(est: &SterEst, eq_opt: Option<&str>) -> Option<usize> {
+    if est.noconstant
+        || matches!(
+            est.kind_name.as_str(),
+            "ologit" | "oprobit" | "stcox" | "clogit"
+        )
+    {
+        return None;
+    }
+    if est.kind_name == "mlogit" {
+        let eq = eq_opt
+            .or_else(|| {
+                est.param_names
+                    .iter()
+                    .find_map(|n| n.split_once(':').map(|(e, _)| e))
+            })
+            .unwrap_or("");
+        let target = format!("{eq}:_cons");
+        return est.param_names.iter().position(|n| n == &target);
+    }
+    let idx = est.terms.len();
+    match est.param_names.get(idx) {
+        Some(nm) if nm == "_cons" || nm.ends_with(":_cons") => Some(idx),
+        _ => None,
+    }
+}
+
+fn est_eq_param_offset(est: &SterEst, eq_opt: Option<&str>) -> usize {
+    if est.kind_name != "mlogit" {
+        return 0;
+    }
+    let k_per_eq = est.terms.len() + usize::from(!est.noconstant);
+    let eq_target = eq_opt.unwrap_or("");
+    if eq_target.is_empty() {
+        return 0;
+    }
+    let eq_list: Vec<&str> = {
+        let mut out = Vec::new();
+        for n in &est.param_names {
+            if let Some((e, _)) = n.split_once(':') {
+                if !out.contains(&e) {
+                    out.push(e);
+                }
+            }
+        }
+        out
+    };
+    if let Some(pos) = eq_list.iter().position(|&e| e.eq_ignore_ascii_case(eq_target)) {
+        return pos * k_per_eq;
+    }
+    if let Some(num) = eq_target
+        .strip_prefix('#')
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        if num >= 1 && num <= eq_list.len() {
+            return (num - 1) * k_per_eq;
+        }
+    }
+    0
+}
+
+fn eval_offset_val(est: &SterEst, row: &[Cell], nooffset: bool) -> Option<f64> {
+    if nooffset {
+        return Some(0.0);
+    }
+    let Some(ocol) = est.offset_col else {
+        return Some(0.0);
+    };
+    let ov = row.get(ocol).and_then(Cell::as_number)?;
+    if est.offset_is_log {
+        if ov <= 0.0 {
+            None
+        } else {
+            Some(ov.ln())
+        }
+    } else {
+        Some(ov)
+    }
+}
+
+fn eval_linear_pred_with_b(
+    est: &SterEst,
+    row: &[Cell],
+    b: &[f64],
+    eq_opt: Option<&str>,
+    nooffset: bool,
+) -> Option<f64> {
+    if est.kind_name == "mlogit" {
+        if let Some(eq) = eq_opt {
+            if let Some(base) = est.base_outcome {
+                if eq.parse::<f64>()
+                    .ok()
+                    .is_some_and(|v| (v - base).abs() < 1e-9)
+                {
+                    return Some(0.0);
+                }
+            }
+        }
+    }
+    let base_off = est_eq_param_offset(est, eq_opt);
+    let mut xb = eval_offset_val(est, row, nooffset)?;
+    for (j, term) in est.terms.iter().enumerate() {
+        xb += term.eval(row)? * b.get(base_off + j).copied()?;
+    }
+    if let Some(c_idx) = est_has_cons(est, eq_opt) {
+        if let Some(&cb) = b.get(c_idx) {
+            xb += cb;
+        }
     }
     Some(xb)
 }
 
-fn eval_linear_var(est: &crate::mi::rubin::SterEst, row: &[Cell]) -> Option<f64> {
-    let p = est.terms.len() + usize::from(!est.noconstant);
-    let mut x = Vec::with_capacity(p);
-    for term in &est.terms {
-        x.push(term.eval(row)?);
+fn eval_linear_var_eq(est: &SterEst, row: &[Cell], eq_opt: Option<&str>) -> Option<f64> {
+    if est.kind_name == "mlogit" {
+        if let Some(eq) = eq_opt {
+            if let Some(base) = est.base_outcome {
+                if eq.parse::<f64>()
+                    .ok()
+                    .is_some_and(|v| (v - base).abs() < 1e-9)
+                {
+                    return Some(0.0);
+                }
+            }
+        }
     }
-    if !est.noconstant {
-        x.push(1.0);
+    let base_off = est_eq_param_offset(est, eq_opt);
+    let cons_idx = est_has_cons(est, eq_opt);
+    let mut x_idx: Vec<(f64, usize)> = Vec::with_capacity(est.terms.len() + 1);
+    for (j, term) in est.terms.iter().enumerate() {
+        let p_i = base_off + j;
+        if p_i < est.vcov.len() {
+            x_idx.push((term.eval(row)?, p_i));
+        }
+    }
+    if let Some(c_i) = cons_idx {
+        if c_i < est.vcov.len() {
+            x_idx.push((1.0, c_i));
+        }
     }
     let mut v = 0.0;
-    for i in 0..p {
-        for j in 0..p {
-            v += x[i] * est.vcov[i][j] * x[j];
+    for &(xi, pi) in &x_idx {
+        for &(xj, pj) in &x_idx {
+            let cov = est.vcov.get(pi).and_then(|r| r.get(pj)).copied()?;
+            v += xi * cov * xj;
         }
     }
     Some(v.max(0.0))
+}
+
+fn link_from_xb(kind: &str, xb: f64) -> Option<f64> {
+    match kind {
+        "logit" | "clogit" => Some(1.0 / (1.0 + (-xb).exp())),
+        "probit" => Some(crate::regression::normal_cdf(xb)),
+        "cloglog" => Some(1.0 - (-xb.clamp(-30.0, 10.0).exp()).exp()),
+        "poisson" | "nbreg" | "stcox" => Some(xb.exp()),
+        "regress" | "areg" | "rreg" | "qreg" | "ivregress" | "mixed" => Some(xb),
+        _ => None,
+    }
+}
+
+fn eval_predict_call(
+    est: &SterEst,
+    row: &[Cell],
+    b: &[f64],
+    arg_raw: &str,
+    nooffset: bool,
+    xb_override: Option<f64>,
+) -> Result<Option<f64>, String> {
+    let trimmed = arg_raw.trim();
+    let norm = trimmed.replace(',', " ");
+    let mut eq_opt: Option<String> = None;
+    let mut outcome_opt: Option<String> = None;
+    let mut stat_tok = String::new();
+    for tok in split_option_tokens(&norm) {
+        if let Some(inner) = parse_paren_option(&tok, &["equation", "eq"]) {
+            eq_opt = Some(strip_quotes(inner.trim()).to_string());
+        } else if let Some(inner) = parse_paren_option(&tok, &["outcome", "o"]) {
+            outcome_opt = Some(strip_quotes(inner.trim()).to_string());
+        } else if stat_tok.is_empty() {
+            stat_tok = tok.to_ascii_lowercase();
+        } else {
+            return Err(rc_err(
+                198,
+                format!("mi predictnl: unsupported predict({arg_raw})"),
+            ));
+        }
+    }
+
+    if stat_tok == "xb" {
+        return Ok(xb_override
+            .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt.as_deref(), nooffset)));
+    }
+
+    if stat_tok.is_empty() || matches!(stat_tok.as_str(), "pr" | "p" | "mu" | "mean" | "n" | "ir" | "hr") {
+        if est.kind_name == "mlogit" {
+            let eq_list: Vec<String> = {
+                let mut out = Vec::new();
+                for n in &est.param_names {
+                    if let Some((e, _)) = n.split_once(':') {
+                        if !out.iter().any(|x: &String| x == e) {
+                            out.push(e.to_string());
+                        }
+                    }
+                }
+                out
+            };
+            let base = est
+                .base_outcome
+                .or_else(|| est.categories.first().copied())
+                .unwrap_or(0.0);
+            let target_code = if let Some(ref o) = outcome_opt {
+                o.parse::<f64>().ok()
+            } else {
+                est.categories.first().copied().or(Some(base))
+            };
+            let Some(tc) = target_code else {
+                return Ok(None);
+            };
+            let mut max_e = 0.0_f64;
+            let mut etas: Vec<(String, f64)> = Vec::with_capacity(eq_list.len());
+            for eq in &eq_list {
+                let Some(ev) = eval_linear_pred_with_b(est, row, b, Some(eq), nooffset) else {
+                    return Ok(None);
+                };
+                if ev > max_e {
+                    max_e = ev;
+                }
+                etas.push((eq.clone(), ev));
+            }
+            let base_ex = (-max_e).exp();
+            let sum_ex = base_ex + etas.iter().map(|(_, e)| (e - max_e).exp()).sum::<f64>();
+            if (tc - base).abs() < 1e-9 {
+                return Ok(Some(base_ex / sum_ex));
+            }
+            for (eq, e) in etas {
+                if eq.parse::<f64>().ok().is_some_and(|v| (v - tc).abs() < 1e-9) {
+                    return Ok(Some((e - max_e).exp() / sum_ex));
+                }
+            }
+            return Ok(None);
+        }
+        if matches!(est.kind_name.as_str(), "ologit" | "oprobit") {
+            let Some(xb) = xb_override
+                .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt.as_deref(), nooffset))
+            else {
+                return Ok(None);
+            };
+            let p_x = est.terms.len();
+            let cats = &est.categories;
+            if cats.len() < 2 || b.len() < p_x + cats.len() - 1 {
+                return Ok(None);
+            }
+            let target_code = if let Some(ref o) = outcome_opt {
+                o.parse::<f64>().ok()
+            } else {
+                Some(cats[0])
+            };
+            let Some(pos) =
+                target_code.and_then(|tc| cats.iter().position(|&c| (c - tc).abs() < 1e-9))
+            else {
+                return Ok(None);
+            };
+            let cdf_fn = |z: f64| {
+                if est.kind_name == "oprobit" {
+                    crate::regression::normal_cdf(z)
+                } else {
+                    1.0 / (1.0 + (-z).exp())
+                }
+            };
+            let hi = if pos + 1 < cats.len() {
+                cdf_fn(b[p_x + pos] - xb)
+            } else {
+                1.0
+            };
+            let lo = if pos > 0 {
+                cdf_fn(b[p_x + pos - 1] - xb)
+            } else {
+                0.0
+            };
+            return Ok(Some((hi - lo).max(0.0)));
+        }
+        let Some(xb) = xb_override
+            .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt.as_deref(), nooffset))
+        else {
+            return Ok(None);
+        };
+        if let Some(val) = link_from_xb(&est.kind_name, xb) {
+            return Ok(Some(val));
+        }
+    }
+
+    Err(rc_err(
+        198,
+        format!("mi predictnl: unsupported predict({arg_raw}) for {}", est.kind_name),
+    ))
+}
+
+fn replace_mi_fn_calls(
+    expr: &str,
+    func_names: &[&str],
+    mapper: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let chars: Vec<char> = expr.chars().collect();
+    let n = chars.len();
+    let mut out = String::with_capacity(expr.len() + 32);
+    let mut i = 0usize;
+    let mut in_q = false;
+    while i < n {
+        let ch = chars[i];
+        if ch == '"' {
+            in_q = !in_q;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if !in_q && (ch.is_ascii_alphabetic() || ch == '_') {
+            let prev_ok = i == 0
+                || !(chars[i - 1].is_ascii_alphanumeric()
+                    || chars[i - 1] == '_'
+                    || chars[i - 1] == '.');
+            if prev_ok {
+                let start = i;
+                while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                let wl = word.to_ascii_lowercase();
+                if i < n && chars[i] == '(' && func_names.contains(&wl.as_str()) {
+                    let arg_start = i + 1;
+                    let mut depth = 1usize;
+                    let mut j = arg_start;
+                    let mut iq = false;
+                    while j < n && depth > 0 {
+                        match chars[j] {
+                            '"' => iq = !iq,
+                            '(' if !iq => depth += 1,
+                            ')' if !iq => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    if depth == 0 {
+                        let inner: String = chars[arg_start..j].iter().collect();
+                        let repl = mapper(inner.trim())?;
+                        out.push_str(&repl);
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                out.push_str(&word);
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn format_num_lit(v: f64) -> String {
+    if v < 0.0 {
+        format!("({v:.16e})")
+    } else {
+        format!("{v:.16e}")
+    }
+}
+
+fn eval_pnl_expr(
+    interp: &Interpreter,
+    est: &SterEst,
+    comp_ds: &Dataset,
+    row_idx: usize,
+    pnl_exp: &str,
+    b: &[f64],
+    nooffset: bool,
+    xb_override: Option<f64>,
+) -> Result<Option<f64>, String> {
+    let row = &comp_ds.rows[row_idx];
+    let mut missing = false;
+    let s1 = replace_mi_fn_calls(pnl_exp, &["predict"], &mut |arg| {
+        match eval_predict_call(est, row, b, arg, nooffset, xb_override)? {
+            Some(v) => Ok(format_num_lit(v)),
+            None => {
+                missing = true;
+                Ok(".".to_string())
+            }
+        }
+    })?;
+    if missing {
+        return Ok(None);
+    }
+    let s2 = replace_mi_fn_calls(&s1, &["xb"], &mut |arg| {
+        let eq_opt = if arg.is_empty() {
+            None
+        } else {
+            Some(strip_quotes(arg))
+        };
+        let v_opt = xb_override
+            .filter(|_| eq_opt.is_none())
+            .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt, nooffset));
+        match v_opt {
+            Some(v) => Ok(format_num_lit(v)),
+            None => {
+                missing = true;
+                Ok(".".to_string())
+            }
+        }
+    })?;
+    if missing {
+        return Ok(None);
+    }
+    let s3 = substitute_coef_refs(&s2, &est.param_names, b)?;
+    let env = interp.row_env(comp_ds, row_idx);
+    let cell = crate::expression::evaluate(&s3, &env)?;
+    Ok(cell.as_number().filter(|v| v.is_finite()))
+}
+
+fn build_id_to_m0_idx(base_ds: &Dataset) -> HashMap<i64, usize> {
+    let id_col = base_ds.variable_index("_mi_id");
+    let mut mp = HashMap::with_capacity(base_ds.row_count());
+    for r in 0..base_ds.row_count() {
+        let id = id_col
+            .and_then(|c| base_ds.rows[r][c].as_number())
+            .map(|v| v.round() as i64)
+            .unwrap_or((r + 1) as i64);
+        mp.insert(id, r);
+    }
+    mp
+}
+
+fn write_ds_var(
+    ds: &mut Dataset,
+    name: &str,
+    stype: VariableType,
+    vals: Vec<Cell>,
+) -> Result<(), String> {
+    if let Some(vc) = ds.variable_index(name) {
+        for (r, c) in vals.into_iter().enumerate() {
+            ds.rows[r][vc] = c;
+        }
+    } else {
+        ds.add_variable(name.to_string(), stype, vals)?;
+    }
+    Ok(())
 }
 
 impl Interpreter {
@@ -55,18 +544,22 @@ impl Interpreter {
         let (main, opt_str) = split_comma(rest);
         let mut nosmall = false;
         let mut ufmitest = false;
+        let mut include_cons = false;
         for opt in split_option_tokens(opt_str) {
             if opt.eq_ignore_ascii_case("nosmall") {
                 nosmall = true;
             } else if opt.eq_ignore_ascii_case("ufmitest") {
                 ufmitest = true;
             } else if opt.eq_ignore_ascii_case("constant") {
-                // accepted
+                include_cons = true;
             } else if !opt.trim().is_empty() {
                 return Err(rc_err(198, format!("option {opt} not allowed in {label}")));
             }
         }
-        let test_vars = split_names(main.trim());
+        let mut test_vars = split_names(main.trim());
+        if include_cons && !test_vars.iter().any(|v| v == "_cons") {
+            test_vars.push("_cons".to_string());
+        }
         if test_vars.is_empty() {
             return Err(rc_err(
                 198,
@@ -173,13 +666,35 @@ impl Interpreter {
 
     pub(super) fn exec_mi_predict(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opt_str) = split_comma(rest.trim());
-        let using_pos = main
-            .find(" using ")
+        let using_pos = find_using_keyword(main)
             .ok_or_else(|| rc_err(198, "mi predict requires 'using miestfile'"))?;
-        let newvar = main[..using_pos].trim().to_string();
-        let ster_raw = main[using_pos + 7..].trim();
+        let before_using = main[..using_pos].trim();
+        let ster_raw = main[using_pos + 5..].trim();
+        let (lhs_raw, qualifiers) = split_qualifiers(before_using)?;
+        let (stype, newvar) = parse_optional_type_and_name(lhs_raw.trim());
+        if newvar.is_empty() {
+            return Err(rc_err(198, "mi predict requires a new variable name"));
+        }
+
         let mut want_stdp = false;
         let mut storecompleted = false;
+        let mut nooffset = false;
+        let mut eq_opt: Option<String> = None;
+        let mut esample_var: Option<String> = None;
+        let mut imp_list: Option<Vec<usize>> = None;
+        let mut est_list: Option<Vec<usize>> = None;
+        let mut nimp_opt: Option<usize> = None;
+
+        let spath = resolve_ster_path(&self.cwd, ster_raw);
+        let ster = SterFile::load(&spath)?;
+        let max_m = ster
+            .ests
+            .iter()
+            .map(|e| e.m_id)
+            .max()
+            .unwrap_or(ster.ests.len())
+            .max(ster.ests.len());
+
         for opt in split_option_tokens(opt_str) {
             if opt.eq_ignore_ascii_case("stdp") {
                 want_stdp = true;
@@ -187,44 +702,104 @@ impl Interpreter {
                 want_stdp = false;
             } else if opt.eq_ignore_ascii_case("storecompleted") {
                 storecompleted = true;
-            } else if parse_paren_option(
-                &opt,
-                &[
-                    "esample",
-                    "equation",
-                    "imputations",
-                    "nimputations",
-                    "estimations",
-                ],
-            )
-            .is_some()
-                || opt.eq_ignore_ascii_case("nooffset")
-            {
-                // accepted
+            } else if opt.eq_ignore_ascii_case("nooffset") {
+                nooffset = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
+                eq_opt = Some(strip_quotes(inner.trim()).to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
+                esample_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["imputations", "imp"]) {
+                imp_list = Some(parse_mi_numlist(&inner, max_m)?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["estimations", "est"]) {
+                est_list = Some(parse_mi_numlist(&inner, ster.ests.len().max(1))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["nimputations", "nimp", "ni"]) {
+                nimp_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid nimputations(): {inner}")))?,
+                );
             }
         }
+
+        let style = self.assert_mi_set()?;
+        if storecompleted && !matches!(style, MiStyle::Flong | MiStyle::Flongsep(_)) {
+            return Err(rc_err(
+                198,
+                "storecompleted is allowed only in flong or flongsep style",
+            ));
+        }
+        if let Some(ref ev) = esample_var {
+            if self.mi.imputed_vars.contains(ev) || self.mi.passive_vars.contains(ev) {
+                return Err(rc_err(
+                    198,
+                    format!("esample() variable '{ev}' cannot be imputed or passive"),
+                ));
+            }
+        }
+        let chosen_ests = filter_ster_ests(
+            &ster,
+            imp_list.as_deref(),
+            est_list.as_deref(),
+            nimp_opt,
+        )?;
+
         if !quiet && !want_stdp {
             println!("(option xb assumed; linear prediction)");
         }
-        let spath = resolve_ster_path(&self.cwd, ster_raw);
-        let ster = SterFile::load(&spath)?;
-        let style = self.assert_mi_set()?;
         let base_ds = self.extract_mi_m0_dataset()?;
         let n_base = base_ds.row_count();
-        let m_count = ster.ests.len();
-        let mut m_preds: Vec<Vec<Option<f64>>> = Vec::with_capacity(m_count);
-        let mut m_vars: Vec<Vec<Option<f64>>> = Vec::with_capacity(m_count);
+        let id_to_m0_idx = build_id_to_m0_idx(&base_ds);
+        let m_count = chosen_ests.len();
+        let mut m_preds: Vec<Vec<Option<f64>>> = vec![vec![None; n_base]; m_count];
+        let mut m_vars: Vec<Vec<Option<f64>>> = vec![vec![None; n_base]; m_count];
+        let mut prev_esamp: Option<Vec<bool>> = None;
 
-        for est in &ster.ests {
+        for (mi, est) in chosen_ests.iter().enumerate() {
             let comp = self.build_completed_dataset(est.m_id)?;
-            let mut ps = Vec::with_capacity(n_base);
-            let mut vs = Vec::with_capacity(n_base);
-            for r in 0..comp.row_count().min(n_base) {
-                ps.push(eval_linear_pred(est, &comp.rows[r]));
-                vs.push(eval_linear_var(est, &comp.rows[r]));
+            let comp_id_col = comp.variable_index("_mi_id");
+            let qmask = self.selected_mask(&comp, &qualifiers)?;
+            let mut this_sample = vec![false; n_base];
+            let es_col = if let Some(ref ev) = esample_var {
+                Some(comp.column_index(ev)?)
+            } else {
+                None
+            };
+            for r in 0..comp.row_count() {
+                let m0_r = if let Some(idc) = comp_id_col {
+                    let id = comp.rows[r][idc].as_number().unwrap_or(0.0).round() as i64;
+                    let Some(&idx) = id_to_m0_idx.get(&id) else {
+                        continue;
+                    };
+                    idx
+                } else if r < n_base {
+                    r
+                } else {
+                    continue;
+                };
+                if !qmask[r] {
+                    continue;
+                }
+                if let Some(ec) = es_col {
+                    if comp.rows[r][ec].as_number().unwrap_or(0.0) == 0.0 {
+                        continue;
+                    }
+                }
+                this_sample[m0_r] = true;
+                m_preds[mi][m0_r] =
+                    eval_linear_pred_with_b(est, &comp.rows[r], &est.coefs, eq_opt.as_deref(), nooffset);
+                m_vars[mi][m0_r] = eval_linear_var_eq(est, &comp.rows[r], eq_opt.as_deref());
             }
-            m_preds.push(ps);
-            m_vars.push(vs);
+            if let Some(ref ps) = prev_esamp {
+                if esample_var.is_some() && ps != &this_sample {
+                    return Err(rc_err(
+                        459,
+                        format!("prediction sample varies across imputations (at m={})", est.m_id),
+                    ));
+                }
+            } else {
+                prev_esamp = Some(this_sample);
+            }
         }
 
         let mut m0_out = Vec::with_capacity(n_base);
@@ -246,90 +821,153 @@ impl Interpreter {
             }
         }
 
-        // Write output variable into m=0 (and m>0 if storecompleted in flong)
-        let ds = self
-            .dataset
-            .as_mut()
-            .ok_or_else(|| "no data in memory".to_string())?;
-        let mut full_col = vec![Cell::Missing; ds.row_count()];
+        let m_id_to_idx: HashMap<usize, usize> = chosen_ests
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| (e.m_id, idx))
+            .collect();
+
         match style {
             MiStyle::Wide => {
-                full_col = m0_out;
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                write_ds_var(ds, &newvar, stype, m0_out)?;
             }
             MiStyle::Mlong | MiStyle::Flong => {
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
                 let m_col = ds.column_index("_mi_m")?;
                 let id_col = ds.column_index("_mi_id")?;
-                let m_id_to_idx: HashMap<usize, usize> = ster
-                    .ests
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, e)| (e.m_id, idx))
-                    .collect();
+                let mut full_col = vec![Cell::Missing; ds.row_count()];
                 for (r_idx, row) in ds.rows.iter().enumerate() {
                     let mv = row[m_col].as_number().unwrap_or(0.0).round() as usize;
-                    let id1 = row[id_col].as_number().unwrap_or(0.0).round() as usize;
-                    if id1 >= 1 && id1 <= n_base {
-                        if mv == 0 {
-                            full_col[r_idx] = m0_out[id1 - 1].clone();
-                        } else if storecompleted {
-                            if let Some(&eidx) = m_id_to_idx.get(&mv) {
-                                let val_opt = if want_stdp {
-                                    m_vars[eidx][id1 - 1].map(f64::sqrt)
-                                } else {
-                                    m_preds[eidx][id1 - 1]
-                                };
-                                if let Some(v) = val_opt {
-                                    full_col[r_idx] = Cell::Number(v);
-                                }
+                    let id = row[id_col].as_number().unwrap_or(0.0).round() as i64;
+                    let Some(&m0_r) = id_to_m0_idx.get(&id) else {
+                        continue;
+                    };
+                    if mv == 0 {
+                        full_col[r_idx] = m0_out[m0_r].clone();
+                    } else if storecompleted {
+                        if let Some(&eidx) = m_id_to_idx.get(&mv) {
+                            let val_opt = if want_stdp {
+                                m_vars[eidx][m0_r].map(f64::sqrt)
+                            } else {
+                                m_preds[eidx][m0_r]
+                            };
+                            if let Some(v) = val_opt {
+                                full_col[r_idx] = Cell::Number(v);
                             }
                         }
                     }
                 }
+                write_ds_var(ds, &newvar, stype, full_col)?;
             }
-            MiStyle::Flongsep(_) => {
-                let id_col = ds.variable_index("_mi_id");
-                for (r_idx, row) in ds.rows.iter().enumerate() {
-                    let id1 = id_col
-                        .and_then(|c| row[c].as_number())
-                        .map(|v| v.round() as usize)
-                        .unwrap_or(r_idx + 1);
-                    if id1 >= 1 && id1 <= n_base {
-                        full_col[r_idx] = m0_out[id1 - 1].clone();
+            MiStyle::Flongsep(ref name) => {
+                let name = name.clone();
+                let total_m = self.detect_mi_m_count();
+                {
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let id_col = ds.variable_index("_mi_id");
+                    let mut full_col = vec![Cell::Missing; ds.row_count()];
+                    for (r_idx, row) in ds.rows.iter().enumerate() {
+                        let id = id_col
+                            .and_then(|c| row[c].as_number())
+                            .map(|v| v.round() as i64)
+                            .unwrap_or((r_idx + 1) as i64);
+                        if let Some(&m0_r) = id_to_m0_idx.get(&id) {
+                            full_col[r_idx] = m0_out[m0_r].clone();
+                        }
+                    }
+                    write_ds_var(ds, &newvar, stype, full_col)?;
+                }
+                self.save_flongsep_m0(&name)?;
+                if storecompleted {
+                    for m_num in 1..=total_m {
+                        let mut sub = self.read_flongsep_sub(&name, m_num)?;
+                        let sub_id_col = sub.variable_index("_mi_id");
+                        let mut sub_col = vec![Cell::Missing; sub.row_count()];
+                        if let Some(&eidx) = m_id_to_idx.get(&m_num) {
+                            for (sr, row) in sub.rows.iter().enumerate() {
+                                let id = sub_id_col
+                                    .and_then(|c| row[c].as_number())
+                                    .map(|v| v.round() as i64)
+                                    .unwrap_or((sr + 1) as i64);
+                                if let Some(&m0_r) = id_to_m0_idx.get(&id) {
+                                    let val_opt = if want_stdp {
+                                        m_vars[eidx][m0_r].map(f64::sqrt)
+                                    } else {
+                                        m_preds[eidx][m0_r]
+                                    };
+                                    if let Some(v) = val_opt {
+                                        sub_col[sr] = Cell::Number(v);
+                                    }
+                                }
+                            }
+                        }
+                        write_ds_var(&mut sub, &newvar, stype, sub_col)?;
+                        self.write_flongsep_sub(&name, m_num, sub)?;
                     }
                 }
             }
-        }
-        if let Some(vc) = ds.variable_index(&newvar) {
-            for (r, c) in full_col.into_iter().enumerate() {
-                ds.rows[r][vc] = c;
-            }
-        } else {
-            ds.add_variable(newvar, VariableType::Double, full_col)?;
         }
         Ok(())
     }
 
     pub(super) fn exec_mi_predictnl(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
         let (main, opt_str) = split_comma(rest.trim());
-        let eq_pos = main.find('=').ok_or_else(|| {
+        let eq_pos = find_top_level_assign_eq(main).ok_or_else(|| {
             rc_err(
                 198,
                 "mi predictnl requires 'newvar = pnl_exp using miestfile'",
             )
         })?;
-        let newvar = main[..eq_pos].trim().to_string();
+        let lhs_raw = main[..eq_pos].trim();
+        let (stype, newvar) = parse_optional_type_and_name(lhs_raw);
+        if newvar.is_empty() {
+            return Err(rc_err(198, "mi predictnl requires a new variable name"));
+        }
         let after_eq = main[eq_pos + 1..].trim();
-        let using_pos = after_eq
-            .find(" using ")
+        let using_pos = find_using_keyword(after_eq)
             .ok_or_else(|| rc_err(198, "mi predictnl requires 'using miestfile'"))?;
-        let pnl_exp = after_eq[..using_pos].trim().to_ascii_lowercase();
-        let ster_raw = after_eq[using_pos + 7..].trim();
+        let before_using = after_eq[..using_pos].trim();
+        let (pnl_exp_raw, qualifiers) = split_qualifiers(before_using)?;
+        let pnl_exp = pnl_exp_raw.trim();
+        let ster_raw = after_eq[using_pos + 5..].trim();
+
+        let spath = resolve_ster_path(&self.cwd, ster_raw);
+        let ster = SterFile::load(&spath)?;
+        let max_m = ster
+            .ests
+            .iter()
+            .map(|e| e.m_id)
+            .max()
+            .unwrap_or(ster.ests.len())
+            .max(ster.ests.len());
 
         let mut ci_vars: Option<(String, String)> = None;
         let mut fmi_var: Option<String> = None;
         let mut df_var: Option<String> = None;
         let mut se_var: Option<String> = None;
+        let mut var_var: Option<String> = None;
+        let mut wald_var: Option<String> = None;
+        let mut p_var: Option<String> = None;
+        let mut bvar_var: Option<String> = None;
+        let mut wvar_var: Option<String> = None;
         let mut rvi_var: Option<String> = None;
+        let mut re_var: Option<String> = None;
+        let mut esample_var: Option<String> = None;
+        let mut imp_list: Option<Vec<usize>> = None;
+        let mut est_list: Option<Vec<usize>> = None;
+        let mut nimp_opt: Option<usize> = None;
+        let mut storecompleted = false;
+        let mut nooffset = false;
         let mut level = 95.0;
         let mut nosmall = false;
         for opt in split_option_tokens(opt_str) {
@@ -344,57 +982,242 @@ impl Interpreter {
                 df_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["se"]) {
                 se_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["variance", "var"]) {
+                var_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["wald"]) {
+                wald_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["p"]) {
+                p_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["bvariance", "bvar"]) {
+                bvar_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["wvariance", "wvar"]) {
+                wvar_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["rvi"]) {
                 rvi_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["re"]) {
+                re_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
+                esample_var = Some(inner.trim().to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["imputations", "imp"]) {
+                imp_list = Some(parse_mi_numlist(&inner, max_m)?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["estimations", "est"]) {
+                est_list = Some(parse_mi_numlist(&inner, ster.ests.len().max(1))?);
+            } else if let Some(inner) = parse_paren_option(&opt, &["nimputations", "nimp", "ni"]) {
+                nimp_opt = Some(
+                    inner
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid nimputations(): {inner}")))?,
+                );
             } else if let Some(inner) = parse_paren_option(&opt, &["level"]) {
                 level = inner.trim().parse::<f64>().unwrap_or(95.0);
             } else if opt.eq_ignore_ascii_case("nosmall") {
                 nosmall = true;
+            } else if opt.eq_ignore_ascii_case("storecompleted") {
+                storecompleted = true;
+            } else if opt.eq_ignore_ascii_case("nooffset") {
+                nooffset = true;
+            } else if opt.eq_ignore_ascii_case("force")
+                || parse_paren_option(&opt, &["iterate", "iter"]).is_some()
+            {
+                // accepted
             }
         }
 
-        let spath = resolve_ster_path(&self.cwd, ster_raw);
-        let ster = SterFile::load(&spath)?;
         let style = self.assert_mi_set()?;
+        if storecompleted && !matches!(style, MiStyle::Flong | MiStyle::Flongsep(_)) {
+            return Err(rc_err(
+                198,
+                "storecompleted is allowed only in flong or flongsep style",
+            ));
+        }
+        let chosen_ests = filter_ster_ests(
+            &ster,
+            imp_list.as_deref(),
+            est_list.as_deref(),
+            nimp_opt,
+        )?;
         let base_ds = self.extract_mi_m0_dataset()?;
         let n_base = base_ds.row_count();
-        let want_pr = pnl_exp.contains("predict(pr)");
-        let df_c = if matches!(ster.cmd.as_str(), "regress" | "areg" | "rreg") {
-            ster.ests.iter().map(|e| e.df_r as f64).reduce(f64::min)
-        } else {
-            None
-        };
+        let id_to_m0_idx = build_id_to_m0_idx(&base_ds);
 
-        let m_count = ster.ests.len();
+        let df_c = chosen_ests
+            .iter()
+            .filter_map(|e| {
+                e.df_r_posted.or(
+                    if matches!(ster.cmd.as_str(), "regress" | "areg" | "rreg") && e.df_r > 0 {
+                        Some(e.df_r as f64)
+                    } else {
+                        None
+                    },
+                )
+            })
+            .reduce(f64::min);
+
+        let has_b_ref = pnl_exp.contains("_b[");
+        let is_single_eq_scalar = matches!(
+            ster.cmd.as_str(),
+            "regress"
+                | "areg"
+                | "rreg"
+                | "qreg"
+                | "logit"
+                | "probit"
+                | "cloglog"
+                | "poisson"
+                | "nbreg"
+                | "stcox"
+                | "clogit"
+        ) && !has_b_ref
+            && !pnl_exp.to_ascii_lowercase().contains("equation(")
+            && !pnl_exp.to_ascii_lowercase().contains("outcome(");
+
+        let m_count = chosen_ests.len();
         let mut m_q = vec![vec![None::<f64>; n_base]; m_count];
         let mut m_u = vec![vec![None::<f64>; n_base]; m_count];
-        for (mi, est) in ster.ests.iter().enumerate() {
+        let mut prev_esamp: Option<Vec<bool>> = None;
+
+        for (mi, est) in chosen_ests.iter().enumerate() {
             let comp = self.build_completed_dataset(est.m_id)?;
-            for r in 0..comp.row_count().min(n_base) {
-                if let (Some(xb), Some(vx)) = (
-                    eval_linear_pred(est, &comp.rows[r]),
-                    eval_linear_var(est, &comp.rows[r]),
-                ) {
-                    if want_pr {
-                        let p = 1.0 / (1.0 + (-xb).exp());
-                        let dp = p * (1.0 - p);
-                        m_q[mi][r] = Some(p);
-                        m_u[mi][r] = Some(dp * dp * vx);
-                    } else {
-                        m_q[mi][r] = Some(xb);
-                        m_u[mi][r] = Some(vx);
+            let comp_id_col = comp.variable_index("_mi_id");
+            let qmask = self.selected_mask(&comp, &qualifiers)?;
+            let es_col = if let Some(ref ev) = esample_var {
+                Some(comp.column_index(ev)?)
+            } else {
+                None
+            };
+            let mut this_sample = vec![false; n_base];
+            let p = est.coefs.len();
+            for r in 0..comp.row_count() {
+                let m0_r = if let Some(idc) = comp_id_col {
+                    let id = comp.rows[r][idc].as_number().unwrap_or(0.0).round() as i64;
+                    let Some(&idx) = id_to_m0_idx.get(&id) else {
+                        continue;
+                    };
+                    idx
+                } else if r < n_base {
+                    r
+                } else {
+                    continue;
+                };
+                if !qmask[r] {
+                    continue;
+                }
+                if let Some(ec) = es_col {
+                    if comp.rows[r][ec].as_number().unwrap_or(0.0) == 0.0 {
+                        continue;
                     }
                 }
+                this_sample[m0_r] = true;
+                let Some(g0) = eval_pnl_expr(self, est, &comp, r, pnl_exp, &est.coefs, nooffset, None)?
+                else {
+                    continue;
+                };
+                let u_val = if is_single_eq_scalar {
+                    if let (Some(xb0), Some(vx)) = (
+                        eval_linear_pred_with_b(est, &comp.rows[r], &est.coefs, None, nooffset),
+                        eval_linear_var_eq(est, &comp.rows[r], None),
+                    ) {
+                        let h = 1e-6 * xb0.abs().max(1.0);
+                        let gp = eval_pnl_expr(
+                            self,
+                            est,
+                            &comp,
+                            r,
+                            pnl_exp,
+                            &est.coefs,
+                            nooffset,
+                            Some(xb0 + h),
+                        )?;
+                        let gm = eval_pnl_expr(
+                            self,
+                            est,
+                            &comp,
+                            r,
+                            pnl_exp,
+                            &est.coefs,
+                            nooffset,
+                            Some(xb0 - h),
+                        )?;
+                        match (gp, gm) {
+                            (Some(vp), Some(vm)) => {
+                                let dg = (vp - vm) / (2.0 * h);
+                                Some((dg * dg * vx).max(0.0))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    let mut grad = vec![0.0; p];
+                    let mut ok_g = true;
+                    for j in 0..p {
+                        let h = 1e-6 * est.coefs[j].abs().max(1.0);
+                        let mut bp = est.coefs.clone();
+                        let mut bm = est.coefs.clone();
+                        bp[j] += h;
+                        bm[j] -= h;
+                        let gp = eval_pnl_expr(self, est, &comp, r, pnl_exp, &bp, nooffset, None)?;
+                        let gm = eval_pnl_expr(self, est, &comp, r, pnl_exp, &bm, nooffset, None)?;
+                        match (gp, gm) {
+                            (Some(vp), Some(vm)) => grad[j] = (vp - vm) / (2.0 * h),
+                            _ => {
+                                ok_g = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok_g {
+                        let mut v = 0.0;
+                        for a in 0..p {
+                            if grad[a] == 0.0 {
+                                continue;
+                            }
+                            for c in 0..p {
+                                if grad[c] == 0.0 {
+                                    continue;
+                                }
+                                if let Some(cov) = est.vcov.get(a).and_then(|row| row.get(c)) {
+                                    v += grad[a] * cov * grad[c];
+                                }
+                            }
+                        }
+                        Some(v.max(0.0))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(uv) = u_val {
+                    m_q[mi][m0_r] = Some(g0);
+                    m_u[mi][m0_r] = Some(uv);
+                }
+            }
+            if let Some(ref ps) = prev_esamp {
+                if esample_var.is_some() && ps != &this_sample {
+                    return Err(rc_err(
+                        459,
+                        format!("prediction sample varies across imputations (at m={})", est.m_id),
+                    ));
+                }
+            } else {
+                prev_esamp = Some(this_sample);
             }
         }
 
         let mut out_val = vec![Cell::Missing; n_base];
         let mut out_se = vec![Cell::Missing; n_base];
+        let mut out_var = vec![Cell::Missing; n_base];
+        let mut out_wald = vec![Cell::Missing; n_base];
+        let mut out_p = vec![Cell::Missing; n_base];
         let mut out_lo = vec![Cell::Missing; n_base];
         let mut out_hi = vec![Cell::Missing; n_base];
+        let mut out_bvar = vec![Cell::Missing; n_base];
+        let mut out_wvar = vec![Cell::Missing; n_base];
         let mut out_fmi = vec![Cell::Missing; n_base];
         let mut out_df = vec![Cell::Missing; n_base];
         let mut out_rvi = vec![Cell::Missing; n_base];
+        let mut out_re = vec![Cell::Missing; n_base];
         let pn = vec!["p".to_string()];
 
         for r in 0..n_base {
@@ -411,70 +1234,158 @@ impl Interpreter {
             }
             let ns = vec![n_base; qs.len()];
             if let Ok(comb) = rubin_full(pn.clone(), &qs, &us, &ns, df_c, nosmall, level) {
+                let t = comb.t_mi[0];
                 out_val[r] = Cell::Number(comb.base.b_mi[0]);
                 out_se[r] = Cell::Number(comb.base.se_mi[0]);
+                out_var[r] = Cell::Number(comb.base.v_mi[0][0]);
+                out_wald[r] = Cell::Number(t * t);
+                out_p[r] = Cell::Number(comb.p_mi[0]);
                 out_lo[r] = Cell::Number(comb.ci_lo[0]);
                 out_hi[r] = Cell::Number(comb.ci_hi[0]);
+                out_bvar[r] = Cell::Number(comb.base.b_var_mi[0][0]);
+                out_wvar[r] = Cell::Number(comb.base.w_mi[0][0]);
                 out_fmi[r] = Cell::Number(comb.base.fmi_mi[0]);
                 out_df[r] = Cell::Number(comb.base.df_mi[0]);
                 out_rvi[r] = Cell::Number(comb.base.rvi_mi[0]);
+                out_re[r] = Cell::Number(comb.base.re_mi[0]);
             }
         }
 
-        let write_m0_var = |ds: &mut Dataset, name: &str, m0: Vec<Cell>| -> Result<(), String> {
-            let mut full = vec![Cell::Missing; ds.row_count()];
+        let m_id_to_idx: HashMap<usize, usize> = chosen_ests
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| (e.m_id, idx))
+            .collect();
+
+        let write_var_all = |interp: &mut Interpreter,
+                             name: &str,
+                             m0: Vec<Cell>,
+                             comp_src: Option<&Vec<Vec<Option<f64>>>>|
+         -> Result<(), String> {
             match style {
-                MiStyle::Wide => full = m0,
+                MiStyle::Wide => {
+                    let ds = interp
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    write_ds_var(ds, name, stype, m0)?;
+                }
                 MiStyle::Mlong | MiStyle::Flong => {
+                    let ds = interp
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
                     let m_col = ds.column_index("_mi_m")?;
                     let id_col = ds.column_index("_mi_id")?;
+                    let mut full = vec![Cell::Missing; ds.row_count()];
                     for (r_idx, row) in ds.rows.iter().enumerate() {
-                        if row[m_col].as_number().unwrap_or(0.0) == 0.0 {
-                            let id1 = row[id_col].as_number().unwrap_or(0.0).round() as usize;
-                            if id1 >= 1 && id1 <= n_base {
-                                full[r_idx] = m0[id1 - 1].clone();
+                        let mv = row[m_col].as_number().unwrap_or(0.0).round() as usize;
+                        let id = row[id_col].as_number().unwrap_or(0.0).round() as i64;
+                        let Some(&m0_r) = id_to_m0_idx.get(&id) else {
+                            continue;
+                        };
+                        if mv == 0 {
+                            full[r_idx] = m0[m0_r].clone();
+                        } else if storecompleted {
+                            if let (Some(src), Some(&eidx)) = (comp_src, m_id_to_idx.get(&mv)) {
+                                if let Some(v) = src[eidx][m0_r] {
+                                    full[r_idx] = Cell::Number(v);
+                                }
+                            }
+                        }
+                    }
+                    write_ds_var(ds, name, stype, full)?;
+                }
+                MiStyle::Flongsep(ref fs_name) => {
+                    let fs_name = fs_name.clone();
+                    let total_m = interp.detect_mi_m_count();
+                    {
+                        let ds = interp
+                            .dataset
+                            .as_mut()
+                            .ok_or_else(|| "no data in memory".to_string())?;
+                        let id_col = ds.variable_index("_mi_id");
+                        let mut full = vec![Cell::Missing; ds.row_count()];
+                        for (r_idx, row) in ds.rows.iter().enumerate() {
+                            let id = id_col
+                                .and_then(|c| row[c].as_number())
+                                .map(|v| v.round() as i64)
+                                .unwrap_or((r_idx + 1) as i64);
+                            if let Some(&m0_r) = id_to_m0_idx.get(&id) {
+                                full[r_idx] = m0[m0_r].clone();
+                            }
+                        }
+                        write_ds_var(ds, name, stype, full)?;
+                    }
+                    interp.save_flongsep_m0(&fs_name)?;
+                    if storecompleted {
+                        if let Some(src) = comp_src {
+                            for m_num in 1..=total_m {
+                                let mut sub = interp.read_flongsep_sub(&fs_name, m_num)?;
+                                let sub_id_col = sub.variable_index("_mi_id");
+                                let mut sub_col = vec![Cell::Missing; sub.row_count()];
+                                if let Some(&eidx) = m_id_to_idx.get(&m_num) {
+                                    for (sr, row) in sub.rows.iter().enumerate() {
+                                        let id = sub_id_col
+                                            .and_then(|c| row[c].as_number())
+                                            .map(|v| v.round() as i64)
+                                            .unwrap_or((sr + 1) as i64);
+                                        if let Some(&m0_r) = id_to_m0_idx.get(&id) {
+                                            if let Some(v) = src[eidx][m0_r] {
+                                                sub_col[sr] = Cell::Number(v);
+                                            }
+                                        }
+                                    }
+                                }
+                                write_ds_var(&mut sub, name, stype, sub_col)?;
+                                interp.write_flongsep_sub(&fs_name, m_num, sub)?;
                             }
                         }
                     }
                 }
-                MiStyle::Flongsep(_) => {
-                    for (r_idx, c) in m0.into_iter().enumerate() {
-                        if r_idx < full.len() {
-                            full[r_idx] = c;
-                        }
-                    }
-                }
-            }
-            if let Some(vc) = ds.variable_index(name) {
-                for (r, c) in full.into_iter().enumerate() {
-                    ds.rows[r][vc] = c;
-                }
-            } else {
-                ds.add_variable(name.to_string(), VariableType::Double, full)?;
             }
             Ok(())
         };
 
-        let ds = self
-            .dataset
-            .as_mut()
-            .ok_or_else(|| "no data in memory".to_string())?;
-        write_m0_var(ds, &newvar, out_val)?;
+        let m_se: Vec<Vec<Option<f64>>> = m_u
+            .iter()
+            .map(|row| row.iter().map(|v| v.map(f64::sqrt)).collect())
+            .collect();
+
+        write_var_all(self, &newvar, out_val, Some(&m_q))?;
         if let Some((lo_n, hi_n)) = ci_vars {
-            write_m0_var(ds, &lo_n, out_lo)?;
-            write_m0_var(ds, &hi_n, out_hi)?;
-        }
-        if let Some(n) = fmi_var {
-            write_m0_var(ds, &n, out_fmi)?;
-        }
-        if let Some(n) = df_var {
-            write_m0_var(ds, &n, out_df)?;
+            write_var_all(self, &lo_n, out_lo, None)?;
+            write_var_all(self, &hi_n, out_hi, None)?;
         }
         if let Some(n) = se_var {
-            write_m0_var(ds, &n, out_se)?;
+            write_var_all(self, &n, out_se, Some(&m_se))?;
+        }
+        if let Some(n) = var_var {
+            write_var_all(self, &n, out_var, Some(&m_u))?;
+        }
+        if let Some(n) = wald_var {
+            write_var_all(self, &n, out_wald, None)?;
+        }
+        if let Some(n) = p_var {
+            write_var_all(self, &n, out_p, None)?;
+        }
+        if let Some(n) = bvar_var {
+            write_var_all(self, &n, out_bvar, None)?;
+        }
+        if let Some(n) = wvar_var {
+            write_var_all(self, &n, out_wvar, None)?;
+        }
+        if let Some(n) = fmi_var {
+            write_var_all(self, &n, out_fmi, None)?;
+        }
+        if let Some(n) = df_var {
+            write_var_all(self, &n, out_df, None)?;
         }
         if let Some(n) = rvi_var {
-            write_m0_var(ds, &n, out_rvi)?;
+            write_var_all(self, &n, out_rvi, None)?;
+        }
+        if let Some(n) = re_var {
+            write_var_all(self, &n, out_re, None)?;
         }
         Ok(())
     }

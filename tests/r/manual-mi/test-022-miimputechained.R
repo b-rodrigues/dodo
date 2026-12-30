@@ -52,6 +52,12 @@ test_that("mi impute chained: arbitrary missingness, dryrun, by(), savetrace() o
   expect_equal(res3$status, 0L, info = res3$output)
   expect_true(file.exists(file.path(res3$workdir, "tr.dta")))
   tr <- read_dta(file.path(res3$workdir, "tr.dta"))
-  expect_true(all(c("m", "iter", "mean", "sd", "min", "p25", "p50", "p75", "max") %in% names(tr)))
-  expect_equal(nrow(tr), 10L) # 1 chain * 5 burnin * 2 ivars
+  expected_cols <- c(
+    "iter", "m",
+    "bmi_mean", "bmi_sd", "bmi_min", "bmi_p25", "bmi_p50", "bmi_p75", "bmi_max",
+    "age_mean", "age_sd", "age_min", "age_p25", "age_p50", "age_p75", "age_max"
+  )
+  expect_true(all(expected_cols %in% names(tr)))
+  expect_equal(nrow(tr), 5L) # 1 chain * 5 burnin, wide across ivars
+  expect_true(all(tr$m == 0))
 })

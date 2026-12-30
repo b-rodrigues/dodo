@@ -1,9 +1,9 @@
 use crate::dataset::{Cell, Dataset};
 use crate::mi::{cholesky_lower, is_soft_missing, MiRng};
 use crate::regression::{
-    expand_rhs_design, fit_binary_mle, fit_intreg, fit_mlogit_mle, fit_nbreg_mle, fit_ologit_mle,
-    fit_ols, fit_poisson_mle, fit_truncreg_mle, invert_matrix, normal_cdf, normal_inv_cdf,
-    ModelKind, VceMode, WeightKind, WeightSpec,
+    expand_rhs_design, fit_binary_mle_with_offset, fit_intreg_with_offset, fit_mlogit_mle,
+    fit_nbreg_mle, fit_ologit_mle, fit_ols, fit_poisson_mle, fit_truncreg_mle_with_offset,
+    invert_matrix, normal_cdf, normal_inv_cdf, ModelKind, VceMode, WeightKind, WeightSpec,
 };
 use dta::stata::dta::variable_type::VariableType;
 
@@ -15,6 +15,7 @@ pub struct ImputeOpts {
     pub offset_is_log: bool,
     pub bootstrap: bool,
     pub augment: bool,
+    pub force: bool,
     pub knn: usize,
     pub baseoutcome: Option<f64>,
     pub dispersion_const: bool,
@@ -213,6 +214,7 @@ fn detect_separation(
     ivar_col: usize,
     terms: &[crate::regression::DesignTerm],
     obs_rows: &[usize],
+    is_ordered: bool,
 ) -> bool {
     if obs_rows.is_empty() || terms.is_empty() {
         return false;
@@ -229,6 +231,9 @@ fn detect_separation(
     if cats.len() < 2 {
         return true;
     }
+    cats.sort_unstable();
+    let min_cat = cats[0];
+    let max_cat = cats[cats.len() - 1];
     for term in terms {
         let mut distinct = std::collections::HashSet::new();
         let mut by_val: std::collections::HashMap<i64, std::collections::HashSet<i64>> =
@@ -249,8 +254,17 @@ fn detect_separation(
             }
             by_val.entry(xi).or_default().insert(yv.round() as i64);
         }
-        if ok_int && distinct.len() == 2 && by_val.values().any(|s| s.len() < cats.len()) {
-            return true;
+        if ok_int && distinct.len() == 2 {
+            if is_ordered {
+                if by_val
+                    .values()
+                    .any(|s| s.len() == 1 && (s.contains(&min_cat) || s.contains(&max_cat)))
+                {
+                    return true;
+                }
+            } else if by_val.values().any(|s| s.len() < cats.len()) {
+                return true;
+            }
         }
     }
     false
@@ -284,28 +298,30 @@ fn build_augmented_dataset(
     let mut weights: Vec<f64> = vec![1.0; aug.row_count()];
     let w_each = ((p + 1) as f64) / ((2 * (p.max(1)) * k_cat) as f64);
 
-    // Simple mean/sd for direct variable RHS columns
-    let direct_cols: Vec<Option<usize>> = rhs_tokens
-        .iter()
-        .map(|t| {
-            let clean = t.strip_prefix("c.").unwrap_or(t);
-            dataset.variable_index(clean)
-        })
-        .collect();
-    let mut means = vec![0.0; rhs_tokens.len()];
-    let mut sds = vec![1.0; rhs_tokens.len()];
-    for (j, col_opt) in direct_cols.iter().enumerate() {
-        if let Some(c) = *col_opt {
-            let vals: Vec<f64> = obs_rows
-                .iter()
-                .filter_map(|&r| dataset.rows[r][c].as_number())
-                .collect();
-            if !vals.is_empty() {
-                let m = vals.iter().sum::<f64>() / (vals.len() as f64);
-                let v = vals.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / (vals.len() as f64);
-                means[j] = m;
-                sds[j] = v.sqrt().max(1e-6);
+    // Extract deduplicated underlying variable columns from RHS tokens (handling factor/interaction prefixes).
+    let mut direct_cols: Vec<usize> = Vec::new();
+    for t in rhs_tokens {
+        for part in t.split('#').filter(|s| !s.is_empty()) {
+            let clean = part.rsplit('.').next().unwrap_or(part).trim();
+            if let Some(c) = dataset.variable_index(clean) {
+                if !direct_cols.contains(&c) {
+                    direct_cols.push(c);
+                }
             }
+        }
+    }
+    let mut means = vec![0.0; direct_cols.len()];
+    let mut sds = vec![1.0; direct_cols.len()];
+    for (j, &c) in direct_cols.iter().enumerate() {
+        let vals: Vec<f64> = obs_rows
+            .iter()
+            .filter_map(|&r| dataset.rows[r][c].as_number())
+            .collect();
+        if !vals.is_empty() {
+            let m = vals.iter().sum::<f64>() / (vals.len() as f64);
+            let v = vals.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / (vals.len() as f64);
+            means[j] = m;
+            sds[j] = v.sqrt().max(1e-6);
         }
     }
 
@@ -315,16 +331,13 @@ fn build_augmented_dataset(
     } else {
         vec![Cell::Missing; n_vars]
     };
-    let n_pred = direct_cols.iter().filter(|c| c.is_some()).count().max(1);
-    for (j, col_opt) in direct_cols.iter().enumerate() {
-        let Some(c) = *col_opt else { continue };
+    let n_pred = direct_cols.len().max(1);
+    for (j, &c) in direct_cols.iter().enumerate() {
         for &sign in &[-1.0_f64, 1.0_f64] {
             for &cat in &cats {
                 let mut r = base_row.clone();
-                for (jj, co2) in direct_cols.iter().enumerate() {
-                    if let Some(cc) = *co2 {
-                        r[cc] = Cell::Number(means[jj]);
-                    }
+                for (jj, &cc) in direct_cols.iter().enumerate() {
+                    r[cc] = Cell::Number(means[jj]);
                 }
                 r[c] = Cell::Number(means[j] + sign * sds[j]);
                 r[ivar_col] = Cell::Number(cat);
@@ -484,10 +497,10 @@ pub fn impute_pmm_ext(
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let beta_star = if opts.bootstrap {
+        let (beta_star, draw_terms, draw_donors) = if opts.bootstrap {
             let bds = make_bootstrap_ds(dataset, &obs_mask, rng);
             let bmask = vec![true; bds.row_count()];
-            fit_ols(
+            let bf = fit_ols(
                 &bds,
                 ivar,
                 rhs_tokens,
@@ -495,8 +508,20 @@ pub fn impute_pmm_ext(
                 opts.noconstant,
                 VceMode::Ols,
                 None,
-            )?
-            .coefs
+            )?;
+            let mut bd: Vec<(f64, Cell)> = Vec::new();
+            for (r, &is_obs) in f.sample_mask.iter().enumerate() {
+                if !is_obs {
+                    continue;
+                }
+                if let Some(xb) = bf.predict_xb(dataset, r) {
+                    bd.push((xb, dataset.rows[r][ivar_col].clone()));
+                }
+            }
+            if bd.is_empty() {
+                bd = donors.clone();
+            }
+            (bf.coefs, bf.terms, bd)
         } else {
             let g = rng.chi2(df);
             let sigma_star = (rss / g).sqrt();
@@ -505,8 +530,9 @@ pub fn impute_pmm_ext(
             for i in 0..p {
                 b[i] += delta[i];
             }
-            b
+            (b, f.terms.clone(), donors.clone())
         };
+        let kd = k_donors.min(draw_donors.len());
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
             if !sample_mask[r] || !is_soft_missing(&row[ivar_col]) {
@@ -519,7 +545,7 @@ pub fn impute_pmm_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in f.terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * beta_star[j];
                 } else {
@@ -531,14 +557,35 @@ pub fn impute_pmm_ext(
                 if !opts.noconstant {
                     eta += *beta_star.last().unwrap_or(&0.0);
                 }
-                let mut dists: Vec<(f64, usize)> = donors
+                let mut dists: Vec<(f64, usize)> = draw_donors
                     .iter()
                     .enumerate()
                     .map(|(idx, (yh, _))| ((yh - eta).abs(), idx))
                     .collect();
                 dists.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let chosen = dists[rng.pick_index(k_donors)].1;
-                col_vals.push(donors[chosen].1.clone());
+                let d_k = dists[kd - 1].0;
+                let mut strict: Vec<usize> = Vec::with_capacity(kd);
+                let mut tied: Vec<usize> = Vec::new();
+                for &(d, idx) in &dists {
+                    if d < d_k - 1e-12 {
+                        strict.push(idx);
+                    } else if (d - d_k).abs() <= 1e-12 {
+                        tied.push(idx);
+                    } else {
+                        break;
+                    }
+                }
+                // Fisher-Yates shuffle tied donors at d_k for uniform random tie-breaking.
+                if tied.len() > 1 {
+                    for i in (1..tied.len()).rev() {
+                        let j = rng.pick_index(i + 1);
+                        tied.swap(i, j);
+                    }
+                }
+                let need = kd.saturating_sub(strict.len());
+                strict.extend(tied.into_iter().take(need));
+                let chosen = strict[rng.pick_index(strict.len())];
+                col_vals.push(draw_donors[chosen].1.clone());
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -567,7 +614,13 @@ pub fn impute_logit_ext(
         .filter_map(|(r, &m)| if m { Some(r) } else { None })
         .collect();
     let (_, terms_chk) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
-    let pp = detect_separation(dataset, ivar_col, &terms_chk, &obs_rows);
+    let pp = detect_separation(dataset, ivar_col, &terms_chk, &obs_rows, false);
+    if pp && !opts.augment && !opts.force {
+        return Err(crate::errors::rc_err(
+            498,
+            format!("perfect prediction detected for '{ivar}'; specify augment or force"),
+        ));
+    }
 
     let (mut fit_ds, fit_mask, w_opt) = if pp && opts.augment {
         let (ads, amask, w) = build_augmented_dataset(dataset, ivar_col, rhs_tokens, &obs_rows)?;
@@ -586,7 +639,7 @@ pub fn impute_logit_ext(
     } else {
         None
     };
-    let fitted = fit_binary_mle(
+    let fitted = fit_binary_mle_with_offset(
         &fit_ds,
         ivar,
         rhs_tokens,
@@ -595,16 +648,38 @@ pub fn impute_logit_ext(
         VceMode::Oim,
         ModelKind::Logit,
         w_spec,
+        opts.offset_col,
+        opts.offset_is_log,
     )?;
     let p = fitted.coefs.len();
     let chol = cholesky_lower(&fitted.vcov);
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let beta_star = if opts.bootstrap {
-            let bds = make_bootstrap_ds(dataset, &obs_mask, rng);
-            let bmask = vec![true; bds.row_count()];
-            fit_binary_mle(
+        let (beta_star, draw_terms) = if opts.bootstrap {
+            let bds_raw = make_bootstrap_ds(dataset, &obs_mask, rng);
+            let brows: Vec<usize> = (0..bds_raw.row_count()).collect();
+            let (_, bterms_chk) = expand_rhs_design(&bds_raw, rhs_tokens, &brows)?;
+            let bpp = detect_separation(&bds_raw, ivar_col, &bterms_chk, &brows, false);
+            let (mut bds, bmask, bw_opt) = if bpp && opts.augment {
+                let (ads, amask, w) =
+                    build_augmented_dataset(&bds_raw, ivar_col, rhs_tokens, &brows)?;
+                (ads, amask, Some(w))
+            } else {
+                (bds_raw, vec![true; brows.len()], None)
+            };
+            let bw_spec = if let Some(weights) = bw_opt {
+                let w_cells: Vec<Cell> = weights.into_iter().map(Cell::Number).collect();
+                let w_col = bds.variables.len();
+                bds.add_variable("__mi_aug_w".to_string(), VariableType::Double, w_cells)?;
+                Some(WeightSpec {
+                    kind: WeightKind::IWeight,
+                    col: w_col,
+                })
+            } else {
+                None
+            };
+            let bf = fit_binary_mle_with_offset(
                 &bds,
                 ivar,
                 rhs_tokens,
@@ -612,12 +687,15 @@ pub fn impute_logit_ext(
                 opts.noconstant,
                 VceMode::Oim,
                 ModelKind::Logit,
-                None,
-            )?
-            .coefs
+                bw_spec,
+                opts.offset_col,
+                opts.offset_is_log,
+            )?;
+            (bf.coefs, bf.terms)
         } else {
             let delta = draw_mvn_delta(&chol, 1.0, rng);
-            (0..p).map(|i| fitted.coefs[i] + delta[i]).collect()
+            let b = (0..p).map(|i| fitted.coefs[i] + delta[i]).collect();
+            (b, fitted.terms.clone())
         };
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
@@ -631,7 +709,7 @@ pub fn impute_logit_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in fitted.terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * beta_star[j];
                 } else {
@@ -666,21 +744,80 @@ pub fn impute_ologit_ext(
 ) -> Result<(Vec<Vec<Cell>>, bool), String> {
     let ivar_col = dataset.column_index(ivar)?;
     let n_rows = dataset.row_count();
-    let obs_rows: Vec<usize> = (0..n_rows)
-        .filter(|&r| sample_mask[r] && !dataset.rows[r][ivar_col].is_missing())
+    let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
+    let obs_rows: Vec<usize> = obs_mask
+        .iter()
+        .enumerate()
+        .filter_map(|(r, &m)| if m { Some(r) } else { None })
         .collect();
-    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
-    let pp = detect_separation(dataset, ivar_col, &terms, &obs_rows);
+    let (term_names_chk, terms_chk) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
+    let pp = detect_separation(dataset, ivar_col, &terms_chk, &obs_rows, true);
+    if pp && !opts.augment && !opts.force {
+        return Err(crate::errors::rc_err(
+            498,
+            format!("perfect prediction detected for '{ivar}'; specify augment or force"),
+        ));
+    }
+
+    let (mut fit_ds, fit_rows, w_opt) = if pp && opts.augment {
+        let (ads, amask, w) = build_augmented_dataset(dataset, ivar_col, rhs_tokens, &obs_rows)?;
+        let arows: Vec<usize> = amask
+            .iter()
+            .enumerate()
+            .filter_map(|(r, &m)| if m { Some(r) } else { None })
+            .collect();
+        (ads, arows, Some(w))
+    } else {
+        (dataset.clone(), obs_rows.clone(), None)
+    };
+    let w_spec = if let Some(weights) = w_opt {
+        let w_cells: Vec<Cell> = weights.into_iter().map(Cell::Number).collect();
+        let w_col = fit_ds.variables.len();
+        fit_ds.add_variable("__mi_aug_w".to_string(), VariableType::Double, w_cells)?;
+        Some(WeightSpec {
+            kind: WeightKind::IWeight,
+            col: w_col,
+        })
+    } else {
+        None
+    };
+    let eff_offset_col = if opts.offset_is_log {
+        if let Some(oc) = opts.offset_col {
+            let lvals: Vec<Cell> = fit_ds
+                .rows
+                .iter()
+                .map(|r| {
+                    r[oc]
+                        .as_number()
+                        .filter(|&v| v > 0.0)
+                        .map(|v| Cell::Number(v.ln()))
+                        .unwrap_or(Cell::Missing)
+                })
+                .collect();
+            let lc = fit_ds.variables.len();
+            fit_ds.add_variable("__mi_log_off".to_string(), VariableType::Double, lvals)?;
+            Some(lc)
+        } else {
+            None
+        }
+    } else {
+        opts.offset_col
+    };
+    let (fit_tn, fit_t) = if pp && opts.augment {
+        expand_rhs_design(&fit_ds, rhs_tokens, &fit_rows)?
+    } else {
+        (term_names_chk, terms_chk)
+    };
     let fitted = fit_ologit_mle(
-        dataset,
+        &fit_ds,
         ivar_col,
         ivar.to_string(),
-        term_names,
-        terms,
-        &obs_rows,
+        fit_tn,
+        fit_t,
+        &fit_rows,
         VceMode::Oim,
-        None,
-        opts.offset_col,
+        w_spec,
+        eff_offset_col,
     )?;
     let p_x = fitted.terms.len();
     let n_cats = fitted.categories.len();
@@ -689,13 +826,62 @@ pub fn impute_ologit_ext(
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let mut theta_star = fitted.coefs.clone();
-        if opts.bootstrap {
-            let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
-            let bds = make_bootstrap_ds(dataset, &obs_mask, rng);
-            let brows: Vec<usize> = (0..bds.row_count()).collect();
-            let (bn, bt) = expand_rhs_design(&bds, rhs_tokens, &brows)?;
-            if let Ok(bf) = fit_ologit_mle(
+        let (theta_star, draw_terms, draw_cats) = if opts.bootstrap {
+            let bds_raw = make_bootstrap_ds(dataset, &obs_mask, rng);
+            let brows_raw: Vec<usize> = (0..bds_raw.row_count()).collect();
+            let (bn_chk, bt_chk) = expand_rhs_design(&bds_raw, rhs_tokens, &brows_raw)?;
+            let bpp = detect_separation(&bds_raw, ivar_col, &bt_chk, &brows_raw, true);
+            let (mut bds, brows, bw_opt) = if bpp && opts.augment {
+                let (ads, amask, w) =
+                    build_augmented_dataset(&bds_raw, ivar_col, rhs_tokens, &brows_raw)?;
+                let arows: Vec<usize> = amask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, &m)| if m { Some(r) } else { None })
+                    .collect();
+                (ads, arows, Some(w))
+            } else {
+                (bds_raw, brows_raw, None)
+            };
+            let bw_spec = if let Some(weights) = bw_opt {
+                let w_cells: Vec<Cell> = weights.into_iter().map(Cell::Number).collect();
+                let w_col = bds.variables.len();
+                bds.add_variable("__mi_aug_w".to_string(), VariableType::Double, w_cells)?;
+                Some(WeightSpec {
+                    kind: WeightKind::IWeight,
+                    col: w_col,
+                })
+            } else {
+                None
+            };
+            let b_off_col = if opts.offset_is_log {
+                if let Some(oc) = opts.offset_col {
+                    let lvals: Vec<Cell> = bds
+                        .rows
+                        .iter()
+                        .map(|r| {
+                            r[oc]
+                                .as_number()
+                                .filter(|&v| v > 0.0)
+                                .map(|v| Cell::Number(v.ln()))
+                                .unwrap_or(Cell::Missing)
+                        })
+                        .collect();
+                    let lc = bds.variables.len();
+                    bds.add_variable("__mi_log_off".to_string(), VariableType::Double, lvals)?;
+                    Some(lc)
+                } else {
+                    None
+                }
+            } else {
+                opts.offset_col
+            };
+            let (bn, bt) = if bpp && opts.augment {
+                expand_rhs_design(&bds, rhs_tokens, &brows)?
+            } else {
+                (bn_chk, bt_chk)
+            };
+            let bf = fit_ologit_mle(
                 &bds,
                 ivar_col,
                 ivar.to_string(),
@@ -703,14 +889,12 @@ pub fn impute_ologit_ext(
                 bt,
                 &brows,
                 VceMode::Oim,
-                None,
-                opts.offset_col,
-            ) {
-                if bf.coefs.len() == theta_star.len() {
-                    theta_star = bf.coefs;
-                }
-            }
+                bw_spec,
+                b_off_col,
+            )?;
+            (bf.coefs, bf.terms, bf.categories)
         } else {
+            let mut ts = fitted.coefs.clone();
             for _ in 0..50 {
                 let delta = draw_mvn_delta(&chol, 1.0, rng);
                 let cand: Vec<f64> = fitted
@@ -720,11 +904,15 @@ pub fn impute_ologit_ext(
                     .map(|(a, b)| a + b)
                     .collect();
                 if (1..n_cuts).all(|c| cand[p_x + c] > cand[p_x + c - 1]) {
-                    theta_star = cand;
+                    ts = cand;
                     break;
                 }
             }
-        }
+            (ts, fitted.terms.clone(), fitted.categories.clone())
+        };
+        let d_px = draw_terms.len();
+        let d_ncats = draw_cats.len();
+        let d_ncuts = d_ncats.saturating_sub(1);
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
             if !sample_mask[r] || !is_soft_missing(&row[ivar_col]) {
@@ -737,7 +925,7 @@ pub fn impute_ologit_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in fitted.terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * theta_star[j];
                 } else {
@@ -747,11 +935,11 @@ pub fn impute_ologit_ext(
             }
             if ok {
                 let u = rng.uniform();
-                let mut chosen = fitted.categories[n_cats - 1];
-                for c in 0..n_cuts {
-                    let cdf = 1.0 / (1.0 + (-(theta_star[p_x + c] - eta)).exp());
+                let mut chosen = draw_cats[d_ncats - 1];
+                for c in 0..d_ncuts {
+                    let cdf = 1.0 / (1.0 + (-(theta_star[d_px + c] - eta)).exp());
                     if u < cdf {
-                        chosen = fitted.categories[c];
+                        chosen = draw_cats[c];
                         break;
                     }
                 }
@@ -777,22 +965,59 @@ pub fn impute_mlogit_ext(
 ) -> Result<(Vec<Vec<Cell>>, bool), String> {
     let ivar_col = dataset.column_index(ivar)?;
     let n_rows = dataset.row_count();
-    let obs_rows: Vec<usize> = (0..n_rows)
-        .filter(|&r| sample_mask[r] && !dataset.rows[r][ivar_col].is_missing())
+    let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
+    let obs_rows: Vec<usize> = obs_mask
+        .iter()
+        .enumerate()
+        .filter_map(|(r, &m)| if m { Some(r) } else { None })
         .collect();
-    let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
-    let pp = detect_separation(dataset, ivar_col, &terms, &obs_rows);
+    let (term_names_chk, terms_chk) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
+    let pp = detect_separation(dataset, ivar_col, &terms_chk, &obs_rows, false);
+    if pp && !opts.augment && !opts.force {
+        return Err(crate::errors::rc_err(
+            498,
+            format!("perfect prediction detected for '{ivar}'; specify augment or force"),
+        ));
+    }
+
+    let (mut fit_ds, fit_rows, w_opt) = if pp && opts.augment {
+        let (ads, amask, w) = build_augmented_dataset(dataset, ivar_col, rhs_tokens, &obs_rows)?;
+        let arows: Vec<usize> = amask
+            .iter()
+            .enumerate()
+            .filter_map(|(r, &m)| if m { Some(r) } else { None })
+            .collect();
+        (ads, arows, Some(w))
+    } else {
+        (dataset.clone(), obs_rows.clone(), None)
+    };
+    let w_spec = if let Some(weights) = w_opt {
+        let w_cells: Vec<Cell> = weights.into_iter().map(Cell::Number).collect();
+        let w_col = fit_ds.variables.len();
+        fit_ds.add_variable("__mi_aug_w".to_string(), VariableType::Double, w_cells)?;
+        Some(WeightSpec {
+            kind: WeightKind::IWeight,
+            col: w_col,
+        })
+    } else {
+        None
+    };
+    let (fit_tn, fit_t) = if pp && opts.augment {
+        expand_rhs_design(&fit_ds, rhs_tokens, &fit_rows)?
+    } else {
+        (term_names_chk, terms_chk)
+    };
     let fitted = fit_mlogit_mle(
-        dataset,
+        &fit_ds,
         ivar_col,
         ivar.to_string(),
-        term_names,
-        terms,
-        &obs_rows,
+        fit_tn,
+        fit_t,
+        &fit_rows,
         opts.noconstant,
         opts.baseoutcome,
         VceMode::Oim,
-        None,
+        w_spec,
     )?;
     let base = fitted.base_outcome.unwrap_or(fitted.categories[0]);
     let non_base: Vec<f64> = fitted
@@ -801,18 +1026,44 @@ pub fn impute_mlogit_ext(
         .copied()
         .filter(|&c| (c - base).abs() >= 1e-9)
         .collect();
-    let n_eq = non_base.len();
-    let k_per_eq = fitted.terms.len() + usize::from(!opts.noconstant);
     let chol = cholesky_lower(&fitted.vcov);
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let beta_star = if opts.bootstrap {
-            let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
-            let bds = make_bootstrap_ds(dataset, &obs_mask, rng);
-            let brows: Vec<usize> = (0..bds.row_count()).collect();
-            let (bn, bt) = expand_rhs_design(&bds, rhs_tokens, &brows)?;
-            fit_mlogit_mle(
+        let (beta_star, draw_terms, draw_base, draw_non_base) = if opts.bootstrap {
+            let bds_raw = make_bootstrap_ds(dataset, &obs_mask, rng);
+            let brows_raw: Vec<usize> = (0..bds_raw.row_count()).collect();
+            let (bn_chk, bt_chk) = expand_rhs_design(&bds_raw, rhs_tokens, &brows_raw)?;
+            let bpp = detect_separation(&bds_raw, ivar_col, &bt_chk, &brows_raw, false);
+            let (mut bds, brows, bw_opt) = if bpp && opts.augment {
+                let (ads, amask, w) =
+                    build_augmented_dataset(&bds_raw, ivar_col, rhs_tokens, &brows_raw)?;
+                let arows: Vec<usize> = amask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, &m)| if m { Some(r) } else { None })
+                    .collect();
+                (ads, arows, Some(w))
+            } else {
+                (bds_raw, brows_raw, None)
+            };
+            let bw_spec = if let Some(weights) = bw_opt {
+                let w_cells: Vec<Cell> = weights.into_iter().map(Cell::Number).collect();
+                let w_col = bds.variables.len();
+                bds.add_variable("__mi_aug_w".to_string(), VariableType::Double, w_cells)?;
+                Some(WeightSpec {
+                    kind: WeightKind::IWeight,
+                    col: w_col,
+                })
+            } else {
+                None
+            };
+            let (bn, bt) = if bpp && opts.augment {
+                expand_rhs_design(&bds, rhs_tokens, &brows)?
+            } else {
+                (bn_chk, bt_chk)
+            };
+            let bf = fit_mlogit_mle(
                 &bds,
                 ivar_col,
                 ivar.to_string(),
@@ -822,27 +1073,37 @@ pub fn impute_mlogit_ext(
                 opts.noconstant,
                 Some(base),
                 VceMode::Oim,
-                None,
-            )?
-            .coefs
+                bw_spec,
+            )?;
+            let dbase = bf.base_outcome.unwrap_or(bf.categories[0]);
+            let dnb: Vec<f64> = bf
+                .categories
+                .iter()
+                .copied()
+                .filter(|&c| (c - dbase).abs() >= 1e-9)
+                .collect();
+            (bf.coefs, bf.terms, dbase, dnb)
         } else {
             let delta = draw_mvn_delta(&chol, 1.0, rng);
-            fitted
+            let bs = fitted
                 .coefs
                 .iter()
                 .zip(&delta)
                 .map(|(a, b)| a + b)
-                .collect()
+                .collect();
+            (bs, fitted.terms.clone(), base, non_base.clone())
         };
+        let d_n_eq = draw_non_base.len();
+        let d_k_per_eq = draw_terms.len() + usize::from(!opts.noconstant);
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
             if !sample_mask[r] || !is_soft_missing(&row[ivar_col]) {
                 col_vals.push(row[ivar_col].clone());
                 continue;
             }
-            let mut x_vals = Vec::with_capacity(k_per_eq);
+            let mut x_vals = Vec::with_capacity(d_k_per_eq);
             let mut ok = true;
-            for term in &fitted.terms {
+            for term in &draw_terms {
                 if let Some(v) = term.eval(row) {
                     x_vals.push(v);
                 } else {
@@ -857,12 +1118,12 @@ pub fn impute_mlogit_ext(
             if !opts.noconstant {
                 x_vals.push(1.0);
             }
-            let mut etas = Vec::with_capacity(n_eq);
+            let mut etas = Vec::with_capacity(d_n_eq);
             let mut max_eta = 0.0_f64;
-            for m in 0..n_eq {
+            for m in 0..d_n_eq {
                 let mut e = 0.0;
                 for (j, &xv) in x_vals.iter().enumerate() {
-                    e += xv * beta_star[m * k_per_eq + j];
+                    e += xv * beta_star[m * d_k_per_eq + j];
                 }
                 if e > max_eta {
                     max_eta = e;
@@ -873,11 +1134,11 @@ pub fn impute_mlogit_ext(
             let sum_ex = base_ex + etas.iter().map(|&e| (e - max_eta).exp()).sum::<f64>();
             let u = rng.uniform();
             let mut cum = base_ex / sum_ex;
-            let mut chosen = base;
+            let mut chosen = draw_base;
             if u >= cum {
-                for (m, &cat_val) in non_base.iter().enumerate() {
+                for (m, &cat_val) in draw_non_base.iter().enumerate() {
                     cum += (etas[m] - max_eta).exp() / sum_ex;
-                    if u < cum || m + 1 == n_eq {
+                    if u < cum || m + 1 == d_n_eq {
                         chosen = cat_val;
                         break;
                     }
@@ -927,12 +1188,12 @@ pub fn impute_poisson_ext(
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let beta_star = if opts.bootstrap {
+        let (beta_star, draw_terms) = if opts.bootstrap {
             let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
             let bds = make_bootstrap_ds(dataset, &obs_mask, rng);
             let brows: Vec<usize> = (0..bds.row_count()).collect();
             let (bn, bt) = expand_rhs_design(&bds, rhs_tokens, &brows)?;
-            fit_poisson_mle(
+            let bf = fit_poisson_mle(
                 &bds,
                 ivar_col,
                 ivar.to_string(),
@@ -944,16 +1205,17 @@ pub fn impute_poisson_ext(
                 None,
                 opts.offset_col,
                 opts.offset_is_log,
-            )?
-            .coefs
+            )?;
+            (bf.coefs, bf.terms)
         } else {
             let delta = draw_mvn_delta(&chol, 1.0, rng);
-            fitted
+            let bs = fitted
                 .coefs
                 .iter()
                 .zip(&delta)
                 .map(|(a, b)| a + b)
-                .collect()
+                .collect();
+            (bs, fitted.terms.clone())
         };
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
@@ -967,7 +1229,7 @@ pub fn impute_poisson_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in fitted.terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * beta_star[j];
                 } else {
@@ -1195,17 +1457,16 @@ pub fn impute_nbreg_ext(
         (fitted.coefs, fitted.vcov, fitted.terms)
     };
     let chol = cholesky_lower(&vcov);
-    let p_beta = fit_terms.len() + usize::from(!opts.noconstant);
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let theta_star = if opts.bootstrap {
+        let (theta_star, draw_terms) = if opts.bootstrap {
             let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
             let bds = make_bootstrap_ds(dataset, &obs_mask, rng);
             let brows: Vec<usize> = (0..bds.row_count()).collect();
             let (bn, bt) = expand_rhs_design(&bds, rhs_tokens, &brows)?;
             if !opts.dispersion_const {
-                fit_nbreg_mle(
+                let bf = fit_nbreg_mle(
                     &bds,
                     ivar_col,
                     ivar.to_string(),
@@ -1217,18 +1478,50 @@ pub fn impute_nbreg_ext(
                     None,
                     opts.offset_col,
                     opts.offset_is_log,
-                )?
-                .coefs
+                )?;
+                (bf.coefs, bf.terms)
             } else {
-                let delta = draw_mvn_delta(&chol, 1.0, rng);
-                coefs.iter().zip(&delta).map(|(a, b)| a + b).collect()
+                let mut by = Vec::new();
+                let mut bx = Vec::new();
+                let mut boff = Vec::new();
+                for &r in &brows {
+                    let row = &bds.rows[r];
+                    let (Some(yv), Some(ov)) =
+                        (row[ivar_col].as_number(), row_offset(row, opts))
+                    else {
+                        continue;
+                    };
+                    let mut xr = Vec::with_capacity(bt.len() + 1);
+                    let mut ok = true;
+                    for t in &bt {
+                        if let Some(v) = t.eval(row) {
+                            xr.push(v);
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok {
+                        continue;
+                    }
+                    if !opts.noconstant {
+                        xr.push(1.0);
+                    }
+                    by.push(yv);
+                    bx.push(xr);
+                    boff.push(ov);
+                }
+                let (th, _) = fit_nb1_simple(&by, &bx, &boff)?;
+                (th, bt)
             }
         } else {
             let delta = draw_mvn_delta(&chol, 1.0, rng);
-            coefs.iter().zip(&delta).map(|(a, b)| a + b).collect()
+            let ts = coefs.iter().zip(&delta).map(|(a, b)| a + b).collect();
+            (ts, fit_terms.clone())
         };
+        let draw_p_beta = draw_terms.len() + usize::from(!opts.noconstant);
         let disp = theta_star
-            .get(p_beta)
+            .get(draw_p_beta)
             .copied()
             .unwrap_or(0.0)
             .clamp(-12.0, 12.0)
@@ -1246,7 +1539,7 @@ pub fn impute_nbreg_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in fit_terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * theta_star[j];
                 } else {
@@ -1256,7 +1549,7 @@ pub fn impute_nbreg_ext(
             }
             if ok {
                 if !opts.noconstant {
-                    eta += theta_star[fit_terms.len()];
+                    eta += theta_star[draw_terms.len()];
                 }
                 let mu = eta.clamp(-20.0, 20.0).exp();
                 col_vals.push(Cell::Number(draw_negbin(
@@ -1279,6 +1572,7 @@ pub fn impute_nbreg_ext(
 fn fit_truncreg_var_limits(
     y: &[f64],
     x: &[Vec<f64>],
+    off: &[f64],
     los: &[Option<f64>],
     his: &[Option<f64>],
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
@@ -1288,8 +1582,9 @@ fn fit_truncreg_var_limits(
     let mut xtx = vec![vec![0.0; p]; p];
     let mut xty = vec![0.0; p];
     for i in 0..n {
+        let yi = y[i] - off[i];
         for a in 0..p {
-            xty[a] += x[i][a] * y[i];
+            xty[a] += x[i][a] * yi;
             for b in 0..p {
                 xtx[a][b] += x[i][a] * x[i][b];
             }
@@ -1305,7 +1600,7 @@ fn fit_truncreg_var_limits(
     }
     let rss: f64 = (0..n)
         .map(|i| {
-            let pred: f64 = (0..p).map(|a| x[i][a] * theta[a]).sum();
+            let pred: f64 = off[i] + (0..p).map(|a| x[i][a] * theta[a]).sum::<f64>();
             (y[i] - pred).powi(2)
         })
         .sum();
@@ -1316,7 +1611,7 @@ fn fit_truncreg_var_limits(
         let ln_s = sigma.ln();
         let mut ll = 0.0;
         for i in 0..n {
-            let mu: f64 = (0..p).map(|a| x[i][a] * th[a]).sum();
+            let mu: f64 = off[i] + (0..p).map(|a| x[i][a] * th[a]).sum::<f64>();
             let z = (y[i] - mu) / sigma;
             let pa = los[i].map(|v| normal_cdf((v - mu) / sigma)).unwrap_or(0.0);
             let pb = his[i].map(|v| normal_cdf((v - mu) / sigma)).unwrap_or(1.0);
@@ -1483,19 +1778,23 @@ pub fn impute_truncreg_ext(
     let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
 
     let use_var_limits = opts.ll_col.is_some() || opts.ul_col.is_some();
-    let (coefs, vcov, sigma_is_log, fit_terms) = if use_var_limits {
+    let collect_trunc_var = |ds: &Dataset,
+                             rows: &[usize],
+                             tlist: &[crate::regression::DesignTerm]|
+     -> (Vec<f64>, Vec<Vec<f64>>, Vec<f64>, Vec<Option<f64>>, Vec<Option<f64>>) {
         let mut y = Vec::new();
         let mut x = Vec::new();
+        let mut off = Vec::new();
         let mut los = Vec::new();
         let mut his = Vec::new();
-        for &r in &obs_rows {
-            let row = &dataset.rows[r];
-            let Some(yv) = row[ivar_col].as_number() else {
+        for &r in rows {
+            let row = &ds.rows[r];
+            let (Some(yv), Some(ov)) = (row[ivar_col].as_number(), row_offset(row, opts)) else {
                 continue;
             };
-            let mut xr = Vec::with_capacity(terms.len() + 1);
+            let mut xr = Vec::with_capacity(tlist.len() + 1);
             let mut ok = true;
-            for t in &terms {
+            for t in tlist {
                 if let Some(v) = t.eval(row) {
                     xr.push(v);
                 } else {
@@ -1511,13 +1810,18 @@ pub fn impute_truncreg_ext(
             }
             y.push(yv);
             x.push(xr);
+            off.push(ov);
             los.push(get_lo(row));
             his.push(get_hi(row));
         }
-        let (th, vc) = fit_truncreg_var_limits(&y, &x, &los, &his)?;
-        (th, vc, true, terms)
+        (y, x, off, los, his)
+    };
+    let (coefs, vcov, fit_terms) = if use_var_limits {
+        let (y, x, off, los, his) = collect_trunc_var(dataset, &obs_rows, &terms);
+        let (th, vc) = fit_truncreg_var_limits(&y, &x, &off, &los, &his)?;
+        (th, vc, terms)
     } else {
-        let fitted = fit_truncreg_mle(
+        let fitted = fit_truncreg_mle_with_offset(
             dataset,
             ivar_col,
             ivar.to_string(),
@@ -1528,21 +1832,70 @@ pub fn impute_truncreg_ext(
             opts.ll_const,
             opts.ul_const,
             VceMode::Oim,
+            opts.offset_col,
+            opts.offset_is_log,
         )?;
-        // Note: fit_truncreg_mle stores sigma directly (not ln(sigma)) at coefs[p_beta]
-        (fitted.coefs, fitted.vcov, false, fitted.terms)
+        // Delta-method transform (beta, sigma) -> (beta, ln(sigma)) so drawn sigma* > 0.
+        let p_beta = fitted.terms.len() + usize::from(!opts.noconstant);
+        let mut c = fitted.coefs;
+        let mut vc = fitted.vcov;
+        let s = c[p_beta].max(1e-8);
+        c[p_beta] = s.ln();
+        let k = vc.len();
+        for j in 0..k {
+            vc[p_beta][j] /= s;
+        }
+        for i in 0..k {
+            vc[i][p_beta] /= s;
+        }
+        (c, vc, fitted.terms)
     };
     let chol = cholesky_lower(&vcov);
-    let p_beta = fit_terms.len() + usize::from(!opts.noconstant);
+    let obs_rows_mask: Vec<bool> = {
+        let mut m = vec![false; n_rows];
+        for &r in &obs_rows {
+            m[r] = true;
+        }
+        m
+    };
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let delta = draw_mvn_delta(&chol, 1.0, rng);
-        let theta_star: Vec<f64> = coefs.iter().zip(&delta).map(|(a, b)| a + b).collect();
-        let sigma_star = if sigma_is_log {
-            theta_star[p_beta].clamp(-12.0, 12.0).exp()
+        let (theta_star, draw_terms, sigma_star) = if opts.bootstrap {
+            let bds = make_bootstrap_ds(dataset, &obs_rows_mask, rng);
+            let brows: Vec<usize> = (0..bds.row_count()).collect();
+            let (bn, bt) = expand_rhs_design(&bds, rhs_tokens, &brows)?;
+            if use_var_limits {
+                let (y, x, off, los, his) = collect_trunc_var(&bds, &brows, &bt);
+                let (th, _) = fit_truncreg_var_limits(&y, &x, &off, &los, &his)?;
+                let pb = bt.len() + usize::from(!opts.noconstant);
+                let sig = th[pb].clamp(-12.0, 12.0).exp();
+                (th, bt, sig)
+            } else {
+                let bf = fit_truncreg_mle_with_offset(
+                    &bds,
+                    ivar_col,
+                    ivar.to_string(),
+                    bn,
+                    bt,
+                    &brows,
+                    opts.noconstant,
+                    opts.ll_const,
+                    opts.ul_const,
+                    VceMode::Oim,
+                    opts.offset_col,
+                    opts.offset_is_log,
+                )?;
+                let pb = bf.terms.len() + usize::from(!opts.noconstant);
+                let sig = bf.coefs[pb].max(1e-8);
+                (bf.coefs, bf.terms, sig)
+            }
         } else {
-            theta_star[p_beta].max(1e-6)
+            let delta = draw_mvn_delta(&chol, 1.0, rng);
+            let ts: Vec<f64> = coefs.iter().zip(&delta).map(|(a, b)| a + b).collect();
+            let pb = fit_terms.len() + usize::from(!opts.noconstant);
+            let sig = ts[pb].clamp(-12.0, 12.0).exp();
+            (ts, fit_terms.clone(), sig)
         };
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
@@ -1556,7 +1909,7 @@ pub fn impute_truncreg_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in fit_terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * theta_star[j];
                 } else {
@@ -1566,7 +1919,7 @@ pub fn impute_truncreg_ext(
             }
             if ok {
                 if !opts.noconstant {
-                    eta += theta_star[fit_terms.len()];
+                    eta += theta_star[draw_terms.len()];
                 }
                 let lo = get_lo(row);
                 let hi = get_hi(row);
@@ -1632,7 +1985,7 @@ pub fn impute_intreg_ext(
     }
     let n_cens = n_lcens + n_rcens + n_intcens;
     let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &obs_rows)?;
-    let fitted = fit_intreg(
+    let fitted = fit_intreg_with_offset(
         dataset,
         ll_col,
         ul_col,
@@ -1642,20 +1995,50 @@ pub fn impute_intreg_ext(
         &obs_rows,
         opts.noconstant,
         VceMode::Oim,
+        opts.offset_col,
+        opts.offset_is_log,
     )?;
-    let p_beta = fitted.terms.len() + usize::from(!opts.noconstant);
     let chol = cholesky_lower(&fitted.vcov);
+    let obs_rows_mask: Vec<bool> = {
+        let mut m = vec![false; n_rows];
+        for &r in &obs_rows {
+            m[r] = true;
+        }
+        m
+    };
 
     let mut out = Vec::with_capacity(m_new);
     for _ in 0..m_new {
-        let delta = draw_mvn_delta(&chol, 1.0, rng);
-        let theta_star: Vec<f64> = fitted
-            .coefs
-            .iter()
-            .zip(&delta)
-            .map(|(a, b)| a + b)
-            .collect();
-        let sigma_star = theta_star[p_beta].clamp(-12.0, 12.0).exp();
+        let (theta_star, draw_terms) = if opts.bootstrap {
+            let bds = make_bootstrap_ds(dataset, &obs_rows_mask, rng);
+            let brows: Vec<usize> = (0..bds.row_count()).collect();
+            let (bn, bt) = expand_rhs_design(&bds, rhs_tokens, &brows)?;
+            let bf = fit_intreg_with_offset(
+                &bds,
+                ll_col,
+                ul_col,
+                newivar.to_string(),
+                bn,
+                bt,
+                &brows,
+                opts.noconstant,
+                VceMode::Oim,
+                opts.offset_col,
+                opts.offset_is_log,
+            )?;
+            (bf.coefs, bf.terms)
+        } else {
+            let delta = draw_mvn_delta(&chol, 1.0, rng);
+            let ts: Vec<f64> = fitted
+                .coefs
+                .iter()
+                .zip(&delta)
+                .map(|(a, b)| a + b)
+                .collect();
+            (ts, fitted.terms.clone())
+        };
+        let d_p_beta = draw_terms.len() + usize::from(!opts.noconstant);
+        let sigma_star = theta_star[d_p_beta].clamp(-12.0, 12.0).exp();
         let mut col_vals = Vec::with_capacity(n_rows);
         for (r, row) in dataset.rows.iter().enumerate() {
             let l = &row[ll_col];
@@ -1689,7 +2072,7 @@ pub fn impute_intreg_ext(
             };
             let mut eta = off;
             let mut ok = true;
-            for (j, term) in fitted.terms.iter().enumerate() {
+            for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
                     eta += v * theta_star[j];
                 } else {
@@ -1699,7 +2082,7 @@ pub fn impute_intreg_ext(
             }
             if ok {
                 if !opts.noconstant {
-                    eta += theta_star[fitted.terms.len()];
+                    eta += theta_star[draw_terms.len()];
                 }
                 let draw = draw_truncated_normal(eta, sigma_star, ln, un, rng);
                 col_vals.push(Cell::Number(draw));

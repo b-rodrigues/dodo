@@ -298,10 +298,9 @@ fn parse_uv_spec_options(
             eq.noimputed = true;
         } else if opt.eq_ignore_ascii_case("ascontinuous") || opt.eq_ignore_ascii_case("ascont") {
             eq.ascontinuous = true;
-        } else if opt.eq_ignore_ascii_case("noisily")
-            || opt.eq_ignore_ascii_case("force")
-            || opt.eq_ignore_ascii_case("nolog")
-        {
+        } else if opt.eq_ignore_ascii_case("force") {
+            base.force = true;
+        } else if opt.eq_ignore_ascii_case("noisily") || opt.eq_ignore_ascii_case("nolog") {
             // accepted per-equation flags
         } else {
             // ignore unknown maximize options like iterate(#)
@@ -547,8 +546,7 @@ impl Interpreter {
         let mut _noisily = false;
         let mut nolegend = false;
         let mut _nolog = false;
-        let mut _force = false;
-        let mut _noupdate = false;
+        let mut noupdate = false;
         let mut dryrun = false;
         let mut report = false;
         let mut custom = false;
@@ -559,13 +557,14 @@ impl Interpreter {
         let mut _chaindots = false;
         let mut emonly = false;
         let mut mcmconly = false;
+        let mut initmcmc_cc = false;
         let mut em_max_iter: usize = 100;
         let mut em_tol: f64 = 1e-5;
         let mut em_init = MvnInit::Ac;
         let mut prior = MvnPrior::Uniform;
         let mut prior_name = "uniform".to_string();
         let mut ridge_df: Option<f64> = None;
-        let mut saveptrace: Option<String> = None;
+        let mut saveptrace: Option<(String, bool)> = None;
         let mut savewlf: Option<(String, bool)> = None;
         let mut savetrace: Option<(String, bool, bool, bool)> = None;
         let mut burnin: usize = if method_lc == "mvn" { 100 } else { 10 };
@@ -647,7 +646,10 @@ impl Interpreter {
                     prior_name = "uniform".to_string();
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["initmcmc", "init"]) {
-                let (_im, io) = split_comma(&inner);
+                let (im, io) = split_comma(&inner);
+                if im.trim().eq_ignore_ascii_case("cc") {
+                    initmcmc_cc = true;
+                }
                 for subo in split_option_tokens(io) {
                     if let Some(it_s) = parse_paren_option(&subo, &["iterate", "iter"]) {
                         em_max_iter = it_s.trim().parse::<usize>().unwrap_or(100);
@@ -673,8 +675,11 @@ impl Interpreter {
                     }
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["saveptrace"]) {
-                let (fn_part, _) = split_comma(&inner);
-                saveptrace = Some(fn_part.trim().trim_matches('"').to_string());
+                let (fn_part, fo) = split_comma(&inner);
+                let rep = split_option_tokens(fo)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("replace"));
+                saveptrace = Some((fn_part.trim().trim_matches('"').to_string(), rep));
             } else if let Some(inner) = parse_paren_option(&opt, &["savewlf"]) {
                 let (fn_part, fo) = split_comma(&inner);
                 let rep = split_option_tokens(fo)
@@ -706,9 +711,9 @@ impl Interpreter {
             } else if opt.eq_ignore_ascii_case("nolog") {
                 _nolog = true;
             } else if opt.eq_ignore_ascii_case("force") {
-                _force = true;
+                base_opts.force = true;
             } else if opt.eq_ignore_ascii_case("noupdate") {
-                _noupdate = true;
+                noupdate = true;
             } else if opt.eq_ignore_ascii_case("dryrun") {
                 dryrun = true;
             } else if opt.eq_ignore_ascii_case("report") {
@@ -779,6 +784,58 @@ impl Interpreter {
             self.rng_state.borrow_mut().reseed(s);
         }
 
+        if savetrace.is_some() && !by_vars.is_empty() {
+            return Err(rc_err(198, "savetrace() may not be combined with by()"));
+        }
+        if !by_vars.is_empty() && (saveptrace.is_some() || savewlf.is_some()) {
+            return Err(rc_err(
+                198,
+                "saveptrace() and savewlf() may not be combined with by()",
+            ));
+        }
+
+        // File overwrite guards (rc = 602) before running expensive imputation loops.
+        if let Some((ref tname, rep, _, _)) = savetrace {
+            let tpath = self.resolve_path(tname)?;
+            let tpath = if tpath.extension().is_none() {
+                tpath.with_extension("dta")
+            } else {
+                tpath
+            };
+            if tpath.exists() && !rep {
+                return Err(rc_err(
+                    602,
+                    format!("file {} already exists", tpath.display()),
+                ));
+            }
+        }
+        if let Some((ref pt_name, rep)) = saveptrace {
+            let pt_path = resolve_ptrace_path(&self.cwd, pt_name);
+            if pt_path.exists() && !rep {
+                return Err(rc_err(
+                    602,
+                    format!("file {} already exists", pt_path.display()),
+                ));
+            }
+        }
+        if let Some((ref wlf_name, rep)) = savewlf {
+            let wpath = self.resolve_path(wlf_name)?;
+            let wpath = if wpath.extension().is_none() {
+                wpath.with_extension("dta")
+            } else {
+                wpath
+            };
+            if wpath.exists() && !rep {
+                return Err(rc_err(
+                    602,
+                    format!("file {} already exists", wpath.display()),
+                ));
+            }
+        }
+
+        self.maybe_auto_update(noupdate, quiet)?;
+        let base_ds = self.extract_mi_m0_dataset()?;
+
         let existing_m = self.detect_mi_m_count();
         let no_new_imp = dryrun || emonly || mcmconly || chainonly;
         let (target_m_indices, m_add, m_update): (Vec<usize>, usize, usize) = if no_new_imp {
@@ -809,7 +866,7 @@ impl Interpreter {
         };
         let n_draws = target_m_indices.len();
 
-        let base_ds = base_ds_for_parse;
+        let _ = base_ds_for_parse;
         let n_base = base_ds.row_count();
         let global_mask = build_row_mask(self, &base_ds, global_if.as_deref(), global_in)?;
 
@@ -1158,7 +1215,8 @@ impl Interpreter {
                 ));
             }
             "mvn" => {
-                let (lhs_str, rhs_str) = if let Some(eq_pos) = main_clean.find('=') {
+                let (lhs_str, rhs_str) = if let Some(eq_pos) = find_top_level_assign_eq(&main_clean)
+                {
                     (&main_clean[..eq_pos], main_clean[eq_pos + 1..].trim())
                 } else {
                     (main_clean.as_str(), "")
@@ -1194,18 +1252,20 @@ impl Interpreter {
 
                 for grp in &subgroups {
                     let (sub_ds, _) = make_sub_ds_and_mask(grp);
+                    let eff_init = if initmcmc_cc { MvnInit::Cc } else { em_init };
+                    let eff_iter = if initmcmc_cc { 0 } else { em_max_iter };
                     let em = mvn_em(
                         &sub_ds,
                         &ivars,
                         &rhs,
                         base_opts.noconstant,
                         prior,
-                        em_init,
-                        em_max_iter,
+                        eff_init,
+                        eff_iter,
                         em_tol,
                     )?;
                     x_names_out = em.x_names.clone();
-                    if !quiet && !_nolog {
+                    if !initmcmc_cc && !quiet && !_nolog {
                         println!("Performing EM optimization:");
                         let omitted = em.n_em.saturating_sub(em.n_e_em);
                         if omitted > 0 {
@@ -1235,6 +1295,11 @@ impl Interpreter {
                             println!("Performing MCMC data augmentation ...");
                         }
                         let da_m = if mcmconly { 0 } else { n_draws };
+                        let (init_b, init_s) = if initmcmc_cc {
+                            (&em.beta0_em, &em.sigma0_em)
+                        } else {
+                            (&em.beta_em, &em.sigma_em)
+                        };
                         let (draws, pt, wlfs) = impute_mvn_da(
                             &sub_ds,
                             &ivars,
@@ -1244,8 +1309,9 @@ impl Interpreter {
                             burnin,
                             burnbetween,
                             prior,
-                            &em.beta_em,
-                            &em.sigma_em,
+                            init_b,
+                            init_s,
+                            Some(&em.ac_mse),
                             if savewlf.is_some() {
                                 Some(&em.wlf_wgt)
                             } else {
@@ -1305,10 +1371,18 @@ impl Interpreter {
                         extra_r_scalars.push(("df_prior".to_string(), df));
                     }
                     extra_r_macros.push(("prior".to_string(), prior_name.clone()));
-                    extra_r_macros.push(("init_mcmc".to_string(), "em".to_string()));
+                    extra_r_macros.push((
+                        "init_mcmc".to_string(),
+                        if initmcmc_cc { "cc" } else { "em" }.to_string(),
+                    ));
                     extra_r_macros.push((
                         "init_em".to_string(),
-                        if em_init == MvnInit::Cc { "cc" } else { "ac" }.to_string(),
+                        if em_init == MvnInit::Cc || initmcmc_cc {
+                            "cc"
+                        } else {
+                            "ac"
+                        }
+                        .to_string(),
                     ));
                     extra_r_macros.push(("ivarsorder".to_string(), ivars.join(" ")));
                     extra_r_mats.push((
@@ -1350,7 +1424,7 @@ impl Interpreter {
                     ));
                 }
 
-                if let Some(ref pt_name) = saveptrace {
+                if let Some((ref pt_name, _)) = saveptrace {
                     let pt_path = resolve_ptrace_path(&self.cwd, pt_name);
                     write_stptrace_file(
                         &pt_path,
@@ -1365,19 +1439,13 @@ impl Interpreter {
                     wds.rows = vec![Vec::new(); all_wlf.len()];
                     let it_v: Vec<Cell> = all_wlf
                         .iter()
-                        .map(|&(it, _)| Cell::Number(it as f64))
+                        .map(|&(_, it, _)| Cell::Number(it as f64))
                         .collect();
-                    let m_v: Vec<Cell> = (0..all_wlf.len())
-                        .map(|i| {
-                            let mv = if mcmconly {
-                                0.0
-                            } else {
-                                (1 + i / burnbetween.max(1)) as f64
-                            };
-                            Cell::Number(mv)
-                        })
+                    let m_v: Vec<Cell> = all_wlf
+                        .iter()
+                        .map(|&(mv, _, _)| Cell::Number(mv as f64))
                         .collect();
-                    let w_v: Vec<Cell> = all_wlf.iter().map(|&(_, w)| Cell::Number(w)).collect();
+                    let w_v: Vec<Cell> = all_wlf.iter().map(|&(_, _, w)| Cell::Number(w)).collect();
                     wds.add_variable("iter".to_string(), VariableType::Long, it_v)?;
                     wds.add_variable("m".to_string(), VariableType::Long, m_v)?;
                     wds.add_variable("wlf".to_string(), VariableType::Double, w_v)?;
@@ -1396,6 +1464,8 @@ impl Interpreter {
                             per_m_vals[m_idx].insert(ivars[v_idx].clone(), col);
                         }
                     }
+                    let total_mcmc_iters =
+                        burnin + n_draws.saturating_sub(1) * burnbetween.max(1);
                     header_extra_lines.push(format!(
                         "Prior: {:<12}  Iterations = {}",
                         if let Some(df) = ridge_df {
@@ -1403,7 +1473,7 @@ impl Interpreter {
                         } else {
                             prior_name.clone()
                         },
-                        n_draws * burnbetween
+                        total_mcmc_iters
                     ));
                     header_extra_lines.push(format!("                        burn-in = {burnin}"));
                     header_extra_lines
@@ -1413,16 +1483,17 @@ impl Interpreter {
                 }
             }
             "monotone" | "chained" => {
-                let (lhs_spec, common_rhs_str) = if let Some(eq_pos) = main_clean.find('=') {
-                    (&main_clean[..eq_pos], main_clean[eq_pos + 1..].trim())
-                } else {
-                    (main_clean.as_str(), "")
-                };
+                let (lhs_spec, common_rhs_str) =
+                    if let Some(eq_pos) = find_top_level_assign_eq(&main_clean) {
+                        (&main_clean[..eq_pos], main_clean[eq_pos + 1..].trim())
+                    } else {
+                        (main_clean.as_str(), "")
+                    };
                 let common_rhs = expand_varlist_simple(&base_ds, &split_names(common_rhs_str));
                 let tokens = tokenize_eq_side(lhs_spec);
 
                 let mut specs: Vec<EqSpec> = Vec::new();
-                if canon_method == "monotone" && custom {
+                if custom {
                     for (is_paren, body) in tokens {
                         if !is_paren {
                             continue;
@@ -1590,8 +1661,10 @@ impl Interpreter {
                     }
                 }
 
-                let mut trace_rows: Vec<(usize, usize, String, f64, f64, f64, f64, f64, f64, f64)> =
-                    Vec::new();
+                let mut trace_map: std::collections::BTreeMap<
+                    (usize, usize),
+                    Vec<Option<[f64; 7]>>,
+                > = std::collections::BTreeMap::new();
 
                 if !dryrun {
                     let mut combined: Vec<Vec<Vec<Cell>>> = (0..n_draws)
@@ -1691,6 +1764,17 @@ impl Interpreter {
                                         }
                                     }
                                     if savetrace.is_some() && !is_init {
+                                        let m_trace = if chainonly {
+                                            0
+                                        } else {
+                                            target_m_indices
+                                                .get(m_idx)
+                                                .copied()
+                                                .unwrap_or(m_idx + 1)
+                                        };
+                                        let entry = trace_map
+                                            .entry((m_trace, iter_num))
+                                            .or_insert_with(|| vec![None; specs.len()]);
                                         let mut vals: Vec<f64> = miss_masks[s_idx]
                                             .iter()
                                             .enumerate()
@@ -1713,18 +1797,8 @@ impl Interpreter {
                                             let q25 = vals[(vals.len() - 1) / 4];
                                             let q50 = vals[(vals.len() - 1) / 2];
                                             let q75 = vals[(3 * (vals.len() - 1)) / 4];
-                                            trace_rows.push((
-                                                m_idx + 1,
-                                                iter_num,
-                                                sp.ivar.clone(),
-                                                mean,
-                                                sd,
-                                                min_v,
-                                                q25,
-                                                q50,
-                                                q75,
-                                                max_v,
-                                            ));
+                                            entry[s_idx] =
+                                                Some([mean, sd, min_v, q25, q50, q75, max_v]);
                                         }
                                     }
                                 }
@@ -1774,60 +1848,67 @@ impl Interpreter {
                         } else {
                             VariableType::Float
                         };
+                        let n_trows = trace_map.len();
                         let mut tds = Dataset::empty();
-                        tds.rows = vec![Vec::new(); trace_rows.len()];
-                        tds.add_variable(
-                            "m".to_string(),
-                            VariableType::Long,
-                            trace_rows
-                                .iter()
-                                .map(|r| Cell::Number(r.0 as f64))
-                                .collect(),
-                        )?;
+                        tds.rows = vec![Vec::new(); n_trows];
+                        let keys: Vec<(usize, usize)> = trace_map.keys().copied().collect();
                         tds.add_variable(
                             "iter".to_string(),
                             VariableType::Long,
-                            trace_rows
-                                .iter()
-                                .map(|r| Cell::Number(r.1 as f64))
-                                .collect(),
+                            keys.iter().map(|&(_, it)| Cell::Number(it as f64)).collect(),
                         )?;
                         tds.add_variable(
-                            "mean".to_string(),
-                            stype,
-                            trace_rows.iter().map(|r| Cell::Number(r.3)).collect(),
+                            "m".to_string(),
+                            VariableType::Long,
+                            keys.iter().map(|&(mv, _)| Cell::Number(mv as f64)).collect(),
                         )?;
-                        tds.add_variable(
-                            "sd".to_string(),
-                            stype,
-                            trace_rows.iter().map(|r| Cell::Number(r.4)).collect(),
-                        )?;
-                        if detail {
+                        let cell_at = |k: &(usize, usize), si: usize, slot: usize| -> Cell {
+                            trace_map
+                                .get(k)
+                                .and_then(|v| v.get(si))
+                                .and_then(|opt| opt.as_ref())
+                                .map(|arr| Cell::Number(arr[slot]))
+                                .unwrap_or(Cell::Missing)
+                        };
+                        for (si, sp) in specs.iter().enumerate() {
+                            let iv = &sp.ivar;
                             tds.add_variable(
-                                "min".to_string(),
+                                format!("{iv}_mean"),
                                 stype,
-                                trace_rows.iter().map(|r| Cell::Number(r.5)).collect(),
+                                keys.iter().map(|k| cell_at(k, si, 0)).collect(),
                             )?;
                             tds.add_variable(
-                                "p25".to_string(),
+                                format!("{iv}_sd"),
                                 stype,
-                                trace_rows.iter().map(|r| Cell::Number(r.6)).collect(),
+                                keys.iter().map(|k| cell_at(k, si, 1)).collect(),
                             )?;
-                            tds.add_variable(
-                                "p50".to_string(),
-                                stype,
-                                trace_rows.iter().map(|r| Cell::Number(r.7)).collect(),
-                            )?;
-                            tds.add_variable(
-                                "p75".to_string(),
-                                stype,
-                                trace_rows.iter().map(|r| Cell::Number(r.8)).collect(),
-                            )?;
-                            tds.add_variable(
-                                "max".to_string(),
-                                stype,
-                                trace_rows.iter().map(|r| Cell::Number(r.9)).collect(),
-                            )?;
+                            if detail {
+                                tds.add_variable(
+                                    format!("{iv}_min"),
+                                    stype,
+                                    keys.iter().map(|k| cell_at(k, si, 2)).collect(),
+                                )?;
+                                tds.add_variable(
+                                    format!("{iv}_p25"),
+                                    stype,
+                                    keys.iter().map(|k| cell_at(k, si, 3)).collect(),
+                                )?;
+                                tds.add_variable(
+                                    format!("{iv}_p50"),
+                                    stype,
+                                    keys.iter().map(|k| cell_at(k, si, 4)).collect(),
+                                )?;
+                                tds.add_variable(
+                                    format!("{iv}_p75"),
+                                    stype,
+                                    keys.iter().map(|k| cell_at(k, si, 5)).collect(),
+                                )?;
+                                tds.add_variable(
+                                    format!("{iv}_max"),
+                                    stype,
+                                    keys.iter().map(|k| cell_at(k, si, 6)).collect(),
+                                )?;
+                            }
                         }
                         let tpath = self.resolve_path(tname)?;
                         let tpath = if tpath.extension().is_none() {
@@ -1889,6 +1970,7 @@ impl Interpreter {
             self.write_imputations_to_dataset(
                 &style,
                 &base_ds,
+                existing_m,
                 &target_m_indices,
                 &imputed_var_list,
                 &passive_var_list,
@@ -2022,6 +2104,7 @@ impl Interpreter {
         &mut self,
         style: &MiStyle,
         base_ds: &Dataset,
+        existing_m: usize,
         target_m_indices: &[usize],
         imputed_var_list: &[String],
         passive_var_list: &[String],
@@ -2148,76 +2231,174 @@ impl Interpreter {
                 let m_col = ds.column_index("_mi_m")?;
                 let id_col = ds.column_index("_mi_id")?;
                 let miss_col = ds.variable_index("_mi_miss");
-                // Remove rows for replaced imputations
-                let target_set: std::collections::HashSet<usize> =
-                    target_m_indices.iter().copied().collect();
-                ds.rows.retain(|r| {
-                    let mv = r[m_col].as_number().unwrap_or(0.0).round() as usize;
-                    mv == 0 || !target_set.contains(&mv)
-                });
-                // Re-sync m=0 _mi_miss and _mi_id if intreg created a new variable
-                if let (Some(mc), Some(newiv)) = (miss_col, imputed_var_list.first()) {
-                    if intreg_bounds.is_some() {
-                        if let Some(nc) = ds.variable_index(newiv) {
-                            for (r_idx, row) in ds.rows.iter_mut().enumerate() {
-                                if row[m_col].as_number().unwrap_or(-1.0) == 0.0 {
-                                    if is_soft_missing(&row[nc]) {
-                                        row[mc] = Cell::Number(1.0);
-                                    }
-                                    if row[id_col].is_missing() {
-                                        row[id_col] = Cell::Number((r_idx + 1) as f64);
-                                    }
+                // Re-sync m=0 _mi_miss and _mi_id if intreg created a new variable or new ivars were registered
+                if let Some(mc) = miss_col {
+                    let mut m0_seen = 0usize;
+                    let check_cols: Vec<usize> = if intreg_bounds.is_some() {
+                        imputed_var_list
+                            .first()
+                            .and_then(|v| ds.variable_index(v))
+                            .into_iter()
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    for row in &mut ds.rows {
+                        if row[m_col].as_number().unwrap_or(-1.0) == 0.0 {
+                            m0_seen += 1;
+                            for &nc in &check_cols {
+                                if is_soft_missing(&row[nc]) {
+                                    row[mc] = Cell::Number(1.0);
                                 }
+                            }
+                            if row[id_col].is_missing() {
+                                row[id_col] = Cell::Number(m0_seen as f64);
                             }
                         }
                     }
                 }
-                // Snapshot updated m=0 rows
+                // Snapshot updated m=0 rows and map _mi_id -> positional index in m0_rows
                 let m0_rows: Vec<Vec<Cell>> = ds
                     .rows
                     .iter()
                     .filter(|r| r[m_col].as_number().unwrap_or(-1.0) == 0.0)
                     .cloned()
                     .collect();
+                let mut id_to_r_idx: HashMap<i64, usize> = HashMap::with_capacity(m0_rows.len());
+                let mut m0_ids: Vec<i64> = Vec::with_capacity(m0_rows.len());
+                for (r_idx, row) in m0_rows.iter().enumerate() {
+                    let id = row[id_col]
+                        .as_number()
+                        .map(|v| v.round() as i64)
+                        .unwrap_or((r_idx + 1) as i64);
+                    id_to_r_idx.insert(id, r_idx);
+                    m0_ids.push(id);
+                }
+
+                // Pre-resolve target column indices for intreg passive bounds
+                let intreg_cols = intreg_bounds.map(|(ll_name, ul_name, ll_col, ul_col)| {
+                    (
+                        ds.variable_index(ll_name),
+                        ds.variable_index(ul_name),
+                        *ll_col,
+                        *ul_col,
+                    )
+                });
 
                 for (offset, m_map) in per_m_vals.into_iter().enumerate() {
                     let m_num = target_m_indices[offset];
-                    for (r_idx, base_row) in m0_rows.iter().enumerate() {
-                        if *style == MiStyle::Mlong {
-                            if let Some(mc) = miss_col {
-                                if base_row[mc].as_number().unwrap_or(0.0) == 0.0 {
-                                    continue;
+                    let target_cols: Vec<(usize, &Vec<Cell>)> = m_map
+                        .iter()
+                        .filter_map(|(vn, vals)| ds.variable_index(vn).map(|c| (c, vals)))
+                        .collect();
+                    let intreg_vals = intreg_bounds
+                        .and_then(|_| imputed_var_list.first())
+                        .and_then(|iv| m_map.get(iv));
+
+                    if m_num <= existing_m {
+                        // Update existing m > 0 rows IN PLACE so previously imputed / passive vars are preserved.
+                        let mut seen_ids = std::collections::HashSet::new();
+                        for row in &mut ds.rows {
+                            let mv = row[m_col].as_number().unwrap_or(-1.0).round() as usize;
+                            if mv != m_num {
+                                continue;
+                            }
+                            let id = row[id_col].as_number().unwrap_or(-1.0).round() as i64;
+                            let Some(&r_idx) = id_to_r_idx.get(&id) else {
+                                continue;
+                            };
+                            seen_ids.insert(id);
+                            for &(vc, vals) in &target_cols {
+                                row[vc] = vals[r_idx].clone();
+                            }
+                            if let (Some((lc_opt, uc_opt, ll_col, ul_col)), Some(ivals)) =
+                                (&intreg_cols, intreg_vals)
+                            {
+                                let base_row = &m0_rows[r_idx];
+                                let both_miss = is_soft_missing(&base_row[*ll_col])
+                                    && is_soft_missing(&base_row[*ul_col]);
+                                if both_miss {
+                                    if let Some(lc) = *lc_opt {
+                                        row[lc] = ivals[r_idx].clone();
+                                    }
+                                    if let Some(uc) = *uc_opt {
+                                        row[uc] = ivals[r_idx].clone();
+                                    }
                                 }
                             }
                         }
-                        let mut new_row = base_row.clone();
-                        new_row[m_col] = Cell::Number(m_num as f64);
-                        new_row[id_col] = Cell::Number((r_idx + 1) as f64);
-                        if let Some(mc) = miss_col {
-                            new_row[mc] = Cell::Missing;
-                        }
-                        for (vname, vals) in &m_map {
-                            if let Some(vc) = ds.variable_index(vname) {
+                        // Append any missing m0 rows not yet present in this imputation (e.g. newly incomplete after intreg)
+                        for (r_idx, base_row) in m0_rows.iter().enumerate() {
+                            let id = m0_ids[r_idx];
+                            if seen_ids.contains(&id) {
+                                continue;
+                            }
+                            if *style == MiStyle::Mlong {
+                                if let Some(mc) = miss_col {
+                                    if base_row[mc].as_number().unwrap_or(0.0) == 0.0 {
+                                        continue;
+                                    }
+                                }
+                            }
+                            let mut new_row = base_row.clone();
+                            new_row[m_col] = Cell::Number(m_num as f64);
+                            new_row[id_col] = Cell::Number(id as f64);
+                            if let Some(mc) = miss_col {
+                                new_row[mc] = Cell::Missing;
+                            }
+                            for &(vc, vals) in &target_cols {
                                 new_row[vc] = vals[r_idx].clone();
                             }
-                        }
-                        if let Some((ref ll_name, ref ul_name, ll_col, ul_col)) =
-                            intreg_bounds.cloned()
-                        {
-                            let both_miss = is_soft_missing(&base_row[ll_col])
-                                && is_soft_missing(&base_row[ul_col]);
-                            if both_miss {
-                                if let Some(vals) = m_map.get(&imputed_var_list[0]) {
-                                    if let Some(lc) = ds.variable_index(ll_name) {
-                                        new_row[lc] = vals[r_idx].clone();
+                            if let (Some((lc_opt, uc_opt, ll_col, ul_col)), Some(ivals)) =
+                                (&intreg_cols, intreg_vals)
+                            {
+                                let both_miss = is_soft_missing(&base_row[*ll_col])
+                                    && is_soft_missing(&base_row[*ul_col]);
+                                if both_miss {
+                                    if let Some(lc) = *lc_opt {
+                                        new_row[lc] = ivals[r_idx].clone();
                                     }
-                                    if let Some(uc) = ds.variable_index(ul_name) {
-                                        new_row[uc] = vals[r_idx].clone();
+                                    if let Some(uc) = *uc_opt {
+                                        new_row[uc] = ivals[r_idx].clone();
                                     }
                                 }
                             }
+                            ds.rows.push(new_row);
                         }
-                        ds.rows.push(new_row);
+                    } else {
+                        for (r_idx, base_row) in m0_rows.iter().enumerate() {
+                            if *style == MiStyle::Mlong {
+                                if let Some(mc) = miss_col {
+                                    if base_row[mc].as_number().unwrap_or(0.0) == 0.0 {
+                                        continue;
+                                    }
+                                }
+                            }
+                            let mut new_row = base_row.clone();
+                            new_row[m_col] = Cell::Number(m_num as f64);
+                            new_row[id_col] = Cell::Number(m0_ids[r_idx] as f64);
+                            if let Some(mc) = miss_col {
+                                new_row[mc] = Cell::Missing;
+                            }
+                            for &(vc, vals) in &target_cols {
+                                new_row[vc] = vals[r_idx].clone();
+                            }
+                            if let (Some((lc_opt, uc_opt, ll_col, ul_col)), Some(ivals)) =
+                                (&intreg_cols, intreg_vals)
+                            {
+                                let both_miss = is_soft_missing(&base_row[*ll_col])
+                                    && is_soft_missing(&base_row[*ul_col]);
+                                if both_miss {
+                                    if let Some(lc) = *lc_opt {
+                                        new_row[lc] = ivals[r_idx].clone();
+                                    }
+                                    if let Some(uc) = *uc_opt {
+                                        new_row[uc] = ivals[r_idx].clone();
+                                    }
+                                }
+                            }
+                            ds.rows.push(new_row);
+                        }
                     }
                 }
                 self.mi.m_count = self.mi.m_count.max(max_target_m);
@@ -2225,21 +2406,83 @@ impl Interpreter {
             }
             MiStyle::Flongsep(ref name) => {
                 let name = name.clone();
+                let base_id_col = base_ds.variable_index("_mi_id");
+                let mut base_id_to_r_idx: HashMap<i64, usize> =
+                    HashMap::with_capacity(base_ds.row_count());
+                for r in 0..base_ds.row_count() {
+                    let id = base_id_col
+                        .and_then(|c| base_ds.rows[r][c].as_number())
+                        .map(|v| v.round() as i64)
+                        .unwrap_or((r + 1) as i64);
+                    base_id_to_r_idx.insert(id, r);
+                }
                 for (offset, m_map) in per_m_vals.into_iter().enumerate() {
                     let m_num = target_m_indices[offset];
-                    let mut sub = base_ds.clone();
+                    let sub_path = super::state::flongsep_sub_path(&self.cwd, &name, m_num);
+                    let mut sub = if m_num <= existing_m && sub_path.exists() {
+                        self.read_flongsep_sub(&name, m_num)?
+                    } else {
+                        base_ds.clone()
+                    };
+                    let sub_id_col = sub.variable_index("_mi_id");
                     for (vname, vals) in &m_map {
                         if let Some(vc) = sub.variable_index(vname) {
-                            for (r_idx, val) in vals.iter().enumerate() {
-                                sub.rows[r_idx][vc] = val.clone();
+                            for (sr, row) in sub.rows.iter_mut().enumerate() {
+                                let id = sub_id_col
+                                    .and_then(|c| row[c].as_number())
+                                    .map(|v| v.round() as i64)
+                                    .unwrap_or((sr + 1) as i64);
+                                if let Some(&br) = base_id_to_r_idx.get(&id) {
+                                    row[vc] = vals[br].clone();
+                                }
                             }
                         } else {
                             let stype = if use_double {
                                 VariableType::Double
                             } else {
-                                VariableType::Float
+                                base_ds
+                                    .variable_index(vname)
+                                    .map(|bc| base_ds.variables[bc].storage_type)
+                                    .unwrap_or(VariableType::Float)
                             };
-                            sub.add_variable(vname.clone(), stype, vals.clone())?;
+                            let mapped: Vec<Cell> = (0..sub.row_count())
+                                .map(|sr| {
+                                    let id = sub_id_col
+                                        .and_then(|c| sub.rows[sr][c].as_number())
+                                        .map(|v| v.round() as i64)
+                                        .unwrap_or((sr + 1) as i64);
+                                    base_id_to_r_idx
+                                        .get(&id)
+                                        .map(|&br| vals[br].clone())
+                                        .unwrap_or(Cell::Missing)
+                                })
+                                .collect();
+                            sub.add_variable(vname.clone(), stype, mapped)?;
+                        }
+                    }
+                    if let Some((ref ll_name, ref ul_name, ll_col, ul_col)) = intreg_bounds.cloned()
+                    {
+                        if let Some(ivals) = m_map.get(&imputed_var_list[0]) {
+                            let lc_opt = sub.variable_index(ll_name);
+                            let uc_opt = sub.variable_index(ul_name);
+                            for (sr, row) in sub.rows.iter_mut().enumerate() {
+                                let id = sub_id_col
+                                    .and_then(|c| row[c].as_number())
+                                    .map(|v| v.round() as i64)
+                                    .unwrap_or((sr + 1) as i64);
+                                if let Some(&br) = base_id_to_r_idx.get(&id) {
+                                    let both_miss = is_soft_missing(&base_ds.rows[br][ll_col])
+                                        && is_soft_missing(&base_ds.rows[br][ul_col]);
+                                    if both_miss {
+                                        if let Some(lc) = lc_opt {
+                                            row[lc] = ivals[br].clone();
+                                        }
+                                        if let Some(uc) = uc_opt {
+                                            row[uc] = ivals[br].clone();
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     self.write_flongsep_sub(&name, m_num, sub)?;
@@ -2283,7 +2526,13 @@ impl Interpreter {
             if existing_m == 0 && add_m == 0 {
                 return Err(rc_err(198, "mi impute requires add(#)"));
             }
-            ((1..=existing_m).collect(), 0, existing_m)
+            if add_m > 0 {
+                let start = existing_m + 1;
+                let idx: Vec<usize> = (1..=existing_m).chain(start..start + add_m).collect();
+                (idx, add_m, existing_m)
+            } else {
+                ((1..=existing_m).collect(), 0, existing_m)
+            }
         } else if add_m > 0 {
             let start = existing_m + 1;
             ((start..start + add_m).collect(), add_m, 0)
@@ -2384,6 +2633,7 @@ impl Interpreter {
         self.write_imputations_to_dataset(
             &style,
             &base_ds,
+            existing_m,
             &target_m_indices,
             &ivars,
             &[],

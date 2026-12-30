@@ -32,6 +32,7 @@ pub struct MvnEmResult {
     pub n_pat: [f64; 3], // min, avg, max
     pub wlf_wgt: Vec<f64>,
     pub x_names: Vec<String>,
+    pub ac_mse: Vec<f64>,
 }
 
 /// Invert a lower-triangular matrix `L` via forward substitution.
@@ -527,6 +528,7 @@ pub fn mvn_em(
         n_pat: [pat_min, pat_avg, pat_max],
         wlf_wgt,
         x_names,
+        ac_mse,
     })
 }
 
@@ -543,13 +545,14 @@ pub fn impute_mvn_da(
     prior: MvnPrior,
     init_beta: &[Vec<f64>],
     init_sigma: &[Vec<f64>],
+    ridge_scale: Option<&[f64]>,
     wlf_wgt: Option<&[f64]>,
     rng: &MiRng<'_>,
 ) -> Result<
     (
         Vec<Vec<Vec<Cell>>>,
         Vec<(i64, i64, Vec<Vec<f64>>, Vec<Vec<f64>>)>,
-        Vec<(i64, f64)>,
+        Vec<(i64, i64, f64)>,
     ),
     String,
 > {
@@ -618,13 +621,54 @@ pub fn impute_mvn_da(
         MvnPrior::Jeffreys => (0.0, vec![vec![0.0; p]; p]),
         MvnPrior::Ridge(df) => {
             let mut li = vec![vec![0.0; p]; p];
-            for j in 0..p {
-                let s_jj = init_sigma
-                    .get(j)
-                    .and_then(|r| r.get(j))
-                    .copied()
-                    .unwrap_or(1.0);
-                li[j][j] = df * s_jj.max(1e-8);
+            if let Some(scale) = ridge_scale {
+                for j in 0..p {
+                    let s_jj = scale.get(j).copied().unwrap_or(1.0);
+                    li[j][j] = df * s_jj.max(1e-10);
+                }
+            } else {
+                // Compute available-case univariate OLS MSEs to match EM ridge prior.
+                for j in 0..p {
+                    let mut ztz_j = vec![vec![0.0; q]; q];
+                    let mut ztx_j = vec![0.0; q];
+                    let mut cnt = 0usize;
+                    for i in 0..n {
+                        if !is_miss[i][j] {
+                            cnt += 1;
+                            for a in 0..q {
+                                ztx_j[a] += z_mat[i][a] * x_mat[i][j];
+                                for b in 0..q {
+                                    ztz_j[a][b] += z_mat[i][a] * z_mat[i][b];
+                                }
+                            }
+                        }
+                    }
+                    for a in 0..q {
+                        ztz_j[a][a] += 1e-12;
+                    }
+                    let mse = if cnt > q {
+                        if let Ok(inv) = invert_matrix(&ztz_j) {
+                            let bj: Vec<f64> = (0..q)
+                                .map(|a| (0..q).map(|b| inv[a][b] * ztx_j[b]).sum())
+                                .collect();
+                            let rss: f64 = (0..n)
+                                .filter(|&i| !is_miss[i][j])
+                                .map(|i| {
+                                    let pred: f64 =
+                                        (0..q).map(|a| z_mat[i][a] * bj[a]).sum();
+                                    let e = x_mat[i][j] - pred;
+                                    e * e
+                                })
+                                .sum();
+                            (rss / (cnt as f64)).max(1e-10)
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        1.0
+                    };
+                    li[j][j] = df * mse;
+                }
             }
             (df, li)
         }
@@ -747,12 +791,13 @@ pub fn impute_mvn_da(
             s_mat[j][j] += 1e-8;
         }
         let chol_s = cholesky_lower(&s_mat);
-        let df_star = ((n as f64) - (q as f64) + lambda)
-            .max((p + 1) as f64)
-            .round() as usize;
+        let df_star = ((n as f64) - (q as f64) + lambda).max((p as f64) + 1e-6);
         let mut a_bart = vec![vec![0.0; p]; p];
         for j in 0..p {
-            a_bart[j][j] = rng.chi2(df_star.saturating_sub(j).max(1)).max(1e-12).sqrt();
+            let nu_j = (df_star - (j as f64)).max(1e-6);
+            a_bart[j][j] = (2.0 * crate::mi::impute::draw_gamma(0.5 * nu_j, rng))
+                .max(1e-12)
+                .sqrt();
             for k in 0..j {
                 a_bart[j][k] = rng.normal();
             }
@@ -793,10 +838,12 @@ pub fn impute_mvn_da(
         sigma_cur = new_sigma;
 
         let iter_label = (step as i64) - (burnin as i64);
-        let m_label = if step <= burnin {
+        let m_label = if m_new == 0 {
+            0i64
+        } else if step <= burnin {
             1i64
         } else {
-            1 + (((step - burnin - 1) / burnbetween.max(1)) as i64) + 1
+            2 + (((step - burnin - 1) / burnbetween.max(1)) as i64)
         };
         ptrace.push((m_label, iter_label, beta_cur.clone(), sigma_cur.clone()));
         if let Some(w) = wlf_wgt {
@@ -806,7 +853,7 @@ pub fn impute_mvn_da(
                 .zip(th.iter().zip(&theta_hat))
                 .map(|(&wi, (&ti, &hi))| wi * (ti - hi))
                 .sum();
-            wlf_series.push((iter_label, wval));
+            wlf_series.push((m_label, iter_label, wval));
         }
 
         if m_new > 0

@@ -1935,7 +1935,9 @@ impl Interpreter {
                 dataset.variables.clear();
                 dataset.rows.clear();
                 dataset.sort_order.clear();
+                dataset.characteristics.clear();
             }
+            self.mi.reset();
             self.data_changed = false;
             return Ok(());
         }

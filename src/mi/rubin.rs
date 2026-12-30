@@ -16,11 +16,20 @@ pub struct SterEst {
     pub coefs: Vec<f64>,
     pub vcov: Vec<Vec<f64>>,
     pub rc: i32,
+    #[serde(default)]
+    pub df_r_posted: Option<f64>,
+    #[serde(default)]
+    pub categories: Vec<f64>,
+    #[serde(default)]
+    pub base_outcome: Option<f64>,
+    #[serde(default)]
+    pub offset_col: Option<usize>,
+    #[serde(default)]
+    pub offset_is_log: bool,
 }
 
 /// Cached raw per-imputation estimates on `Interpreter` for replay (`mcerror`, `dftable`, `vartable`, `or`, `hr`).
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct MiEstCache {
     pub ster: SterFile,
     pub df_c: Option<f64>,
@@ -30,6 +39,7 @@ pub struct MiEstCache {
     pub eform_label: Option<String>,
     pub exprs: Vec<(String, String)>,
     pub esampvary: bool,
+    #[allow(dead_code)]
     pub modeltest_idx: Vec<usize>,
 }
 
@@ -203,15 +213,27 @@ pub fn mi_wald_test(
             }
         }
         let f = (quad / (k as f64)).max(0.0);
-        // Marchenko-Reiter / Barnard-Rubin df for unrestricted FMI test
+        // Unrestricted FMI denominator df: Stata [MI] mi estimate eq. (5) /
+        // Barnard-Rubin (1999) / Marchenko-Reiter (2009).
+        let nu_large = if r_avg > 1e-12 {
+            (m_f - 1.0) * (1.0 + 1.0 / r_avg).powi(2)
+        } else {
+            1e9
+        };
         let dfr = if !nosmall {
             if let Some(dfc) = df_c.filter(|&v| v > 0.0) {
-                reiter_df(k, m, r_avg, dfc)
+                let gamma = r_avg / (1.0 + r_avg);
+                let nu_obs = dfc * (dfc + 1.0) * (1.0 - gamma).max(1e-12) / (dfc + 3.0);
+                if r_avg > 1e-12 {
+                    1.0 / (1.0 / nu_large + 1.0 / nu_obs)
+                } else {
+                    nu_obs
+                }
             } else {
-                lrr_df(k, m, r_avg)
+                nu_large
             }
         } else {
-            lrr_df(k, m, r_avg)
+            nu_large
         };
         (f, dfr)
     };
@@ -436,4 +458,45 @@ pub fn compute_mcerror(
         fmi: fmi_jk.iter().map(|v| jk_se(v)).collect(),
         re: re_jk.iter().map(|v| jk_se(v)).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ufmitest_k1_matches_univariate_rubin_and_barnard_rubin() {
+        // M = 20, k = 1, W = 1.0, B = (1 / (1 + 1/20)) -> r_avg = 1.0
+        let m = 20usize;
+        let infl = 1.0 + 1.0 / (m as f64);
+        let w = vec![vec![1.0]];
+        let b = vec![vec![1.0 / infl]];
+        let q = vec![2.0];
+
+        let eq_large = mi_wald_test(&q, &w, &b, m, None, true, false).unwrap();
+        let uf_large = mi_wald_test(&q, &w, &b, m, None, true, true).unwrap();
+        // Exact univariate Rubin df: (20 - 1) * (1 + 1/1)^2 = 76.0
+        assert!((eq_large.df_r - 76.0).abs() < 1e-10);
+        assert!((uf_large.df_r - 76.0).abs() < 1e-10);
+        assert!((eq_large.f_stat - uf_large.f_stat).abs() < 1e-10);
+
+        let eq_small = mi_wald_test(&q, &w, &b, m, Some(50.0), false, false).unwrap();
+        let uf_small = mi_wald_test(&q, &w, &b, m, Some(50.0), false, true).unwrap();
+        assert!((eq_small.df_r - uf_small.df_r).abs() < 1e-10);
+    }
+
+    #[test]
+    fn ufmitest_k_gt_1_uses_unrestricted_fmi_df() {
+        let m = 20usize;
+        let infl = 1.0 + 1.0 / (m as f64);
+        let w = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let b = vec![vec![0.5 / infl, 0.0], vec![0.0, 1.5 / infl]]; // r_avg = 1.0
+        let q = vec![1.0, 2.0];
+        let uf = mi_wald_test(&q, &w, &b, m, None, true, true).unwrap();
+        assert!((uf.df_r - 76.0).abs() < 1e-10);
+        let uf_s = mi_wald_test(&q, &w, &b, m, Some(50.0), false, true).unwrap();
+        let nu_obs = 50.0 * 51.0 * 0.5 / 53.0;
+        let exp_df = 1.0 / (1.0 / 76.0 + 1.0 / nu_obs);
+        assert!((uf_s.df_r - exp_df).abs() < 1e-10);
+    }
 }

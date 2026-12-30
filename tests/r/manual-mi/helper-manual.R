@@ -123,6 +123,9 @@ manual_mi_data_dir <- function() {
 
 download_if_missing <- function(url, path) {
   if (file.exists(path) && file.info(path)$size > 0) return(path)
+  if (nzchar(Sys.getenv("DODO_OFFLINE"))) {
+    testthat::skip(paste("Offline (DODO_OFFLINE set); missing cached dataset:", basename(path)))
+  }
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
   tmp <- tempfile(pattern = "manual-mi-", tmpdir = dirname(path))
   old_timeout <- getOption("timeout")
@@ -139,7 +142,7 @@ download_if_missing <- function(url, path) {
   )
   if (!ok || !file.exists(tmp) || file.info(tmp)$size == 0) {
     unlink(tmp)
-    stop("Failed to download ", url, if (!is.null(err)) paste0(": ", err) else "", call. = FALSE)
+    testthat::skip(paste0("Failed to download ", url, if (!is.null(err)) paste0(": ", err) else ""))
   }
   if (!file.rename(tmp, path)) {
     unlink(tmp)
@@ -295,6 +298,15 @@ oracle_mi_test_wald <- function(q_bar, W, B, M, df_c = NULL, nosmall = FALSE, uf
     Vinv <- solve(V)
     F_stat <- drop(t(q_bar) %*% Vinv %*% q_bar) / k
     r_avg <- (1 + 1 / M) * sum(diag(B %*% solve(W))) / k
-    list(F = F_stat, df = k, df_r = NA_real_, p = NA_real_, rvi = r_avg)
+    nu_large <- if (r_avg > 1e-12) (M - 1) * (1 + 1 / r_avg)^2 else Inf
+    if (!nosmall && !is.null(df_c) && is.finite(df_c) && df_c > 0) {
+      gamma <- r_avg / (1 + r_avg)
+      nu_obs <- df_c * (df_c + 1) * (1 - gamma) / (df_c + 3)
+      df_r <- if (is.finite(nu_large)) 1 / (1 / nu_large + 1 / nu_obs) else nu_obs
+    } else {
+      df_r <- nu_large
+    }
+    p_val <- stats::pf(F_stat, k, df_r, lower.tail = FALSE)
+    list(F = F_stat, df = k, df_r = df_r, p = p_val, rvi = r_avg)
   }
 }

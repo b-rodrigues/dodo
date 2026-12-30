@@ -156,7 +156,7 @@ impl Interpreter {
     }
 
     /// Synchronize `self.mi` into `_dta[_mi_*]` characteristics of `self.dataset`.
-    pub(super) fn sync_mi_chars(&mut self) {
+    pub(crate) fn sync_mi_chars(&mut self) {
         let Some(ref style) = self.mi.style else {
             if let Some(ds) = self.dataset.as_mut() {
                 Self::zap_mi_chars(ds);
@@ -337,7 +337,15 @@ impl Interpreter {
             return self.extract_mi_m0_dataset();
         }
         if let Some(MiStyle::Flongsep(ref name)) = self.mi.style {
-            return self.read_flongsep_sub(name, m_num);
+            let mut sub = self.read_flongsep_sub(name, m_num)?;
+            if let Some(id_col) = sub.variable_index("_mi_id") {
+                sub.rows.sort_by(|a, b| {
+                    let ka = a[id_col].as_number().unwrap_or(f64::INFINITY);
+                    let kb = b[id_col].as_number().unwrap_or(f64::INFINITY);
+                    ka.total_cmp(&kb)
+                });
+            }
+            return Ok(sub);
         }
         let ds = self
             .dataset
@@ -361,13 +369,13 @@ impl Interpreter {
                         }
                     }
                 }
-                if let Some(id_col) = ds.variable_index("_mi_id") {
-                    m_rows.sort_by(|a, b| {
-                        let ka = a[id_col].as_number().unwrap_or(f64::INFINITY);
-                        let kb = b[id_col].as_number().unwrap_or(f64::INFINITY);
-                        ka.total_cmp(&kb)
-                    });
-                }
+            }
+            if let Some(id_col) = ds.variable_index("_mi_id") {
+                m_rows.sort_by(|a, b| {
+                    let ka = a[id_col].as_number().unwrap_or(f64::INFINITY);
+                    let kb = b[id_col].as_number().unwrap_or(f64::INFINITY);
+                    ka.total_cmp(&kb)
+                });
             }
             let mut out = ds.clone();
             out.rows = m_rows;

@@ -77,36 +77,93 @@ fn parse_transform_specs(raw: &str) -> (Vec<(String, String)>, String) {
     (specs, raw[i..].trim().to_string())
 }
 
-/// Substitute `_b[name]` and `[eq]_b[name]` references in `expr` using parameter slice `b`.
-fn eval_coef_expr(expr: &str, param_names: &[String], b: &[f64]) -> Result<f64, String> {
+/// Substitute `_b[name]`, `_b[eq:name]`, and `[eq]_b[name]` references in `expr` using parameter slice `b`.
+/// Exact full-name matches take precedence; bare names without `:` fall back to the first equation match.
+pub(super) fn substitute_coef_refs(
+    expr: &str,
+    param_names: &[String],
+    b: &[f64],
+) -> Result<String, String> {
     let mut out = String::with_capacity(expr.len() + 32);
     let bytes = expr.as_bytes();
     let mut i = 0usize;
+    let mut in_q = false;
     while i < bytes.len() {
-        if expr[i..].starts_with("_b[") {
-            let start = i + 3;
-            let Some(end_rel) = expr[start..].find(']') else {
-                return Err(format!("unclosed _b[ in expression: {expr}"));
-            };
-            let raw_key = expr[start..start + end_rel].trim();
-            let key = raw_key.rsplit(':').next().unwrap_or(raw_key).trim();
-            let idx = param_names
-                .iter()
-                .position(|n| n == raw_key || n == key || n.ends_with(&format!(":{key}")))
-                .ok_or_else(|| format!("parameter '{raw_key}' not found in estimation results"))?;
-            let val = b[idx];
-            if val < 0.0 {
-                out.push_str(&format!("({val:.16e})"));
-            } else {
-                out.push_str(&format!("{val:.16e}"));
-            }
-            i = start + end_rel + 1;
-        } else {
-            let ch = expr[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
+        if bytes[i] == b'"' {
+            in_q = !in_q;
+            out.push('"');
+            i += 1;
+            continue;
         }
+        if !in_q {
+            // Optional `[eq]_b[name]` syntax
+            let (eq_prefix, b_start) = if bytes[i] == b'[' {
+                if let Some(close_rel) = expr[i + 1..].find(']') {
+                    let after_br = i + 1 + close_rel + 1;
+                    if expr[after_br..].starts_with("_b[") {
+                        let eq = expr[i + 1..i + 1 + close_rel].trim();
+                        (Some(eq), Some(after_br))
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    (None, None)
+                }
+            } else if expr[i..].starts_with("_b[") {
+                (None, Some(i))
+            } else {
+                (None, None)
+            };
+
+            if let Some(bs) = b_start {
+                let start = bs + 3;
+                let Some(end_rel) = expr[start..].find(']') else {
+                    return Err(format!("unclosed _b[ in expression: {expr}"));
+                };
+                let raw_key = expr[start..start + end_rel].trim();
+                let full_key = if let Some(eq) = eq_prefix {
+                    if !eq.is_empty() && !raw_key.contains(':') {
+                        format!("{eq}:{raw_key}")
+                    } else {
+                        raw_key.to_string()
+                    }
+                } else {
+                    raw_key.to_string()
+                };
+                let idx = param_names
+                    .iter()
+                    .position(|n| n == &full_key)
+                    .or_else(|| {
+                        if !full_key.contains(':') {
+                            let suffix = format!(":{full_key}");
+                            param_names.iter().position(|n| n.ends_with(&suffix))
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or_else(|| {
+                        format!("parameter '{full_key}' not found in estimation results")
+                    })?;
+                let val = b[idx];
+                if val < 0.0 {
+                    out.push_str(&format!("({val:.16e})"));
+                } else {
+                    out.push_str(&format!("{val:.16e}"));
+                }
+                i = start + end_rel + 1;
+                continue;
+            }
+        }
+        let ch = expr[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
+    Ok(out)
+}
+
+/// Evaluate a scalar coefficient expression containing `_b[name]` / `[eq]_b[name]` references.
+fn eval_coef_expr(expr: &str, param_names: &[String], b: &[f64]) -> Result<f64, String> {
+    let out = substitute_coef_refs(expr, param_names, b)?;
     let env = crate::expression::EvalEnv::scalar("", std::path::Path::new("."));
     crate::expression::evaluate(&out, &env)?
         .as_number()
@@ -164,8 +221,8 @@ fn eval_transforms_delta(
 #[derive(Debug, Default)]
 struct MiEstOpts {
     post: bool,
-    nosmall: bool,
-    ufmitest: bool,
+    nosmall: Option<bool>,
+    ufmitest: Option<bool>,
     mcerror: bool,
     citable: bool,
     nocitable: bool,
@@ -189,7 +246,7 @@ struct MiEstOpts {
     est_list: Option<Vec<usize>>,
     saving: Option<(String, bool)>,
     esample_var: Option<String>,
-    eform_label: Option<String>,
+    eform_label: Option<Option<String>>,
 }
 
 fn parse_mi_est_opts(options: &str, max_m: usize) -> Result<MiEstOpts, String> {
@@ -198,9 +255,9 @@ fn parse_mi_est_opts(options: &str, max_m: usize) -> Result<MiEstOpts, String> {
         if opt.eq_ignore_ascii_case("post") {
             o.post = true;
         } else if opt.eq_ignore_ascii_case("nosmall") {
-            o.nosmall = true;
+            o.nosmall = Some(true);
         } else if opt.eq_ignore_ascii_case("ufmitest") {
-            o.ufmitest = true;
+            o.ufmitest = Some(true);
         } else if opt.eq_ignore_ascii_case("mcerror") || opt.eq_ignore_ascii_case("mce") {
             o.mcerror = true;
         } else if opt.eq_ignore_ascii_case("citable") {
@@ -234,17 +291,17 @@ fn parse_mi_est_opts(options: &str, max_m: usize) -> Result<MiEstOpts, String> {
         } else if opt.eq_ignore_ascii_case("showimputations") {
             o.showimputations = true;
         } else if opt.eq_ignore_ascii_case("or") {
-            o.eform_label = Some("Odds ratio".to_string());
+            o.eform_label = Some(Some("Odds ratio".to_string()));
         } else if opt.eq_ignore_ascii_case("hr") {
-            o.eform_label = Some("Haz. ratio".to_string());
+            o.eform_label = Some(Some("Haz. ratio".to_string()));
         } else if opt.eq_ignore_ascii_case("nohr") {
-            o.eform_label = None;
+            o.eform_label = Some(None);
         } else if opt.eq_ignore_ascii_case("irr") {
-            o.eform_label = Some("IRR".to_string());
+            o.eform_label = Some(Some("IRR".to_string()));
         } else if opt.eq_ignore_ascii_case("rrr") {
-            o.eform_label = Some("RRR".to_string());
+            o.eform_label = Some(Some("RRR".to_string()));
         } else if opt.eq_ignore_ascii_case("eform") {
-            o.eform_label = Some("exp(b)".to_string());
+            o.eform_label = Some(Some("exp(b)".to_string()));
         } else if let Some(inner) = parse_paren_option(&opt, &["nimputations", "nimp", "ni"]) {
             o.nimp_opt = Some(
                 inner
@@ -489,6 +546,15 @@ impl Interpreter {
                 return Err(rc_err(198, "mi estimate requires at least 2 imputations"));
             }
             let opts = parse_mi_est_opts(opt_str, total_m)?;
+            if let Some((ref sname, rep)) = opts.saving {
+                let spath = resolve_ster_path(&self.cwd, sname);
+                if spath.exists() && !rep {
+                    return Err(rc_err(
+                        602,
+                        format!("file {} already exists", spath.display()),
+                    ));
+                }
+            }
             let selected_m: Vec<usize> = if let Some(ref list) = opts.imp_list {
                 list.clone()
             } else if let Some(ni) = opts.nimp_opt {
@@ -511,7 +577,7 @@ impl Interpreter {
             let mut wvce = String::new();
             let mut prev_sample: Option<Vec<bool>> = None;
             let mut esampvary = false;
-            let mut esamp_by_m: HashMap<usize, Vec<bool>> = HashMap::new();
+            let mut esamp_by_m: HashMap<usize, HashMap<i64, bool>> = HashMap::new();
             let mut last_fit_template: Option<FittedRegression> = None;
 
             if !quiet && opts.dots {
@@ -520,10 +586,41 @@ impl Interpreter {
             for &m_num in &selected_m {
                 self.dataset = saved_dataset.clone();
                 let comp_ds = self.build_completed_dataset(m_num)?;
+                let comp_id_col = comp_ds.variable_index("_mi_id");
+                let comp_ids: Vec<i64> = (0..comp_ds.row_count())
+                    .map(|r| {
+                        comp_id_col
+                            .and_then(|c| comp_ds.rows[r][c].as_number())
+                            .map(|v| v.round() as i64)
+                            .unwrap_or((r + 1) as i64)
+                    })
+                    .collect();
                 self.dataset = Some(comp_ds);
+                // Clear stale estimation state before each completed-data fit.
+                self.last_regression = None;
+                self.e_results.clear();
+                self.e_matrices.clear();
+                self.e_sample = None;
                 let run_res = self.exec_command(est_cmd, !opts.noisily);
                 if let Err(err) = run_res {
                     if opts.errorok {
+                        ests.push(SterEst {
+                            m_id: m_num,
+                            n_obs: 0,
+                            df_r: 0,
+                            noconstant: false,
+                            kind_name: String::new(),
+                            param_names: Vec::new(),
+                            terms: Vec::new(),
+                            coefs: Vec::new(),
+                            vcov: Vec::new(),
+                            rc: crate::errors::error_to_rc(&err),
+                            df_r_posted: None,
+                            categories: Vec::new(),
+                            base_outcome: None,
+                            offset_col: None,
+                            offset_is_log: false,
+                        });
                         continue;
                     }
                     self.dataset = saved_dataset;
@@ -534,6 +631,23 @@ impl Interpreter {
                     Ok(r) => r,
                     Err(_) => {
                         if opts.errorok {
+                            ests.push(SterEst {
+                                m_id: m_num,
+                                n_obs: 0,
+                                df_r: 0,
+                                noconstant: false,
+                                kind_name: String::new(),
+                                param_names: Vec::new(),
+                                terms: Vec::new(),
+                                coefs: Vec::new(),
+                                vcov: Vec::new(),
+                                rc: 301,
+                                df_r_posted: None,
+                                categories: Vec::new(),
+                                base_outcome: None,
+                                offset_col: None,
+                                offset_is_log: false,
+                            });
                             continue;
                         }
                         self.dataset = saved_dataset;
@@ -554,7 +668,7 @@ impl Interpreter {
                 if let Some(ref ps) = prev_sample {
                     if ps != &reg.sample_mask {
                         esampvary = true;
-                        if !opts.esampvaryok && opts.esample_var.is_none() {
+                        if !opts.esampvaryok {
                             self.dataset = saved_dataset;
                             self.mi = saved_mi;
                             return Err(rc_err(
@@ -566,11 +680,18 @@ impl Interpreter {
                 } else {
                     prev_sample = Some(reg.sample_mask.clone());
                 }
-                esamp_by_m.insert(m_num, reg.sample_mask.clone());
-                if reg.df_r > 0
-                    && matches!(reg.kind, ModelKind::Ols | ModelKind::Areg | ModelKind::Rreg)
-                {
-                    let df_f = reg.df_r as f64;
+                let mut m_esamp_map = HashMap::with_capacity(comp_ids.len());
+                for (r, &id) in comp_ids.iter().enumerate() {
+                    let in_s = reg.sample_mask.get(r).copied().unwrap_or(false);
+                    m_esamp_map.insert(id, in_s);
+                }
+                esamp_by_m.insert(m_num, m_esamp_map);
+                let df_r_posted = self
+                    .e_results
+                    .get("df_r")
+                    .and_then(Cell::as_number)
+                    .filter(|x| x.is_finite() && *x > 0.0);
+                if let Some(df_f) = df_r_posted {
                     df_c_min = Some(match df_c_min {
                         Some(p) => p.min(df_f),
                         None => df_f,
@@ -587,13 +708,19 @@ impl Interpreter {
                     coefs: reg.coefs.clone(),
                     vcov: reg.vcov.clone(),
                     rc: 0,
+                    df_r_posted,
+                    categories: reg.categories.clone(),
+                    base_outcome: reg.base_outcome,
+                    offset_col: reg.offset_col,
+                    offset_is_log: reg.offset_is_log,
                 });
                 last_fit_template = Some(reg);
             }
             self.dataset = saved_dataset;
             self.mi = saved_mi;
 
-            if ests.len() < 2 {
+            let valid_count = ests.iter().filter(|e| e.rc == 0).count();
+            if valid_count < 2 {
                 return Err(rc_err(
                     198,
                     "mi estimate requires at least 2 valid imputations",
@@ -610,14 +737,12 @@ impl Interpreter {
                             let mut vals = vec![Cell::Missing; ds.row_count()];
                             for (r_idx, row) in ds.rows.iter().enumerate() {
                                 let mv = row[m_col].as_number().unwrap_or(0.0).round() as usize;
-                                if mv > 0 {
-                                    if let Some(mask) = esamp_by_m.get(&mv) {
-                                        let id1 =
-                                            row[id_col].as_number().unwrap_or(0.0).round() as usize;
-                                        if id1 >= 1 && id1 <= mask.len() {
-                                            vals[r_idx] =
-                                                Cell::Number(if mask[id1 - 1] { 1.0 } else { 0.0 });
-                                        }
+                                if mv == 0 {
+                                    vals[r_idx] = Cell::Number(0.0);
+                                } else if let Some(mask_map) = esamp_by_m.get(&mv) {
+                                    let id = row[id_col].as_number().unwrap_or(0.0).round() as i64;
+                                    if let Some(&in_s) = mask_map.get(&id) {
+                                        vals[r_idx] = Cell::Number(if in_s { 1.0 } else { 0.0 });
                                     }
                                 }
                             }
@@ -628,6 +753,45 @@ impl Interpreter {
                             } else {
                                 ds.add_variable(evar.clone(), VariableType::Byte, vals)?;
                             }
+                        }
+                    }
+                    Some(MiStyle::Flongsep(ref fs_name)) => {
+                        let fs_name = fs_name.clone();
+                        if let Some(ds) = self.dataset.as_mut() {
+                            let vals = vec![Cell::Number(0.0); ds.row_count()];
+                            if let Some(ec) = ds.variable_index(evar) {
+                                for (r, c) in vals.into_iter().enumerate() {
+                                    ds.rows[r][ec] = c;
+                                }
+                            } else {
+                                ds.add_variable(evar.clone(), VariableType::Byte, vals)?;
+                            }
+                        }
+                        self.save_flongsep_m0(&fs_name)?;
+                        for m_num in 1..=total_m {
+                            let mut sub = self.read_flongsep_sub(&fs_name, m_num)?;
+                            let id_col = sub.variable_index("_mi_id");
+                            let vals: Vec<Cell> = (0..sub.row_count())
+                                .map(|sr| {
+                                    let id = id_col
+                                        .and_then(|c| sub.rows[sr][c].as_number())
+                                        .map(|v| v.round() as i64)
+                                        .unwrap_or((sr + 1) as i64);
+                                    esamp_by_m
+                                        .get(&m_num)
+                                        .and_then(|mp| mp.get(&id))
+                                        .map(|&in_s| Cell::Number(if in_s { 1.0 } else { 0.0 }))
+                                        .unwrap_or(Cell::Missing)
+                                })
+                                .collect();
+                            if let Some(ec) = sub.variable_index(evar) {
+                                for (r, c) in vals.into_iter().enumerate() {
+                                    sub.rows[r][ec] = c;
+                                }
+                            } else {
+                                sub.add_variable(evar.clone(), VariableType::Byte, vals)?;
+                            }
+                            self.write_flongsep_sub(&fs_name, m_num, sub)?;
                         }
                     }
                     _ => {
@@ -654,6 +818,7 @@ impl Interpreter {
                 exprs,
                 df_c,
                 &opts,
+                None,
                 esampvary,
                 last_fit_template,
                 quiet,
@@ -697,15 +862,22 @@ impl Interpreter {
                 ));
             }
             let mut df_c_min: Option<f64> = None;
-            if matches!(ster.cmd.as_str(), "regress" | "areg" | "rreg") {
-                for e in &chosen {
-                    if e.df_r > 0 {
-                        let d = e.df_r as f64;
-                        df_c_min = Some(match df_c_min {
-                            Some(p) => p.min(d),
-                            None => d,
-                        });
-                    }
+            for e in &chosen {
+                if e.rc != 0 {
+                    continue;
+                }
+                let posted = e.df_r_posted.or(
+                    if matches!(ster.cmd.as_str(), "regress" | "areg" | "rreg") && e.df_r > 0 {
+                        Some(e.df_r as f64)
+                    } else {
+                        None
+                    },
+                );
+                if let Some(d) = posted {
+                    df_c_min = Some(match df_c_min {
+                        Some(p) => p.min(d),
+                        None => d,
+                    });
                 }
             }
             let sub_ster = SterFile {
@@ -717,7 +889,9 @@ impl Interpreter {
                 ests: chosen,
             };
             let df_c = opts.df_override.or(df_c_min);
-            return self.finalize_mi_estimate(sub_ster, exprs, df_c, &opts, false, None, quiet);
+            return self.finalize_mi_estimate(
+                sub_ster, exprs, df_c, &opts, None, false, None, quiet,
+            );
         }
 
         // Case 3: Replay `mi estimate [, opts]`
@@ -727,12 +901,17 @@ impl Interpreter {
         let (_, opt_str) = split_comma(trimmed);
         let opts = parse_mi_est_opts(opt_str, cache.ster.ests.len().max(1000))?;
         let df_c = opts.df_override.or(cache.df_c);
-        let exprs_use = if exprs.is_empty() { cache.exprs } else { exprs };
+        let exprs_use = if exprs.is_empty() {
+            cache.exprs.clone()
+        } else {
+            exprs
+        };
         self.finalize_mi_estimate(
-            cache.ster,
+            cache.ster.clone(),
             exprs_use,
             df_c,
             &opts,
+            Some(&cache),
             cache.esampvary,
             None,
             quiet,
@@ -746,22 +925,82 @@ impl Interpreter {
         exprs: Vec<(String, String)>,
         df_c: Option<f64>,
         opts: &MiEstOpts,
+        replay_cache: Option<&MiEstCache>,
         esampvary: bool,
         last_fit_template: Option<FittedRegression>,
         quiet: bool,
     ) -> Result<(), String> {
-        let param_names = ster.ests[0].param_names.clone();
-        let q_list: Vec<Vec<f64>> = ster.ests.iter().map(|e| e.coefs.clone()).collect();
-        let u_list: Vec<Vec<Vec<f64>>> = ster.ests.iter().map(|e| e.vcov.clone()).collect();
-        let n_list: Vec<usize> = ster.ests.iter().map(|e| e.n_obs).collect();
-        let level = opts.level.unwrap_or(95.0);
+        let nosmall = opts
+            .nosmall
+            .unwrap_or_else(|| replay_cache.is_some_and(|c| c.nosmall));
+        let ufmitest = opts
+            .ufmitest
+            .unwrap_or_else(|| replay_cache.is_some_and(|c| c.ufmitest));
+        let level = opts
+            .level
+            .unwrap_or_else(|| replay_cache.map(|c| c.level).unwrap_or(95.0));
+        let eform_label = opts
+            .eform_label
+            .clone()
+            .unwrap_or_else(|| replay_cache.and_then(|c| c.eform_label.clone()));
+
+        let valid_ests: Vec<&SterEst> = ster.ests.iter().filter(|e| e.rc == 0).collect();
+        if valid_ests.len() < 2 {
+            return Err(rc_err(
+                198,
+                "mi estimate requires at least 2 valid imputations",
+            ));
+        }
+        let param_names = valid_ests[0].param_names.clone();
+        let base_omitted: Vec<bool> = (0..param_names.len())
+            .map(|j| {
+                valid_ests[0].coefs.get(j).copied().unwrap_or(0.0) == 0.0
+                    && valid_ests[0]
+                        .vcov
+                        .get(j)
+                        .and_then(|r| r.get(j))
+                        .copied()
+                        .unwrap_or(0.0)
+                        == 0.0
+            })
+            .collect();
+        for e in &valid_ests[1..] {
+            if e.param_names != param_names
+                || e.coefs.len() != param_names.len()
+                || e.vcov.len() != param_names.len()
+                || e.vcov.iter().any(|r| r.len() != param_names.len())
+            {
+                return Err(rc_err(
+                    459,
+                    format!(
+                        "estimation parameters vary across imputations (at m={})",
+                        e.m_id
+                    ),
+                ));
+            }
+            let e_omitted: Vec<bool> = (0..param_names.len())
+                .map(|j| e.coefs[j] == 0.0 && e.vcov[j][j] == 0.0)
+                .collect();
+            if e_omitted != base_omitted {
+                return Err(rc_err(
+                    459,
+                    format!(
+                        "estimation parameters vary across imputations (at m={})",
+                        e.m_id
+                    ),
+                ));
+            }
+        }
+        let q_list: Vec<Vec<f64>> = valid_ests.iter().map(|e| e.coefs.clone()).collect();
+        let u_list: Vec<Vec<Vec<f64>>> = valid_ests.iter().map(|e| e.vcov.clone()).collect();
+        let n_list: Vec<usize> = valid_ests.iter().map(|e| e.n_obs).collect();
         let rubin = rubin_full(
             param_names.clone(),
             &q_list,
             &u_list,
             &n_list,
             df_c,
-            opts.nosmall,
+            nosmall,
             level,
         )?;
 
@@ -791,8 +1030,8 @@ impl Interpreter {
                 &b_sub,
                 rubin.base.m,
                 df_c,
-                opts.nosmall,
-                opts.ufmitest,
+                nosmall,
+                ufmitest,
             )
             .ok()
         } else {
@@ -806,35 +1045,43 @@ impl Interpreter {
                 &u_list,
                 &n_list,
                 df_c,
-                opts.nosmall,
+                nosmall,
                 level,
-                opts.eform_label.is_some(),
+                eform_label.is_some(),
             )?)
         } else {
             None
         };
 
         // Optional transformed coefficients
-        let q_rubin = if !exprs.is_empty() {
-            let mut t_qs = Vec::with_capacity(ster.ests.len());
-            let mut t_us = Vec::with_capacity(ster.ests.len());
-            for e in &ster.ests {
+        let (q_rubin, q_mce) = if !exprs.is_empty() {
+            let mut t_qs = Vec::with_capacity(valid_ests.len());
+            let mut t_us = Vec::with_capacity(valid_ests.len());
+            for e in &valid_ests {
                 let (qv, uv) = eval_transforms_delta(&exprs, &e.param_names, &e.coefs, &e.vcov)?;
                 t_qs.push(qv);
                 t_us.push(uv);
             }
             let q_names: Vec<String> = exprs.iter().map(|(n, _)| n.clone()).collect();
-            Some(rubin_full(
-                q_names,
+            let qr = rubin_full(
+                q_names.clone(),
                 &t_qs,
                 &t_us,
                 &n_list,
                 df_c,
-                opts.nosmall,
+                nosmall,
                 level,
-            )?)
+            )?;
+            let qm = if opts.mcerror {
+                Some(compute_mcerror(
+                    &q_names, &t_qs, &t_us, &n_list, df_c, nosmall, level, false,
+                )?)
+            } else {
+                None
+            };
+            (Some(qr), qm)
         } else {
-            None
+            (None, None)
         };
 
         // Store e() results
@@ -885,11 +1132,11 @@ impl Interpreter {
             .insert("cilevel_mi".to_string(), Cell::Number(level));
         self.e_results.insert(
             "ufmi_mi".to_string(),
-            Cell::Number(if opts.ufmitest { 1.0 } else { 0.0 }),
+            Cell::Number(if ufmitest { 1.0 } else { 0.0 }),
         );
         self.e_results
             .insert("k_exp_mi".to_string(), Cell::Number(exprs.len() as f64));
-        if let Some(dfc) = df_c.filter(|_| !opts.nosmall) {
+        if let Some(dfc) = df_c.filter(|_| !nosmall) {
             self.e_results
                 .insert("df_c_mi".to_string(), Cell::Number(dfc));
         }
@@ -915,8 +1162,7 @@ impl Interpreter {
             self.e_results
                 .insert("rvi_avg_F_mi".to_string(), Cell::Number(w.rvi));
         }
-        let m_ids_str = ster
-            .ests
+        let m_ids_str = valid_ests
             .iter()
             .map(|e| e.m_id.to_string())
             .collect::<Vec<_>>()
@@ -1032,10 +1278,10 @@ impl Interpreter {
         self.mi_est_cache = Some(MiEstCache {
             ster: ster.clone(),
             df_c,
-            nosmall: opts.nosmall,
-            ufmitest: opts.ufmitest,
+            nosmall,
+            ufmitest,
             level,
-            eform_label: opts.eform_label.clone(),
+            eform_label: eform_label.clone(),
             exprs: exprs.clone(),
             esampvary,
             modeltest_idx,
@@ -1056,8 +1302,8 @@ impl Interpreter {
                     rubin.base.m,
                     rubin.base.n_min,
                     df_c,
-                    opts.nosmall,
-                    opts.ufmitest,
+                    nosmall,
+                    ufmitest,
                     &rubin,
                     wald.as_ref(),
                     false,
@@ -1070,7 +1316,7 @@ impl Interpreter {
                     mce.as_ref(),
                     opts,
                     level,
-                    opts.eform_label.as_deref(),
+                    eform_label.as_deref(),
                 );
             }
             if let Some(ref qr) = q_rubin {
@@ -1087,14 +1333,14 @@ impl Interpreter {
                             qr.base.m,
                             qr.base.n_min,
                             df_c,
-                            opts.nosmall,
-                            opts.ufmitest,
+                            nosmall,
+                            ufmitest,
                             qr,
                             None,
                             true,
                         );
                     }
-                    print_mi_tables(&ster.depvar, qr, None, opts, level, None);
+                    print_mi_tables(&ster.depvar, qr, q_mce.as_ref(), opts, level, None);
                 }
             }
         }

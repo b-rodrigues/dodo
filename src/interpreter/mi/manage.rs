@@ -4,6 +4,40 @@ use super::state::{
 use super::*;
 use crate::output::println;
 
+fn extract_passive_replace_target(cmd: &str) -> Option<String> {
+    let mut s = cmd.trim();
+    loop {
+        if let Some(colon_pos) = find_top_level_char(s, ':') {
+            let prefix = s[..colon_pos].trim().to_ascii_lowercase();
+            let pword = split_word(&prefix).0;
+            if matches!(
+                pword,
+                "quietly" | "qui" | "quie" | "quiet" | "noisily" | "noi" | "capture" | "cap"
+            ) {
+                s = s[colon_pos + 1..].trim();
+                continue;
+            }
+        }
+        let (w, rest) = split_word(s);
+        let wl = w.to_ascii_lowercase();
+        if matches!(
+            wl.as_str(),
+            "quietly" | "qui" | "quie" | "quiet" | "noisily" | "noi" | "capture" | "cap"
+        ) {
+            s = rest.trim();
+            continue;
+        }
+        if wl == "replace" || (wl.len() >= 3 && "replace".starts_with(&wl)) {
+            let (vname, _) = split_word(rest.trim());
+            let vclean = vname.split('=').next().unwrap_or("").trim().to_string();
+            if !vclean.is_empty() {
+                return Some(vclean);
+            }
+        }
+        return None;
+    }
+}
+
 impl Interpreter {
     pub(super) fn eval_expr_for_row(
         &self,
@@ -65,6 +99,12 @@ impl Interpreter {
                 ))
             }
         };
+        if self.mi.is_set() {
+            return Err(rc_err(
+                198,
+                "data already mi set; use mi convert to change style",
+            ));
+        }
         let ds = self
             .dataset
             .as_mut()
@@ -537,6 +577,20 @@ impl Interpreter {
     pub(super) fn exec_mi_query(&mut self, quiet: bool) -> Result<(), String> {
         self.r_results.clear();
         let Some(ref style) = self.mi.style else {
+            if self.mi.is_flongsep_sub {
+                let name = self.mi.flongsep_sub_name.clone().unwrap_or_default();
+                let m_val = self.mi.flongsep_sub_m.unwrap_or(0);
+                self.r_results
+                    .insert("style".to_string(), Cell::String("flongsep sub".to_string()));
+                self.r_results
+                    .insert("name".to_string(), Cell::String(name.clone()));
+                self.r_results
+                    .insert("m".to_string(), Cell::Number(m_val as f64));
+                if !quiet {
+                    println!("data mi set flongsep sub {name}, m = {m_val}");
+                }
+                return Ok(());
+            }
             self.r_results
                 .insert("style".to_string(), Cell::String(String::new()));
             if !quiet {
@@ -639,7 +693,7 @@ impl Interpreter {
             }
         }
         let style = self.assert_mi_set()?;
-        let _ = noupdate;
+        self.maybe_auto_update(noupdate, quiet)?;
         let style_str = style.as_str().to_string();
         let m_count = self.detect_mi_m_count();
         let ds_m0 = self.extract_mi_m0_dataset()?;
@@ -1481,15 +1535,21 @@ impl Interpreter {
                 }
                 let targets: Vec<String> = if !new_vars.is_empty() {
                     new_vars
-                } else {
-                    let (_, after_cmd) = split_word(cmd);
-                    let (vname, _) = split_word(after_cmd.trim());
-                    let vclean = vname.split('=').next().unwrap_or("").trim().to_string();
-                    if vclean.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![vclean]
+                } else if let Some(vclean) = extract_passive_replace_target(cmd) {
+                    if self.mi.imputed_vars.contains(&vclean)
+                        || self.mi.regular_vars.contains(&vclean)
+                    {
+                        return Err(rc_err(
+                            198,
+                            format!("variable {vclean} is registered as imputed or regular; cannot use mi passive: replace"),
+                        ));
                     }
+                    if !self.mi.passive_vars.contains(&vclean) {
+                        self.mi.passive_vars.push(vclean.clone());
+                    }
+                    vec![vclean]
+                } else {
+                    Vec::new()
                 };
                 if total_m > 0 {
                     let saved_ds = self.dataset.clone();
@@ -1565,15 +1625,22 @@ impl Interpreter {
                 }
                 let targets: Vec<String> = if !new_vars.is_empty() {
                     new_vars.clone()
-                } else {
-                    let (_, after_cmd) = split_word(cmd);
-                    let (vname, _) = split_word(after_cmd.trim());
-                    let vclean = vname.split('=').next().unwrap_or("").trim().to_string();
-                    if vclean.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![vclean]
+                } else if let Some(vclean) = extract_passive_replace_target(cmd) {
+                    if self.mi.imputed_vars.contains(&vclean)
+                        || self.mi.regular_vars.contains(&vclean)
+                    {
+                        self.dataset = saved_ds;
+                        return Err(rc_err(
+                            198,
+                            format!("variable {vclean} is registered as imputed or regular; cannot use mi passive: replace"),
+                        ));
                     }
+                    if !self.mi.passive_vars.contains(&vclean) {
+                        self.mi.passive_vars.push(vclean.clone());
+                    }
+                    vec![vclean]
+                } else {
+                    Vec::new()
                 };
                 // Run on each completed m=1..M and write back into long dataset
                 let mut completed_updates: Vec<(usize, Dataset)> = Vec::with_capacity(total_m);
@@ -1691,6 +1758,21 @@ impl Interpreter {
                     }
                 }
                 let saved_m0 = self.dataset.clone();
+                if let Some(vclean) = extract_passive_replace_target(cmd) {
+                    if new_vars.is_empty() {
+                        if self.mi.imputed_vars.contains(&vclean)
+                            || self.mi.regular_vars.contains(&vclean)
+                        {
+                            return Err(rc_err(
+                                198,
+                                format!("variable {vclean} is registered as imputed or regular; cannot use mi passive: replace"),
+                            ));
+                        }
+                        if !self.mi.passive_vars.contains(&vclean) {
+                            self.mi.passive_vars.push(vclean);
+                        }
+                    }
+                }
                 for m_num in 1..=total_m {
                     let sub = self.read_flongsep_sub(&name, m_num)?;
                     self.dataset = Some(sub);
@@ -1786,9 +1868,7 @@ impl Interpreter {
 
     pub(super) fn exec_mi_replace0(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest.trim());
-        let using_pos = main
-            .to_ascii_lowercase()
-            .find("using")
+        let using_pos = find_using_keyword(main)
             .ok_or_else(|| rc_err(198, "mi replace0 requires 'using filename'"))?;
         let fname_raw = strip_quotes(main[using_pos + 5..].trim());
         let mut path = self.resolve_path(fname_raw)?;
@@ -2298,11 +2378,9 @@ impl Interpreter {
                 self.touch_mi_update();
             }
             MiStyle::Flong | MiStyle::Mlong => {
-                let is_mlong = style == MiStyle::Mlong;
                 let mut ds = saved_ds.unwrap();
                 let m_col = ds.column_index("_mi_m")?;
                 let id_col = ds.column_index("_mi_id")?;
-                let miss_col = ds.column_index("_mi_miss")?;
                 for (m_num, upd) in modified_ds {
                     let Some(uid_col) = upd.variable_index("_mi_id") else {
                         continue;
@@ -2334,12 +2412,6 @@ impl Interpreter {
                         let Some(&ur) = upd_by_id.get(&id) else {
                             continue;
                         };
-                        if is_mlong
-                            && mv > 0
-                            && ds.rows[r][miss_col].as_number().unwrap_or(0.0) == 0.0
-                        {
-                            continue;
-                        }
                         for (uc, uv) in upd.variables.iter().enumerate() {
                             if is_mi_system_var(&uv.name) {
                                 continue;

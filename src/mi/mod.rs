@@ -212,7 +212,30 @@ pub fn rubin_combine(
     if m < 2 {
         return Err("mi estimate requires at least 2 imputations".to_string());
     }
+    if u_list.len() != m {
+        return Err(format!(
+            "mi estimate: expected {m} variance matrices, got {}",
+            u_list.len()
+        ));
+    }
     let k = param_names.len();
+    for (idx, q) in q_list.iter().enumerate() {
+        if q.len() != k {
+            return Err(format!(
+                "estimation parameters vary across imputations (m index {}: expected {k}, got {})",
+                idx + 1,
+                q.len()
+            ));
+        }
+    }
+    for (idx, u) in u_list.iter().enumerate() {
+        if u.len() != k || u.iter().any(|row| row.len() != k) {
+            return Err(format!(
+                "estimation variance matrix dimensions vary across imputations (m index {}: expected {k}x{k})",
+                idx + 1
+            ));
+        }
+    }
     let m_f = m as f64;
 
     // Pooled point estimate Q_bar = (1/M) sum Q_m

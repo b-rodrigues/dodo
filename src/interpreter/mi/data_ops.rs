@@ -257,9 +257,7 @@ impl Interpreter {
 
     pub(super) fn exec_mi_add(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest.trim());
-        let using_pos = main
-            .to_ascii_lowercase()
-            .find("using")
+        let using_pos = find_using_keyword(main)
             .ok_or_else(|| rc_err(198, "mi add requires 'using filename'"))?;
         let key_vars = split_names(main[..using_pos].trim());
         if key_vars.is_empty() {
@@ -287,6 +285,14 @@ impl Interpreter {
         }
         self.maybe_auto_update(noupdate, quiet)?;
         let (style, m0, mut completed, ivars, pvars, rvars) = self.unpack_mi_parts()?;
+        for kv in &key_vars {
+            if ivars.contains(kv) || pvars.contains(kv) {
+                return Err(rc_err(
+                    198,
+                    format!("match variable '{kv}' cannot be registered as imputed or passive"),
+                ));
+            }
+        }
         let (u_is_mi, u_m0, u_comps, _, _, _) = self.load_using_mi_parts(fname)?;
         if !u_is_mi {
             return Err(rc_err(119, "using dataset is not mi set"));
@@ -294,11 +300,23 @@ impl Interpreter {
 
         let mut master_keys: HashMap<String, usize> = HashMap::new();
         for r in 0..m0.row_count() {
-            master_keys.insert(Self::key_string(&m0, r, &key_vars)?, r);
+            let k = Self::key_string(&m0, r, &key_vars)?;
+            if master_keys.insert(k.clone(), r).is_some() {
+                return Err(rc_err(
+                    459,
+                    format!("mi add: match variable(s) do not uniquely identify observations in master ({k})"),
+                ));
+            }
         }
         let mut using_keys: HashMap<String, usize> = HashMap::new();
         for r in 0..u_m0.row_count() {
-            using_keys.insert(Self::key_string(&u_m0, r, &key_vars)?, r);
+            let k = Self::key_string(&u_m0, r, &key_vars)?;
+            if using_keys.insert(k.clone(), r).is_some() {
+                return Err(rc_err(
+                    459,
+                    format!("mi add: match variable(s) do not uniquely identify observations in using ({k})"),
+                ));
+            }
         }
         let unmatched_m = master_keys
             .keys()
@@ -377,9 +395,7 @@ impl Interpreter {
 
     pub(super) fn exec_mi_append(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest.trim());
-        let using_pos = main
-            .to_ascii_lowercase()
-            .find("using")
+        let using_pos = find_using_keyword(main)
             .ok_or_else(|| rc_err(198, "mi append requires 'using filename'"))?;
         let fname = main[using_pos + 5..].trim();
         let mut gen_var: Option<String> = None;
@@ -460,14 +476,18 @@ impl Interpreter {
             };
 
         let saved_ds = self.dataset.clone();
-        let new_m0 = append_pair(self, m0.clone(), u_m0.clone())?;
-        let mut new_comps = Vec::with_capacity(m_result);
-        for idx in 0..m_result {
-            let left = m_comps.get(idx).cloned().unwrap_or_else(|| m0.clone());
-            let right = u_comps.get(idx).cloned().unwrap_or_else(|| u_m0.clone());
-            new_comps.push(append_pair(self, left, right)?);
-        }
+        let append_res = (|| -> Result<(Dataset, Vec<Dataset>), String> {
+            let nm0 = append_pair(self, m0.clone(), u_m0.clone())?;
+            let mut ncomps = Vec::with_capacity(m_result);
+            for idx in 0..m_result {
+                let left = m_comps.get(idx).cloned().unwrap_or_else(|| m0.clone());
+                let right = u_comps.get(idx).cloned().unwrap_or_else(|| u_m0.clone());
+                ncomps.push(append_pair(self, left, right)?);
+            }
+            Ok((nm0, ncomps))
+        })();
         self.dataset = saved_ds;
+        let (new_m0, new_comps) = append_res?;
 
         let newvars: Vec<String> = new_m0
             .variables
@@ -494,9 +514,7 @@ impl Interpreter {
     pub(super) fn exec_mi_merge(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest.trim());
         let (mtype, after_mtype) = split_word(main.trim());
-        let using_pos = after_mtype
-            .to_ascii_lowercase()
-            .find("using")
+        let using_pos = find_using_keyword(after_mtype)
             .ok_or_else(|| rc_err(198, "mi merge requires 'using filename'"))?;
         let key_str = after_mtype[..using_pos].trim();
         let fname = after_mtype[using_pos + 5..].trim();
@@ -524,6 +542,18 @@ impl Interpreter {
         let (style, m0, m_comps, mut ivars, mut pvars, mut rvars) = self.unpack_mi_parts()?;
         let (u_is_mi, u_m0, u_comps, u_ivars, u_pvars, u_rvars) =
             self.load_using_mi_parts(fname)?;
+        for kv in split_names(key_str) {
+            if ivars.contains(&kv)
+                || pvars.contains(&kv)
+                || u_ivars.contains(&kv)
+                || u_pvars.contains(&kv)
+            {
+                return Err(rc_err(
+                    198,
+                    format!("merge key variable '{kv}' cannot be registered as imputed or passive"),
+                ));
+            }
+        }
         let n_master = m0.row_count();
         let n_using = u_m0.row_count();
         let m_master = m_comps.len();
@@ -585,14 +615,18 @@ impl Interpreter {
         };
 
         let saved_ds = self.dataset.clone();
-        let new_m0 = merge_pair(self, m0.clone(), u_m0.clone(), quiet)?;
-        let mut new_comps = Vec::with_capacity(m_result);
-        for idx in 0..m_result {
-            let left = m_comps.get(idx).cloned().unwrap_or_else(|| m0.clone());
-            let right = u_comps.get(idx).cloned().unwrap_or_else(|| u_m0.clone());
-            new_comps.push(merge_pair(self, left, right, true)?);
-        }
+        let merge_res = (|| -> Result<(Dataset, Vec<Dataset>), String> {
+            let nm0 = merge_pair(self, m0.clone(), u_m0.clone(), quiet)?;
+            let mut ncomps = Vec::with_capacity(m_result);
+            for idx in 0..m_result {
+                let left = m_comps.get(idx).cloned().unwrap_or_else(|| m0.clone());
+                let right = u_comps.get(idx).cloned().unwrap_or_else(|| u_m0.clone());
+                ncomps.push(merge_pair(self, left, right, true)?);
+            }
+            Ok((nm0, ncomps))
+        })();
         self.dataset = saved_ds;
+        let (new_m0, new_comps) = merge_res?;
 
         let n_result = new_m0.row_count();
         let newvars: Vec<String> = new_m0
@@ -713,6 +747,38 @@ impl Interpreter {
         } else {
             format!("reshape {main}, {}", pass_opts.join(" "))
         };
+        let j_var = pass_opts.iter().find_map(|o| parse_paren_option(o, &["j"]));
+        let old_var_names: std::collections::HashSet<String> =
+            m0.variables.iter().map(|v| v.name.clone()).collect();
+        let format_j_vals = |ds: &Dataset, jv: &str| -> Vec<String> {
+            let Some(jc) = ds.variable_index(jv) else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            for row in &ds.rows {
+                let s = match &row[jc] {
+                    Cell::Number(x) => {
+                        if (x.fract()).abs() < 1e-12 && x.is_finite() {
+                            format!("{}", *x as i64)
+                        } else {
+                            format!("{x}")
+                        }
+                    }
+                    Cell::String(st) => st.clone(),
+                    _ => continue,
+                };
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+            out
+        };
+        let j_vals_wide = j_var
+            .as_deref()
+            .filter(|_| dir_lc == "wide")
+            .map(|jv| format_j_vals(&m0, jv))
+            .unwrap_or_default();
+
         let saved_ds = self.dataset.clone();
         self.dataset = Some(m0);
         if let Err(e) = self.exec_command(&reshape_cmd, quiet) {
@@ -731,32 +797,52 @@ impl Interpreter {
         }
         self.dataset = saved_ds;
 
-        // Remap variable registrations for reshaped stub variables
+        let new_var_names: std::collections::HashSet<String> =
+            new_m0.variables.iter().map(|v| v.name.clone()).collect();
+        let j_vals_long = j_var
+            .as_deref()
+            .filter(|_| dir_lc == "long")
+            .map(|jv| format_j_vals(&new_m0, jv))
+            .unwrap_or_default();
+
+        // Remap variable registrations for reshaped stub variables using exact j-value suffixes
         if dir_lc == "wide" {
             for stub in &stubs {
-                let target_names: Vec<String> = new_m0
-                    .variables
+                let base_name = stub.replace('@', "");
+                let target_names: Vec<String> = j_vals_wide
                     .iter()
-                    .filter(|v| v.name.starts_with(stub) && v.name != *stub)
-                    .map(|v| v.name.clone())
+                    .map(|jv| {
+                        if stub.contains('@') {
+                            stub.replace('@', jv)
+                        } else {
+                            format!("{stub}{jv}")
+                        }
+                    })
+                    .filter(|cand| new_var_names.contains(cand) && !old_var_names.contains(cand))
                     .collect();
-                if ivars.contains(stub) {
-                    ivars.retain(|x| x != stub);
+                if ivars.contains(&base_name) {
+                    ivars.retain(|x| x != &base_name);
                     for tn in target_names {
+                        pvars.retain(|x| x != &tn);
+                        rvars.retain(|x| x != &tn);
                         if !ivars.contains(&tn) {
                             ivars.push(tn);
                         }
                     }
-                } else if pvars.contains(stub) {
-                    pvars.retain(|x| x != stub);
+                } else if pvars.contains(&base_name) {
+                    pvars.retain(|x| x != &base_name);
                     for tn in target_names {
+                        ivars.retain(|x| x != &tn);
+                        rvars.retain(|x| x != &tn);
                         if !pvars.contains(&tn) {
                             pvars.push(tn);
                         }
                     }
-                } else if rvars.contains(stub) {
-                    rvars.retain(|x| x != stub);
+                } else if rvars.contains(&base_name) {
+                    rvars.retain(|x| x != &base_name);
                     for tn in target_names {
+                        ivars.retain(|x| x != &tn);
+                        pvars.retain(|x| x != &tn);
                         if !rvars.contains(&tn) {
                             rvars.push(tn);
                         }
@@ -765,23 +851,38 @@ impl Interpreter {
             }
         } else if dir_lc == "long" {
             for stub in &stubs {
-                let any_i = ivars.iter().any(|x| x.starts_with(stub) && x != stub);
-                let any_p = pvars.iter().any(|x| x.starts_with(stub) && x != stub);
-                let any_r = rvars.iter().any(|x| x.starts_with(stub) && x != stub);
+                let base_name = stub.replace('@', "");
+                let src_names: Vec<String> = j_vals_long
+                    .iter()
+                    .map(|jv| {
+                        if stub.contains('@') {
+                            stub.replace('@', jv)
+                        } else {
+                            format!("{stub}{jv}")
+                        }
+                    })
+                    .filter(|cand| old_var_names.contains(cand) && !new_var_names.contains(cand))
+                    .collect();
+                let any_i = src_names.iter().any(|x| ivars.contains(x));
+                let any_p = src_names.iter().any(|x| pvars.contains(x));
+                let any_r = src_names.iter().any(|x| rvars.contains(x));
                 if any_i {
-                    ivars.retain(|x| !(x.starts_with(stub) && x != stub));
-                    if !ivars.contains(stub) {
-                        ivars.push(stub.clone());
+                    ivars.retain(|x| !src_names.contains(x));
+                    pvars.retain(|x| !src_names.contains(x));
+                    rvars.retain(|x| !src_names.contains(x));
+                    if !ivars.contains(&base_name) {
+                        ivars.push(base_name);
                     }
                 } else if any_p {
-                    pvars.retain(|x| !(x.starts_with(stub) && x != stub));
-                    if !pvars.contains(stub) {
-                        pvars.push(stub.clone());
+                    pvars.retain(|x| !src_names.contains(x));
+                    rvars.retain(|x| !src_names.contains(x));
+                    if !pvars.contains(&base_name) {
+                        pvars.push(base_name);
                     }
                 } else if any_r {
-                    rvars.retain(|x| !(x.starts_with(stub) && x != stub));
-                    if !rvars.contains(stub) {
-                        rvars.push(stub.clone());
+                    rvars.retain(|x| !src_names.contains(x));
+                    if !rvars.contains(&base_name) {
+                        rvars.push(base_name);
                     }
                 }
             }

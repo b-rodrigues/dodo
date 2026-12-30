@@ -6107,10 +6107,16 @@ impl Interpreter {
         if !self.frames.contains_key(target) {
             return Err(format!("frame {target} not found"));
         }
+        self.sync_mi_chars();
         let current_ds = self.dataset.take();
         self.frames.insert(self.current_frame.clone(), current_ds);
         self.dataset = self.frames.remove(target).unwrap_or(None);
         self.current_frame = target.to_string();
+        if let Some(ds) = self.dataset.clone() {
+            self.hydrate_mi_from_characteristics(&ds);
+        } else {
+            self.mi.reset();
+        }
         Ok(())
     }
 

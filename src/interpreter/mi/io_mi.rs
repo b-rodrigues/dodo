@@ -493,16 +493,6 @@ impl Interpreter {
             .dataset
             .clone()
             .ok_or_else(|| "no data in memory".to_string())?;
-        // Detect imputed variables from *if / *IF suffix
-        let mut ivars = Vec::new();
-        let mut m0 = raw0.clone();
-        for v in &raw0.variables {
-            if let Some(base) = v.name.strip_suffix(&if_suf) {
-                if !base.is_empty() && !id_vars.contains(&v.name) {
-                    ivars.push(base.to_string());
-                }
-            }
-        }
         let id_key = |d: &Dataset, r: usize| -> Result<String, String> {
             let mut parts = Vec::new();
             for v in &id_vars {
@@ -518,6 +508,22 @@ impl Interpreter {
                 p.set_extension("dta");
             }
             loaded_subs.push(Dataset::from_dta(&p)?);
+        }
+        // Detect imputed variables from *if / *IF suffix only when <base><mi_suf> exists in using subfiles
+        let mut ivars = Vec::new();
+        let mut m0 = raw0.clone();
+        for v in &raw0.variables {
+            if let Some(base) = v.name.strip_suffix(&if_suf) {
+                if !base.is_empty() && !id_vars.contains(&v.name) {
+                    let mi_name = format!("{base}{mi_suf}");
+                    let exists_in_using = loaded_subs
+                        .first()
+                        .is_some_and(|sub| sub.variable_index(&mi_name).is_some());
+                    if exists_in_using {
+                        ivars.push(base.to_string());
+                    }
+                }
+            }
         }
         // Build m=0 with base ivars populated from first sub where observed, . where impcode, .a where nacode
         for base in &ivars {
@@ -691,13 +697,16 @@ impl Interpreter {
         }
         let n0 = m0.row_count();
         let seqn: Vec<Cell> = (1..=n0).map(|i| Cell::Number(i as f64)).collect();
+        let has_seqn_m0 = m0.variable_index(seqn_name).is_some();
         // Build stub.dta (m=0)
         let mut out0 = m0.clone();
         out0.variables.clear();
         out0.rows = vec![Vec::new(); n0];
         out0.characteristics.clear();
         out0.sort_order.clear();
-        out0.add_variable(seqn_name.to_string(), VariableType::Long, seqn.clone())?;
+        if !has_seqn_m0 {
+            out0.add_variable(seqn_name.to_string(), VariableType::Long, seqn.clone())?;
+        }
         for (c, v) in m0.variables.iter().enumerate() {
             if exp_vars.contains(&v.name) {
                 let flags: Vec<Cell> = m0
@@ -725,12 +734,15 @@ impl Interpreter {
         for (m_idx, cm) in completed.iter().enumerate() {
             let m_num = m_idx + 1;
             let p = self.cwd.join(format!("{stub}{m_num}.dta"));
+            let has_seqn_cm = cm.variable_index(seqn_name).is_some();
             let mut outm = cm.clone();
             outm.variables.clear();
             outm.rows = vec![Vec::new(); cm.row_count()];
             outm.characteristics.clear();
             outm.sort_order.clear();
-            outm.add_variable(seqn_name.to_string(), VariableType::Long, seqn.clone())?;
+            if !has_seqn_cm {
+                outm.add_variable(seqn_name.to_string(), VariableType::Long, seqn.clone())?;
+            }
             for (c, v) in cm.variables.iter().enumerate() {
                 let nm = if exp_vars.contains(&v.name) {
                     format!("{}{mi_suf}", v.name)
