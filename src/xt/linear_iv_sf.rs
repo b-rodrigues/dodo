@@ -9,8 +9,8 @@ use crate::regression::{
     chi2_sf, f_sf, ln_normal_cdf, normal_cdf, sandwich_matrix,
 };
 use crate::xt::linear::{
-    corr_sq, diag_sqrt, group_indices, group_size_stats, invert_or_pinv, mat_mul,
-    mat_vec, ols_with_omitted, pinv_symmetric, scale_mat, wald_zero_subset,
+    are_keys_nested, corr_sq, diag_sqrt, group_indices, group_size_stats, invert_or_pinv,
+    mat_mul, mat_vec, ols_with_omitted, pinv_symmetric, scale_mat, wald_zero_subset,
     xtx_matrix,
 };
 use crate::xt::{maximize_bfgs, oim_vcov, PanelKey};
@@ -232,11 +232,12 @@ pub fn fit_xtivreg_engine(
     robust: bool,
     small: bool,
     cluster_keys: Option<&[PanelKey]>,
+    noconstant: bool,
 ) -> Result<XtivregOutput, String> {
     let n = y.len();
     let k = z_reg.first().map_or(0, Vec::len);
     let m = x_inst.first().map_or(0, Vec::len);
-    let p = k + 1;
+    let p = k + usize::from(!noconstant);
     let groups = group_indices(panel_keys);
     let (n_g, g_min, g_avg, g_max, _) = group_size_stats(&groups);
     if n <= p || n_g == 0 {
@@ -381,27 +382,76 @@ pub fn fit_xtivreg_engine(
                 compute_fe();
             let df_a = n_g.saturating_sub(1);
             let df_rz = n.saturating_sub(df_a + rank);
+            let s2_e = rss_w / (df_rz.max(1) as f64);
             let n_clust = if let Some(ckeys) = cluster_keys {
-                let mut z_hat_full = vec![vec![0.0; p]; n];
-                for i in 0..n {
-                    for j in 0..k {
-                        z_hat_full[i][j] = z_dm[i][j];
-                    }
-                    z_hat_full[i][k] = 1.0;
+                if !are_keys_nested(panel_keys, ckeys) {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        "panels are not nested within clusters",
+                    ));
+                }
+                let c_groups = crate::xt::linear::group_indices(ckeys);
+                let n_c = c_groups.len();
+                if n_c < 2 {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        "insufficient clusters to compute cluster-robust VCE",
+                    ));
                 }
                 let res_w: Vec<f64> = (0..n)
                     .map(|i| y_dm[i] - z_dm[i].iter().zip(&coefs[..k]).map(|(a, b)| a * b).sum::<f64>())
                     .collect();
-                let mut bread = vec![vec![0.0; p]; p];
-                let s2 = rss_w / (df_rz.max(1) as f64);
-                for a in 0..p {
-                    for b in 0..p {
-                        bread[a][b] = vcov[a][b] / s2.max(1e-30);
+                let mut bread_b = vec![vec![0.0; k]; k];
+                for a in 0..k {
+                    for b in 0..k {
+                        bread_b[a][b] = vcov[a][b] / s2_e.max(1e-30);
                     }
                 }
-                let (v, g) = cluster_sandwich_2sls(&z_hat_full, &res_w, ckeys, &bread, 1.0);
-                vcov = v;
-                Some(g)
+                let mut meat_b = vec![vec![0.0; k]; k];
+                for (_, idxs) in &c_groups {
+                    let mut sc = vec![0.0; k];
+                    for &i in idxs {
+                        let e = res_w[i];
+                        for j in 0..k {
+                            if !omitted[j] {
+                                sc[j] += z_hat_w[i][j] * e;
+                            }
+                        }
+                    }
+                    for a in 0..k {
+                        for b in 0..k {
+                            meat_b[a][b] += sc[a] * sc[b];
+                        }
+                    }
+                }
+                let k_act = (0..k).filter(|&j| !omitted[j]).count();
+                let dof_scale = if small && n > n_g + k_act {
+                    ((n_c as f64) / ((n_c - 1) as f64))
+                        * (((n - 1) as f64) / ((n - k_act - 1) as f64))
+                } else {
+                    (n_c as f64) / ((n_c - 1) as f64)
+                };
+                let v_b = crate::regression::sandwich_matrix(&bread_b, &meat_b, dof_scale);
+                let mut v_full = vec![vec![0.0; p]; p];
+                for a in 0..k {
+                    for b in 0..k {
+                        v_full[a][b] = v_b[a][b];
+                    }
+                }
+                let mut vz = vec![0.0; k];
+                for a in 0..k {
+                    let mut s = 0.0;
+                    for b in 0..k {
+                        s += v_b[a][b] * z_grand[b];
+                    }
+                    vz[a] = s;
+                    v_full[a][k] = -s;
+                    v_full[k][a] = -s;
+                }
+                let z_vz: f64 = z_grand.iter().zip(&vz).map(|(z, v)| z * v).sum();
+                v_full[k][k] = z_vz;
+                vcov = v_full;
+                Some(n_c)
             } else {
                 None
             };
@@ -416,9 +466,15 @@ pub fn fit_xtivreg_engine(
             };
             let slopes: Vec<usize> = (0..k).filter(|&j| !omitted[j]).collect();
             let df_m = slopes.len();
-            // Stata xtivreg, fe reports Wald chi2 = b_full' V_full^{-1} b_full over all p coeffs (including _cons) with df_m = k.
-            let all_idx: Vec<usize> = (0..p).filter(|&j| !omitted[j]).collect();
-            let (chi2, _, _) = wald_zero_subset(&coefs, &vcov, &all_idx);
+            // For cluster VCE the (k+1)x(k+1) matrix is singular (_cons is a linear
+            // combination of slopes), so test only active slope indices. With
+            // conventional VCE, Stata's xtivreg, fe Wald chi2 includes _cons.
+            let wald_idx: Vec<usize> = if cluster_keys.is_some() {
+                slopes.clone()
+            } else {
+                (0..p).filter(|&j| j >= k || !omitted[j]).collect()
+            };
+            let (chi2, _, _) = wald_zero_subset(&coefs, &vcov, &wald_idx);
             let chi2_p = chi2_sf(chi2, df_m as f64);
             // Wooldridge (1990) F test that all u_i = 0:
             // Compare restricted 2nd-stage RSS (regressing y on [Z_hat_within + Z_bar, 1]) against within 2nd-stage RSS.
@@ -695,10 +751,12 @@ pub fn fit_xtivreg_engine(
             let mut x_fd = Vec::with_capacity(n);
             for i in 0..n {
                 let mut zr = z_reg[i].clone();
-                zr.push(1.0);
-                z_fd.push(zr);
                 let mut xr = x_inst[i].clone();
-                xr.push(1.0);
+                if !noconstant {
+                    zr.push(1.0);
+                    xr.push(1.0);
+                }
+                z_fd.push(zr);
                 x_fd.push(xr);
             }
             let (coefs, bread, omitted, rank, res, z_hat_fd) =
@@ -813,18 +871,58 @@ pub fn fit_xthtaylor_engine(
     z2: &[Vec<f64>], // TI endogenous (n × g2)
     panel_keys: &[PanelKey],
     amacurdy: bool,
+    time_vals: Option<&[f64]>,
 ) -> Result<XthtaylorOutput, String> {
     let n = y.len();
     let k1 = x1.first().map_or(0, Vec::len);
     let k2 = x2.first().map_or(0, Vec::len);
     let g1 = z1.first().map_or(0, Vec::len);
     let g2 = z2.first().map_or(0, Vec::len);
+    if g2 == 0 && k2 == 0 {
+        return Err(crate::errors::rc_err(
+            198,
+            "endog() required; no endogenous variables specified",
+        ));
+    }
+    if k1 < g2 {
+        return Err(crate::errors::rc_err(
+            481,
+            "model not identified; number of time-varying exogenous variables must be at least the number of time-invariant endogenous variables",
+        ));
+    }
     let k_all = k1 + k2 + g1 + g2;
     let p = k_all + 1;
-    let groups = group_indices(panel_keys);
+    let mut groups = group_indices(panel_keys);
     let (n_g, g_min, g_avg, g_max, t_con) = group_size_stats(&groups);
-    if amacurdy && !t_con {
-        return Err("amacurdy requires balanced panels".to_string());
+    if amacurdy {
+        let Some(tvals) = time_vals else {
+            return Err(crate::errors::rc_err(
+                459,
+                "time variable required for option amacurdy; use xtset",
+            ));
+        };
+        let first_len = groups[0].1.len();
+        let mut ref_times: Option<Vec<f64>> = None;
+        for (_, g) in &mut groups {
+            if g.len() != first_len {
+                return Err(crate::errors::rc_err(
+                    498,
+                    "amacurdy requires balanced panels",
+                ));
+            }
+            g.sort_by(|&a, &b| tvals[a].total_cmp(&tvals[b]));
+            let cur_t: Vec<f64> = g.iter().map(|&i| tvals[i]).collect();
+            if let Some(ref rt) = ref_times {
+                if cur_t.iter().zip(rt).any(|(a, b)| (a - b).abs() > 1e-9) {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        "amacurdy requires common time periods across panels",
+                    ));
+                }
+            } else {
+                ref_times = Some(cur_t);
+            }
+        }
     }
     let t_bar = (n_g as f64) / groups.iter().map(|(_, g)| 1.0 / (g.len() as f64)).sum::<f64>();
 
@@ -1072,19 +1170,27 @@ pub struct XtfrontierOutput {
 
 pub fn fit_xtfrontier_engine(
     y: &[f64],
-    x: &[Vec<f64>], // NO constant (added internally)
+    x: &[Vec<f64>], // NO constant (added internally unless noconstant)
     panel_keys: &[PanelKey],
     time_vals: Option<&[f64]>,
     is_tvd: bool,
     is_cost: bool,
     eta_zero_constrained: bool,
+    noconstant: bool,
 ) -> Result<XtfrontierOutput, String> {
     let n = y.len();
-    let k = x.first().map_or(0, Vec::len);
-    let p_b = k + 1; // beta + cons
+    let k_full = x.first().map_or(0, Vec::len);
     let s = if is_cost { -1.0 } else { 1.0 };
     let groups = group_indices(panel_keys);
     let (n_g, g_min, g_avg, g_max, t_con) = group_size_stats(&groups);
+    if is_tvd && (time_vals.is_none() || time_vals.unwrap().iter().any(|t| !t.is_finite())) {
+        return Err(crate::errors::rc_err(
+            459,
+            "must specify panelvar and timevar; use xtset",
+        ));
+    }
+    let cons_flag = usize::from(!noconstant);
+    let p_b = k_full + cons_flag; // beta + optional cons
 
     // Precompute t_i - T_i per panel for tvd
     let mut dt_vec = vec![0.0; n];
@@ -1099,37 +1205,59 @@ pub fn fit_xtfrontier_engine(
         }
     }
 
-    // OLS starting values
+    // Detect collinear regressor columns left-to-right before BFGS.
     let mut x_c = Vec::with_capacity(n);
     for row in x {
         let mut r = row.clone();
-        r.push(1.0);
+        if !noconstant {
+            r.push(1.0);
+        }
         x_c.push(r);
     }
-    let (b0, _, _, _) = ols_with_omitted(&x_c, y, None);
+    let (b0_full, _, om_c, _) = ols_with_omitted(&x_c, y, None);
+    let active_cols: Vec<usize> = (0..k_full).filter(|&j| !om_c[j]).collect();
+    let k = active_cols.len();
+    let xw: Vec<Vec<f64>> = x
+        .iter()
+        .map(|r| active_cols.iter().map(|&j| r[j]).collect())
+        .collect();
+    let pw = k + cons_flag;
+    let b0: Vec<f64> = if k == k_full {
+        b0_full[..p_b].to_vec()
+    } else {
+        let mut xc = Vec::with_capacity(n);
+        for row in &xw {
+            let mut r = row.clone();
+            if !noconstant {
+                r.push(1.0);
+            }
+            xc.push(r);
+        }
+        ols_with_omitted(&xc, y, None).0
+    };
     let rss0: f64 = (0..n)
-        .map(|i| (y[i] - x_c[i].iter().zip(&b0).map(|(a, b)| a * b).sum::<f64>()).powi(2))
+        .map(|i| (y[i] - xw[i].iter().zip(&b0).map(|(a, b)| a * b).sum::<f64>()).powi(2))
         .sum();
     let s2_0 = (rss0 / (n as f64)).max(0.05);
 
     // Free parameter vector:
-    //   [beta (0..k), cons (k), lnsigma2 (k+1), lgtgamma (k+2), mu (k+3) (, eta (k+4))]
+    //   [beta_w (0..k), (cons), lnsigma2, lgtgamma, mu (, eta)]
     let fit_eta = is_tvd && !eta_zero_constrained;
-    let d_free = p_b + 3 + if fit_eta { 1 } else { 0 };
+    let d_free = pw + 3 + if fit_eta { 1 } else { 0 };
     let mut init = vec![0.0; d_free];
-    init[..p_b].copy_from_slice(&b0[..p_b]);
-    init[p_b] = (s2_0 * 2.0).ln();
-    init[p_b + 1] = 0.0; // gamma = 0.5
-    init[p_b + 2] = 0.0; // mu = 0
+    init[..pw].copy_from_slice(&b0[..pw]);
+    init[pw] = (s2_0 * 2.0).ln();
+    init[pw + 1] = 0.0; // gamma = 0.5
+    init[pw + 2] = 0.0; // mu = 0
     if fit_eta {
-        init[p_b + 3] = 0.0;
+        init[pw + 3] = 0.0;
     }
 
     let neg_sf_ll = |theta: &[f64]| -> f64 {
-        let lns2 = theta[p_b].clamp(-12.0, 12.0);
-        let lgtg = theta[p_b + 1].clamp(-12.0, 12.0);
-        let mu = theta[p_b + 2];
-        let eta = if fit_eta { theta[p_b + 3].clamp(-2.0, 2.0) } else { 0.0 };
+        let lns2 = theta[pw].clamp(-12.0, 12.0);
+        let lgtg = theta[pw + 1].clamp(-12.0, 12.0);
+        let mu = theta[pw + 2];
+        let eta = if fit_eta { theta[pw + 3] } else { 0.0 };
         let sigma2 = lns2.exp();
         let gamma = 1.0 / (1.0 + (-lgtg).exp());
         let one_m_g = (1.0 - gamma).max(1e-12);
@@ -1146,13 +1274,17 @@ pub fn fit_xtfrontier_engine(
             let mut sum_eta_e = 0.0;
             let mut sum_e2 = 0.0;
             for &i in g {
-                let mut xb = theta[k];
-                let row = &x[i];
+                let mut xb = if noconstant { 0.0 } else { theta[k] };
+                let row = &xw[i];
                 for j in 0..k {
                     xb += row[j] * theta[j];
                 }
                 let e = y[i] - xb;
-                let eta_it = if fit_eta { (-eta * dt_vec[i]).exp() } else { 1.0 };
+                let eta_it = if fit_eta {
+                    (-eta * dt_vec[i]).clamp(-500.0, 500.0).exp()
+                } else {
+                    1.0
+                };
                 sum_eta2 += eta_it * eta_it;
                 sum_eta_e += eta_it * e;
                 sum_e2 += e * e;
@@ -1172,8 +1304,8 @@ pub fn fit_xtfrontier_engine(
     let (mut theta_hat, mut ll, mut n_iters) = maximize_bfgs(&neg_sf_ll, &init, 250, 1e-9);
     // Try a second start with larger variance if optimization looks flat
     let mut init2 = init.clone();
-    init2[p_b] = (s2_0 * 3.0).ln();
-    init2[p_b + 1] = 1.0;
+    init2[pw] = (s2_0 * 3.0).ln();
+    init2[pw + 1] = 1.0;
     let (th2, ll2, iters2) = maximize_bfgs(&neg_sf_ll, &init2, 250, 1e-9);
     if ll2.is_finite() && (!ll.is_finite() || ll2 > ll) {
         theta_hat = th2;
@@ -1185,37 +1317,50 @@ pub fn fit_xtfrontier_engine(
     let vcov_free = oim_vcov(&neg_sf_ll, &theta_hat);
     let ses_free = diag_sqrt(&vcov_free);
 
-    // Pack output vector in Stata's display/storage order: [beta, cons, lnsigma2, lgtgamma, mu (, eta)]
-    let (coefs, ses, vcov, omitted) = if is_tvd && eta_zero_constrained {
-        let d_full = p_b + 4;
-        let mut c = theta_hat.clone();
-        c.push(0.0);
-        let mut se_f = ses_free.clone();
-        se_f.push(0.0);
-        let mut v = vec![vec![0.0; d_full]; d_full];
-        for a in 0..d_free {
-            for b in 0..d_free {
-                v[a][b] = vcov_free[a][b];
-            }
+    // Pack output vector in Stata's display/storage order: [beta, (cons), lnsigma2, lgtgamma, mu (, eta)]
+    let d_full = k_full + cons_flag + 3 + usize::from(is_tvd);
+    let aux_off_full = k_full + cons_flag;
+    let mut free_to_full: Vec<(usize, usize)> = Vec::new();
+    for (a, &j) in active_cols.iter().enumerate() {
+        free_to_full.push((a, j));
+    }
+    if !noconstant {
+        free_to_full.push((k, k_full));
+    }
+    for a in 0..(3 + usize::from(fit_eta)) {
+        free_to_full.push((pw + a, aux_off_full + a));
+    }
+    let mut coefs = vec![0.0; d_full];
+    let mut ses = vec![0.0; d_full];
+    let mut vcov = vec![vec![0.0; d_full]; d_full];
+    let mut omitted = vec![false; d_full];
+    for j in 0..k_full {
+        if om_c[j] {
+            omitted[j] = true;
         }
-        let mut om = vec![false; d_full];
-        om[d_free] = true;
-        (c, se_f, v, om)
-    } else {
-        (theta_hat.clone(), ses_free.clone(), vcov_free.clone(), vec![false; d_free])
-    };
+    }
+    for &(a, fa) in &free_to_full {
+        coefs[fa] = theta_hat[a];
+        ses[fa] = ses_free[a];
+        for &(b, fb) in &free_to_full {
+            vcov[fa][fb] = vcov_free[a][b];
+        }
+    }
+    if is_tvd && eta_zero_constrained {
+        omitted[d_full - 1] = true;
+    }
 
     // Transform lnsigma2, lgtgamma -> sigma2, gamma, sigma_u2, sigma_v2 with delta-method SEs
-    let lns2 = theta_hat[p_b];
-    let lgtg = theta_hat[p_b + 1];
+    let lns2 = theta_hat[pw];
+    let lgtg = theta_hat[pw + 1];
     let sigma2 = lns2.exp();
     let gamma = 1.0 / (1.0 + (-lgtg).exp());
     let dg = gamma * (1.0 - gamma);
     let sigma_u2 = gamma * sigma2;
     let sigma_v2 = (1.0 - gamma) * sigma2;
-    let v_ll = vcov_free[p_b][p_b];
-    let v_gg = vcov_free[p_b + 1][p_b + 1];
-    let v_lg = vcov_free[p_b][p_b + 1];
+    let v_ll = vcov_free[pw][pw];
+    let v_gg = vcov_free[pw + 1][pw + 1];
+    let v_lg = vcov_free[pw][pw + 1];
     let se_sigma2 = (sigma2 * sigma2 * v_ll).max(0.0).sqrt();
     let se_gamma = (dg * dg * v_gg).max(0.0).sqrt();
     let se_sigma_u2 = (sigma_u2 * sigma_u2 * v_ll
@@ -1229,7 +1374,7 @@ pub fn fit_xtfrontier_engine(
         .max(0.0)
         .sqrt();
 
-    let slopes: Vec<usize> = (0..k).collect();
+    let slopes: Vec<usize> = (0..k_full).filter(|&j| !omitted[j]).collect();
     let (chi2, df_m, p_val) = wald_zero_subset(&coefs, &vcov, &slopes);
     let _ = (mat_mul, mat_vec, pinv_symmetric, normal_cdf);
 
@@ -1286,48 +1431,128 @@ pub fn xtfrontier_predict_ume(
     let mut u_out = vec![f64::NAN; n];
     let mut m_out = vec![f64::NAN; n];
     let mut te_out = vec![f64::NAN; n];
+
+    let mut dt_vec = vec![0.0; n];
+    if is_tvd {
+        if let Some(tvs) = time_vals {
+            for (_, g) in &groups {
+                let t_max = g
+                    .iter()
+                    .map(|&i| tvs[i])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                for &i in g {
+                    dt_vec[i] = tvs[i] - t_max;
+                }
+            }
+        }
+    }
+
+    let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
     for (_, g) in &groups {
-        let t_max = if is_tvd {
-            time_vals
-                .map(|tv| g.iter().map(|&i| tv[i]).fold(f64::NEG_INFINITY, f64::max))
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        let mut sum_ee = 0.0;
-        let mut sum_e2 = 0.0;
-        let mut eta_vec = Vec::with_capacity(g.len());
+        let mut sum_eta_e = 0.0;
+        let mut sum_eta2 = 0.0;
+        let mut etas = Vec::with_capacity(g.len());
         for &i in g {
-            let xb: f64 = x[i].iter().zip(beta).map(|(a, b)| a * b).sum::<f64>() + cons;
-            let eps = s * (y[i] - xb);
             let eta_it = if is_tvd {
-                let t = time_vals.map_or(0.0, |tv| tv[i]);
-                (-eta * (t - t_max)).exp()
+                (-eta * dt_vec[i]).clamp(-500.0, 500.0).exp()
             } else {
                 1.0
             };
-            eta_vec.push(eta_it);
-            sum_ee += eta_it * eps;
-            sum_e2 += eta_it * eta_it;
+            let xb: f64 = cons + x[i].iter().zip(beta).map(|(xv, bv)| xv * bv).sum::<f64>();
+            let e_it = y[i] - xb;
+            sum_eta_e += eta_it * e_it;
+            sum_eta2 += eta_it * eta_it;
+            etas.push((i, eta_it));
         }
-        let denom = sigma_v2 + sum_e2 * sigma_u2;
-        if denom <= 0.0 {
-            continue;
-        }
-        let mu_t = (mu * sigma_v2 - sum_ee * sigma_u2) / denom;
-        let sig_t = ((sigma_v2 * sigma_u2) / denom).sqrt();
-        let z = -mu_t / sig_t;
-        let log_sf_z = ln_normal_cdf(-z);
-        let mills = ((-0.5 * z * z - 0.5 * (2.0 * std::f64::consts::PI).ln()) - log_sf_z).exp();
-        let u_base = mu_t + sig_t * mills;
-        let m_base = mu_t.max(0.0);
-        for (&i, &eta_it) in g.iter().zip(&eta_vec) {
-            u_out[i] = eta_it * u_base;
-            m_out[i] = eta_it * m_base;
-            let log_sf_num = ln_normal_cdf(-(eta_it * sig_t + z));
-            let te_log = (log_sf_num - log_sf_z) - eta_it * mu_t + 0.5 * eta_it * eta_it * sig_t * sig_t;
-            te_out[i] = te_log.exp();
+        let denom = (sigma_v2 + sigma_u2 * sum_eta2).max(1e-300);
+        let mu_star = (mu * sigma_v2 - s * sigma_u2 * sum_eta_e) / denom;
+        let sig_star = (sigma_u2 * sigma_v2 / denom).max(1e-300).sqrt();
+        let z_star = mu_star / sig_star;
+        let ln_phi_z = ln_normal_cdf(z_star);
+        let mill_z = (-0.5 * z_star * z_star - ln_phi_z).exp() * inv_sqrt_2pi;
+        let e_ui = mu_star + sig_star * mill_z;
+        let m_ui = mu_star.max(0.0);
+
+        for (i, eta_it) in etas {
+            u_out[i] = eta_it * e_ui;
+            m_out[i] = eta_it * m_ui;
+            // E[exp(-s * eta_it * u_i) | e_i] where s = +1 (production) or s = -1 (cost)
+            let z_shift = z_star - s * eta_it * sig_star;
+            let ln_phi_shift = ln_normal_cdf(z_shift);
+            let ln_te = ln_phi_shift - ln_phi_z - s * eta_it * mu_star
+                + 0.5 * (eta_it * sig_star).powi(2);
+            te_out[i] = ln_te.exp();
         }
     }
     (u_out, m_out, te_out)
+}
+
+#[cfg(test)]
+mod pr2_tests {
+    use super::*;
+    use crate::xt::PanelKey;
+
+    #[test]
+    fn xtfrontier_cost_te_exceeds_unity_and_inverts_production_sign() {
+        let pkeys = vec![
+            PanelKey::from_num(1.0).unwrap(),
+            PanelKey::from_num(1.0).unwrap(),
+            PanelKey::from_num(2.0).unwrap(),
+            PanelKey::from_num(2.0).unwrap(),
+        ];
+        let x = vec![vec![1.0], vec![2.0], vec![1.5], vec![2.5]];
+        let y_prod = vec![1.1, 1.6, 1.65, 2.15];
+        let y_cost = vec![1.9, 2.4, 1.85, 2.35];
+
+        let (u_p, _, te_p) = xtfrontier_predict_ume(
+            &y_prod, &x, &pkeys, None, &[0.5], 1.0, 0.25, 0.04, 0.2, 0.0, false, false,
+        );
+        let (u_c, _, te_c) = xtfrontier_predict_ume(
+            &y_cost, &x, &pkeys, None, &[0.5], 1.0, 0.25, 0.04, 0.2, 0.0, false, true,
+        );
+        for i in 0..4 {
+            assert!((u_p[i] - u_c[i]).abs() < 1e-12, "u mismatch at {i}: {} vs {}", u_p[i], u_c[i]);
+            assert!(te_p[i] > 0.0 && te_p[i] < 1.0, "prod te = {}", te_p[i]);
+            assert!(te_c[i] > 1.0, "cost te = {}", te_c[i]);
+        }
+    }
+
+    #[test]
+    fn xtivreg_fe_cluster_wald_chi2_is_nonzero_and_uses_projected_endog() {
+        let mut y = Vec::new();
+        let mut z_reg = Vec::new();
+        let mut x_inst = Vec::new();
+        let mut pkeys = Vec::new();
+        let mut ckeys = Vec::new();
+        for p in 0..6 {
+            let c = (p / 2) as f64;
+            for t in 0..4 {
+                let iv = ((p * 7 + t * 3) % 5) as f64 - 2.0 + 0.3 * (t as f64);
+                let ex = (t as f64) * 0.5 - 0.1 * (p as f64);
+                let u_endog = 0.4 * (((p + t) % 3) as f64 - 1.0);
+                let endog = 0.8 * iv + 0.3 * ex + u_endog;
+                let y_it = (p as f64) + 1.5 * endog - 0.7 * ex + 0.5 * u_endog;
+                y.push(y_it);
+                z_reg.push(vec![endog, ex]);
+                x_inst.push(vec![ex, iv]);
+                pkeys.push(PanelKey::from_num(p as f64).unwrap());
+                ckeys.push(PanelKey::from_num(c).unwrap());
+            }
+        }
+        let res = fit_xtivreg_engine(
+            &y,
+            &z_reg,
+            &x_inst,
+            &pkeys,
+            XtivregModel::Fe,
+            false,
+            true,
+            false,
+            Some(&ckeys),
+            false,
+        )
+        .expect("xtivreg fe cluster");
+        assert_eq!(res.df_m, 2);
+        assert!(res.chi2 > 10.0, "expected nonzero slope Wald chi2, got {}", res.chi2);
+    }
 }

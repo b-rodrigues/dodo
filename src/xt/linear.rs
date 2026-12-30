@@ -370,7 +370,34 @@ pub fn wald_zero_subset(coefs: &[f64], vcov: &[Vec<f64>], idxs: &[usize]) -> (f6
         return (0.0, 0, f64::NAN);
     }
     let q = vec![0.0; df];
-    let stat = wald_stat(coefs, vcov, &r_mat, &q).unwrap_or(0.0).max(0.0);
+    let stat = match wald_stat(coefs, vcov, &r_mat, &q) {
+        Ok(v) if v.is_finite() && v > 0.0 => v.max(0.0),
+        _ => {
+            // Singular R V R': use pseudoinverse of the restricted covariance block.
+            let valid: Vec<usize> = idxs
+                .iter()
+                .copied()
+                .filter(|&j| j < p && vcov[j][j] > 1e-30)
+                .collect();
+            let m = valid.len();
+            if m == 0 {
+                return (0.0, 0, f64::NAN);
+            }
+            let bsub: Vec<f64> = valid.iter().map(|&j| coefs[j]).collect();
+            let vsub: Vec<Vec<f64>> = valid
+                .iter()
+                .map(|&i| valid.iter().map(|&j| vcov[i][j]).collect())
+                .collect();
+            let (vinv, _) = invert_or_pinv(&vsub);
+            let mut w = 0.0;
+            for a in 0..m {
+                for b in 0..m {
+                    w += bsub[a] * vinv[a][b] * bsub[b];
+                }
+            }
+            w.max(0.0)
+        }
+    };
     let pval = chi2_sf(stat, df as f64);
     (stat, df, pval)
 }
@@ -660,13 +687,12 @@ pub fn driscoll_kraay_vcov(
         g_t
     };
     let t_span = s_grid.len();
+    let _ = use_opt;
     let lag = if let Some(l) = lag_opt {
         l.min(t_span.saturating_sub(1))
-    } else if use_opt {
+    } else {
         let inc: Vec<bool> = (0..p).map(|j| !omitted[j] && j + 1 < p).collect();
         newey_west_opt_lag(&s_grid, kernel, &inc, opt_tuning)
-    } else {
-        t_len.saturating_sub(2)
     };
 
     let mut meat = vec![vec![0.0; p]; p];
@@ -727,6 +753,15 @@ pub fn driscoll_kraay_vcov(
 // ---------------------------------------------------------------------------
 // Halperin Alternating Projection Method (APM) for xtreg, fe absorb()
 // ---------------------------------------------------------------------------
+
+fn apm_scaled_tol(vec: &[f64], base_tol: f64) -> f64 {
+    let max_abs = vec
+        .iter()
+        .copied()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max);
+    (base_tol * max_abs.max(1.0)).max(32.0 * f64::EPSILON * max_abs)
+}
 
 /// Compute residual vector `v` after projecting out categorical factor arrays `factors`
 /// using Halperin alternating projections (with simple Aitken/Barzilai acceleration fallback).
@@ -809,7 +844,7 @@ pub fn apm_halperin_residual(
                 max_diff = d;
             }
         }
-        if max_diff < tol {
+        if max_diff <= apm_scaled_tol(input, tol) {
             converged = true;
             break;
         }
@@ -828,8 +863,10 @@ pub fn apm_decompose_u_d_e(
     extra_levels: &[usize],
     tol: f64,
     max_iter: usize,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize, bool) {
     let n = u_hat.len();
+    let mut iters = 0usize;
+    let mut converged = false;
     let mut e = u_hat.to_vec();
     let mut u = vec![0.0; n];
     let mut d = vec![0.0; n];
@@ -870,11 +907,13 @@ pub fn apm_decompose_u_d_e(
             }
         }
         e = e2;
-        if max_u.max(max_d) < tol {
+        iters += 1;
+        if max_u.max(max_d) <= apm_scaled_tol(u_hat, tol) {
+            converged = true;
             break;
         }
     }
-    (u, d, e)
+    (u, d, e, iters, converged)
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,6 +1177,7 @@ pub fn fit_xtreg_fe_engine(
     panel_keys: &[PanelKey],
     vce: XtregFeVce<'_>,
     extra_factors: Option<(&[Vec<usize>], &[usize])>,
+    nosigmau: bool,
     nouitest: bool,
 ) -> Result<XtregOutput, String> {
     let n = y.len();
@@ -1377,9 +1417,9 @@ pub fn fit_xtreg_fe_engine(
     };
 
     // Panel fixed effects u_i and corr(u_i, Xb)
-    let (panel_u, absorbed_d, sigma_u, corr, f_u_absorb) = if let Some((ef, el)) = extra_factors {
-        if nouitest {
-            (vec![0.0; n_g], Vec::new(), 0.0, 0.0, None)
+    let (panel_u, absorbed_d, sigma_u, corr) = if let Some((ef, el)) = extra_factors {
+        if nouitest || nosigmau {
+            (vec![0.0; n_g], Vec::new(), 0.0, 0.0)
         } else {
             let u_hat: Vec<f64> = (0..n)
                 .map(|i| {
@@ -1387,9 +1427,10 @@ pub fn fit_xtreg_fe_engine(
                     y[i] - xbi
                 })
                 .collect();
-            let (u_obs, d_obs, _e_obs) =
+            let (u_obs, d_obs, _e_obs, iters_u, conv_u) =
                 apm_decompose_u_d_e(&u_hat, &panel_factor, n_g, ef, el, 1e-10, 2000);
-            apm_iters_u = 1;
+            apm_iters_u = iters_u;
+            apm_converged &= conv_u;
             let mut u_grp = vec![0.0; n_g];
             let mut u_obs_rep = Vec::with_capacity(n);
             let mut xb_obs_rep = Vec::with_capacity(n);
@@ -1405,7 +1446,16 @@ pub fn fit_xtreg_fe_engine(
             }
             let su = sample_sd(&u_grp);
             let cr = corr_signed(&u_obs_rep, &xb_obs_rep);
-            // F test that all u_i = 0 with absorbed covariates: compare against pooled OLS without extra_factors.
+            (u_grp, d_obs, su, cr)
+        }
+    } else {
+        let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);
+        (u_g, Vec::new(), su, cr)
+    };
+    // Restricted RSS for F test that all u_i = 0, projecting [y, x] out of absorb() factors under H0.
+    let f_u_absorb_fixed = if !nouitest && extra_factors.is_some() {
+        let df_u = n_g.saturating_sub(1);
+        if df_u > 0 && rss > 0.0 && df_r_conv > 0 {
             let mut x_pool = Vec::with_capacity(n);
             for i in 0..n {
                 let mut row = kept_slope
@@ -1423,23 +1473,14 @@ pub fn fit_xtreg_fe_engine(
                     (y[i] - yh).powi(2)
                 })
                 .sum();
-            let df_u = n_g.saturating_sub(1);
-            let f_f = if df_u > 0 && rss > 0.0 {
-                ((rss_pool - rss) / (df_u as f64)) / (rss / (df_r_conv as f64))
-            } else {
-                0.0
-            };
-            (
-                u_grp,
-                d_obs,
-                su,
-                cr,
-                Some((f_f.max(0.0), f_sf(f_f.max(0.0), df_u as f64, df_r_conv as f64))),
-            )
+            let ff = (((rss_pool - rss).max(0.0)) / (df_u as f64))
+                / (rss / (df_r_conv as f64));
+            Some((ff.max(0.0), f_sf(ff.max(0.0), df_u as f64, df_r_conv as f64)))
+        } else {
+            None
         }
     } else {
-        let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);
-        (u_g, Vec::new(), su, cr, None)
+        None
     };
     let rho = if sigma_u * sigma_u + sigma_e * sigma_e > 0.0 {
         (sigma_u * sigma_u) / (sigma_u * sigma_u + sigma_e * sigma_e)
@@ -1527,7 +1568,7 @@ pub fn fit_xtreg_fe_engine(
 
     let (f_f, p_f) = match vce {
         XtregFeVce::Conventional if !nouitest => {
-            let pair = f_u_pair.or(f_u_absorb);
+            let pair = f_u_pair.or(f_u_absorb_fixed);
             (pair.map(|x| x.0), pair.map(|x| x.1))
         }
         _ => (None, None),
@@ -1924,9 +1965,9 @@ pub fn fit_xtreg_cre_engine(
             y_gls[i] = y[i] - theta_i * yb;
             for j in 0..k {
                 x_gls[i][j] = x[i][j] - theta_i * xb[j];
-                x_gls[i][k + j] = (1.0 - theta_i) * xb[j];
+                x_gls[i][k + 1 + j] = (1.0 - theta_i) * xb[j];
             }
-            x_gls[i][2 * k] = 1.0 - theta_i;
+            x_gls[i][k] = 1.0 - theta_i;
         }
     }
 
@@ -1959,12 +2000,12 @@ pub fn fit_xtreg_cre_engine(
     let (chi2, df_m, p_val) = wald_zero_subset(&coefs, &vcov, &xit_slopes);
 
     // Mundlak test is H0: gamma = 0 (second equation xt_means)
-    let mean_slopes: Vec<usize> = (k..(2 * k)).filter(|&j| !omitted[j]).collect();
+    let mean_slopes: Vec<usize> = ((k + 1)..(2 * k + 1)).filter(|&j| !omitted[j]).collect();
     let (chi2_m, df_mund, p_m) = wald_zero_subset(&coefs, &vcov, &mean_slopes);
 
     // R2 within, between, overall and corr(xit*b, xt_means*gamma)
     let beta = &coefs[..k];
-    let gamma = &coefs[k..(2 * k)];
+    let gamma = &coefs[(k + 1)..(2 * k + 1)];
     let mut y_dm = vec![0.0; n];
     let mut xb_dm = vec![0.0; n];
     let mut y_b = Vec::with_capacity(n_g);
@@ -1993,7 +2034,7 @@ pub fn fit_xtreg_cre_engine(
     let r2_b = corr_sq(&xbg_b, &y_b);
     let r2_o = corr_sq(&xb_o, y);
     let corr = corr_signed(&xit_vals, &xtm_vals);
-    let cre_mean_omitted: Vec<bool> = (0..k).map(|j| omitted[k + j] || is_ti[j]).collect();
+    let cre_mean_omitted: Vec<bool> = (0..k).map(|j| omitted[k + 1 + j] || is_ti[j]).collect();
 
     Ok(XtregOutput {
         model: "cre",
@@ -2057,10 +2098,11 @@ pub fn fit_xtreg_mle_engine(
     y: &[f64],
     x: &[Vec<f64>],
     panel_keys: &[PanelKey],
+    noconstant: bool,
 ) -> Result<XtregOutput, String> {
     let n = y.len();
     let k = x.first().map_or(0, Vec::len);
-    let p = k + 1;
+    let p_b = k + usize::from(!noconstant);
     let groups = group_indices(panel_keys);
     let (n_g, g_min, g_avg, g_max, t_con) = group_size_stats(&groups);
 
@@ -2073,14 +2115,14 @@ pub fn fit_xtreg_mle_engine(
     // Using exact profile likelihood for speed on beta via iterated GLS + 2D optimization over (ln_su, ln_se),
     // then full numerical OIM Hessian at the optimum so SEs for /sigma_u, /sigma_e, rho match Stata exactly!
     let log_lik = |theta: &[f64]| -> f64 {
-        let su = theta[p].exp();
-        let se = theta[p + 1].exp();
+        let su = theta[p_b].exp();
+        let se = theta[p_b + 1].exp();
         let su2 = su * su;
         let se2 = se * se;
         if !su2.is_finite() || !se2.is_finite() || se2 <= 1e-24 {
             return f64::NEG_INFINITY;
         }
-        let cons = theta[k];
+        let cons = if noconstant { 0.0 } else { theta[k] };
         let mut ll = 0.0;
         let ln2pi_se2 = (2.0 * std::f64::consts::PI * se2).ln();
         for (_, g) in &groups {
@@ -2107,7 +2149,7 @@ pub fn fit_xtreg_mle_engine(
     // Fast alternating profile optimization: given (su2, se2), beta is exact GLS
     let gls_beta = |su2: f64, se2: f64| -> Vec<f64> {
         let mut yg = vec![0.0; n];
-        let mut xg = vec![vec![0.0; p]; n];
+        let mut xg = vec![vec![0.0; p_b]; n];
         for (_, g) in &groups {
             let ti = g.len() as f64;
             let th = 1.0 - (se2 / (ti * su2 + se2)).sqrt();
@@ -2126,7 +2168,9 @@ pub fn fit_xtreg_mle_engine(
                 for j in 0..k {
                     xg[i][j] = x[i][j] - th * xb[j];
                 }
-                xg[i][k] = 1.0 - th;
+                if !noconstant {
+                    xg[i][k] = 1.0 - th;
+                }
             }
         }
         let (b, _, _, _) = ols_with_omitted(&xg, &yg, None);
@@ -2189,7 +2233,9 @@ pub fn fit_xtreg_mle_engine(
     let mut x_pool = Vec::with_capacity(n);
     for row in x {
         let mut r = row.clone();
-        r.push(1.0);
+        if !noconstant {
+            r.push(1.0);
+        }
         x_pool.push(r);
     }
     let (b_pool, _, _, _) = ols_with_omitted(&x_pool, y, None);
@@ -2208,40 +2254,56 @@ pub fn fit_xtreg_mle_engine(
         1.0
     };
 
-    // Full OIM covariance on theta_hat = [beta, cons, ln_su, ln_se]
+    // Full OIM covariance on theta_hat = [beta, (cons,) ln_su, ln_se]
     let vcov_all = oim_vcov(&log_lik, &theta_hat);
-    let su = theta_hat[p].exp();
-    let se = theta_hat[p + 1].exp();
+    let su = theta_hat[p_b].exp();
+    let se = theta_hat[p_b + 1].exp();
     let su2 = su * su;
     let se2 = se * se;
     let rho = su2 / (su2 + se2);
 
     // Delta method for SE(sigma_u), SE(sigma_e), SE(rho)
-    let se_su = if vcov_all[p][p] > 0.0 {
-        Some(su * vcov_all[p][p].sqrt())
+    let se_su = if vcov_all[p_b][p_b] > 0.0 {
+        Some(su * vcov_all[p_b][p_b].sqrt())
     } else {
         None
     };
-    let se_se = if vcov_all[p + 1][p + 1] > 0.0 {
-        Some(se * vcov_all[p + 1][p + 1].sqrt())
+    let se_se = if vcov_all[p_b + 1][p_b + 1] > 0.0 {
+        Some(se * vcov_all[p_b + 1][p_b + 1].sqrt())
     } else {
         None
     };
     let dr_dlsu = 2.0 * rho * (1.0 - rho);
     let dr_dlse = -2.0 * rho * (1.0 - rho);
-    let var_rho = dr_dlsu * dr_dlsu * vcov_all[p][p]
-        + 2.0 * dr_dlsu * dr_dlse * vcov_all[p][p + 1]
-        + dr_dlse * dr_dlse * vcov_all[p + 1][p + 1];
+    let var_rho = dr_dlsu * dr_dlsu * vcov_all[p_b][p_b]
+        + 2.0 * dr_dlsu * dr_dlse * vcov_all[p_b][p_b + 1]
+        + dr_dlse * dr_dlse * vcov_all[p_b + 1][p_b + 1];
     let se_rho = if var_rho > 0.0 {
         Some(var_rho.sqrt())
     } else {
         None
     };
 
-    let vcov = vcov_all[..p].iter().map(|r| r[..p].to_vec()).collect::<Vec<_>>();
+    let p_out = p_b + 2;
+    let mut vcov = vec![vec![0.0; p_out]; p_out];
+    for a in 0..p_b {
+        for b in 0..p_b {
+            vcov[a][b] = vcov_all[a][b];
+        }
+        vcov[a][p_b] = vcov_all[a][p_b] * su;
+        vcov[p_b][a] = vcov[a][p_b];
+        vcov[a][p_b + 1] = vcov_all[a][p_b + 1] * se;
+        vcov[p_b + 1][a] = vcov[a][p_b + 1];
+    }
+    vcov[p_b][p_b] = vcov_all[p_b][p_b] * su * su;
+    vcov[p_b + 1][p_b + 1] = vcov_all[p_b + 1][p_b + 1] * se * se;
+    vcov[p_b][p_b + 1] = vcov_all[p_b][p_b + 1] * su * se;
+    vcov[p_b + 1][p_b] = vcov[p_b][p_b + 1];
     let ses = diag_sqrt(&vcov);
-    let coefs = theta_hat[..p].to_vec();
-    let omitted = vec![false; p];
+    let mut coefs = theta_hat[..p_b].to_vec();
+    coefs.push(su);
+    coefs.push(se);
+    let omitted = vec![false; p_out];
     let (r2_w, r2_b, r2_o) = r2_wbo(y, x, &coefs[..k], &groups);
     let lr_chi2 = (2.0 * (ll - ll_0)).max(0.0);
     let lr_p = chi2_sf(lr_chi2, k as f64);
@@ -2261,7 +2323,7 @@ pub fn fit_xtreg_mle_engine(
         df_m: k,
         df_r: 0,
         df_a: 0,
-        rank: p + 2,
+        rank: p_out,
         r2: r2_o,
         r2_w,
         r2_b,
@@ -2399,6 +2461,7 @@ fn estimate_ar1_rho_within(
     time_steps: &[f64],
     rhotype: &str,
     delta: f64,
+    k_ar: usize,
 ) -> f64 {
     let is_adj = |i1: usize, i2: usize| -> bool {
         ((time_steps[i2] - time_steps[i1]) / delta - 1.0).abs() < 1e-6
@@ -2442,15 +2505,28 @@ fn estimate_ar1_rho_within(
             if den_lead > 0.0 { num / den_lead } else { 0.0 }
         }
         "theil" => {
-            if den_all > 0.0 && n_pairs > 1 {
-                let r = 1.0 - 0.5 * (dw_num / den_all);
-                r * ((n_pairs - 1) as f64 / n_pairs as f64)
+            let r_ts = if den_all > 0.0 { num / den_all } else { 0.0 };
+            let n_used = n_obs_used as f64;
+            if n_used > 0.0 {
+                r_ts * ((n_used - k_ar as f64).max(0.0) / n_used)
             } else {
                 0.0
             }
         }
         "nagar" => {
-            if den_all > 0.0 { 1.0 - 0.5 * (dw_num / den_all) } else { 0.0 }
+            if den_all > 0.0 {
+                let rho_dw = 1.0 - 0.5 * (dw_num / den_all);
+                let n_used = n_obs_used as f64;
+                if n_used > k_ar as f64 {
+                    let n2 = n_used * n_used;
+                    let k2 = (k_ar as f64) * (k_ar as f64);
+                    (rho_dw * n2 + k2) / (n2 - k2)
+                } else {
+                    rho_dw
+                }
+            } else {
+                0.0
+            }
         }
         "onestep" => {
             if den_all > 0.0 && n_pairs > 0 {
@@ -2557,7 +2633,7 @@ pub fn fit_xtregar_engine(
     let rho_ar = if let Some(rf) = rhof {
         rf
     } else if twostep {
-        estimate_ar1_rho_within(&res_w, &groups, time_vals, rhotype, delta)
+        estimate_ar1_rho_within(&res_w, &groups, time_vals, rhotype, delta, k + 1)
     } else {
         // Iterate Prais–Winsten on demeaned (y_dm, x_dm) until rho converges.
         let mut r_cur = 0.0_f64;
@@ -2596,7 +2672,7 @@ pub fn fit_xtregar_engine(
             let e_pw: Vec<f64> = (0..n)
                 .map(|i| y_dm[i] - x_dm[i].iter().zip(&b_pw).map(|(a, b)| a * b).sum::<f64>())
                 .collect();
-            let r_new = estimate_ar1_rho_within(&e_pw, &groups, time_vals, rhotype, delta);
+            let r_new = estimate_ar1_rho_within(&e_pw, &groups, time_vals, rhotype, delta, k + 1);
             if (r_new - r_cur).abs() < 1e-10 {
                 r_cur = r_new;
                 break;
@@ -3018,7 +3094,7 @@ pub struct XtglsOutput {
     pub iter_tols: Vec<f64>,
 }
 
-fn estimate_panel_rho_ar1(res: &[f64], rhotype: &str) -> f64 {
+fn estimate_panel_rho_ar1(res: &[f64], rhotype: &str, k_par: usize) -> f64 {
     let m = res.len();
     if m < 2 {
         return 0.0;
@@ -3034,12 +3110,25 @@ fn estimate_panel_rho_ar1(res: &[f64], rhotype: &str) -> f64 {
         "dw" => if den_all > 0.0 { 1.0 - 0.5 * (dw_num / den_all) } else { 0.0 },
         "theil" => {
             if den_all > 0.0 {
-                (1.0 - 0.5 * (dw_num / den_all)) * ((m - 1) as f64 / m as f64)
+                (num / den_all) * ((m.saturating_sub(k_par)) as f64 / m as f64)
             } else {
                 0.0
             }
         }
-        "nagar" => if den_all > 0.0 { 1.0 - 0.5 * (dw_num / den_all) } else { 0.0 },
+        "nagar" => {
+            if den_all > 0.0 {
+                let rho_dw = 1.0 - 0.5 * (dw_num / den_all);
+                if m > k_par {
+                    let mf = m as f64;
+                    let kf = k_par as f64;
+                    (rho_dw * mf * mf + kf * kf) / (mf * mf - kf * kf)
+                } else {
+                    rho_dw
+                }
+            } else {
+                0.0
+            }
+        }
         _ => if den_lag > 0.0 { num / den_lag } else { 0.0 },
     }
 }
@@ -3190,7 +3279,7 @@ pub fn fit_xtgls_engine(
                 .iter()
                 .map(|(_, g)| {
                     let rg: Vec<f64> = g.iter().map(|&i| init_res[i]).collect();
-                    estimate_panel_rho_ar1(&rg, rhotype)
+                    estimate_panel_rho_ar1(&rg, rhotype, p)
                 })
                 .collect();
             common_rho = r_list.iter().sum::<f64>() / (n_g as f64);
@@ -3217,7 +3306,7 @@ pub fn fit_xtgls_engine(
             let mut x_all = vec![vec![0.0; p]; n];
             for (gi, (_, g)) in groups.iter().enumerate() {
                 let rg: Vec<f64> = g.iter().map(|&i| init_res[i]).collect();
-                let ri = estimate_panel_rho_ar1(&rg, rhotype);
+                let ri = estimate_panel_rho_ar1(&rg, rhotype, p);
                 rhos[gi] = ri;
                 let yg: Vec<f64> = g.iter().map(|&i| y[i]).collect();
                 let xg: Vec<Vec<f64>> = g.iter().map(|&i| x[i].clone()).collect();
@@ -3360,7 +3449,13 @@ pub fn fit_xtgls_engine(
                             for t in 0..m_ab {
                                 s += res_t[ga[t]] * res_t[gb[t]];
                             }
-                            let cov = s / ((m_ab as f64) * nmk_fac);
+                            let drop_pw = panel_n_eff[a] < ga.len() || panel_n_eff[b] < gb.len();
+                            let denom_t = if drop_pw {
+                                m_ab.saturating_sub(1)
+                            } else {
+                                m_ab
+                            };
+                            let cov = s / ((denom_t.max(1) as f64) * nmk_fac);
                             sigma[a][b] = cov;
                             sigma[b][a] = cov;
                         }
@@ -3603,12 +3698,25 @@ pub fn fit_xtpcse_engine(
             "dw" => if den_all > 0.0 { 1.0 - 0.5 * (dw_num / den_all) } else { 0.0 },
             "theil" => {
                 if den_all > 0.0 {
-                    (1.0 - 0.5 * (dw_num / den_all)) * ((m - 1) as f64 / m as f64)
+                    (num / den_all) * ((m.saturating_sub(p)) as f64 / m as f64)
                 } else {
                     0.0
                 }
             }
-            "nagar" => if den_all > 0.0 { 1.0 - 0.5 * (dw_num / den_all) } else { 0.0 },
+            "nagar" => {
+                if den_all > 0.0 {
+                    let rho_dw = 1.0 - 0.5 * (dw_num / den_all);
+                    if m > p {
+                        let mf = m as f64;
+                        let kf = p as f64;
+                        (rho_dw * mf * mf + kf * kf) / (mf * mf - kf * kf)
+                    } else {
+                        rho_dw
+                    }
+                } else {
+                    0.0
+                }
+            }
             _ => if den_lag > 0.0 { num / den_lag } else { 0.0 },
         }
     };

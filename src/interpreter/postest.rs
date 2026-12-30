@@ -7623,14 +7623,26 @@ impl Interpreter {
         let tol = (k as f64) * 1e-12 * max_abs_eig;
         let is_pd = max_abs_eig > 0.0 && eigvals.iter().all(|&v| v > tol);
         let rank = eigvals.iter().filter(|&&v| v.abs() > tol).count();
-        let mut chi2 = 0.0;
-        for m in 0..k {
-            let lam = eigvals[m];
-            if lam.abs() > tol {
-                let proj: f64 = (0..k).map(|a| eigvecs[a][m] * diff[a]).sum();
-                chi2 += (proj * proj) / lam;
+        let chi2 = if let Ok(vdiff_inv) = invert_matrix(&vdiff) {
+            let mut quad = 0.0;
+            for a in 0..k {
+                for b in 0..k {
+                    quad += diff[a] * vdiff_inv[a][b] * diff[b];
+                }
             }
-        }
+            quad
+        } else {
+            // Moore-Penrose pseudoinverse via eigendecomposition
+            let mut quad = 0.0;
+            for m in 0..k {
+                let lam = eigvals[m];
+                if lam.abs() > tol {
+                    let proj: f64 = (0..k).map(|a| eigvecs[a][m] * diff[a]).sum();
+                    quad += (proj * proj) / lam;
+                }
+            }
+            quad
+        };
         let df_use = df_override.unwrap_or_else(|| rank.max(1));
         let p_val = if chi2 >= 0.0 {
             chi2_sf(chi2, df_use as f64)
@@ -19371,10 +19383,6 @@ impl Interpreter {
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
                 self.e_sample = None;
-                self.clear_xt_sample_masks();
-                if let Some(ref mut reg) = self.last_regression {
-                    reg.sample_mask.clear();
-                }
                 if self.last_regression.is_none() {
                     self.last_regression = self
                         .active_lasso()
