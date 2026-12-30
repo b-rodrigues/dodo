@@ -39,6 +39,7 @@ pub struct MiEstCache {
     pub eform_label: Option<String>,
     pub exprs: Vec<(String, String)>,
     pub esampvary: bool,
+    pub errorok: bool,
     #[allow(dead_code)]
     pub modeltest_idx: Vec<usize>,
 }
@@ -222,8 +223,14 @@ pub fn mi_wald_test(
         };
         let dfr = if !nosmall {
             if let Some(dfc) = df_c.filter(|&v| v > 0.0) {
-                let gamma = r_avg / (1.0 + r_avg);
-                let nu_obs = dfc * (dfc + 1.0) * (1.0 - gamma).max(1e-12) / (dfc + 3.0);
+                let mut tr_bt = 0.0;
+                for i in 0..k {
+                    for j in 0..k {
+                        tr_bt += b_sub[i][j] * t_inv[j][i];
+                    }
+                }
+                let gamma_u = (infl * tr_bt / (k as f64)).clamp(0.0, 1.0 - 1e-12);
+                let nu_obs = dfc * (dfc + 1.0) * (1.0 - gamma_u) / (dfc + 3.0);
                 if r_avg > 1e-12 {
                     1.0 / (1.0 / nu_large + 1.0 / nu_obs)
                 } else {
@@ -495,8 +502,14 @@ mod tests {
         let uf = mi_wald_test(&q, &w, &b, m, None, true, true).unwrap();
         assert!((uf.df_r - 76.0).abs() < 1e-10);
         let uf_s = mi_wald_test(&q, &w, &b, m, Some(50.0), false, true).unwrap();
-        let nu_obs = 50.0 * 51.0 * 0.5 / 53.0;
+        // Heterogeneous FMIs: gamma_u = mean(0.5/1.5, 1.5/2.5) = (1/3 + 3/5)/2 = 7/15 != 0.5
+        let gamma_u = (0.5 / 1.5 + 1.5 / 2.5) / 2.0;
+        let nu_obs = 50.0 * 51.0 * (1.0 - gamma_u) / 53.0;
         let exp_df = 1.0 / (1.0 / 76.0 + 1.0 / nu_obs);
         assert!((uf_s.df_r - exp_df).abs() < 1e-10);
+        assert!(uf_s.df_r > 0.0 && uf_s.df_r < 50.0);
+        let naive_nu_obs = 50.0 * 51.0 * 0.5 / 53.0;
+        let naive_df = 1.0 / (1.0 / 76.0 + 1.0 / naive_nu_obs);
+        assert!((uf_s.df_r - naive_df).abs() > 0.1);
     }
 }

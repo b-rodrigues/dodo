@@ -300,8 +300,8 @@ oracle_mi_test_wald <- function(q_bar, W, B, M, df_c = NULL, nosmall = FALSE, uf
     r_avg <- (1 + 1 / M) * sum(diag(B %*% solve(W))) / k
     nu_large <- if (r_avg > 1e-12) (M - 1) * (1 + 1 / r_avg)^2 else Inf
     if (!nosmall && !is.null(df_c) && is.finite(df_c) && df_c > 0) {
-      gamma <- r_avg / (1 + r_avg)
-      nu_obs <- df_c * (df_c + 1) * (1 - gamma) / (df_c + 3)
+      gamma_u <- min(max((1 + 1 / M) * sum(diag(B %*% Vinv)) / k, 0), 1 - 1e-12)
+      nu_obs <- df_c * (df_c + 1) * (1 - gamma_u) / (df_c + 3)
       df_r <- if (is.finite(nu_large)) 1 / (1 / nu_large + 1 / nu_obs) else nu_obs
     } else {
       df_r <- nu_large

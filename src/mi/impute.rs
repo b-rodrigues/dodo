@@ -296,32 +296,76 @@ fn build_augmented_dataset(
         aug_mask[r] = true;
     }
     let mut weights: Vec<f64> = vec![1.0; aug.row_count()];
-    let w_each = ((p + 1) as f64) / ((2 * (p.max(1)) * k_cat) as f64);
 
     // Extract deduplicated underlying variable columns from RHS tokens (handling factor/interaction prefixes).
     let mut direct_cols: Vec<usize> = Vec::new();
+    let mut factor_cols: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for t in rhs_tokens {
         for part in t.split('#').filter(|s| !s.is_empty()) {
-            let clean = part.rsplit('.').next().unwrap_or(part).trim();
+            let (is_factor, clean) = if let Some((pfx, name)) = part.rsplit_once('.') {
+                let fac = pfx.split('.').any(|seg| {
+                    let sl = seg.to_ascii_lowercase();
+                    sl == "i"
+                        || sl == "ib"
+                        || sl == "ibn"
+                        || sl == "b"
+                        || sl == "o"
+                        || sl.starts_with("ib")
+                        || (sl.starts_with('b')
+                            && sl.len() > 1
+                            && sl[1..].chars().all(|ch| ch.is_ascii_digit()))
+                });
+                (fac, name.trim())
+            } else {
+                (false, part.trim())
+            };
             if let Some(c) = dataset.variable_index(clean) {
                 if !direct_cols.contains(&c) {
                     direct_cols.push(c);
                 }
+                if is_factor {
+                    factor_cols.insert(c);
+                }
             }
         }
     }
-    let mut means = vec![0.0; direct_cols.len()];
-    let mut sds = vec![1.0; direct_cols.len()];
+
+    let mut baseline_vals = vec![0.0_f64; direct_cols.len()];
+    let mut cont_sds = vec![1.0_f64; direct_cols.len()];
+    let mut fac_levels: Vec<Option<Vec<f64>>> = vec![None; direct_cols.len()];
     for (j, &c) in direct_cols.iter().enumerate() {
         let vals: Vec<f64> = obs_rows
             .iter()
             .filter_map(|&r| dataset.rows[r][c].as_number())
+            .filter(|v| v.is_finite())
             .collect();
-        if !vals.is_empty() {
+        if factor_cols.contains(&c) {
+            let mut levels: Vec<f64> = Vec::new();
+            let mut counts: Vec<usize> = Vec::new();
+            for &v in &vals {
+                if let Some(idx) = levels.iter().position(|&lv| (lv - v).abs() < 1e-9) {
+                    counts[idx] += 1;
+                } else {
+                    levels.push(v);
+                    counts.push(1);
+                }
+            }
+            if !levels.is_empty() {
+                let mut modal_idx = 0usize;
+                for i in 1..counts.len() {
+                    if counts[i] > counts[modal_idx] {
+                        modal_idx = i;
+                    }
+                }
+                baseline_vals[j] = levels[modal_idx];
+                levels.sort_by(|a, b| a.total_cmp(b));
+                fac_levels[j] = Some(levels);
+            }
+        } else if !vals.is_empty() {
             let m = vals.iter().sum::<f64>() / (vals.len() as f64);
             let v = vals.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / (vals.len() as f64);
-            means[j] = m;
-            sds[j] = v.sqrt().max(1e-6);
+            baseline_vals[j] = m;
+            cont_sds[j] = v.sqrt().max(1e-6);
         }
     }
 
@@ -331,21 +375,41 @@ fn build_augmented_dataset(
     } else {
         vec![Cell::Missing; n_vars]
     };
-    let n_pred = direct_cols.len().max(1);
+    let mut added_rows: Vec<Vec<Cell>> = Vec::new();
     for (j, &c) in direct_cols.iter().enumerate() {
-        for &sign in &[-1.0_f64, 1.0_f64] {
-            for &cat in &cats {
-                let mut r = base_row.clone();
-                for (jj, &cc) in direct_cols.iter().enumerate() {
-                    r[cc] = Cell::Number(means[jj]);
+        if let Some(ref levels) = fac_levels[j] {
+            for &lvl in levels {
+                for &cat in &cats {
+                    let mut r = base_row.clone();
+                    for (jj, &cc) in direct_cols.iter().enumerate() {
+                        r[cc] = Cell::Number(baseline_vals[jj]);
+                    }
+                    r[c] = Cell::Number(lvl);
+                    r[ivar_col] = Cell::Number(cat);
+                    added_rows.push(r);
                 }
-                r[c] = Cell::Number(means[j] + sign * sds[j]);
-                r[ivar_col] = Cell::Number(cat);
-                aug.rows.push(r);
-                aug_mask.push(true);
-                weights.push(w_each.min(0.5 / (n_pred as f64)).max(1e-4));
+            }
+        } else {
+            for &sign in &[-1.0_f64, 1.0_f64] {
+                for &cat in &cats {
+                    let mut r = base_row.clone();
+                    for (jj, &cc) in direct_cols.iter().enumerate() {
+                        r[cc] = Cell::Number(baseline_vals[jj]);
+                    }
+                    r[c] = Cell::Number(baseline_vals[j] + sign * cont_sds[j]);
+                    r[ivar_col] = Cell::Number(cat);
+                    added_rows.push(r);
+                }
             }
         }
+    }
+    let _ = k_cat;
+    let n_added = added_rows.len();
+    let w_each = (((p + 1) as f64) / (n_added.max(1) as f64)).max(1e-4);
+    for r in added_rows {
+        aug.rows.push(r);
+        aug_mask.push(true);
+        weights.push(w_each);
     }
     Ok((aug, aug_mask, weights))
 }
@@ -360,6 +424,12 @@ pub fn impute_regress_ext(
     opts: &ImputeOpts,
     rng: &MiRng<'_>,
 ) -> Result<Vec<Vec<Cell>>, String> {
+    if opts.offset_col.is_some() {
+        return Err(crate::errors::rc_err(
+            198,
+            "offset()/exposure() not allowed with mi impute regress",
+        ));
+    }
     let ivar_col = dataset.column_index(ivar)?;
     let n_rows = dataset.row_count();
     let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
@@ -421,11 +491,7 @@ pub fn impute_regress_ext(
                 col_vals.push(row[ivar_col].clone());
                 continue;
             }
-            let Some(off) = row_offset(row, opts) else {
-                col_vals.push(Cell::Missing);
-                continue;
-            };
-            let mut eta = off;
+            let mut eta = 0.0;
             let mut ok = true;
             for (j, term) in terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
@@ -440,6 +506,11 @@ pub fn impute_regress_ext(
                     eta += *beta_star.last().unwrap_or(&0.0);
                 }
                 col_vals.push(Cell::Number(eta + sigma_star * rng.normal()));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -459,6 +530,12 @@ pub fn impute_pmm_ext(
     opts: &ImputeOpts,
     rng: &MiRng<'_>,
 ) -> Result<Vec<Vec<Cell>>, String> {
+    if opts.offset_col.is_some() {
+        return Err(crate::errors::rc_err(
+            198,
+            "offset()/exposure() not allowed with mi impute pmm",
+        ));
+    }
     let ivar_col = dataset.column_index(ivar)?;
     let n_rows = dataset.row_count();
     let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
@@ -539,11 +616,7 @@ pub fn impute_pmm_ext(
                 col_vals.push(row[ivar_col].clone());
                 continue;
             }
-            let Some(off) = row_offset(row, opts) else {
-                col_vals.push(Cell::Missing);
-                continue;
-            };
-            let mut eta = off;
+            let mut eta = 0.0;
             let mut ok = true;
             for (j, term) in draw_terms.iter().enumerate() {
                 if let Some(v) = term.eval(row) {
@@ -586,6 +659,11 @@ pub fn impute_pmm_ext(
                 strict.extend(tied.into_iter().take(need));
                 let chosen = strict[rng.pick_index(strict.len())];
                 col_vals.push(draw_donors[chosen].1.clone());
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -704,6 +782,12 @@ pub fn impute_logit_ext(
                 continue;
             }
             let Some(off) = row_offset(row, opts) else {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             };
@@ -723,6 +807,11 @@ pub fn impute_logit_ext(
                 }
                 let pr = 1.0 / (1.0 + (-eta).exp());
                 col_vals.push(Cell::Number(if rng.uniform() < pr { 1.0 } else { 0.0 }));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -920,6 +1009,12 @@ pub fn impute_ologit_ext(
                 continue;
             }
             let Some(off) = row_offset(row, opts) else {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             };
@@ -944,6 +1039,11 @@ pub fn impute_ologit_ext(
                     }
                 }
                 col_vals.push(Cell::Number(chosen));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -963,6 +1063,12 @@ pub fn impute_mlogit_ext(
     opts: &ImputeOpts,
     rng: &MiRng<'_>,
 ) -> Result<(Vec<Vec<Cell>>, bool), String> {
+    if opts.offset_col.is_some() {
+        return Err(crate::errors::rc_err(
+            198,
+            "offset()/exposure() not allowed with mi impute mlogit",
+        ));
+    }
     let ivar_col = dataset.column_index(ivar)?;
     let n_rows = dataset.row_count();
     let obs_mask = obs_mask_for(dataset, ivar_col, sample_mask, opts);
@@ -1112,6 +1218,12 @@ pub fn impute_mlogit_ext(
                 }
             }
             if !ok {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             }
@@ -1224,6 +1336,12 @@ pub fn impute_poisson_ext(
                 continue;
             }
             let Some(off) = row_offset(row, opts) else {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             };
@@ -1243,6 +1361,11 @@ pub fn impute_poisson_ext(
                 }
                 let mu = eta.clamp(-20.0, 20.0).exp();
                 col_vals.push(Cell::Number(draw_poisson(mu, rng)));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -1534,6 +1657,12 @@ pub fn impute_nbreg_ext(
                 continue;
             }
             let Some(off) = row_offset(row, opts) else {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             };
@@ -1558,6 +1687,11 @@ pub fn impute_nbreg_ext(
                     opts.dispersion_const,
                     rng,
                 )));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -1904,6 +2038,12 @@ pub fn impute_truncreg_ext(
                 continue;
             }
             let Some(off) = row_offset(row, opts) else {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             };
@@ -1925,6 +2065,11 @@ pub fn impute_truncreg_ext(
                 let hi = get_hi(row);
                 let draw = draw_truncated_normal(eta, sigma_star, lo, hi, rng);
                 col_vals.push(Cell::Number(draw));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{ivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }
@@ -2067,6 +2212,12 @@ pub fn impute_intreg_ext(
                 }
             }
             let Some(off) = row_offset(row, opts) else {
+                if !opts.force {
+                    return Err(crate::errors::rc_err(
+                        498,
+                        format!("missing imputed values produced for '{newivar}'; specify force to proceed"),
+                    ));
+                }
                 col_vals.push(Cell::Missing);
                 continue;
             };
@@ -2086,6 +2237,11 @@ pub fn impute_intreg_ext(
                 }
                 let draw = draw_truncated_normal(eta, sigma_star, ln, un, rng);
                 col_vals.push(Cell::Number(draw));
+            } else if !opts.force {
+                return Err(crate::errors::rc_err(
+                    498,
+                    format!("missing imputed values produced for '{newivar}'; specify force to proceed"),
+                ));
             } else {
                 col_vals.push(Cell::Missing);
             }

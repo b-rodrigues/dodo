@@ -218,7 +218,7 @@ test_that("C5 & C6: stripe mismatch rc 459, ologit/stcox mi predict, and mlogit 
     "mi register imputed x2",
     "mi set M = 2",
     "replace x2 = 0 if _mi_m == 1",
-    "capture mi estimate: regress y x1 x2",
+    "capture mi estimate, noupdate: regress y x1 x2",
     "display \"RC=\" _rc"
   ))
   expect_equal(res_st_err$status, 0L, info = res_st_err$output)
@@ -272,7 +272,7 @@ test_that("H3, H4, H5, H6: separation, ridge/initmcmc, shuffled flong, using bou
     "use mheart10s0, clear",
     "capture mi impute logit hightar smokes attack age bmi, add(3) rseed(11)",
     "display \"RC_NOAUG=\" _rc",
-    "mi impute logit hightar i.smokes attack age bmi, add(3) augment rseed(11)",
+    "mi impute logit hightar i.smokes attack age bmi, add(3) augment force rseed(11)",
     "display \"PP_AUG=\" r(pp)",
     "display \"M_AUG=\" r(M)"
   ), data = "mheart10s0")
@@ -418,4 +418,296 @@ test_that("Medium/Low: overwrite guards, replay cache, reshape collision, passiv
   expect_equal(manual_tag(res_lc, "ST_DEF"), "wide")
   expect_equal(manual_num(res_lc, "D1_2"), 4 * 4.5 + 10, tolerance = 1e-5)
   expect_equal(manual_tag(res_lc, "ST_DROP"), "[]")
+})
+
+test_that("Review 2: logit offset alignment with missing RHS covariates (via mi impute logit)", {
+  set.seed(202612)
+  n <- 80
+  x1 <- rnorm(n)
+  x2 <- rnorm(n)
+  off <- rnorm(n, 0, 0.5)
+  eta <- -0.3 + 0.8 * x1 - 0.5 * x2 + off
+  y <- rbinom(n, 1, 1 / (1 + exp(-eta)))
+  # Missing RHS covariates after rows with non-missing y and offset
+  x1[c(1, 5, 12, 23, 40)] <- NA
+  y[c(79, 80)] <- NA
+  df <- data.frame(y = y, x1 = x1, x2 = x2, off = off)
+
+  tmp_dta <- tempfile(fileext = ".dta")
+  on.exit(unlink(tmp_dta), add = TRUE)
+  haven::write_dta(df, tmp_dta)
+
+  res <- run_manual_example(c(
+    sprintf("use \"%s\", clear", tmp_dta),
+    "mi set wide",
+    "mi register imputed y",
+    "mi impute logit y x1 x2, offset(off) add(2) rseed(123)",
+    "display \"M_OFF=\" r(M)"
+  ))
+  expect_equal(res$status, 0L, info = res$output)
+  expect_manual_num_approx(res, "M_OFF", 2, tol = 0)
+})
+
+test_that("Review 2: subsample replace preserves out-of-sample imputations across all 4 styles", {
+  for (st in c("wide", "flong", "mlong", "flongsep fssub")) {
+    cleanup_cmd <- if (grepl("^flongsep", st)) "mi erase fssub, clear" else character()
+    res <- run_manual_example(c(
+      "drop _all",
+      "set obs 60",
+      "set seed 77",
+      "gen female = (_n > 30)",
+      "gen x = rnormal()",
+      "gen y = 1 + 0.5*x + rnormal()",
+      "replace y = . in 1/6",
+      "replace y = . in 31/36",
+      paste("mi set", st),
+      "mi register imputed y",
+      "mi impute regress y x if female==0, add(3) rseed(101)",
+      "mi impute regress y x if female==1, replace rseed(202)",
+      "mi convert flong, clear",
+      "save out_subrep.dta, replace",
+      cleanup_cmd
+    ))
+    expect_equal(res$status, 0L, info = paste(st, res$output))
+    d <- read_dta(file.path(res$workdir, "out_subrep.dta"))
+    m_gt0 <- d[d$`_mi_m` > 0, ]
+    expect_true(all(is.finite(m_gt0$y)), info = paste(st, "out-of-sample female==0 y reset to NA"))
+  }
+})
+
+test_that("Review 2: unregistered target rc 198, intreg _mi_miss in wide/flongsep, and offset() method guard", {
+  # Unregistered non-intreg target -> rc 198
+  res_unreg <- run_manual_example(c(
+    "use mheart1s0, clear",
+    "mi unregister bmi",
+    "capture mi impute regress bmi attack smokes age hsgrad female, add(2)",
+    "display \"RC_UNREG=\" _rc"
+  ), data = "mheart1s0")
+  expect_equal(res_unreg$status, 0L, info = res_unreg$output)
+  expect_manual_num_approx(res_unreg, "RC_UNREG", 198, tol = 0)
+
+  # intreg sets _mi_miss == 1 on incomplete rows in wide and flongsep
+  for (st in c("wide", "flongsep fsint")) {
+    cleanup_cmd <- if (grepl("^flongsep", st)) "mi erase fsint, clear" else character()
+    res_ir <- run_manual_example(c(
+      "use mheartintreg, clear",
+      paste("mi set", st),
+      "mi impute intreg newbmi attack smokes age hsgrad female, add(2) ll(lbmi) ul(ubmi) rseed(123)",
+      "save out_ir.dta, replace",
+      cleanup_cmd
+    ), data = "mheartintreg")
+    expect_equal(res_ir$status, 0L, info = paste(st, res_ir$output))
+    d <- read_dta(file.path(res_ir$workdir, "out_ir.dta"))
+    expect_true("_mi_miss" %in% names(d), info = st)
+    expect_true(sum(d$`_mi_miss` == 1, na.rm = TRUE) > 0, info = st)
+  }
+
+  # offset() rejected on regress, pmm, mlogit -> rc 198
+  res_off <- run_manual_example(c(
+    "use mheart1s0, clear",
+    "capture mi impute regress bmi attack smokes age, add(2) offset(age)",
+    "display \"RC_REG=\" _rc",
+    "capture mi impute pmm bmi attack smokes age, add(2) knn(3) offset(age)",
+    "display \"RC_PMM=\" _rc",
+    "use mheart3, clear",
+    "mi set mlong",
+    "mi register imputed marstatus",
+    "capture mi impute mlogit marstatus attack smokes age, add(2) offset(age)",
+    "display \"RC_ML=\" _rc"
+  ), data = c("mheart1s0", "mheart3"))
+  expect_equal(res_off$status, 0L, info = res_off$output)
+  expect_manual_num_approx(res_off, "RC_REG", 198, tol = 0)
+  expect_manual_num_approx(res_off, "RC_PMM", 198, tol = 0)
+  expect_manual_num_approx(res_off, "RC_ML", 198, tol = 0)
+})
+
+test_that("Review 2: mi predictnl xb(#1)/nooffset, mlogit equation(#2)/rc 303, unknown opt rc 198, esampvaryok", {
+  res_p <- run_manual_example(c(
+    "use mheart1s20, clear",
+    "mi estimate, saving(pm_r2, replace): logit attack smokes age bmi hsgrad female",
+    "mi predictnl xb0 = predict(xb) using pm_r2, se(se0)",
+    "mi predictnl xb1 = xb(#1) using pm_r2, se(se1)",
+    "mi predictnl xbn = predict(xb, nooffset) using pm_r2, se(sen)",
+    "capture mi predict bad = using pm_r2, bogusopt",
+    "display \"RC_BAD1=\" _rc",
+    "capture mi predictnl bad2 = predict(xb) using pm_r2, bogusopt",
+    "display \"RC_BAD2=\" _rc",
+    "save out_pr2.dta, replace"
+  ), data = "mheart1s20")
+  expect_equal(res_p$status, 0L, info = res_p$output)
+  d <- read_dta(file.path(res_p$workdir, "out_pr2.dta"))
+  m0 <- d[d$`_mi_m` == 0, ]
+  expect_equal(as.numeric(m0$xb1), as.numeric(m0$xb0), tolerance = 1e-5)
+  expect_equal(as.numeric(m0$se1), as.numeric(m0$se0), tolerance = 1e-4)
+  expect_true(all(is.finite(m0$se1) & m0$se1 > 0))
+  expect_equal(as.numeric(m0$sen), as.numeric(m0$se0), tolerance = 1e-4)
+  expect_manual_num_approx(res_p, "RC_BAD1", 198, tol = 0)
+  expect_manual_num_approx(res_p, "RC_BAD2", 198, tol = 0)
+
+  # mlogit equation(#2) matches equation(2) including intercept; equation(bad) -> rc 303
+  res_ml <- run_manual_example(c(
+    "use mheart3, clear",
+    "mi set mlong",
+    "mi register imputed marstatus",
+    "mi impute mlogit marstatus attack smokes age bmi female hsgrad, add(3) rseed(555)",
+    "mi estimate, saving(ml_r2, replace): mlogit marstatus age smokes, baseoutcome(1)",
+    "mi predict p_eq2 using ml_r2, equation(2)",
+    "mi predict p_hash2 using ml_r2, equation(#2)",
+    "capture mi predict p_bad using ml_r2, equation(nonexistent)",
+    "display \"RC_EQ=\" _rc",
+    "save out_mlr2.dta, replace"
+  ), data = "mheart3")
+  expect_equal(res_ml$status, 0L, info = res_ml$output)
+  dml <- read_dta(file.path(res_ml$workdir, "out_mlr2.dta"))
+  m0m <- dml[dml$`_mi_m` == 0, ]
+  expect_equal(as.numeric(m0m$p_hash2), as.numeric(m0m$p_eq2), tolerance = 1e-6)
+  expect_manual_num_approx(res_ml, "RC_EQ", 303, tol = 0)
+})
+
+test_that("Review 2: augment i. factor levels, missing predictor rc 498, errorok, dftable mce, passive guard, reshape j(), monotone custom", {
+  # Missing predictor without force -> rc 498; with force -> succeeds
+  res_mp <- run_manual_example(c(
+    "drop _all",
+    "set obs 30",
+    "set seed 12",
+    "gen x = rnormal()",
+    "gen y = 1 + x + rnormal()",
+    "replace y = . in 1/4",
+    "replace x = . in 2",
+    "mi set wide",
+    "mi register imputed y",
+    "capture mi impute regress y x, add(2) rseed(1)",
+    "display \"RC_NOF=\" _rc",
+    "mi impute regress y x, add(2) force rseed(1)",
+    "display \"M_F=\" r(M)"
+  ))
+  expect_equal(res_mp$status, 0L, info = res_mp$output)
+  expect_manual_num_approx(res_mp, "RC_NOF", 498, tol = 0)
+  expect_manual_num_approx(res_mp, "M_F", 2, tol = 0)
+
+  # dftable mcerror prints MCE note and rows
+  res_df <- run_manual_example(c(
+    "use mhouses1993s30, clear",
+    "mi estimate, dftable mcerror: regress price tax sqft age",
+    "display \"DONE=1\""
+  ), data = "mhouses1993s30")
+  expect_equal(res_df$status, 0L, info = res_df$output)
+  expect_manual_output_match(res_df, "Monte Carlo error estimates")
+
+  # mi passive: replace rejects imputed var BEFORE mutating m=0 in wide & flongsep
+  for (st in c("wide", "flongsep fspas")) {
+    cleanup_cmd <- if (grepl("^flongsep", st)) "mi erase fspas, clear" else character()
+    res_pw <- run_manual_example(c(
+      "drop _all",
+      "input id y x",
+      "1 10 1",
+      "2 . 2",
+      "3 30 3",
+      "end",
+      paste("mi set", st),
+      "mi register imputed y",
+      "mi set M = 2",
+      "capture mi passive: replace y = 999",
+      "display \"RC_PAS=\" _rc",
+      "display \"Y1=\" y[1]",
+      cleanup_cmd
+    ))
+    expect_equal(res_pw$status, 0L, info = paste(st, res_pw$output))
+    expect_manual_num_approx(res_pw, "RC_PAS", 198, tol = 0)
+    expect_manual_num_approx(res_pw, "Y1", 10, tol = 0)
+  }
+
+  # mi reshape with extra tokens in j()
+  res_rj <- run_manual_example(c(
+    "drop _all",
+    "input i j x",
+    "1 1 1.0",
+    "1 2 .",
+    "2 1 3.0",
+    "2 2 4.0",
+    "end",
+    "mi set wide",
+    "mi register imputed x",
+    "mi set M = 2",
+    "mi reshape wide x, i(i) j(j 1 2)",
+    "mi describe",
+    "display \"IVARS=\" r(ivars)"
+  ))
+  expect_equal(res_rj$status, 0L, info = res_rj$output)
+  expect_equal(manual_tag(res_rj, "IVARS"), "x1 x2")
+
+  # mi impute monotone, custom enforces order (rc 459) and accepts '='
+  res_mc <- run_manual_example(c(
+    "use mheart5s0, clear",
+    "capture mi impute monotone (regress bmi = attack smokes) (regress age = bmi attack smokes), custom add(2) rseed(1)",
+    "display \"RC_ORD=\" _rc",
+    "mi impute monotone (regress age = attack smokes) (regress bmi = age attack smokes), custom add(2) rseed(1)",
+    "display \"M_EQ=\" r(M)"
+  ), data = "mheart5s0")
+  expect_equal(res_mc$status, 0L, info = res_mc$output)
+  expect_manual_num_approx(res_mc, "RC_ORD", 459, tol = 0)
+  expect_manual_num_approx(res_mc, "M_EQ", 2, tol = 0)
+
+  # augment with i. factor predictor does not create bogus fractional factor levels
+  res_aug <- run_manual_example(c(
+    "use mheart10s0, clear",
+    "mi impute logit hightar i.smokes attack age bmi, add(3) augment force rseed(11)",
+    "display \"PP=\" r(pp)",
+    "display \"M_AUG=\" r(M)",
+    "save out_aug.dta, replace"
+  ), data = "mheart10s0")
+  expect_equal(res_aug$status, 0L, info = res_aug$output)
+  expect_manual_num_approx(res_aug, "PP", 1, tol = 0)
+  expect_manual_num_approx(res_aug, "M_AUG", 3, tol = 0)
+  daug <- read_dta(file.path(res_aug$workdir, "out_aug.dta"))
+  ht_gt0 <- daug$hightar[daug$`_mi_m` > 0]
+  expect_true(any(is.finite(ht_gt0)) && all(ht_gt0[is.finite(ht_gt0)] %in% c(0, 1)))
+
+  # mi estimate using rejects failed .ster unless errorok
+  res_eok <- run_manual_example(c(
+    "drop _all",
+    "input id y x",
+    "1 10 1",
+    "2 20 2",
+    "3 30 3",
+    "4 40 4",
+    "5 50 5",
+    "6 60 6",
+    "end",
+    "mi set flong",
+    "mi register imputed y",
+    "mi set M = 3",
+    "replace y = . if _mi_m == 2",
+    "mi estimate, noupdate errorok saving(eok_t, replace): regress y x",
+    "capture mi estimate using eok_t",
+    "display \"RC_NOEOK=\" _rc",
+    "mi estimate using eok_t, errorok",
+    "display \"M_EOK=\" e(M_mi)"
+  ))
+  expect_equal(res_eok$status, 0L, info = res_eok$output)
+  expect_true(manual_num(res_eok, "RC_NOEOK") != 0)
+  expect_manual_num_approx(res_eok, "M_EOK", 2, tol = 0)
+
+  # mi predict esampvaryok allows varying prediction samples
+  res_ev <- run_manual_example(c(
+    "drop _all",
+    "set obs 40",
+    "set seed 31",
+    "gen x = rnormal()",
+    "gen y = 1 + x + rnormal()",
+    "gen z = rnormal()",
+    "replace x = . in 1/4",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y z, add(3) rseed(31)",
+    "mi estimate, saving(ev_t, replace): regress y x",
+    "replace x = . if _mi_id == 1 & _mi_m == 1",
+    "capture mi predict pv_bad using ev_t",
+    "display \"RC_EVBAD=\" _rc",
+    "mi predict pv_ok using ev_t, esampvaryok",
+    "display \"EV_OK=1\""
+  ))
+  expect_equal(res_ev$status, 0L, info = res_ev$output)
+  expect_manual_num_approx(res_ev, "RC_EVBAD", 459, tol = 0)
+  expect_manual_num_approx(res_ev, "EV_OK", 1, tol = 0)
 })

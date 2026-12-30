@@ -1505,6 +1505,14 @@ impl Interpreter {
             }
         }
         self.maybe_auto_update(noupdate, quiet)?;
+        if let Some(vclean) = extract_passive_replace_target(cmd) {
+            if self.mi.imputed_vars.contains(&vclean) || self.mi.regular_vars.contains(&vclean) {
+                return Err(rc_err(
+                    198,
+                    format!("variable {vclean} is registered as imputed or regular; cannot use mi passive: replace"),
+                ));
+            }
+        }
         let total_m = self.detect_mi_m_count();
 
         match style {

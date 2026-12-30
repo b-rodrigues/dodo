@@ -747,7 +747,11 @@ impl Interpreter {
         } else {
             format!("reshape {main}, {}", pass_opts.join(" "))
         };
-        let j_var = pass_opts.iter().find_map(|o| parse_paren_option(o, &["j"]));
+        let j_var = pass_opts
+            .iter()
+            .find_map(|o| parse_paren_option(o, &["j"]))
+            .map(|inner| split_word(split_comma(&inner).0.trim()).0.to_string())
+            .filter(|s| !s.is_empty());
         let old_var_names: std::collections::HashSet<String> =
             m0.variables.iter().map(|v| v.name.clone()).collect();
         let format_j_vals = |ds: &Dataset, jv: &str| -> Vec<String> {

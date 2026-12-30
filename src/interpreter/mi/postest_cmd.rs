@@ -80,65 +80,130 @@ fn filter_ster_ests(
     Ok(chosen)
 }
 
-fn est_has_cons(est: &SterEst, eq_opt: Option<&str>) -> Option<usize> {
-    if est.noconstant
+enum ResolvedEq {
+    BaseZero,
+    Active {
+        param_offset: usize,
+        cons_idx: Option<usize>,
+    },
+}
+
+fn mlogit_non_base_eqs(est: &SterEst) -> Vec<&str> {
+    let mut out = Vec::new();
+    for n in &est.param_names {
+        if let Some((e, _)) = n.split_once(':') {
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+fn resolve_eq(est: &SterEst, depvar: &str, eq_opt: Option<&str>) -> Result<ResolvedEq, String> {
+    if est.kind_name == "mlogit" {
+        let eq_list = mlogit_non_base_eqs(est);
+        let k_per_eq = est.terms.len() + usize::from(!est.noconstant);
+        let resolve_active_name = |eq_name: &str| -> Option<ResolvedEq> {
+            let pos = eq_list.iter().position(|&e| e == eq_name)?;
+            let cons_idx = if !est.noconstant {
+                let target = format!("{eq_name}:_cons");
+                est.param_names.iter().position(|n| n == &target)
+            } else {
+                None
+            };
+            Some(ResolvedEq::Active {
+                param_offset: pos * k_per_eq,
+                cons_idx,
+            })
+        };
+        let Some(raw) = eq_opt.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(eq_list
+                .first()
+                .and_then(|&e| resolve_active_name(e))
+                .unwrap_or(ResolvedEq::BaseZero));
+        };
+        if let Some(num_str) = raw.strip_prefix('#') {
+            let num = num_str
+                .parse::<usize>()
+                .map_err(|_| rc_err(303, format!("equation {raw} not found")))?;
+            if num == 0 {
+                return Err(rc_err(303, format!("equation {raw} not found")));
+            }
+            if !est.categories.is_empty() {
+                let Some(&cat) = est.categories.get(num - 1) else {
+                    return Err(rc_err(303, format!("equation {raw} not found")));
+                };
+                if est
+                    .base_outcome
+                    .is_some_and(|base| (cat - base).abs() < 1e-9)
+                {
+                    return Ok(ResolvedEq::BaseZero);
+                }
+                if let Some(&eq_name) = eq_list.iter().find(|&&e| {
+                    e.parse::<f64>()
+                        .ok()
+                        .is_some_and(|v| (v - cat).abs() < 1e-9)
+                }) {
+                    return Ok(resolve_active_name(eq_name).unwrap());
+                }
+                return Err(rc_err(303, format!("equation {raw} not found")));
+            }
+            let Some(&eq_name) = eq_list.get(num - 1) else {
+                return Err(rc_err(303, format!("equation {raw} not found")));
+            };
+            return Ok(resolve_active_name(eq_name).unwrap());
+        }
+        if let Some(base) = est.base_outcome {
+            if raw
+                .parse::<f64>()
+                .ok()
+                .is_some_and(|v| (v - base).abs() < 1e-9)
+            {
+                return Ok(ResolvedEq::BaseZero);
+            }
+        }
+        if let Some(&eq_name) = eq_list.iter().find(|&&e| {
+            e.eq_ignore_ascii_case(raw)
+                || match (e.parse::<f64>().ok(), raw.parse::<f64>().ok()) {
+                    (Some(a), Some(b)) => (a - b).abs() < 1e-9,
+                    _ => false,
+                }
+        }) {
+            return Ok(resolve_active_name(eq_name).unwrap());
+        }
+        return Err(rc_err(303, format!("equation {raw} not found")));
+    }
+
+    if let Some(raw) = eq_opt.map(str::trim).filter(|s| !s.is_empty()) {
+        let ok_eq = raw == "#1"
+            || (!depvar.is_empty() && raw.eq_ignore_ascii_case(depvar))
+            || (!est.kind_name.is_empty() && raw.eq_ignore_ascii_case(&est.kind_name))
+            || est
+                .param_names
+                .iter()
+                .any(|n| n.split_once(':').is_some_and(|(e, _)| e.eq_ignore_ascii_case(raw)));
+        if !ok_eq {
+            return Err(rc_err(303, format!("equation {raw} not found")));
+        }
+    }
+    let cons_idx = if est.noconstant
         || matches!(
             est.kind_name.as_str(),
             "ologit" | "oprobit" | "stcox" | "clogit"
-        )
-    {
-        return None;
-    }
-    if est.kind_name == "mlogit" {
-        let eq = eq_opt
-            .or_else(|| {
-                est.param_names
-                    .iter()
-                    .find_map(|n| n.split_once(':').map(|(e, _)| e))
-            })
-            .unwrap_or("");
-        let target = format!("{eq}:_cons");
-        return est.param_names.iter().position(|n| n == &target);
-    }
-    let idx = est.terms.len();
-    match est.param_names.get(idx) {
-        Some(nm) if nm == "_cons" || nm.ends_with(":_cons") => Some(idx),
-        _ => None,
-    }
-}
-
-fn est_eq_param_offset(est: &SterEst, eq_opt: Option<&str>) -> usize {
-    if est.kind_name != "mlogit" {
-        return 0;
-    }
-    let k_per_eq = est.terms.len() + usize::from(!est.noconstant);
-    let eq_target = eq_opt.unwrap_or("");
-    if eq_target.is_empty() {
-        return 0;
-    }
-    let eq_list: Vec<&str> = {
-        let mut out = Vec::new();
-        for n in &est.param_names {
-            if let Some((e, _)) = n.split_once(':') {
-                if !out.contains(&e) {
-                    out.push(e);
-                }
-            }
+        ) {
+        None
+    } else {
+        let idx = est.terms.len();
+        match est.param_names.get(idx) {
+            Some(nm) if nm == "_cons" || nm.ends_with(":_cons") => Some(idx),
+            _ => None,
         }
-        out
     };
-    if let Some(pos) = eq_list.iter().position(|&e| e.eq_ignore_ascii_case(eq_target)) {
-        return pos * k_per_eq;
-    }
-    if let Some(num) = eq_target
-        .strip_prefix('#')
-        .and_then(|s| s.parse::<usize>().ok())
-    {
-        if num >= 1 && num <= eq_list.len() {
-            return (num - 1) * k_per_eq;
-        }
-    }
-    0
+    Ok(ResolvedEq::Active {
+        param_offset: 0,
+        cons_idx,
+    })
 }
 
 fn eval_offset_val(est: &SterEst, row: &[Cell], nooffset: bool) -> Option<f64> {
@@ -162,56 +227,57 @@ fn eval_offset_val(est: &SterEst, row: &[Cell], nooffset: bool) -> Option<f64> {
 
 fn eval_linear_pred_with_b(
     est: &SterEst,
+    depvar: &str,
     row: &[Cell],
     b: &[f64],
     eq_opt: Option<&str>,
     nooffset: bool,
-) -> Option<f64> {
-    if est.kind_name == "mlogit" {
-        if let Some(eq) = eq_opt {
-            if let Some(base) = est.base_outcome {
-                if eq.parse::<f64>()
-                    .ok()
-                    .is_some_and(|v| (v - base).abs() < 1e-9)
-                {
-                    return Some(0.0);
-                }
-            }
-        }
-    }
-    let base_off = est_eq_param_offset(est, eq_opt);
-    let mut xb = eval_offset_val(est, row, nooffset)?;
+) -> Result<Option<f64>, String> {
+    let ResolvedEq::Active {
+        param_offset,
+        cons_idx,
+    } = resolve_eq(est, depvar, eq_opt)?
+    else {
+        return Ok(Some(0.0));
+    };
+    let Some(mut xb) = eval_offset_val(est, row, nooffset) else {
+        return Ok(None);
+    };
     for (j, term) in est.terms.iter().enumerate() {
-        xb += term.eval(row)? * b.get(base_off + j).copied()?;
+        let (Some(xv), Some(&bv)) = (term.eval(row), b.get(param_offset + j)) else {
+            return Ok(None);
+        };
+        xb += xv * bv;
     }
-    if let Some(c_idx) = est_has_cons(est, eq_opt) {
+    if let Some(c_idx) = cons_idx {
         if let Some(&cb) = b.get(c_idx) {
             xb += cb;
         }
     }
-    Some(xb)
+    Ok(Some(xb))
 }
 
-fn eval_linear_var_eq(est: &SterEst, row: &[Cell], eq_opt: Option<&str>) -> Option<f64> {
-    if est.kind_name == "mlogit" {
-        if let Some(eq) = eq_opt {
-            if let Some(base) = est.base_outcome {
-                if eq.parse::<f64>()
-                    .ok()
-                    .is_some_and(|v| (v - base).abs() < 1e-9)
-                {
-                    return Some(0.0);
-                }
-            }
-        }
-    }
-    let base_off = est_eq_param_offset(est, eq_opt);
-    let cons_idx = est_has_cons(est, eq_opt);
+fn eval_linear_var_eq(
+    est: &SterEst,
+    depvar: &str,
+    row: &[Cell],
+    eq_opt: Option<&str>,
+) -> Result<Option<f64>, String> {
+    let ResolvedEq::Active {
+        param_offset,
+        cons_idx,
+    } = resolve_eq(est, depvar, eq_opt)?
+    else {
+        return Ok(Some(0.0));
+    };
     let mut x_idx: Vec<(f64, usize)> = Vec::with_capacity(est.terms.len() + 1);
     for (j, term) in est.terms.iter().enumerate() {
-        let p_i = base_off + j;
+        let p_i = param_offset + j;
         if p_i < est.vcov.len() {
-            x_idx.push((term.eval(row)?, p_i));
+            let Some(xv) = term.eval(row) else {
+                return Ok(None);
+            };
+            x_idx.push((xv, p_i));
         }
     }
     if let Some(c_i) = cons_idx {
@@ -222,11 +288,13 @@ fn eval_linear_var_eq(est: &SterEst, row: &[Cell], eq_opt: Option<&str>) -> Opti
     let mut v = 0.0;
     for &(xi, pi) in &x_idx {
         for &(xj, pj) in &x_idx {
-            let cov = est.vcov.get(pi).and_then(|r| r.get(pj)).copied()?;
+            let Some(cov) = est.vcov.get(pi).and_then(|r| r.get(pj)).copied() else {
+                return Ok(None);
+            };
             v += xi * cov * xj;
         }
     }
-    Some(v.max(0.0))
+    Ok(Some(v.max(0.0)))
 }
 
 fn link_from_xb(kind: &str, xb: f64) -> Option<f64> {
@@ -242,6 +310,7 @@ fn link_from_xb(kind: &str, xb: f64) -> Option<f64> {
 
 fn eval_predict_call(
     est: &SterEst,
+    depvar: &str,
     row: &[Cell],
     b: &[f64],
     arg_raw: &str,
@@ -252,12 +321,15 @@ fn eval_predict_call(
     let norm = trimmed.replace(',', " ");
     let mut eq_opt: Option<String> = None;
     let mut outcome_opt: Option<String> = None;
+    let mut local_nooffset = false;
     let mut stat_tok = String::new();
     for tok in split_option_tokens(&norm) {
         if let Some(inner) = parse_paren_option(&tok, &["equation", "eq"]) {
             eq_opt = Some(strip_quotes(inner.trim()).to_string());
         } else if let Some(inner) = parse_paren_option(&tok, &["outcome", "o"]) {
             outcome_opt = Some(strip_quotes(inner.trim()).to_string());
+        } else if tok.eq_ignore_ascii_case("nooffset") {
+            local_nooffset = true;
         } else if stat_tok.is_empty() {
             stat_tok = tok.to_ascii_lowercase();
         } else {
@@ -267,25 +339,19 @@ fn eval_predict_call(
             ));
         }
     }
+    let eff_nooffset = nooffset || local_nooffset;
 
     if stat_tok == "xb" {
-        return Ok(xb_override
-            .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt.as_deref(), nooffset)));
+        return if let Some(v) = xb_override {
+            Ok(Some(v))
+        } else {
+            eval_linear_pred_with_b(est, depvar, row, b, eq_opt.as_deref(), eff_nooffset)
+        };
     }
 
     if stat_tok.is_empty() || matches!(stat_tok.as_str(), "pr" | "p" | "mu" | "mean" | "n" | "ir" | "hr") {
         if est.kind_name == "mlogit" {
-            let eq_list: Vec<String> = {
-                let mut out = Vec::new();
-                for n in &est.param_names {
-                    if let Some((e, _)) = n.split_once(':') {
-                        if !out.iter().any(|x: &String| x == e) {
-                            out.push(e.to_string());
-                        }
-                    }
-                }
-                out
-            };
+            let eq_list = mlogit_non_base_eqs(est);
             let base = est
                 .base_outcome
                 .or_else(|| est.categories.first().copied())
@@ -299,15 +365,17 @@ fn eval_predict_call(
                 return Ok(None);
             };
             let mut max_e = 0.0_f64;
-            let mut etas: Vec<(String, f64)> = Vec::with_capacity(eq_list.len());
+            let mut etas: Vec<(&str, f64)> = Vec::with_capacity(eq_list.len());
             for eq in &eq_list {
-                let Some(ev) = eval_linear_pred_with_b(est, row, b, Some(eq), nooffset) else {
+                let Some(ev) =
+                    eval_linear_pred_with_b(est, depvar, row, b, Some(eq), eff_nooffset)?
+                else {
                     return Ok(None);
                 };
                 if ev > max_e {
                     max_e = ev;
                 }
-                etas.push((eq.clone(), ev));
+                etas.push((eq, ev));
             }
             let base_ex = (-max_e).exp();
             let sum_ex = base_ex + etas.iter().map(|(_, e)| (e - max_e).exp()).sum::<f64>();
@@ -322,9 +390,12 @@ fn eval_predict_call(
             return Ok(None);
         }
         if matches!(est.kind_name.as_str(), "ologit" | "oprobit") {
-            let Some(xb) = xb_override
-                .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt.as_deref(), nooffset))
-            else {
+            let xb_opt = if let Some(v) = xb_override {
+                Some(v)
+            } else {
+                eval_linear_pred_with_b(est, depvar, row, b, eq_opt.as_deref(), eff_nooffset)?
+            };
+            let Some(xb) = xb_opt else {
                 return Ok(None);
             };
             let p_x = est.terms.len();
@@ -361,9 +432,12 @@ fn eval_predict_call(
             };
             return Ok(Some((hi - lo).max(0.0)));
         }
-        let Some(xb) = xb_override
-            .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt.as_deref(), nooffset))
-        else {
+        let xb_opt = if let Some(v) = xb_override {
+            Some(v)
+        } else {
+            eval_linear_pred_with_b(est, depvar, row, b, eq_opt.as_deref(), eff_nooffset)?
+        };
+        let Some(xb) = xb_opt else {
             return Ok(None);
         };
         if let Some(val) = link_from_xb(&est.kind_name, xb) {
@@ -452,9 +526,30 @@ fn format_num_lit(v: f64) -> String {
     }
 }
 
+fn pnl_uses_non_default_xb_or_opt(pnl_exp: &str) -> bool {
+    let lc = pnl_exp.to_ascii_lowercase();
+    if lc.contains("equation(")
+        || lc.contains("eq(")
+        || lc.contains("outcome(")
+        || lc.contains("o(")
+        || lc.contains("nooffset")
+    {
+        return true;
+    }
+    let mut has_arg_xb = false;
+    let _ = replace_mi_fn_calls(pnl_exp, &["xb"], &mut |arg| {
+        if !arg.trim().is_empty() {
+            has_arg_xb = true;
+        }
+        Ok(String::new())
+    });
+    has_arg_xb
+}
+
 fn eval_pnl_expr(
     interp: &Interpreter,
     est: &SterEst,
+    depvar: &str,
     comp_ds: &Dataset,
     row_idx: usize,
     pnl_exp: &str,
@@ -465,7 +560,7 @@ fn eval_pnl_expr(
     let row = &comp_ds.rows[row_idx];
     let mut missing = false;
     let s1 = replace_mi_fn_calls(pnl_exp, &["predict"], &mut |arg| {
-        match eval_predict_call(est, row, b, arg, nooffset, xb_override)? {
+        match eval_predict_call(est, depvar, row, b, arg, nooffset, xb_override)? {
             Some(v) => Ok(format_num_lit(v)),
             None => {
                 missing = true;
@@ -482,9 +577,15 @@ fn eval_pnl_expr(
         } else {
             Some(strip_quotes(arg))
         };
-        let v_opt = xb_override
-            .filter(|_| eq_opt.is_none())
-            .or_else(|| eval_linear_pred_with_b(est, row, b, eq_opt, nooffset));
+        let v_opt = if eq_opt.is_none() {
+            if let Some(v) = xb_override {
+                Some(v)
+            } else {
+                eval_linear_pred_with_b(est, depvar, row, b, None, nooffset)?
+            }
+        } else {
+            eval_linear_pred_with_b(est, depvar, row, b, eq_opt, nooffset)?
+        };
         match v_opt {
             Some(v) => Ok(format_num_lit(v)),
             None => {
@@ -679,6 +780,8 @@ impl Interpreter {
         let mut want_stdp = false;
         let mut storecompleted = false;
         let mut nooffset = false;
+        let mut esampvaryok = false;
+        let mut noupdate = false;
         let mut eq_opt: Option<String> = None;
         let mut esample_var: Option<String> = None;
         let mut imp_list: Option<Vec<usize>> = None;
@@ -704,6 +807,10 @@ impl Interpreter {
                 storecompleted = true;
             } else if opt.eq_ignore_ascii_case("nooffset") {
                 nooffset = true;
+            } else if opt.eq_ignore_ascii_case("esampvaryok") {
+                esampvaryok = true;
+            } else if opt.eq_ignore_ascii_case("noupdate") || opt.eq_ignore_ascii_case("noup") {
+                noupdate = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
                 eq_opt = Some(strip_quotes(inner.trim()).to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
@@ -719,10 +826,13 @@ impl Interpreter {
                         .parse::<usize>()
                         .map_err(|_| rc_err(198, format!("invalid nimputations(): {inner}")))?,
                 );
+            } else if !opt.trim().is_empty() {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
         let style = self.assert_mi_set()?;
+        self.maybe_auto_update(noupdate, quiet)?;
         if storecompleted && !matches!(style, MiStyle::Flong | MiStyle::Flongsep(_)) {
             return Err(rc_err(
                 198,
@@ -785,13 +895,23 @@ impl Interpreter {
                         continue;
                     }
                 }
-                this_sample[m0_r] = true;
-                m_preds[mi][m0_r] =
-                    eval_linear_pred_with_b(est, &comp.rows[r], &est.coefs, eq_opt.as_deref(), nooffset);
-                m_vars[mi][m0_r] = eval_linear_var_eq(est, &comp.rows[r], eq_opt.as_deref());
+                let pred_v = eval_linear_pred_with_b(
+                    est,
+                    &ster.depvar,
+                    &comp.rows[r],
+                    &est.coefs,
+                    eq_opt.as_deref(),
+                    nooffset,
+                )?;
+                let var_v = eval_linear_var_eq(est, &ster.depvar, &comp.rows[r], eq_opt.as_deref())?;
+                if pred_v.is_some() {
+                    this_sample[m0_r] = true;
+                }
+                m_preds[mi][m0_r] = pred_v;
+                m_vars[mi][m0_r] = var_v;
             }
             if let Some(ref ps) = prev_esamp {
-                if esample_var.is_some() && ps != &this_sample {
+                if !esampvaryok && ps != &this_sample {
                     return Err(rc_err(
                         459,
                         format!("prediction sample varies across imputations (at m={})", est.m_id),
@@ -920,7 +1040,7 @@ impl Interpreter {
         Ok(())
     }
 
-    pub(super) fn exec_mi_predictnl(&mut self, rest: &str, _quiet: bool) -> Result<(), String> {
+    pub(super) fn exec_mi_predictnl(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opt_str) = split_comma(rest.trim());
         let eq_pos = find_top_level_assign_eq(main).ok_or_else(|| {
             rc_err(
@@ -968,6 +1088,8 @@ impl Interpreter {
         let mut nimp_opt: Option<usize> = None;
         let mut storecompleted = false;
         let mut nooffset = false;
+        let mut esampvaryok = false;
+        let mut noupdate = false;
         let mut level = 95.0;
         let mut nosmall = false;
         for opt in split_option_tokens(opt_str) {
@@ -1017,14 +1139,21 @@ impl Interpreter {
                 storecompleted = true;
             } else if opt.eq_ignore_ascii_case("nooffset") {
                 nooffset = true;
+            } else if opt.eq_ignore_ascii_case("esampvaryok") {
+                esampvaryok = true;
+            } else if opt.eq_ignore_ascii_case("noupdate") || opt.eq_ignore_ascii_case("noup") {
+                noupdate = true;
             } else if opt.eq_ignore_ascii_case("force")
                 || parse_paren_option(&opt, &["iterate", "iter"]).is_some()
             {
                 // accepted
+            } else if !opt.trim().is_empty() {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
 
         let style = self.assert_mi_set()?;
+        self.maybe_auto_update(noupdate, quiet)?;
         if storecompleted && !matches!(style, MiStyle::Flong | MiStyle::Flongsep(_)) {
             return Err(rc_err(
                 198,
@@ -1069,8 +1198,7 @@ impl Interpreter {
                 | "stcox"
                 | "clogit"
         ) && !has_b_ref
-            && !pnl_exp.to_ascii_lowercase().contains("equation(")
-            && !pnl_exp.to_ascii_lowercase().contains("outcome(");
+            && !pnl_uses_non_default_xb_or_opt(pnl_exp);
 
         let m_count = chosen_ests.len();
         let mut m_q = vec![vec![None::<f64>; n_base]; m_count];
@@ -1108,20 +1236,37 @@ impl Interpreter {
                         continue;
                     }
                 }
-                this_sample[m0_r] = true;
-                let Some(g0) = eval_pnl_expr(self, est, &comp, r, pnl_exp, &est.coefs, nooffset, None)?
+                let Some(g0) = eval_pnl_expr(
+                    self,
+                    est,
+                    &ster.depvar,
+                    &comp,
+                    r,
+                    pnl_exp,
+                    &est.coefs,
+                    nooffset,
+                    None,
+                )?
                 else {
                     continue;
                 };
                 let u_val = if is_single_eq_scalar {
                     if let (Some(xb0), Some(vx)) = (
-                        eval_linear_pred_with_b(est, &comp.rows[r], &est.coefs, None, nooffset),
-                        eval_linear_var_eq(est, &comp.rows[r], None),
+                        eval_linear_pred_with_b(
+                            est,
+                            &ster.depvar,
+                            &comp.rows[r],
+                            &est.coefs,
+                            None,
+                            nooffset,
+                        )?,
+                        eval_linear_var_eq(est, &ster.depvar, &comp.rows[r], None)?,
                     ) {
                         let h = 1e-6 * xb0.abs().max(1.0);
                         let gp = eval_pnl_expr(
                             self,
                             est,
+                            &ster.depvar,
                             &comp,
                             r,
                             pnl_exp,
@@ -1132,6 +1277,7 @@ impl Interpreter {
                         let gm = eval_pnl_expr(
                             self,
                             est,
+                            &ster.depvar,
                             &comp,
                             r,
                             pnl_exp,
@@ -1158,8 +1304,28 @@ impl Interpreter {
                         let mut bm = est.coefs.clone();
                         bp[j] += h;
                         bm[j] -= h;
-                        let gp = eval_pnl_expr(self, est, &comp, r, pnl_exp, &bp, nooffset, None)?;
-                        let gm = eval_pnl_expr(self, est, &comp, r, pnl_exp, &bm, nooffset, None)?;
+                        let gp = eval_pnl_expr(
+                            self,
+                            est,
+                            &ster.depvar,
+                            &comp,
+                            r,
+                            pnl_exp,
+                            &bp,
+                            nooffset,
+                            None,
+                        )?;
+                        let gm = eval_pnl_expr(
+                            self,
+                            est,
+                            &ster.depvar,
+                            &comp,
+                            r,
+                            pnl_exp,
+                            &bm,
+                            nooffset,
+                            None,
+                        )?;
                         match (gp, gm) {
                             (Some(vp), Some(vm)) => grad[j] = (vp - vm) / (2.0 * h),
                             _ => {
@@ -1189,12 +1355,13 @@ impl Interpreter {
                     }
                 };
                 if let Some(uv) = u_val {
+                    this_sample[m0_r] = true;
                     m_q[mi][m0_r] = Some(g0);
                     m_u[mi][m0_r] = Some(uv);
                 }
             }
             if let Some(ref ps) = prev_esamp {
-                if esample_var.is_some() && ps != &this_sample {
+                if !esampvaryok && ps != &this_sample {
                     return Err(rc_err(
                         459,
                         format!("prediction sample varies across imputations (at m={})", est.m_id),

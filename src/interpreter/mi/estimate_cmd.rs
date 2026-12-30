@@ -238,6 +238,7 @@ struct MiEstOpts {
     noisily: bool,
     errorok: bool,
     esampvaryok: bool,
+    noupdate: bool,
     showimputations: bool,
     level: Option<f64>,
     df_override: Option<f64>,
@@ -333,8 +334,9 @@ fn parse_mi_est_opts(options: &str, max_m: usize) -> Result<MiEstOpts, String> {
             o.saving = Some((fn_part.trim().trim_matches('"').to_string(), rep));
         } else if let Some(inner) = parse_paren_option(&opt, &["esample"]) {
             o.esample_var = Some(inner.trim().to_string());
+        } else if opt.eq_ignore_ascii_case("noupdate") || opt.eq_ignore_ascii_case("noup") {
+            o.noupdate = true;
         } else if opt.eq_ignore_ascii_case("cmdok")
-            || opt.eq_ignore_ascii_case("noupdate")
             || opt.eq_ignore_ascii_case("nowarning")
             || opt.eq_ignore_ascii_case("noerrnotes")
             || opt.eq_ignore_ascii_case("variance")
@@ -495,8 +497,17 @@ fn print_mi_tables(
                 rubin.base.df_mi[i],
                 rubin.pise_mi[i]
             );
+            if let Some(m) = mce {
+                println!(
+                    "{:>12} | {:>11.7} {:>10.7} {:>7.2} {:>7.3} {:>10} {:>12}",
+                    "", m.b[i], m.se[i], m.t[i], m.p[i], "", ""
+                );
+            }
         }
         println!("------------------------------------------------------------------------------");
+        if mce.is_some() {
+            println!("Note: Values displayed beneath estimates are Monte Carlo error estimates.");
+        }
     }
 
     if show_var {
@@ -541,6 +552,8 @@ impl Interpreter {
             let est_cmd = trimmed[colon_pos + 1..].trim();
             let (exprs, after_exprs) = parse_transform_specs(prefix);
             let (_, opt_str) = split_comma(&after_exprs);
+            let pre_opts = parse_mi_est_opts(opt_str, usize::MAX)?;
+            self.maybe_auto_update(pre_opts.noupdate, quiet)?;
             let total_m = self.detect_mi_m_count();
             if total_m < 2 {
                 return Err(rc_err(198, "mi estimate requires at least 2 imputations"));
@@ -943,7 +956,19 @@ impl Interpreter {
             .eform_label
             .clone()
             .unwrap_or_else(|| replay_cache.and_then(|c| c.eform_label.clone()));
+        let errorok = opts.errorok || replay_cache.is_some_and(|c| c.errorok);
 
+        if !errorok {
+            if let Some(failed) = ster.ests.iter().find(|e| e.rc != 0) {
+                return Err(rc_err(
+                    failed.rc,
+                    format!(
+                        "estimation failed in imputation m={}; specify errorok to ignore",
+                        failed.m_id
+                    ),
+                ));
+            }
+        }
         let valid_ests: Vec<&SterEst> = ster.ests.iter().filter(|e| e.rc == 0).collect();
         if valid_ests.len() < 2 {
             return Err(rc_err(
@@ -1284,6 +1309,7 @@ impl Interpreter {
             eform_label: eform_label.clone(),
             exprs: exprs.clone(),
             esampvary,
+            errorok,
             modeltest_idx,
         });
 

@@ -1,5 +1,5 @@
 use super::ptrace::{resolve_ptrace_path, write_stptrace_file};
-use super::state::current_tc_seconds;
+use super::state::{current_tc_seconds, is_ds_row_incomplete};
 use super::*;
 use crate::mi::impute::{
     impute_intreg_ext, impute_logit_ext, impute_mlogit_ext, impute_nbreg_ext, impute_ologit_ext,
@@ -230,6 +230,23 @@ fn check_monotone_order(ds: &Dataset, cols: &[usize], sample_mask: &[bool]) -> (
         }
     }
     (is_mono, order)
+}
+
+fn is_monotone_in_given_order(ds: &Dataset, cols: &[usize], sample_mask: &[bool]) -> bool {
+    for r in 0..ds.row_count() {
+        if !sample_mask[r] {
+            continue;
+        }
+        let mut seen_miss = false;
+        for &col in cols {
+            if is_soft_missing(&ds.rows[r][col]) {
+                seen_miss = true;
+            } else if seen_miss {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn parse_limit_opt(ds: &Dataset, raw: &str) -> Result<(Option<f64>, Option<usize>), String> {
@@ -964,6 +981,14 @@ impl Interpreter {
         match canon_method.as_str() {
             "regress" | "pmm" | "logit" | "ologit" | "mlogit" | "poisson" | "nbreg"
             | "truncreg" => {
+                if base_opts.offset_col.is_some()
+                    && matches!(canon_method.as_str(), "regress" | "pmm" | "mlogit")
+                {
+                    return Err(rc_err(
+                        198,
+                        format!("offset()/exposure() not allowed with mi impute {canon_method}"),
+                    ));
+                }
                 let cleaned = main_clean.replace('=', " ");
                 let toks = split_names(&cleaned);
                 if toks.is_empty() {
@@ -1501,7 +1526,8 @@ impl Interpreter {
                         let (m_part, m_opts) = split_comma(&body);
                         let (m_main, eq_if, _) = strip_trailing_if_in(m_part);
                         let (m_word, after_m) = split_word(&m_main);
-                        let eq_toks = split_names(after_m.trim());
+                        let after_m_clean = after_m.replace('=', " ");
+                        let eq_toks = split_names(after_m_clean.trim());
                         if eq_toks.is_empty() {
                             continue;
                         }
@@ -1559,6 +1585,19 @@ impl Interpreter {
                         format!("mi impute {canon_method} requires at least one variable"),
                     ));
                 }
+                for sp in &specs {
+                    if sp.opts.offset_col.is_some()
+                        && matches!(sp.method.as_str(), "regress" | "pmm" | "mlogit")
+                    {
+                        return Err(rc_err(
+                            198,
+                            format!(
+                                "offset()/exposure() not allowed with mi impute {}",
+                                sp.method
+                            ),
+                        ));
+                    }
+                }
 
                 // Order variables (most observed to least observed) unless custom or orderasis
                 let ivar_cols: Vec<usize> = specs
@@ -1567,7 +1606,12 @@ impl Interpreter {
                     .collect::<Result<Vec<_>, _>>()?;
                 let (is_mono, mono_order) =
                     check_monotone_order(&base_ds, &ivar_cols, &global_mask);
-                if canon_method == "monotone" && !nomonotonechk && !is_mono && !custom {
+                let mono_ok = if custom {
+                    is_monotone_in_given_order(&base_ds, &ivar_cols, &global_mask)
+                } else {
+                    is_mono
+                };
+                if canon_method == "monotone" && !nomonotonechk && !mono_ok {
                     let names = specs
                         .iter()
                         .map(|s| s.ivar.as_str())
@@ -1965,8 +2009,28 @@ impl Interpreter {
             _ => unreachable!(),
         }
 
+        // Non-intreg methods require targets to be pre-registered as imputed.
+        if intreg_bounds.is_none() {
+            for v in &imputed_var_list {
+                if !self.mi.imputed_vars.contains(v) {
+                    return Err(rc_err(
+                        198,
+                        format!("variable {v} must be registered as imputed"),
+                    ));
+                }
+            }
+        }
+
         // Write imputations back into dataset if any draws were produced
         if n_draws > 0 {
+            let mut in_subsample = vec![false; n_base];
+            for grp in &subgroups {
+                for &orig_r in grp {
+                    if orig_r < n_base {
+                        in_subsample[orig_r] = true;
+                    }
+                }
+            }
             self.write_imputations_to_dataset(
                 &style,
                 &base_ds,
@@ -1976,6 +2040,7 @@ impl Interpreter {
                 &passive_var_list,
                 intreg_bounds.as_ref(),
                 per_m_vals,
+                &in_subsample,
                 use_double,
             )?;
         }
@@ -2110,6 +2175,7 @@ impl Interpreter {
         passive_var_list: &[String],
         intreg_bounds: Option<&(String, String, usize, usize)>,
         per_m_vals: Vec<HashMap<String, Vec<Cell>>>,
+        in_subsample: &[bool],
         use_double: bool,
     ) -> Result<(), String> {
         let mut all_new_imp = imputed_var_list.to_vec();
@@ -2169,6 +2235,25 @@ impl Interpreter {
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
+                // Ensure and recompute _mi_miss across all registered imputed variables
+                if ds.variable_index("_mi_miss").is_none() {
+                    ds.add_variable(
+                        "_mi_miss".to_string(),
+                        VariableType::Byte,
+                        vec![Cell::Number(0.0); ds.row_count()],
+                    )?;
+                }
+                let mc = ds.column_index("_mi_miss")?;
+                let imp_cols: Vec<usize> = self
+                    .mi
+                    .imputed_vars
+                    .iter()
+                    .filter_map(|v| ds.variable_index(v))
+                    .collect();
+                for r in 0..ds.row_count() {
+                    let inc = is_ds_row_incomplete(ds, &ds.rows[r], &imp_cols);
+                    ds.rows[r][mc] = Cell::Number(if inc { 1.0 } else { 0.0 });
+                }
                 for (offset, m_map) in per_m_vals.into_iter().enumerate() {
                     let m_num = target_m_indices[offset];
                     for vname in imputed_var_list {
@@ -2181,8 +2266,12 @@ impl Interpreter {
                             };
                             let wide_name = format!("_{m_num}_{vname}");
                             if let Some(wc) = ds.variable_index(&wide_name) {
+                                let is_existing = m_num <= existing_m;
                                 for (r, cell) in vals.iter().enumerate() {
-                                    ds.rows[r][wc] = cell.clone();
+                                    if !is_existing || in_subsample.get(r).copied().unwrap_or(false)
+                                    {
+                                        ds.rows[r][wc] = cell.clone();
+                                    }
                                 }
                             } else {
                                 ds.add_variable(wide_name, stype, vals.clone())?;
@@ -2192,6 +2281,7 @@ impl Interpreter {
                     if let Some((ref ll_name, ref ul_name, ll_col, ul_col)) = intreg_bounds.cloned()
                     {
                         if let Some(vals) = m_map.get(&imputed_var_list[0]) {
+                            let is_existing = m_num <= existing_m;
                             for (pname, pcol) in [(ll_name, ll_col), (ul_name, ul_col)] {
                                 let wname = format!("_{m_num}_{pname}");
                                 let mut pvals = Vec::with_capacity(ds.row_count());
@@ -2211,7 +2301,11 @@ impl Interpreter {
                                 };
                                 if let Some(wc) = ds.variable_index(&wname) {
                                     for (r, cell) in pvals.iter().enumerate() {
-                                        ds.rows[r][wc] = cell.clone();
+                                        if !is_existing
+                                            || in_subsample.get(r).copied().unwrap_or(false)
+                                        {
+                                            ds.rows[r][wc] = cell.clone();
+                                        }
                                     }
                                 } else {
                                     ds.add_variable(wname, stype, pvals)?;
@@ -2231,28 +2325,22 @@ impl Interpreter {
                 let m_col = ds.column_index("_mi_m")?;
                 let id_col = ds.column_index("_mi_id")?;
                 let miss_col = ds.variable_index("_mi_miss");
-                // Re-sync m=0 _mi_miss and _mi_id if intreg created a new variable or new ivars were registered
+                // Recompute m=0 _mi_miss across all registered imputed vars and fill missing _mi_id
                 if let Some(mc) = miss_col {
                     let mut m0_seen = 0usize;
-                    let check_cols: Vec<usize> = if intreg_bounds.is_some() {
-                        imputed_var_list
-                            .first()
-                            .and_then(|v| ds.variable_index(v))
-                            .into_iter()
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    for row in &mut ds.rows {
-                        if row[m_col].as_number().unwrap_or(-1.0) == 0.0 {
+                    let check_cols: Vec<usize> = self
+                        .mi
+                        .imputed_vars
+                        .iter()
+                        .filter_map(|v| ds.variable_index(v))
+                        .collect();
+                    for r in 0..ds.row_count() {
+                        if ds.rows[r][m_col].as_number().unwrap_or(-1.0) == 0.0 {
                             m0_seen += 1;
-                            for &nc in &check_cols {
-                                if is_soft_missing(&row[nc]) {
-                                    row[mc] = Cell::Number(1.0);
-                                }
-                            }
-                            if row[id_col].is_missing() {
-                                row[id_col] = Cell::Number(m0_seen as f64);
+                            let inc = is_ds_row_incomplete(ds, &ds.rows[r], &check_cols);
+                            ds.rows[r][mc] = Cell::Number(if inc { 1.0 } else { 0.0 });
+                            if ds.rows[r][id_col].is_missing() {
+                                ds.rows[r][id_col] = Cell::Number(m0_seen as f64);
                             }
                         }
                     }
@@ -2296,7 +2384,7 @@ impl Interpreter {
                         .and_then(|iv| m_map.get(iv));
 
                     if m_num <= existing_m {
-                        // Update existing m > 0 rows IN PLACE so previously imputed / passive vars are preserved.
+                        // Update existing m > 0 rows IN PLACE only within in_subsample so out-of-sample rows and other vars are preserved.
                         let mut seen_ids = std::collections::HashSet::new();
                         for row in &mut ds.rows {
                             let mv = row[m_col].as_number().unwrap_or(-1.0).round() as usize;
@@ -2308,6 +2396,9 @@ impl Interpreter {
                                 continue;
                             };
                             seen_ids.insert(id);
+                            if !in_subsample.get(r_idx).copied().unwrap_or(false) {
+                                continue;
+                            }
                             for &(vc, vals) in &target_cols {
                                 row[vc] = vals[r_idx].clone();
                             }
@@ -2406,6 +2497,31 @@ impl Interpreter {
             }
             MiStyle::Flongsep(ref name) => {
                 let name = name.clone();
+                let updated_m0 = {
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    if ds.variable_index("_mi_miss").is_none() {
+                        ds.add_variable(
+                            "_mi_miss".to_string(),
+                            VariableType::Byte,
+                            vec![Cell::Number(0.0); ds.row_count()],
+                        )?;
+                    }
+                    let mc = ds.column_index("_mi_miss")?;
+                    let imp_cols: Vec<usize> = self
+                        .mi
+                        .imputed_vars
+                        .iter()
+                        .filter_map(|v| ds.variable_index(v))
+                        .collect();
+                    for r in 0..ds.row_count() {
+                        let inc = is_ds_row_incomplete(ds, &ds.rows[r], &imp_cols);
+                        ds.rows[r][mc] = Cell::Number(if inc { 1.0 } else { 0.0 });
+                    }
+                    ds.clone()
+                };
                 let base_id_col = base_ds.variable_index("_mi_id");
                 let mut base_id_to_r_idx: HashMap<i64, usize> =
                     HashMap::with_capacity(base_ds.row_count());
@@ -2419,10 +2535,11 @@ impl Interpreter {
                 for (offset, m_map) in per_m_vals.into_iter().enumerate() {
                     let m_num = target_m_indices[offset];
                     let sub_path = super::state::flongsep_sub_path(&self.cwd, &name, m_num);
-                    let mut sub = if m_num <= existing_m && sub_path.exists() {
+                    let is_existing = m_num <= existing_m && sub_path.exists();
+                    let mut sub = if is_existing {
                         self.read_flongsep_sub(&name, m_num)?
                     } else {
-                        base_ds.clone()
+                        updated_m0.clone()
                     };
                     let sub_id_col = sub.variable_index("_mi_id");
                     for (vname, vals) in &m_map {
@@ -2433,16 +2550,20 @@ impl Interpreter {
                                     .map(|v| v.round() as i64)
                                     .unwrap_or((sr + 1) as i64);
                                 if let Some(&br) = base_id_to_r_idx.get(&id) {
-                                    row[vc] = vals[br].clone();
+                                    if !is_existing
+                                        || in_subsample.get(br).copied().unwrap_or(false)
+                                    {
+                                        row[vc] = vals[br].clone();
+                                    }
                                 }
                             }
                         } else {
                             let stype = if use_double {
                                 VariableType::Double
                             } else {
-                                base_ds
+                                updated_m0
                                     .variable_index(vname)
-                                    .map(|bc| base_ds.variables[bc].storage_type)
+                                    .map(|bc| updated_m0.variables[bc].storage_type)
                                     .unwrap_or(VariableType::Float)
                             };
                             let mapped: Vec<Cell> = (0..sub.row_count())
@@ -2471,6 +2592,11 @@ impl Interpreter {
                                     .map(|v| v.round() as i64)
                                     .unwrap_or((sr + 1) as i64);
                                 if let Some(&br) = base_id_to_r_idx.get(&id) {
+                                    if is_existing
+                                        && !in_subsample.get(br).copied().unwrap_or(false)
+                                    {
+                                        continue;
+                                    }
                                     let both_miss = is_soft_missing(&base_ds.rows[br][ll_col])
                                         && is_soft_missing(&base_ds.rows[br][ul_col]);
                                     if both_miss {
@@ -2560,6 +2686,14 @@ impl Interpreter {
                 format!("user method {method} did not call u_mi_impute_user_setup with ivars()"),
             ));
         }
+        for v in &ivars {
+            if !self.mi.imputed_vars.contains(v) {
+                return Err(rc_err(
+                    198,
+                    format!("variable {v} must be registered as imputed"),
+                ));
+            }
+        }
         let base_ds = self.extract_mi_m0_dataset()?;
         let n_base = base_ds.row_count();
         let saved_ds = self.dataset.clone();
@@ -2639,6 +2773,7 @@ impl Interpreter {
             &[],
             None,
             per_m_vals,
+            &tmask,
             use_double,
         )?;
 
