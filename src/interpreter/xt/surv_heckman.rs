@@ -538,7 +538,8 @@ impl Interpreter {
             }
         }
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (main_no_w, w) = split_weight_clause(main_raw)?;
+        super::check_xt_weights("xtstreg", false, &w)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let rhs_tokens = split_names(&varlist_s);
 
@@ -914,11 +915,7 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let mut toks = split_names(vars_raw.trim());
-        if toks.len() >= 2 && matches!(toks[0].to_ascii_lowercase().as_str(), "byte" | "int" | "long" | "float" | "double") {
-            toks.remove(0);
-        }
-        let newvar = toks.first().cloned().ok_or_else(|| rc_err(198, "predict requires newvar"))?;
+        let (_vtype, newvar) = super::parse_xt_single_predict_var(&vars_raw)?;
         let p_x = meta.term_names.len();
         let has_cons = !meta.noconstant;
         let aux = meta.aux_val.unwrap_or(0.0);
@@ -1256,7 +1253,8 @@ impl Interpreter {
         let tech_raw = opts.value(&["technique"]);
         opts.finish()?;
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (main_no_w, w) = split_weight_clause(main_raw)?;
+        super::check_xt_weights("xtheckman", false, &w)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_s);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -1579,11 +1577,10 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let mut toks = split_names(vars_raw.trim());
-        if toks.len() >= 2 && matches!(toks[0].to_ascii_lowercase().as_str(), "byte" | "int" | "long" | "float" | "double") {
-            toks.remove(0);
+        let (_vtype, toks) = super::parse_xt_predict_vars(&vars_raw)?;
+        if stat != "scores" && toks.len() > 1 {
+            return Err(rc_err(103, "too many variables specified"));
         }
-        if toks.is_empty() { return Err(rc_err(198, "predict requires newvar")); }
         let out_names: Vec<String> = if stat == "scores" {
             if toks.len() == 1 && toks[0].ends_with('*') {
                 let stub = toks[0].trim_end_matches('*');
@@ -1682,8 +1679,7 @@ impl Interpreter {
         }
 
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
-        let qual_mask = self.selected_mask(ds, &qualifiers)?;
-        let rows: Vec<usize> = (0..ds.row_count()).filter(|&r| qual_mask[r] && meta.sample_mask[r]).collect();
+        let rows = self.select_xt_margins_rows(ds, &qualifiers, &meta.sample_mask, opts.noesample)?;
         let n_obs = rows.len();
         let p_w = meta.w_term_names.len();
         let p_s = meta.s_term_names.len();
@@ -2040,8 +2036,7 @@ impl Interpreter {
         }
 
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
-        let qual_mask = self.selected_mask(ds, &qualifiers)?;
-        let rows: Vec<usize> = (0..ds.row_count()).filter(|&r| qual_mask[r] && meta.sample_mask[r]).collect();
+        let rows = self.select_xt_margins_rows(ds, &qualifiers, &meta.sample_mask, opts.noesample)?;
         let n_obs = rows.len();
         if n_obs == 0 { return Err(rc_err(2000, "no observations")); }
         let p_x = meta.term_names.len();

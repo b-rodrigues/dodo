@@ -115,6 +115,96 @@ impl Interpreter {
             m.obs_d.clear();
         }
     }
+
+    /// Bounds-safe row selection for custom `[XT]` `margins` handlers that respects
+    /// `noesample` and cleared `e(sample)` after `estimates use`.
+    pub(super) fn select_xt_margins_rows(
+        &self,
+        ds: &Dataset,
+        qualifiers: &Qualifiers,
+        meta_mask: &[bool],
+        noesample: bool,
+    ) -> Result<Vec<usize>, String> {
+        let qual_mask = self.selected_mask(ds, qualifiers)?;
+        if noesample {
+            let rows: Vec<usize> = (0..ds.row_count())
+                .filter(|&r| qual_mask.get(r).copied().unwrap_or(false))
+                .collect();
+            if rows.is_empty() {
+                return Err(rc_err(2000, "no observations"));
+            }
+            return Ok(rows);
+        }
+        if self.e_sample.is_none() && meta_mask.is_empty() {
+            return Err(rc_err(
+                301,
+                "e(sample) does not identify the estimation sample",
+            ));
+        }
+        let active_mask: &[bool] = self.e_sample.as_deref().unwrap_or(meta_mask);
+        let rows: Vec<usize> = (0..ds.row_count())
+            .filter(|&r| {
+                active_mask.get(r).copied().unwrap_or(false)
+                    && qual_mask.get(r).copied().unwrap_or(false)
+            })
+            .collect();
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+        Ok(rows)
+    }
+}
+
+/// Guard against silently discarding `[weight=exp]` clauses in unweighted `[XT]` estimators.
+pub(super) fn check_xt_weights<T>(
+    cmd: &str,
+    stata_allows_weights: bool,
+    weight_clause: &Option<T>,
+) -> Result<(), String> {
+    if weight_clause.is_some() {
+        if stata_allows_weights {
+            return Err(rc_err(198, format!("weights not yet supported in {cmd}")));
+        }
+        return Err(rc_err(101, "weights not allowed"));
+    }
+    Ok(())
+}
+
+/// Parse `[type] newvarlist` for `[XT]` `predict` commands, rejecting `str*` storage types.
+pub(super) fn parse_xt_predict_vars(vars_raw: &str) -> Result<(VariableType, Vec<String>), String> {
+    let toks = split_names(vars_raw.trim());
+    if toks.is_empty() {
+        return Err(rc_err(102, "too few variables specified"));
+    }
+    let first_low = toks[0].to_ascii_lowercase();
+    if first_low == "strl"
+        || (first_low.starts_with("str")
+            && first_low.len() > 3
+            && first_low[3..].chars().all(|c| c.is_ascii_digit()))
+    {
+        return Err(rc_err(198, "string storage type not allowed in predict"));
+    }
+    let (vtype, start) = match first_low.as_str() {
+        "byte" => (VariableType::Byte, 1),
+        "int" => (VariableType::Int, 1),
+        "long" => (VariableType::Long, 1),
+        "float" => (VariableType::Float, 1),
+        "double" => (VariableType::Double, 1),
+        _ => (VariableType::Double, 0),
+    };
+    let names = toks[start..].to_vec();
+    if names.is_empty() {
+        return Err(rc_err(102, "too few variables specified"));
+    }
+    Ok((vtype, names))
+}
+
+pub(super) fn parse_xt_single_predict_var(vars_raw: &str) -> Result<(VariableType, String), String> {
+    let (vtype, mut names) = parse_xt_predict_vars(vars_raw)?;
+    if names.len() > 1 {
+        return Err(rc_err(103, "too many variables specified"));
+    }
+    Ok((vtype, names.remove(0)))
 }
 
 /// Parsed options shared across custom `[XT]` `margins` handlers.
@@ -128,6 +218,7 @@ pub(super) struct XtMarginsOpts {
     pub post: bool,
     pub nose: bool,
     pub nooffset: bool,
+    pub noesample: bool,
     pub level: Option<f64>,
 }
 
@@ -177,7 +268,7 @@ pub(super) fn parse_xt_margins_opts(
         } else if allow_nooffset && matches!(low.as_str(), "nooffset" | "nooff") {
             out.nooffset = true;
         } else if matches!(low.as_str(), "noesample" | "asobserved" | "force") {
-            // accepted compatibility flags
+            out.noesample = true;
         } else {
             return Err(rc_err(198, format!("option {opt} not allowed")));
         }
@@ -351,12 +442,8 @@ impl AtmeansCtx {
         }
     }
 
-    pub(super) fn eval_term(&self, idx: usize, term: &DesignTerm, ovs: &[(usize, f64)]) -> f64 {
-        if !Self::term_uses_any_ov(term, ovs) {
-            self.term_means.get(idx).copied().unwrap_or(0.0)
-        } else {
-            self.eval_inner(term, ovs)
-        }
+    pub(super) fn eval_term(&self, _idx: usize, term: &DesignTerm, ovs: &[(usize, f64)]) -> f64 {
+        self.eval_inner(term, ovs)
     }
 }
 
@@ -495,6 +582,28 @@ pub(super) fn expand_at_clauses(
     Ok(out)
 }
 
+/// Strip `i.` / `ib#.` prefixes and reject `c.` continuous prefixes in a marginlist token.
+pub(super) fn strip_marginlist_factor_prefix(tok: &str) -> Result<&str, String> {
+    let t = tok.trim();
+    if let Some((pfx, rest)) = t.split_once('.') {
+        let pl = pfx.trim().to_ascii_lowercase();
+        if pl == "c" || pl == "co" {
+            return Err(rc_err(
+                322,
+                format!("{t}: continuous variables not allowed in marginlist"),
+            ));
+        }
+        if pl == "i" || pl.starts_with("ib") || pl.starts_with("in") {
+            let v = rest.trim();
+            if v.is_empty() {
+                return Err(rc_err(198, format!("invalid factor specification '{t}'")));
+            }
+            return Ok(v);
+        }
+    }
+    Ok(t)
+}
+
 /// Expand factor `marginlist` variables into Cartesian `(overrides, label)` cells.
 #[allow(clippy::type_complexity)]
 pub(super) fn expand_marginlist_levels(
@@ -506,7 +615,8 @@ pub(super) fn expand_marginlist_levels(
         return Ok(Vec::new());
     }
     let mut grids: Vec<Vec<(usize, f64, String)>> = Vec::with_capacity(main_vars.len());
-    for mv in main_vars {
+    for raw_mv in main_vars {
+        let mv = strip_marginlist_factor_prefix(raw_mv)?;
         let col = ds.column_index(mv)?;
         let mut lvls: Vec<f64> = rows
             .iter()

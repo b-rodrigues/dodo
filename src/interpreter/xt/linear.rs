@@ -655,7 +655,8 @@ impl Interpreter {
         let eff_cluster_var = cluster_var
             .clone()
             .or_else(|| if vce_is_robust { Some(panel_var.clone()) } else { None });
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtreg", true, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -2070,7 +2071,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtregar", false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -2405,7 +2407,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtgls", false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -2738,7 +2741,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtpcse", false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -3016,7 +3020,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtrc", false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -4032,7 +4037,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xthtaylor", false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -4356,7 +4362,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtfrontier", false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
@@ -4765,19 +4772,7 @@ impl Interpreter {
 
         let (main, options) = split_comma(rest.trim());
         let (var_s, qualifiers) = split_qualifiers(main)?;
-        let mut name_toks = split_names(&var_s);
-        if name_toks.len() >= 2 {
-            let t0 = name_toks[0].to_ascii_lowercase();
-            let is_type = matches!(t0.as_str(), "byte" | "int" | "long" | "float" | "double" | "strl")
-                || (t0.starts_with("str") && t0.len() > 3 && t0[3..].chars().all(|c| c.is_ascii_digit()));
-            if is_type {
-                name_toks.remove(0);
-            }
-        }
-        let newvar = name_toks
-            .into_iter()
-            .next()
-            .ok_or_else(|| rc_err(198, "predict requires a new variable name"))?;
+        let (_vtype, newvar) = super::parse_xt_single_predict_var(&var_s)?;
         let mut stat = "xb".to_string();
         let mut group_arg: Option<f64> = None;
         let mut nooffset = false;
@@ -5277,9 +5272,10 @@ impl Interpreter {
             .unwrap_or("");
         let is_cre = cmd == "xtreg" && model == "cre" && reg.coefs.len() == 2 * reg.terms.len() + 1;
         let is_dpd = matches!(cmd, "xtabond" | "xtdpd" | "xtdpdsys");
+        let is_xtvar = cmd == "xtvar";
         let is_xtiv_fd = cmd == "xtivreg" && model == "fd";
         let is_xtiv_ts = cmd == "xtivreg" && reg.term_names.iter().any(|n| Self::term_has_ts_op(n));
-        if !is_xtiv_fd && !is_xtiv_ts && !is_dpd && !is_cre {
+        if !is_xtiv_fd && !is_xtiv_ts && !is_dpd && !is_cre && !is_xtvar {
             return Ok(None);
         }
         let ivar = self
@@ -5368,12 +5364,22 @@ impl Interpreter {
             }
         }
         let k = reg.terms.len();
+        let strip_eq = |s: &str| -> String {
+            s.split_once(':')
+                .map(|(_, r)| r.to_string())
+                .unwrap_or_else(|| s.to_string())
+        };
         for j in 0..k {
             let Some(tname) = reg.term_names.get(j).cloned() else {
                 continue;
             };
+            let tname_base = if is_xtvar {
+                strip_eq(&tname).to_string()
+            } else {
+                tname.clone()
+            };
             let vals: Option<Vec<Cell>> = if let Some((op, ord, base)) =
-                crate::dataset::parse_ts_op(&tname)
+                crate::dataset::parse_ts_op(&tname_base)
             {
                 let bcol = ds.column_index(base)?;
                 let mut v = Vec::with_capacity(n);
@@ -5383,7 +5389,7 @@ impl Interpreter {
                     )?);
                 }
                 Some(v)
-            } else if let Some((l_part, base)) = tname.split_once('.') {
+            } else if let Some((l_part, base)) = tname_base.split_once('.') {
                 let ll = l_part.to_ascii_uppercase();
                 if let Some(l_ord_s) = ll.strip_prefix('L').and_then(|s| s.strip_suffix('D')) {
                     let l_ord = if l_ord_s.is_empty() {

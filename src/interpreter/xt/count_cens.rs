@@ -369,7 +369,8 @@ impl Interpreter {
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.finish()?;
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (main_no_w, w) = split_weight_clause(main_raw)?;
+        super::check_xt_weights("xtnbreg", false, &w)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_s);
 
@@ -810,7 +811,8 @@ impl Interpreter {
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         opts.finish()?;
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (main_no_w, w) = split_weight_clause(main_raw)?;
+        super::check_xt_weights("xtpoisson", false, &w)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_s);
 
@@ -1337,7 +1339,8 @@ impl Interpreter {
             return Err(rc_err(198, format!("vcetype robust/cluster not allowed in {cmd_name}")));
         }
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (main_no_w, w) = split_weight_clause(main_raw)?;
+        super::check_xt_weights("xttobit", false, &w)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_s);
 
@@ -1767,23 +1770,7 @@ impl Interpreter {
         if stat == "n" && !(meta.cmd == "xtpoisson" && meta.model == "re" && meta.n_quad > 0) {
             return Err(rc_err(198, "option n is only allowed after xtpoisson, re normal"));
         }
-        let mut toks = split_names(vars_raw.trim());
-        let mut vtype = VariableType::Double;
-        if toks.len() >= 2 {
-            let t0 = toks[0].to_ascii_lowercase();
-            if let Some(vt) = match t0.as_str() {
-                "byte" => Some(VariableType::Byte),
-                "int" => Some(VariableType::Int),
-                "long" => Some(VariableType::Long),
-                "float" => Some(VariableType::Float),
-                "double" => Some(VariableType::Double),
-                _ => None,
-            } {
-                vtype = vt;
-                toks.remove(0);
-            }
-        }
-        let newvar = toks.first().cloned().ok_or_else(|| rc_err(198, "predict requires newvar"))?;
+        let (vtype, newvar) = super::parse_xt_single_predict_var(&vars_raw)?;
         let has_cons = !meta.noconstant;
         let p_x = meta.term_names.len();
         let sigma_marg = if meta.sigma_u.is_finite() && meta.sigma_e.is_finite() {
@@ -1964,8 +1951,7 @@ impl Interpreter {
         };
 
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
-        let qual_mask = self.selected_mask(ds, &qualifiers)?;
-        let rows: Vec<usize> = (0..ds.row_count()).filter(|&r| qual_mask[r] && meta.sample_mask[r]).collect();
+        let rows = self.select_xt_margins_rows(ds, &qualifiers, &meta.sample_mask, opts.noesample)?;
         let n_obs = rows.len();
         if n_obs == 0 {
             return Err(rc_err(2000, "no observations"));

@@ -511,7 +511,8 @@ impl Interpreter {
         let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.finish()?;
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (main_no_w, w) = split_weight_clause(main_raw)?;
+        super::check_xt_weights("xtmlogit", false, &w)?;
         let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_s);
 
@@ -1342,25 +1343,7 @@ impl Interpreter {
             ));
         }
 
-        let mut name_toks = split_names(vars_raw.trim());
-        let mut vtype = VariableType::Double;
-        if name_toks.len() >= 2 {
-            let t0 = name_toks[0].to_ascii_lowercase();
-            if let Some(vt) = match t0.as_str() {
-                "byte" => Some(VariableType::Byte),
-                "int" => Some(VariableType::Int),
-                "long" => Some(VariableType::Long),
-                "float" => Some(VariableType::Float),
-                "double" => Some(VariableType::Double),
-                _ => None,
-            } {
-                vtype = vt;
-                name_toks.remove(0);
-            }
-        }
-        if name_toks.is_empty() {
-            return Err(rc_err(198, "predict requires variable name(s)"));
-        }
+        let (vtype, name_toks) = super::parse_xt_predict_vars(&vars_raw)?;
 
         let k_out = meta.outcomes.len();
         let r = meta.nonbase_idxs.len();
@@ -1633,10 +1616,7 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| rc_err(3, "no variables defined"))?;
-        let qual_mask = self.selected_mask(ds, &qualifiers)?;
-        let rows: Vec<usize> = (0..ds.row_count())
-            .filter(|&r| qual_mask[r] && meta.sample_mask.get(r).copied().unwrap_or(false))
-            .collect();
+        let rows = self.select_xt_margins_rows(ds, &qualifiers, &meta.sample_mask, opts.noesample)?;
         let n_obs = rows.len();
         if n_obs == 0 {
             return Err(rc_err(2000, "no observations"));

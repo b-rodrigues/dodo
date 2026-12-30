@@ -695,7 +695,8 @@ impl Interpreter {
         let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
         opts.finish()?;
 
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights("xtgee", true, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
 
@@ -1388,7 +1389,10 @@ impl Interpreter {
         opts.finish()?;
 
         // Check empty-varlist replay BEFORE `if is_pa` so `xtlogit, pa` never overwrites active e()
-        let (main_no_w_chk, _) = split_weight_clause(main)?;
+        let (main_no_w_chk, w_chk) = split_weight_clause(main)?;
+        if !is_fe {
+            super::check_xt_weights(cmd_name, false, &w_chk)?;
+        }
         let (varlist_chk, _) = split_qualifiers(&main_no_w_chk)?;
         if split_names(&varlist_chk).is_empty() {
             let active_cmd = self
@@ -1934,7 +1938,8 @@ impl Interpreter {
         } else {
             (None, false)
         };
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights(cmd_name, false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
@@ -2402,7 +2407,8 @@ impl Interpreter {
         opts.accept_value(&["tolerance", "tol"]);
         opts.finish()?;
 
-        let (main_no_w, _) = split_weight_clause(main)?;
+        let (main_no_w, w) = split_weight_clause(main)?;
+        super::check_xt_weights(cmd_name, false, &w)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
 
@@ -2925,26 +2931,7 @@ impl Interpreter {
 
         let (main, options) = split_comma(rest.trim());
         let (var_s, qualifiers) = split_qualifiers(main)?;
-        let mut name_toks = split_names(&var_s);
-        let mut vtype = VariableType::Double;
-        if name_toks.len() >= 2 {
-            let t0 = name_toks[0].to_ascii_lowercase();
-            let matched = match t0.as_str() {
-                "byte" => Some(VariableType::Byte),
-                "int" => Some(VariableType::Int),
-                "long" => Some(VariableType::Long),
-                "float" => Some(VariableType::Float),
-                "double" => Some(VariableType::Double),
-                _ => None,
-            };
-            if let Some(vt) = matched {
-                vtype = vt;
-                name_toks.remove(0);
-            }
-        }
-        if name_toks.is_empty() {
-            return Err(rc_err(198, "predict requires a new variable name"));
-        }
+        let (vtype, newvar) = super::parse_xt_single_predict_var(&var_s)?;
 
         let mut stat: Option<String> = None;
         let mut nooffset = false;
@@ -2976,6 +2963,7 @@ impl Interpreter {
         let mask = self.selected_mask(ds, &qualifiers)?;
         let n = ds.row_count();
 
+        let name_toks = vec![newvar];
         let eval_row_x = |row: usize| -> Option<Vec<f64>> {
             let cells = &ds.rows[row];
             let mut x = Vec::with_capacity(meta.terms.len() + usize::from(!meta.noconstant));
@@ -3575,21 +3563,7 @@ impl Interpreter {
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
         let at_grid = super::expand_at_clauses(ds, &at_clauses)?;
-        let sel_mask = if qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
-            meta.sample_mask.clone()
-        } else {
-            let qm = self.selected_mask(ds, &qualifiers)?;
-            meta.sample_mask
-                .iter()
-                .zip(qm.iter())
-                .map(|(&a, &b)| a && b)
-                .collect()
-        };
-        let rows: Vec<usize> = sel_mask
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &k)| if k { Some(i) } else { None })
-            .collect();
+        let rows = self.select_xt_margins_rows(ds, &qualifiers, &meta.sample_mask, opts.noesample)?;
         let n_obs = rows.len();
         if n_obs == 0 {
             return Err(rc_err(2000, "no observations"));

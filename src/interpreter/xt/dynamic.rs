@@ -2681,30 +2681,7 @@ impl Interpreter {
         }
         let (main, options) = split_comma(rest.trim());
         let (var_s, qualifiers) = split_qualifiers(main)?;
-        let mut name_toks = split_names(&var_s);
-        let mut vtype = VariableType::Double;
-        if name_toks.len() >= 2 {
-            let t0 = name_toks[0].to_ascii_lowercase();
-            let parsed_vt = match t0.as_str() {
-                "byte" => Some(VariableType::Byte),
-                "int" => Some(VariableType::Int),
-                "long" => Some(VariableType::Long),
-                "float" => Some(VariableType::Float),
-                "double" => Some(VariableType::Double),
-                "strl" => {
-                    return Err(rc_err(198, "string storage type not allowed in predict"));
-                }
-                _ => None,
-            };
-            if let Some(vt) = parsed_vt {
-                vtype = vt;
-                name_toks.remove(0);
-            }
-        }
-        let newvar = name_toks
-            .into_iter()
-            .next()
-            .ok_or_else(|| rc_err(198, "predict requires a new variable name"))?;
+        let (vtype, newvar) = super::parse_xt_single_predict_var(&var_s)?;
 
         if cmd == "xtvar" {
             let res = self
