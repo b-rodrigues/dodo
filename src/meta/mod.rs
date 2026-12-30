@@ -235,6 +235,12 @@ pub fn read_group_labels(ds: &Dataset, varname: &str) -> Result<(Vec<String>, Ve
     Ok((raw_keys, display_labels))
 }
 
+pub fn stata_abbrev(input: &str, full: &str, min_len: usize) -> bool {
+    let il = input.trim().to_ascii_lowercase();
+    let fl = full.to_ascii_lowercase();
+    il.len() >= min_len && il.len() <= fl.len() && fl.starts_with(&il)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MetaModel {
     Random,
@@ -329,25 +335,36 @@ impl MetaMethod {
     }
     pub fn parse_re(s: &str) -> Option<Self> {
         let t = s.trim().to_ascii_lowercase();
-        match t.as_str() {
-            "" | "reml" | "rem" => Some(Self::Reml),
-            "mle" | "ml" => Some(Self::Mle),
-            "ebayes" | "eb" | "pm" | "paulemandel" => Some(Self::Ebayes),
-            "dlaird" | "dl" | "dlair" => Some(Self::Dlaird),
-            "sjonkman" | "sj" | "sjonk" => Some(Self::Sjonkman),
-            "hedges" | "he" | "hedge" => Some(Self::Hedges),
-            "hschmidt" | "hs" | "hschm" => Some(Self::Hschmidt),
-            "icma" => Some(Self::Icma),
-            _ => None,
+        if t.is_empty() || stata_abbrev(&t, "reml", 3) {
+            Some(Self::Reml)
+        } else if stata_abbrev(&t, "mle", 2) {
+            Some(Self::Mle)
+        } else if stata_abbrev(&t, "ebayes", 2) || t == "pm" || stata_abbrev(&t, "paulemandel", 5) {
+            Some(Self::Ebayes)
+        } else if stata_abbrev(&t, "dlaird", 2) {
+            Some(Self::Dlaird)
+        } else if stata_abbrev(&t, "sjonkman", 2) {
+            Some(Self::Sjonkman)
+        } else if stata_abbrev(&t, "hedges", 2) {
+            Some(Self::Hedges)
+        } else if stata_abbrev(&t, "hschmidt", 2) {
+            Some(Self::Hschmidt)
+        } else if stata_abbrev(&t, "icma", 4) {
+            Some(Self::Icma)
+        } else {
+            None
         }
     }
     pub fn parse_cefe(s: &str) -> Option<Self> {
         let t = s.trim().to_ascii_lowercase();
-        match t.as_str() {
-            "" | "invvariance" | "ivariance" | "iv" => Some(Self::InvVariance),
-            "mhaenszel" | "mh" => Some(Self::Mhaenszel),
-            "peto" => Some(Self::Peto),
-            _ => None,
+        if t.is_empty() || stata_abbrev(&t, "invvariance", 3) || stata_abbrev(&t, "ivariance", 2) || t == "iv" {
+            Some(Self::InvVariance)
+        } else if stata_abbrev(&t, "mhaenszel", 2) || t == "mh" {
+            Some(Self::Mhaenszel)
+        } else if stata_abbrev(&t, "peto", 4) {
+            Some(Self::Peto)
+        } else {
+            None
         }
     }
     pub fn parse_any(s: &str) -> Option<Self> {

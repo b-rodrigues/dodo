@@ -352,12 +352,60 @@ pub fn run_meta_psycorr(
     let r_raw = read_num_col(ds, rvar)?;
     let n_raw = read_num_col(ds, nvar)?;
 
-    // Check nu() requirement for BVIRR with unrestricted reliability
+    let xrel_id = if let Some(ref s) = opts.xrel {
+        if let Some(ref idv) = s.idvar {
+            Some(read_num_col(ds, idv)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let yrel_id = if let Some(ref s) = opts.yrel {
+        if let Some(ref idv) = s.idvar {
+            Some(read_num_col(ds, idv)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let ux_id = if let Some(ref s) = opts.xuratio {
+        if let Some(ref idv) = s.idvar {
+            Some(read_num_col(ds, idv)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let uy_id = if let Some(ref s) = opts.yuratio {
+        if let Some(ref idv) = s.idvar {
+            Some(read_num_col(ds, idv)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Check nu() requirement for BVIRR with unrestricted reliability (including mixed indicators)
     let is_bivariate_rr = opts.xuratio.is_some() && opts.yuratio.is_some();
     let is_bvirr = is_bivariate_rr && !opts.direct;
     let is_bvdrr = is_bivariate_rr && opts.direct;
-    let has_unrest_rel = opts.xrel.as_ref().map(|s| s.unrestricted).unwrap_or(false)
-        || opts.yrel.as_ref().map(|s| s.unrestricted).unwrap_or(false);
+    let rel_has_unrest = |spec: &Option<RelSpec>, id_col: &Option<Vec<f64>>| -> bool {
+        match (spec, id_col) {
+            (Some(s), Some(idv)) => (0..k).any(|i| {
+                mask[i]
+                    && idv[i].is_finite()
+                    && ((s.idvar_is_restricted && idv[i] == 0.0)
+                        || (!s.idvar_is_restricted && idv[i] != 0.0))
+            }),
+            (Some(s), None) => s.unrestricted,
+            (None, _) => false,
+        }
+    };
+    let has_unrest_rel = rel_has_unrest(&opts.xrel, &xrel_id) || rel_has_unrest(&opts.yrel, &yrel_id);
     if is_bvirr && has_unrest_rel && opts.nu_var.is_none() {
         return Err(rc_err(
             198,
@@ -520,43 +568,6 @@ pub fn run_meta_psycorr(
         0
     };
 
-    let xrel_id = if let Some(ref s) = opts.xrel {
-        if let Some(ref idv) = s.idvar {
-            Some(read_num_col(ds, idv)?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let yrel_id = if let Some(ref s) = opts.yrel {
-        if let Some(ref idv) = s.idvar {
-            Some(read_num_col(ds, idv)?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let ux_id = if let Some(ref s) = opts.xuratio {
-        if let Some(ref idv) = s.idvar {
-            Some(read_num_col(ds, idv)?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let uy_id = if let Some(ref s) = opts.yuratio {
-        if let Some(ref idv) = s.idvar {
-            Some(read_num_col(ds, idv)?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let mut es_out = vec![f64::NAN; k];
     let mut se_out = vec![f64::NAN; k];
     let mut a_big = vec![f64::NAN; k];
@@ -611,6 +622,14 @@ pub fn run_meta_psycorr(
         let nn = n_star[i];
         let vj = v_obs[i];
         if !rxy.is_finite() || !nn.is_finite() || !vj.is_finite() {
+            continue;
+        }
+        // Skip observations with missing active indicator variables
+        if xrel_id.as_ref().is_some_and(|idv| !idv[i].is_finite())
+            || yrel_id.as_ref().is_some_and(|idv| !idv[i].is_finite())
+            || ux_id.as_ref().is_some_and(|idv| !idv[i].is_finite())
+            || uy_id.as_ref().is_some_and(|idv| !idv[i].is_finite())
+        {
             continue;
         }
         // Determine whether study i's x/y reliability is restricted

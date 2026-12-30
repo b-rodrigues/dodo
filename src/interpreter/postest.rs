@@ -6252,7 +6252,7 @@ impl Interpreter {
                 }
                 return self.exec_estat_sd(quiet);
             }
-            "bubbleplot" | "bubble" | "bubb" => {
+            s if s.len() >= 4 && "bubbleplot".starts_with(s) => {
                 return self.exec_estat_bubbleplot(&full_after, quiet)
             }
             "group" | "gro" | "grou" => {

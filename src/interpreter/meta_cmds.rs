@@ -1,4 +1,4 @@
-#![allow(clippy::needless_range_loop, clippy::type_complexity, clippy::for_kv_map, clippy::needless_borrow, dead_code)]
+#![allow(clippy::needless_range_loop, clippy::type_complexity, clippy::for_kv_map, clippy::needless_borrow, clippy::too_many_arguments, dead_code)]
 //! Interpreter command handlers for Stata 19 `[META]`:
 //! - `meta set`, `meta esize`, `meta psycorr`, `meta update`, `meta query`, `meta clear`
 //! - `meta summarize`, `meta regress`, `meta bias`, `meta trimfill`
@@ -39,7 +39,7 @@ use crate::meta::psycorr::{
     load_psycorr_options_from_dataset, run_meta_psycorr, DichSpec, ImputeSpec, MetaPsycorrOptions,
     RelSpec, URatioSpec,
 };
-use crate::meta::regress::{fit_meta_regress, MetaRegOptions};
+use crate::meta::regress::{fit_meta_regress, MetaRegOptions, MetaRegResult};
 use crate::meta::summarize::{
     inv_ftukey_n, inv_ftukey_study, pool_studies, wilson_ci, PoolOptions, TransformKind,
     TransformSpec,
@@ -103,9 +103,7 @@ fn is_group_cell_missing(ds: &Dataset, varname: &str, row: usize) -> bool {
 }
 
 fn stata_abbrev(input: &str, full: &str, min_len: usize) -> bool {
-    let il = input.trim().to_ascii_lowercase();
-    let fl = full.to_ascii_lowercase();
-    il.len() >= min_len && il.len() <= fl.len() && fl.starts_with(&il)
+    crate::meta::stata_abbrev(input, full, min_len)
 }
 
 fn opt_flag(opt: &str, full: &str, min_len: usize) -> bool {
@@ -639,16 +637,119 @@ fn parse_level_opt(opts: &[String], default_level: f64) -> Result<f64, String> {
     Ok(default_level)
 }
 
-fn parse_fmt_opt(opts: &[String], names: &[&str], default_fmt: &str) -> String {
+fn parse_fmt_opt(opts: &[String], specs: &[(&str, usize)], default_fmt: &str) -> String {
     for opt in opts {
-        if let Some(inner) = parse_paren_option(opt, names) {
-            let s = inner.trim();
-            if !s.is_empty() {
-                return s.to_string();
+        for &(full, min_len) in specs {
+            if let Some(inner) = opt_paren(opt, full, min_len) {
+                let s = inner.trim();
+                if !s.is_empty() {
+                    return s.to_string();
+                }
             }
         }
     }
     default_fmt.to_string()
+}
+
+fn print_meta_regress_output(
+    res: &MetaRegResult,
+    show_meta_hdr: bool,
+    noheader: bool,
+    notable: bool,
+    eform: bool,
+    level: f64,
+    cfmt: &str,
+    pfmt_tbl: &str,
+    pfmt_hdr: &str,
+) {
+    if !noheader {
+        if show_meta_hdr {
+            println!();
+            println!("  Effect-size label: {}", res.eslabel);
+            println!("        Effect size: {}", res.esvar);
+            println!("          Std. err.: {}", res.sevar);
+        }
+        println!();
+        println!(
+            "{:<38} Number of obs   = {:>7}",
+            if res.multiplicative {
+                "Multiplicative meta-regression"
+            } else if res.model == MetaModel::Random {
+                "Random-effects meta-regression"
+            } else {
+                "Fixed-effects meta-regression"
+            },
+            res.n
+        );
+        println!(
+            "{:<38} Residual heterogeneity:",
+            format!("Method: {}", res.method.label())
+        );
+        if res.model == MetaModel::Random {
+            println!("{:>56} = {:>8}", "tau2", format_with_stata_fmt(res.tau2, "%9.4g"));
+            println!("{:>56} = {:>8.2}", "I2 (%)", res.i2_res);
+            println!("{:>56} = {:>8.2}", "H2", res.h2_res);
+            println!("{:>56} = {:>8.2}", "R-squared (%)", res.r2);
+        } else if res.multiplicative {
+            println!("{:>56} = {:>8.2}", "Dispersion phi", res.phi);
+        }
+        if let Some(f) = res.f_stat {
+            println!("{:>45}({}, {}) = {:>8.2}", "Model F", res.df_m, res.df_r, f);
+            println!("{:>56} = {:>8}", "Prob > F", fmt_pval(res.p_model, pfmt_hdr));
+        } else if let Some(c2) = res.chi2 {
+            println!("{:>48}({}) = {:>8.2}", "Wald chi2", res.df_m, c2);
+            println!("{:>56} = {:>8}", "Prob > chi2", fmt_pval(res.p_model, pfmt_hdr));
+        }
+    }
+    if !notable {
+        let crit = if res.use_t {
+            t_inv_two_sided(1.0 - level / 100.0, res.df_r as f64)
+        } else {
+            z_crit(level)
+        };
+        println!();
+        let sn = if res.use_t { "t" } else { "z" };
+        let coef_hdr = if eform { "exp(b)" } else { "Coefficient" };
+        println!(
+            "{:>13} | {:>11}  {:>10}  {:>7}  {:>6}   [{:>2}% conf. interval]",
+            res.esvar,
+            coef_hdr,
+            "Std. err.",
+            sn,
+            format!("P>|{sn}|"),
+            fmt_level(level)
+        );
+        println!("--------------+----------------------------------------------------------------");
+        for j in 0..res.p {
+            let lo_raw = res.b[j] - crit * res.se[j];
+            let hi_raw = res.b[j] + crit * res.se[j];
+            let b = if eform { res.b[j].exp() } else { res.b[j] };
+            let se_j = if eform {
+                res.b[j].exp() * res.se[j]
+            } else {
+                res.se[j]
+            };
+            let lo = if eform { lo_raw.exp() } else { lo_raw };
+            let hi = if eform { hi_raw.exp() } else { hi_raw };
+            println!(
+                "{:>13} | {:>11}  {:>10}  {:>7.2}  {:>6}   {:>10} {:>10}",
+                res.col_names[j],
+                fmt_num(b, cfmt),
+                fmt_num(se_j, cfmt),
+                res.stats[j],
+                fmt_pval(res.pvals[j], pfmt_tbl),
+                fmt_num(lo, cfmt),
+                fmt_num(hi, cfmt),
+            );
+        }
+        println!("--------------+----------------------------------------------------------------");
+        println!(
+            "Test of residual homogeneity: Q_res = chi2({}) = {:>6.2}   Prob > Q_res = {:>6}",
+            res.df_q_res,
+            res.q_res,
+            fmt_pval(res.p_q_res, pfmt_hdr)
+        );
+    }
 }
 
 fn fmt_num(v: f64, fmt: &str) -> String {
@@ -839,7 +940,15 @@ impl Interpreter {
             }
             "update" | "up" | "upd" | "upda" | "updat" => self.exec_meta_update(after, quiet),
             "query" | "q" | "qu" | "que" | "quer" => self.exec_meta_query(after, quiet),
-            "clear" | "cl" | "cle" | "clea" => self.exec_meta_clear(quiet),
+            "clear" | "cl" | "cle" | "clea" => {
+                if !after.trim().is_empty() {
+                    return Err(rc_err(
+                        198,
+                        format!("unexpected tokens with meta clear: {}", after.trim()),
+                    ));
+                }
+                self.exec_meta_clear(quiet)
+            }
             "summarize" | "sum" | "summ" | "summa" | "summar" | "summari" | "summariz" | "su" => {
                 self.exec_meta_summarize(after, quiet)
             }
@@ -1406,6 +1515,23 @@ impl Interpreter {
 
         if (new_esize.is_some() || new_zc.is_some()) && !ms.datavars.is_empty() && ms.datatype != "Generic" && !ms.is_psycorr {
             let vars = split_names(&ms.datavars);
+            let restored_zc = match ms.zcopt.as_deref() {
+                Some("none") => ZeroCellsMode::None,
+                Some("tacc") => ZeroCellsMode::Tacc,
+                Some(sc_s) => {
+                    if let Some(val) = ms.zcvalue.as_deref().and_then(|s| s.parse::<f64>().ok()) {
+                        let scope = match sc_s {
+                            "allif0" => ZeroCellsScope::AllIf0,
+                            "all" => ZeroCellsScope::All,
+                            _ => ZeroCellsScope::Only0,
+                        };
+                        ZeroCellsMode::Constant { val, scope }
+                    } else {
+                        ZeroCellsMode::Default
+                    }
+                }
+                None => ZeroCellsMode::Default,
+            };
             let eopts = MetaEsizeOptions {
                 esize: new_esize.clone().or_else(|| Some(ms.estype.clone())),
                 exact,
@@ -1413,7 +1539,7 @@ impl Interpreter {
                 unequal,
                 fisherz,
                 correlation,
-                zerocells: new_zc.unwrap_or(ZeroCellsMode::Default),
+                zerocells: new_zc.unwrap_or(restored_zc),
                 model,
                 method,
                 studylabel: new_studylabel.clone().or_else(|| ms.studylabel_var.clone()),
@@ -1501,9 +1627,16 @@ impl Interpreter {
     }
 
     fn exec_meta_query(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (_, opts_str) = split_comma(rest);
+        let (main, opts_str) = split_comma(rest);
+        if !main.trim().is_empty() {
+            return Err(rc_err(
+                198,
+                format!("unexpected arguments with meta query: {}", main.trim()),
+            ));
+        }
         let opts = split_option_tokens(opts_str);
-        let short = opts.iter().any(|o| o.eq_ignore_ascii_case("short"));
+        reject_unknown_opts(&opts, &[("short", 2)], &[])?;
+        let short = opts.iter().any(|o| opt_flag(o, "short", 2));
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = match MetaSettings::from_dataset(ds) {
             Ok(m) => m,
@@ -1583,9 +1716,9 @@ impl Interpreter {
             parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?;
         let (kh, trunc) = parse_se_adj(&opts)?;
         let level = parse_level_opt(&opts, ms.level)?;
-        let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%7.3f");
-        let pfmt_tbl = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.3f");
-        let pfmt_hdr = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.4f");
+        let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%7.3f");
+        let pfmt_tbl = parse_fmt_opt(&opts, &[("pformat", 4), ("pfmt", 4)], "%6.3f");
+        let pfmt_hdr = parse_fmt_opt(&opts, &[("pformat", 4), ("pfmt", 4)], "%6.4f");
         let mut tdist = false;
         let mut nostudies = false;
         let mut noheader = false;
@@ -1639,12 +1772,96 @@ impl Interpreter {
             }
         }
 
-        let (rows, es, se, labels) = self.meta_valid_rows(&ms, &qualifiers)?;
+        let (mut rows, mut es, mut se, mut labels) = self.meta_valid_rows(&ms, &qualifiers)?;
+        if let Some(ref sgvar_raw) = subgroup_var {
+            let sgvars = split_names(sgvar_raw.trim());
+            for gv in &sgvars {
+                let _ = ds
+                    .column_index(gv)
+                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
+            }
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| sgvars.iter().all(|gv| !is_group_cell_missing(ds, gv, rows[li])))
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+            labels = keep.iter().map(|&li| labels[li].clone()).collect();
+        } else if let Some(ref cvar_raw) = cumulative_var {
+            let (cv_main, cv_opts) = split_comma(cvar_raw);
+            let cvar = cv_main.trim();
+            let order_col = read_num_col(ds, cvar)?;
+            let by_var = split_option_tokens(cv_opts)
+                .iter()
+                .find_map(|o| opt_paren(o, "by", 2))
+                .map(|s| s.trim().to_string());
+            if let Some(ref gv) = by_var {
+                let _ = ds
+                    .column_index(gv)
+                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
+            }
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| {
+                    order_col[rows[li]].is_finite()
+                        && by_var
+                            .as_deref()
+                            .is_none_or(|gv| !is_group_cell_missing(ds, gv, rows[li]))
+                })
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+            labels = keep.iter().map(|&li| labels[li].clone()).collect();
+        }
         if rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
         }
         let binary_2x2 = read_binary_2x2(ds, &ms, &rows);
         let icma_weights = read_icma_weights(ds, &ms, &rows);
+        if let Some(ref sgvar_raw) = subgroup_var {
+            let sgvars = split_names(sgvar_raw.trim());
+            for gv in &sgvars {
+                let _ = ds
+                    .column_index(gv)
+                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
+            }
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| sgvars.iter().all(|gv| !is_group_cell_missing(ds, gv, rows[li])))
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+            labels = keep.iter().map(|&li| labels[li].clone()).collect();
+        } else if let Some(ref cvar_raw) = cumulative_var {
+            let (cv_main, cv_opts) = split_comma(cvar_raw);
+            let cvar = cv_main.trim();
+            let order_col = read_num_col(ds, cvar)?;
+            let by_var = split_option_tokens(cv_opts)
+                .iter()
+                .find_map(|o| opt_paren(o, "by", 2))
+                .map(|s| s.trim().to_string());
+            if let Some(ref gv) = by_var {
+                let _ = ds
+                    .column_index(gv)
+                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
+            }
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| {
+                    order_col[rows[li]].is_finite()
+                        && by_var
+                            .as_deref()
+                            .is_none_or(|gv| !is_group_cell_missing(ds, gv, rows[li]))
+                })
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+            labels = keep.iter().map(|&li| labels[li].clone()).collect();
+        }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+
         let popts = PoolOptions {
             model,
             method,
@@ -2388,64 +2605,32 @@ impl Interpreter {
         {
             let res = self.last_meta_reg.clone().unwrap();
             let level = parse_level_opt(&opts, res.level)?;
-            let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
-            let pfmt_tbl = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.3f");
-            let pfmt_hdr = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.4f");
+            let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
+            let pfmt_tbl = parse_fmt_opt(&opts, &[("pformat", 4), ("pfmt", 4)], "%6.3f");
+            let pfmt_hdr = parse_fmt_opt(&opts, &[("pformat", 4), ("pfmt", 4)], "%6.4f");
             let eform = opts.iter().any(|o| opt_flag(o, "eform", 5));
             let noheader = opts.iter().any(|o| opt_flag(o, "noheader", 6));
             let notable = opts.iter().any(|o| opt_flag(o, "notable", 5));
+            let nometashow_opt = opts.iter().any(|o| opt_flag(o, "nometashow", 7));
+            let metashow_opt = opts.iter().any(|o| opt_flag(o, "metashow", 5));
+            let ms_nometashow = self
+                .dataset
+                .as_ref()
+                .and_then(|ds| MetaSettings::from_dataset(ds).ok())
+                .is_some_and(|m| m.nometashow);
+            let show_meta_hdr = (!ms_nometashow && !nometashow_opt) || metashow_opt;
             if !quiet {
-                let crit = if res.use_t {
-                    t_inv_two_sided(1.0 - level / 100.0, res.df_r as f64)
-                } else {
-                    z_crit(level)
-                };
-                if !noheader {
-                    println!();
-                    println!("  Effect-size label: {}", res.eslabel);
-                    println!("        Effect size: {}", res.esvar);
-                    println!("          Std. err.: {}", res.sevar);
-                }
-                if !notable {
-                    println!();
-                    let sn = if res.use_t { "t" } else { "z" };
-                    let coef_hdr = if eform { "exp(b)" } else { "Coefficient" };
-                    println!(
-                        "{:>13} | {:>11}  {:>10}  {:>7}  {:>6}   [{:>2}% conf. interval]",
-                        res.esvar,
-                        coef_hdr,
-                        "Std. err.",
-                        sn,
-                        format!("P>|{sn}|"),
-                        fmt_level(level)
-                    );
-                    println!("--------------+----------------------------------------------------------------");
-                    for j in 0..res.p {
-                        let lo_raw = res.b[j] - crit * res.se[j];
-                        let hi_raw = res.b[j] + crit * res.se[j];
-                        let b = if eform { res.b[j].exp() } else { res.b[j] };
-                        let se_j = if eform { res.b[j].exp() * res.se[j] } else { res.se[j] };
-                        let lo = if eform { lo_raw.exp() } else { lo_raw };
-                        let hi = if eform { hi_raw.exp() } else { hi_raw };
-                        println!(
-                            "{:>13} | {:>11}  {:>10}  {:>7.2}  {:>6}   {:>10} {:>10}",
-                            res.col_names[j],
-                            fmt_num(b, &cfmt),
-                            fmt_num(se_j, &cfmt),
-                            res.stats[j],
-                            fmt_pval(res.pvals[j], &pfmt_tbl),
-                            fmt_num(lo, &cfmt),
-                            fmt_num(hi, &cfmt),
-                        );
-                    }
-                    println!("--------------+----------------------------------------------------------------");
-                    println!(
-                        "Test of residual homogeneity: Q_res = chi2({}) = {:>6.2}   Prob > Q_res = {:>6}",
-                        res.df_q_res,
-                        res.q_res,
-                        fmt_pval(res.p_q_res, &pfmt_hdr)
-                    );
-                }
+                print_meta_regress_output(
+                    &res,
+                    show_meta_hdr,
+                    noheader,
+                    notable,
+                    eform,
+                    level,
+                    &cfmt,
+                    &pfmt_tbl,
+                    &pfmt_hdr,
+                );
             }
             return Ok(());
         }
@@ -2462,15 +2647,18 @@ impl Interpreter {
         }
         let (kh, trunc) = parse_se_adj(&opts)?;
         let level = parse_level_opt(&opts, ms.level)?;
-        let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
-        let pfmt_tbl = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.3f");
-        let pfmt_hdr = parse_fmt_opt(&opts, &["pformat", "pfmt"], "%6.4f");
+        let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
+        let pfmt_tbl = parse_fmt_opt(&opts, &[("pformat", 4), ("pfmt", 4)], "%6.3f");
+        let pfmt_hdr = parse_fmt_opt(&opts, &[("pformat", 4), ("pfmt", 4)], "%6.4f");
         let noconstant = opts.iter().any(|o| opt_flag(o, "noconstant", 5));
         let multiplicative = opts.iter().any(|o| opt_flag(o, "multiplicative", 4));
         let tdist = opts.iter().any(|o| opt_flag(o, "tdistribution", 5));
         let eform = opts.iter().any(|o| opt_flag(o, "eform", 5));
         let noheader = opts.iter().any(|o| opt_flag(o, "noheader", 6));
         let notable = opts.iter().any(|o| opt_flag(o, "notable", 5));
+        let nometashow_opt = opts.iter().any(|o| opt_flag(o, "nometashow", 7));
+        let metashow_opt = opts.iter().any(|o| opt_flag(o, "metashow", 5));
+        let show_meta_hdr = (!ms.nometashow && !nometashow_opt) || metashow_opt;
 
         let (mut rows, mut es, mut se, _labels) = self.meta_valid_rows(&ms, &qualifiers)?;
         let rhs_tokens: Vec<String> = split_names(&rhs_str)
@@ -2536,102 +2724,17 @@ impl Interpreter {
         )?;
 
         if !quiet {
-            if !noheader {
-                println!();
-                println!(
-                    "  Effect-size label: {}",
-                    ms.eslabel
-                );
-                println!("        Effect size: {}", ms.esvar);
-                println!("          Std. err.: {}", ms.sevar);
-                println!();
-                println!(
-                    "{:<38} Number of obs   = {:>7}",
-                    if multiplicative {
-                        "Multiplicative meta-regression"
-                    } else if model == MetaModel::Random {
-                        "Random-effects meta-regression"
-                    } else {
-                        "Fixed-effects meta-regression"
-                    },
-                    res.n
-                );
-                println!(
-                    "{:<38} Residual heterogeneity:",
-                    format!("Method: {}", method.label())
-                );
-                if model == MetaModel::Random {
-                    println!("{:>56} = {:>8}", "tau2", format_with_stata_fmt(res.tau2, "%9.4g"));
-                    println!("{:>56} = {:>8.2}", "I2 (%)", res.i2_res);
-                    println!("{:>56} = {:>8.2}", "H2", res.h2_res);
-                    println!("{:>56} = {:>8.2}", "R-squared (%)", res.r2);
-                } else if multiplicative {
-                    println!("{:>56} = {:>8.2}", "Dispersion phi", res.phi);
-                }
-                if let Some(f) = res.f_stat {
-                    println!(
-                        "{:>45}({}, {}) = {:>8.2}",
-                        "Model F", res.df_m, res.df_r, f
-                    );
-                    println!("{:>56} = {:>8}", "Prob > F", fmt_pval(res.p_model, &pfmt_hdr));
-                } else if let Some(c2) = res.chi2 {
-                    println!(
-                        "{:>48}({}) = {:>8.2}",
-                        "Wald chi2", res.df_m, c2
-                    );
-                    println!("{:>56} = {:>8}", "Prob > chi2", fmt_pval(res.p_model, &pfmt_hdr));
-                }
-            }
-            if !notable {
-                println!();
-                let sn = if res.use_t { "t" } else { "z" };
-                let coef_hdr = if eform { "exp(b)" } else { "Coefficient" };
-                println!(
-                    "{:>13} | {:>11}  {:>10}  {:>7}  {:>6}   [{:>2}% conf. interval]",
-                    ms.esvar,
-                    coef_hdr,
-                    "Std. err.",
-                    sn,
-                    format!("P>|{sn}|"),
-                    fmt_level(level)
-                );
-                println!("--------------+----------------------------------------------------------------");
-                for j in 0..res.p {
-                    let b = if eform { res.b[j].exp() } else { res.b[j] };
-                    let se_j = if eform {
-                        res.b[j].exp() * res.se[j]
-                    } else {
-                        res.se[j]
-                    };
-                    let lo = if eform {
-                        res.ci_lb[j].exp()
-                    } else {
-                        res.ci_lb[j]
-                    };
-                    let hi = if eform {
-                        res.ci_ub[j].exp()
-                    } else {
-                        res.ci_ub[j]
-                    };
-                    println!(
-                        "{:>13} | {:>11}  {:>10}  {:>7.2}  {:>6}   {:>10} {:>10}",
-                        res.col_names[j],
-                        fmt_num(b, &cfmt),
-                        fmt_num(se_j, &cfmt),
-                        res.stats[j],
-                        fmt_pval(res.pvals[j], &pfmt_tbl),
-                        fmt_num(lo, &cfmt),
-                        fmt_num(hi, &cfmt),
-                    );
-                }
-                println!("--------------+----------------------------------------------------------------");
-                println!(
-                    "Test of residual homogeneity: Q_res = chi2({}) = {:>6.2}   Prob > Q_res = {:>6}",
-                    res.df_q_res,
-                    res.q_res,
-                    fmt_pval(res.p_q_res, &pfmt_hdr)
-                );
-            }
+            print_meta_regress_output(
+                &res,
+                show_meta_hdr,
+                noheader,
+                notable,
+                eform,
+                level,
+                &cfmt,
+                &pfmt_tbl,
+                &pfmt_hdr,
+            );
         }
 
         // Store e() results & FittedRegression so margins / predict work
@@ -2654,7 +2757,9 @@ impl Interpreter {
         self.e_results.insert("N".to_string(), Cell::Number(res.n as f64));
         self.e_results.insert("rank".to_string(), Cell::Number(res.p as f64));
         self.e_results.insert("df_m".to_string(), Cell::Number(res.df_m as f64));
-        self.e_results.insert("df_r".to_string(), Cell::Number(res.df_r as f64));
+        if res.use_t {
+            self.e_results.insert("df_r".to_string(), Cell::Number(res.df_r as f64));
+        }
         self.e_results.insert("tau2".to_string(), Cell::Number(res.tau2));
         self.e_results.insert("I2".to_string(), Cell::Number(res.i2_res));
         self.e_results.insert("H2".to_string(), Cell::Number(res.h2_res));
@@ -2706,7 +2811,7 @@ impl Interpreter {
             sample_mask,
             res.n,
             res.df_m,
-            res.df_r,
+            if res.use_t { res.df_r } else { 0 },
             res.tau2.sqrt(),
             res.r2 / 100.0,
             res.r2 / 100.0,
@@ -2989,7 +3094,10 @@ impl Interpreter {
                     _ => {
                         let m = MetaMethod::parse_any(&vl)
                             .ok_or_else(|| rc_err(198, format!("invalid itermethod({})", v.trim())))?;
-                        let md = if matches!(m, MetaMethod::InvVariance | MetaMethod::Mhaenszel | MetaMethod::Peto) {
+                        if matches!(m, MetaMethod::Mhaenszel | MetaMethod::Peto | MetaMethod::Icma) {
+                            return Err(rc_err(198, format!("method {} not allowed in itermethod()", v.trim())));
+                        }
+                        let md = if m == MetaMethod::InvVariance {
                             MetaModel::Fixed
                         } else {
                             MetaModel::Random
@@ -3008,7 +3116,10 @@ impl Interpreter {
                     _ => {
                         let m = MetaMethod::parse_any(&vl)
                             .ok_or_else(|| rc_err(198, format!("invalid poolmethod({})", v.trim())))?;
-                        let md = if matches!(m, MetaMethod::InvVariance | MetaMethod::Mhaenszel | MetaMethod::Peto) {
+                        if matches!(m, MetaMethod::Mhaenszel | MetaMethod::Peto | MetaMethod::Icma) {
+                            return Err(rc_err(198, format!("method {} not allowed in poolmethod()", v.trim())));
+                        }
+                        let md = if m == MetaMethod::InvVariance {
                             MetaModel::Fixed
                         } else {
                             MetaModel::Random
@@ -3200,7 +3311,7 @@ impl Interpreter {
             parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?;
         let (kh, trunc) = parse_se_adj(&opts)?;
         let level = parse_level_opt(&opts, ms.level)?;
-        let (rows, es, se, labels) = self.meta_valid_rows(&ms, &qualifiers)?;
+        let (mut rows, mut es, mut se, mut labels) = self.meta_valid_rows(&ms, &qualifiers)?;
         if rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
         }
@@ -3290,6 +3401,50 @@ impl Interpreter {
                     }
                 }
             }
+        }
+
+        if let Some(ref sgvar_raw) = subgroup_var {
+            let sgvars = split_names(sgvar_raw.trim());
+            for gv in &sgvars {
+                let _ = ds
+                    .column_index(gv)
+                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
+            }
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| sgvars.iter().all(|gv| !is_group_cell_missing(ds, gv, rows[li])))
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+            labels = keep.iter().map(|&li| labels[li].clone()).collect();
+        } else if let Some(ref cvar_raw) = cumulative_var {
+            let (cv_main, cv_opts) = split_comma(cvar_raw);
+            let cvar = cv_main.trim();
+            let order_col = read_num_col(ds, cvar)?;
+            let by_var = split_option_tokens(cv_opts)
+                .iter()
+                .find_map(|o| opt_paren(o, "by", 2))
+                .map(|s| s.trim().to_string());
+            if let Some(ref gv) = by_var {
+                let _ = ds
+                    .column_index(gv)
+                    .map_err(|_| rc_err(111, format!("variable {gv} not found")))?;
+            }
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| {
+                    order_col[rows[li]].is_finite()
+                        && by_var
+                            .as_deref()
+                            .is_none_or(|gv| !is_group_cell_missing(ds, gv, rows[li]))
+                })
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+            labels = keep.iter().map(|&li| labels[li].clone()).collect();
+        }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
         }
 
         let popts = PoolOptions {
@@ -3703,7 +3858,7 @@ impl Interpreter {
             has_rob: !rob_vars.is_empty(),
             rob_labels,
         };
-        let svg = if plot_specs.len() >= 2 {
+        let svg = if !plot_specs.is_empty() {
             let mut panels: Vec<(String, ForestPlotSpec)> = Vec::with_capacity(plot_specs.len());
             for (pi, ps) in plot_specs.iter().enumerate() {
                 let (pvars_str, popts_str) = split_comma(ps);
@@ -3843,23 +3998,7 @@ impl Interpreter {
         let (model, method, tau2_fixed, i2_fixed) =
             parse_model_method_opts(&opts, def_model, def_method, ms.is_psycorr)?;
         let level = parse_level_opt(&opts, ms.level)?;
-        let (rows, es, se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
-        let pool = pool_studies(
-            &es,
-            &se,
-            &PoolOptions {
-                model,
-                method,
-                level,
-                tau2_fixed,
-                i2_fixed,
-                binary_2x2: read_binary_2x2(ds, &ms, &rows),
-                estype: ms.estype.clone(),
-                icma_weights: read_icma_weights(ds, &ms, &rows),
-                is_psycorr: ms.is_psycorr,
-                ..Default::default()
-            },
-        )?;
+        let (mut rows, mut es, mut se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
         let mut metric = "se".to_string();
         let mut contours: Vec<f64> = Vec::new();
         let mut contour_side = String::new();
@@ -3891,6 +4030,36 @@ impl Interpreter {
                 title = strip_quotes(v.trim()).to_string();
             }
         }
+        if let Some(ref gvar) = by_var {
+            let _ = ds
+                .column_index(gvar)
+                .map_err(|_| rc_err(111, format!("variable {gvar} not found")))?;
+            let keep: Vec<usize> = (0..rows.len())
+                .filter(|&li| !is_group_cell_missing(ds, gvar, rows[li]))
+                .collect();
+            rows = keep.iter().map(|&li| rows[li]).collect();
+            es = keep.iter().map(|&li| es[li]).collect();
+            se = keep.iter().map(|&li| se[li]).collect();
+        }
+        if rows.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
+        let pool = pool_studies(
+            &es,
+            &se,
+            &PoolOptions {
+                model,
+                method,
+                level,
+                tau2_fixed,
+                i2_fixed,
+                binary_2x2: read_binary_2x2(ds, &ms, &rows),
+                estype: ms.estype.clone(),
+                icma_weights: read_icma_weights(ds, &ms, &rows),
+                is_psycorr: ms.is_psycorr,
+                ..Default::default()
+            },
+        )?;
         let ys: Vec<f64> = match metric.as_str() {
             "invse" => se.iter().map(|s| 1.0 / s).collect(),
             "var" => se.iter().map(|s| s * s).collect(),
@@ -4297,14 +4466,14 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let (_, opts_str) = split_comma(trimmed);
             let opts = split_option_tokens(opts_str);
-            let mut variance = opts.iter().any(|o| o.eq_ignore_ascii_case("variance") || o.eq_ignore_ascii_case("var"));
-            if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("std")) {
+            let mut variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
+            if opts.iter().any(|o| opt_flag(o, "stddeviations", 3)) {
                 variance = false;
             }
-            let noheader = opts.iter().any(|o| o.eq_ignore_ascii_case("noheader"));
-            let nofetable = opts.iter().any(|o| o.eq_ignore_ascii_case("nofetable"));
+            let noheader = opts.iter().any(|o| opt_flag(o, "noheader", 6));
+            let nofetable = opts.iter().any(|o| opt_flag(o, "nofetable", 6));
             let level = parse_level_opt(&opts, self.level)?;
-            let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+            let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
             if !quiet {
                 self.print_meta_me(&prev, variance, noheader, nofetable, level, &cfmt);
             }
@@ -4338,10 +4507,8 @@ impl Interpreter {
                         if tclean.is_empty() {
                             continue;
                         }
-                        let tl = tclean.to_ascii_lowercase();
-                        if tl == "noconstant"
-                            || tl == "nocons"
-                            || parse_paren_option(tclean, &["covariance", "cov"]).is_some()
+                        if opt_flag(tclean, "noconstant", 5)
+                            || opt_paren(tclean, "covariance", 3).is_some()
                         {
                             r_toks.push(tclean.to_string());
                         } else {
@@ -4381,10 +4548,7 @@ impl Interpreter {
 
         let fixed_opts = split_option_tokens(fixed_opts_str);
         let mut all_opts = split_option_tokens(&global_opts_str);
-        let noconstant_fe = fixed_opts.iter().any(|o| {
-            let l = o.trim().trim_end_matches(',').to_ascii_lowercase();
-            l == "noconstant" || l == "nocons"
-        });
+        let noconstant_fe = fixed_opts.iter().any(|o| opt_flag(o, "noconstant", 5));
         all_opts.extend(fixed_opts);
 
         let mut reml = true;
@@ -4397,33 +4561,29 @@ impl Interpreter {
         let last_re_opts = split_option_tokens(&last_re_opts_str);
         let last_cov_opt: Option<String> = last_re_opts
             .iter()
-            .find_map(|o| parse_paren_option(o.trim().trim_end_matches(','), &["covariance", "cov"]))
+            .find_map(|o| opt_paren(o, "covariance", 3))
             .map(|s| s.trim().to_string());
-        let last_re_nc = last_re_opts.iter().any(|o| {
-            let l = o.trim().trim_end_matches(',').to_ascii_lowercase();
-            l == "noconstant" || l == "nocons"
-        });
+        let last_re_nc = last_re_opts.iter().any(|o| opt_flag(o, "noconstant", 5));
         for opt in &all_opts {
             let opt_clean = opt.trim().trim_end_matches(',').trim();
-            let low = opt_clean.to_ascii_lowercase();
-            if low == "mle" || low == "ml" {
+            if opt_flag(opt_clean, "mle", 2) {
                 reml = false;
-            } else if low == "reml" {
+            } else if opt_flag(opt_clean, "reml", 4) {
                 reml = true;
-            } else if low == "variance" || low == "var" {
+            } else if opt_flag(opt_clean, "variance", 3) {
                 variance = true;
-            } else if low == "noheader" {
+            } else if opt_flag(opt_clean, "noheader", 6) {
                 noheader = true;
-            } else if low == "nofetable" {
+            } else if opt_flag(opt_clean, "nofetable", 6) {
                 nofetable = true;
-            } else if let Some(v) = parse_paren_option(opt_clean, &["essevariable", "esse"]) {
+            } else if let Some(v) = opt_paren(opt_clean, "essevariable", 4) {
                 essevar = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt_clean, &["esvarvariable", "esvar"]) {
+            } else if let Some(v) = opt_paren(opt_clean, "esvarvariable", 5) {
                 esvarvar = Some(v.trim().to_string());
             }
         }
         let level = parse_level_opt(&all_opts, self.level)?;
-        let cfmt = parse_fmt_opt(&all_opts, &["cformat", "cfmt"], "%9.7g");
+        let cfmt = parse_fmt_opt(&all_opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
 
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let mask = self.selected_mask(ds, &qualifiers)?;
@@ -4500,15 +4660,11 @@ impl Interpreter {
             };
             let lvl_var = lvl_var_raw.trim().to_string();
             let ropts = split_option_tokens(ropts_s);
-            let mut re_nc = ropts
-                .iter()
-                .any(|o| o.eq_ignore_ascii_case("noconstant") || o.eq_ignore_ascii_case("nocons"));
+            let mut re_nc = ropts.iter().any(|o| opt_flag(o, "noconstant", 5));
             if !re_nc && li == re_parts.len() - 1 && last_re_nc {
                 re_nc = true;
             }
-            let mut cov_str = ropts
-                .iter()
-                .find_map(|o| parse_paren_option(o, &["covariance", "cov"]));
+            let mut cov_str = ropts.iter().find_map(|o| opt_paren(o, "covariance", 3));
             if cov_str.is_none() && li == re_parts.len() - 1 {
                 cov_str = last_cov_opt.clone();
             }
@@ -4536,14 +4692,14 @@ impl Interpreter {
             let mut n_custom_free = 0;
             if let Some(ref cs) = cov_str {
                 let ct = cs.trim();
-                let cl = ct.to_ascii_lowercase();
-                if cl == "unstructured" || cl == "uns" || cl == "un" {
+                let (cword, _) = split_word(ct);
+                if stata_abbrev(cword, "unstructured", 2) {
                     cov_kind = ReCovKind::Unstructured;
-                } else if cl == "exchangeable" || cl == "exc" || cl == "ex" {
+                } else if stata_abbrev(cword, "exchangeable", 2) {
                     cov_kind = ReCovKind::Exchangeable;
-                } else if cl == "identity" || cl == "ide" || cl == "id" {
+                } else if stata_abbrev(cword, "identity", 2) {
                     cov_kind = ReCovKind::Identity;
-                } else if cl.starts_with("custom") {
+                } else if stata_abbrev(cword, "custom", 4) {
                     let mat_name = ct
                         .split_whitespace()
                         .nth(1)
@@ -4571,7 +4727,7 @@ impl Interpreter {
                     custom_mat = Some(mat);
                     custom_entries = ent;
                     n_custom_free = nf;
-                } else if cl != "independent" && cl != "ind" {
+                } else if !stata_abbrev(cword, "independent", 3) {
                     return Err(rc_err(198, format!("unknown covariance structure: {cs}")));
                 }
             }
@@ -4634,13 +4790,13 @@ impl Interpreter {
             let (_, opts_str) = split_comma(trimmed);
             let opts = split_option_tokens(opts_str);
             let mut variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
-            if opts.iter().any(|o| opt_flag(o, "std", 3)) {
+            if opts.iter().any(|o| opt_flag(o, "stddeviations", 3)) {
                 variance = false;
             }
             let noheader = opts.iter().any(|o| opt_flag(o, "noheader", 6));
             let nofetable = opts.iter().any(|o| opt_flag(o, "nofetable", 6));
             let level = parse_level_opt(&opts, self.level)?;
-            let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+            let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
             if !quiet {
                 self.print_meta_me(&prev, variance, noheader, nofetable, level, &cfmt);
             }
@@ -4665,24 +4821,23 @@ impl Interpreter {
         let mut esvarvar = None;
         let mut relevels_raw = None;
         for opt in &opts {
-            let low = opt.to_ascii_lowercase();
-            if low == "mle" || low == "ml" {
+            if opt_flag(opt, "mle", 2) {
                 reml = false;
-            } else if low == "reml" {
+            } else if opt_flag(opt, "reml", 4) {
                 reml = true;
-            } else if low == "variance" || low == "var" {
+            } else if opt_flag(opt, "variance", 3) {
                 variance = true;
-            } else if low == "noheader" {
+            } else if opt_flag(opt, "noheader", 6) {
                 noheader = true;
-            } else if low == "nofetable" {
+            } else if opt_flag(opt, "nofetable", 6) {
                 nofetable = true;
-            } else if low == "noconstant" || low == "nocons" {
+            } else if opt_flag(opt, "noconstant", 5) {
                 noconstant = true;
-            } else if let Some(v) = parse_paren_option(opt, &["essevariable", "esse"]) {
+            } else if let Some(v) = opt_paren(opt, "essevariable", 4) {
                 essevar = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["esvarvariable", "esvar"]) {
+            } else if let Some(v) = opt_paren(opt, "esvarvariable", 5) {
                 esvarvar = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["relevels", "relev"]) {
+            } else if let Some(v) = opt_paren(opt, "relevels", 5) {
                 relevels_raw = Some(v.trim().to_string());
             }
         }
@@ -4715,7 +4870,7 @@ impl Interpreter {
         }
 
         let level = parse_level_opt(&opts, self.level)?;
-        let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+        let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let mask = self.selected_mask(ds, &qualifiers)?;
         let y_all = read_num_col(ds, &depvar)?;
@@ -5136,12 +5291,12 @@ impl Interpreter {
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
             let (_, opts_str) = split_comma(trimmed_mv);
             let opts = split_option_tokens(opts_str);
-            let mut variance = opts.iter().any(|o| o.eq_ignore_ascii_case("variance") || o.eq_ignore_ascii_case("var"));
-            if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("std")) {
+            let mut variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
+            if opts.iter().any(|o| opt_flag(o, "stddeviations", 3)) {
                 variance = false;
             }
             let level = parse_level_opt(&opts, self.level)?;
-            let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+            let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
             if !quiet {
                 self.print_meta_mv(&prev, variance, level, &cfmt);
             }
@@ -5173,31 +5328,34 @@ impl Interpreter {
         let mut wse_raw = None;
         let mut wcorr_raw = None;
         for opt in &opts {
-            let low = opt.to_ascii_lowercase();
-            if low == "fixed" || low == "fe" {
+            if opt_flag(opt, "fixed", 2) || opt_flag(opt, "fe", 2) {
                 method = MvMethod::Fixed;
-            } else if low == "variance" || low == "var" {
+            } else if opt_flag(opt, "variance", 3) {
                 variance = true;
-            } else if low == "noconstant" || low == "nocons" {
+            } else if opt_flag(opt, "noconstant", 5) {
                 noconstant = true;
-            } else if let Some(v) = parse_paren_option(opt, &["wcovvariables", "wcov"]) {
+            } else if let Some(v) = opt_paren(opt, "wcovvariables", 4) {
                 wcov_raw = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["wsevariables", "wse"]) {
+            } else if let Some(v) = opt_paren(opt, "wsevariables", 3) {
                 wse_raw = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["wcorrelations", "wcorrelation", "wcorr"]) {
+            } else if let Some(v) = opt_paren(opt, "wcorrelations", 5) {
                 wcorr_raw = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(opt, &["random", "rand"]) {
+            } else if let Some(v) = opt_paren(opt, "random", 3) {
                 let (rm, ropts_s) = split_comma(&v);
-                method = match rm.trim().to_ascii_lowercase().as_str() {
-                    "mle" | "ml" => MvMethod::Mle,
-                    "jwriley" | "jwr" => MvMethod::JwRiley,
-                    "" | "reml" => MvMethod::Reml,
-                    other => return Err(rc_err(198, format!("unknown random() method: {other}"))),
+                let rmt = rm.trim();
+                method = if rmt.is_empty() || stata_abbrev(rmt, "reml", 3) {
+                    MvMethod::Reml
+                } else if stata_abbrev(rmt, "mle", 2) {
+                    MvMethod::Mle
+                } else if stata_abbrev(rmt, "jwriley", 3) {
+                    MvMethod::JwRiley
+                } else {
+                    return Err(rc_err(198, format!("unknown random() method: {rmt}")));
                 };
                 for ro in split_option_tokens(ropts_s) {
-                    if let Some(cv) = parse_paren_option(&ro, &["covariance", "cov"]) {
-                        let cl = cv.trim().to_ascii_lowercase();
-                        if let Some(mat_name) = parse_paren_option(&cv, &["fixed"]) {
+                    if let Some(cv) = opt_paren(&ro, "covariance", 3) {
+                        let ct = cv.trim();
+                        if let Some(mat_name) = opt_paren(&cv, "fixed", 3) {
                             let mat = resolve_matrix(
                                 mat_name.trim(),
                                 &self.matrices,
@@ -5217,18 +5375,18 @@ impl Interpreter {
                             }
                             cov_kind = MvCovKind::FixedMat;
                             fixed_sigma = Some(fs);
-                        } else if cl == "independent" || cl == "ind" {
+                        } else if stata_abbrev(ct, "independent", 3) {
                             cov_kind = MvCovKind::Independent;
-                        } else if cl == "exchangeable" || cl == "exc" {
+                        } else if stata_abbrev(ct, "exchangeable", 2) {
                             cov_kind = MvCovKind::Exchangeable;
-                        } else if cl == "identity" || cl == "ide" {
+                        } else if stata_abbrev(ct, "identity", 2) {
                             cov_kind = MvCovKind::Identity;
-                        } else if cl == "unstructured" || cl == "uns" {
+                        } else if stata_abbrev(ct, "unstructured", 2) {
                             cov_kind = MvCovKind::Unstructured;
                         } else {
                             return Err(rc_err(198, format!("unknown covariance({cv})")));
                         }
-                    } else if let Some(sv) = parse_paren_option(&ro, &["se"]) {
+                    } else if let Some(sv) = opt_paren(&ro, "se", 2) {
                         se_mode = match sv.trim().to_ascii_lowercase().as_str() {
                             "jriley" | "jr" => MvSeMode::JRiley,
                             "truncjriley" | "tjr" => MvSeMode::TruncJRiley,
@@ -5239,7 +5397,7 @@ impl Interpreter {
             }
         }
         let level = parse_level_opt(&opts, self.level)?;
-        let cfmt = parse_fmt_opt(&opts, &["cformat", "cfmt"], "%9.7g");
+        let cfmt = parse_fmt_opt(&opts, &[("cformat", 4), ("cfmt", 4)], "%9.7g");
 
         let mask = self.selected_mask(ds, &qualifiers)?;
         let n_all = ds.row_count();
@@ -5772,16 +5930,14 @@ impl Interpreter {
         let (_, opts_str) = split_comma(rest);
         let opts = split_option_tokens(opts_str);
         if cmd == "meta mvregress" {
+            reject_unknown_opts(&opts, &[("white", 2), ("all", 3), ("jwriley", 3)], &[("jwriley", 3)])?;
             let res = self
                 .last_meta_mv
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let white = opts.iter().any(|o| o.eq_ignore_ascii_case("white"));
-            let all = opts.iter().any(|o| o.eq_ignore_ascii_case("all"));
-            let jwr_flag = opts.iter().any(|o| {
-                let l = o.to_ascii_lowercase();
-                l == "jwriley" || l == "jwr"
-            });
+            let white = opts.iter().any(|o| opt_flag(o, "white", 2));
+            let all = opts.iter().any(|o| opt_flag(o, "all", 3));
+            let jwr_flag = opts.iter().any(|o| opt_flag(o, "jwriley", 3));
             let jwr_subset: Option<String> = opts
                 .iter()
                 .find_map(|o| opt_paren(o, "jwriley", 3));
@@ -5863,13 +6019,14 @@ impl Interpreter {
             return Ok(());
         }
         // meta meregress / meta multilevel
+        reject_unknown_opts(&opts, &[], &[("relevel", 5), ("rl", 2)])?;
         let res = self
             .last_meta_me
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let relevel = opts
             .iter()
-            .find_map(|o| parse_paren_option(o, &["relevel", "relev"]));
+            .find_map(|o| opt_paren(o, "relevel", 5).or_else(|| opt_paren(o, "rl", 2)));
         if !quiet {
             println!();
             if let Some(ref rl) = relevel {
@@ -5918,8 +6075,9 @@ impl Interpreter {
         };
         let (_, opts_str) = split_comma(rest);
         let opts = split_option_tokens(opts_str);
-        let show_corr = opts.iter().any(|o| o.eq_ignore_ascii_case("correlation") || o.eq_ignore_ascii_case("corr"));
         if cmd == "meta mvregress" {
+            reject_unknown_opts(&opts, &[("correlation", 4)], &[])?;
+            let show_corr = opts.iter().any(|o| opt_flag(o, "correlation", 4));
             let res = self
                 .last_meta_mv
                 .clone()
@@ -5944,13 +6102,15 @@ impl Interpreter {
             self.r_matrices.insert("cov".to_string(), sm);
             return Ok(());
         }
+        reject_unknown_opts(&opts, &[("correlation", 4)], &[("relevel", 5), ("rl", 2)])?;
+        let show_corr = opts.iter().any(|o| opt_flag(o, "correlation", 4));
         let res = self
             .last_meta_me
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let requested_rl = opts
             .iter()
-            .find_map(|o| parse_paren_option(o, &["relevel", "relev", "rl"]));
+            .find_map(|o| opt_paren(o, "relevel", 5).or_else(|| opt_paren(o, "rl", 2)));
         let show_indices: Vec<usize> = if let Some(ref nm_raw) = requested_rl {
             let nm = nm_raw.trim();
             let idx = res
@@ -5996,8 +6156,9 @@ impl Interpreter {
         };
         let (_, opts_str) = split_comma(rest);
         let opts = split_option_tokens(opts_str);
-        let variance = opts.iter().any(|o| o.eq_ignore_ascii_case("variance") || o.eq_ignore_ascii_case("var"));
-        let post = opts.iter().any(|o| o.eq_ignore_ascii_case("post"));
+        reject_unknown_opts(&opts, &[("variance", 3), ("post", 4)], &[])?;
+        let variance = opts.iter().any(|o| opt_flag(o, "variance", 3));
+        let post = opts.iter().any(|o| opt_flag(o, "post", 4));
         if cmd == "meta mvregress" {
             let res = self
                 .last_meta_mv
@@ -6120,12 +6281,39 @@ impl Interpreter {
                 self.e_matrices.insert("V".to_string(), vm);
                 let mut bc = HashMap::new();
                 let mut sc = HashMap::new();
+                let mut se_vec = Vec::with_capacity(d_len);
                 for j in 0..d_len {
+                    let se_j = v_sd[j][j].max(0.0).sqrt();
                     bc.insert(b_names[j].clone(), b_vals[j]);
-                    sc.insert(b_names[j].clone(), v_sd[j][j].max(0.0).sqrt());
+                    sc.insert(b_names[j].clone(), se_j);
+                    se_vec.push(se_j);
                 }
                 self.b_coefs = Some(bc);
                 self.se_coefs = Some(sc);
+                self.last_meta_me = None;
+                self.last_meta_mv = None;
+                self.last_meta_reg = None;
+                self.last_regression = Some(build_meta_fitted_reg(
+                    "estat_sd".to_string(),
+                    b_names,
+                    Vec::new(),
+                    b_vals,
+                    se_vec,
+                    v_sd,
+                    true,
+                    res.sample_mask.clone(),
+                    res.n_obs,
+                    0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    None,
+                    None,
+                    None,
+                    d_len,
+                ));
             }
             return Ok(());
         }
@@ -6165,12 +6353,22 @@ impl Interpreter {
                     }
                 }
             } else {
+                let mut seen_diag_free = std::collections::HashSet::new();
                 for j in 0..q {
                     let v = if variance { g[j][j] } else { g[j][j].max(0.0).sqrt() };
-                    let lbl = if lvl.cov_kind == ReCovKind::Custom
-                        && matches!(lvl.custom_entries[j][j], crate::meta::meregress::CustomEntry::Free(a) if (0..q).filter(|&k| matches!(lvl.custom_entries[k][k], crate::meta::meregress::CustomEntry::Free(b) if b == a)).count() > 1)
-                    {
-                        format!("{tag}({})", lvl.col_names.join(" "))
+                    let lbl = if lvl.cov_kind == ReCovKind::Custom {
+                        if let crate::meta::meregress::CustomEntry::Free(a) = lvl.custom_entries[j][j] {
+                            if !seen_diag_free.insert(a) {
+                                continue;
+                            }
+                            let shared: Vec<&str> = (0..q)
+                                .filter(|&k| matches!(lvl.custom_entries[k][k], crate::meta::meregress::CustomEntry::Free(b) if b == a))
+                                .map(|k| lvl.col_names[k].as_str())
+                                .collect();
+                            format!("{tag}({})", shared.join(" "))
+                        } else {
+                            format!("{tag}({})", lvl.col_names[j])
+                        }
                     } else {
                         format!("{tag}({})", lvl.col_names[j])
                     };
@@ -6181,8 +6379,16 @@ impl Interpreter {
                     }
                 }
                 if matches!(lvl.cov_kind, ReCovKind::Unstructured | ReCovKind::Custom) {
+                    let mut seen_off_free = std::collections::HashSet::new();
                     for j in 0..q {
                         for k in (j + 1)..q {
+                            if lvl.cov_kind == ReCovKind::Custom {
+                                if let crate::meta::meregress::CustomEntry::Free(a) = lvl.custom_entries[j][k] {
+                                    if !seen_off_free.insert(a) {
+                                        continue;
+                                    }
+                                }
+                            }
                             let c = g[j][k];
                             let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
                             let v = if variance { c } else { c / denom };
@@ -6215,12 +6421,28 @@ impl Interpreter {
                                 out.push(cv);
                             }
                         } else {
+                            let mut seen_diag_free = std::collections::HashSet::new();
                             for j in 0..q {
+                                if lvl.cov_kind == ReCovKind::Custom {
+                                    if let crate::meta::meregress::CustomEntry::Free(a) = lvl.custom_entries[j][j] {
+                                        if !seen_diag_free.insert(a) {
+                                            continue;
+                                        }
+                                    }
+                                }
                                 out.push(if variance { g[j][j] } else { g[j][j].max(0.0).sqrt() });
                             }
                             if matches!(lvl.cov_kind, ReCovKind::Unstructured | ReCovKind::Custom) {
+                                let mut seen_off_free = std::collections::HashSet::new();
                                 for j in 0..q {
                                     for k in (j + 1)..q {
+                                        if lvl.cov_kind == ReCovKind::Custom {
+                                            if let crate::meta::meregress::CustomEntry::Free(a) = lvl.custom_entries[j][k] {
+                                                if !seen_off_free.insert(a) {
+                                                    continue;
+                                                }
+                                            }
+                                        }
                                         let denom = (g[j][j] * g[k][k]).max(1e-18).sqrt();
                                         out.push(if variance { g[j][k] } else { g[j][k] / denom });
                                     }
@@ -6246,12 +6468,39 @@ impl Interpreter {
             self.e_matrices.insert("V".to_string(), vm);
             let mut bc = HashMap::new();
             let mut sc = HashMap::new();
+            let mut se_vec = Vec::with_capacity(d_len);
             for j in 0..d_len {
+                let se_j = v_sd[j][j].max(0.0).sqrt();
                 bc.insert(b_names[j].clone(), b_vals[j]);
-                sc.insert(b_names[j].clone(), v_sd[j][j].max(0.0).sqrt());
+                sc.insert(b_names[j].clone(), se_j);
+                se_vec.push(se_j);
             }
             self.b_coefs = Some(bc);
             self.se_coefs = Some(sc);
+            self.last_meta_me = None;
+            self.last_meta_mv = None;
+            self.last_meta_reg = None;
+            self.last_regression = Some(build_meta_fitted_reg(
+                "estat_sd".to_string(),
+                b_names,
+                Vec::new(),
+                b_vals,
+                se_vec,
+                v_sd,
+                true,
+                res.sample_mask.clone(),
+                res.n_obs,
+                0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                None,
+                None,
+                None,
+                d_len,
+            ));
         }
         Ok(())
     }
@@ -6283,27 +6532,36 @@ impl Interpreter {
         };
 
         if cmd == "meta regress" {
+            reject_unknown_opts(
+                &opts,
+                &[
+                    ("xb", 2), ("stdp", 4), ("fitted", 3), ("residuals", 3),
+                    ("rstandard", 6), ("hat", 3), ("leverage", 3), ("reffects", 4),
+                    ("reses", 5), ("fixedonly", 5),
+                ],
+                &[("se", 2), ("reses", 5)],
+            )?;
             let reg = self
                 .last_meta_reg
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let fixedonly = opts.iter().any(|o| o.eq_ignore_ascii_case("fixedonly"));
-            let reses_opt = opts.iter().find_map(|o| parse_paren_option(o, &["reses"]));
-            let se_opt = opts.iter().find_map(|o| parse_paren_option(o, &["se"]));
-            let has_reffects = opts.iter().any(|o| o.eq_ignore_ascii_case("reffects"));
+            let fixedonly = opts.iter().any(|o| opt_flag(o, "fixedonly", 5));
+            let reses_opt = opts.iter().find_map(|o| opt_paren(o, "reses", 5));
+            let se_opt = opts.iter().find_map(|o| opt_paren(o, "se", 2));
+            let has_reffects = opts.iter().any(|o| opt_flag(o, "reffects", 4));
             let stat = if has_reffects {
                 "reffects"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("reses")) || reses_opt.is_some() {
+            } else if opts.iter().any(|o| opt_flag(o, "reses", 5)) || reses_opt.is_some() {
                 "reses"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("stdp")) {
+            } else if opts.iter().any(|o| opt_flag(o, "stdp", 4)) {
                 "stdp"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("fit")) {
+            } else if opts.iter().any(|o| opt_flag(o, "fitted", 3)) {
                 "fitted"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("rstand")) {
+            } else if opts.iter().any(|o| opt_flag(o, "rstandard", 6)) {
                 "rstandard"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("res") && !o.eq_ignore_ascii_case("reses")) {
+            } else if opts.iter().any(|o| opt_flag(o, "residuals", 3)) {
                 "residuals"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("hat") || o.eq_ignore_ascii_case("leverage")) {
+            } else if opts.iter().any(|o| opt_flag(o, "hat", 3) || opt_flag(o, "leverage", 3)) {
                 "hat"
             } else {
                 "xb"
@@ -6348,7 +6606,7 @@ impl Interpreter {
                     xb += reg.x[li][j] * reg.b[j];
                 }
                 let vi = reg.se_obs[li] * reg.se_obs[li];
-                let v_star = if fixedonly { vi } else { vi + reg.tau2 };
+                let v_star = vi + reg.tau2;
                 let wi = 1.0 / v_star;
                 let mut q_i = 0.0;
                 let mut xvx_scaled = 0.0;
@@ -6419,27 +6677,33 @@ impl Interpreter {
         }
 
         if cmd == "meta meregress" || cmd == "meta multilevel" {
+            reject_unknown_opts(
+                &opts,
+                &[
+                    ("xb", 2), ("stdp", 4), ("fitted", 3), ("residuals", 3),
+                    ("rstandard", 6), ("reffects", 4), ("reses", 5), ("fixedonly", 5),
+                ],
+                &[("reses", 5), ("relevel", 5), ("rl", 2)],
+            )?;
             let res = self
                 .last_meta_me
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let fixedonly = opts.iter().any(|o| o.eq_ignore_ascii_case("fixedonly"));
-            let has_reffects = opts.iter().any(|o| o.eq_ignore_ascii_case("reffects"));
-            let reses_opt = opts
-                .iter()
-                .find_map(|o| parse_paren_option(o, &["reses"]));
-            let reses_flag = opts.iter().any(|o| o.eq_ignore_ascii_case("reses"));
+            let fixedonly = opts.iter().any(|o| opt_flag(o, "fixedonly", 5));
+            let has_reffects = opts.iter().any(|o| opt_flag(o, "reffects", 4));
+            let reses_opt = opts.iter().find_map(|o| opt_paren(o, "reses", 5));
+            let reses_flag = opts.iter().any(|o| opt_flag(o, "reses", 5));
             let stat = if has_reffects {
                 "reffects"
             } else if reses_flag || reses_opt.is_some() {
                 "reses"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("stdp")) {
+            } else if opts.iter().any(|o| opt_flag(o, "stdp", 4)) {
                 "stdp"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("fit")) {
+            } else if opts.iter().any(|o| opt_flag(o, "fitted", 3)) {
                 "fitted"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("rstand")) {
+            } else if opts.iter().any(|o| opt_flag(o, "rstandard", 6)) {
                 "rstandard"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("res")) {
+            } else if opts.iter().any(|o| opt_flag(o, "residuals", 3)) {
                 "residuals"
             } else {
                 "xb"
@@ -6462,7 +6726,7 @@ impl Interpreter {
             };
             let relevel_idx = opts
                 .iter()
-                .find_map(|o| parse_paren_option(o, &["relevel", "relev"]))
+                .find_map(|o| opt_paren(o, "relevel", 5).or_else(|| opt_paren(o, "rl", 2)))
                 .and_then(|nm| res.levels.iter().position(|l| l.var_name == nm.trim()));
 
             if stat == "reffects" || stat == "reses" {
@@ -6556,27 +6820,33 @@ impl Interpreter {
         }
 
         if cmd == "meta mvregress" {
+            reject_unknown_opts(
+                &opts,
+                &[
+                    ("xb", 2), ("stdp", 4), ("fitted", 3), ("residuals", 3),
+                    ("rstandard", 6), ("reffects", 4), ("reses", 5), ("fixedonly", 5),
+                ],
+                &[("reses", 5), ("equation", 2), ("depvar", 3)],
+            )?;
             let res = self
                 .last_meta_mv
                 .clone()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let fixedonly = opts.iter().any(|o| o.eq_ignore_ascii_case("fixedonly"));
-            let has_reffects = opts.iter().any(|o| o.eq_ignore_ascii_case("reffects"));
-            let reses_opt = opts
-                .iter()
-                .find_map(|o| parse_paren_option(o, &["reses"]));
-            let reses_flag = opts.iter().any(|o| o.eq_ignore_ascii_case("reses"));
+            let fixedonly = opts.iter().any(|o| opt_flag(o, "fixedonly", 5));
+            let has_reffects = opts.iter().any(|o| opt_flag(o, "reffects", 4));
+            let reses_opt = opts.iter().find_map(|o| opt_paren(o, "reses", 5));
+            let reses_flag = opts.iter().any(|o| opt_flag(o, "reses", 5));
             let stat = if has_reffects {
                 "reffects"
             } else if reses_flag || reses_opt.is_some() {
                 "reses"
-            } else if opts.iter().any(|o| o.eq_ignore_ascii_case("stdp")) {
+            } else if opts.iter().any(|o| opt_flag(o, "stdp", 4)) {
                 "stdp"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("fit")) {
+            } else if opts.iter().any(|o| opt_flag(o, "fitted", 3)) {
                 "fitted"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("rstand")) {
+            } else if opts.iter().any(|o| opt_flag(o, "rstandard", 6)) {
                 "rstandard"
-            } else if opts.iter().any(|o| o.to_ascii_lowercase().starts_with("res")) {
+            } else if opts.iter().any(|o| opt_flag(o, "residuals", 3)) {
                 "residuals"
             } else {
                 "xb"
@@ -6600,7 +6870,7 @@ impl Interpreter {
             };
             let dv_idx = opts
                 .iter()
-                .find_map(|o| parse_paren_option(o, &["depvar", "dep", "equation", "eq"]))
+                .find_map(|o| opt_paren(o, "equation", 2).or_else(|| opt_paren(o, "depvar", 3)))
                 .and_then(|v| {
                     let vt = v.trim().trim_start_matches('#');
                     vt.parse::<usize>()

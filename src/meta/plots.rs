@@ -87,6 +87,16 @@ pub struct ForestPlotSpec {
     pub rob_labels: Vec<String>,
 }
 
+fn forest_panel_width(spec: &ForestPlotSpec) -> f64 {
+    let extra_w = (spec.col_headers.len() as f64) * 56.0;
+    let rob_w = if spec.has_rob {
+        (spec.rob_labels.len() as f64) * 20.0 + 16.0
+    } else {
+        0.0
+    };
+    (185.0 + extra_w + 240.0 + rob_w + 195.0 + 40.0).max(720.0)
+}
+
 pub fn render_forest_svg(spec: &ForestPlotSpec) -> String {
     let row_h = 22.0_f64;
     let header_h = if spec.subtitle.is_empty() { 64.0 } else { 82.0 };
@@ -101,8 +111,7 @@ pub fn render_forest_svg(spec: &ForestPlotSpec) -> String {
     };
     let label_w = 185.0_f64;
     let plot_w = 240.0_f64;
-    let stat_w = 195.0_f64;
-    let width = (label_w + extra_w + plot_w + rob_w + stat_w + 40.0).max(720.0);
+    let width = forest_panel_width(spec);
 
     let plot_x0 = 20.0 + label_w + extra_w;
     let plot_x1 = plot_x0 + plot_w;
@@ -152,6 +161,14 @@ pub fn render_forest_svg(spec: &ForestPlotSpec) -> String {
     if let (Some(plo), Some(phi)) = (spec.pred_lo, spec.pred_hi) {
         let tl = tx(plo);
         let th = tx(phi);
+        if tl.is_finite() && th.is_finite() {
+            dlo = dlo.min(tl);
+            dhi = dhi.max(th);
+        }
+    }
+    if let (Some(clo), Some(chi)) = (spec.cred_lo, spec.cred_hi) {
+        let tl = tx(clo);
+        let th = tx(chi);
         if tl.is_finite() && th.is_finite() {
             dlo = dlo.min(tl);
             dhi = dhi.max(th);
@@ -445,6 +462,10 @@ fn render_funnel_panel(spec: &FunnelPlotSpec, ml: f64, mt: f64, pw: f64, ph: f64
             xlo = xlo.min(x);
             xhi = xhi.max(x);
         }
+    }
+    if !spec.contours.is_empty() {
+        xlo = xlo.min(0.0);
+        xhi = xhi.max(0.0);
     }
     let mut ylo = 0.0_f64;
     let mut yhi = 1.0_f64;
@@ -757,18 +778,23 @@ pub fn render_bivariate_forest_svg(panels: &[(String, ForestPlotSpec)]) -> Strin
         return panels.first().map(|(_, s)| render_forest_svg(s)).unwrap_or_default();
     }
     let mut out = String::new();
-    let panel_w = 680.0_f64;
+    let panel_ws: Vec<f64> = panels.iter().map(|(_, s)| forest_panel_width(s)).collect();
     let max_h = panels
         .iter()
-        .map(|(_, s)| 140.0 + (s.rows.len() as f64) * 24.0)
+        .map(|(_, s)| {
+            let header_h = if s.subtitle.is_empty() { 64.0 } else { 82.0 };
+            let footer_h = if s.note.is_empty() { 48.0 } else { 66.0 };
+            (header_h + (s.rows.len().max(1) as f64) * 22.0 + footer_h).max(260.0)
+        })
         .fold(400.0_f64, f64::max);
-    let total_w = panel_w * (panels.len() as f64);
+    let total_w: f64 = panel_ws.iter().sum();
     out.push_str(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w:.0}\" height=\"{max_h:.0}\" viewBox=\"0 0 {total_w:.0} {max_h:.0}\">\n"
     ));
     out.push_str(&format!(
         "<rect x=\"0\" y=\"0\" width=\"{total_w:.0}\" height=\"{max_h:.0}\" fill=\"#ffffff\"/>\n"
     ));
+    let mut x_off = 0.0_f64;
     for (i, (label, spec)) in panels.iter().enumerate() {
         let inner = render_forest_svg(spec);
         let stripped = inner
@@ -780,8 +806,9 @@ pub fn render_bivariate_forest_svg(panels: &[(String, ForestPlotSpec)]) -> Strin
         out.push_str(&format!(
             "<g class=\"forest-panel\" data-panel=\"{}\" transform=\"translate({:.1}, 0)\">\n{stripped}\n</g>\n",
             esc_xml(label),
-            (i as f64) * panel_w
+            x_off
         ));
+        x_off += panel_ws[i];
     }
     out.push_str("</svg>\n");
     out

@@ -382,7 +382,9 @@ test_that("second-pass audit hardening: abbreviations, [if]/[in] isolation, miss
   expect_manual_num_approx(res, "PSY_IF_SE2", manual_num(res, "PSY_REF_SE2"), tol = 1e-10)
   expect_true(!is.finite(manual_num(res, "PSY_UPD_ID1")))
   expect_manual_num_approx(res, "PSY_UPD_K", 11, tol = 1e-12)
-  expect_false(any(grepl("Group:\\s*$", manual_section(res, "SG_MISS_START", "SG_MISS_END"), perl = TRUE)))
+  sg_sec <- manual_section(res, "SG_MISS_START", "SG_MISS_END")
+  expect_false(any(grepl("Group:\\s*$", sg_sec$lines, perl = TRUE)))
+  expect_manual_output_match(sg_sec, "Number of studies\\s+=\\s+12")
   expect_manual_num_approx(res, "RC_STALE_BUBBLE", 301, tol = 1e-12)
   expect_manual_output_match(manual_section(res, "ML_REPLAY_START", "ML_REPLAY_END"), "var\\(_cons\\)")
   expect_manual_num_approx(res, "RC_EMPTY_RENC", 198, tol = 1e-12)
@@ -415,4 +417,155 @@ test_that("second-pass audit hardening: abbreviations, [if]/[in] isolation, miss
     expect_manual_num_approx(res, paste0("SD_B", k), rho_k, tol = 1e-6)
     expect_manual_num_approx(res, paste0("SD_V", k), (1 - rho_k^2)^2 * v_raw, tol = 1e-4)
   }
+})
+
+test_that("third-pass audit hardening: filtered pools, df_r, abbreviations, custom estat sd, plots, psycorr NaN, zerocells", {
+  res <- run_manual_example(
+    c(
+      # 1. Pre-filtered subgroup/cumulative pools & all-missing -> r(2000)
+      'use "bcgset.dta", clear',
+      "replace alloc = . in 1",
+      "meta summarize, subgroup(alloc)",
+      'display "SG_N=" r(N)',
+      "replace latitude = . in 2",
+      "meta summarize, cumulative(latitude)",
+      'display "CUM_N=" r(N)',
+      "replace alloc = .",
+      "capture noisily meta summarize, subgroup(alloc)",
+      'display "SG_ALLMISS_RC=" _rc',
+      "capture noisily meta funnelplot, by(alloc)",
+      'display "FN_ALLMISS_RC=" _rc',
+      "replace latitude = .",
+      "capture noisily meta summarize, cumulative(latitude)",
+      'display "CUM_ALLMISS_RC=" _rc',
+      # 2. Normal-z meta regress omits e(df_r); tdistribution sets e(df_r); replay header & nometashow
+      'use "bcgset.dta", clear',
+      "meta regress latitude_c",
+      'display "Z_DFR=" e(df_r)',
+      'display "REG_REPLAY_START"',
+      "meta regress, eform",
+      'display "REG_REPLAY_END"',
+      'display "REG_NMS_START"',
+      "meta regress, nometashow",
+      'display "REG_NMS_END"',
+      "meta regress latitude_c, tdistribution",
+      'display "T_DFR=" e(df_r)',
+      # 3. predict ..., fixedonly residuals se(...) stays finite/non-negative
+      "meta regress latitude_c",
+      "predict double r_fo, fixedonly residuals se(se_fo)",
+      'display "FO_SE1=" se_fo[1]',
+      # 4. Intermediate abbreviations & CLI validation
+      "capture noisily meta summarize, dla",
+      'display "ABBR_DLA_RC=" _rc',
+      "capture noisily meta summarize, random(dla) cform(%9.3f)",
+      'display "ABBR_RDLA_RC=" _rc',
+      "meta regress latitude_c",
+      "capture noisily estat bubbl",
+      'display "ABBR_BUBBL_RC=" _rc',
+      "capture noisily predict double u_ab, reff",
+      'display "ABBR_REFF_RC=" _rc',
+      "capture noisily predict double u_bad, bogus",
+      'display "PRED_BOGUS_RC=" _rc',
+      "capture noisily meta clear extra",
+      'display "CLR_EXTRA_RC=" _rc',
+      "capture noisily meta query, bogus",
+      'display "QRY_BOGUS_RC=" _rc',
+      "capture noisily meta trimfill, itermethod(mhaenszel)",
+      'display "TF_MH_RC=" _rc',
+      'use "schoolcal.dta", clear',
+      "meta meregress stdmdiff || district:, essevar(se)",
+      'display "ME_ABBR_N=" e(N)',
+      "capture noisily estat heterogeneity, bogus",
+      'display "HET_BOGUS_RC=" _rc',
+      "meta multilevel stdmdiff, relevel(district) essevar(se)",
+      'display "ML_ABBR_N=" e(N)',
+      'use "periodontal.dta", clear',
+      "meta mvregress y1 y2, wcovvar(v*)",
+      'display "MV_ABBR_N=" e(N_studies)',
+      # 5. estat sd, post deduplicates shared custom params & clears last_meta_me
+      'use "schoolcal.dta", clear',
+      "matrix B = (.a, .5 \\ .5, .a)",
+      "meta meregress stdmdiff year_c || district: year_c, covariance(custom B) essevariable(se)",
+      'display "CUST_SD_START"',
+      "estat sd, post",
+      'display "CUST_SD_END"',
+      "matrix BC = e(b)",
+      "matrix VC = e(V)",
+      'display "CUST_BCOL=" colsof(BC)',
+      'display "CUST_VROW=" rowsof(VC)',
+      "capture noisily meta meregress",
+      'display "AFTER_POST_ME_RC=" _rc',
+      # 6. Single plot() in forestplot, credinterval bounds, and one-signed funnel contour apex
+      'use "bcgset.dta", clear',
+      "meta forestplot, credinterval",
+      'graph export "fp_cred.svg", replace',
+      "meta forestplot, plot(_meta_es _meta_cil _meta_ciu)",
+      'graph export "fp_single_plot.svg", replace',
+      "gen double pos_es = abs(_meta_es) + 0.5",
+      "meta set pos_es _meta_se",
+      "meta funnelplot, contours(1 5 10)",
+      'graph export "fn_onesign.svg", replace',
+      # 7. meta psycorr missing idvar skipped & BVIRR mixed-indicator requires nu()
+      'use "mapsycorr_uvirr.dta", clear',
+      "gen byte my_idx_r = _n <= 6",
+      "replace my_idx_r = . in 1",
+      "meta psycorr rho n, xreliability(rxxr, restricted(my_idx_r))",
+      'display "PSY_IDMISS_ES1=" _meta_es[1]',
+      'display "PSY_IDMISS_K=" r(K)',
+      "capture noisily meta psycorr rho n, xreliability(rxxr, restricted(my_idx_r)) xuratios(ux) yuratios(ux)",
+      'display "PSY_BVIRR_NONU_RC=" _rc',
+      # 8. meta update, esize(...) preserves prior zerocells(0.5, allif0)
+      'use "bcg.dta", clear',
+      "replace npost = 0 in 1",
+      "meta esize npost nnegt nposc nnegc, esize(lnoratio) zerocells(0.5, allif0)",
+      "meta update, esize(lnrratio)",
+      'display "UPD_ZC_ES2=" _meta_es[2]',
+      'use "bcg.dta", clear',
+      "replace npost = 0 in 1",
+      "meta esize npost nnegt nposc nnegc, esize(lnrratio) zerocells(0.5, allif0)",
+      'display "REF_ZC_ES2=" _meta_es[2]'
+    ),
+    data = c("bcgset", "schoolcal", "periodontal", "mapsycorr_uvirr", "bcg")
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+  expect_manual_num_approx(res, "SG_N", 12, tol = 1e-12)
+  expect_manual_num_approx(res, "CUM_N", 12, tol = 1e-12)
+  expect_manual_num_approx(res, "SG_ALLMISS_RC", 2000, tol = 1e-12)
+  expect_manual_num_approx(res, "FN_ALLMISS_RC", 2000, tol = 1e-12)
+  expect_manual_num_approx(res, "CUM_ALLMISS_RC", 2000, tol = 1e-12)
+  expect_true(!is.finite(manual_num(res, "Z_DFR")))
+  expect_manual_num_approx(res, "T_DFR", 11, tol = 1e-12)
+  rep_sec <- manual_section(res, "REG_REPLAY_START", "REG_REPLAY_END")
+  expect_manual_output_match(rep_sec, "Number of obs")
+  expect_manual_output_match(rep_sec, "tau2")
+  expect_manual_output_match(rep_sec, "exp\\(b\\)")
+  nms_sec <- manual_section(res, "REG_NMS_START", "REG_NMS_END")
+  expect_false(any(grepl("Effect-size label:", nms_sec$lines, fixed = TRUE)))
+  expect_true(is.finite(manual_num(res, "FO_SE1")) && manual_num(res, "FO_SE1") >= 0)
+  expect_manual_num_approx(res, "ABBR_DLA_RC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "ABBR_RDLA_RC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "ABBR_BUBBL_RC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "ABBR_REFF_RC", 0, tol = 1e-12)
+  expect_manual_num_approx(res, "PRED_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "CLR_EXTRA_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "QRY_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "TF_MH_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "ME_ABBR_N", 56, tol = 1e-12)
+  expect_manual_num_approx(res, "HET_BOGUS_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "ML_ABBR_N", 56, tol = 1e-12)
+  expect_manual_num_approx(res, "MV_ABBR_N", 5, tol = 1e-12)
+  cust_sec <- manual_section(res, "CUST_SD_START", "CUST_SD_END")
+  expect_equal(sum(grepl("sd\\(year_c _cons\\)", cust_sec$lines)), 1L)
+  expect_manual_num_approx(res, "CUST_BCOL", 2, tol = 1e-12)
+  expect_manual_num_approx(res, "CUST_VROW", 2, tol = 1e-12)
+  expect_manual_num_approx(res, "AFTER_POST_ME_RC", 301, tol = 1e-12)
+  svg_cred <- paste(readLines(file.path(res$workdir, "fp_cred.svg"), warn = FALSE), collapse = "\n")
+  expect_true(grepl('class="forest-cred-interval"', svg_cred, fixed = TRUE))
+  expect_manual_plot_saved(res, "fp_single_plot.svg")
+  svg_fn <- paste(readLines(file.path(res$workdir, "fn_onesign.svg"), warn = FALSE), collapse = "\n")
+  expect_true(grepl("0\\.00", svg_fn))
+  expect_true(!is.finite(manual_num(res, "PSY_IDMISS_ES1")))
+  expect_manual_num_approx(res, "PSY_BVIRR_NONU_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "UPD_ZC_ES2", manual_num(res, "REF_ZC_ES2"), tol = 1e-10)
 })

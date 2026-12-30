@@ -216,7 +216,7 @@ All 32 runnable Stata 19 `[LASSO]` Lasso Reference Manual entries are exercised 
 
 ### 4.7 Meta-Analysis (`[META]`)
 
-All 26 Stata 19 `[META]` Meta-Analysis Reference Manual command entries plus an independent R oracle test suite (`metafor`, `meta`, `mixmeta`, `psychmeta`) are exercised under [tests/r/manual-meta/](../tests/r/manual-meta/) (27/27 test files passing, 0 skipped).
+All 26 Stata 19 `[META]` Meta-Analysis Reference Manual command entries plus an independent R oracle test suite (`metafor`, `meta`, `mixmeta`, `psychmeta`) and an audit-hardening regression suite are exercised under [tests/r/manual-meta/](../tests/r/manual-meta/) (28/28 test files passing, 0 skipped).
 
 | Command | Supported forms, options & stored results | Example / Test reference | Spec |
 | --- | --- | --- | --- |

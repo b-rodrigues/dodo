@@ -552,7 +552,12 @@ pub fn run_meta_esize(
             } else if is_none {
                 Some("None".to_string())
             } else {
-                Some(format!("{zc_val}, only0"))
+                let sc = match zc_scope {
+                    ZeroCellsScope::Only0 => "only0",
+                    ZeroCellsScope::AllIf0 => "allif0",
+                    ZeroCellsScope::All => "all",
+                };
+                Some(format!("{zc_val}, {sc}"))
             };
             let mut es_v = vec![f64::NAN; n];
             let mut se_v = vec![f64::NAN; n];
@@ -693,6 +698,24 @@ pub fn run_meta_esize(
     }
     if let Some(ref zc) = zc_desc {
         set_char(ds, "_meta_zcadj", zc)?;
+    }
+    match opts.zerocells {
+        ZeroCellsMode::None => {
+            set_char(ds, "_meta_zcopt", "none")?;
+        }
+        ZeroCellsMode::Tacc => {
+            set_char(ds, "_meta_zcopt", "tacc")?;
+        }
+        ZeroCellsMode::Constant { val, scope } => {
+            let sc = match scope {
+                ZeroCellsScope::Only0 => "only0",
+                ZeroCellsScope::AllIf0 => "allif0",
+                ZeroCellsScope::All => "all",
+            };
+            set_char(ds, "_meta_zcvalue", &format!("{val}"))?;
+            set_char(ds, "_meta_zcopt", sc)?;
+        }
+        ZeroCellsMode::Default => {}
     }
     set_char(
         ds,

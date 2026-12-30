@@ -8,7 +8,8 @@ printed output, exported SVG graphs, created system variables/characteristics,
 and stored `r()`/`e()` results (the exact manual entry URL is cited in each
 file). `test-027-r-oracles.R` adds independent R oracle cross-checks using
 `metafor`, `meta`, `mixmeta`, `psychmeta`, and base R `stats`, verified to
-agree with the Stata 19 manual.
+agree with the Stata 19 manual. `test-028-audit-hardening.R` covers audit
+regression checks and edge cases.
 
 Tests describe the manual specification, not Dodo's initial behavior, and must
 not be weakened to pass. Datasets are downloaded on demand from the official
@@ -54,3 +55,4 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r
 | 026 | `estat sd` | <https://www.stata.com/manuals/metaestatsd.pdf> | `test-026-estatsd.R` | Random-effects SDs/correlations & `post` |
 | — | Glossary | <https://www.stata.com/manuals/metaglossary.pdf> | — | Glossary, not a command |
 | 027 | R Oracles | `metafor`, `meta`, `mixmeta`, `psychmeta`, `stats` | `test-027-r-oracles.R` | Cross-checked against Stata 19 manual |
+| 028 | Audit hardening | Edge cases & regressions | `test-028-audit-hardening.R` | Abbreviations, missingness, isolation, replay, postestimation |
