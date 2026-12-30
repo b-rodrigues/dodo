@@ -35,5 +35,6 @@ Where `fe_equation` supports continuous covariates, factor variables (`i.`, `ib.
 
 - Missing values (`.` and `.a`–`.z`) in response, covariates, grouping keys, or weights are listwise excluded from the estimation sample.
 - Collinear or empty factor columns are omitted and reported cleanly in the coefficient table without shifting subsequent parameter indices.
-- Repeated `|| _all: R.var` equations fit crossed random effects in joint sparse form.
+- Repeated `|| _all: R.var` equations fit crossed random effects in joint Woodbury form.
+- In-memory `estimates store`/`restore` preserves the full BLUP/model cache; disk `.ster` persistence saves `e(b)`, `e(V)`, and scalar/macro `e()` results (re-estimation is required for BLUP prediction after `estimates use`).
 - Empty estimation samples return `r(2000)`.

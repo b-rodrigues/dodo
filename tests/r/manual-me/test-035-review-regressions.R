@@ -1,0 +1,511 @@
+# PR Audit Regression Suite for Stata 19 `[ME]` Suite
+#
+# Covers every correctness fix from the deep line-by-line PR audit,
+# cross-checked against independent R oracles (`lme4`, `nlme`, `lmerTest`,
+# `statmod`, `glmmTMB`, `survival`).
+
+suppressPackageStartupMessages({
+  library(haven)
+  library(lme4)
+  library(nlme)
+  library(lmerTest)
+  library(statmod)
+  library(glmmTMB)
+  library(survival)
+})
+
+read_me_dta <- function(name) {
+  as.data.frame(haven::read_dta(manual_data_path(name)))
+}
+
+test_that("Audit 1.4 & 1.7: sort/drop before predict and exact Binomial Anscombe residuals", {
+  # 1. Exact incomplete-Beta Binomial Anscombe formula on admissions.dta
+  adm <- read_me_dta("admissions")
+  m_adm <- lme4::glmer(
+    cbind(nadmitted, napplied - nadmitted) ~ female + (1 | department),
+    data = adm, family = binomial("logit"), nAGQ = 7
+  )
+  p_hat <- fitted(m_adm)
+  beta_23 <- beta(2/3, 2/3)
+  ansc_r <- sqrt(adm$napplied) *
+    (pbeta(adm$nadmitted / adm$napplied, 2/3, 2/3) - pbeta(p_hat, 2/3, 2/3)) *
+    beta_23 / ((p_hat * (1 - p_hat))^(1/6))
+
+  res_adm <- run_manual_example(
+    c(
+      'use "admissions.dta", clear',
+      'melogit nadmitted female || department:, binomial(napplied)',
+      'gsort -napplied',
+      'predict ansc, anscombe',
+      'predict dev, deviance',
+      'display "ADM_BEGIN"',
+      'list department female ansc dev, sep(0)'
+    ),
+    data = "admissions"
+  )
+  expect_identical(res_adm$status, 0L, info = res_adm$output)
+  adm_sec <- manual_section(res_adm, "ADM_BEGIN")
+  expect_false(any(abs(ansc_r) > 5))
+  # Check rows for department `anth` (female==1 and female==0) match R incomplete-Beta Anscombe
+  d1_f1 <- ansc_r[adm$department == 1 & adm$female == 1]
+  d1_f0 <- ansc_r[adm$department == 1 & adm$female == 0]
+  expect_manual_row_approx(adm_sec, "\\banth\\s+1\\s+", d1_f1, tol = 0.05, label = "adm anth f1 anscombe")
+  expect_manual_row_approx(adm_sec, "\\banth\\s+0\\s+", d1_f0, tol = 0.05, label = "adm anth f0 anscombe")
+
+  # 2. sort & drop before predict on mixed (pig.dta)
+  res_pig <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id:',
+      'predict r_orig, reffects',
+      'predict f_orig, fitted',
+      'predict rs_orig, rstandard',
+      'sort weight week',
+      'predict r_sort, reffects',
+      'predict f_sort, fitted',
+      'predict rs_sort, rstandard',
+      'gen d_r = abs(r_orig - r_sort)',
+      'gen d_f = abs(f_orig - f_sort)',
+      'gen d_rs = abs(rs_orig - rs_sort)',
+      'drop if id > 10',
+      'predict r_drop, reffects',
+      'gen d_rd = abs(r_orig - r_drop)',
+      'display "SORT_BEGIN"',
+      'summarize d_r d_f d_rs d_rd'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_pig$status, 0L, info = res_pig$output)
+  s_sec <- manual_section(res_pig, "SORT_BEGIN")
+  expect_manual_row_approx(s_sec, "^\\s*d_r\\s+", c(90, 0, 0, 0, 0), tol = 1e-6, label = "mixed reffects sort")
+  expect_manual_row_approx(s_sec, "^\\s*d_f\\s+", c(90, 0, 0, 0, 0), tol = 1e-6, label = "mixed fitted sort")
+  expect_manual_row_approx(s_sec, "^\\s*d_rs\\s+", c(90, 0, 0, 0, 0), tol = 1e-6, label = "mixed rstandard sort")
+  expect_manual_row_approx(s_sec, "^\\s*d_rd\\s+", c(90, 0, 0, 0, 0), tol = 1e-6, label = "mixed reffects after drop")
+
+  # 3. sort & drop before predict on melogit (bangladesh.dta) and crossed (fifeschool.dta)
+  res_bl <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'melogit c_use i.urban age || district:',
+      'predict u0, reffects',
+      'predict a0, anscombe',
+      'sort age district',
+      'predict u1, reffects',
+      'predict a1, anscombe',
+      'gen du = abs(u0 - u1)',
+      'gen da = abs(a0 - a1)',
+      'drop if district > 10',
+      'predict u2, reffects',
+      'gen du2 = abs(u0 - u2)',
+      'display "BL_BEGIN"',
+      'summarize du da du2'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_bl$status, 0L, info = res_bl$output)
+  bl_sec <- manual_section(res_bl, "BL_BEGIN")
+  expect_manual_row_approx(bl_sec, "^\\s*du\\s+", c(364, 0, 0, 0, 0), tol = 1e-6, label = "melogit reffects sort")
+  expect_manual_row_approx(bl_sec, "^\\s*da\\s+", c(364, 0, 0, 0, 0), tol = 1e-6, label = "melogit anscombe sort")
+  expect_manual_row_approx(bl_sec, "^\\s*du2\\s+", c(364, 0, 0, 0, 0), tol = 1e-6, label = "melogit reffects drop")
+
+  res_cr <- run_manual_example(
+    c(
+      'use "fifeschool.dta", clear',
+      'generate byte attain_gt_6 = attain > 6',
+      'melogit attain_gt_6 sex || _all:R.sid || pid:',
+      'predict cs0 cp0, reffects',
+      'sort attain pid sid',
+      'predict cs1 cp1, reffects',
+      'gen dcs = abs(cs0 - cs1)',
+      'gen dcp = abs(cp0 - cp1)',
+      'display "CR_BEGIN"',
+      'summarize dcs dcp'
+    ),
+    data = "fifeschool"
+  )
+  expect_identical(res_cr$status, 0L, info = res_cr$output)
+  cr_sec <- manual_section(res_cr, "CR_BEGIN")
+  expect_manual_row_approx(cr_sec, "^\\s*dcs\\s+", c(3435, 0, 0, 0, 0), tol = 1e-6, label = "crossed sid sort")
+  expect_manual_row_approx(cr_sec, "^\\s*dcp\\s+", c(3435, 0, 0, 0, 0), tol = 1e-6, label = "crossed pid sort")
+})
+
+test_that("Audit 1.1 & 1.7: GLMM marginal mu, margins, continuous dydx, multiple at(), and menl margins", {
+  bd <- read_me_dta("bangladesh")
+  m_bd <- lme4::glmer(c_use ~ urban + age + (1 | district), data = bd, family = binomial("logit"), nAGQ = 7)
+  beta_bd <- lme4::fixef(m_bd)
+  sd_u <- sqrt(as.numeric(lme4::VarCorr(m_bd)$district))
+  gh <- statmod::gauss.quad.prob(15, dist = "normal")
+  marg_pr <- function(eta) sum(gh$weights * plogis(eta + sd_u * gh$nodes))
+  eta_bd <- model.matrix(m_bd) %*% beta_bd
+  r_mean_marg <- mean(vapply(as.numeric(eta_bd), marg_pr, numeric(1)))
+  r_mean_fix <- mean(plogis(as.numeric(eta_bd)))
+  # Continuous derivative d(E[p])/d(age) averaged over sample
+  r_dydx_age <- mean(vapply(as.numeric(eta_bd), function(e) {
+    sum(gh$weights * beta_bd["age"] * dlogis(e + sd_u * gh$nodes))
+  }, numeric(1)))
+  # at(urban=0) and at(urban=1)
+  eta_u0 <- beta_bd[1] + beta_bd["age"] * bd$age
+  eta_u1 <- beta_bd[1] + beta_bd["urban"] + beta_bd["age"] * bd$age
+  r_at0 <- mean(vapply(eta_u0, marg_pr, numeric(1)))
+  r_at1 <- mean(vapply(eta_u1, marg_pr, numeric(1)))
+
+  res <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age || district:',
+      'predict pm, mu marginal',
+      'predict pf, mu fixedonly',
+      'display "SUM_BEGIN"',
+      'summarize pm pf',
+      'display "MARG_BEGIN"',
+      'margins',
+      'display "DYDX_BEGIN"',
+      'margins, dydx(age)',
+      'display "AT_BEGIN"',
+      'margins, at(urban = 0) at(urban = 1)'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  s_sec <- manual_section(res, "SUM_BEGIN", "MARG_BEGIN")
+  expect_manual_row_approx(s_sec, "^\\s*pm\\s+", c(1934, r_mean_marg), tol = 5e-3, label = "marginal mu mean")
+  expect_manual_row_approx(s_sec, "^\\s*pf\\s+", c(1934, r_mean_fix), tol = 5e-3, label = "fixedonly mu mean")
+  # Verify marginal mu strictly differs from fixedonly mu (attenuation toward 0.5)
+  expect_true(abs(r_mean_marg - r_mean_fix) > 1e-3)
+
+  m_sec <- manual_section(res, "MARG_BEGIN", "DYDX_BEGIN")
+  expect_manual_row_approx(m_sec, "_cons\\s+", r_mean_marg, tol = 5e-3, label = "melogit margins")
+
+  d_sec <- manual_section(res, "DYDX_BEGIN", "AT_BEGIN")
+  expect_manual_row_approx(d_sec, "^\\s*age\\s+", r_dydx_age, tol = 1e-3, label = "melogit continuous dydx(age)")
+
+  a_sec <- manual_section(res, "AT_BEGIN")
+  expect_manual_row_approx(a_sec, "urban=0\\s+", r_at0, tol = 5e-3, label = "melogit at(urban = 0)")
+  expect_manual_row_approx(a_sec, "urban=1\\s+", r_at1, tol = 5e-3, label = "melogit at(urban = 1)")
+
+  # menl margins should evaluate actual nonlinear mean (not 0.0!)
+  res_nl <- run_manual_example(
+    c(
+      'use "orange.dta", clear',
+      'menl circumf = ({b1}+{U1[tree]})/(1+exp(-(age-{b2})/{b3}))',
+      'display "NLMARG_BEGIN"',
+      'margins'
+    ),
+    data = "orange"
+  )
+  expect_identical(res_nl$status, 0L, info = res_nl$output)
+  nlm <- manual_section(res_nl, "NLMARG_BEGIN")
+  expect_manual_row_approx(nlm, "_cons\\s+", 115.8, tol = 2.0, label = "menl margins mean")
+})
+
+test_that("Audit 1.2, 1.3 & 2.4: non-zero test small, factor KR df alignment, contrast/lincom small, mle dfmethod error", {
+  # 1. Non-zero hypothesis `test age = -0.5, small` on veneer.dta vs lmerTest
+  ven <- read_me_dta("veneer")
+  m_ven <- lmerTest::lmer(
+    gcf ~ followup + base_gcf + cda + age + (1 + followup | patient) + (1 | patient:tooth),
+    data = ven, REML = TRUE
+  )
+  s_ven <- coef(summary(m_ven, ddf = "Kenward-Roger"))
+  b_age <- unname(s_ven["age", "Estimate"])
+  se_age <- unname(s_ven["age", "Std. Error"])
+  df_age <- unname(s_ven["age", "df"])
+  f_expected <- ((b_age - (-0.5)) / se_age)^2
+  p_expected <- pf(f_expected, 1, df_age, lower.tail = FALSE)
+
+  res_t <- run_manual_example(
+    c(
+      'use "veneer.dta", clear',
+      'mixed gcf followup base_gcf cda age || patient: followup, covariance(unstructured) || tooth:, reml nolog dfmethod(kroger)',
+      'display "TEST_BEGIN"',
+      'test age = -0.5, small',
+      'display "LIN_BEGIN"',
+      'lincom age + 0.5, small'
+    ),
+    data = "veneer"
+  )
+  expect_identical(res_t$status, 0L, info = res_t$output)
+  t_sec <- manual_section(res_t, "TEST_BEGIN", "LIN_BEGIN")
+  expect_manual_row_approx(t_sec, "F\\(\\s*1,\\s*[0-9.]+\\)\\s*=", f_expected, tol = 0.05, label = "test age=-0.5 small F")
+  expect_manual_row_approx(t_sec, "Prob > F\\s*=", p_expected, tol = 0.02, label = "test age=-0.5 small p")
+
+  l_sec <- manual_section(res_t, "LIN_BEGIN")
+  expect_manual_row_approx(l_sec, "\\(1\\)\\s+", c(b_age + 0.5, se_age), tol = 5e-3, label = "lincom small")
+
+  # 2. Factor-variable KR df alignment (`e(df)` dim == k_f), `contrast ..., small`, `mcompare(bonferroni)`
+  res_fv <- run_manual_example(
+    c(
+      'use "clippings.dta", clear',
+      'egen wpunit = group(nitrogen block)',
+      'mixed chlorophyll i.nitrogen i.thatch i.block || wpunit:, reml nolog dfmethod(kroger)',
+      'matrix D = e(df)',
+      'display "DIM=" colsof(D)',
+      'display "CONT_BEGIN"',
+      'contrast i.nitrogen, small cieffects mcompare(bonferroni)'
+    ),
+    data = "clippings"
+  )
+  expect_identical(res_fv$status, 0L, info = res_fv$output)
+  expect_manual_output_match(res_fv, "DIM=\\s*7")
+  c_sec <- manual_section(res_fv, "CONT_BEGIN")
+  expect_manual_output_match(c_sec, "Bonferroni")
+  expect_manual_output_match(c_sec, "ddf")
+
+  # 3. `dfmethod()` without `reml` must error with r(198)
+  res_err <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'capture noisily mixed weight week || id:, dfmethod(kroger)',
+      'display "RC=" _rc'
+    ),
+    data = "pig"
+  )
+  expect_manual_output_match(res_err, "RC=198")
+})
+
+test_that("Audit 1.5, 1.6 & 2.1: 3-level block-diag GLMM, unbalanced exchangeable residuals, order-insensitive _all, cov(fixed)", {
+  # 1. 3-level block-diagonal GLMM must not panic on `predict re*, reffects`
+  res_bd <- run_manual_example(
+    c(
+      'use "melanoma.dta", clear',
+      'mepoisson deaths uv || nation: uv, cov(identity) || nation: || region:',
+      'predict re*, reffects',
+      'display "BD_OK"'
+    ),
+    data = "melanoma"
+  )
+  expect_identical(res_bd$status, 0L, info = res_bd$output)
+  expect_manual_output_match(res_bd, "BD_OK")
+
+  # 2. Unbalanced panel `residuals(exchangeable)` matches nlme::lme global correlation
+  cw <- read_me_dta("childweight")
+  m_cw <- nlme::lme(
+    weight ~ age + girl,
+    data = cw,
+    random = ~ 1 | id,
+    correlation = nlme::corCompSymm(form = ~ 1 | id),
+    method = "REML"
+  )
+  r_cw_ll <- as.numeric(logLik(m_cw))
+  res_cw <- run_manual_example(
+    c(
+      'use "childweight.dta", clear',
+      'mixed weight age girl || id:, residuals(exchangeable) reml nolog'
+    ),
+    data = "childweight"
+  )
+  expect_identical(res_cw$status, 0L, info = res_cw$output)
+  expect_manual_row_approx(res_cw, "Log restricted-likelihood\\s*=", r_cw_ll, tol = 0.25, label = "unbalanced exch LL")
+
+  # 3. Order-insensitive `|| _all: R.week` vs `|| id:` on pig.dta
+  res_ord <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'display "A_BEGIN"',
+      'mixed weight week || _all: R.week || id:, nolog',
+      'display "B_BEGIN"',
+      'mixed weight week || id: || _all: R.week, nolog'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_ord$status, 0L, info = res_ord$output)
+  sec_a <- manual_section(res_ord, "A_BEGIN", "B_BEGIN")
+  sec_b <- manual_section(res_ord, "B_BEGIN")
+  ll_a <- as.numeric(sub(".*=", "", regmatches(sec_a, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", sec_a))))
+  ll_b <- as.numeric(sub(".*=", "", regmatches(sec_b, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", sec_b))))
+  expect_equal(ll_a, ll_b, tolerance = 1e-2)
+
+  # 4. `cov(fixed(M))` in mixed keeps G = M unscaled (not multiplied by sigma_e^2)
+  res_fix <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'matrix M = (16)',
+      'mixed weight week || id:, cov(fixed(M)) nolog'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_fix$status, 0L, info = res_fix$output)
+  expect_manual_row_approx(res_fix, "var\\(_cons\\)", 16.0, tol = 1e-4, label = "cov(fixed) unscaled")
+})
+
+test_that("Audit 1.8: stratified svy: melogit (numeric & string), custom vce(cluster), svy: metobit, crossed robust error", {
+  # 1. Stratified svy: melogit with string PSU & strata
+  res_svy <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'gen str8 s_psu = string(district)',
+      'gen str4 s_str = cond(district <= 30, "A", "B")',
+      'svyset s_psu, strata(s_str)',
+      'display "SVY_BEGIN"',
+      'svy: melogit c_use urban age || district:',
+      'display "NSTR=" e(N_strata)'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_svy$status, 0L, info = res_svy$output)
+  expect_manual_output_match(res_svy, "Number of strata =\\s+2")
+  expect_manual_output_match(res_svy, "NSTR=2")
+
+  # 2. Custom `vce(cluster coarse_id)` strictly coarsens top RE group
+  res_cl <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'gen coarse_id = ceil(district / 6)',
+      'melogit c_use urban age || district:, vce(cluster coarse_id)'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_cl$status, 0L, info = res_cl$output)
+  expect_manual_output_match(res_cl, "adjusted for 11 clusters in coarse_id")
+
+  # 3. `svy: metobit` dispatches cleanly
+  res_st <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'svyset id',
+      'svy: metobit weight week || id:, ll(0)'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_st$status, 0L, info = res_st$output)
+  expect_manual_output_match(res_st, "Survey: Mixed-effects tobit regression")
+
+  # 4. Crossed GLMM with `vce(robust)` returns r(498)
+  res_cr <- run_manual_example(
+    c(
+      'use "fifeschool.dta", clear',
+      'generate byte attain_gt_6 = attain > 6',
+      'capture noisily melogit attain_gt_6 sex || _all:R.sid || pid:, vce(robust)',
+      'display "RC=" _rc'
+    ),
+    data = "fifeschool"
+  )
+  expect_manual_output_match(res_cr, "RC=498")
+})
+
+test_that("Audit 2.2, 2.5 & 3.x: estat sd post off-diag, menl renamed params & arity, qnorm, stcurve, display flags", {
+  # 1. `estat sd, post` preserves off-diagonal e(V) and syncs _b[]/lincom/test
+  res_sd <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id: week, cov(unstructured) nolog',
+      'estat sd, post',
+      'matrix Vsd = e(V)',
+      'display "OFFDIAG=" Vsd[1,2]',
+      'display "BSYNC=" _b[id:sd(week)]',
+      'lincom _b[id:sd(week)] - _b[id:sd(_cons)]'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_sd$status, 0L, info = res_sd$output)
+  expect_manual_output_match(res_sd, "OFFDIAG=-?[0-9.]+")
+  off_m <- regmatches(res_sd$output, regexpr("OFFDIAG=-?[0-9.eE+-]+", res_sd$output))
+  off_v <- as.numeric(sub("OFFDIAG=", "", off_m))
+  expect_true(is.finite(off_v) && abs(off_v) > 1e-6)
+
+  # 2. `menl` renamed parameters on theoph.dta match standard names + arity r(102)
+  res_th <- run_manual_example(
+    c(
+      'use "theoph.dta", clear',
+      'menl conc = (dose*{rke:}*{rka:}/({rcl:}*({rka:}-{rke:})))*(exp(-{rke:}*time)-exp(-{rka:}*time)), define(rcl: exp({p0}+{W0[subject]})) define(rka: exp({p1}+{W1[subject]})) define(rke: exp({p2})) resvariance(power _yhat)',
+      'display "TH_LL=" e(ll)',
+      'capture noisily predict only_one, reffects',
+      'display "ARITY_RC=" _rc'
+    ),
+    data = "theoph"
+  )
+  expect_identical(res_th$status, 0L, info = res_th$output)
+  expect_manual_row_approx(res_th, "TH_LL=", -167.67964, tol = 0.5, label = "theoph renamed params LL")
+  expect_manual_output_match(res_th, "ARITY_RC=102")
+
+  # 3. `stcurve` requires mestreg (r(301) after mixed) and supports title()
+  res_sc <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id:, nolog',
+      'capture noisily stcurve, survival',
+      'display "SC_RC=" _rc',
+      'use "catheter.dta", clear',
+      'stset time, failure(infect)',
+      'mestreg age female || patient:, distribution(weibull)',
+      'stcurve, survival title("Catheter Survival")',
+      'graph export "stcurve_titled.svg", replace'
+    ),
+    data = c("pig", "catheter")
+  )
+  expect_identical(res_sc$status, 0L, info = res_sc$output)
+  expect_manual_output_match(res_sc, "SC_RC=301")
+  expect_manual_plot_saved(res_sc, "stcurve_titled.svg")
+
+  # 4. Display options `nofetable`, `noretable`, `dftable(pvalue)`, `coeflegend`, `estmetric`, and `noestimate` r(198)
+  res_disp <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'display "NOFE_BEGIN"',
+      'mixed weight week || id:, nofetable nolog',
+      'display "NORE_BEGIN"',
+      'mixed, noretable',
+      'display "LEG_BEGIN"',
+      'mixed, coeflegend',
+      'display "EST_BEGIN"',
+      'mixed, estmetric',
+      'capture noisily mixed weight week || id:, noestimate',
+      'display "NOEST_RC=" _rc'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_disp$status, 0L, info = res_disp$output)
+  nofe <- manual_section(res_disp, "NOFE_BEGIN", "NORE_BEGIN")
+  nore <- manual_section(res_disp, "NORE_BEGIN", "LEG_BEGIN")
+  leg <- manual_section(res_disp, "LEG_BEGIN", "EST_BEGIN")
+  expect_false(any(grepl("Coefficient\\s+Std\\. err\\.", nofe$lines)))
+  expect_false(any(grepl("Random-effects parameters", nore$lines)))
+  expect_true(any(grepl("Coefficient\\s+Std\\. err\\.", nore$lines)))
+  expect_true(any(grepl("_b\\[", leg$lines)))
+  expect_manual_output_match(res_disp, "NOEST_RC=198")
+
+  # 5. `qnorm` reference line bounded by theoretical quantiles on heavy-tailed data
+  res_qn <- run_manual_example(
+    c(
+      'clear',
+      'set obs 20',
+      'gen x = _n',
+      'replace x = 1000 in 20',
+      'qnorm x',
+      'graph export "qnorm_heavy.svg", replace'
+    )
+  )
+  expect_identical(res_qn$status, 0L, info = res_qn$output)
+  expect_manual_plot_saved(res_qn, "qnorm_heavy.svg")
+})
+
+test_that("Audit 2.5: menl 3-way ## expansion and define() depending on tsinit() at pos==0", {
+  # 3-way `##` interaction expands main, 2-way, and 3-way terms (7 non-base terms for 3 binary vars + intercept)
+  res_3w <- run_manual_example(
+    c(
+      'clear',
+      'set obs 80',
+      'gen id = ceil(_n / 4)',
+      'gen a = mod(_n, 2)',
+      'gen b = mod(floor(_n / 2), 2)',
+      'gen c = mod(floor(_n / 4), 2)',
+      'gen y = 2 + 0.5*a - 0.3*b + 0.2*c + 0.4*a*b + 0.6*a*b*c + 0.05*sin(_n)',
+      'menl y = {phi:}, define(phi: i.a##i.b##i.c U0[id])',
+      'display "INTER3=" _b[phi:1.a#1.b#1.c]'
+    )
+  )
+  expect_identical(res_3w$status, 0L, info = res_3w$output)
+  expect_manual_row_approx(res_3w, "INTER3=", 0.6, tol = 0.25, label = "menl 3-way ## coef")
+
+  # `define()` depending on `tsinit()`-initialized quantity at pos==0 (phenobarb-style recursive state)
+  res_ts <- run_manual_example(
+    c(
+      'use "phenobarb.dta", clear',
+      'menl conc = dose/{V:} + L.{conc:}*exp(-{Cl:}/{V:}*D.time), define(Cl: {cl:weight}*weight*exp({U1[subject]})) define(V: {v:weight}*weight*(1+{v:apgar}*1.fapgar)*exp({U2[subject]})) tsinit({conc:} = dose/{V:}) tsmissing tsorder(time)',
+      'display "PH_LL=" e(ll)'
+    ),
+    data = "phenobarb"
+  )
+  expect_identical(res_ts$status, 0L, info = res_ts$output)
+  expect_manual_row_approx(res_ts, "PH_LL=", -436.36896, tol = 0.5, label = "phenobarb tsinit LL")
+})

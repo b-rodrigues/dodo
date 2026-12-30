@@ -436,7 +436,8 @@ pub fn exec_estat_sd(
     let mut b_vals = Vec::new();
     let mut b_eqs = Vec::new();
     let mut b_names = Vec::new();
-    let mut v_diag = Vec::new();
+    let mut j_rows: Vec<Vec<f64>> = Vec::new();
+    let nb = m.b.len();
 
     for blk in &m.re_covs {
         out.push_str(&format!("{}: {}\n", blk.label, blk.cov_type.label()));
@@ -459,7 +460,75 @@ pub fn exec_estat_sd(
                 b_vals.push(est);
                 b_eqs.push(blk.label.clone());
                 b_names.push(lbl.clone());
-                v_diag.push(se * se);
+                let mut g = vec![0.0; nb];
+                match blk.cov_type {
+                    ReCovType::Identity => {
+                        if let Some(&bi) = blk.b_indices.first() {
+                            g[bi] = 2.0 * est;
+                        }
+                    }
+                    ReCovType::Independent => {
+                        if let Some(&bi) = blk.b_indices.get(i) {
+                            g[bi] = 2.0 * est;
+                        }
+                    }
+                    ReCovType::Exchangeable => {
+                        if i < q {
+                            if let Some(&bi) = blk.b_indices.first() {
+                                g[bi] = 2.0 * est;
+                            }
+                        } else if blk.b_indices.len() >= 2 {
+                            let bi_l = blk.b_indices[0];
+                            let bi_r = blk.b_indices[1];
+                            let var = (2.0 * m.b[bi_l]).exp();
+                            let rho = m.b[bi_r].tanh();
+                            g[bi_l] = 2.0 * var * rho;
+                            g[bi_r] = var * (1.0 - rho * rho);
+                        }
+                    }
+                    ReCovType::Unstructured => {
+                        if i < q {
+                            if let Some(&bi) = blk.b_indices.get(i) {
+                                g[bi] = 2.0 * est;
+                            }
+                        } else {
+                            let mut pos = q;
+                            let mut found = false;
+                            for r in 0..q {
+                                for c in (r + 1)..q {
+                                    if pos == i && blk.b_indices.len() > pos {
+                                        let bi_r = blk.b_indices[r];
+                                        let bi_c = blk.b_indices[c];
+                                        let bi_rho = blk.b_indices[pos];
+                                        let sr = m.b[bi_r].exp();
+                                        let sc = m.b[bi_c].exp();
+                                        let rho = m.b[bi_rho].tanh();
+                                        let cval = sr * sc * rho;
+                                        g[bi_r] = cval;
+                                        g[bi_c] = cval;
+                                        g[bi_rho] = sr * sc * (1.0 - rho * rho);
+                                        found = true;
+                                        break;
+                                    }
+                                    pos += 1;
+                                }
+                                if found {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    ReCovType::Fixed(_) => {}
+                    _ => {
+                        if let Some(&bi) = blk.b_indices.get(i) {
+                            let se_b = m.vcov[bi][bi].max(0.0).sqrt();
+                            if se_b > 1e-15 {
+                                g[bi] = se / se_b;
+                            }
+                        }
+                    }
+                }
+                j_rows.push(g);
             }
         } else {
             // SDs
@@ -483,7 +552,9 @@ pub fn exec_estat_sd(
                 b_vals.push(sd);
                 b_eqs.push(blk.label.clone());
                 b_names.push(lbl);
-                v_diag.push(sd_se * sd_se);
+                let mut g = vec![0.0; nb];
+                g[bi] = sd;
+                j_rows.push(g);
             }
             // Correlations (for unstructured/exchangeable)
             if matches!(blk.cov_type, ReCovType::Unstructured | ReCovType::Exchangeable) {
@@ -512,7 +583,9 @@ pub fn exec_estat_sd(
                         b_vals.push(rho);
                         b_eqs.push(blk.label.clone());
                         b_names.push(lbl);
-                        v_diag.push(rho_se * rho_se);
+                        let mut g = vec![0.0; nb];
+                        g[bi] = 1.0 - rho * rho;
+                        j_rows.push(g);
                         k += 1;
                     }
                 }
@@ -556,7 +629,11 @@ pub fn exec_estat_sd(
                 b_vals.push(sd);
                 b_eqs.push("Residual".to_string());
                 b_names.push(sd_lbl);
-                v_diag.push(sd_se * sd_se);
+                let mut g = vec![0.0; nb];
+                if let Some(b_i) = bi {
+                    g[b_i] = sd;
+                }
+                j_rows.push(g);
             } else {
                 out.push_str(&format!(
                     "{:>28} | {} {}   {} {}\n",
@@ -569,7 +646,18 @@ pub fn exec_estat_sd(
                 b_vals.push(est);
                 b_eqs.push("Residual".to_string());
                 b_names.push(lbl.clone());
-                v_diag.push(se * se);
+                let mut g = vec![0.0; nb];
+                if let Some(&b_i) = res.b_indices.get(i) {
+                    if lbl.starts_with("var(") {
+                        g[b_i] = 2.0 * est;
+                    } else {
+                        let se_b = m.vcov[b_i][b_i].max(0.0).sqrt();
+                        if se_b > 1e-15 {
+                            g[b_i] = se / se_b;
+                        }
+                    }
+                }
+                j_rows.push(g);
             }
         }
     }
@@ -577,9 +665,33 @@ pub fn exec_estat_sd(
 
     let mut r_mats = HashMap::new();
     let k = b_vals.len();
+    // Full delta-method covariance matrix: V_sd = J * m.vcov * J^T (preserves off-diagonals).
+    let mut jv = vec![vec![0.0; nb]; k];
+    for a in 0..k {
+        for q_i in 0..nb {
+            let mut s = 0.0;
+            for p_i in 0..nb {
+                let g = j_rows[a][p_i];
+                if g != 0.0 {
+                    s += g * m.vcov[p_i][q_i];
+                }
+            }
+            jv[a][q_i] = s;
+        }
+    }
     let mut v_data = vec![0.0; k * k];
-    for i in 0..k {
-        v_data[i * k + i] = v_diag[i];
+    for a in 0..k {
+        for b in a..k {
+            let mut s = 0.0;
+            for q_i in 0..nb {
+                let g = j_rows[b][q_i];
+                if g != 0.0 {
+                    s += jv[a][q_i] * g;
+                }
+            }
+            v_data[a * k + b] = s;
+            v_data[b * k + a] = s;
+        }
     }
     let b_mat = Matrix::from_vec_row(b_vals, b_eqs.clone(), b_names.clone());
     let v_mat = Matrix {

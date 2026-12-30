@@ -826,27 +826,48 @@ impl<'a> MenlCompiler<'a> {
         if t == "_cons" {
             return Ok(vec![("_cons".to_string(), Expr::Num(1.0))]);
         }
-        // Handle `##` full factorial interaction
+        // Handle `##` full factorial interaction (any order: 2-way, 3-way, ...)
         if t.contains("##") {
             let parts: Vec<&str> = t.split("##").collect();
             let mut sub_lists: Vec<Vec<(String, Expr)>> = Vec::with_capacity(parts.len());
             for p in &parts {
                 sub_lists.push(self.expand_cov_term(p)?);
             }
+            let n = sub_lists.len();
             let mut out = Vec::new();
-            // Main effects
-            for sl in &sub_lists {
-                out.extend(sl.iter().cloned());
-            }
-            // Two-way interaction (covers `i.year##i.variety`)
-            if sub_lists.len() == 2 {
-                for (n1, e1) in &sub_lists[0] {
-                    for (n2, e2) in &sub_lists[1] {
-                        out.push((
-                            format!("{n1}#{n2}"),
-                            Expr::Bin(BinOp::Mul, Box::new(e1.clone()), Box::new(e2.clone())),
-                        ));
+            for order in 1..=n {
+                for mask in 1usize..(1usize << n) {
+                    if mask.count_ones() as usize != order {
+                        continue;
                     }
+                    let mut acc: Vec<(String, Expr)> = vec![(String::new(), Expr::Num(1.0))];
+                    for (bit, sl) in sub_lists.iter().enumerate() {
+                        if (mask & (1usize << bit)) == 0 {
+                            continue;
+                        }
+                        let mut next = Vec::with_capacity(acc.len() * sl.len());
+                        for (an, ae) in &acc {
+                            for (bn, be) in sl {
+                                let nm = if an.is_empty() {
+                                    bn.clone()
+                                } else {
+                                    format!("{an}#{bn}")
+                                };
+                                let ex = if an.is_empty() {
+                                    be.clone()
+                                } else {
+                                    Expr::Bin(
+                                        BinOp::Mul,
+                                        Box::new(ae.clone()),
+                                        Box::new(be.clone()),
+                                    )
+                                };
+                                next.push((nm, ex));
+                            }
+                        }
+                        acc = next;
+                    }
+                    out.extend(acc);
                 }
             }
             return Ok(out);
@@ -1337,6 +1358,8 @@ struct EvalCtx<'a> {
     cur_refs: &'a HashMap<String, f64>,
     prev_refs: &'a HashMap<String, f64>,
     depvar_override: Option<f64>,
+    /// Optional column overrides `(col_idx, value)` used by `margins` / counterfactual evaluation.
+    overrides: &'a [(usize, f64)],
 }
 
 fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
@@ -1344,6 +1367,9 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
         Expr::Num(v) => *v,
         Expr::Var(name) => {
             if let Some(&c) = ctx.st.var_cols.get(name) {
+                if let Some(&(_, ov)) = ctx.overrides.iter().find(|&&(col, _)| col == c) {
+                    return ov;
+                }
                 ctx.ds.rows[ctx.row_idx][c].as_number().unwrap_or(f64::NAN)
             } else {
                 f64::NAN
@@ -1351,7 +1377,13 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
         }
         Expr::FactorInd { var, level } => {
             if let Some(&c) = ctx.st.var_cols.get(var) {
-                match ctx.ds.rows[ctx.row_idx][c].as_number() {
+                let val_opt = ctx
+                    .overrides
+                    .iter()
+                    .find(|&&(col, _)| col == c)
+                    .map(|&(_, ov)| ov)
+                    .or_else(|| ctx.ds.rows[ctx.row_idx][c].as_number());
+                match val_opt {
                     Some(v) => if (v - level).abs() < 1e-12 { 1.0 } else { 0.0 },
                     None => f64::NAN,
                 }
@@ -1471,6 +1503,31 @@ fn eval_cluster_rows(
     max_lvl_opt: Option<usize>,
     target_ref: Option<&str>,
 ) -> Vec<f64> {
+    eval_cluster_rows_ov(
+        st,
+        ds,
+        rows,
+        row_sg_ids,
+        beta,
+        u_all,
+        max_lvl_opt,
+        target_ref,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_cluster_rows_ov(
+    st: &MenlState,
+    ds: &Dataset,
+    rows: &[usize],
+    row_sg_ids: &HashMap<usize, Vec<usize>>,
+    beta: &[f64],
+    u_all: &[Vec<f64>],
+    max_lvl_opt: Option<usize>,
+    target_ref: Option<&str>,
+    overrides: &[(usize, f64)],
+) -> Vec<f64> {
     let n_re = st.re_names.len();
     let mut out = Vec::with_capacity(rows.len());
     let mut prev_refs: HashMap<String, f64> = HashMap::new();
@@ -1492,25 +1549,48 @@ fn eval_cluster_rows(
         let mut cur_refs: HashMap<String, f64> = HashMap::new();
 
         if is_ts && pos == 0 {
-            // Evaluate `tsinit` in dependency order (reverse of define order usually; loop until fixed)
+            // Fixed-point passes over `tsinit` and `defines` so both:
+            // - `tsinit()` depending on `define()` and
+            // - `define()` depending on `tsinit()`
+            // converge to consistent finite values at `pos == 0`.
             for _pass in 0..3 {
+                for (nm, ex) in &st.tsinit {
+                    let ctx = EvalCtx {
+                        st,
+                        ds,
+                        beta,
+                        row_u: &row_u,
+                        row_idx: r,
+                        prev_row_idx: None,
+                        cur_refs: &cur_refs,
+                        prev_refs: &prev_refs,
+                        depvar_override: None,
+                        overrides,
+                    };
+                    let v = eval_expr(ex, &ctx);
+                    if v.is_finite() {
+                        cur_refs.insert(nm.clone(), v);
+                    }
+                }
                 for def in st.defines.iter().rev() {
-                    if !cur_refs.contains_key(&def.name) {
-                        let ctx = EvalCtx {
-                            st,
-                            ds,
-                            beta,
-                            row_u: &row_u,
-                            row_idx: r,
-                            prev_row_idx: None,
-                            cur_refs: &cur_refs,
-                            prev_refs: &prev_refs,
-                            depvar_override: None,
-                        };
-                        let v = eval_expr(&def.expr, &ctx);
-                        if v.is_finite() {
-                            cur_refs.insert(def.name.clone(), v);
-                        }
+                    if st.tsinit.contains_key(&def.name) {
+                        continue;
+                    }
+                    let ctx = EvalCtx {
+                        st,
+                        ds,
+                        beta,
+                        row_u: &row_u,
+                        row_idx: r,
+                        prev_row_idx: None,
+                        cur_refs: &cur_refs,
+                        prev_refs: &prev_refs,
+                        depvar_override: None,
+                        overrides,
+                    };
+                    let v = eval_expr(&def.expr, &ctx);
+                    if v.is_finite() {
+                        cur_refs.insert(def.name.clone(), v);
                     }
                 }
                 for (nm, ex) in &st.tsinit {
@@ -1524,6 +1604,7 @@ fn eval_cluster_rows(
                         cur_refs: &cur_refs,
                         prev_refs: &prev_refs,
                         depvar_override: None,
+                        overrides,
                     };
                     let v = eval_expr(ex, &ctx);
                     if v.is_finite() {
@@ -1544,6 +1625,7 @@ fn eval_cluster_rows(
                     cur_refs: &cur_refs,
                     prev_refs: &prev_refs,
                     depvar_override: None,
+                    overrides,
                 };
                 eval_expr(&st.main_expr, &ctx)
             };
@@ -1566,6 +1648,7 @@ fn eval_cluster_rows(
                     cur_refs: &cur_refs,
                     prev_refs: &prev_refs,
                     depvar_override: None,
+                    overrides,
                 };
                 let v = eval_expr(&def.expr, &ctx);
                 cur_refs.insert(def.name.clone(), v);
@@ -1580,6 +1663,7 @@ fn eval_cluster_rows(
                 cur_refs: &cur_refs,
                 prev_refs: &prev_refs,
                 depvar_override: None,
+                overrides,
             };
             let yhat = eval_expr(&st.main_expr, &ctx);
             cur_refs.insert(st.depvar_name.clone(), yhat);
@@ -1592,6 +1676,45 @@ fn eval_cluster_rows(
         prev_refs = cur_refs;
     }
     out
+}
+
+/// Evaluate mean fixed-portion prediction (`u = 0`) across `sample_rows` with optional covariate overrides.
+pub fn eval_menl_fixed_mean(
+    st: &MenlState,
+    ds: &Dataset,
+    sample_rows: &[usize],
+    beta: &[f64],
+    overrides: &[(usize, f64)],
+) -> f64 {
+    let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds);
+    let zero_u: Vec<Vec<f64>> = st
+        .re_names
+        .iter()
+        .map(|_| Vec::new())
+        .collect();
+    let sample_set: std::collections::HashSet<usize> = sample_rows.iter().copied().collect();
+    let mut sum = 0.0;
+    let mut cnt = 0usize;
+    for rows in &cluster_rows {
+        let vals = eval_cluster_rows_ov(
+            st,
+            ds,
+            rows,
+            &row_sg_ids,
+            beta,
+            &zero_u,
+            None,
+            None,
+            overrides,
+        );
+        for (&r, &v) in rows.iter().zip(vals.iter()) {
+            if sample_set.contains(&r) && v.is_finite() {
+                sum += v;
+                cnt += 1;
+            }
+        }
+    }
+    if cnt > 0 { sum / cnt as f64 } else { f64::NAN }
 }
 
 // ---------------------------------------------------------------------------
@@ -2276,84 +2399,431 @@ pub fn fit_menl_model(
         })
     });
 
+    // Structural AST analysis: identify which intercept / `/` scalar parameters appear inside `exp(...)`.
+    fn collect_log_scale_params(
+        ex: &Expr,
+        in_exp: bool,
+        st: &MenlState,
+        visited_refs: &mut std::collections::HashSet<String>,
+        flags: &mut [bool],
+    ) {
+        match ex {
+            Expr::Param(pid) => {
+                if in_exp && *pid < flags.len() {
+                    flags[*pid] = true;
+                }
+            }
+            Expr::Ref(name) => {
+                if let Some(&di) = st.define_map.get(name) {
+                    let key = format!("{name}:{in_exp}");
+                    if visited_refs.insert(key) {
+                        collect_log_scale_params(&st.defines[di].expr, in_exp, st, visited_refs, flags);
+                    }
+                }
+            }
+            Expr::Neg(a) => collect_log_scale_params(a, in_exp, st, visited_refs, flags),
+            Expr::Bin(_, a, b) => {
+                collect_log_scale_params(a, in_exp, st, visited_refs, flags);
+                collect_log_scale_params(b, in_exp, st, visited_refs, flags);
+            }
+            Expr::Call(fn_name, args) => {
+                let next_in_exp = in_exp || fn_name == "exp";
+                for a in args {
+                    collect_log_scale_params(a, next_in_exp, st, visited_refs, flags);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut raw_log_flag = vec![false; p];
+    let mut visited_refs = std::collections::HashSet::new();
+    collect_log_scale_params(&st.main_expr, false, &st, &mut visited_refs, &mut raw_log_flag);
+    for def in &st.defines {
+        collect_log_scale_params(&def.expr, false, &st, &mut visited_refs, &mut raw_log_flag);
+    }
+    let is_log_scale: Vec<bool> = (0..p)
+        .map(|j| raw_log_flag[j] && (st.param_names[j] == "_cons" || st.param_eqs[j] == "/"))
+        .collect();
+    let eq_has_cons: std::collections::HashSet<String> = (0..p)
+        .filter(|&j| st.param_names[j] == "_cons")
+        .map(|j| st.param_eqs[j].clone())
+        .collect();
+    let mut eq_rank_map: HashMap<String, usize> = HashMap::new();
+    let mut eq_ranks: Vec<usize> = Vec::with_capacity(p);
+    let mut scalar_rank = 0usize;
+    let mut cons_rank = 0usize;
+    let mut log_scale_idxs: Vec<usize> = Vec::new();
+    let mut user_fixed = vec![false; p];
+
+    // Structural AST role detection for asymptotic exponential `a + (b - a) * exp(-c * t)`:
+    // - `asymp_min_params`: intercept/scalar params in additive baseline `a`
+    // - `asymp_max_params`: intercept/scalar params in `b` inside `(b - a)` (excluding `a`)
+    // - `asymp_rate_params`: intercept/scalar params inside `exp(...)`
+    fn collect_scalar_params_in_expr(
+        ex: &Expr,
+        st: &MenlState,
+        visited: &mut std::collections::HashSet<String>,
+        out: &mut std::collections::HashSet<usize>,
+    ) {
+        match ex {
+            Expr::Param(pid) => {
+                if st.param_names[*pid] == "_cons" || st.param_eqs[*pid] == "/" {
+                    out.insert(*pid);
+                }
+            }
+            Expr::Ref(name) => {
+                if let Some(&di) = st.define_map.get(name) {
+                    if visited.insert(name.clone()) {
+                        collect_scalar_params_in_expr(&st.defines[di].expr, st, visited, out);
+                    }
+                }
+            }
+            Expr::Neg(a) => collect_scalar_params_in_expr(a, st, visited, out),
+            Expr::Bin(_, a, b) => {
+                collect_scalar_params_in_expr(a, st, visited, out);
+                collect_scalar_params_in_expr(b, st, visited, out);
+            }
+            Expr::Call(_, args) => {
+                for a in args {
+                    collect_scalar_params_in_expr(a, st, visited, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut asymp_min_params = std::collections::HashSet::new();
+    let mut asymp_max_params = std::collections::HashSet::new();
+    let mut asymp_rate_params = std::collections::HashSet::new();
+    if is_asymp_exp {
+        if let Expr::Bin(BinOp::Add, lhs, rhs) = &st.main_expr {
+            let (base_ex, prod_ex) = if matches!(rhs.as_ref(), Expr::Bin(BinOp::Mul, _, _)) {
+                (lhs.as_ref(), rhs.as_ref())
+            } else {
+                (rhs.as_ref(), lhs.as_ref())
+            };
+            let mut vis = std::collections::HashSet::new();
+            collect_scalar_params_in_expr(base_ex, &st, &mut vis, &mut asymp_min_params);
+            if let Expr::Bin(BinOp::Mul, f1, f2) = prod_ex {
+                let (amp_ex, exp_ex) = if matches!(f2.as_ref(), Expr::Call(fn_n, _) if fn_n == "exp") {
+                    (f1.as_ref(), f2.as_ref())
+                } else {
+                    (f2.as_ref(), f1.as_ref())
+                };
+                let mut vis_r = std::collections::HashSet::new();
+                collect_scalar_params_in_expr(exp_ex, &st, &mut vis_r, &mut asymp_rate_params);
+                let mut amp_all = std::collections::HashSet::new();
+                let mut vis_a = std::collections::HashSet::new();
+                collect_scalar_params_in_expr(amp_ex, &st, &mut vis_a, &mut amp_all);
+                for pid in amp_all {
+                    if !asymp_min_params.contains(&pid) {
+                        asymp_max_params.insert(pid);
+                    }
+                }
+            }
+        }
+    }
+
     let mut beta = vec![0.0; p];
     for j in 0..p {
         let eq = &st.param_eqs[j];
         let nm = &st.param_names[j];
+        let rk = if nm == "_cons" {
+            let r = *eq_rank_map.entry(eq.clone()).or_insert_with(|| {
+                let c = cons_rank;
+                cons_rank += 1;
+                c
+            });
+            r
+        } else if eq == "/" {
+            let r = scalar_rank;
+            scalar_rank += 1;
+            r
+        } else {
+            0
+        };
+        eq_ranks.push(rk);
+
         let k1 = if eq == "/" { format!("/{nm}") } else { format!("{eq}:{nm}") };
         let k2 = nm.clone();
         if let Some(&v) = parsed.init_map.get(&k1).or_else(|| parsed.init_map.get(&k2)) {
             beta[j] = v;
-        } else if is_logistic_growth {
+            user_fixed[j] = true;
+            continue;
+        }
+        if is_log_scale[j] {
+            log_scale_idxs.push(j);
+        }
+        if is_logistic_growth {
             let (xmin, xmax) = x_range.unwrap_or((0.0, 100.0));
             let xmid = 0.5 * (xmin + xmax);
             let xscale = (0.18 * (xmax - xmin)).max(1.0);
-            if nm == "_cons" {
-                beta[j] = match eq.as_str() {
-                    "phi1" => y_max.max(1.0),
-                    "phi2" => xmid,
-                    "phi3" => xscale,
-                    _ => 0.0,
-                };
-            } else if eq == "/" {
-                beta[j] = match nm.as_str() {
-                    "b1" | "phi1" => y_max.max(1.0),
-                    "b2" | "phi2" => xmid,
-                    "b3" | "phi3" => xscale,
-                    _ => 1.0,
+            if nm == "_cons" || eq == "/" {
+                beta[j] = match rk {
+                    0 => y_max.max(1.0),
+                    1 => xmid,
+                    2 => xscale,
+                    _ => if eq == "/" { 1.0 } else { 0.0 },
                 };
             } else {
                 beta[j] = 0.0;
             }
-        } else if is_asymp_exp && eq == "/" {
+        } else if is_asymp_exp {
             let (xmin, xmax) = x_range.unwrap_or((0.0, 1.0));
-            beta[j] = match nm.as_str() {
-                "b1" | "phi1" => y_min,
-                "b2" | "phi2" => y_max,
-                "b3" | "phi3" => 2.0 / (xmax - xmin).max(0.25),
-                _ => 0.5 + 0.1 * (j as f64),
-            };
+            if asymp_min_params.contains(&j) {
+                beta[j] = y_min;
+            } else if asymp_max_params.contains(&j) {
+                beta[j] = y_max;
+            } else if asymp_rate_params.contains(&j) {
+                beta[j] = 2.0 / (xmax - xmin).max(0.25);
+            } else if eq == "/" {
+                beta[j] = match rk {
+                    0 => y_min,
+                    1 => y_max,
+                    2 => 2.0 / (xmax - xmin).max(0.25),
+                    _ => 0.5 + 0.1 * (j as f64),
+                };
+            } else {
+                beta[j] = 0.0;
+            }
         } else if rhs_low.contains("cos(") {
             if nm == "_cons" {
-                beta[j] = match eq.as_str() {
-                    "phi1" => 0.5,
-                    "phi2" => 1.0,
-                    "phi3" => 1.0,
+                beta[j] = match rk {
+                    0 => 0.5,
+                    1 => 1.0,
+                    2 => 1.0,
                     _ => 0.5,
                 };
             } else if eq == "/" {
-                beta[j] = match nm.as_str() {
-                    "phi2" => 1.0,
-                    "phi3" => 1.0,
+                beta[j] = match rk {
+                    0 => 1.0,
+                    1 => 1.0,
                     _ => 0.5,
                 };
             } else {
                 beta[j] = 0.05;
             }
         } else if nm == "_cons" {
-            beta[j] = match eq.as_str() {
-                "phi1" if y_mean > 0.0 => y_mean,
-                "phi2" => 0.5,
-                "phi3" => 0.2,
-                "lCl" => 1.5,
-                "lV" => 4.0,
-                _ => 0.5,
+            beta[j] = match rk {
+                0 if y_mean > 0.0 && !is_log_scale[j] => y_mean,
+                _ => 0.25 + 0.25 * (rk as f64),
             };
         } else if eq == "/" {
-            // Distinct non-zero defaults so `ka - ke` never starts at 0!
-            beta[j] = match nm.as_str() {
-                "b0" => -3.0,
-                "b1" => 0.5,
-                "b2" => -2.0,
-                "lka" => -0.5,
-                "phi3" => 0.2,
-                _ => 0.25 + 0.17 * (j as f64),
-            };
-        } else if eq == "lCl" || eq == "lV" {
+            // Distinct non-zero defaults so differences like `ka - ke` never start at 0.
+            beta[j] = 0.25 + 0.17 * (j as f64);
+        } else if is_log_scale.iter().any(|&b| b) && eq_has_cons.contains(eq) {
             beta[j] = 0.0;
         } else {
             beta[j] = 0.05;
         }
+    }
+
+    // Deterministic fixed-effect (`u = 0`) multi-start screening for models with log-scale params
+    // when the user did not supply all initial values (name-independent).
+    if parsed.init_map.len() < p
+        && !is_logistic_growth
+        && !is_asymp_exp
+        && !rhs_low.contains("cos(")
+        && !log_scale_idxs.is_empty()
+    {
+        let zero_u: Vec<Vec<f64>> = (0..n_re)
+            .map(|ri| vec![0.0; st.level_group_counts[st.re_lvl_idx[ri]]])
+            .collect();
+        let eval_rss = |b: &[f64]| -> f64 {
+            let mut rss = 0.0;
+            for ci in 0..n_cl {
+                let yh = eval_cluster(&st, dataset, ci, b, &zero_u, None, None);
+                for &(pos, _, y) in &obs_pos_by_cl[ci] {
+                    let v = yh[pos];
+                    if !v.is_finite() {
+                        return f64::INFINITY;
+                    }
+                    let d = y - v;
+                    rss += d * d;
+                }
+            }
+            if rss.is_finite() { rss } else { f64::INFINITY }
+        };
+        let gn_screen = |mut b: Vec<f64>| -> (Vec<f64>, f64) {
+            let mut cur_rss = eval_rss(&b);
+            if !cur_rss.is_finite() {
+                return (b, f64::INFINITY);
+            }
+            let free: Vec<usize> = (0..p).filter(|&j| !user_fixed[j]).collect();
+            let nf = free.len();
+            if nf == 0 {
+                return (b, cur_rss);
+            }
+            let mut damp = 1e-2_f64;
+            for _ in 0..10 {
+                let mut res = Vec::new();
+                let mut y0 = Vec::new();
+                for ci in 0..n_cl {
+                    let yh = eval_cluster(&st, dataset, ci, &b, &zero_u, None, None);
+                    for &(pos, _, y) in &obs_pos_by_cl[ci] {
+                        y0.push(yh[pos]);
+                        res.push(y - yh[pos]);
+                    }
+                }
+                let n_r = res.len();
+                let mut jac = vec![vec![0.0; nf]; n_r];
+                for (fj, &pj) in free.iter().enumerate() {
+                    let h = 1e-5 * (1.0 + b[pj].abs());
+                    let mut bp = b.clone();
+                    bp[pj] += h;
+                    let mut idx = 0usize;
+                    for ci in 0..n_cl {
+                        let yh = eval_cluster(&st, dataset, ci, &bp, &zero_u, None, None);
+                        for &(pos, _, _) in &obs_pos_by_cl[ci] {
+                            let dv = (yh[pos] - y0[idx]) / h;
+                            jac[idx][fj] = if dv.is_finite() { dv } else { 0.0 };
+                            idx += 1;
+                        }
+                    }
+                }
+                let mut jtj = vec![vec![0.0; nf]; nf];
+                let mut jtr = vec![0.0; nf];
+                for i in 0..n_r {
+                    for a in 0..nf {
+                        jtr[a] += jac[i][a] * res[i];
+                        for c in a..nf {
+                            jtj[a][c] += jac[i][a] * jac[i][c];
+                        }
+                    }
+                }
+                for a in 0..nf {
+                    for c in 0..a {
+                        jtj[a][c] = jtj[c][a];
+                    }
+                    jtj[a][a] += damp * jtj[a][a].max(1.0);
+                }
+                let Some((l_jtj, _)) = chol_logdet(&jtj) else {
+                    break;
+                };
+                let step = solve_chol(&l_jtj, &jtr);
+                let mut cand = b.clone();
+                for (fj, &pj) in free.iter().enumerate() {
+                    cand[pj] += step[fj].clamp(-3.0, 3.0);
+                }
+                let cr = eval_rss(&cand);
+                if cr < cur_rss {
+                    b = cand;
+                    cur_rss = cr;
+                    damp = (damp * 0.3).max(1e-6);
+                } else {
+                    damp = (damp * 5.0).min(1e4);
+                }
+            }
+            (b, cur_rss)
+        };
+        // Detect flip-symmetric rate difference `(a - b)` in a division denominator (e.g. Bateman PK
+        // `ka - ke`): prefer candidates satisfying the standard identifiability ordering `a > b`.
+        fn find_div_diff(ex: &Expr) -> Option<(&Expr, &Expr)> {
+            match ex {
+                Expr::Bin(BinOp::Div, num, den) => {
+                    if let Some(pair) = find_sub_in_prod(den) {
+                        return Some(pair);
+                    }
+                    find_div_diff(num).or_else(|| find_div_diff(den))
+                }
+                Expr::Bin(_, a, b) => find_div_diff(a).or_else(|| find_div_diff(b)),
+                Expr::Neg(a) => find_div_diff(a),
+                Expr::Call(_, args) => args.iter().find_map(find_div_diff),
+                _ => None,
+            }
+        }
+        fn find_sub_in_prod(ex: &Expr) -> Option<(&Expr, &Expr)> {
+            match ex {
+                Expr::Bin(BinOp::Sub, a, b) => {
+                    if matches!(a.as_ref(), Expr::Ref(_)) && matches!(b.as_ref(), Expr::Ref(_)) {
+                        Some((a.as_ref(), b.as_ref()))
+                    } else {
+                        None
+                    }
+                }
+                Expr::Bin(BinOp::Mul, a, b) => find_sub_in_prod(a).or_else(|| find_sub_in_prod(b)),
+                _ => None,
+            }
+        }
+        let diff_pair = find_div_diff(&st.main_expr)
+            .or_else(|| st.defines.iter().find_map(|d| find_div_diff(&d.expr)));
+        let satisfies_diff_order = |b: &[f64]| -> bool {
+            let Some((ea, eb)) = diff_pair else {
+                return true;
+            };
+            let Some(first_row) = st.cluster_rows.first().and_then(|v| v.first()).copied() else {
+                return true;
+            };
+            let row_u = vec![0.0; n_re];
+            let mut cur_refs: HashMap<String, f64> = HashMap::new();
+            let prev_refs: HashMap<String, f64> = HashMap::new();
+            for def in st.defines.iter().rev() {
+                let ctx = EvalCtx {
+                    st: &st,
+                    ds: dataset,
+                    beta: b,
+                    row_u: &row_u,
+                    row_idx: first_row,
+                    prev_row_idx: None,
+                    cur_refs: &cur_refs,
+                    prev_refs: &prev_refs,
+                    depvar_override: None,
+                    overrides: &[],
+                };
+                let v = eval_expr(&def.expr, &ctx);
+                if v.is_finite() {
+                    cur_refs.insert(def.name.clone(), v);
+                }
+            }
+            let ctx = EvalCtx {
+                st: &st,
+                ds: dataset,
+                beta: b,
+                row_u: &row_u,
+                row_idx: first_row,
+                prev_row_idx: None,
+                cur_refs: &cur_refs,
+                prev_refs: &prev_refs,
+                depvar_override: None,
+                overrides: &[],
+            };
+            let va = eval_expr(ea, &ctx);
+            let vb = eval_expr(eb, &ctx);
+            va.is_finite() && vb.is_finite() && va > vb
+        };
+
+        let patterns: &[&[f64]] = &[
+            &[-3.0, 0.5, -2.0],
+            &[-2.0, 0.0, -0.5],
+            &[1.5, 4.0, -0.5],
+            &[-0.5, 1.5, 4.0],
+            &[0.5, 2.5, -1.0],
+        ];
+        let mut best_b = beta.clone();
+        let mut best_rss = f64::INFINITY;
+        let mut best_ord_b: Option<Vec<f64>> = None;
+        let mut best_ord_rss = f64::INFINITY;
+        let mut consider = |cand_init: Vec<f64>| {
+            let (opt_c, rss_c) = gn_screen(cand_init);
+            if rss_c < best_rss {
+                best_rss = rss_c;
+                best_b = opt_c.clone();
+            }
+            if satisfies_diff_order(&opt_c) && rss_c < best_ord_rss {
+                best_ord_rss = rss_c;
+                best_ord_b = Some(opt_c);
+            }
+        };
+        consider(beta.clone());
+        for pat in patterns {
+            let mut cand = beta.clone();
+            for (k, &j) in log_scale_idxs.iter().enumerate() {
+                if !user_fixed[j] {
+                    cand[j] = pat[k % pat.len()];
+                }
+            }
+            consider(cand);
+        }
+        beta = best_ord_b.unwrap_or(best_b);
     }
 
     // Initialize REs to 0
@@ -3914,6 +4384,7 @@ pub fn fit_menl_model(
         chi2_c: None,
         df_c: 0,
         p_c: None,
+        lr_is_chibar: false,
         c_model_label: String::new(),
         converged: true,
         iterations: iters_done,
@@ -3947,6 +4418,10 @@ pub fn fit_menl_model(
         nogroup: false,
         noheader: false,
         notable: false,
+        nofetable: false,
+        noretable: false,
+        coeflegend: false,
+        estmetric: false,
         small_display: false,
         is_svy: false,
         extra_e: HashMap::new(),

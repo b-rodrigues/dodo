@@ -30,6 +30,10 @@ pub struct SubGroupRef {
     pub z: Vec<Vec<f64>>,
     /// For `R.var` blocks, maps each local column to its unique global factor key id
     pub r_keys: Vec<usize>,
+    /// Live dataset lookup key (group path key, or cluster key for `R.var`)
+    pub key: String,
+    /// For exchangeable `R.var` blocks, ordered category keys matching columns `0..q`
+    pub r_key_strings: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +89,9 @@ pub struct ResParamLayout {
     pub offset: usize,
     pub n_params: usize,
     pub has_common_scale: bool,
+    pub max_cluster_n: usize,
+    /// True when `sigma_e^2` is NOT profiled out (e.g., `cov(fixed(M))`) and is stored as `lnsig_e` in the last residual param slot.
+    pub explicit_scale_param: bool,
 }
 
 #[allow(dead_code)]
@@ -590,8 +597,13 @@ fn build_cluster_r(
     metric: &SpatialMetric,
 ) -> Vec<Vec<f64>> {
     let n = cl.y.len();
-    let slice = &theta[layout.offset..layout.offset + layout.n_params];
-    match &layout.cov_type {
+    let eff_n = if layout.explicit_scale_param {
+        layout.n_params.saturating_sub(1)
+    } else {
+        layout.n_params
+    };
+    let slice = &theta[layout.offset..layout.offset + eff_n];
+    let mut r_out = match &layout.cov_type {
         ResidualCovType::Independent => {
             let mut r = vec![vec![0.0; n]; n];
             if layout.n_by > 1 {
@@ -609,7 +621,7 @@ fn build_cluster_r(
             r
         }
         ResidualCovType::Exchangeable => {
-            let max_n = n.max(2) as f64;
+            let max_n = layout.max_cluster_n.max(2) as f64;
             let lo = -1.0 / (max_n - 1.0) + 1e-4;
             let hi = 1.0 - 1e-4;
             let rho = lo + (hi - lo) * sigmoid(slice[0].clamp(-20.0, 20.0));
@@ -844,7 +856,16 @@ fn build_cluster_r(
             }
             r
         }
+    };
+    if layout.explicit_scale_param {
+        let s2 = (2.0 * theta[layout.offset + layout.n_params - 1].clamp(-20.0, 20.0)).exp();
+        for row in &mut r_out {
+            for v in row.iter_mut() {
+                *v *= s2;
+            }
+        }
     }
+    r_out
 }
 
 /// Build cluster-level dense `Z_i` (`n_i x q_tot`) and block-diagonal `G_i` (`q_tot x q_tot`)
@@ -1397,6 +1418,8 @@ fn build_est_metric_params(
     };
     let ln_s = if cache.res_layout.has_common_scale {
         sigma_e.max(1e-12).ln()
+    } else if cache.res_layout.explicit_scale_param {
+        theta_opt[cache.res_layout.offset + cache.res_layout.n_params - 1]
     } else {
         0.0
     };
@@ -1508,7 +1531,7 @@ fn build_est_metric_params(
             vals.push(ln_s);
             eqs.push("lnsig_e".to_string());
             names.push("_cons".to_string());
-            let max_n = cache.clusters.iter().map(|c| c.y.len()).max().unwrap_or(2).max(2) as f64;
+            let max_n = rl.max_cluster_n.max(2) as f64;
             let lo = -1.0 / (max_n - 1.0) + 1e-4;
             let rho = (lo + (1.0 - 1e-4 - lo) * sigmoid(rslice[0])).clamp(-0.999999, 0.999999);
             res_indices.push(vals.len());
@@ -1682,7 +1705,7 @@ fn est_metric_to_theta(
         ResidualCovType::Exchangeable => {
             sigma_e = psi[res_indices[0]].clamp(-18.0, 18.0).exp();
             let rho = psi[res_indices[1]].tanh();
-            let max_n = cache.clusters.iter().map(|c| c.y.len()).max().unwrap_or(2).max(2) as f64;
+            let max_n = rl.max_cluster_n.max(2) as f64;
             let lo = -1.0 / (max_n - 1.0) + 1e-4;
             let p = ((rho - lo) / (1.0 - 1e-4 - lo)).clamp(1e-6, 1.0 - 1e-6);
             theta[rl.offset] = logit_clamped(p);
@@ -1760,6 +1783,11 @@ fn est_metric_to_theta(
                 sigma_e = psi[res_indices[1]].clamp(-18.0, 18.0).exp();
             }
         }
+    }
+
+    if rl.explicit_scale_param {
+        theta[rl.offset + rl.n_params - 1] = sigma_e.max(1e-12).ln();
+        sigma_e = 1.0;
     }
 
     // RE blocks (stored UNSCALED in `theta` when `explicit_sigma2` is passed!)
@@ -2582,56 +2610,64 @@ pub fn compute_linear_contrast_df(
             Some((df, 1.0))
         }
         DfMethod::Repeated | DfMethod::Anova => {
-            // Between vs within classification: a contrast is "between" if every involved
-            // column is constant within every topmost cluster.
-            let mut is_between = false;
+            // Multi-level classification: assign each FE column `j` the finest level
+            // at which it is constant (0..n_lvls = group levels, n_lvls = observation level).
             let p = cache.p_fe;
-            for j in 0..p {
-                let involved = l_mat.iter().any(|row| row.get(j).copied().unwrap_or(0.0).abs() > 1e-12);
-                if !involved {
-                    continue;
-                }
-                let mut col_const_within = true;
-                for cl in &cache.clusters {
-                    if cl.x.len() > 1 {
-                        let v0 = cl.x[0][j];
-                        if cl.x.iter().any(|r| (r[j] - v0).abs() > 1e-10) {
-                            col_const_within = false;
-                            break;
-                        }
-                    }
-                }
-                if col_const_within {
-                    is_between = true;
-                    break;
+            let n_lvls = m.ivars.len().min(m.row_group_ids.len());
+            // Build local_idx -> (cluster_idx, pos_in_cluster) lookup once
+            let mut loc_map: HashMap<usize, (usize, usize)> = HashMap::new();
+            for (ci, cl) in cache.clusters.iter().enumerate() {
+                for (pos, &li) in cl.local_idx.iter().enumerate() {
+                    loc_map.insert(li, (ci, pos));
                 }
             }
-            let n_cl = cache.clusters.len() as f64;
-            let n_obs = cache.n_obs_eff;
-            // Count between-cluster FE columns (incl. intercept)
-            let mut p_between = 0.0;
+            let mut col_lvl = vec![n_lvls; p];
             for j in 0..p {
-                let mut col_const = true;
-                for cl in &cache.clusters {
-                    if cl.x.len() > 1 {
-                        let v0 = cl.x[0][j];
-                        if cl.x.iter().any(|r| (r[j] - v0).abs() > 1e-10) {
-                            col_const = false;
-                            break;
+                for lvl in 0..n_lvls {
+                    let g_ids = &m.row_group_ids[lvl];
+                    let mut seen: HashMap<usize, f64> = HashMap::new();
+                    let mut is_const = true;
+                    for (&li, &(ci, pos)) in &loc_map {
+                        let gid = g_ids[li];
+                        let v = cache.clusters[ci].x[pos][j];
+                        if let Some(&prev) = seen.get(&gid) {
+                            if (prev - v).abs() > 1e-10 {
+                                is_const = false;
+                                break;
+                            }
+                        } else {
+                            seen.insert(gid, v);
                         }
                     }
-                }
-                if col_const {
-                    p_between += 1.0;
+                    if is_const {
+                        col_lvl[j] = lvl;
+                        break;
+                    }
                 }
             }
-            let df_between = (n_cl - p_between).max(1.0);
-            let df_within = (n_obs - n_cl - (p as f64 - p_between)).max(1.0);
-            if is_between {
-                Some((df_between, 1.0))
+            // Target level is the coarsest level among columns involved in the contrast.
+            let mut target_lvl = n_lvls;
+            for j in 0..p {
+                let involved = l_mat
+                    .iter()
+                    .any(|row| row.get(j).copied().unwrap_or(0.0).abs() > 1e-12);
+                if involved && col_lvl[j] < target_lvl {
+                    target_lvl = col_lvl[j];
+                }
+            }
+            let n_at_lvl = if target_lvl < n_lvls {
+                m.groups[target_lvl].n_groups as f64
             } else {
-                Some((df_within, 1.0))
-            }
+                cache.n_obs_eff
+            };
+            let n_parent = if target_lvl == 0 {
+                0.0
+            } else {
+                m.groups[target_lvl - 1].n_groups as f64
+            };
+            let p_at_lvl = col_lvl.iter().filter(|&&cl| cl == target_lvl).count() as f64;
+            let df = (n_at_lvl - n_parent - p_at_lvl).max(1.0);
+            Some((df, 1.0))
         }
         DfMethod::Satterthwaite | DfMethod::Kroger => {
             let st = compute_kr_satt_state(cache);
@@ -3023,28 +3059,139 @@ pub fn predict_mixed(
                 m.re_specs.len().saturating_sub(1)
             };
             let (blups, _) = compute_mixed_blups(m);
-            let mut zu = vec![0.0; n_total];
-            let mut sg_cursor = vec![0usize; m.re_specs.len()];
+            let n_eq = m.re_specs.len();
+            // Build key -> u_sg lookup per equation (completely independent of fit-time row indices!)
+            let mut eq_key_to_u: Vec<HashMap<String, Vec<f64>>> = vec![HashMap::new(); n_eq];
+            let mut eq_r_col_map: Vec<HashMap<String, HashMap<String, usize>>> =
+                vec![HashMap::new(); n_eq];
+            let mut sg_cursor = vec![0usize; n_eq];
             for cl in &cache.clusters {
                 for blk in &cl.re_blocks {
                     for sg in &blk.sub_groups {
                         let sg_id = sg_cursor[blk.eq_idx];
                         sg_cursor[blk.eq_idx] += 1;
-                        if blk.eq_idx > max_eq_idx {
-                            continue;
-                        }
                         if let Some(u_sg) = blups.get(blk.eq_idx).and_then(|v| v.get(sg_id)) {
-                            for (r_loc, &obs_loc) in sg.local_rows.iter().enumerate() {
-                                let ds_row = cl.rows[obs_loc];
-                                let mut s = 0.0;
-                                for j in 0..blk.q {
-                                    s += sg.z[r_loc][j] * u_sg[j];
-                                }
-                                zu[ds_row] += s;
+                            eq_key_to_u[blk.eq_idx].insert(sg.key.clone(), u_sg.clone());
+                            if !sg.r_key_strings.is_empty() {
+                                let cmap: HashMap<String, usize> = sg
+                                    .r_key_strings
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(j, ks)| (ks.clone(), j))
+                                    .collect();
+                                eq_r_col_map[blk.eq_idx].insert(sg.key.clone(), cmap);
                             }
                         }
                     }
                 }
+            }
+            // Resolve live column indices for `m.ivars`, `sp.r_var`, and `depvar`
+            let lvl_cols: Vec<Option<usize>> = m
+                .ivars
+                .iter()
+                .map(|nm| {
+                    if nm.eq_ignore_ascii_case("_all") {
+                        None
+                    } else {
+                        dataset.column_index(nm).ok()
+                    }
+                })
+                .collect();
+            let eq_lvl_idx: Vec<usize> = m
+                .re_specs
+                .iter()
+                .map(|sp| {
+                    m.ivars
+                        .iter()
+                        .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
+                        .unwrap_or(0)
+                })
+                .collect();
+            let eq_r_cols: Vec<Option<usize>> = m
+                .re_specs
+                .iter()
+                .map(|sp| sp.r_var.as_deref().and_then(|rv| dataset.column_index(rv).ok()))
+                .collect();
+            let live_y_col = m.depvars.first().and_then(|nm| dataset.column_index(nm).ok());
+            let any_is_all = m.re_specs.iter().any(|sp| sp.is_all);
+            let cluster_var_col = if any_is_all {
+                None
+            } else {
+                lvl_cols.first().copied().flatten()
+            };
+            let live_cluster_key = |row: &[Cell]| -> String {
+                if let Some(tc) = cluster_var_col {
+                    match &row[tc] {
+                        Cell::Number(v) => format!("n:{:020.6}", v + 1e12),
+                        Cell::String(s) => format!("s:{s}"),
+                        Cell::Missing | Cell::ExtendedMissing(_) => ".".to_string(),
+                    }
+                } else {
+                    "_all".to_string()
+                }
+            };
+            let live_level_key = |row: &[Cell], li: usize| -> String {
+                let mut key = String::new();
+                for prev in 0..=li {
+                    if prev > 0 {
+                        key.push('\x1f');
+                    }
+                    if let Some(c) = lvl_cols[prev] {
+                        key.push_str(&cell_key(&row[c]));
+                    } else {
+                        key.push_str("_all");
+                    }
+                }
+                key
+            };
+
+            let mut zu = vec![0.0; n_total];
+            for (r, zu_r) in zu.iter_mut().enumerate() {
+                let row = &dataset.rows[r];
+                let mut s = 0.0;
+                for eq_idx in 0..=max_eq_idx.min(n_eq.saturating_sub(1)) {
+                    let sp = &m.re_specs[eq_idx];
+                    if let Some(rc) = eq_r_cols[eq_idx] {
+                        let ck = live_cluster_key(row);
+                        let rk = cell_key(&row[rc]);
+                        if sp.cov_type == ReCovType::Exchangeable && !eq_r_col_map[eq_idx].is_empty() {
+                            if let (Some(u_sg), Some(cmap)) = (
+                                eq_key_to_u[eq_idx].get(&ck),
+                                eq_r_col_map[eq_idx].get(&ck),
+                            ) {
+                                if let Some(&cj) = cmap.get(&rk) {
+                                    s += u_sg.get(cj).copied().unwrap_or(0.0);
+                                }
+                            }
+                        } else {
+                            let full_k = format!("{ck}\x1f{rk}");
+                            if let Some(u_sg) = eq_key_to_u[eq_idx].get(&full_k) {
+                                s += u_sg.first().copied().unwrap_or(0.0);
+                            }
+                        }
+                    } else {
+                        let lk = live_level_key(row, eq_lvl_idx[eq_idx]);
+                        if let Some(u_sg) = eq_key_to_u[eq_idx].get(&lk) {
+                            let add_cons = m
+                                .re_term_names
+                                .get(eq_idx)
+                                .and_then(|v| v.last())
+                                .map(|s| s.as_str())
+                                == Some("_cons");
+                            let mut zv: Vec<f64> = m.re_terms[eq_idx]
+                                .iter()
+                                .map(|t| t.eval(row).unwrap_or(0.0))
+                                .collect();
+                            if add_cons {
+                                zv.push(1.0);
+                            }
+                            for (j, &zval) in zv.iter().enumerate() {
+                                s += zval * u_sg.get(j).copied().unwrap_or(0.0);
+                            }
+                        }
+                    }
+                }
+                *zu_r = s;
             }
             let is_res = matches!(mode, MixedPredictMode::Residuals { .. });
             let is_rstd = matches!(mode, MixedPredictMode::Rstandard { .. });
@@ -3056,13 +3203,10 @@ pub fn predict_mixed(
             }
             let mut vals = vec![None; n_total];
             if is_res {
-                for cl in &cache.clusters {
-                    for &ds_row in &cl.rows {
-                        if let (Some(y), Some(xb)) = (
-                            dataset.rows[ds_row][cache.y_col].as_number(),
-                            eval_xb(ds_row),
-                        ) {
-                            vals[ds_row] = Some(y - xb - zu[ds_row]);
+                if let Some(yc) = live_y_col {
+                    for r in 0..n_total {
+                        if let (Some(y), Some(xb)) = (dataset.rows[r][yc].as_number(), eval_xb(r)) {
+                            vals[r] = Some(y - xb - zu[r]);
                         }
                     }
                 }
@@ -3074,30 +3218,154 @@ pub fn predict_mixed(
                 } else {
                     1.0
                 };
-                for cl in &cache.clusters {
-                    let n = cl.y.len();
-                    let mut raw_r = vec![0.0; n];
-                    for (i, &ds_row) in cl.rows.iter().enumerate() {
-                        let xb = eval_xb(ds_row).unwrap_or(0.0);
-                        raw_r[i] = cl.y[i] - xb - zu[ds_row];
-                    }
-                    let mut r_mat = build_cluster_r(
-                        cl,
-                        &cache.res_layout,
-                        &cache.theta_opt,
-                        &cache.spatial_metric,
-                    );
-                    if cache.res_layout.has_common_scale {
-                        for row in &mut r_mat {
-                            for v in row.iter_mut() {
-                                *v *= s2;
+                if let Some(yc) = live_y_col {
+                    if is_diag_r && cache.res_layout.n_by <= 1 {
+                        let sd_e = if cache.res_layout.explicit_scale_param {
+                            cache.theta_opt[cache.res_layout.offset + cache.res_layout.n_params - 1]
+                                .clamp(-20.0, 20.0)
+                                .exp()
+                        } else {
+                            s2.max(1e-18).sqrt()
+                        };
+                        for r in 0..n_total {
+                            if let (Some(y), Some(xb)) = (dataset.rows[r][yc].as_number(), eval_xb(r)) {
+                                vals[r] = Some((y - xb - zu[r]) / sd_e);
                             }
                         }
-                    }
-                    if let Some(rfac) = ClusterRFactor::from_r(&r_mat, &cl.w1, is_diag_r) {
-                        let rstd = rfac.solve_lower_vec(&raw_r);
-                        for (i, &ds_row) in cl.rows.iter().enumerate() {
-                            vals[ds_row] = Some(rstd[i]);
+                    } else {
+                        // Resolve live residual auxiliary columns
+                        let live_by_col = cache
+                            .by_col
+                            .and_then(|_| m.resid.as_ref()?.spec.by_var.as_deref())
+                            .and_then(|bv| dataset.column_index(bv).ok());
+                        let live_t_col = cache
+                            .t_col
+                            .and_then(|_| m.resid.as_ref()?.spec.t_var.as_deref())
+                            .and_then(|tv| dataset.column_index(tv).ok());
+                        let live_coord_cols: Vec<usize> = m
+                            .resid
+                            .as_ref()
+                            .map(|res| {
+                                res.spec
+                                    .coordinates
+                                    .iter()
+                                    .filter_map(|cv| dataset.column_index(cv).ok())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let by_lbl_map: HashMap<String, usize> = cache
+                            .by_labels
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| (s.clone(), i))
+                            .collect();
+                        let mut live_clusters: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+                        for r in 0..n_total {
+                            if dataset.rows[r][yc].as_number().is_none() || eval_xb(r).is_none() {
+                                continue;
+                            }
+                            let ck = live_cluster_key(&dataset.rows[r]);
+                            live_clusters.entry(ck).or_default().push(r);
+                        }
+                        for (_, live_rows) in live_clusters {
+                            let n = live_rows.len();
+                            let raw_r: Vec<f64> = live_rows
+                                .iter()
+                                .map(|&r| {
+                                    let y = dataset.rows[r][yc].as_number().unwrap();
+                                    let xb = eval_xb(r).unwrap();
+                                    y - xb - zu[r]
+                                })
+                                .collect();
+                            let t_vals = live_t_col.map(|tc| {
+                                live_rows
+                                    .iter()
+                                    .map(|&r| dataset.rows[r][tc].as_number().unwrap_or(0.0))
+                                    .collect::<Vec<_>>()
+                            });
+                            let t_idx = live_t_col.map(|tc| {
+                                live_rows
+                                    .iter()
+                                    .map(|&r| {
+                                        let v = dataset.rows[r][tc].as_number().unwrap_or(0.0);
+                                        cache
+                                            .t_levels
+                                            .iter()
+                                            .position(|&tl| (tl - v).abs() < 1e-12)
+                                            .unwrap_or(0)
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            let by_ids = live_by_col.map(|bc| {
+                                live_rows
+                                    .iter()
+                                    .map(|&r| {
+                                        let v = dataset.rows[r][bc].as_number().unwrap_or(0.0);
+                                        let lbl = value_label_for(dataset, bc, v);
+                                        by_lbl_map.get(&lbl).copied().unwrap_or(0)
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            let dist_mat = if !live_coord_cols.is_empty() {
+                                let coords: Vec<Vec<f64>> = live_rows
+                                    .iter()
+                                    .map(|&r| {
+                                        live_coord_cols
+                                            .iter()
+                                            .map(|&cc| dataset.rows[r][cc].as_number().unwrap_or(0.0))
+                                            .collect()
+                                    })
+                                    .collect();
+                                let mut dm = vec![vec![0.0; n]; n];
+                                for i in 0..n {
+                                    for j in (i + 1)..n {
+                                        let d = spatial_distance(
+                                            &coords[i],
+                                            &coords[j],
+                                            &cache.spatial_metric,
+                                        );
+                                        dm[i][j] = d;
+                                        dm[j][i] = d;
+                                    }
+                                }
+                                Some(dm)
+                            } else {
+                                None
+                            };
+                            let tmp_cl = ClusterData {
+                                id_label: String::new(),
+                                id_num: None,
+                                rows: live_rows.clone(),
+                                local_idx: Vec::new(),
+                                y: vec![0.0; n],
+                                x: Vec::new(),
+                                w1: vec![1.0; n],
+                                w2: 1.0,
+                                t_vals,
+                                t_idx,
+                                by_ids,
+                                dist_mat,
+                                re_blocks: Vec::new(),
+                            };
+                            let mut r_mat = build_cluster_r(
+                                &tmp_cl,
+                                &cache.res_layout,
+                                &cache.theta_opt,
+                                &cache.spatial_metric,
+                            );
+                            if cache.res_layout.has_common_scale {
+                                for row in &mut r_mat {
+                                    for v in row.iter_mut() {
+                                        *v *= s2;
+                                    }
+                                }
+                            }
+                            if let Some(rfac) = ClusterRFactor::from_r(&r_mat, &tmp_cl.w1, is_diag_r) {
+                                let rstd = rfac.solve_lower_vec(&raw_r);
+                                for (i, &ds_row) in live_rows.iter().enumerate() {
+                                    vals[ds_row] = Some(rstd[i]);
+                                }
+                            }
                         }
                     }
                 }
@@ -3121,12 +3389,43 @@ pub fn predict_mixed(
             if target_eqs.is_empty() {
                 return Err(rc_err(198, "relevel() not found in model"));
             }
+            let lvl_cols: Vec<Option<usize>> = m
+                .ivars
+                .iter()
+                .map(|nm| {
+                    if nm.eq_ignore_ascii_case("_all") {
+                        None
+                    } else {
+                        dataset.column_index(nm).ok()
+                    }
+                })
+                .collect();
+            let any_is_all = m.re_specs.iter().any(|sp| sp.is_all);
+            let cluster_var_col = if any_is_all {
+                None
+            } else {
+                lvl_cols.first().copied().flatten()
+            };
+            let live_cluster_key = |row: &[Cell]| -> String {
+                if let Some(tc) = cluster_var_col {
+                    match &row[tc] {
+                        Cell::Number(v) => format!("n:{:020.6}", v + 1e12),
+                        Cell::String(s) => format!("s:{s}"),
+                        Cell::Missing | Cell::ExtendedMissing(_) => ".".to_string(),
+                    }
+                } else {
+                    "_all".to_string()
+                }
+            };
             let mut out = Vec::new();
             for &eq_idx in &target_eqs {
-                let lvl_name = &m.re_specs[eq_idx].level_var;
+                let sp = &m.re_specs[eq_idx];
+                let lvl_name = &sp.level_var;
                 let tnames = &m.re_term_names[eq_idx];
                 let q = tnames.len();
                 let mut cols_vals: Vec<Vec<Option<f64>>> = vec![vec![None; n_total]; q];
+                let mut key_to_vec: HashMap<String, Vec<f64>> = HashMap::new();
+                let mut r_col_map: HashMap<String, HashMap<String, usize>> = HashMap::new();
                 let mut sg_cursor = 0usize;
                 for cl in &cache.clusters {
                     for blk in &cl.re_blocks {
@@ -3136,14 +3435,66 @@ pub fn predict_mixed(
                         for sg in &blk.sub_groups {
                             let src = if is_se { &ses[eq_idx] } else { &blups[eq_idx] };
                             if let Some(u_sg) = src.get(sg_cursor) {
-                                for &obs_loc in &sg.local_rows {
-                                    let ds_row = cl.rows[obs_loc];
-                                    for j in 0..q {
-                                        cols_vals[j][ds_row] = Some(u_sg[j]);
-                                    }
+                                key_to_vec.insert(sg.key.clone(), u_sg.clone());
+                                if !sg.r_key_strings.is_empty() {
+                                    let cmap: HashMap<String, usize> = sg
+                                        .r_key_strings
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(j, ks)| (ks.clone(), j))
+                                        .collect();
+                                    r_col_map.insert(sg.key.clone(), cmap);
                                 }
                             }
                             sg_cursor += 1;
+                        }
+                    }
+                }
+                let li = m
+                    .ivars
+                    .iter()
+                    .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
+                    .unwrap_or(0);
+                let live_r_col = sp.r_var.as_deref().and_then(|rv| dataset.column_index(rv).ok());
+                for r in 0..n_total {
+                    let row = &dataset.rows[r];
+                    if let Some(rc) = live_r_col {
+                        let ck = live_cluster_key(row);
+                        let rk = cell_key(&row[rc]);
+                        if sp.cov_type == ReCovType::Exchangeable && !r_col_map.is_empty() {
+                            if let (Some(u_sg), Some(cmap)) =
+                                (key_to_vec.get(&ck), r_col_map.get(&ck))
+                            {
+                                if let Some(&cj) = cmap.get(&rk) {
+                                    if let Some(&val) = u_sg.get(cj) {
+                                        cols_vals[0][r] = Some(val);
+                                    }
+                                }
+                            }
+                        } else {
+                            let fk = format!("{ck}\x1f{rk}");
+                            if let Some(u_sg) = key_to_vec.get(&fk) {
+                                if let Some(&val) = u_sg.first() {
+                                    cols_vals[0][r] = Some(val);
+                                }
+                            }
+                        }
+                    } else {
+                        let mut key = String::new();
+                        for prev in 0..=li {
+                            if prev > 0 {
+                                key.push('\x1f');
+                            }
+                            if let Some(c) = lvl_cols[prev] {
+                                key.push_str(&cell_key(&row[c]));
+                            } else {
+                                key.push_str("_all");
+                            }
+                        }
+                        if let Some(u_sg) = key_to_vec.get(&key) {
+                            for j in 0..q.min(u_sg.len()) {
+                                cols_vals[j][r] = Some(u_sg[j]);
+                            }
                         }
                     }
                 }
@@ -3216,6 +3567,9 @@ pub fn fit_mixed_model(
     fe_weights_opt: Option<&[Option<f64>]>,
     re_weights_opt: Option<&[Option<f64>]>,
 ) -> Result<MeFittedModel, String> {
+    if parsed.df_method.is_some() && !parsed.reml {
+        return Err(rc_err(198, "dfmethod() requires reml estimation"));
+    }
     // 1. Parse depvar + FE RHS
     let fe_tokens: Vec<String> = parsed
         .fe_varlist
@@ -3270,21 +3624,57 @@ pub fn fit_mixed_model(
     let (x_term_names, x_terms) =
         expand_rhs_design_with_cons(dataset, fe_rhs_tokens, &prelim_rows, has_intercept)?;
 
+    // Determine which RE equations drop their implicit `_cons` when multiple equations
+    // share the same `level_var` (block-diagonal specification).
+    let re_drop_implicit_cons: Vec<bool> = (0..parsed.re_levels.len())
+        .map(|idx| {
+            let sp = &parsed.re_levels[idx];
+            if sp.r_var.is_some() || sp.noconstant {
+                return false;
+            }
+            let same_lvl_indices: Vec<usize> = parsed
+                .re_levels
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| {
+                    o.r_var.is_none()
+                        && !o.noconstant
+                        && o.level_var.eq_ignore_ascii_case(&sp.level_var)
+                })
+                .map(|(j, _)| j)
+                .collect();
+            if same_lvl_indices.len() <= 1 {
+                return false;
+            }
+            let last_intercept_only = same_lvl_indices
+                .iter()
+                .copied()
+                .filter(|&j| parsed.re_levels[j].re_vars.is_empty())
+                .max();
+            if let Some(keep_idx) = last_intercept_only {
+                idx != keep_idx
+            } else {
+                // Only keep implicit `_cons` on the last non-empty equation for this level
+                idx != *same_lvl_indices.last().unwrap()
+            }
+        })
+        .collect();
+
     // Expand RE design terms per equation
     let mut re_term_names: Vec<Vec<String>> = Vec::new();
     let mut re_terms: Vec<Vec<DesignTerm>> = Vec::new();
-    for sp in &parsed.re_levels {
+    for (idx, sp) in parsed.re_levels.iter().enumerate() {
         if let Some(ref rvar) = sp.r_var {
             let rv_col = dataset.column_index(rvar)?;
             let _ = rv_col;
             re_term_names.push(vec![format!("R.{rvar}")]);
             re_terms.push(Vec::new());
         } else {
-            let (mut tnames, mut tlist) =
+            let add_cons = !sp.noconstant && !re_drop_implicit_cons[idx];
+            let (mut tnames, tlist) =
                 expand_rhs_design_with_cons(dataset, &sp.re_vars, &prelim_rows, !sp.noconstant)?;
-            if !sp.noconstant {
+            if add_cons {
                 tnames.push("_cons".to_string());
-                let _ = &mut tlist;
             }
             re_term_names.push(tnames);
             re_terms.push(tlist);
@@ -3380,8 +3770,17 @@ pub fn fit_mixed_model(
     }
 
     let is_crossed = parsed.re_levels.iter().any(|sp| sp.r_var.is_some());
-    let top_level_var = ivars.first().cloned().unwrap_or_else(|| "_all".to_string());
-    let top_var_col = ivar_cols.first().copied().flatten();
+    let any_is_all = parsed.re_levels.iter().any(|sp| sp.is_all);
+    let top_level_var = if any_is_all {
+        "_all".to_string()
+    } else {
+        ivars.first().cloned().unwrap_or_else(|| "_all".to_string())
+    };
+    let top_var_col = if any_is_all {
+        None
+    } else {
+        ivar_cols.first().copied().flatten()
+    };
 
     // Build path-keyed group summaries for each unique level
     let mut groups: Vec<MeGroupSummary> = Vec::new();
@@ -3511,7 +3910,7 @@ pub fn fit_mixed_model(
     let mut w1_sum = 0.0;
     let mut eq_r_key_counts: Vec<usize> = vec![0; parsed.re_levels.len()];
 
-    for (_, loc_indices) in cluster_map {
+    for (cl_key, loc_indices) in cluster_map {
         let n = loc_indices.len();
         let rows: Vec<usize> = loc_indices.iter().map(|&li| sample_rows[li]).collect();
         let id_label = if let Some(tc) = top_var_col {
@@ -3660,17 +4059,21 @@ pub fn fit_mixed_model(
                             local_rows: (0..n).collect(),
                             z: z_mat,
                             r_keys: (0..q).collect(),
+                            key: cl_key.clone(),
+                            r_key_strings: local_by_r.keys().cloned().collect(),
                         }],
                     });
                 } else {
                     // Identity / independent scalar random effect per R.var category
                     let mut sgs = Vec::new();
-                    for (_, idxs) in local_by_r {
+                    for (rk, idxs) in local_by_r {
                         let m = idxs.len();
                         sgs.push(SubGroupRef {
                             local_rows: idxs,
                             z: vec![vec![1.0]; m],
                             r_keys: vec![0],
+                            key: format!("{cl_key}\x1f{rk}"),
+                            r_key_strings: Vec::new(),
                         });
                     }
                     re_blocks.push(ClusterReBlock {
@@ -3681,13 +4084,14 @@ pub fn fit_mixed_model(
                 }
             } else {
                 let q = re_term_names[eq_idx].len();
+                let add_cons = !sp.noconstant && !re_drop_implicit_cons[eq_idx];
                 let mut by_sg: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
                 for (a, &li) in loc_indices.iter().enumerate() {
                     let gid = row_group_ids[lvl_idx][li];
                     by_sg.entry(gid).or_default().push(a);
                 }
                 let mut sgs = Vec::new();
-                for (_, idxs) in by_sg {
+                for (gid, idxs) in by_sg {
                     let mut z_mat = Vec::with_capacity(idxs.len());
                     for &a in &idxs {
                         let row = &dataset.rows[rows[a]];
@@ -3695,7 +4099,7 @@ pub fn fit_mixed_model(
                         for t in &re_terms[eq_idx] {
                             zr.push(t.eval(row).unwrap_or(0.0));
                         }
-                        if !sp.noconstant {
+                        if add_cons {
                             zr.push(1.0);
                         }
                         z_mat.push(zr);
@@ -3704,6 +4108,8 @@ pub fn fit_mixed_model(
                         local_rows: idxs,
                         z: z_mat,
                         r_keys: Vec::new(),
+                        key: group_keys[lvl_idx][gid].clone(),
+                        r_key_strings: Vec::new(),
                     });
                 }
                 re_blocks.push(ClusterReBlock {
@@ -3824,12 +4230,17 @@ pub fn fit_mixed_model(
     let n_by = by_labels.len().max(1);
     let n_t = t_levels.len().max(1);
     let rcov = &parsed.residual_cov;
-    let has_common_scale = !matches!(
+    let has_fixed_re = re_layouts
+        .iter()
+        .any(|l| matches!(l.cov_type, ReCovType::Fixed(_)));
+    let base_has_common_scale = !matches!(
         rcov.cov_type,
         ResidualCovType::Unstructured | ResidualCovType::Banded(_)
     ) && !(matches!(rcov.cov_type, ResidualCovType::Independent) && n_by > 1);
+    let explicit_scale_param = has_fixed_re && base_has_common_scale;
+    let has_common_scale = base_has_common_scale && !has_fixed_re;
 
-    let res_n_params = match &rcov.cov_type {
+    let mut res_n_params = match &rcov.cov_type {
         ResidualCovType::Independent => if n_by > 1 { n_by } else { 0 },
         ResidualCovType::Exchangeable | ResidualCovType::Exponential => 1,
         ResidualCovType::Ar(p) => *p,
@@ -3848,6 +4259,9 @@ pub fn fit_mixed_model(
         | ResidualCovType::SpSpherical
         | ResidualCovType::SpPower => 1 + if rcov.nugget { 1 } else { 0 },
     };
+    if explicit_scale_param {
+        res_n_params += 1;
+    }
 
     all_pairwise_dists.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // Rough residual SD from OLS for unprofiled init
@@ -3918,6 +4332,10 @@ pub fn fit_mixed_model(
         }
     }
 
+    let max_cluster_n = clusters.iter().map(|c| c.y.len()).max().unwrap_or(2).max(2);
+    if explicit_scale_param && !matches!(rcov.cov_type, ResidualCovType::Independent) {
+        theta_init.push(init_lns);
+    }
     let res_layout = ResParamLayout {
         cov_type: rcov.cov_type.clone(),
         n_by,
@@ -3926,6 +4344,8 @@ pub fn fit_mixed_model(
         offset,
         n_params: res_n_params,
         has_common_scale,
+        max_cluster_n,
+        explicit_scale_param,
     };
 
     let has_random_structure = !re_layouts.is_empty()
@@ -3961,9 +4381,14 @@ pub fn fit_mixed_model(
     };
 
     // 7. Optimize ML / REML (multi-start for spatial structures)
+    let opt_tol = parsed
+        .nrtolerance
+        .or(parsed.tolerance)
+        .or(parsed.ltolerance)
+        .unwrap_or(1e-6);
     let obj = |th: &[f64]| -> Option<f64> { eval_mixed_ll(&cache, th, None, None).map(|e| e.ll) };
     let max_iter = parsed.iterate.unwrap_or(200);
-    let (mut best_theta, mut best_ll, mut iters) = bfgs_maximize(&theta_init, max_iter, 1e-6, &obj);
+    let (mut best_theta, mut best_ll, mut iters) = bfgs_maximize(&theta_init, max_iter, opt_tol, &obj);
 
     if cache.res_layout.cov_type.is_spatial() && !all_pairwise_dists.is_empty() {
         let off = cache.res_layout.offset;
@@ -4489,13 +4914,20 @@ pub fn fit_mixed_model(
             offset: 0,
             n_params: 0,
             has_common_scale: true,
+            max_cluster_n: 2,
+            explicit_scale_param: false,
         };
         let ll0 = eval_mixed_ll(&null_cache, &[], None, None).map(|e| e.ll);
+        let lr_chibar = {
+            let n_re_p: usize = cache.re_layouts.iter().map(|l| l.n_params).sum();
+            let dc = psi_est.len().saturating_sub(1);
+            dc == 1 && n_re_p == 1 && cache.res_layout.n_params == 0
+        };
         if let Some(l0) = ll0 {
             let dc = (psi_est.len()).saturating_sub(1);
             if dc > 0 {
                 let c2 = (2.0 * (ll - l0)).max(0.0);
-                let pc = if dc == 1 {
+                let pc = if lr_chibar {
                     if c2 <= 1e-10 { 1.0 } else { 0.5 * chi2_sf(c2, 1.0) }
                 } else {
                     chi2_sf(c2, dc as f64)
@@ -4590,6 +5022,9 @@ pub fn fit_mixed_model(
         chi2_c,
         df_c,
         p_c,
+        lr_is_chibar: df_c == 1
+            && cache.re_layouts.iter().map(|l| l.n_params).sum::<usize>() == 1
+            && cache.res_layout.n_params == 0,
         c_model_label: "linear model".to_string(),
         converged: true,
         iterations: iters,
@@ -4623,6 +5058,10 @@ pub fn fit_mixed_model(
         nogroup: parsed.nogroup,
         noheader: parsed.noheader,
         notable: parsed.notable,
+        nofetable: parsed.nofetable,
+        noretable: parsed.noretable,
+        coeflegend: parsed.coeflegend,
+        estmetric: parsed.estmetric,
         small_display: parsed.small,
         is_svy: false,
         extra_e: HashMap::new(),

@@ -144,7 +144,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[ME] mestreg",
         summary: "Multilevel mixed-effects parametric survival regression (PH and AFT)",
-        syntax: "mestreg [fe_equation] || re_equation ..., distribution(exp|weib|gomp|lnorm|llog|ggamma) [nohr tr time]",
+        syntax: "mestreg [fe_equation] || re_equation ..., distribution(exp|weib|lnorm|llog|gamma) [nohr tr time]",
         manual_slug: "memestreg",
     },
     HelpEntry {

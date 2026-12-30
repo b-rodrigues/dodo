@@ -62,3 +62,4 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r
 | 032 | `mixed` | <https://www.stata.com/manuals/memixed.pdf> | `test-032-mixed.R` |
 | 033 | `mixed postestimation` | <https://www.stata.com/manuals/memixedpostestimation.pdf> | `test-033-mixedpostestimation.R` |
 | 034 | R oracle cross-checks | Multiple `[ME]` entries | `test-034-r-oracles.R` |
+| 035 | PR audit regression suite | All `[ME]` review fixes + R oracles | `test-035-review-regressions.R` |

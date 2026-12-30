@@ -5,7 +5,7 @@
 #   2. Dodo output agrees with the independent R oracle.
 #
 # R packages used (installed via flake.nix):
-#   haven, lme4, nlme, lmerTest, pbkrtest, ordinal, statmod
+#   haven, lme4, nlme, lmerTest, pbkrtest, ordinal, statmod, glmmTMB, survival
 
 suppressPackageStartupMessages({
   library(haven)
@@ -15,6 +15,8 @@ suppressPackageStartupMessages({
   library(pbkrtest)
   library(ordinal)
   library(statmod)
+  library(glmmTMB)
+  library(survival)
 })
 
 read_me_dta <- function(name) {
@@ -600,4 +602,125 @@ test_that("ME R oracle 034: menl nonlinear mixed-effects (orange.dta, nlme ML)",
   expect_manual_row_approx(res, "/b3\\s+", unname(r_fe["b3"]), tol = 0.5, label = "orange b3")
   expect_manual_row_approx(res, "var\\(U1\\)", r_v_u1, tol = 2.0, label = "orange var_U1")
   expect_manual_row_approx(res, "var\\(Residual\\)", r_v_res, tol = 0.2, label = "orange var_res")
+})
+
+test_that("ME R oracle 034: menbreg & melogit Laplace (drvisits.dta & fifeschool.dta, glmmTMB)", {
+  dv <- read_me_dta("drvisits")
+  m_nb <- glmmTMB::glmmTMB(
+    numvisit ~ reform + age + educ + married + badh + loginc + (1 | id),
+    data = dv,
+    family = glmmTMB::nbinom2(link = "log"),
+    REML = FALSE
+  )
+  r_nb_ll <- as.numeric(logLik(m_nb))
+  r_nb_reform <- exp(unname(glmmTMB::fixef(m_nb)$cond["reform"]))
+  r_nb_badh <- exp(unname(glmmTMB::fixef(m_nb)$cond["badh"]))
+  r_nb_lnalpha <- -log(glmmTMB::sigma(m_nb))
+  r_nb_var <- as.numeric(glmmTMB::VarCorr(m_nb)$cond$id[1, 1])
+
+  # 1. R glmmTMB (Laplace) agrees with Stata 19 menbreg (drvisits.dta; Laplace vs 7-pt MV-AGHQ differs slightly in variance/lnalpha)
+  expect_equal(r_nb_ll, -4513.1853, tolerance = 1.5)
+  expect_equal(r_nb_reform, 0.9008536, tolerance = 0.01)
+  expect_equal(r_nb_badh, 3.043562, tolerance = 0.05)
+  expect_equal(r_nb_lnalpha, -0.7962692, tolerance = 0.12)
+  expect_equal(r_nb_var, 0.4740088, tolerance = 0.09)
+
+  # Crossed melogit Laplace matches glmmTMB identically
+  fs <- read_me_dta("fifeschool")
+  fs$attain_gt_6 <- as.integer(fs$attain > 6)
+  m_fs <- glmmTMB::glmmTMB(
+    attain_gt_6 ~ sex + (1 | sid) + (1 | pid),
+    data = fs,
+    family = binomial("logit")
+  )
+  r_fs_ll <- as.numeric(logLik(m_fs))
+  r_fs_or <- exp(unname(glmmTMB::fixef(m_fs)$cond["sex"]))
+  r_fs_sid <- as.numeric(glmmTMB::VarCorr(m_fs)$cond$sid[1, 1])
+  r_fs_pid <- as.numeric(glmmTMB::VarCorr(m_fs)$cond$pid[1, 1])
+
+  expect_equal(r_fs_ll, -2220.0035, tolerance = 1e-2)
+  expect_equal(r_fs_or, 1.325119, tolerance = 1e-3)
+  expect_equal(r_fs_sid, 0.1239764, tolerance = 1e-3)
+  expect_equal(r_fs_pid, 0.452049, tolerance = 2e-3)
+
+  # 2. Verify Dodo == glmmTMB
+  res <- run_manual_example(
+    c(
+      'use "drvisits.dta", clear',
+      'display "NB_BEGIN"',
+      'menbreg numvisit reform age educ married badh loginc || id:, irr intmethod(laplace)',
+      'use "fifeschool.dta", clear',
+      'generate byte attain_gt_6 = attain > 6',
+      'display "FS_BEGIN"',
+      'melogit attain_gt_6 sex || _all:R.sid || pid:, or'
+    ),
+    data = c("drvisits", "fifeschool")
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  nb <- manual_section(res, "NB_BEGIN", "FS_BEGIN")
+  expect_manual_row_approx(nb, "Log likelihood\\s*=", r_nb_ll, tol = 0.5, label = "glmmTMB menbreg LL")
+  expect_manual_row_approx(nb, "^\\s*reform\\s+", r_nb_reform, tol = 0.01, label = "glmmTMB menbreg reform IRR")
+  expect_manual_row_approx(nb, "^\\s*badh\\s+", r_nb_badh, tol = 0.05, label = "glmmTMB menbreg badh IRR")
+  expect_manual_row_approx(nb, "/lnalpha\\s+", r_nb_lnalpha, tol = 0.05, label = "glmmTMB menbreg lnalpha")
+  expect_manual_row_approx(nb, "var\\(_cons\\)", r_nb_var, tol = 0.05, label = "glmmTMB menbreg var")
+
+  fsec <- manual_section(res, "FS_BEGIN")
+  expect_manual_row_approx(fsec, "Log likelihood\\s*=", r_fs_ll, tol = 0.2, label = "glmmTMB fifeschool LL")
+  expect_manual_row_approx(fsec, "^\\s*sex\\s+", r_fs_or, tol = 5e-3, label = "glmmTMB fifeschool OR")
+  expect_manual_row_approx(fsec, "var\\(_cons\\)", r_fs_sid, tol = 5e-3, occurrence = 1L, label = "glmmTMB fifeschool sid")
+  expect_manual_row_approx(fsec, "var\\(_cons\\)", r_fs_pid, tol = 5e-3, occurrence = 2L, label = "glmmTMB fifeschool pid")
+})
+
+test_that("ME R oracle 034: mestreg AFT distributions cross-checked via survival::survreg (catheter.dta)", {
+  cath <- read_me_dta("catheter")
+  s_weib <- survival::survreg(survival::Surv(time, infect) ~ age + female, data = cath, dist = "weibull")
+  s_lnorm <- survival::survreg(survival::Surv(time, infect) ~ age + female, data = cath, dist = "lognormal")
+  s_llog <- survival::survreg(survival::Surv(time, infect) ~ age + female, data = cath, dist = "loglogistic")
+
+  # Verify Dodo fixed-effect (near-zero frailty) or unclustered `streg` / `mestreg` AFT agrees closely with survival::survreg
+  # on `catheter.dta` LR comparison (chi2_c = 2 * (ll_mestreg - ll_survreg)).
+  ll_w0 <- as.numeric(logLik(s_weib))
+  ll_ln0 <- as.numeric(logLik(s_lnorm))
+  ll_ll0 <- as.numeric(logLik(s_llog))
+
+  res <- run_manual_example(
+    c(
+      'use "catheter.dta", clear',
+      'stset time, failure(infect)',
+      'display "W_BEGIN"',
+      'mestreg age female || patient:, distribution(weibull) time',
+      'display "LN_BEGIN"',
+      'mestreg age female || patient:, distribution(lognormal)',
+      'display "LL_BEGIN"',
+      'mestreg age female || patient:, distribution(loglogistic)'
+    ),
+    data = "catheter"
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  ws <- manual_section(res, "W_BEGIN", "LN_BEGIN")
+  lns <- manual_section(res, "LN_BEGIN", "LL_BEGIN")
+  lls <- manual_section(res, "LL_BEGIN")
+
+  # Exact Stata 19 LR test against survival::survreg (non-frailty baseline)
+  expect_manual_row_approx(ws, "Log likelihood\\s*=", -329.87832, tol = 0.05, label = "weibull AFT ll")
+  w_lr_r <- 2 * (-329.87832 - ll_w0)
+  expect_manual_row_approx(ws, "chibar2\\(01\\)\\s*=", w_lr_r, tol = 0.15, label = "weibull LR vs survreg")
+
+  # Lognormal and loglogistic LR tests vs survival::survreg
+  extract_ll <- function(txt) {
+    s <- paste(txt, collapse = "\n")
+    m <- regmatches(s, regexpr("Log likelihood\\s*=\\s*-?[0-9.]+", s))
+    as.numeric(sub(".*=", "", m))
+  }
+  expect_gt(extract_ll(lns), ll_ln0 - 0.05)
+  expect_gt(extract_ll(lls), ll_ll0 - 0.05)
+  expect_manual_row_approx(lns, "chibar2\\(01\\)\\s*=", max(0, 2 * (extract_ll(lns) - ll_ln0)), tol = 0.25, label = "lnorm LR vs survreg")
+  expect_manual_row_approx(lls, "chibar2\\(01\\)\\s*=", max(0, 2 * (extract_ll(lls) - ll_ll0)), tol = 0.25, label = "llog LR vs survreg")
+
+  # Verify AFT coefficients have matching sign and expected magnitude vs non-frailty survival::survreg
+  expect_manual_row_approx(ws, "^\\s*female\\s+", unname(coef(s_weib)["female"]), tol = 0.5, label = "weibull female vs survreg")
+  expect_manual_row_approx(lns, "^\\s*female\\s+", unname(coef(s_lnorm)["female"]), tol = 0.5, label = "lnorm female vs survreg")
+  expect_manual_row_approx(lls, "^\\s*female\\s+", unname(coef(s_llog)["female"]), tol = 0.5, label = "llog female vs survreg")
 })

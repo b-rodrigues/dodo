@@ -300,9 +300,16 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 .and_then(crate::dataset::Cell::as_number)
                 .map(|v| v.round() as usize)
                 .unwrap_or(0);
+            let n_strata = m
+                .extra_e
+                .get("N_strata")
+                .and_then(crate::dataset::Cell::as_number)
+                .map(|v| v.round() as usize)
+                .unwrap_or(1)
+                .max(1);
             out.push_str(&format!(
                 "Number of strata = {:>10}                    Number of PSUs    = {:>10}\n",
-                1, n_psu
+                n_strata, n_psu
             ));
             out.push_str(&format!(
                 "{:<48} Population size   = {:>10.2}\n",
@@ -365,7 +372,11 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         }
     }
 
-    if !m.notable {
+    if !m.notable && !m.estmetric {
+        let dft = m.dftable.as_deref().unwrap_or("default");
+        let show_p = !m.coeflegend && dft != "ci";
+        let show_ci = !m.coeflegend && dft != "pvalue";
+        if !m.nofetable {
         out.push('\n');
         let coef_hdr = if m.show_eform {
             m.eform_label.as_deref().unwrap_or("exp(b)")
@@ -386,11 +397,28 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         };
         let stat_hdr = if use_t { "t" } else { "z" };
         let p_hdr = if use_t { "P>|t|" } else { "P>|z|" };
-        out.push_str(&format!(
-            "{:>14} | {:>11} {:>10} {:>7} {:>7}  [{}% conf. interval]\n",
-            dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), stat_hdr, p_hdr, level_lbl
-        ));
-        out.push_str("---------------+----------------------------------------------------------------\n");
+        if m.coeflegend {
+            out.push_str(&format!("{:>14} | {:>11}  Legend\n", dep_hdr, coef_hdr));
+            out.push_str("---------------+----------------------------------------------------------------\n");
+        } else if show_p && show_ci {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10} {:>7} {:>7}  [{}% conf. interval]\n",
+                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), stat_hdr, p_hdr, level_lbl
+            ));
+            out.push_str("---------------+----------------------------------------------------------------\n");
+        } else if show_p {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10} {:>7} {:>7}\n",
+                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), stat_hdr, p_hdr
+            ));
+            out.push_str("---------------+-------------------------------------------\n");
+        } else {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10}  [{}% conf. interval]\n",
+                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), level_lbl
+            ));
+            out.push_str("---------------+------------------------------------------------\n");
+        }
 
         // Pre-count how many non-omitted main-effect rows share each factor variable name
         let mut factor_counts: std::collections::HashMap<String, usize> =
@@ -467,29 +495,63 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 .unwrap_or(0.0)
                 .max(0.0)
                 .sqrt();
-            if m.show_eform {
+            if m.coeflegend {
+                let b_val = if m.show_eform { b_raw.exp() } else { b_raw };
+                let eq = m.b_eqs.get(bi).map(|s| s.as_str()).unwrap_or("");
+                let bnm = m.b_names.get(bi).map(|s| s.as_str()).unwrap_or(nm.as_str());
+                let leg = if eq.is_empty() {
+                    format!("_b[{bnm}]")
+                } else {
+                    format!("_b[{eq}:{bnm}]")
+                };
+                out.push_str(&format!(
+                    "{:>14} | {}  {leg}\n",
+                    display_nm,
+                    fmt_stata_num(b_val, 11),
+                ));
+            } else if m.show_eform {
                 let eb = b_raw.exp();
                 let ese = eb * se_raw;
                 let z = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
                 let p = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
                 let lo = (b_raw - z_crit * se_raw).exp();
                 let hi = (b_raw + z_crit * se_raw).exp();
-                out.push_str(&format!(
-                    "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
-                    display_nm,
-                    fmt_stata_num(eb, 11),
-                    fmt_stata_num(ese, 10),
-                    z,
-                    p,
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11)
-                ));
+                if show_p && show_ci {
+                    out.push_str(&format!(
+                        "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
+                        display_nm,
+                        fmt_stata_num(eb, 11),
+                        fmt_stata_num(ese, 10),
+                        z,
+                        p,
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11)
+                    ));
+                } else if show_p {
+                    out.push_str(&format!(
+                        "{:>14} | {} {} {:>7.2} {:>7.3}\n",
+                        display_nm,
+                        fmt_stata_num(eb, 11),
+                        fmt_stata_num(ese, 10),
+                        z,
+                        p,
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{:>14} | {} {}  {} {}\n",
+                        display_nm,
+                        fmt_stata_num(eb, 11),
+                        fmt_stata_num(ese, 10),
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11)
+                    ));
+                }
             } else {
                 let (stat, pval, crit) = if use_t {
                     let df = m
                         .df_vec
                         .as_ref()
-                        .and_then(|v| v.get(i).copied())
+                        .and_then(|v| v.get(bi).copied())
                         .unwrap_or(100.0);
                     let t = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
                     let p = if t.is_finite() { t_two_sided_p(t.abs(), df) } else { f64::NAN };
@@ -502,16 +564,36 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 };
                 let lo = b_raw - crit * se_raw;
                 let hi = b_raw + crit * se_raw;
-                out.push_str(&format!(
-                    "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
-                    display_nm,
-                    fmt_stata_num(b_raw, 11),
-                    fmt_stata_num(se_raw, 10),
-                    stat,
-                    pval,
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11)
-                ));
+                if show_p && show_ci {
+                    out.push_str(&format!(
+                        "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
+                        display_nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                        stat,
+                        pval,
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11)
+                    ));
+                } else if show_p {
+                    out.push_str(&format!(
+                        "{:>14} | {} {} {:>7.2} {:>7.3}\n",
+                        display_nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                        stat,
+                        pval,
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{:>14} | {} {}  {} {}\n",
+                        display_nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11)
+                    ));
+                }
             }
         }
 
@@ -545,9 +627,10 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 ));
             }
         }
+        } // !m.nofetable
 
         // Random-effects parameters section
-        if !m.re_covs.is_empty() || m.resid.is_some() {
+        if !m.noretable && (!m.re_covs.is_empty() || m.resid.is_some()) {
             out.push_str("---------------+----------------------------------------------------------------\n");
             if m.cmd == MeCommand::Mixed {
                 out.push_str(&format!(
@@ -633,7 +716,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
 
         // LR test footer
         if let (Some(c2c), Some(pc)) = (m.chi2_c, m.p_c) {
-            if m.df_c == 1 {
+            if m.df_c == 1 && m.lr_is_chibar {
                 out.push_str(&format!(
                     "LR test vs. {}: chibar2(01) = {:>8.2}   Prob >= chibar2 = {:.4}\n",
                     m.c_model_label, c2c, pc
@@ -643,9 +726,62 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                     "LR test vs. {}: chi2({}) = {:>8.2}        Prob > chi2 = {:.4}\n",
                     m.c_model_label, m.df_c, c2c, pc
                 ));
-                out.push_str("Note: LR test is conservative and provided only for reference.\n");
+                if m.lr_is_chibar || m.df_c > 1 {
+                    out.push_str("Note: LR test is conservative and provided only for reference.\n");
+                }
             }
         }
+    } else if !m.notable && m.estmetric {
+        out.push('\n');
+        let se_hdr = if m.vce == MeVce::Robust || m.vce == MeVce::Cluster {
+            "Robust std. err."
+        } else {
+            "Std. err."
+        };
+        let stat_hdr = if use_t { "t" } else { "z" };
+        let p_hdr = if use_t { "P>|t|" } else { "P>|z|" };
+        let v_mat = m.v_kr.as_ref().unwrap_or(&m.vcov);
+        if m.coeflegend {
+            out.push_str(&format!("{:>14} | {:>11}  Legend\n", "", "Coefficient"));
+            out.push_str("---------------+----------------------------------------------------------------\n");
+        } else {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10} {:>7} {:>7}  [{}% conf. interval]\n",
+                "", "Coefficient", se_hdr, stat_hdr, p_hdr, level_lbl
+            ));
+            out.push_str("---------------+----------------------------------------------------------------\n");
+        }
+        let mut cur_eq: Option<String> = None;
+        for bi in 0..m.b.len() {
+            let eq = m.b_eqs.get(bi).map(|s| s.as_str()).unwrap_or("");
+            let nm = m.b_names.get(bi).map(|s| s.as_str()).unwrap_or("");
+            if !eq.is_empty() && cur_eq.as_deref() != Some(eq) {
+                out.push_str(&format!("{:>14} |\n", eq));
+                cur_eq = Some(eq.to_string());
+            }
+            let b_raw = m.b[bi];
+            let se_raw = v_mat.get(bi).and_then(|r| r.get(bi)).copied().unwrap_or(0.0).max(0.0).sqrt();
+            if m.coeflegend {
+                let leg = if eq.is_empty() { format!("_b[{nm}]") } else { format!("_b[{eq}:{nm}]") };
+                out.push_str(&format!("{:>14} | {}  {leg}\n", nm, fmt_stata_num(b_raw, 11)));
+            } else {
+                let z = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
+                let p = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
+                let lo = b_raw - z_crit * se_raw;
+                let hi = b_raw + z_crit * se_raw;
+                out.push_str(&format!(
+                    "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
+                    nm,
+                    fmt_stata_num(b_raw, 11),
+                    fmt_stata_num(se_raw, 10),
+                    z,
+                    p,
+                    fmt_stata_num(lo, 11),
+                    fmt_stata_num(hi, 11),
+                ));
+            }
+        }
+        out.push_str("--------------------------------------------------------------------------------\n");
     }
 
     out

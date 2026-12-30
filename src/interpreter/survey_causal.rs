@@ -963,6 +963,9 @@ impl Interpreter {
             "meoprobit" => Some(crate::me::MeCommand::Meoprobit),
             "mepoisson" | "meqrpoisson" => Some(crate::me::MeCommand::Mepoisson),
             "menbreg" => Some(crate::me::MeCommand::Menbreg),
+            "metobit" => Some(crate::me::MeCommand::Metobit),
+            "meintreg" => Some(crate::me::MeCommand::Meintreg),
+            "mestreg" => Some(crate::me::MeCommand::Mestreg),
             _ => None,
         } {
             return self.exec_me_svy(

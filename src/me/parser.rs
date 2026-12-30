@@ -39,13 +39,11 @@ pub struct ParsedMeCommand {
     pub int_points: usize,
     pub pwscale: Option<PwScale>,
     pub constraints: Option<String>,
-    pub from_opt: Option<String>,
     pub startvalues: Option<String>,
     pub iterate: Option<usize>,
     pub tolerance: Option<f64>,
     pub ltolerance: Option<f64>,
     pub nrtolerance: Option<f64>,
-    pub noestimate: bool,
     pub is_replay: bool,
     // Display options
     pub level: f64,
@@ -57,6 +55,8 @@ pub struct ParsedMeCommand {
     pub nogroup: bool,
     pub noheader: bool,
     pub notable: bool,
+    pub nofetable: bool,
+    pub noretable: bool,
     pub nolog: bool,
     pub coeflegend: bool,
     pub estmetric: bool,
@@ -388,13 +388,11 @@ pub fn parse_me_command(
         int_points: 7,
         pwscale: None,
         constraints: None,
-        from_opt: None,
         startvalues: None,
         iterate: None,
         tolerance: None,
         ltolerance: None,
         nrtolerance: None,
-        noestimate: false,
         is_replay: false,
         level: default_level,
         show_variance: true,
@@ -405,6 +403,8 @@ pub fn parse_me_command(
         nogroup: false,
         noheader: false,
         notable: false,
+        nofetable: false,
+        noretable: false,
         nolog: false,
         coeflegend: false,
         estmetric: false,
@@ -609,6 +609,10 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             parsed.noheader = true;
         } else if low == "notable" || low == "notab" {
             parsed.notable = true;
+        } else if low == "nofetable" {
+            parsed.nofetable = true;
+        } else if low == "noretable" {
+            parsed.noretable = true;
         } else if low == "nolog" || low == "log" || low == "nocnsreport" || low == "nostderr"
             || low == "noomitted" || low == "noomit" || low == "vsquish" || low == "noemptycells"
             || low == "baselevels" || low == "baselevel" || low == "allbaselevels"
@@ -616,7 +620,7 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             || low == "difficult" || low == "diff" || low == "trace" || low == "gradient"
             || low == "showstep" || low == "hessian" || low == "showtolerance"
             || low == "nonrtolerance" || low == "dnumerical" || low == "collinear"
-            || low == "nofetable" || low == "noreturntable" || low == "noretable"
+            || low == "noreturntable"
             || low == "noanchortable"
         {
             if low == "nolog" {
@@ -627,7 +631,7 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
         } else if low == "estmetric" || low == "estm" {
             parsed.estmetric = true;
         } else if low == "noestimate" || low == "noest" {
-            parsed.noestimate = true;
+            return Err(rc_err(198, format!("option {opt} is not implemented")));
         } else if low == "small" {
             parsed.small = true;
         } else if low == "robust" || low == "rob" || low == "r" {
@@ -705,8 +709,8 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             }
         } else if let Some(v) = parse_paren_option(&opt, &["c", "constr", "constraints"]) {
             parsed.constraints = Some(v.trim().to_string());
-        } else if let Some(v) = parse_paren_option(&opt, &["from"]) {
-            parsed.from_opt = Some(v.trim().to_string());
+        } else if parse_paren_option(&opt, &["from"]).is_some() {
+            return Err(rc_err(198, format!("option {opt} is not implemented")));
         } else if let Some(v) = parse_paren_option(&opt, &["startvalues", "startval"]) {
             parsed.startvalues = Some(v.trim().to_ascii_lowercase());
         } else if low == "startgrid" || parse_paren_option(&opt, &["startgrid"]).is_some() {
@@ -745,8 +749,6 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             || low == "stddeviations"
             || low == "reffects"
             || low == "reses"
-            || low == "noretable"
-            || low == "nofetable"
         {
             if let Some(v) = parse_paren_option(&opt, &["offset"]) {
                 parsed.offset_var = Some(v.trim().to_string());

@@ -563,6 +563,7 @@ pub struct MeFittedModel {
     pub chi2_c: Option<f64>,
     pub df_c: usize,
     pub p_c: Option<f64>,
+    pub lr_is_chibar: bool,
     pub c_model_label: String,
     pub converged: bool,
     pub iterations: usize,
@@ -602,6 +603,10 @@ pub struct MeFittedModel {
     pub nogroup: bool,
     pub noheader: bool,
     pub notable: bool,
+    pub nofetable: bool,
+    pub noretable: bool,
+    pub coeflegend: bool,
+    pub estmetric: bool,
     pub small_display: bool,
     pub is_svy: bool,
     /// Stored `e()` / `r()` extras
@@ -856,25 +861,49 @@ impl MeFittedModel {
             .collect();
         e_matrices.insert("V_modelbased".to_string(), vm);
         if let Some(ref dfv) = self.df_vec {
+            let active_fe_names: Vec<String> = self
+                .fe_names
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !self.x_omitted.get(*i).copied().unwrap_or(false))
+                .map(|(_, s)| s.clone())
+                .collect();
+            let cnames = if active_fe_names.len() == dfv.len() {
+                active_fe_names
+            } else {
+                self.fe_names.iter().take(dfv.len()).cloned().collect()
+            };
             e_matrices.insert(
                 "df".to_string(),
                 Matrix::from_vec_row(
                     dfv.clone(),
                     vec![String::new(); dfv.len()],
-                    self.fe_names.clone(),
+                    cnames,
                 ),
             );
         }
         if let Some(ref vkr) = self.v_kr {
             let kf = vkr.len();
+            let active_fe_names: Vec<String> = self
+                .fe_names
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !self.x_omitted.get(*i).copied().unwrap_or(false))
+                .map(|(_, s)| s.clone())
+                .collect();
+            let rcnames = if active_fe_names.len() == kf {
+                active_fe_names
+            } else {
+                self.fe_names.iter().take(kf).cloned().collect()
+            };
             e_matrices.insert(
                 "V_df".to_string(),
                 Matrix {
                     rows: kf,
                     cols: kf,
                     data: vkr.iter().flat_map(|r| r.iter().copied()).collect(),
-                    row_names: self.fe_names.clone(),
-                    col_names: self.fe_names.clone(),
+                    row_names: rcnames.clone(),
+                    col_names: rcnames,
                     row_eqs: vec![String::new(); kf],
                     col_eqs: vec![String::new(); kf],
                 },

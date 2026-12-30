@@ -1686,8 +1686,8 @@ impl Interpreter {
                 xs.push(mean + sd * crate::regression::normal_inv_cdf(p));
                 ys.push(x);
             }
-            let min_v = vals[0].min(xs[0]);
-            let max_v = vals[n - 1].max(xs[n - 1]);
+            let min_v = xs[0];
+            let max_v = xs[n - 1];
             if gopts.xtitle.is_none() {
                 gopts.xtitle = Some("Inverse Normal".to_string());
             }

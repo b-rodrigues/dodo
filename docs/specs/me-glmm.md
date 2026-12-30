@@ -22,7 +22,8 @@
   - For 2-level `mvaghermite`, posterior node centers and Cholesky scales `(mu_j, C_j)` are converged and held fixed during final outer optimization and OIM Hessian evaluation, matching Stata's numerical score/Hessian behavior.
   - For 3+ level nested hierarchies, Pinheiro & Chao (2006) post-order tree-Cholesky scaling provides smooth conditional mode/curvature adaptation.
   - Multiple random-effects equations sharing the same grouping level (block-diagonal specification, e.g., `|| district: i.children, cov(exchangeable) || district:`) are merged into one combined level node, absorbing the implicit intercept from earlier non-empty equations while keeping factor base-level omission.
-- **Crossed models (`|| _all: R.var`):** Sparse joint Laplace approximation (`laplace`, default).
+- **Crossed models (`|| _all: R.var`):** Joint Laplace approximation (`laplace`, default).
+- **Persistence:** In-memory `estimates store`/`restore` preserves the full BLUP/quadrature cache; disk `.ster` persistence saves `e(b)`, `e(V)`, and scalar/macro `e()` results.
 - **Fixed/constrained covariance:** `cov(fixed(matrix))` fixes random-effect covariance entries to a user matrix (0 free parameters), and `constraints(numlist)` supports fixing individual variance components (`_b[/var(term[level])] = value`).
 - **Survey & weights:** Supports `fweight`, `pweight`, `pwscale(size | effective | gk)`, `vce(oim | robust | cluster var)`, and `svy:` prefix (preserving `||` equations without splitting on colons).
 
