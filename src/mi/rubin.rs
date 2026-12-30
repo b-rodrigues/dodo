@@ -26,6 +26,8 @@ pub struct SterEst {
     pub offset_col: Option<usize>,
     #[serde(default)]
     pub offset_is_log: bool,
+    #[serde(default)]
+    pub var_names: Vec<String>,
 }
 
 /// Cached raw per-imputation estimates on `Interpreter` for replay (`mcerror`, `dftable`, `vartable`, `or`, `hr`).
@@ -291,10 +293,24 @@ pub fn rubin_full(
     let mut ci_hi = Vec::with_capacity(k);
     let mut pise_mi = Vec::with_capacity(k);
 
+    let is_omitted = |j: usize| {
+        base.b_mi[j].abs() <= 1e-30
+            && base.w_mi[j][j].abs() <= 1e-30
+            && base.b_var_mi[j][j].abs() <= 1e-30
+    };
+
     for j in 0..k {
         let se = base.se_mi[j];
         let df = base.df_mi[j];
-        let t = if se > 1e-30 { base.b_mi[j] / se } else { 0.0 };
+        if is_omitted(j) || se <= 1e-30 || df <= 0.0 {
+            t_mi.push(0.0);
+            p_mi.push(0.0);
+            ci_lo.push(base.b_mi[j]);
+            ci_hi.push(base.b_mi[j]);
+            pise_mi.push(0.0);
+            continue;
+        }
+        let t = base.b_mi[j] / se;
         let p = if df > 1e7 {
             2.0 * (1.0 - crate::regression::normal_cdf(t.abs()))
         } else {
@@ -317,27 +333,50 @@ pub fn rubin_full(
             0.0
         });
     }
-    let kf = k.max(1) as f64;
-    // Stata's Average RVI is the multivariate average RVI: (1 + 1/M) * tr(B * W^-1) / k
-    let rvi_avg = if k > 0 {
-        if let Ok(w_inv) = invert_matrix(&base.w_mi) {
+    let active: Vec<usize> = (0..k).filter(|&j| !is_omitted(j)).collect();
+    let ka = active.len();
+    // Stata's Average RVI is the multivariate average RVI: (1 + 1/M) * tr(B * W^-1) / k_active
+    let rvi_avg = if ka > 0 {
+        let mut w_act = vec![vec![0.0; ka]; ka];
+        let mut b_act = vec![vec![0.0; ka]; ka];
+        for (ii, &ri) in active.iter().enumerate() {
+            for (jj, &cj) in active.iter().enumerate() {
+                w_act[ii][jj] = base.w_mi[ri][cj];
+                b_act[ii][jj] = base.b_var_mi[ri][cj];
+            }
+        }
+        let kaf = ka as f64;
+        if let Ok(w_inv) = invert_matrix(&w_act) {
             let mut tr = 0.0;
-            for i in 0..k {
-                for j in 0..k {
-                    tr += base.b_var_mi[i][j] * w_inv[j][i];
+            for i in 0..ka {
+                for j in 0..ka {
+                    tr += b_act[i][j] * w_inv[j][i];
                 }
             }
-            ((1.0 + 1.0 / (base.m as f64)) * tr / kf).max(0.0)
+            ((1.0 + 1.0 / (base.m as f64)) * tr / kaf).max(0.0)
         } else {
-            base.rvi_mi.iter().sum::<f64>() / kf
+            active.iter().map(|&j| base.rvi_mi[j]).sum::<f64>() / kaf
         }
     } else {
         0.0
     };
-    let fmi_max = base.fmi_mi.iter().copied().fold(0.0_f64, f64::max);
-    let df_min = base.df_mi.iter().copied().fold(f64::INFINITY, f64::min);
-    let df_max = base.df_mi.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let df_avg = base.df_mi.iter().sum::<f64>() / kf;
+    let fmi_max = active
+        .iter()
+        .map(|&j| base.fmi_mi[j])
+        .fold(0.0_f64, f64::max);
+    let df_min = active
+        .iter()
+        .map(|&j| base.df_mi[j])
+        .fold(f64::INFINITY, f64::min);
+    let df_max = active
+        .iter()
+        .map(|&j| base.df_mi[j])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let df_avg = if ka > 0 {
+        active.iter().map(|&j| base.df_mi[j]).sum::<f64>() / (ka as f64)
+    } else {
+        0.0
+    };
 
     Ok(RubinFull {
         base,

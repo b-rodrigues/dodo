@@ -1250,18 +1250,56 @@ impl Interpreter {
                     t_rc += nrc;
                     t_ic += nic;
                     let n_inc = nm + nc;
-                    let n_comp = sub_ds.row_count().saturating_sub(n_inc);
+                    let n_comp = (0..sub_ds.row_count())
+                        .filter(|&r| {
+                            if !sub_mask[r] {
+                                return false;
+                            }
+                            let l = &sub_ds.rows[r][ll_col];
+                            let u = &sub_ds.rows[r][ul_col];
+                            if matches!(l, Cell::ExtendedMissing(_))
+                                || matches!(u, Cell::ExtendedMissing(_))
+                            {
+                                return false;
+                            }
+                            matches!((l.as_number(), u.as_number()), (Some(lv), Some(uv)) if (lv - uv).abs() <= 1e-12)
+                        })
+                        .count();
+                    let n_imp = if draws.is_empty() {
+                        0
+                    } else {
+                        draws
+                            .iter()
+                            .map(|col| {
+                                (0..sub_ds.row_count())
+                                    .filter(|&r| {
+                                        if !sub_mask[r] {
+                                            return false;
+                                        }
+                                        let l = &sub_ds.rows[r][ll_col];
+                                        let u = &sub_ds.rows[r][ul_col];
+                                        if matches!(l, Cell::ExtendedMissing(_))
+                                            || matches!(u, Cell::ExtendedMissing(_))
+                                        {
+                                            return false;
+                                        }
+                                        let is_inc = match (l.as_number(), u.as_number()) {
+                                            (Some(lv), Some(uv)) => (lv - uv).abs() > 1e-12,
+                                            _ => true,
+                                        };
+                                        is_inc && col[r].as_number().is_some()
+                                    })
+                                    .count()
+                            })
+                            .min()
+                            .unwrap_or(0)
+                    };
                     for (m_idx, col) in draws.into_iter().enumerate() {
                         for (sub_r, &orig_r) in grp.iter().enumerate() {
                             combined[m_idx][orig_r] = col[sub_r].clone();
                         }
                     }
-                    stats_rows.push((
-                        n_comp,
-                        n_inc,
-                        if n_draws > 0 { n_inc } else { 0 },
-                        n_comp + n_inc,
-                    ));
+                    stats_rows.push((n_comp, n_inc, n_imp, n_comp + n_inc));
                 }
                 for (m_idx, col) in combined.into_iter().enumerate() {
                     per_m_vals[m_idx].insert(newivar.clone(), col);
@@ -1719,6 +1757,16 @@ impl Interpreter {
                     canon_method == "monotone" || (is_mono && !nomonotone && !nomonotonechk);
 
                 // Build RHS for each spec
+                fn strip_fv_prefix(tok: &str) -> &str {
+                    tok.split_once('.').map_or(tok, |(_, rest)| rest)
+                }
+                let is_omitted = |omit_vars: &[String], term: &str, bare: &str| -> bool {
+                    omit_vars.iter().any(|ov| {
+                        ov.eq_ignore_ascii_case(term)
+                            || ov.eq_ignore_ascii_case(bare)
+                            || strip_fv_prefix(ov).eq_ignore_ascii_case(bare)
+                    })
+                };
                 let build_rhs = |s_idx: usize| -> Vec<String> {
                     let sp = &specs[s_idx];
                     if let Some(ref crhs) = sp.custom_rhs {
@@ -1738,17 +1786,13 @@ impl Interpreter {
                             } else {
                                 osp.ivar.clone()
                             };
-                            if !sp
-                                .omit_vars
-                                .iter()
-                                .any(|ov| ov.eq_ignore_ascii_case(&osp.ivar))
-                            {
+                            if !is_omitted(&sp.omit_vars, &term, &osp.ivar) {
                                 rhs.push(term);
                             }
                         }
                     }
                     for cv in &common_rhs {
-                        if !sp.omit_vars.iter().any(|ov| ov.eq_ignore_ascii_case(cv))
+                        if !is_omitted(&sp.omit_vars, cv, strip_fv_prefix(cv))
                             && !rhs.contains(cv)
                         {
                             rhs.push(cv.clone());

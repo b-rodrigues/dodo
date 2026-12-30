@@ -1389,6 +1389,9 @@ fn fit_nb1_simple(
     off: &[f64],
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
     let n = y.len();
+    if n == 0 || x.is_empty() {
+        return Err(crate::errors::rc_err(2000, "no observations"));
+    }
     let p = x[0].len();
     let k = p + 1; // [betas..., lndelta]
     let mut theta = vec![0.0; k];
@@ -1717,6 +1720,9 @@ fn fit_truncreg_var_limits(
     his: &[Option<f64>],
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
     let n = y.len();
+    if n == 0 || x.is_empty() {
+        return Err(crate::errors::rc_err(2000, "no observations"));
+    }
     let p = x[0].len();
     let k = p + 1; // [betas..., lnsigma]
     let mut xtx = vec![vec![0.0; p]; p];

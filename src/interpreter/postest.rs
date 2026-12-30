@@ -18536,6 +18536,7 @@ impl Interpreter {
                             choice_model: None,
                             dsge: None,
                             erm: None,
+                            mi_est_cache: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -19101,6 +19102,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.mi_est_cache = None;
                     self.last_lasso = None;
                     self.last_erm = None;
                     self.e_results.clear();
@@ -19141,6 +19143,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_erm = None;
                         self.e_results.clear();
@@ -19172,6 +19175,7 @@ impl Interpreter {
                     self.last_erm = None;
                 } else {
                     self.last_regression = None;
+                    self.mi_est_cache = None;
                     self.last_lasso = None;
                     self.last_erm = None;
                     self.e_results.clear();
@@ -19447,6 +19451,7 @@ impl Interpreter {
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
+                                mi_est_cache: None,
                             })
                         })
                     };
@@ -19739,6 +19744,11 @@ impl Interpreter {
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
+            mi_est_cache: if self.e_results.get("mi") == Some(&Cell::String("mi".to_string())) {
+                self.mi_est_cache.clone()
+            } else {
+                None
+            },
         }
     }
 
@@ -19759,6 +19769,7 @@ impl Interpreter {
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
+        self.mi_est_cache = snap.mi_est_cache;
     }
 }
 
@@ -19914,6 +19925,7 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
+            mi_est_cache: None,
         }
     }
 }

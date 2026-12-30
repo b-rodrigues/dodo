@@ -423,6 +423,30 @@ fn print_mi_est_header(
     }
 }
 
+fn is_excluded_from_modeltest(name: &str) -> bool {
+    if name == "_cons" || name.ends_with(":_cons") || name.starts_with('/') {
+        return true;
+    }
+    let bare = name.rsplit_once(':').map_or(name, |(_, b)| b);
+    if bare == "_cons"
+        || matches!(
+            bare,
+            "lnsigma" | "sigma" | "lnalpha" | "alpha" | "lndelta" | "delta" | "athrho" | "lnphi"
+        )
+    {
+        return true;
+    }
+    if let Some(rest) = bare
+        .strip_prefix("_cut")
+        .or_else(|| bare.strip_prefix("cut"))
+    {
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn print_mi_tables(
     depvar: &str,
     rubin: &RubinFull,
@@ -674,6 +698,7 @@ impl Interpreter {
                             base_outcome: None,
                             offset_col: None,
                             offset_is_log: false,
+                            var_names: Vec::new(),
                         });
                         continue;
                     }
@@ -701,6 +726,7 @@ impl Interpreter {
                                 base_outcome: None,
                                 offset_col: None,
                                 offset_is_log: false,
+                                var_names: Vec::new(),
                             });
                             continue;
                         }
@@ -751,6 +777,11 @@ impl Interpreter {
                         None => df_f,
                     });
                 }
+                let var_names: Vec<String> = self
+                    .dataset
+                    .as_ref()
+                    .map(|d| d.variables.iter().map(|v| v.name.clone()).collect())
+                    .unwrap_or_default();
                 ests.push(SterEst {
                     m_id: m_num,
                     n_obs: reg.n_obs,
@@ -767,6 +798,7 @@ impl Interpreter {
                     base_outcome: reg.base_outcome,
                     offset_col: reg.offset_col,
                     offset_is_log: reg.offset_is_log,
+                    var_names,
                 });
                 last_fit_template = Some(reg);
             }
@@ -1085,11 +1117,11 @@ impl Interpreter {
             level,
         )?;
 
-        // Overall model F-test across non-constant, non-ancillary parameters
+        // Overall model F-test across active, non-constant, non-ancillary parameters
         let modeltest_idx: Vec<usize> = param_names
             .iter()
             .enumerate()
-            .filter(|(_, n)| *n != "_cons" && !n.starts_with('/') && !n.contains("cut"))
+            .filter(|(i, n)| !base_omitted[*i] && !is_excluded_from_modeltest(n))
             .map(|(i, _)| i)
             .collect();
         let wald = if !modeltest_idx.is_empty() {

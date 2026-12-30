@@ -973,3 +973,312 @@ test_that("Review 4 polish: stale mi_est_cache, flongsep m=0 persistence, predic
   expect_equal(mce_nums[1], mce_or_smokes, tolerance = 5e-3)
   expect_true(is.finite(mce_nums[5]) && is.finite(mce_nums[6]))
 })
+
+test_that("Review 5 audit: factor modeltest/df, sorted alignment, ster var remapping, xxxset, omit(i.), xeq/replace0, mi test, est restore, intreg stats, esample guards", {
+  # High 1: i.var base level omitted from model F-test and df/rvi summaries; taxcut kept; 2:_cons excluded
+  res_h1 <- run_manual_example(c(
+    "use mheart1s20, clear",
+    "mi estimate: logit attack i.smokes age bmi",
+    "display \"H1_F=\" e(F_mi)",
+    "display \"H1_DFM=\" e(df_m_mi)",
+    "display \"H1_P=\" e(p_mi)",
+    "display \"H1_DFMAX=\" e(df_max_mi)",
+    "display \"H1_DFAVG=\" e(df_avg_mi)",
+    "display \"H1_RVI=\" e(rvi_avg_mi)",
+    "gen taxcut = age * 0.1 + bmi * 0.05",
+    "mi estimate: regress attack taxcut age",
+    "display \"TC_DFM=\" e(df_m_mi)",
+    "use mheart3, clear",
+    "mi set mlong",
+    "mi register imputed marstatus",
+    "mi impute mlogit marstatus attack smokes age bmi female hsgrad, add(3) rseed(123)",
+    "mi estimate: mlogit marstatus age smokes, baseoutcome(1)",
+    "display \"ML_DFM=\" e(df_m_mi)",
+    "mi test age",
+    "display \"MT_DF=\" r(df)",
+    "display \"MT_F=\" r(F)",
+    "use mheart1s20, clear",
+    "mi estimate: logit attack i.smokes age",
+    "display \"H1_DFM_L=\" e(df_m_mi)",
+    "gen age2 = age",
+    "mi estimate: regress attack age age2",
+    "mi test age age2",
+    "display \"MT_DROP=\" r(drop)",
+    "display \"MT_DF2=\" r(df)"
+  ), data = c("mheart1s20", "mheart3"))
+  expect_equal(res_h1$status, 0L, info = res_h1$output)
+  expect_true(is.finite(manual_num(res_h1, "H1_F")) && manual_num(res_h1, "H1_F") > 0)
+  expect_equal(manual_num(res_h1, "H1_DFM"), 3, tolerance = 0)
+  expect_true(is.finite(manual_num(res_h1, "H1_P")) && manual_num(res_h1, "H1_P") < 0.05)
+  expect_true(manual_num(res_h1, "H1_DFMAX") < 1e9)
+  expect_true(manual_num(res_h1, "H1_DFAVG") < 1e9)
+  expect_true(is.finite(manual_num(res_h1, "H1_RVI")) && manual_num(res_h1, "H1_RVI") >= 0)
+  expect_equal(manual_num(res_h1, "TC_DFM"), 2, tolerance = 0)
+  expect_equal(manual_num(res_h1, "ML_DFM"), 4, tolerance = 0)
+  expect_equal(manual_num(res_h1, "MT_DF"), 2, tolerance = 0)
+  expect_true(is.finite(manual_num(res_h1, "MT_F")) && manual_num(res_h1, "MT_F") > 0)
+  expect_equal(manual_num(res_h1, "MT_DROP"), 1, tolerance = 0)
+  expect_equal(manual_num(res_h1, "MT_DF2"), 1, tolerance = 0)
+
+  # High 2: sorted mlong & flong datasets preserve m=0 vs m>0 alignment across mi convert wide
+  for (st in c("flong", "mlong")) {
+    res_sort <- run_manual_example(c(
+      "drop _all",
+      "input id x y",
+      "1 30 1",
+      "2 10 .",
+      "3 50 3",
+      "4 20 .",
+      "5 40 5",
+      "end",
+      paste("mi set", st),
+      "mi register imputed y",
+      "mi impute regress y x, add(2) rseed(99)",
+      "save orig_imp.dta, replace",
+      "sort x",
+      "mi convert wide, clear",
+      "save conv_sorted.dta, replace"
+    ))
+    expect_equal(res_sort$status, 0L, info = res_sort$output)
+    orig <- read_dta(file.path(res_sort$workdir, "orig_imp.dta"))
+    conv <- read_dta(file.path(res_sort$workdir, "conv_sorted.dta"))
+    for (uid in c(2, 4)) {
+      orig_m1 <- orig$y[orig$id == uid & orig$`_mi_m` == 1]
+      conv_m1 <- conv$`_1_y`[conv$id == uid]
+      expect_equal(as.numeric(conv_m1), as.numeric(orig_m1), tolerance = 1e-10)
+    }
+  }
+
+  # High 3: .ster variable remapping after mi convert shifts column positions; missing var -> rc 111
+  res_ster <- run_manual_example(c(
+    "drop _all",
+    "set obs 30",
+    "set seed 77",
+    "gen x = rnormal()",
+    "gen y = 2 + 1.5 * x + rnormal()",
+    "replace x = . in 1/5",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y, add(3) rseed(77)",
+    "mi passive: gen p = x * 2 + 1",
+    "mi estimate, saving(ster_shift, replace): regress y x p",
+    "mi predict yh_pre using ster_shift",
+    "mi convert mlong, clear",
+    "mi predict yh_post using ster_shift",
+    "mi predictnl yh_nl = predict(xb) using ster_shift",
+    "save shifted_out.dta, replace",
+    "drop p",
+    "capture mi predict yh_bad using ster_shift",
+    "display \"RC_MISS_VAR=\" _rc"
+  ))
+  expect_equal(res_ster$status, 0L, info = res_ster$output)
+  dsh <- read_dta(file.path(res_ster$workdir, "shifted_out.dta"))
+  m0sh <- dsh[dsh$`_mi_m` == 0, ]
+  expect_equal(as.numeric(m0sh$yh_post), as.numeric(m0sh$yh_pre), tolerance = 1e-10)
+  expect_equal(as.numeric(m0sh$yh_nl), as.numeric(m0sh$yh_pre), tolerance = 1e-10)
+  expect_manual_num_approx(res_ster, "RC_MISS_VAR", 111, tol = 0)
+
+  # Medium 1: re-running mi stset updates existing _t/_d on m=0 & m>0; mi tsset, clear removes chars (incl. flongsep)
+  res_xxx <- run_manual_example(c(
+    "drop _all",
+    "input id t d x",
+    "1 10 1 1.0",
+    "2 20 0 .",
+    "3 30 1 3.0",
+    "4 40 1 4.0",
+    "end",
+    "gen t2 = t / 2",
+    "mi set flong",
+    "mi register imputed x",
+    "mi set M = 2",
+    "mi stset t, failure(d==1)",
+    "mi stset t2, failure(d==0)",
+    "display \"T_M0=\" _t[1]",
+    "display \"T_M1=\" _t[5]",
+    "display \"D_M0=\" _d[1]",
+    "display \"D_M1=\" _d[5]",
+    "mi convert flongsep fs_ts, clear",
+    "mi tsset id",
+    "mi tsset, clear",
+    "use fs_ts, clear",
+    "display \"TSTVAR=[\" \"`_dta[_TStvar]'\" \"]\"",
+    "use _1_fs_ts, clear",
+    "display \"TSTVAR1=[\" \"`_dta[_TStvar]'\" \"]\"",
+    "use fs_ts, clear",
+    "mi erase fs_ts, clear"
+  ))
+  expect_equal(res_xxx$status, 0L, info = res_xxx$output)
+  expect_manual_num_approx(res_xxx, "T_M0", 5.0, tol = 1e-8)
+  expect_manual_num_approx(res_xxx, "T_M1", 5.0, tol = 1e-8)
+  expect_manual_num_approx(res_xxx, "D_M0", 0.0, tol = 0)
+  expect_manual_num_approx(res_xxx, "D_M1", 0.0, tol = 0)
+  expect_identical(manual_tag(res_xxx, "TSTVAR"), "[]")
+  expect_identical(manual_tag(res_xxx, "TSTVAR1"), "[]")
+
+  # Medium 2: empty sample rc 2000 for nbreg constant & var-limit truncreg; omit(i.marstatus) in chained
+  res_m2 <- run_manual_example(c(
+    "drop _all",
+    "input y x lo hi",
+    "1 1 0 10",
+    ". 2 0 10",
+    ". 3 0 10",
+    "end",
+    "mi set wide",
+    "mi register imputed y",
+    "capture mi impute nbreg y x if x > 1, add(1) dispersion(constant)",
+    "display \"RC_NB_EMPTY=\" _rc",
+    "capture mi impute truncreg y x if x > 1, add(1) ll(lo) ul(hi)",
+    "display \"RC_TR_EMPTY=\" _rc",
+    "use mheart3, clear",
+    "mi set wide",
+    "mi register imputed marstatus bmi",
+    "mi impute chained (mlogit) marstatus (regress, omit(i.marstatus)) bmi = attack age, dryrun"
+  ), data = "mheart3")
+  expect_equal(res_m2$status, 0L, info = res_m2$output)
+  expect_manual_num_approx(res_m2, "RC_NB_EMPTY", 2000, tol = 0)
+  expect_manual_num_approx(res_m2, "RC_TR_EMPTY", 2000, tol = 0)
+  bmi_line <- grep("bmi:\\s+regress", strsplit(res_m2$output, "\n", fixed = TRUE)[[1]], value = TRUE)
+  expect_true(length(bmi_line) >= 1, info = res_m2$output)
+  expect_false(any(grepl("marstatus", bmi_line)), info = paste(bmi_line, collapse = "\n"))
+
+  # Medium 3: mi xeq drop/rename/drop-if across wide, flong, mlong; mi replace0 guards & rollback
+  for (st in c("wide", "flong", "mlong")) {
+    res_xeq <- run_manual_example(c(
+      "drop _all",
+      "input id x y tmpvar",
+      "1 1 10 99",
+      "2 2 . 98",
+      "3 3 30 97",
+      "4 4 40 96",
+      "end",
+      paste("mi set", st),
+      "mi register imputed y",
+      "mi set M = 2",
+      "mi xeq: drop tmpvar",
+      "capture confirm variable tmpvar",
+      "display \"RC_DROP=\" _rc",
+      "mi xeq: rename x x_new",
+      "capture confirm variable x_new",
+      "display \"RC_REN=\" _rc",
+      "mi xeq: drop if id == 1",
+      "count",
+      "display \"N_AFTER=\" r(N)"
+    ))
+    expect_equal(res_xeq$status, 0L, info = res_xeq$output)
+    expect_true(manual_num(res_xeq, "RC_DROP") != 0, info = st)
+    expect_equal(manual_num(res_xeq, "RC_REN"), 0, tolerance = 0, info = st)
+    expect_true(manual_num(res_xeq, "N_AFTER") < ifelse(st == "wide", 4, ifelse(st == "flong", 12, 6)), info = st)
+  }
+
+  res_r0 <- run_manual_example(c(
+    "drop _all",
+    "input id y",
+    "1 10",
+    "2 20",
+    "end",
+    "save unset_u.dta, replace",
+    "drop _all",
+    "input id y",
+    "1 1",
+    "1 2",
+    "end",
+    "mi set flong",
+    "mi register imputed y",
+    "mi set M = 1",
+    "save dup_u.dta, replace",
+    "drop _all",
+    "input id y",
+    "1 99",
+    "2 88",
+    "end",
+    "capture mi replace0 using unset_u.dta, id(id)",
+    "display \"RC_R0_UNSET=\" _rc",
+    "display \"KEEP_Y1=\" y[1]",
+    "capture mi replace0 using dup_u.dta, id(id)",
+    "display \"RC_R0_DUP=\" _rc",
+    "display \"KEEP_Y2=\" y[2]"
+  ))
+  expect_equal(res_r0$status, 0L, info = res_r0$output)
+  expect_manual_num_approx(res_r0, "RC_R0_UNSET", 119, tol = 0)
+  expect_manual_num_approx(res_r0, "KEEP_Y1", 99, tol = 0)
+  expect_manual_num_approx(res_r0, "RC_R0_DUP", 459, tol = 0)
+  expect_manual_num_approx(res_r0, "KEEP_Y2", 88, tol = 0)
+
+  # Low 2: estimates store / restore preserves mi_est_cache for replay
+  res_er <- run_manual_example(c(
+    "drop _all",
+    "set obs 30",
+    "set seed 23",
+    "gen x = rnormal()",
+    "gen z = rnormal()",
+    "gen y = 1 + x + 0.5 * z + rnormal()",
+    "replace x = . in 1/4",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y z, add(3) rseed(23)",
+    "mi estimate: regress y x",
+    "estimates store m1",
+    "regress y z",
+    "estimates restore m1",
+    "capture mi estimate",
+    "display \"RC_EST_REPLAY=\" _rc"
+  ))
+  expect_equal(res_er$status, 0L, info = res_er$output)
+  expect_manual_num_approx(res_er, "RC_EST_REPLAY", 0, tol = 0)
+
+  # Low 3: intreg stats exclude hard missing .a from Complete and report accurate Imputed under force
+  res_is <- run_manual_example(c(
+    "drop _all",
+    "input ll ul x",
+    "1 1 1",
+    "2 2 2",
+    "3 3 3",
+    "4 4 4",
+    "5 5 5",
+    ".a .a 6",
+    "1 3 7",
+    ". . .",
+    "end",
+    "mi set wide",
+    "mi impute intreg ynew x, ll(ll) ul(ul) add(2) force rseed(12)",
+    "matrix NC = r(N_complete)",
+    "matrix NINC = r(N_incomplete)",
+    "matrix NIMP = r(N_imputed)",
+    "display \"IR_NC=\" NC[1,1]",
+    "display \"IR_NINC=\" NINC[1,1]",
+    "display \"IR_NIMP=\" NIMP[1,1]"
+  ))
+  expect_equal(res_is$status, 0L, info = res_is$output)
+  expect_equal(manual_num(res_is, "IR_NC"), 5, tolerance = 0)
+  expect_equal(manual_num(res_is, "IR_NINC"), 2, tolerance = 0)
+  expect_equal(manual_num(res_is, "IR_NIMP"), 1, tolerance = 0)
+
+  # Low 4: esample() guards in mi predict and mi predictnl
+  res_esg <- run_manual_example(c(
+    "drop _all",
+    "set obs 20",
+    "set seed 61",
+    "gen x = rnormal()",
+    "gen y = 1 + x + rnormal()",
+    "replace x = . in 1/3",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y, add(2) rseed(61)",
+    "mi estimate, saving(esg_s, replace): regress y x",
+    "capture mi predict p1 using esg_s, esample(x)",
+    "display \"RC_P_IMP=\" _rc",
+    "capture mi predictnl p2 = predict(xb) using esg_s, esample(x)",
+    "display \"RC_NL_IMP=\" _rc",
+    "mi convert mlong, clear",
+    "gen es_ok = 1",
+    "capture mi predict p3 using esg_s, esample(es_ok)",
+    "display \"RC_P_MLONG=\" _rc",
+    "capture mi predictnl p4 = predict(xb) using esg_s, esample(es_ok)",
+    "display \"RC_NL_MLONG=\" _rc"
+  ))
+  expect_equal(res_esg$status, 0L, info = res_esg$output)
+  expect_manual_num_approx(res_esg, "RC_P_IMP", 198, tol = 0)
+  expect_manual_num_approx(res_esg, "RC_NL_IMP", 198, tol = 0)
+  expect_manual_num_approx(res_esg, "RC_P_MLONG", 198, tol = 0)
+  expect_manual_num_approx(res_esg, "RC_NL_MLONG", 198, tol = 0)
+})

@@ -336,13 +336,48 @@ impl Interpreter {
         if m_num == 0 {
             return self.extract_mi_m0_dataset();
         }
+        let build_m0_order = |ds: &Dataset| -> HashMap<i64, usize> {
+            let mut order = HashMap::new();
+            let Some(id_col) = ds.variable_index("_mi_id") else {
+                return order;
+            };
+            let m_col_opt = ds.variable_index("_mi_m");
+            let mut pos = 0usize;
+            for r in &ds.rows {
+                if let Some(mc) = m_col_opt {
+                    if r[mc].as_number().unwrap_or(-1.0) != 0.0 {
+                        continue;
+                    }
+                }
+                if let Some(id_v) = r[id_col].as_number() {
+                    order.insert(id_v.round() as i64, pos);
+                    pos += 1;
+                }
+            }
+            order
+        };
         if let Some(MiStyle::Flongsep(ref name)) = self.mi.style {
             let mut sub = self.read_flongsep_sub(name, m_num)?;
             if let Some(id_col) = sub.variable_index("_mi_id") {
+                let m0_order = self
+                    .dataset
+                    .as_ref()
+                    .map(build_m0_order)
+                    .unwrap_or_default();
                 sub.rows.sort_by(|a, b| {
-                    let ka = a[id_col].as_number().unwrap_or(f64::INFINITY);
-                    let kb = b[id_col].as_number().unwrap_or(f64::INFINITY);
-                    ka.total_cmp(&kb)
+                    let fa = a[id_col].as_number().unwrap_or(f64::INFINITY);
+                    let fb = b[id_col].as_number().unwrap_or(f64::INFINITY);
+                    let ka = if fa.is_finite() {
+                        m0_order.get(&(fa.round() as i64)).copied().unwrap_or(usize::MAX)
+                    } else {
+                        usize::MAX
+                    };
+                    let kb = if fb.is_finite() {
+                        m0_order.get(&(fb.round() as i64)).copied().unwrap_or(usize::MAX)
+                    } else {
+                        usize::MAX
+                    };
+                    ka.cmp(&kb).then_with(|| fa.total_cmp(&fb))
                 });
             }
             return Ok(sub);
@@ -371,10 +406,21 @@ impl Interpreter {
                 }
             }
             if let Some(id_col) = ds.variable_index("_mi_id") {
+                let m0_order = build_m0_order(ds);
                 m_rows.sort_by(|a, b| {
-                    let ka = a[id_col].as_number().unwrap_or(f64::INFINITY);
-                    let kb = b[id_col].as_number().unwrap_or(f64::INFINITY);
-                    ka.total_cmp(&kb)
+                    let fa = a[id_col].as_number().unwrap_or(f64::INFINITY);
+                    let fb = b[id_col].as_number().unwrap_or(f64::INFINITY);
+                    let ka = if fa.is_finite() {
+                        m0_order.get(&(fa.round() as i64)).copied().unwrap_or(usize::MAX)
+                    } else {
+                        usize::MAX
+                    };
+                    let kb = if fb.is_finite() {
+                        m0_order.get(&(fb.round() as i64)).copied().unwrap_or(usize::MAX)
+                    } else {
+                        usize::MAX
+                    };
+                    ka.cmp(&kb).then_with(|| fa.total_cmp(&fb))
                 });
             }
             let mut out = ds.clone();

@@ -302,6 +302,7 @@ pub(super) struct StoredEclass {
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
+    pub(super) mi_est_cache: Option<crate::mi::rubin::MiEstCache>,
 }
 
 #[derive(Debug, Clone)]

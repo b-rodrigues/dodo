@@ -299,6 +299,13 @@ pub fn rubin_combine(
         let u_j = w_mi[j][j];
         let b_j = b_var_mi[j][j];
         let t_j = v_mi[j][j];
+        if b_mi[j].abs() <= 1e-30 && u_j.abs() <= 1e-30 && b_j.abs() <= 1e-30 {
+            rvi_mi[j] = 0.0;
+            df_mi[j] = 0.0;
+            fmi_mi[j] = 0.0;
+            re_mi[j] = 1.0;
+            continue;
+        }
         let r = if u_j > 1e-30 { infl * b_j / u_j } else { 0.0 };
         rvi_mi[j] = r;
 

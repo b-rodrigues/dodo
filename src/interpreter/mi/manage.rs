@@ -1929,175 +1929,208 @@ impl Interpreter {
         Self::strip_mi_vars_and_chars(&mut new_m0);
 
         // Load original MI dataset from disk
-        let orig_ds = Dataset::from_dta(&path)?;
-        let saved_mi = self.mi.clone();
-        self.hydrate_mi_from_characteristics(&orig_ds);
-        let orig_style = self.mi.style.clone().unwrap_or(MiStyle::Wide);
-        let orig_m = self.detect_mi_m_count();
         let saved_cur = self.dataset.clone();
-        self.dataset = Some(orig_ds);
-        let orig_m0 = self.extract_mi_m0_dataset()?;
-        let mut completed = Vec::with_capacity(orig_m);
-        for m in 1..=orig_m {
-            completed.push(self.build_completed_dataset(m)?);
-        }
-        let _ = saved_cur;
-        let _ = saved_mi;
-
-        let key_of = |ds: &Dataset, r: usize| -> Result<String, String> {
-            let mut parts = Vec::with_capacity(id_vars.len());
-            for v in &id_vars {
-                let c = ds.column_index(v)?;
-                parts.push(format!("{:?}", ds.rows[r][c]));
+        let saved_mi = self.mi.clone();
+        let res: Result<(), String> = (|| {
+            let orig_ds = Dataset::from_dta(&path)?;
+            self.hydrate_mi_from_characteristics(&orig_ds);
+            let orig_style = self
+                .mi
+                .style
+                .clone()
+                .ok_or_else(|| rc_err(119, "using data not mi set"))?;
+            let orig_m = self.detect_mi_m_count();
+            self.dataset = Some(orig_ds);
+            let orig_m0 = self.extract_mi_m0_dataset()?;
+            let mut completed = Vec::with_capacity(orig_m);
+            for m in 1..=orig_m {
+                completed.push(self.build_completed_dataset(m)?);
             }
-            Ok(parts.join("\x1f"))
-        };
 
-        // Map original m=0 id -> row index
-        let mut orig_map: HashMap<String, usize> = HashMap::new();
-        for r in 0..orig_m0.row_count() {
-            orig_map.insert(key_of(&orig_m0, r)?, r);
-        }
+            let key_of = |ds: &Dataset, r: usize| -> Result<String, String> {
+                let mut parts = Vec::with_capacity(id_vars.len());
+                for v in &id_vars {
+                    let c = ds.column_index(v)?;
+                    parts.push(format!("{:?}", ds.rows[r][c]));
+                }
+                Ok(parts.join("\x1f"))
+            };
 
-        // Build new completed datasets aligned to new_m0
-        let n_new = new_m0.row_count();
-        let mut new_completed: Vec<Dataset> = Vec::with_capacity(orig_m);
-        for comp in &completed {
-            let mut nc = new_m0.clone();
+            // Map original m=0 id -> row index (reject duplicates)
+            let mut orig_map: HashMap<String, usize> = HashMap::new();
+            for r in 0..orig_m0.row_count() {
+                let k = key_of(&orig_m0, r)?;
+                if orig_map.insert(k, r).is_some() {
+                    return Err(rc_err(
+                        459,
+                        "id variables do not uniquely identify observations in using data",
+                    ));
+                }
+            }
+            // Reject duplicate id keys in master (new_m0)
+            let n_new = new_m0.row_count();
+            let mut new_keys = Vec::with_capacity(n_new);
+            let mut seen_new = std::collections::HashSet::with_capacity(n_new);
             for nr in 0..n_new {
                 let k = key_of(&new_m0, nr)?;
-                if let Some(&or) = orig_map.get(&k) {
-                    if or < comp.row_count() {
-                        for v in &self.mi.imputed_vars {
-                            if let (Some(dc), Some(sc), Some(oc)) = (
-                                nc.variable_index(v),
-                                comp.variable_index(v),
-                                new_m0.variable_index(v),
-                            ) {
-                                if is_soft_missing(&new_m0.rows[nr][oc]) {
+                if !seen_new.insert(k.clone()) {
+                    return Err(rc_err(
+                        459,
+                        "id variables do not uniquely identify observations in master data",
+                    ));
+                }
+                new_keys.push(k);
+            }
+
+            // Build new completed datasets aligned to new_m0
+            let mut new_completed: Vec<Dataset> = Vec::with_capacity(orig_m);
+            for comp in &completed {
+                let mut nc = new_m0.clone();
+                for nr in 0..n_new {
+                    if let Some(&or) = orig_map.get(&new_keys[nr]) {
+                        if or < comp.row_count() {
+                            for v in &self.mi.imputed_vars {
+                                if let (Some(dc), Some(sc), Some(oc)) = (
+                                    nc.variable_index(v),
+                                    comp.variable_index(v),
+                                    new_m0.variable_index(v),
+                                ) {
+                                    if is_soft_missing(&new_m0.rows[nr][oc]) {
+                                        nc.rows[nr][dc] = comp.rows[or][sc].clone();
+                                    }
+                                }
+                            }
+                            for v in &self.mi.passive_vars {
+                                if let (Some(dc), Some(sc)) =
+                                    (nc.variable_index(v), comp.variable_index(v))
+                                {
                                     nc.rows[nr][dc] = comp.rows[or][sc].clone();
                                 }
                             }
                         }
-                        for v in &self.mi.passive_vars {
-                            if let (Some(dc), Some(sc)) =
-                                (nc.variable_index(v), comp.variable_index(v))
-                            {
-                                nc.rows[nr][dc] = comp.rows[or][sc].clone();
-                            }
-                        }
                     }
                 }
+                new_completed.push(nc);
             }
-            new_completed.push(nc);
-        }
 
-        // Filter registered vars to those still in new_m0
-        self.mi
-            .imputed_vars
-            .retain(|v| new_m0.variable_index(v).is_some());
-        self.mi
-            .passive_vars
-            .retain(|v| new_m0.variable_index(v).is_some());
-        self.mi
-            .regular_vars
-            .retain(|v| new_m0.variable_index(v).is_some());
+            // Filter registered vars to those still in new_m0
+            self.mi
+                .imputed_vars
+                .retain(|v| new_m0.variable_index(v).is_some());
+            self.mi
+                .passive_vars
+                .retain(|v| new_m0.variable_index(v).is_some());
+            self.mi
+                .regular_vars
+                .retain(|v| new_m0.variable_index(v).is_some());
 
-        // Reconstruct in original style
-        let imp_cols: Vec<usize> = self
-            .mi
-            .imputed_vars
-            .iter()
-            .filter_map(|v| new_m0.variable_index(v))
-            .collect();
-        let miss_flags: Vec<Cell> = new_m0
-            .rows
-            .iter()
-            .map(|r| {
-                Cell::Number(if is_ds_row_incomplete(&new_m0, r, &imp_cols) {
-                    1.0
-                } else {
-                    0.0
+            // Reconstruct in original style
+            let imp_cols: Vec<usize> = self
+                .mi
+                .imputed_vars
+                .iter()
+                .filter_map(|v| new_m0.variable_index(v))
+                .collect();
+            let miss_flags: Vec<Cell> = new_m0
+                .rows
+                .iter()
+                .map(|r| {
+                    Cell::Number(if is_ds_row_incomplete(&new_m0, r, &imp_cols) {
+                        1.0
+                    } else {
+                        0.0
+                    })
                 })
-            })
-            .collect();
-        let mut imp_pas = self.mi.imputed_vars.clone();
-        for v in &self.mi.passive_vars {
-            if !imp_pas.contains(v) {
-                imp_pas.push(v.clone());
-            }
-        }
-
-        match orig_style {
-            MiStyle::Wide => {
-                new_m0.add_variable("_mi_miss".to_string(), VariableType::Byte, miss_flags)?;
-                for (m_idx, comp) in new_completed.iter().enumerate() {
-                    let m_num = m_idx + 1;
-                    for vname in &imp_pas {
-                        if let Some(c) = comp.variable_index(vname) {
-                            let stype = comp.variables[c].storage_type;
-                            let vals: Vec<Cell> = comp.rows.iter().map(|r| r[c].clone()).collect();
-                            new_m0.add_variable(format!("_{m_num}_{vname}"), stype, vals)?;
-                        }
-                    }
+                .collect();
+            let mut imp_pas = self.mi.imputed_vars.clone();
+            for v in &self.mi.passive_vars {
+                if !imp_pas.contains(v) {
+                    imp_pas.push(v.clone());
                 }
-                self.dataset = Some(new_m0);
-                self.mi.style = Some(MiStyle::Wide);
             }
-            MiStyle::Flong | MiStyle::Mlong => {
-                let is_mlong = orig_style == MiStyle::Mlong;
-                new_m0.add_variable(
-                    "_mi_miss".to_string(),
-                    VariableType::Byte,
-                    miss_flags.clone(),
-                )?;
-                new_m0.add_variable(
-                    "_mi_m".to_string(),
-                    VariableType::Long,
-                    vec![Cell::Number(0.0); n_new],
-                )?;
-                let ids: Vec<Cell> = (1..=n_new).map(|i| Cell::Number(i as f64)).collect();
-                new_m0.add_variable("_mi_id".to_string(), VariableType::Long, ids)?;
-                let m_col = new_m0.column_index("_mi_m")?;
-                let id_col = new_m0.column_index("_mi_id")?;
-                let miss_col = new_m0.column_index("_mi_miss")?;
-                let base_vars: Vec<String> =
-                    new_m0.variables.iter().map(|v| v.name.clone()).collect();
-                for (m_idx, comp) in new_completed.iter().enumerate() {
-                    let m_num = m_idx + 1;
-                    for (r_idx, mf) in miss_flags.iter().enumerate() {
-                        if is_mlong && mf.as_number().unwrap_or(0.0) == 0.0 {
-                            continue;
-                        }
-                        let mut row = vec![Cell::Missing; base_vars.len()];
-                        for (dc, vn) in base_vars.iter().enumerate() {
-                            if let Some(sc) = comp.variable_index(vn) {
-                                row[dc] = comp.rows[r_idx][sc].clone();
+
+            match orig_style {
+                MiStyle::Wide => {
+                    new_m0.add_variable("_mi_miss".to_string(), VariableType::Byte, miss_flags)?;
+                    for (m_idx, comp) in new_completed.iter().enumerate() {
+                        let m_num = m_idx + 1;
+                        for vname in &imp_pas {
+                            if let Some(c) = comp.variable_index(vname) {
+                                let stype = comp.variables[c].storage_type;
+                                let vals: Vec<Cell> =
+                                    comp.rows.iter().map(|r| r[c].clone()).collect();
+                                new_m0.add_variable(format!("_{m_num}_{vname}"), stype, vals)?;
                             }
                         }
-                        row[m_col] = Cell::Number(m_num as f64);
-                        row[id_col] = Cell::Number((r_idx + 1) as f64);
-                        row[miss_col] = Cell::Missing;
-                        new_m0.rows.push(row);
                     }
+                    self.dataset = Some(new_m0);
+                    self.mi.style = Some(MiStyle::Wide);
+                    self.mi.m_count = orig_m;
+                    self.touch_mi_update();
                 }
-                self.dataset = Some(new_m0);
-                self.mi.style = Some(orig_style);
-            }
-            MiStyle::Flongsep(ref name) => {
-                new_m0.add_variable("_mi_miss".to_string(), VariableType::Byte, miss_flags)?;
-                let ids: Vec<Cell> = (1..=n_new).map(|i| Cell::Number(i as f64)).collect();
-                new_m0.add_variable("_mi_id".to_string(), VariableType::Long, ids)?;
-                for (m_idx, comp) in new_completed.into_iter().enumerate() {
-                    self.write_flongsep_sub(name, m_idx + 1, comp)?;
+                MiStyle::Flong | MiStyle::Mlong => {
+                    let is_mlong = orig_style == MiStyle::Mlong;
+                    new_m0.add_variable(
+                        "_mi_miss".to_string(),
+                        VariableType::Byte,
+                        miss_flags.clone(),
+                    )?;
+                    new_m0.add_variable(
+                        "_mi_m".to_string(),
+                        VariableType::Long,
+                        vec![Cell::Number(0.0); n_new],
+                    )?;
+                    let ids: Vec<Cell> = (1..=n_new).map(|i| Cell::Number(i as f64)).collect();
+                    new_m0.add_variable("_mi_id".to_string(), VariableType::Long, ids)?;
+                    let m_col = new_m0.column_index("_mi_m")?;
+                    let id_col = new_m0.column_index("_mi_id")?;
+                    let miss_col = new_m0.column_index("_mi_miss")?;
+                    let base_vars: Vec<String> =
+                        new_m0.variables.iter().map(|v| v.name.clone()).collect();
+                    for (m_idx, comp) in new_completed.iter().enumerate() {
+                        let m_num = m_idx + 1;
+                        for (r_idx, mf) in miss_flags.iter().enumerate() {
+                            if is_mlong && mf.as_number().unwrap_or(0.0) == 0.0 {
+                                continue;
+                            }
+                            let mut row = vec![Cell::Missing; base_vars.len()];
+                            for (dc, vn) in base_vars.iter().enumerate() {
+                                if let Some(sc) = comp.variable_index(vn) {
+                                    row[dc] = comp.rows[r_idx][sc].clone();
+                                }
+                            }
+                            row[m_col] = Cell::Number(m_num as f64);
+                            row[id_col] = Cell::Number((r_idx + 1) as f64);
+                            row[miss_col] = Cell::Missing;
+                            new_m0.rows.push(row);
+                        }
+                    }
+                    self.dataset = Some(new_m0);
+                    self.mi.style = Some(orig_style);
+                    self.mi.m_count = orig_m;
+                    self.touch_mi_update();
                 }
-                self.dataset = Some(new_m0);
-                self.mi.style = Some(MiStyle::Flongsep(name.clone()));
-                self.save_flongsep_m0(name)?;
+                MiStyle::Flongsep(ref name) => {
+                    new_m0.add_variable("_mi_miss".to_string(), VariableType::Byte, miss_flags)?;
+                    let ids: Vec<Cell> = (1..=n_new).map(|i| Cell::Number(i as f64)).collect();
+                    new_m0.add_variable("_mi_id".to_string(), VariableType::Long, ids)?;
+                    for (m_idx, comp) in new_completed.into_iter().enumerate() {
+                        self.write_flongsep_sub(name, m_idx + 1, comp)?;
+                    }
+                    self.dataset = Some(new_m0);
+                    self.mi.style = Some(MiStyle::Flongsep(name.clone()));
+                    self.mi.m_count = orig_m;
+                    self.touch_mi_update();
+                    self.save_flongsep_m0(name)?;
+                }
             }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            self.dataset = saved_cur;
+            self.mi = saved_mi;
+            return Err(e);
         }
-        self.mi.m_count = orig_m;
-        self.touch_mi_update();
         let _ = quiet;
         Ok(())
     }
@@ -2320,12 +2353,22 @@ impl Interpreter {
         let saved_ds = self.dataset.clone();
         let saved_mi = self.mi.clone();
         let mut modified_ds: Vec<(usize, Dataset)> = Vec::new();
+        let mut before_vars_m0: Option<Vec<String>> = None;
         let mut any_changed = false;
         for m_num in m_list {
             self.dataset = saved_ds.clone();
             self.mi = saved_mi.clone();
             let ds_m = self.build_completed_dataset(m_num)?;
             let before_vars: Vec<String> = ds_m.variables.iter().map(|v| v.name.clone()).collect();
+            if m_num == 0 {
+                before_vars_m0 = Some(
+                    ds_m.variables
+                        .iter()
+                        .filter(|v| !is_mi_system_var(&v.name) && !is_wide_imp_var(&v.name))
+                        .map(|v| v.name.clone())
+                        .collect(),
+                );
+            }
             let before_rows = ds_m.rows.clone();
             self.dataset = Some(ds_m);
             if !quiet {
@@ -2377,6 +2420,35 @@ impl Interpreter {
             }
             MiStyle::Wide => {
                 let mut ds = saved_ds.unwrap();
+                // Handle dropped variables and row count changes when m=0 ran
+                if let Some((_, m0_upd)) = modified_ds.iter().find(|(m, _)| *m == 0) {
+                    if let Some(ref bvars) = before_vars_m0 {
+                        let dropped_vars: Vec<String> = bvars
+                            .iter()
+                            .filter(|v| m0_upd.variable_index(v).is_none())
+                            .cloned()
+                            .collect();
+                        for dv in &dropped_vars {
+                            let _ = ds.drop_variable(dv);
+                            let wide_drops: Vec<String> = ds
+                                .variables
+                                .iter()
+                                .filter(|v| parse_wide_var(&v.name).is_some_and(|(_, b)| b == dv))
+                                .map(|v| v.name.clone())
+                                .collect();
+                            for wd in wide_drops {
+                                let _ = ds.drop_variable(&wd);
+                            }
+                            self.mi.imputed_vars.retain(|v| v != dv);
+                            self.mi.passive_vars.retain(|v| v != dv);
+                            self.mi.regular_vars.retain(|v| v != dv);
+                        }
+                    }
+                    if m0_upd.row_count() != ds.row_count() {
+                        let ncols = ds.variables.len();
+                        ds.rows = vec![vec![Cell::Missing; ncols]; m0_upd.row_count()];
+                    }
+                }
                 for (m_num, upd) in modified_ds {
                     if m_num == 0 {
                         // Sync modified/added non-MI variables into m=0
@@ -2385,12 +2457,19 @@ impl Interpreter {
                                 continue;
                             }
                             if let Some(dc) = ds.variable_index(&uv.name) {
+                                ds.variables[dc].storage_type = uv.storage_type;
                                 for r in 0..ds.row_count().min(upd.row_count()) {
                                     ds.rows[r][dc] = upd.rows[r][uc].clone();
                                 }
                             } else {
-                                let vals: Vec<Cell> =
-                                    upd.rows.iter().map(|r| r[uc].clone()).collect();
+                                let vals: Vec<Cell> = (0..ds.row_count())
+                                    .map(|r| {
+                                        upd.rows
+                                            .get(r)
+                                            .map(|rw| rw[uc].clone())
+                                            .unwrap_or(Cell::Missing)
+                                    })
+                                    .collect();
                                 ds.add_variable(uv.name.clone(), uv.storage_type, vals)?;
                             }
                         }
@@ -2412,21 +2491,59 @@ impl Interpreter {
                         }
                     }
                 }
+                if let Some(miss_col) = ds.variable_index("_mi_miss") {
+                    let imp_cols: Vec<usize> = self
+                        .mi
+                        .imputed_vars
+                        .iter()
+                        .filter_map(|v| ds.variable_index(v))
+                        .collect();
+                    for r in 0..ds.row_count() {
+                        let is_inc = is_ds_row_incomplete(&ds, &ds.rows[r], &imp_cols);
+                        ds.rows[r][miss_col] = Cell::Number(if is_inc { 1.0 } else { 0.0 });
+                    }
+                }
                 self.dataset = Some(ds);
                 self.touch_mi_update();
             }
             MiStyle::Flong | MiStyle::Mlong => {
+                let is_mlong = style == MiStyle::Mlong;
                 let mut ds = saved_ds.unwrap();
+                if let Some((_, m0_upd)) = modified_ds.iter().find(|(m, _)| *m == 0) {
+                    if let Some(ref bvars) = before_vars_m0 {
+                        let dropped_vars: Vec<String> = bvars
+                            .iter()
+                            .filter(|v| m0_upd.variable_index(v).is_none())
+                            .cloned()
+                            .collect();
+                        for dv in &dropped_vars {
+                            let _ = ds.drop_variable(dv);
+                            self.mi.imputed_vars.retain(|v| v != dv);
+                            self.mi.passive_vars.retain(|v| v != dv);
+                            self.mi.regular_vars.retain(|v| v != dv);
+                        }
+                    }
+                }
                 let m_col = ds.column_index("_mi_m")?;
                 let id_col = ds.column_index("_mi_id")?;
+                let miss_col_opt = ds.variable_index("_mi_miss");
+                let mut next_id = ds
+                    .rows
+                    .iter()
+                    .filter_map(|r| r[id_col].as_number())
+                    .fold(0.0_f64, f64::max)
+                    .round() as i64
+                    + 1;
                 for (m_num, upd) in modified_ds {
                     let Some(uid_col) = upd.variable_index("_mi_id") else {
                         continue;
                     };
                     let mut upd_by_id: HashMap<i64, usize> = HashMap::new();
                     for r in 0..upd.row_count() {
-                        let id = upd.rows[r][uid_col].as_number().unwrap_or(0.0).round() as i64;
-                        upd_by_id.insert(id, r);
+                        if let Some(id_v) = upd.rows[r][uid_col].as_number() {
+                            let id = id_v.round() as i64;
+                            upd_by_id.insert(id, r);
+                        }
                     }
                     // Add any newly created variables
                     for uv in &upd.variables {
@@ -2441,6 +2558,17 @@ impl Interpreter {
                             )?;
                         }
                     }
+                    // Remove rows for m_num that were dropped in upd
+                    ds.rows.retain(|row| {
+                        let mv = row[m_col].as_number().unwrap_or(0.0).round() as usize;
+                        if mv != m_num {
+                            return true;
+                        }
+                        let id = row[id_col].as_number().unwrap_or(0.0).round() as i64;
+                        upd_by_id.contains_key(&id)
+                    });
+                    // Update surviving matching rows
+                    let mut present_ids = std::collections::HashSet::new();
                     for r in 0..ds.row_count() {
                         let mv = ds.rows[r][m_col].as_number().unwrap_or(0.0).round() as usize;
                         if mv != m_num {
@@ -2450,6 +2578,7 @@ impl Interpreter {
                         let Some(&ur) = upd_by_id.get(&id) else {
                             continue;
                         };
+                        present_ids.insert(id);
                         for (uc, uv) in upd.variables.iter().enumerate() {
                             if is_mi_system_var(&uv.name) {
                                 continue;
@@ -2458,6 +2587,58 @@ impl Interpreter {
                                 ds.rows[r][dc] = upd.rows[ur][uc].clone();
                             }
                         }
+                    }
+                    // Append newly added rows (e.g., from expand / set obs)
+                    let imp_cols_ds: Vec<usize> = self
+                        .mi
+                        .imputed_vars
+                        .iter()
+                        .filter_map(|v| ds.variable_index(v))
+                        .collect();
+                    let umiss_col_opt = upd.variable_index("_mi_miss");
+                    for ur in 0..upd.row_count() {
+                        let raw_id = upd.rows[ur][uid_col].as_number().map(|v| v.round() as i64);
+                        if let Some(rid) = raw_id {
+                            if present_ids.contains(&rid) {
+                                continue;
+                            }
+                        }
+                        if is_mlong && m_num > 0 {
+                            if let Some(umc) = umiss_col_opt {
+                                if upd.rows[ur][umc].as_number().unwrap_or(-1.0) == 0.0 {
+                                    continue;
+                                }
+                            }
+                        }
+                        let assign_id = raw_id.unwrap_or_else(|| {
+                            let id = next_id;
+                            next_id += 1;
+                            id
+                        });
+                        let mut new_row = vec![Cell::Missing; ds.variables.len()];
+                        for (uc, uv) in upd.variables.iter().enumerate() {
+                            if is_mi_system_var(&uv.name) {
+                                continue;
+                            }
+                            if let Some(dc) = ds.variable_index(&uv.name) {
+                                new_row[dc] = upd.rows[ur][uc].clone();
+                            }
+                        }
+                        new_row[m_col] = Cell::Number(m_num as f64);
+                        new_row[id_col] = Cell::Number(assign_id as f64);
+                        if let Some(mc) = miss_col_opt {
+                            new_row[mc] = if m_num == 0 {
+                                Cell::Number(if is_ds_row_incomplete(&ds, &new_row, &imp_cols_ds) {
+                                    1.0
+                                } else {
+                                    0.0
+                                })
+                            } else {
+                                Cell::Missing
+                            };
+                        }
+                        ds.rows.push(new_row);
+                        present_ids.insert(assign_id);
                     }
                 }
                 self.dataset = Some(ds);
@@ -2482,7 +2663,7 @@ impl Interpreter {
         };
         let saved_ds = self.dataset.clone();
         let m0 = self.extract_mi_m0_dataset()?;
-        let before_vars: Vec<String> = m0.variables.iter().map(|v| v.name.clone()).collect();
+        let before_m0 = m0.clone();
         self.dataset = Some(m0);
         let res = self.exec_command(&full_cmd, quiet);
         if let Err(e) = res {
@@ -2490,27 +2671,74 @@ impl Interpreter {
             return Err(e);
         }
         let updated_m0 = self.dataset.take().unwrap();
-        let new_vars: Vec<String> = updated_m0
+        let dropped_vars: Vec<String> = before_m0
             .variables
             .iter()
-            .filter(|v| !before_vars.contains(&v.name))
+            .filter(|v| {
+                !is_mi_system_var(&v.name)
+                    && !is_wide_imp_var(&v.name)
+                    && updated_m0.variable_index(&v.name).is_none()
+            })
             .map(|v| v.name.clone())
             .collect();
-        // Copy dataset characteristics set by XXXset back onto the MI dataset (and flongsep subfiles)
+        let changed_vars: Vec<String> = updated_m0
+            .variables
+            .iter()
+            .enumerate()
+            .filter(|(uc, v)| {
+                if is_mi_system_var(&v.name) || is_wide_imp_var(&v.name) {
+                    return false;
+                }
+                let Some(bc) = before_m0.variable_index(&v.name) else {
+                    return true;
+                };
+                if before_m0.variables[bc].storage_type != v.storage_type
+                    || before_m0.row_count() != updated_m0.row_count()
+                {
+                    return true;
+                }
+                (0..updated_m0.row_count())
+                    .any(|r| !cells_equal(&before_m0.rows[r][bc], &updated_m0.rows[r][*uc]))
+            })
+            .map(|(_, v)| v.name.clone())
+            .collect();
+        // Replace non-_mi_ dataset characteristics cleanly so cleared settings are removed
         let mut ds = saved_ds.unwrap();
+        ds.characteristics
+            .retain(|ch| ch.name().starts_with("_mi_"));
         for ch in &updated_m0.characteristics {
             if !ch.name().starts_with("_mi_") {
                 let _ = ds.set_characteristic(ch.target().clone(), ch.name(), ch.value());
             }
         }
-        // Copy any newly created set-command variables (e.g. _st, _d, _t, _t0 from stset) into m=0..M
-        for nv in &new_vars {
-            let mc = updated_m0.column_index(nv)?;
-            let stype = updated_m0.variables[mc].storage_type;
-            if ds.variable_index(nv).is_none() {
-                ds.add_variable(nv.clone(), stype, vec![Cell::Missing; ds.row_count()])?;
+        // Drop variables removed by XXXset (e.g., _st, _d, _t, _t0 from stset, clear)
+        for dv in &dropped_vars {
+            let _ = ds.drop_variable(dv);
+            if matches!(style, MiStyle::Wide) {
+                let wide_drops: Vec<String> = ds
+                    .variables
+                    .iter()
+                    .filter(|v| parse_wide_var(&v.name).is_some_and(|(_, b)| b == dv))
+                    .map(|v| v.name.clone())
+                    .collect();
+                for wd in wide_drops {
+                    let _ = ds.drop_variable(&wd);
+                }
             }
-            let dc = ds.column_index(nv)?;
+            self.mi.imputed_vars.retain(|v| v != dv);
+            self.mi.passive_vars.retain(|v| v != dv);
+            self.mi.regular_vars.retain(|v| v != dv);
+        }
+        // Copy any newly created or modified set-command variables (e.g. _st, _d, _t, _t0) into m=0..M
+        for cv in &changed_vars {
+            let mc = updated_m0.column_index(cv)?;
+            let stype = updated_m0.variables[mc].storage_type;
+            if let Some(dc) = ds.variable_index(cv) {
+                ds.variables[dc].storage_type = stype;
+            } else {
+                ds.add_variable(cv.clone(), stype, vec![Cell::Missing; ds.row_count()])?;
+            }
+            let dc = ds.column_index(cv)?;
             if let Some(m_col) = ds.variable_index("_mi_m") {
                 if let Some(id_col) = ds.variable_index("_mi_id") {
                     let m0_id = updated_m0.column_index("_mi_id")?;
@@ -2535,29 +2763,54 @@ impl Interpreter {
                 }
             }
         }
-        // Also propagate characteristics and new vars to flongsep subfiles
+        // Also propagate characteristics, dropped vars, and changed vars (by _mi_id) to flongsep subfiles
         if let MiStyle::Flongsep(ref name) = style {
+            let m0_id_opt = updated_m0.variable_index("_mi_id");
+            let mut m0_id_map = HashMap::new();
+            if let Some(m0_id) = m0_id_opt {
+                for r in 0..updated_m0.row_count() {
+                    if let Some(v) = updated_m0.rows[r][m0_id].as_number() {
+                        m0_id_map.insert(v.round() as i64, r);
+                    }
+                }
+            }
             for m in 1..=total_m {
                 let mut sub = self.read_flongsep_sub(name, m)?;
+                sub.characteristics
+                    .retain(|ch| ch.name().starts_with("_mi_"));
                 for ch in &updated_m0.characteristics {
                     if !ch.name().starts_with("_mi_") {
                         let _ = sub.set_characteristic(ch.target().clone(), ch.name(), ch.value());
                     }
                 }
-                for nv in &new_vars {
-                    let mc = updated_m0.column_index(nv)?;
+                for dv in &dropped_vars {
+                    let _ = sub.drop_variable(dv);
+                }
+                let sub_id_opt = sub.variable_index("_mi_id");
+                for cv in &changed_vars {
+                    let mc = updated_m0.column_index(cv)?;
                     let stype = updated_m0.variables[mc].storage_type;
-                    if sub.variable_index(nv).is_none() {
-                        let vals: Vec<Cell> = (0..sub.row_count())
-                            .map(|r| {
-                                updated_m0
-                                    .rows
-                                    .get(r)
-                                    .map(|rw| rw[mc].clone())
-                                    .unwrap_or(Cell::Missing)
-                            })
-                            .collect();
-                        sub.add_variable(nv.clone(), stype, vals)?;
+                    let vals: Vec<Cell> = (0..sub.row_count())
+                        .map(|sr| {
+                            let r0_opt = match sub_id_opt {
+                                Some(sid) => sub.rows[sr][sid]
+                                    .as_number()
+                                    .and_then(|v| m0_id_map.get(&(v.round() as i64)).copied()),
+                                None => Some(sr),
+                            };
+                            r0_opt
+                                .and_then(|r0| updated_m0.rows.get(r0))
+                                .map(|rw| rw[mc].clone())
+                                .unwrap_or(Cell::Missing)
+                        })
+                        .collect();
+                    if let Some(sc) = sub.variable_index(cv) {
+                        sub.variables[sc].storage_type = stype;
+                        for (sr, val) in vals.into_iter().enumerate() {
+                            sub.rows[sr][sc] = val;
+                        }
+                    } else {
+                        sub.add_variable(cv.clone(), stype, vals)?;
                     }
                 }
                 self.write_flongsep_sub(name, m, sub)?;

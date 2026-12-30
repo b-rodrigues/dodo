@@ -4378,6 +4378,7 @@ impl Interpreter {
                     choice_model: None,
                     dsge: None,
                     erm: None,
+                    mi_est_cache: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

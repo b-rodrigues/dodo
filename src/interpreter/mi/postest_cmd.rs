@@ -234,6 +234,102 @@ fn resolve_eq(est: &SterEst, depvar: &str, eq_opt: Option<&str>) -> Result<Resol
     })
 }
 
+fn collect_term_cols(term: &crate::regression::DesignTerm, out: &mut Vec<usize>) {
+    match term {
+        crate::regression::DesignTerm::Continuous(c)
+        | crate::regression::DesignTerm::Indicator { col: c, .. } => {
+            if !out.contains(c) {
+                out.push(*c);
+            }
+        }
+        crate::regression::DesignTerm::Product(parts) => {
+            for p in parts {
+                collect_term_cols(p, out);
+            }
+        }
+    }
+}
+
+fn remap_design_term(
+    term: &crate::regression::DesignTerm,
+    col_map: &HashMap<usize, usize>,
+) -> crate::regression::DesignTerm {
+    match term {
+        crate::regression::DesignTerm::Continuous(c) => {
+            crate::regression::DesignTerm::Continuous(*col_map.get(c).unwrap_or(c))
+        }
+        crate::regression::DesignTerm::Indicator { col, level } => {
+            crate::regression::DesignTerm::Indicator {
+                col: *col_map.get(col).unwrap_or(col),
+                level: *level,
+            }
+        }
+        crate::regression::DesignTerm::Product(parts) => crate::regression::DesignTerm::Product(
+            parts.iter().map(|p| remap_design_term(p, col_map)).collect(),
+        ),
+    }
+}
+
+fn resolve_ster_est_for_dataset(
+    est: &SterEst,
+    comp: &Dataset,
+    nooffset: bool,
+) -> Result<SterEst, String> {
+    if est.var_names.is_empty() {
+        return Ok(est.clone());
+    }
+    let mut old_cols = Vec::new();
+    for term in &est.terms {
+        collect_term_cols(term, &mut old_cols);
+    }
+    if !nooffset {
+        if let Some(oc) = est.offset_col {
+            if !old_cols.contains(&oc) {
+                old_cols.push(oc);
+            }
+        }
+    }
+    let mut col_map = HashMap::with_capacity(old_cols.len());
+    for old_c in old_cols {
+        let Some(vname) = est.var_names.get(old_c) else {
+            return Err(rc_err(
+                111,
+                format!("variable at column {old_c} not found in saved estimation metadata"),
+            ));
+        };
+        let Some(new_c) = comp.variable_index(vname) else {
+            return Err(rc_err(111, format!("variable {vname} not found")));
+        };
+        col_map.insert(old_c, new_c);
+    }
+    let mut mapped = est.clone();
+    mapped.terms = est
+        .terms
+        .iter()
+        .map(|t| remap_design_term(t, &col_map))
+        .collect();
+    if !nooffset {
+        mapped.offset_col = est
+            .offset_col
+            .and_then(|oc| col_map.get(&oc).copied());
+    }
+    Ok(mapped)
+}
+
+fn normalize_mi_test_token(raw: &str) -> String {
+    let t = raw.trim();
+    if let Some(rest) = t.strip_prefix('[') {
+        if let Some((eq, var)) = rest.split_once(']') {
+            let eq = eq.trim();
+            let var = var.trim();
+            if !eq.is_empty() && !var.is_empty() {
+                return format!("{eq}:{var}");
+            }
+        }
+    }
+    t.to_string()
+}
+
 fn eval_offset_val(est: &SterEst, row: &[Cell], nooffset: bool) -> Option<f64> {
     if nooffset {
         return Some(0.0);
@@ -758,22 +854,70 @@ impl Interpreter {
             .ok_or_else(|| rc_err(301, format!("{label} requires e(M_mi)")))?;
         let df_c = self.e_results.get("df_c_mi").and_then(Cell::as_number);
 
-        let mut idxs = Vec::with_capacity(test_vars.len());
-        for tv in &test_vars {
-            let pos = b_mat
-                .col_names
-                .iter()
-                .position(|n| n == tv)
-                .ok_or_else(|| rc_err(111, format!("{label}: parameter '{tv}' not found")))?;
-            idxs.push(pos);
-        }
-        let k = idxs.len();
         let p_all = b_mat.cols;
-        let q_sub: Vec<f64> = idxs.iter().map(|&i| b_mat.data[i]).collect();
+        let mut idxs = Vec::with_capacity(test_vars.len());
+        let mut matched_labels = Vec::with_capacity(test_vars.len());
+        for tv in &test_vars {
+            let norm_tv = normalize_mi_test_token(tv);
+            if let Some(pos) = b_mat.col_names.iter().position(|n| n == &norm_tv) {
+                if !idxs.contains(&pos) {
+                    idxs.push(pos);
+                    matched_labels.push(b_mat.col_names[pos].clone());
+                }
+            } else if !norm_tv.contains(':') {
+                let mut found = false;
+                for (pos, n) in b_mat.col_names.iter().enumerate() {
+                    if n.rsplit_once(':').is_some_and(|(_, bare)| bare == norm_tv) {
+                        found = true;
+                        if !idxs.contains(&pos) {
+                            idxs.push(pos);
+                            matched_labels.push(n.clone());
+                        }
+                    }
+                }
+                if !found {
+                    return Err(rc_err(111, format!("{label}: parameter '{tv}' not found")));
+                }
+            } else {
+                return Err(rc_err(111, format!("{label}: parameter '{tv}' not found")));
+            }
+        }
+
+        let mut active_idxs = Vec::with_capacity(idxs.len());
+        let mut dropped_labels = Vec::new();
+        for (idx, lbl) in idxs.into_iter().zip(matched_labels) {
+            let is_omitted = w_mat.data[idx * p_all + idx].abs() <= 1e-30
+                && bvar_mat.data[idx * p_all + idx].abs() <= 1e-30;
+            if is_omitted {
+                dropped_labels.push(lbl);
+            } else {
+                active_idxs.push((idx, lbl));
+            }
+        }
+        let dropped_count = dropped_labels.len();
+        if active_idxs.is_empty() {
+            self.r_results.clear();
+            self.r_matrices.clear();
+            self.r_results.insert("F".to_string(), Cell::Missing);
+            self.r_results.insert("df".to_string(), Cell::Number(0.0));
+            self.r_results.insert("df_r".to_string(), Cell::Missing);
+            self.r_results.insert("p".to_string(), Cell::Missing);
+            self.r_results
+                .insert("drop".to_string(), Cell::Number(dropped_count as f64));
+            self.r_results.insert("rvi".to_string(), Cell::Missing);
+            if !quiet {
+                for (i, lbl) in dropped_labels.iter().enumerate() {
+                    println!(" ({:>2})  {lbl} = 0  (dropped)", i + 1);
+                }
+            }
+            return Ok(());
+        }
+        let k = active_idxs.len();
+        let q_sub: Vec<f64> = active_idxs.iter().map(|(i, _)| b_mat.data[*i]).collect();
         let mut w_sub = vec![vec![0.0; k]; k];
         let mut b_sub = vec![vec![0.0; k]; k];
-        for (ii, &ri) in idxs.iter().enumerate() {
-            for (jj, &cj) in idxs.iter().enumerate() {
+        for (ii, &(ri, _)) in active_idxs.iter().enumerate() {
+            for (jj, &(cj, _)) in active_idxs.iter().enumerate() {
                 w_sub[ii][jj] = w_mat.data[ri * p_all + cj];
                 b_sub[ii][jj] = bvar_mat.data[ri * p_all + cj];
             }
@@ -798,7 +942,8 @@ impl Interpreter {
             .insert("df_r".to_string(), Cell::Number(res.df_r));
         self.r_results
             .insert("p".to_string(), Cell::Number(res.p_val));
-        self.r_results.insert("drop".to_string(), Cell::Number(0.0));
+        self.r_results
+            .insert("drop".to_string(), Cell::Number(dropped_count as f64));
         self.r_results
             .insert("rvi".to_string(), Cell::Number(res.rvi));
 
@@ -806,8 +951,14 @@ impl Interpreter {
             if !ufmitest {
                 println!("note: assuming equal fractions of missing information.");
             }
-            for (i, tv) in test_vars.iter().enumerate() {
-                println!(" ({:>2})  {tv} = 0", i + 1);
+            let mut line_no = 1usize;
+            for (_, lbl) in &active_idxs {
+                println!(" ({:>2})  {lbl} = 0", line_no);
+                line_no += 1;
+            }
+            for lbl in &dropped_labels {
+                println!(" ({:>2})  {lbl} = 0  (dropped)", line_no);
+                line_no += 1;
             }
             println!(
                 "       F({:>3}, {:>5.1}) = {:>8.2}",
@@ -905,6 +1056,9 @@ impl Interpreter {
             ));
         }
         if let Some(ref ev) = esample_var {
+            if !matches!(style, MiStyle::Flong | MiStyle::Flongsep(_)) {
+                return Err(rc_err(198, "esample() requires flong or flongsep style"));
+            }
             if self.mi.imputed_vars.contains(ev) || self.mi.passive_vars.contains(ev) {
                 return Err(rc_err(
                     198,
@@ -933,6 +1087,7 @@ impl Interpreter {
 
         for (mi, est) in chosen_ests.iter().enumerate() {
             let comp = self.build_completed_dataset(est.m_id)?;
+            let est_mapped = resolve_ster_est_for_dataset(est, &comp, nooffset)?;
             let comp_id_col = comp.variable_index("_mi_id");
             let qmask = self.selected_mask(&comp, &qualifiers)?;
             let mut this_sample = vec![false; n_base];
@@ -962,14 +1117,15 @@ impl Interpreter {
                     }
                 }
                 let pred_v = eval_linear_pred_with_b(
-                    est,
+                    &est_mapped,
                     &ster.depvar,
                     &comp.rows[r],
-                    &est.coefs,
+                    &est_mapped.coefs,
                     eq_opt.as_deref(),
                     nooffset,
                 )?;
-                let var_v = eval_linear_var_eq(est, &ster.depvar, &comp.rows[r], eq_opt.as_deref())?;
+                let var_v =
+                    eval_linear_var_eq(&est_mapped, &ster.depvar, &comp.rows[r], eq_opt.as_deref())?;
                 if pred_v.is_some() {
                     this_sample[m0_r] = true;
                 }
@@ -1224,6 +1380,17 @@ impl Interpreter {
                 "storecompleted is allowed only in flong or flongsep style",
             ));
         }
+        if let Some(ref ev) = esample_var {
+            if !matches!(style, MiStyle::Flong | MiStyle::Flongsep(_)) {
+                return Err(rc_err(198, "esample() requires flong or flongsep style"));
+            }
+            if self.mi.imputed_vars.contains(ev) || self.mi.passive_vars.contains(ev) {
+                return Err(rc_err(
+                    198,
+                    format!("esample() variable '{ev}' cannot be imputed or passive"),
+                ));
+            }
+        }
         let chosen_ests = filter_ster_ests(
             &ster,
             imp_list.as_deref(),
@@ -1286,6 +1453,11 @@ impl Interpreter {
 
         for (mi, est) in chosen_ests.iter().enumerate() {
             let comp = self.build_completed_dataset(est.m_id)?;
+            let est_mapped = resolve_ster_est_for_dataset(
+                est,
+                &comp,
+                nooffset || pnl_exp.to_ascii_lowercase().contains("nooffset"),
+            )?;
             let comp_id_col = comp.variable_index("_mi_id");
             let qmask = self.selected_mask(&comp, &qualifiers)?;
             let es_col = if let Some(ref ev) = esample_var {
@@ -1294,7 +1466,7 @@ impl Interpreter {
                 None
             };
             let mut this_sample = vec![false; n_base];
-            let p = est.coefs.len();
+            let p = est_mapped.coefs.len();
             for r in 0..comp.row_count() {
                 let m0_r = if let Some(idc) = comp_id_col {
                     let id = comp.rows[r][idc].as_number().unwrap_or(0.0).round() as i64;
@@ -1317,12 +1489,12 @@ impl Interpreter {
                 }
                 let Some(g0) = eval_pnl_expr(
                     self,
-                    est,
+                    &est_mapped,
                     &ster.depvar,
                     &comp,
                     r,
                     pnl_exp,
-                    &est.coefs,
+                    &est_mapped.coefs,
                     nooffset,
                     None,
                 )?
@@ -1332,35 +1504,35 @@ impl Interpreter {
                 let u_val = if is_single_eq_scalar {
                     if let (Some(xb0), Some(vx)) = (
                         eval_linear_pred_with_b(
-                            est,
+                            &est_mapped,
                             &ster.depvar,
                             &comp.rows[r],
-                            &est.coefs,
+                            &est_mapped.coefs,
                             None,
                             nooffset,
                         )?,
-                        eval_linear_var_eq(est, &ster.depvar, &comp.rows[r], None)?,
+                        eval_linear_var_eq(&est_mapped, &ster.depvar, &comp.rows[r], None)?,
                     ) {
                         let h = 1e-6 * xb0.abs().max(1.0);
                         let gp = eval_pnl_expr(
                             self,
-                            est,
+                            &est_mapped,
                             &ster.depvar,
                             &comp,
                             r,
                             pnl_exp,
-                            &est.coefs,
+                            &est_mapped.coefs,
                             nooffset,
                             Some(xb0 + h),
                         )?;
                         let gm = eval_pnl_expr(
                             self,
-                            est,
+                            &est_mapped,
                             &ster.depvar,
                             &comp,
                             r,
                             pnl_exp,
-                            &est.coefs,
+                            &est_mapped.coefs,
                             nooffset,
                             Some(xb0 - h),
                         )?;
@@ -1378,14 +1550,14 @@ impl Interpreter {
                     let mut grad = vec![0.0; p];
                     let mut ok_g = true;
                     for j in 0..p {
-                        let h = 1e-6 * est.coefs[j].abs().max(1.0);
-                        let mut bp = est.coefs.clone();
-                        let mut bm = est.coefs.clone();
+                        let h = 1e-6 * est_mapped.coefs[j].abs().max(1.0);
+                        let mut bp = est_mapped.coefs.clone();
+                        let mut bm = est_mapped.coefs.clone();
                         bp[j] += h;
                         bm[j] -= h;
                         let gp = eval_pnl_expr(
                             self,
-                            est,
+                            &est_mapped,
                             &ster.depvar,
                             &comp,
                             r,
@@ -1396,7 +1568,7 @@ impl Interpreter {
                         )?;
                         let gm = eval_pnl_expr(
                             self,
-                            est,
+                            &est_mapped,
                             &ster.depvar,
                             &comp,
                             r,
@@ -1423,7 +1595,8 @@ impl Interpreter {
                                 if grad[c] == 0.0 {
                                     continue;
                                 }
-                                if let Some(cov) = est.vcov.get(a).and_then(|row| row.get(c)) {
+                                if let Some(cov) = est_mapped.vcov.get(a).and_then(|row| row.get(c))
+                                {
                                     v += grad[a] * cov * grad[c];
                                 }
                             }
