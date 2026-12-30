@@ -1277,8 +1277,18 @@ impl Parser {
                             _ => 'S',
                         };
                         self.next();
-                        let Some(Token::Ident(result_name)) = self.next() else {
-                            return Err(format!("expected {name}(name)"));
+                        let result_name = match self.next() {
+                            Some(Token::Ident(s)) => s,
+                            Some(Token::Number(n)) if n.is_finite() && n.fract() == 0.0 => {
+                                let prefix = format!("{}", n as i64);
+                                if let Some(Token::Ident(suffix)) = self.peek().cloned() {
+                                    self.next();
+                                    format!("{prefix}{suffix}")
+                                } else {
+                                    prefix
+                                }
+                            }
+                            _ => return Err(format!("expected {name}(name)")),
                         };
                         if !matches!(self.next(), Some(Token::RParen)) {
                             return Err(format!("expected ')' after {name}(name"));

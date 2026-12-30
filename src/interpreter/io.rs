@@ -1749,6 +1749,7 @@ impl Interpreter {
             );
         }
         self.hydrate_svy_from_characteristics(&dataset);
+        self.hydrate_mi_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
     }
@@ -1829,6 +1830,7 @@ impl Interpreter {
             );
         }
         self.hydrate_svy_from_characteristics(&dataset);
+        self.hydrate_mi_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
     }
