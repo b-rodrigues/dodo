@@ -401,48 +401,80 @@ pub fn time_unit_info_from_fmt(fmt: &str) -> (&'static str, &'static str, String
 /// Parse a `delta(...)` option string such as `"2"`, `"1 hour"`, `"10 minutes"`,
 /// `"7 days"`, `"500 milliseconds"`, `"2*1"`.
 pub fn parse_delta_spec(raw: &str, unit: &str) -> Result<f64, String> {
-    let s = raw.trim().to_ascii_lowercase();
-    if s.is_empty() {
-        return Err("delta() requires a positive number".to_string());
-    }
-    if let Ok(v) = s.parse::<f64>() {
-        if v.is_finite() && v > 0.0 {
-            return Ok(v);
+    let mut trimmed = raw.trim();
+    // Unwrap balanced outer parentheses, e.g. `delta((60000))`
+    if trimmed.starts_with('(') && trimmed.ends_with(')') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut depth = 0i32;
+        let balanced = inner.chars().all(|c| {
+            if c == '(' {
+                depth += 1;
+            } else if c == ')' {
+                depth -= 1;
+            }
+            depth >= 0
+        }) && depth == 0;
+        if balanced {
+            trimmed = inner.trim();
         }
-        return Err("delta() must be positive".to_string());
     }
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() == 2 {
-        let n = parts[0]
-            .parse::<f64>()
-            .map_err(|_| format!("invalid delta({raw})"))?;
-        if !n.is_finite() || n <= 0.0 {
-            return Err(format!("invalid delta({raw})"));
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    match parts.as_slice() {
+        [num_s] => {
+            let v = num_s
+                .parse::<f64>()
+                .map_err(|_| crate::errors::rc_err(198, format!("invalid delta({raw})")))?;
+            if !v.is_finite() || v <= 0.0 {
+                return Err(crate::errors::rc_err(
+                    198,
+                    "delta() must be a positive number",
+                ));
+            }
+            Ok(v)
         }
-        let u = parts[1].trim_end_matches('s');
-        let mult = match (unit, u) {
-            ("clock" | "Clock", "week" | "wk" | "w") => 604_800_000.0,
-            ("clock" | "Clock", "day" | "d") => 86_400_000.0,
-            ("clock" | "Clock", "hour" | "hr" | "h") => 3_600_000.0,
-            ("clock" | "Clock", "minute" | "min" | "m") => 60_000.0,
-            ("clock" | "Clock", "second" | "sec") => 1_000.0,
-            ("clock" | "Clock", "millisecond" | "ms" | "msec") => 1.0,
-            ("daily", "week" | "w") => 7.0,
-            ("daily", "day" | "d") => 1.0,
-            ("monthly", "year" | "y") => 12.0,
-            ("monthly", "month" | "m") => 1.0,
-            ("quarterly", "year" | "y") => 4.0,
-            ("quarterly", "quarter" | "q") => 1.0,
-            ("halfyearly", "year" | "y") => 2.0,
-            ("halfyearly", "halfyear" | "h") => 1.0,
-            ("yearly", "year" | "y") => 1.0,
-            ("weekly", "week" | "w") => 1.0,
-            (_, "unit") => 1.0,
-            _ => return Err(format!("invalid delta({raw})")),
-        };
-        return Ok(n * mult);
+        [num_s, u_raw] => {
+            let num = num_s
+                .parse::<f64>()
+                .map_err(|_| crate::errors::rc_err(198, format!("invalid delta({raw})")))?;
+            if !num.is_finite() || num <= 0.0 {
+                return Err(crate::errors::rc_err(
+                    198,
+                    "delta() must be a positive number",
+                ));
+            }
+            let u = u_raw.to_ascii_lowercase();
+            let mult = match (unit, u.as_str()) {
+                ("clock" | "Clock", "ms" | "msec" | "msecs" | "millisecond" | "milliseconds") => {
+                    1.0
+                }
+                ("clock" | "Clock", "s" | "sec" | "secs" | "second" | "seconds") => 1_000.0,
+                ("clock" | "Clock", "m" | "min" | "mins" | "minute" | "minutes") => 60_000.0,
+                ("clock" | "Clock", "h" | "hr" | "hrs" | "hour" | "hours") => 3_600_000.0,
+                ("clock" | "Clock", "d" | "day" | "days") => 86_400_000.0,
+                ("clock" | "Clock", "w" | "wk" | "wks" | "week" | "weeks") => 604_800_000.0,
+                ("daily" | "business", "d" | "day" | "days") => 1.0,
+                ("daily", "w" | "wk" | "wks" | "week" | "weeks") => 7.0,
+                ("weekly", "w" | "wk" | "wks" | "week" | "weeks") => 1.0,
+                ("monthly", "m" | "mon" | "mons" | "month" | "months") => 1.0,
+                ("monthly", "q" | "qtr" | "qtrs" | "quarter" | "quarters") => 3.0,
+                ("monthly", "y" | "yr" | "yrs" | "year" | "years") => 12.0,
+                ("quarterly", "q" | "qtr" | "qtrs" | "quarter" | "quarters") => 1.0,
+                ("quarterly", "y" | "yr" | "yrs" | "year" | "years") => 4.0,
+                ("halfyearly", "h" | "halfyear" | "halfyears") => 1.0,
+                ("halfyearly", "y" | "yr" | "yrs" | "year" | "years") => 2.0,
+                ("yearly", "y" | "yr" | "yrs" | "year" | "years") => 1.0,
+                (_, "u" | "unit" | "units") => 1.0,
+                _ => {
+                    return Err(crate::errors::rc_err(
+                        198,
+                        format!("invalid time-delta unit '{u_raw}' for {unit} time variable"),
+                    ));
+                }
+            };
+            Ok(num * mult)
+        }
+        _ => Err(crate::errors::rc_err(198, format!("invalid delta({raw})"))),
     }
-    Err(format!("invalid delta({raw})"))
 }
 
 /// Inspect dataset panel/time balance and gaps.
