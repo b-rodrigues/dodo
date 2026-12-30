@@ -690,13 +690,13 @@ pub fn run_meta_esize(
     if let Some(ref eopt) = opts.esize {
         set_char(ds, "_meta_esizeopt", &format!("esize({eopt})"))?;
     }
-    if opts.exact {
+    if opts.exact && estype == "hedgesg" {
         set_char(ds, "_meta_esopt_exact", "exact")?;
     }
-    if opts.holkinse {
+    if opts.holkinse && matches!(estype.as_str(), "hedgesg" | "cohend") {
         set_char(ds, "_meta_esopt_holkinse", "holkinse")?;
     }
-    if opts.unequal {
+    if opts.unequal && estype == "mdiff" {
         set_char(ds, "_meta_esopt_unequal", "unequal")?;
     }
     if let Some(ref zc) = zc_desc {

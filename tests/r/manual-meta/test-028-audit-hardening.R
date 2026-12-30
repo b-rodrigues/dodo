@@ -664,3 +664,177 @@ test_that("fourth-pass audit hardening: bare meta update flags, se() parsing, re
   expect_manual_num_approx(res, "PSY_IMP_PERF_RC", 0, tol = 1e-12)
   expect_manual_num_approx(res, "PSY_IMP_BOGUS_RC", 198, tol = 1e-12)
 })
+
+test_that("fifth-pass review nits: inherited mhaenszel/peto fallback in meta regress and esize suboption reset", {
+  res <- run_manual_example(
+    c(
+      # 1. Inherited common(mhaenszel) in meta regress _cons vs explicit override & moderator error
+      'use "bcg.dta", clear',
+      "meta esize npost nnegt nposc nnegc, common(mhaenszel)",
+      'display "SEC_MH_CONS"',
+      "capture noisily meta regress _cons",
+      'display "MH_CONS_RC=" _rc',
+      'display "MH_CONS_METHOD=" e(method)',
+      'display "MH_CONS_B=" _b[_cons]',
+      'display "SEC_MH_END"',
+      "meta summarize, common(invvariance)",
+      'display "IV_THETA=" r(theta)',
+      "capture noisily meta regress _cons, common(mhaenszel)",
+      'display "EXP_COM_MH_RC=" _rc',
+      "capture noisily meta regress _cons, fixed(mhaenszel)",
+      'display "EXP_FIX_MH_RC=" _rc',
+      'display "SEC_MH_MOD"',
+      "capture noisily meta regress latitude",
+      'display "MH_MOD_RC=" _rc',
+      'display "SEC_MH_MOD_END"',
+      # 2. Inherited common(peto) in meta regress _cons vs explicit override
+      "meta esize npost nnegt nposc nnegc, esize(lnorpeto) common(peto)",
+      'display "SEC_PETO_CONS"',
+      "capture noisily meta regress _cons",
+      'display "PETO_CONS_RC=" _rc',
+      'display "PETO_CONS_METHOD=" e(method)',
+      'display "SEC_PETO_END"',
+      "capture noisily meta regress _cons, common(peto)",
+      'display "EXP_COM_PETO_RC=" _rc',
+      # 3. Stale esize() suboption flags reset across meta update, esize(...)
+      'use "metaescnt.dta", clear',
+      "meta esize n1 m1 sd1 n2 m2 sd2, esize(hedgesg, exact holkinse)",
+      "meta update, esize(mdiff)",
+      'display "SEC_Q_MDIFF"',
+      "meta query",
+      'display "SEC_Q_MDIFF_END"',
+      'display `"HOLK=|`: char _dta[_meta_esopt_holkinse]\'|"\'',
+      'display `"EXACT=|`: char _dta[_meta_esopt_exact]\'|"\'',
+      "meta update, esize(mdiff, unequal)",
+      'display "SEC_Q_UNEQUAL"',
+      "meta query",
+      'display "SEC_Q_UNEQUAL_END"',
+      "meta esize n1 m1 sd1 n2 m2 sd2, esize(hedgesg, holkinse)",
+      "meta update, esize(cohend)",
+      'display "COHEND_UPD_SE1=" _meta_se[1]',
+      "meta esize n1 m1 sd1 n2 m2 sd2, esize(cohend)",
+      'display "COHEND_FRESH_SE1=" _meta_se[1]'
+    ),
+    data = c("bcg", "metaescnt")
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  mh_sec <- manual_section(res, "SEC_MH_CONS", "SEC_MH_END")
+  expect_manual_num_approx(res, "MH_CONS_RC", 0, tol = 1e-12)
+  expect_manual_output_match(mh_sec, "note: method mhaenszel is not allowed with meta regress; using invvariance method")
+  expect_identical(manual_tag(res, "MH_CONS_METHOD"), "invvariance")
+  expect_manual_num_approx(res, "MH_CONS_B", manual_num(res, "IV_THETA"), tol = 1e-10)
+  expect_manual_num_approx(res, "EXP_COM_MH_RC", 198, tol = 1e-12)
+  expect_manual_num_approx(res, "EXP_FIX_MH_RC", 198, tol = 1e-12)
+
+  mh_mod_sec <- manual_section(res, "SEC_MH_MOD", "SEC_MH_MOD_END")
+  expect_manual_num_approx(res, "MH_MOD_RC", 498, tol = 1e-12)
+  expect_false(any(grepl("note: method mhaenszel", mh_mod_sec$lines, fixed = TRUE)), info = mh_mod_sec$output)
+
+  peto_sec <- manual_section(res, "SEC_PETO_CONS", "SEC_PETO_END")
+  expect_manual_num_approx(res, "PETO_CONS_RC", 0, tol = 1e-12)
+  expect_manual_output_match(peto_sec, "note: method peto is not allowed with meta regress; using invvariance method")
+  expect_identical(manual_tag(res, "PETO_CONS_METHOD"), "invvariance")
+  expect_manual_num_approx(res, "EXP_COM_PETO_RC", 198, tol = 1e-12)
+
+  q_mdiff <- manual_section(res, "SEC_Q_MDIFF", "SEC_Q_MDIFF_END")
+  expect_manual_output_match(q_mdiff, "Std\\. err\\. adj\\.:\\s+None")
+  expect_false(any(grepl("Hedges-Olkin", q_mdiff$lines, fixed = TRUE)), info = q_mdiff$output)
+  expect_identical(manual_tag(res, "HOLK"), "||")
+  expect_identical(manual_tag(res, "EXACT"), "||")
+
+  q_unequal <- manual_section(res, "SEC_Q_UNEQUAL", "SEC_Q_UNEQUAL_END")
+  expect_manual_output_match(q_unequal, "Std\\. err\\. adj\\.:\\s+Unequal")
+
+  expect_manual_num_approx(res, "COHEND_UPD_SE1", manual_num(res, "COHEND_FRESH_SE1"), tol = 1e-12)
+})
+
+test_that("sixth-pass review fixes: stale meta state isolation, mvregress reffects depvar/equation, inherited icma in bias/trimfill", {
+  res <- run_manual_example(
+    c(
+      # 1. Stale last_meta_* isolation after non-meta e-class command & estimates store/restore
+      'use "schoolcal.dta", clear',
+      "meta meregress stdmdiff || district:, essevariable(se)",
+      "regress stdmdiff year",
+      "capture noisily estat heterogeneity",
+      'display "NONMETA_HET_RC=" _rc',
+      "capture noisily estat recovariance",
+      'display "NONMETA_RECOV_RC=" _rc',
+      "estimates store nonmeta_reg",
+      "estimates restore nonmeta_reg",
+      "capture noisily estat heterogeneity",
+      'display "RESTORED_HET_RC=" _rc',
+      "capture noisily estat recovariance",
+      'display "RESTORED_RECOV_RC=" _rc',
+      # 2. meta mvregress predict ..., reffects / reses respects depvar(#2) / equation(y2)
+      'use "periodontal.dta", clear',
+      "meta mvregress y1 y2 = pubyear, wcovvariables(v*)",
+      "predict double u_all*, reffects reses(se_all*, diagnostic)",
+      "predict double u2_dv, reffects depvar(#2)",
+      "predict double u2_eq, reffects equation(y2) reses(se2_eq, diagnostic)",
+      "predict double se2_only, reses(, diagnostic) depvar(#2)",
+      'display "MV_U1=" u_all1[1]',
+      'display "MV_U2=" u_all2[1]',
+      'display "MV_U2_DV=" u2_dv[1]',
+      'display "MV_U2_EQ=" u2_eq[1]',
+      'display "MV_SE1=" se_all1[1]',
+      'display "MV_SE2=" se_all2[1]',
+      'display "MV_SE2_EQ=" se2_eq[1]',
+      'display "MV_SE2_ONLY=" se2_only[1]',
+      # 3. Inherited icma in meta bias and meta trimfill
+      'use "mapsycorr_uvirr.dta", clear',
+      "meta psycorr rho n, xreliability(rxxr)",
+      'display "SEC_BIAS_INH"',
+      "meta bias, egger",
+      'display "BIAS_INH_B1=" r(beta1)',
+      'display "BIAS_INH_SE=" r(se)',
+      'display "SEC_BIAS_INH_END"',
+      "meta bias, egger random(reml)",
+      'display "BIAS_REML_B1=" r(beta1)',
+      'display "BIAS_REML_SE=" r(se)',
+      "capture noisily meta bias, egger random(icma)",
+      'display "BIAS_ICMA_RC=" _rc',
+      'display "SEC_TF_INH"',
+      "meta trimfill",
+      "matrix TF_INH = r(table)",
+      'display "TF_INH_OBS=" TF_INH[1,1]',
+      'display "TF_INH_FULL=" TF_INH[2,1]',
+      'display "SEC_TF_INH_END"',
+      "meta trimfill, random(reml)",
+      "matrix TF_REML = r(table)",
+      'display "TF_REML_OBS=" TF_REML[1,1]',
+      'display "TF_REML_FULL=" TF_REML[2,1]',
+      "capture noisily meta trimfill, random(icma)",
+      'display "TF_ICMA_RC=" _rc'
+    ),
+    data = c("schoolcal", "periodontal", "mapsycorr_uvirr")
+  )
+
+  expect_identical(res$status, 0L, info = res$output)
+
+  expect_manual_num_approx(res, "NONMETA_HET_RC", 321, tol = 1e-12)
+  expect_manual_num_approx(res, "NONMETA_RECOV_RC", 321, tol = 1e-12)
+  expect_manual_num_approx(res, "RESTORED_HET_RC", 321, tol = 1e-12)
+  expect_manual_num_approx(res, "RESTORED_RECOV_RC", 321, tol = 1e-12)
+
+  expect_true(abs(manual_num(res, "MV_U2") - manual_num(res, "MV_U1")) > 1e-6)
+  expect_manual_num_approx(res, "MV_U2_DV", manual_num(res, "MV_U2"), tol = 1e-12)
+  expect_manual_num_approx(res, "MV_U2_EQ", manual_num(res, "MV_U2"), tol = 1e-12)
+  expect_true(abs(manual_num(res, "MV_SE2") - manual_num(res, "MV_SE1")) > 1e-6)
+  expect_manual_num_approx(res, "MV_SE2_EQ", manual_num(res, "MV_SE2"), tol = 1e-12)
+  expect_manual_num_approx(res, "MV_SE2_ONLY", manual_num(res, "MV_SE2"), tol = 1e-12)
+
+  bias_sec <- manual_section(res, "SEC_BIAS_INH", "SEC_BIAS_INH_END")
+  expect_manual_output_match(bias_sec, "note: method icma is not allowed with meta bias; using reml method")
+  expect_manual_output_match(bias_sec, "Method: REML")
+  expect_manual_num_approx(res, "BIAS_INH_B1", manual_num(res, "BIAS_REML_B1"), tol = 1e-12)
+  expect_manual_num_approx(res, "BIAS_INH_SE", manual_num(res, "BIAS_REML_SE"), tol = 1e-12)
+  expect_manual_num_approx(res, "BIAS_ICMA_RC", 198, tol = 1e-12)
+
+  tf_sec <- manual_section(res, "SEC_TF_INH", "SEC_TF_INH_END")
+  expect_manual_output_match(tf_sec, "note: method icma is not allowed with meta trimfill; using reml method")
+  expect_manual_num_approx(res, "TF_INH_OBS", manual_num(res, "TF_REML_OBS"), tol = 1e-12)
+  expect_manual_num_approx(res, "TF_INH_FULL", manual_num(res, "TF_REML_FULL"), tol = 1e-12)
+  expect_manual_num_approx(res, "TF_ICMA_RC", 198, tol = 1e-12)
+})

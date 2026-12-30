@@ -615,6 +615,27 @@ fn parse_model_method_opts(
     Ok((model, method, tau2_fixed, i2_fixed))
 }
 
+fn has_explicit_model_method(opts: &[String]) -> bool {
+    opts.iter().any(|opt| {
+        opt_flag(opt, "random", 3)
+            || opt_flag(opt, "re", 2)
+            || opt_paren(opt, "random", 3).is_some()
+            || opt_flag(opt, "common", 3)
+            || opt_flag(opt, "ce", 2)
+            || opt_paren(opt, "common", 3).is_some()
+            || opt_flag(opt, "fixed", 2)
+            || opt_flag(opt, "fe", 2)
+            || opt_paren(opt, "fixed", 2).is_some()
+            || opt_paren(opt, "tau2", 4).is_some()
+            || opt_paren(opt, "i2", 2).is_some()
+            || (!opt.contains('(')
+                && MetaMethod::parse_any(
+                    &opt.trim().trim_end_matches(',').to_ascii_lowercase(),
+                )
+                .is_some())
+    })
+}
+
 fn parse_se_adj(opts: &[String]) -> Result<(bool, bool), String> {
     let mut kh = false;
     let mut trunc = false;
@@ -1375,9 +1396,10 @@ impl Interpreter {
         let level = parse_level_opt(&opts, ms.level)?;
 
         let mut new_esize: Option<String> = None;
-        let mut exact = ms.esopt_exact;
-        let mut holkinse = ms.esopt_holkinse;
-        let mut unequal = ms.esopt_unequal;
+        let mut saw_esize_opt = false;
+        let mut exact_opt = false;
+        let mut holkinse_opt = false;
+        let mut unequal_opt = false;
         let mut fisherz = ms.estype == "fisherz";
         let mut correlation = ms.estype == "correlation";
         let mut new_zc: Option<ZeroCellsMode> = None;
@@ -1403,6 +1425,7 @@ impl Interpreter {
         for opt in &opts {
             if let Some(v) = opt_paren(opt, "esize", 3) {
                 esize_changed = true;
+                saw_esize_opt = true;
                 let (em, esub) = split_comma(&v);
                 let em_t = em.trim().to_ascii_lowercase();
                 if !em_t.is_empty() {
@@ -1411,11 +1434,11 @@ impl Interpreter {
                 for sopt in split_option_tokens(esub) {
                     let st = sopt.trim();
                     if stata_abbrev(st, "exact", 5) {
-                        exact = true;
+                        exact_opt = true;
                     } else if stata_abbrev(st, "holkinse", 5) {
-                        holkinse = true;
+                        holkinse_opt = true;
                     } else if stata_abbrev(st, "unequal", 4) {
-                        unequal = true;
+                        unequal_opt = true;
                     } else if stata_abbrev(st, "fisherz", 5) {
                         fisherz = true;
                         correlation = false;
@@ -1425,13 +1448,13 @@ impl Interpreter {
                     }
                 }
             } else if opt_flag(opt, "exact", 5) {
-                exact = true;
+                exact_opt = true;
                 esize_changed = true;
             } else if opt_flag(opt, "holkinse", 5) {
-                holkinse = true;
+                holkinse_opt = true;
                 esize_changed = true;
             } else if opt_flag(opt, "unequal", 4) {
-                unequal = true;
+                unequal_opt = true;
                 esize_changed = true;
             } else if opt_flag(opt, "fisherz", 5) {
                 fisherz = true;
@@ -1592,6 +1615,15 @@ impl Interpreter {
                     Some(ms.estype.clone())
                 }
             });
+            let (exact, holkinse, unequal) = if saw_esize_opt {
+                (exact_opt, holkinse_opt, unequal_opt)
+            } else {
+                (
+                    ms.esopt_exact || exact_opt,
+                    ms.esopt_holkinse || holkinse_opt,
+                    ms.esopt_unequal || unequal_opt,
+                )
+            };
             let eopts = MetaEsizeOptions {
                 esize: esize_eff,
                 exact,
@@ -2662,6 +2694,7 @@ impl Interpreter {
         }
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(119, "no dataset loaded"))?;
         let ms = MetaSettings::from_dataset(ds)?;
+        let explicit_model_method = has_explicit_model_method(&opts);
         let (mut model, mut method, tau2_fixed, i2_fixed) =
             parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?;
         if ms.is_psycorr && method == MetaMethod::Icma {
@@ -2671,7 +2704,7 @@ impl Interpreter {
             model = MetaModel::Random;
             method = MetaMethod::Reml;
         }
-        if matches!(method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+        if explicit_model_method && matches!(method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
             return Err(rc_err(
                 198,
                 format!("method {} not allowed with meta regress", method.as_str()),
@@ -2702,6 +2735,15 @@ impl Interpreter {
                 498,
                 "common-effect meta-regression with moderators is not allowed",
             ));
+        }
+        if !explicit_model_method && matches!(method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+            if !quiet {
+                println!(
+                    "note: method {} is not allowed with meta regress; using invvariance method",
+                    method.as_str()
+                );
+            }
+            method = MetaMethod::InvVariance;
         }
         let mut x_rows: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
         let mut mod_names: Vec<String> = Vec::new();
@@ -2908,16 +2950,44 @@ impl Interpreter {
                 detail = true;
             }
         }
-        let (model, method, tau2_fixed, i2_fixed) = if traditional {
+        let explicit_model_method = has_explicit_model_method(&opts);
+        let (mut model, mut method, tau2_fixed, i2_fixed) = if traditional {
             (MetaModel::Fixed, MetaMethod::InvVariance, None, None)
         } else {
-            parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?
+            parse_model_method_opts(&opts, ms.model, ms.method, false)?
         };
+        if kind != BiasTestKind::Begg && !traditional {
+            if explicit_model_method
+                && matches!(method, MetaMethod::Icma | MetaMethod::Mhaenszel | MetaMethod::Peto)
+            {
+                return Err(rc_err(
+                    198,
+                    format!("method {} not allowed with meta bias", method.as_str()),
+                ));
+            }
+        }
         if kind != BiasTestKind::Begg && model == MetaModel::Common && !mod_tokens.is_empty() {
             return Err(rc_err(
                 498,
                 "meta bias with moderators not supported with a common-effect model",
             ));
+        }
+        if kind != BiasTestKind::Begg && !traditional && !explicit_model_method {
+            if method == MetaMethod::Icma {
+                if !quiet {
+                    println!("note: method icma is not allowed with meta bias; using reml method");
+                }
+                model = MetaModel::Random;
+                method = MetaMethod::Reml;
+            } else if matches!(method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+                if !quiet {
+                    println!(
+                        "note: method {} is not allowed with meta bias; using invvariance method",
+                        method.as_str()
+                    );
+                }
+                method = MetaMethod::InvVariance;
+            }
         }
         let mut mod_cols = Vec::new();
         let mut mod_names = Vec::new();
@@ -3090,8 +3160,17 @@ impl Interpreter {
         let ms = MetaSettings::from_dataset(ds)?;
         let (rows, es, se, _) = self.meta_valid_rows(&ms, &qualifiers)?;
         let level = parse_level_opt(&opts, ms.level)?;
+        let explicit_model_method = has_explicit_model_method(&opts);
         let (def_model, def_method, _, _) =
-            parse_model_method_opts(&opts, ms.model, ms.method, ms.is_psycorr)?;
+            parse_model_method_opts(&opts, ms.model, ms.method, false)?;
+        if explicit_model_method
+            && matches!(def_method, MetaMethod::Icma | MetaMethod::Mhaenszel | MetaMethod::Peto)
+        {
+            return Err(rc_err(
+                198,
+                format!("method {} not allowed with meta trimfill", def_method.as_str()),
+            ));
+        }
         let mut transform: Option<TransformSpec> = None;
         let mut estimator = TrimFillEstimator::Linear;
         let mut side = None;
@@ -3189,6 +3268,39 @@ impl Interpreter {
                 }
             } else if opt_paren(opt, "saving", 3).is_some() {
                 has_saving = true;
+            }
+        }
+        if iter_method == MetaMethod::Icma || pool_method == MetaMethod::Icma {
+            if !quiet {
+                println!("note: method icma is not allowed with meta trimfill; using reml method");
+            }
+            if iter_method == MetaMethod::Icma {
+                iter_model = MetaModel::Random;
+                iter_method = MetaMethod::Reml;
+            }
+            if pool_method == MetaMethod::Icma {
+                pool_model = MetaModel::Random;
+                pool_method = MetaMethod::Reml;
+            }
+        } else if matches!(iter_method, MetaMethod::Mhaenszel | MetaMethod::Peto)
+            || matches!(pool_method, MetaMethod::Mhaenszel | MetaMethod::Peto)
+        {
+            let bad_m = if matches!(iter_method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+                iter_method
+            } else {
+                pool_method
+            };
+            if !quiet {
+                println!(
+                    "note: method {} is not allowed with meta trimfill; using invvariance method",
+                    bad_m.as_str()
+                );
+            }
+            if matches!(iter_method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+                iter_method = MetaMethod::InvVariance;
+            }
+            if matches!(pool_method, MetaMethod::Mhaenszel | MetaMethod::Peto) {
+                pool_method = MetaMethod::InvVariance;
             }
         }
         let tf = run_trimfill(
@@ -6032,6 +6144,18 @@ impl Interpreter {
     // =========================================================================
 
     pub(super) fn exec_estat_meta_group(&mut self, quiet: bool) -> Result<(), String> {
+        let cmd = match self.e_results.get("cmd") {
+            Some(Cell::String(s)) => s.clone(),
+            _ => {
+                return Err(rc_err(
+                    301,
+                    "estat group requires prior meta meregress or meta multilevel",
+                ))
+            }
+        };
+        if !matches!(cmd.as_str(), "meta meregress" | "meta multilevel") {
+            return Err(rc_err(321, format!("estat group is not valid after {cmd}")));
+        }
         let res = self
             .last_meta_me
             .clone()
@@ -6159,6 +6283,12 @@ impl Interpreter {
             return Ok(());
         }
         // meta meregress / meta multilevel
+        if !matches!(cmd.as_str(), "meta meregress" | "meta multilevel") {
+            return Err(rc_err(
+                321,
+                format!("estat heterogeneity is not valid after {cmd}"),
+            ));
+        }
         reject_unknown_opts(&opts, &[], &[("relevel", 5), ("rl", 2)])?;
         let res = self
             .last_meta_me
@@ -6241,6 +6371,12 @@ impl Interpreter {
             sm.col_names = res.depvars.clone();
             self.r_matrices.insert("cov".to_string(), sm);
             return Ok(());
+        }
+        if !matches!(cmd.as_str(), "meta meregress" | "meta multilevel") {
+            return Err(rc_err(
+                321,
+                format!("estat recovariance is not valid after {cmd}"),
+            ));
         }
         reject_unknown_opts(&opts, &[("correlation", 4)], &[("relevel", 5), ("rl", 2)])?;
         let show_corr = opts.iter().any(|o| opt_flag(o, "correlation", 4));
@@ -6456,6 +6592,9 @@ impl Interpreter {
                 ));
             }
             return Ok(());
+        }
+        if !matches!(cmd.as_str(), "meta meregress" | "meta multilevel") {
+            return Err(rc_err(321, format!("estat sd is not valid after {cmd}")));
         }
         let res = self
             .last_meta_me
@@ -7055,38 +7194,59 @@ impl Interpreter {
             };
 
             if stat == "reffects" || stat == "reses" {
-                let targets = expand_stub_vars(&varlist, res.d);
-                let se_targets = reses_vars_opt.map(|rv| expand_stub_vars(&rv, res.d));
+                let (re_pairs, se_pairs): (Vec<(usize, String)>, Vec<(usize, String)>) =
+                    if let Some(eq) = dv_idx {
+                        let se_p = reses_vars_opt
+                            .and_then(|rv| rv.into_iter().next().map(|nm| vec![(eq, nm)]))
+                            .unwrap_or_default();
+                        (vec![(eq, varlist[0].clone())], se_p)
+                    } else {
+                        let re_p = expand_stub_vars(&varlist, res.d)
+                            .into_iter()
+                            .take(res.d)
+                            .enumerate()
+                            .collect();
+                        let se_p = reses_vars_opt
+                            .map(|rv| {
+                                expand_stub_vars(&rv, res.d)
+                                    .into_iter()
+                                    .take(res.d)
+                                    .enumerate()
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (re_p, se_p)
+                    };
                 let ds = self.dataset.as_mut().unwrap();
-                for j in 0..res.d {
-                    if j < targets.len() {
-                        let mut vals = vec![f64::NAN; n_all];
-                        for (si, st) in res.studies.iter().enumerate() {
-                            if !mask[st.orig_idx] { continue; }
-                            vals[st.orig_idx] = if stat == "reffects" {
-                                res.blups[si][j]
-                            } else if mv_diag {
-                                res.blup_ses_diag[si][j]
-                            } else {
-                                res.blup_ses[si][j]
-                            };
+                for (j, target_name) in re_pairs {
+                    let mut vals = vec![f64::NAN; n_all];
+                    for (si, st) in res.studies.iter().enumerate() {
+                        if !mask[st.orig_idx] {
+                            continue;
                         }
-                        set_or_replace_num_var(ds, &targets[j], VariableType::Double, stat, vals)?;
+                        vals[st.orig_idx] = if stat == "reffects" {
+                            res.blups[si][j]
+                        } else if mv_diag {
+                            res.blup_ses_diag[si][j]
+                        } else {
+                            res.blup_ses[si][j]
+                        };
                     }
-                    if let Some(ref st_names) = se_targets {
-                        if j < st_names.len() {
-                            let mut svals = vec![f64::NAN; n_all];
-                            for (si, st) in res.studies.iter().enumerate() {
-                                if !mask[st.orig_idx] { continue; }
-                                svals[st.orig_idx] = if mv_diag {
-                                    res.blup_ses_diag[si][j]
-                                } else {
-                                    res.blup_ses[si][j]
-                                };
-                            }
-                            set_or_replace_num_var(ds, &st_names[j], VariableType::Double, "reses", svals)?;
+                    set_or_replace_num_var(ds, &target_name, VariableType::Double, stat, vals)?;
+                }
+                for (j, se_name) in se_pairs {
+                    let mut svals = vec![f64::NAN; n_all];
+                    for (si, st) in res.studies.iter().enumerate() {
+                        if !mask[st.orig_idx] {
+                            continue;
                         }
+                        svals[st.orig_idx] = if mv_diag {
+                            res.blup_ses_diag[si][j]
+                        } else {
+                            res.blup_ses[si][j]
+                        };
                     }
+                    set_or_replace_num_var(ds, &se_name, VariableType::Double, "reses", svals)?;
                 }
                 self.data_changed = true;
                 return Ok(());

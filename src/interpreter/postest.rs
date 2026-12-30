@@ -18330,15 +18330,23 @@ impl Interpreter {
                     println!("Akaike's information criterion and Bayesian information criterion");
                     println!();
                     if show_all {
-                        println!("       Model          N   ll(null)  ll(model)      df        AIC        BIC       AICc       CAIC");
-                        for (disp, n, ll0, ll, k, aic, bic, aicc, caic) in &rows {
+                        println!("       Model          N   ll(null)  ll(model)      df");
+                        for (disp, n, ll0, ll, k, _, _, _, _) in &rows {
                             println!(
-                                "{:>12}  {:>9.0}  {:>9}  {:>9}  {:>6.0}  {:>9}  {:>9}  {:>9}  {:>9}",
+                                "{:>12}  {:>9.0}  {:>9}  {:>9}  {:>6.0}",
                                 disp,
                                 n,
                                 coef_table::fmt_g(*ll0, 9),
                                 coef_table::fmt_g(*ll, 9),
                                 k,
+                            );
+                        }
+                        println!();
+                        println!("       Model        AIC        BIC       AICc       CAIC");
+                        for (disp, _, _, _, _, aic, bic, aicc, caic) in &rows {
+                            println!(
+                                "{:>12}  {:>9}  {:>9}  {:>9}  {:>9}",
+                                disp,
                                 coef_table::fmt_g(*aic, 9),
                                 coef_table::fmt_g(*bic, 9),
                                 coef_table::fmt_g(*aicc, 9),
@@ -19834,9 +19842,30 @@ impl Interpreter {
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
-            meta_reg: self.last_meta_reg.clone(),
-            meta_me: self.last_meta_me.clone(),
-            meta_mv: self.last_meta_mv.clone(),
+            meta_reg: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "meta regress"
+            ) {
+                self.last_meta_reg.clone()
+            } else {
+                None
+            },
+            meta_me: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "meta meregress" || s == "meta multilevel"
+            ) {
+                self.last_meta_me.clone()
+            } else {
+                None
+            },
+            meta_mv: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "meta mvregress"
+            ) {
+                self.last_meta_mv.clone()
+            } else {
+                None
+            },
         }
     }
 

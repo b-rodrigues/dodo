@@ -4,7 +4,7 @@
   - <https://www.stata.com/manuals/metametaforestplot.pdf>
   - <https://www.stata.com/manuals/metametafunnelplot.pdf>
   - <https://www.stata.com/manuals/metametagalbraithplot.pdf>
-  - <https://www.stata.com/manuals/metametallabbeplot.pdf>
+  - <https://www.stata.com/manuals/metametalabbeplot.pdf>
   - <https://www.stata.com/manuals/metaestatbubbleplot.pdf>
 - **Status in Dodo:** `implemented`
 - **Class:** graphics commands (render SVG to `last_graph_svg`, `named_graphs`, and `saving(..., replace)`)
