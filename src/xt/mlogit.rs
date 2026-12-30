@@ -13,7 +13,7 @@ use crate::rng::Mt64;
 use crate::xt::{log_sum_exp, GhRule, IntMethod};
 
 /// Random-effects covariance structure for `xtmlogit, re`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum XtmlogitCov {
     Independent,
     Unstructured,

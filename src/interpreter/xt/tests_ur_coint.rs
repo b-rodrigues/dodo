@@ -646,7 +646,25 @@ impl Interpreter {
                     } else if low == "demean" || low == "dem" {
                         demean = true;
                     } else if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
-                        lag_spec = Some(parse_lag_spec(&inner, 8, true)?);
+                        let ls = parse_lag_spec(&inner, 8, true)?;
+                        match ls {
+                            LagSpec::Fixed(k) if k > 8 => {
+                                return Err(rc_err(
+                                    198,
+                                    "lags() may not exceed 8 for xtunitroot ips",
+                                ));
+                            }
+                            LagSpec::Aic(pmax) | LagSpec::Bic(pmax) | LagSpec::Hqic(pmax)
+                                if pmax > 8 =>
+                            {
+                                return Err(rc_err(
+                                    198,
+                                    "maximum lags may not exceed 8 for xtunitroot ips",
+                                ));
+                            }
+                            _ => {}
+                        }
+                        lag_spec = Some(ls);
                     } else {
                         return Err(rc_err(198, format!("option {opt} not allowed")));
                     }

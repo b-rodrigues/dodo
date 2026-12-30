@@ -57,6 +57,178 @@ pub enum PanelKey {
     Str(String),
 }
 
+impl serde::Serialize for PanelKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        #[serde(tag = "k")]
+        enum SerKey<'a> {
+            Num { a: String, b: String },
+            Str { s: &'a str },
+        }
+        let repr = match self {
+            PanelKey::Num(a, b) => SerKey::Num {
+                a: format!("{a:016x}"),
+                b: format!("{b:016x}"),
+            },
+            PanelKey::Str(s) => SerKey::Str { s },
+        };
+        repr.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PanelKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "k")]
+        enum DeKey {
+            Num { a: String, b: String },
+            Str { s: String },
+        }
+        match DeKey::deserialize(deserializer)? {
+            DeKey::Num { a, b } => {
+                let av = u64::from_str_radix(&a, 16).map_err(serde::de::Error::custom)?;
+                let bv = u64::from_str_radix(&b, 16).map_err(serde::de::Error::custom)?;
+                Ok(PanelKey::Num(av, bv))
+            }
+            DeKey::Str { s } => Ok(PanelKey::Str(s)),
+        }
+    }
+}
+
+/// TOML-safe serde helper for `HashMap<usize, Vec<f64>>`.
+pub mod serde_usize_vec_map {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+
+    #[derive(Serialize, Deserialize)]
+    struct Entry {
+        k: usize,
+        v: Vec<f64>,
+    }
+
+    pub fn serialize<S: Serializer>(map: &HashMap<usize, Vec<f64>>, s: S) -> Result<S::Ok, S::Error> {
+        let entries: Vec<Entry> = map.iter().map(|(&k, v)| Entry { k, v: v.clone() }).collect();
+        entries.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<usize, Vec<f64>>, D::Error> {
+        let entries = Vec::<Entry>::deserialize(d)?;
+        Ok(entries.into_iter().map(|e| (e.k, e.v)).collect())
+    }
+}
+
+/// TOML-safe serde helper for `HashMap<PanelKey, Vec<f64>>`.
+pub mod serde_panel_vec_map {
+    use super::PanelKey;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+
+    #[derive(Serialize, Deserialize)]
+    struct Entry {
+        k: PanelKey,
+        v: Vec<f64>,
+    }
+
+    pub fn serialize<S: Serializer>(
+        map: &HashMap<PanelKey, Vec<f64>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let entries: Vec<Entry> = map
+            .iter()
+            .map(|(k, v)| Entry {
+                k: k.clone(),
+                v: v.clone(),
+            })
+            .collect();
+        entries.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<PanelKey, Vec<f64>>, D::Error> {
+        let entries = Vec::<Entry>::deserialize(d)?;
+        Ok(entries.into_iter().map(|e| (e.k, e.v)).collect())
+    }
+}
+
+/// TOML-safe serde helper for `HashMap<PanelKey, f64>`.
+pub mod serde_panel_f64_map {
+    use super::PanelKey;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+
+    #[derive(Serialize, Deserialize)]
+    struct Entry {
+        k: PanelKey,
+        v: f64,
+    }
+
+    pub fn serialize<S: Serializer>(
+        map: &HashMap<PanelKey, f64>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let entries: Vec<Entry> = map
+            .iter()
+            .map(|(k, &v)| Entry { k: k.clone(), v })
+            .collect();
+        entries.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<PanelKey, f64>, D::Error> {
+        let entries = Vec::<Entry>::deserialize(d)?;
+        Ok(entries.into_iter().map(|e| (e.k, e.v)).collect())
+    }
+}
+
+/// TOML-safe serde helper for `Vec<Option<T>>` (TOML forbids `null` inside arrays).
+pub mod serde_opt_vec {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize)]
+    struct SerOptItem<'a, T: Serialize> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        v: Option<&'a T>,
+    }
+
+    #[derive(Deserialize)]
+    struct DeOptItem<T> {
+        #[serde(default = "default_none")]
+        v: Option<T>,
+    }
+
+    fn default_none<T>() -> Option<T> {
+        None
+    }
+
+    pub fn serialize<S: Serializer, T: Serialize>(items: &[Option<T>], s: S) -> Result<S::Ok, S::Error> {
+        let wrapped: Vec<SerOptItem<'_, T>> = items.iter().map(|o| SerOptItem { v: o.as_ref() }).collect();
+        wrapped.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> Result<Vec<Option<T>>, D::Error> {
+        let wrapped = Vec::<DeOptItem<T>>::deserialize(d)?;
+        Ok(wrapped.into_iter().map(|w| w.v).collect())
+    }
+}
+
+/// TOML-safe serde helper for `u64` values that may exceed `i64::MAX`.
+pub mod serde_u64_hex {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(val: &u64, s: S) -> Result<S::Ok, S::Error> {
+        format!("{val:016x}").serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+        let hex = String::deserialize(d)?;
+        u64::from_str_radix(&hex, 16).map_err(serde::de::Error::custom)
+    }
+}
+
 impl PanelKey {
     pub fn from_num(v: f64) -> Option<Self> {
         if !v.is_finite() {
@@ -598,7 +770,7 @@ pub fn log_sum_exp(vals: &[f64]) -> f64 {
 }
 
 /// Integration method matching Stata's `intmethod()` options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum IntMethod {
     Mvaghermite,
     Aghermite,
@@ -626,7 +798,7 @@ impl IntMethod {
 
 /// Snapshot stored by any quadrature-based RE estimator for `quadchk`.
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct QuadchkSpec {
     pub cmd: String,
     pub depvar: String,

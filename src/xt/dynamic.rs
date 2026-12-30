@@ -573,7 +573,7 @@ fn time_index(all_times: &[f64], t: f64, delta: f64) -> Option<usize> {
 // Dynamic Panel GMM Engine (xtabond / xtdpd / xtdpdsys)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DpdCmdKind {
     Xtabond,
     Xtdpd,
@@ -590,7 +590,7 @@ impl DpdCmdKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DpdVarLag {
     pub var: String,
     pub col: usize,
@@ -625,7 +625,7 @@ impl DpdVarLag {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DpdDgmmSpec {
     pub var: String,
     pub col: usize,
@@ -650,7 +650,7 @@ impl DpdDgmmSpec {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DpdLgmmSpec {
     pub var: String,
     pub col: usize,
@@ -670,7 +670,7 @@ impl DpdLgmmSpec {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DpdSpec {
     pub cmd_kind: DpdCmdKind,
     pub depvar: String,
@@ -694,7 +694,7 @@ pub struct DpdSpec {
     pub if_mask: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct DpdPanelData {
     nd: usize,
     td: Vec<f64>,
@@ -705,7 +705,7 @@ struct DpdPanelData {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DpdResult {
     pub spec: DpdSpec,
     /// Full parameter list after Pass 1 (`_rmcoll` on levels), including Pass 2 omitted rows.
@@ -717,6 +717,7 @@ pub struct DpdResult {
     /// Full variance-covariance matrix (`coef_names.len() x coef_names.len()`).
     pub vcov: Vec<Vec<f64>>,
     /// Active (non-omitted) slope specs mapping to `coefs`.
+    #[serde(with = "crate::xt::serde_opt_vec")]
     pub active_x_specs: Vec<Option<DpdVarLag>>,
     /// Notes printed before header for Pass 1 dropped `div()` and `X` variables.
     pub omitted_div_notes: Vec<String>,
@@ -1706,7 +1707,7 @@ pub fn compute_dpd_ar_test(res: &DpdResult, m_ord: usize) -> (f64, f64) {
 // Panel VAR GMM Engine (xtvar)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct XtvarSpec {
     pub depvars: Vec<(String, usize)>,
     pub exog: Vec<(String, usize)>,
@@ -1730,7 +1731,7 @@ pub struct XtvarSpec {
     pub min_eval_time: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct XtvarResult {
     pub spec: XtvarSpec,
     /// Equation-major parameter vector of length `k_eq * p_eq`.
@@ -1743,6 +1744,7 @@ pub struct XtvarResult {
     /// Residual covariance matrix `Sigma_u` (`K x K`) for orthogonalized IRFs.
     pub sigma_u: Vec<Vec<f64>>,
     /// Estimated panel fixed effects `u_i` (`K`-vector per panel).
+    #[serde(with = "crate::xt::serde_panel_vec_map")]
     pub u_panel: HashMap<PanelKey, Vec<f64>>,
     pub p_eq: usize,
     pub k_eq: usize,

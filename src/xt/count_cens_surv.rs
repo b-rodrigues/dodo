@@ -1725,7 +1725,7 @@ pub fn fit_xt_re_intreg(
 // 4. Random-effects parametric survival models (`xtstreg`)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SurvDist {
     Exponential,
     Weibull,
@@ -2435,30 +2435,69 @@ pub fn fit_xtheckman(
     let (chi2, df_m) = wald_chi2_subset(&theta_full, &vcov_full, &slope_idx);
     let p_val = chi2_sf(chi2, df_m as f64);
 
-    // Observation-level scores (equation-level wrt xb and zb)
-    let (_, _, l11, l21, l22, var_e, var_u1, var_u2) = unpack(&theta);
+    // Observation-level equation scores via posterior quadrature expectation of d_xb and d_zb
+    let (sig1, rho, l11, l21, l22, var_e, var_u1, var_u2) = unpack(&theta);
+    let sr = (1.0 - rho * rho).max(1e-10).sqrt();
     let corr_e = theta_full[aux_off + 1];
     let corr_u = if norecorr { 0.0 } else { theta_full[aux_off + 4] };
-    let sig1 = var_e.sqrt();
     let mut obs_scores = vec![vec![0.0_f64; 2]; n_obs];
     for (pi, rows) in panels.iter().enumerate() {
-        let (nu1, nu2) = if is_adapt {
-            (l11 * adapts[pi].mu0, l21 * adapts[pi].mu0 + l22 * adapts[pi].mu1)
+        let ad = &ads_snap[pi];
+        let ldet = if is_adapt {
+            (ad.c00 * ad.c11).max(1e-300).ln()
         } else {
-            (0.0, 0.0)
+            0.0
         };
-        for &row in rows {
-            let xb: f64 = (0..p_w).map(|j| x_mat[row][j] * theta[j]).sum();
-            let zb: f64 = (0..p_s).map(|j| z_mat[row][j] * theta[p_w + j]).sum();
-            let h = 1e-6;
-            let s_xb = (heckman_obs_ll(y[row], sel[row], xb + h, zb, nu1, nu2, sig1, corr_e)
-                - heckman_obs_ll(y[row], sel[row], xb - h, zb, nu1, nu2, sig1, corr_e))
-                / (2.0 * h);
-            let s_zb = (heckman_obs_ll(y[row], sel[row], xb, zb + h, nu1, nu2, sig1, corr_e)
-                - heckman_obs_ll(y[row], sel[row], xb, zb - h, nu1, nu2, sig1, corr_e))
-                / (2.0 * h);
-            obs_scores[row][0] = s_xb;
-            obs_scores[row][1] = s_zb;
+        let n_r = rows.len();
+        let xb_p: Vec<f64> = rows
+            .iter()
+            .map(|&row| (0..p_w).map(|j| x_mat[row][j] * theta[j]).sum())
+            .collect();
+        let zb_p: Vec<f64> = rows
+            .iter()
+            .map(|&row| (0..p_s).map(|j| z_mat[row][j] * theta[p_w + j]).sum())
+            .collect();
+        let mut lt = vec![0.0_f64; m_tot];
+        let mut node_dxb = vec![vec![0.0_f64; n_r]; m_tot];
+        let mut node_dzb = vec![vec![0.0_f64; n_r]; m_tot];
+        for m in 0..m_tot {
+            let (a0, a1) = (nodes[m][0], nodes[m][1]);
+            let (z0, z1) = if is_adapt {
+                (ad.mu0 + ad.c00 * a0, ad.mu1 + ad.c10 * a0 + ad.c11 * a1)
+            } else {
+                (a0, a1)
+            };
+            let (nu1, nu2) = (l11 * z0, l21 * z0 + l22 * z1);
+            let mut acc = 0.0_f64;
+            for (loc, &row) in rows.iter().enumerate() {
+                let (oll, d_xb, d_zb) = if sel[row] {
+                    let e1 = (y[row].unwrap_or(0.0) - xb_p[loc] - nu1) / sig1;
+                    let arg = (zb_p[loc] + nu2 + rho * e1) / sr;
+                    let (lc, mills) = normal_log_cdf_and_mills(arg);
+                    let ll_o = normal_log_pdf(e1) - sig1.ln() + lc;
+                    let d_e1 = -e1 + mills * (rho / sr);
+                    (ll_o, -d_e1 / sig1, mills / sr)
+                } else {
+                    let (lc, mills) = normal_log_cdf_and_mills(-(zb_p[loc] + nu2));
+                    (lc, 0.0, -mills)
+                };
+                acc += oll;
+                node_dxb[m][loc] = d_xb;
+                node_dzb[m][loc] = d_zb;
+            }
+            lt[m] = if is_adapt {
+                ldet + log_w[m] + half_n2[m] - 0.5 * (z0 * z0 + z1 * z1) + acc
+            } else {
+                log_w[m] + acc
+            };
+        }
+        let li = log_sum_exp(&lt);
+        for m in 0..m_tot {
+            let wm = (lt[m] - li).exp();
+            for (loc, &row) in rows.iter().enumerate() {
+                obs_scores[row][0] += wm * node_dxb[m][loc];
+                obs_scores[row][1] += wm * node_dzb[m][loc];
+            }
         }
     }
 

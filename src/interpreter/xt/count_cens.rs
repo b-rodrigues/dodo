@@ -20,7 +20,7 @@ use crate::xt::count_cens_surv::{
 use crate::xt::{IntMethod, PanelKey, QuadchkSpec};
 use dta::stata::dta::variable_type::VariableType;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtCountCensMeta {
     pub cmd: String, // "xtnbreg", "xtpoisson", "xttobit", "xtintreg"
     pub model: String, // "re", "fe", "re_normal", "pa"

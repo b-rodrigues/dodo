@@ -1172,7 +1172,14 @@ impl Interpreter {
                     })
                     .collect();
                 let mut kept_names: Vec<String> = Vec::new();
-                if !var_str.trim().is_empty() {
+                if var_str.trim().is_empty() {
+                    if out.variable_index(&constant_name).is_some() {
+                        return Err(rc_err(
+                            110,
+                            format!("variable {constant_name} already defined"),
+                        ));
+                    }
+                } else {
                     kept_names.push(ds.variables[pcol].name.clone());
                     if let Some(tc) = tcol {
                         let tn = ds.variables[tc].name.clone();

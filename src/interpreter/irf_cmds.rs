@@ -303,6 +303,52 @@ fn xml_esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+pub(in crate::interpreter) fn extract_top_level_paren_groups(s: &str) -> Result<Vec<&str>, String> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut in_quote = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_quote = !in_quote;
+            i += 1;
+            continue;
+        }
+        if !in_quote && b == b'(' {
+            let start = i + 1;
+            let mut depth = 1usize;
+            i += 1;
+            let mut found = None;
+            while i < bytes.len() {
+                let c = bytes[i];
+                if c == b'"' {
+                    in_quote = !in_quote;
+                } else if !in_quote {
+                    if c == b'(' {
+                        depth += 1;
+                    } else if c == b')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            let Some(end) = found else {
+                return Err(rc_err(198, "unbalanced parentheses in irf cgraph"));
+            };
+            out.push(&s[start..end]);
+            i = end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
 impl Interpreter {
     pub(super) fn exec_irf(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (sub_raw, after) = split_word(rest.trim());
@@ -352,16 +398,24 @@ impl Interpreter {
             }
             "cgraph" => {
                 let want_xt = if !self.xt_irf_sets.is_empty() {
-                    let (_, o_raw) = split_comma(after_owned.trim());
-                    let req = split_option_tokens(o_raw)
-                        .into_iter()
-                        .find_map(|tok| parse_paren_option(&tok, &["irf"]));
-                    match req {
-                        Some(nm) => self.xt_irf_sets.contains_key(nm.trim()),
-                        None => {
-                            matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
-                                || self.irf_store.values().all(HashMap::is_empty)
+                    let (main_cg, _) = split_comma(after_owned.trim());
+                    let groups = extract_top_level_paren_groups(main_cg)?;
+                    let mut irf_names: Vec<&str> = Vec::new();
+                    for g in groups {
+                        let (spec_part, _) = split_comma(g);
+                        if let Some(first) = spec_part.split_whitespace().next() {
+                            irf_names.push(first);
                         }
+                    }
+                    if !irf_names.is_empty() {
+                        let any_xt = irf_names.iter().any(|nm| self.xt_irf_sets.contains_key(*nm));
+                        let any_std = irf_names.iter().any(|nm| {
+                            self.irf_store.values().any(|b| b.contains_key(*nm))
+                        });
+                        any_xt || !any_std
+                    } else {
+                        matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
+                            || self.irf_store.values().all(HashMap::is_empty)
                     }
                 } else {
                     false

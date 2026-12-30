@@ -8,6 +8,7 @@ use std::fs;
 use super::*;
 use crate::output::println;
 use crate::regression::{chi2_sf, normal_cdf, DesignTerm};
+use crate::xt::dynamic::{DpdResult, XtvarResult};
 pub(crate) fn format_ts_table_label(lag: usize, diff: usize) -> String {
     match (lag, diff) {
         (0, 0) => "--.".to_string(),
@@ -433,12 +434,203 @@ impl Interpreter {
         self.exec_dpd_ab_or_sys(DpdCmdKind::Xtdpdsys, rest, quiet)
     }
 
+    fn print_dpd_results(res: &DpdResult, level: f64) {
+        let spec = &res.spec;
+        let vcetype_hdr = if spec.robust {
+            if spec.twostep {
+                "WC-robust"
+            } else {
+                "Robust"
+            }
+        } else {
+            ""
+        };
+        for note in &res.omitted_div_notes {
+            println!("{note}");
+        }
+        for note in &res.omitted_x_notes {
+            println!("{note}");
+        }
+        let title = match spec.cmd_kind {
+            DpdCmdKind::Xtabond => "Arellano-Bond dynamic panel-data estimation",
+            DpdCmdKind::Xtdpd => "Dynamic panel-data estimation",
+            DpdCmdKind::Xtdpdsys => "System dynamic panel-data estimation",
+        };
+        println!(
+            "{title:<48}Number of obs      = {:>10}",
+            coef_table::fmt_int_commas(res.n_obs)
+        );
+        println!(
+            "{:<48}Number of groups   = {:>10}",
+            format!("Group variable: {}", spec.panel_var),
+            coef_table::fmt_int_commas(res.n_g)
+        );
+        println!(
+            "{:<48}Obs per group:",
+            format!("Time variable: {}", spec.time_var)
+        );
+        println!("{:<48}               min = {:>10}", "", res.g_min);
+        println!("{:<48}               avg = {:>10.6}", "", res.g_avg);
+        println!("{:<48}               max = {:>10}", "", res.g_max);
+        let inst_str = format!("Number of instruments = {:>9}", res.zrank);
+        println!(
+            "{inst_str:<48}Wald chi2({})       = {:>10.2}",
+            res.df_m, res.chi2
+        );
+        println!("{:<48}Prob > chi2        = {:>10.4}", "", res.p_chi2);
+        println!(
+            "{}",
+            if spec.twostep {
+                "Two-step results"
+            } else {
+                "One-step results"
+            }
+        );
+        if spec.robust {
+            println!(
+                "{:>78}",
+                format!("(Std. err. adjusted for clustering on {})", spec.panel_var)
+            );
+        }
+        print_grouped_ts_table(
+            &spec.depvar,
+            vcetype_hdr,
+            &res.coef_names,
+            &res.coefs,
+            &res.vcov,
+            &res.omitted,
+            level,
+        );
+        println!("Instruments for differenced equation");
+        if !res.diff_gmm_legend.is_empty() {
+            println!("        GMM-type: {}", res.diff_gmm_legend.join(" "));
+        }
+        if !res.diff_std_legend.is_empty() {
+            println!("        Standard: {}", res.diff_std_legend.join(" "));
+        }
+        if res.has_level_eq {
+            println!("Instruments for level equation");
+            if !res.level_gmm_legend.is_empty() {
+                println!("        GMM-type: {}", res.level_gmm_legend.join(" "));
+            }
+            if !res.level_std_legend.is_empty() {
+                println!("        Standard: {}", res.level_std_legend.join(" "));
+            }
+        }
+    }
+
+    fn print_xtvar_results(res: &XtvarResult, eff_level: f64) {
+        let spec = &res.spec;
+        let vcetype_hdr = if spec.vce_wcrobust { "WC robust" } else { "Robust" };
+        let dep_names: Vec<String> = spec.depvars.iter().map(|(v, _)| v.clone()).collect();
+        let endog_names: Vec<String> = spec.endog.iter().map(|(v, _)| v.clone()).collect();
+        let hi_str = res
+            .inst_lag_hi
+            .map_or_else(|| ".".to_string(), |h| h.to_string());
+        let mut inst_vars = dep_names.clone();
+        inst_vars.extend(endog_names.iter().cloned());
+
+        println!(
+            "{:<48}Number of obs     = {:>10}",
+            "Panel-data vector autoregression",
+            coef_table::fmt_int_commas(res.n_obs)
+        );
+        println!(
+            "{:<48}Number of groups  = {:>10}",
+            format!("Group variable: {}", spec.panel_var),
+            coef_table::fmt_int_commas(res.n_g)
+        );
+        println!(
+            "{:<48}Obs per group:",
+            format!("Time variable: {}", spec.time_var)
+        );
+        println!("{:<48}              min = {:>10}", "", res.g_min);
+        println!("{:<48}              avg = {:>10.1}", "", res.g_avg);
+        println!("{:<48}              max = {:>10}", "", res.g_max);
+        let mc_note = if spec.collapse { " (collapsed)" } else { "" };
+        println!(
+            "Number of moment conditions = {}{mc_note}",
+            res.n_mc
+        );
+        println!(
+            "Fixed-effects transform: {}",
+            if spec.transform_fod { "FOD" } else { "FD" }
+        );
+        println!(
+            "{}",
+            if spec.onestep {
+                "One-step results"
+            } else {
+                "Two-step results"
+            }
+        );
+        let zc = z_crit_from_level(eff_level);
+        let lvl_s = if (eff_level - eff_level.round()).abs() < 1e-9 {
+            format!("{:.0}", eff_level.round())
+        } else {
+            format!("{eff_level}")
+        };
+        println!("{}", "-".repeat(78));
+        println!("{:>12} | {:>11} {:>10}", "", "", vcetype_hdr);
+        println!(
+            "{:>12} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]",
+            "", "Coefficient", "std. err.", "z", "P>|z|"
+        );
+        println!("{}", "-".repeat(78));
+        for (eq, eq_name) in dep_names.iter().enumerate() {
+            println!("{eq_name:<12} |");
+            let mut cur_var = String::new();
+            for (pj, rname) in res.eq_reg_names.iter().enumerate() {
+                let idx = eq * res.p_eq + pj;
+                let lbl = if let Some((pfx, base)) = rname.split_once('.') {
+                    if cur_var != base {
+                        println!("{base:>12} |");
+                        cur_var = base.to_string();
+                    }
+                    format!("{pfx}.")
+                } else {
+                    cur_var.clear();
+                    rname.clone()
+                };
+                let b = res.theta[idx];
+                let se = res.vcov[idx][idx].max(0.0).sqrt();
+                let z = if se > 0.0 { b / se } else { f64::NAN };
+                let p = if z.is_finite() {
+                    2.0 * (1.0 - normal_cdf(z.abs()))
+                } else {
+                    f64::NAN
+                };
+                println!(
+                    "{lbl:>12} | {} {} {:>7.2} {:>7.3}  {} {}",
+                    fmt_dpd_num(b, 11),
+                    fmt_dpd_num(se, 10),
+                    z,
+                    p,
+                    fmt_dpd_num(b - zc * se, 10),
+                    fmt_dpd_num(b + zc * se, 10),
+                );
+            }
+            if eq + 1 < dep_names.len() {
+                println!("{}", "-".repeat(78));
+            }
+        }
+        println!("{}", "-".repeat(78));
+        println!(
+            "Hansen's test of overid. restrictions: chi2({}) = {:.2}   Prob > chi2 = {:.3}",
+            res.df_j, res.j_stat, res.p_j
+        );
+        if !endog_names.is_empty() {
+            println!("Added endogenous: {}", endog_names.join(" "));
+        }
+        println!(
+            "GMM-type instruments: L({}/{}).({})",
+            res.inst_lag_lo,
+            hi_str,
+            inst_vars.join(" ")
+        );
+    }
+
     fn exec_dpd_ab_or_sys(&mut self, kind: DpdCmdKind, rest: &str, quiet: bool) -> Result<(), String> {
-        let ivar = self.resolve_xt_panel_var(None)?;
-        let tvar = self
-            .resolve_xt_time_var(None)
-            .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
-        let delta = self.resolve_xt_delta();
         let (main, options) = split_comma(rest.trim());
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
 
@@ -452,29 +644,36 @@ impl Interpreter {
         let mut pre_raws: Vec<String> = Vec::new();
         let mut endog_raws: Vec<String> = Vec::new();
         let mut level_opt: Option<f64> = None;
+        let mut est_opt_seen = false;
 
         for opt in split_top_options(options) {
             let low = opt.to_ascii_lowercase();
             if matches!(low.as_str(), "noconstant" | "nocons" | "noconst") {
                 noconstant = true;
+                est_opt_seen = true;
             } else if matches!(low.as_str(), "twostep" | "twost" | "two") {
                 twostep = true;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["lags", "lag"]) {
                 lags = inner
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid lags({inner})")))?;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["maxldep", "maxld"]) {
                 let t = inner.trim();
                 maxldep = if t == "." { None } else { Some(t.parse::<usize>().map_err(|_| rc_err(198, format!("invalid maxldep({t})")))?) };
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["maxlags", "maxlag"]) {
                 let t = inner.trim();
                 maxlags = if t == "." { None } else { Some(t.parse::<usize>().map_err(|_| rc_err(198, format!("invalid maxlags({t})")))?) };
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["artests", "artest"]) {
                 artests = inner
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid artests({inner})")))?;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["vce"]) {
                 let vl = inner.trim().to_ascii_lowercase();
                 if matches!(vl.as_str(), "robust" | "robus" | "robu" | "rob" | "r") {
@@ -484,10 +683,13 @@ impl Interpreter {
                 } else {
                     return Err(rc_err(198, format!("vce({inner}) not allowed")));
                 }
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["pre", "predetermined"]) {
                 pre_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["endogenous", "endog", "endo"]) {
                 endog_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
                 level_opt = Some(parse_level_option(inner)?);
             } else if matches!(low.as_str(), "vsquish" | "nolstretch" | "coeflegend" | "diffvars")
@@ -497,6 +699,39 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
+
+        if varlist_str.trim().is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self
+                .e_results
+                .get("cmd")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            if active_cmd != kind.as_str() {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if est_opt_seen {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let res = self
+                .last_dpd
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let eff_level = level_opt.unwrap_or(self.level);
+            let col_eqs = vec![String::new(); res.coef_names.len()];
+            let r_table = build_r_table(&res.coefs, &res.vcov, &res.coef_names, &col_eqs, eff_level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level));
+            self.r_matrices.insert("table".to_string(), r_table);
+            if !quiet {
+                Self::print_dpd_results(&res, eff_level);
+            }
+            return Ok(());
+        }
+
+        let ivar = self.resolve_xt_panel_var(None)?;
+        let tvar = self
+            .resolve_xt_time_var(None)
+            .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
+        let delta = self.resolve_xt_delta();
 
         let ds = self
             .dataset
@@ -634,11 +869,6 @@ impl Interpreter {
     }
 
     pub(in crate::interpreter) fn exec_xtdpd(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let ivar = self.resolve_xt_panel_var(None)?;
-        let tvar = self
-            .resolve_xt_time_var(None)
-            .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
-        let delta = self.resolve_xt_delta();
         let (main, options) = split_comma(rest.trim());
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
 
@@ -654,32 +884,43 @@ impl Interpreter {
         let mut liv_raws: Vec<String> = Vec::new();
         let mut iv_raws: Vec<String> = Vec::new();
         let mut level_opt: Option<f64> = None;
+        let mut est_opt_seen = false;
 
         for opt in split_top_options(options) {
             let low = opt.to_ascii_lowercase();
             if matches!(low.as_str(), "noconstant" | "nocons" | "noconst") {
                 noconstant = true;
+                est_opt_seen = true;
             } else if matches!(low.as_str(), "hascons" | "hascon") {
                 hascons_opt = true;
+                est_opt_seen = true;
             } else if matches!(low.as_str(), "twostep" | "twost" | "two") {
                 twostep = true;
+                est_opt_seen = true;
             } else if matches!(low.as_str(), "fodeviation" | "fodev" | "fod") {
                 fodeviation = true;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["dgmmiv", "dgmm"]) {
                 dgmm_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["lgmmiv", "lgmm"]) {
                 lgmm_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["div"]) {
                 div_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["liv"]) {
                 liv_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["iv"]) {
                 iv_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["artests", "artest"]) {
                 artests = inner
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid artests({inner})")))?;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["vce"]) {
                 let vl = inner.trim().to_ascii_lowercase();
                 if matches!(vl.as_str(), "robust" | "robus" | "robu" | "rob" | "r") {
@@ -689,6 +930,7 @@ impl Interpreter {
                 } else {
                     return Err(rc_err(198, format!("vce({inner}) not allowed")));
                 }
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
                 level_opt = Some(parse_level_option(inner)?);
             } else if matches!(low.as_str(), "vsquish" | "nolstretch" | "coeflegend")
@@ -699,9 +941,42 @@ impl Interpreter {
             }
         }
 
+        if varlist_str.trim().is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self
+                .e_results
+                .get("cmd")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            if active_cmd != "xtdpd" {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if est_opt_seen {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let res = self
+                .last_dpd
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let eff_level = level_opt.unwrap_or(self.level);
+            let col_eqs = vec![String::new(); res.coef_names.len()];
+            let r_table = build_r_table(&res.coefs, &res.vcov, &res.coef_names, &col_eqs, eff_level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level));
+            self.r_matrices.insert("table".to_string(), r_table);
+            if !quiet {
+                Self::print_dpd_results(&res, eff_level);
+            }
+            return Ok(());
+        }
+
         if dgmm_raws.is_empty() {
             return Err(rc_err(198, "option dgmmiv() required"));
         }
+
+        let ivar = self.resolve_xt_panel_var(None)?;
+        let tvar = self
+            .resolve_xt_time_var(None)
+            .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
+        let delta = self.resolve_xt_delta();
 
         let ds = self
             .dataset
@@ -883,78 +1158,7 @@ impl Interpreter {
         };
         let cmd_str = spec.cmd_kind.as_str();
         if !quiet {
-            for note in &res.omitted_div_notes {
-                println!("{note}");
-            }
-            for note in &res.omitted_x_notes {
-                println!("{note}");
-            }
-            let title = match spec.cmd_kind {
-                DpdCmdKind::Xtabond => "Arellano-Bond dynamic panel-data estimation",
-                DpdCmdKind::Xtdpd => "Dynamic panel-data estimation",
-                DpdCmdKind::Xtdpdsys => "System dynamic panel-data estimation",
-            };
-            println!(
-                "{title:<48}Number of obs      = {:>10}",
-                coef_table::fmt_int_commas(res.n_obs)
-            );
-            println!(
-                "{:<48}Number of groups   = {:>10}",
-                format!("Group variable: {}", spec.panel_var),
-                coef_table::fmt_int_commas(res.n_g)
-            );
-            println!(
-                "{:<48}Obs per group:",
-                format!("Time variable: {}", spec.time_var)
-            );
-            println!("{:<48}               min = {:>10}", "", res.g_min);
-            println!("{:<48}               avg = {:>10.6}", "", res.g_avg);
-            println!("{:<48}               max = {:>10}", "", res.g_max);
-            let inst_str = format!("Number of instruments = {:>9}", res.zrank);
-            println!(
-                "{inst_str:<48}Wald chi2({})       = {:>10.2}",
-                res.df_m, res.chi2
-            );
-            println!("{:<48}Prob > chi2        = {:>10.4}", "", res.p_chi2);
-            println!(
-                "{}",
-                if spec.twostep {
-                    "Two-step results"
-                } else {
-                    "One-step results"
-                }
-            );
-            if spec.robust {
-                println!(
-                    "{:>78}",
-                    format!("(Std. err. adjusted for clustering on {})", spec.panel_var)
-                );
-            }
-            print_grouped_ts_table(
-                &spec.depvar,
-                vcetype_hdr,
-                &res.coef_names,
-                &res.coefs,
-                &res.vcov,
-                &res.omitted,
-                self.level,
-            );
-            println!("Instruments for differenced equation");
-            if !res.diff_gmm_legend.is_empty() {
-                println!("        GMM-type: {}", res.diff_gmm_legend.join(" "));
-            }
-            if !res.diff_std_legend.is_empty() {
-                println!("        Standard: {}", res.diff_std_legend.join(" "));
-            }
-            if res.has_level_eq {
-                println!("Instruments for level equation");
-                if !res.level_gmm_legend.is_empty() {
-                    println!("        GMM-type: {}", res.level_gmm_legend.join(" "));
-                }
-                if !res.level_std_legend.is_empty() {
-                    println!("        Standard: {}", res.level_std_legend.join(" "));
-                }
-            }
+            Self::print_dpd_results(&res, self.level);
         }
 
         // Build `e()` results, `e(b)`, `e(V)`, `r(table)`, `e(sample)`, and `last_regression`.
@@ -1200,11 +1404,6 @@ impl Interpreter {
     // -----------------------------------------------------------------------
 
     pub(in crate::interpreter) fn exec_xtvar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let ivar = self.resolve_xt_panel_var(None)?;
-        let tvar = self
-            .resolve_xt_time_var(None)
-            .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
-        let delta = self.resolve_xt_delta();
         let (main, options) = split_comma(rest.trim());
         let (varlist_str, qualifiers) = split_qualifiers(main)?;
 
@@ -1220,27 +1419,34 @@ impl Interpreter {
         let mut endog_raws: Vec<String> = Vec::new();
         let mut predet_raws: Vec<String> = Vec::new();
         let mut level_opt: Option<f64> = None;
+        let mut est_opt_seen = false;
 
         for opt in split_top_options(options) {
             let low = opt.to_ascii_lowercase();
             if matches!(low.as_str(), "fodeviation" | "fodev" | "fod") {
                 transform_fod = true;
+                est_opt_seen = true;
             } else if low == "fd" {
                 transform_fod = false;
+                est_opt_seen = true;
             } else if matches!(low.as_str(), "collapse" | "collap" | "coll") {
                 collapse = true;
+                est_opt_seen = true;
             } else if matches!(low.as_str(), "onestep" | "onest") {
                 onestep = true;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["lags", "lag"]) {
                 lags = inner
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid lags({inner})")))?;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["minldep", "minld"]) {
                 minldep = inner
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| rc_err(198, format!("invalid minldep({inner})")))?;
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["maxldep", "maxld"]) {
                 let t = inner.trim();
                 maxldep = if t == "." {
@@ -1251,14 +1457,19 @@ impl Interpreter {
                             .map_err(|_| rc_err(198, format!("invalid maxldep({t})")))?,
                     )
                 };
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["exogenous", "exog", "exo"]) {
                 exog_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["endogenous", "endog", "endo"]) {
                 endog_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["predetermined", "predet", "pre"]) {
                 predet_raws.push(inner.to_string());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["vce"]) {
                 vce_opt = Some(inner.trim().to_ascii_lowercase());
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["winitial", "winit"]) {
                 let wl = inner.trim().to_ascii_lowercase();
                 if wl.starts_with("id") {
@@ -1268,6 +1479,7 @@ impl Interpreter {
                 } else {
                     return Err(rc_err(198, format!("invalid winitial({inner})")));
                 }
+                est_opt_seen = true;
             } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l", "lev"]) {
                 level_opt = Some(parse_level_option(inner)?);
             } else if matches!(low.as_str(), "coeflegend" | "vsquish" | "nolstretch")
@@ -1277,6 +1489,46 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
+
+        if varlist_str.trim().is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self
+                .e_results
+                .get("cmd")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            if active_cmd != "xtvar" {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if est_opt_seen {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let res = self
+                .last_xtvar
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let eff_level = level_opt.unwrap_or(self.level);
+            let mut col_eqs = Vec::with_capacity(res.k);
+            let mut col_names = Vec::with_capacity(res.k);
+            for (eq_name, _) in &res.spec.depvars {
+                for rname in &res.eq_reg_names {
+                    col_eqs.push(eq_name.clone());
+                    col_names.push(rname.clone());
+                }
+            }
+            let r_table = build_r_table(&res.theta, &res.vcov, &col_names, &col_eqs, eff_level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level));
+            self.r_matrices.insert("table".to_string(), r_table);
+            if !quiet {
+                Self::print_xtvar_results(&res, eff_level);
+            }
+            return Ok(());
+        }
+
+        let ivar = self.resolve_xt_panel_var(None)?;
+        let tvar = self
+            .resolve_xt_time_var(None)
+            .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
+        let delta = self.resolve_xt_delta();
 
         let vce_wcrobust = match vce_opt.as_deref() {
             None => !onestep,
@@ -1362,113 +1614,10 @@ impl Interpreter {
         let endog_names: Vec<String> = spec.endog.iter().map(|(v, _)| v.clone()).collect();
         let exog_names: Vec<String> = spec.exog.iter().map(|(v, _)| v.clone()).collect();
         let predet_names: Vec<String> = spec.predet.iter().map(|(v, _)| v.clone()).collect();
-        let hi_str = res
-            .inst_lag_hi
-            .map_or_else(|| ".".to_string(), |h| h.to_string());
-        let mut inst_vars = dep_names.clone();
-        inst_vars.extend(endog_names.iter().cloned());
 
         let eff_level = level_opt.unwrap_or(self.level);
         if !quiet {
-            println!(
-                "{:<48}Number of obs     = {:>10}",
-                "Panel-data vector autoregression",
-                coef_table::fmt_int_commas(res.n_obs)
-            );
-            println!(
-                "{:<48}Number of groups  = {:>10}",
-                format!("Group variable: {}", spec.panel_var),
-                coef_table::fmt_int_commas(res.n_g)
-            );
-            println!(
-                "{:<48}Obs per group:",
-                format!("Time variable: {}", spec.time_var)
-            );
-            println!("{:<48}              min = {:>10}", "", res.g_min);
-            println!("{:<48}              avg = {:>10.1}", "", res.g_avg);
-            println!("{:<48}              max = {:>10}", "", res.g_max);
-            let mc_note = if spec.collapse { " (collapsed)" } else { "" };
-            println!(
-                "Number of moment conditions = {}{mc_note}",
-                res.n_mc
-            );
-            println!(
-                "Fixed-effects transform: {}",
-                if spec.transform_fod { "FOD" } else { "FD" }
-            );
-            println!(
-                "{}",
-                if spec.onestep {
-                    "One-step results"
-                } else {
-                    "Two-step results"
-                }
-            );
-            let zc = z_crit_from_level(eff_level);
-            let lvl_s = if (eff_level - eff_level.round()).abs() < 1e-9 {
-                format!("{:.0}", eff_level.round())
-            } else {
-                format!("{eff_level}")
-            };
-            println!("{}", "-".repeat(78));
-            println!("{:>12} | {:>11} {:>10}", "", "", vcetype_hdr);
-            println!(
-                "{:>12} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]",
-                "", "Coefficient", "std. err.", "z", "P>|z|"
-            );
-            println!("{}", "-".repeat(78));
-            for (eq, eq_name) in dep_names.iter().enumerate() {
-                println!("{eq_name:<12} |");
-                let mut cur_var = String::new();
-                for (pj, rname) in res.eq_reg_names.iter().enumerate() {
-                    let idx = eq * res.p_eq + pj;
-                    let (lbl, is_lag) = if let Some((pfx, base)) = rname.split_once('.') {
-                        if cur_var != base {
-                            println!("{base:>12} |");
-                            cur_var = base.to_string();
-                        }
-                        (format!("{pfx}."), true)
-                    } else {
-                        cur_var.clear();
-                        (rname.clone(), false)
-                    };
-                    let _ = is_lag;
-                    let b = res.theta[idx];
-                    let se = res.vcov[idx][idx].max(0.0).sqrt();
-                    let z = if se > 0.0 { b / se } else { f64::NAN };
-                    let p = if z.is_finite() {
-                        2.0 * (1.0 - normal_cdf(z.abs()))
-                    } else {
-                        f64::NAN
-                    };
-                    println!(
-                        "{lbl:>12} | {} {} {:>7.2} {:>7.3}  {} {}",
-                        fmt_dpd_num(b, 11),
-                        fmt_dpd_num(se, 10),
-                        z,
-                        p,
-                        fmt_dpd_num(b - zc * se, 10),
-                        fmt_dpd_num(b + zc * se, 10),
-                    );
-                }
-                if eq + 1 < dep_names.len() {
-                    println!("{}", "-".repeat(78));
-                }
-            }
-            println!("{}", "-".repeat(78));
-            println!(
-                "Hansen's test of overid. restrictions: chi2({}) = {:.2}   Prob > chi2 = {:.3}",
-                res.df_j, res.j_stat, res.p_j
-            );
-            if !endog_names.is_empty() {
-                println!("Added endogenous: {}", endog_names.join(" "));
-            }
-            println!(
-                "GMM-type instruments: L({}/{}).({})",
-                res.inst_lag_lo,
-                hi_str,
-                inst_vars.join(" ")
-            );
+            Self::print_xtvar_results(&res, eff_level);
         }
 
         // Build `e()` results, `e(b)`, `e(V)`, `r(table)`, `last_regression`, `last_xtvar`.
@@ -2408,39 +2557,34 @@ impl Interpreter {
 
     pub(in crate::interpreter) fn exec_xt_irf_cgraph(&mut self, rest: &str) -> Result<(), String> {
         let (main, _) = split_comma(rest.trim());
+        let groups = super::irf_cmds::extract_top_level_paren_groups(main)?;
         let mut panels = Vec::new();
-        let mut pos = 0usize;
-        while let Some(rel_open) = main[pos..].find('(') {
-            let open = pos + rel_open;
-            let Some(rel_close) = main[open..].find(')') else {
-                break;
-            };
-            let close = open + rel_close;
-            let inner = main[open + 1..close].trim();
-            let toks: Vec<&str> = inner.split_whitespace().collect();
-            if toks.len() >= 4 {
-                let nm = toks[0];
-                let imp_nm = toks[1];
-                let resp_nm = toks[2];
-                let stat = toks[3];
-                let iset = self
-                    .xt_irf_sets
-                    .get(nm)
-                    .ok_or_else(|| rc_err(111, format!("irf result {nm} not found")))?;
-                let imp = iset
-                    .depvars
-                    .iter()
-                    .position(|v| v.eq_ignore_ascii_case(imp_nm))
-                    .ok_or_else(|| rc_err(111, format!("variable {imp_nm} not found in irf")))?;
-                let resp = iset
-                    .depvars
-                    .iter()
-                    .position(|v| v.eq_ignore_ascii_case(resp_nm))
-                    .ok_or_else(|| rc_err(111, format!("variable {resp_nm} not found in irf")))?;
-                let series = Self::irf_series(iset, stat, imp, resp).to_vec();
-                panels.push((format!("{nm}, {imp_nm}, {resp_nm}, {stat}"), series));
+        for inner in groups {
+            let (spec_part, _gopts) = split_comma(inner);
+            let toks: Vec<&str> = spec_part.split_whitespace().collect();
+            if toks.len() < 4 {
+                return Err(rc_err(198, "invalid irf cgraph specification"));
             }
-            pos = close + 1;
+            let nm = toks[0];
+            let imp_nm = toks[1];
+            let resp_nm = toks[2];
+            let stat = toks[3];
+            let iset = self
+                .xt_irf_sets
+                .get(nm)
+                .ok_or_else(|| rc_err(111, format!("irf result {nm} not found")))?;
+            let imp = iset
+                .depvars
+                .iter()
+                .position(|v| v.eq_ignore_ascii_case(imp_nm))
+                .ok_or_else(|| rc_err(111, format!("variable {imp_nm} not found in irf")))?;
+            let resp = iset
+                .depvars
+                .iter()
+                .position(|v| v.eq_ignore_ascii_case(resp_nm))
+                .ok_or_else(|| rc_err(111, format!("variable {resp_nm} not found in irf")))?;
+            let series = Self::irf_series(iset, stat, imp, resp).to_vec();
+            panels.push((format!("{nm}, {imp_nm}, {resp_nm}, {stat}"), series));
         }
         if panels.is_empty() {
             return Err(rc_err(198, "invalid irf cgraph specification"));

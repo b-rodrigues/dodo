@@ -20,7 +20,7 @@ use crate::xt::gee_binary::normal_log_pdf;
 use crate::xt::{gh_rule, IntMethod, PanelKey};
 use dta::stata::dta::variable_type::VariableType;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtstregMeta {
     pub dist: SurvDist,
     pub aft: bool,
@@ -59,7 +59,7 @@ pub(in crate::interpreter) struct XtstregMeta {
     pub converged: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtheckmanMeta {
     pub depvar: String,
     pub depvar_col: usize,
@@ -81,6 +81,7 @@ pub(in crate::interpreter) struct XtheckmanMeta {
     pub var_u1: f64,
     pub var_u2: f64,
     pub corr_u: f64,
+    #[serde(with = "crate::xt::serde_usize_vec_map")]
     pub row_scores: HashMap<usize, Vec<f64>>,
     pub sample_mask: Vec<bool>,
     pub n_obs: usize,
@@ -175,6 +176,141 @@ fn build_r_table_sh(names: &[String], vals: &[f64], ses: &[f64], level: f64, efo
         .collect();
     m.col_names = names.to_vec();
     m
+}
+
+fn print_xtheckman_output(
+    meta: &XtheckmanMeta,
+    eff_level: f64,
+    vcetype: Option<&str>,
+    n_clust_opt: Option<usize>,
+    clust_var_opt: Option<&str>,
+) {
+    let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level / 100.0));
+    let lvl_s = coef_table::fmt_level(eff_level);
+    println!("{:<48}Number of obs     = {:>10}", "Random-effects regression with selection", coef_table::fmt_int_commas(meta.n_obs));
+    println!("{:<48}        Selected  = {:>10}", "", coef_table::fmt_int_commas(meta.n_selected));
+    println!("{:<48}     Nonselected  = {:>10}", "", coef_table::fmt_int_commas(meta.n_nonselected));
+    println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
+    println!("{:<48}Obs per group:", "");
+    println!("{:<48}              min = {:>10}", "", meta.g_min);
+    println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
+    println!("{:<48}              max = {:>10}", "", meta.g_max);
+    println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
+    println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
+    println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
+    if let (Some(nc), Some(cv)) = (n_clust_opt, clust_var_opt) {
+        println!("(Std. err. adjusted for {} clusters in {cv})", coef_table::fmt_int_commas(nc));
+    }
+    let line = "-".repeat(78);
+    println!("{line}");
+    if let Some(vt) = vcetype.filter(|s| !s.is_empty()) {
+        println!("{:>24} | {:>11} {:>10}", "", "", vt);
+    }
+    println!("{:>24} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]", "", "Coefficient", "Std. err.", "z", "P>|z|");
+    println!("{:-<25}+{:-<52}", "", "");
+    println!("{}", meta.depvar);
+    let p_w = meta.w_term_names.len();
+    let p_s = meta.s_term_names.len();
+    for (j, tn) in meta.w_term_names.iter().enumerate() {
+        let b = meta.theta_full[j]; let se = meta.ses_full[j];
+        let z = b / se.max(1e-30); let p = 2.0 * (1.0 - normal_cdf(z.abs()));
+        println!("{tn:>24} | {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}", fmt_sh(b), fmt_sh(se), z, p, fmt_sh(b - zc * se), fmt_sh(b + zc * se));
+    }
+    println!("{:-<25}+{:-<52}", "", "");
+    println!("{}", meta.selvar);
+    for (j, tn) in meta.s_term_names.iter().enumerate() {
+        let idx = p_w + j;
+        let b = meta.theta_full[idx]; let se = meta.ses_full[idx];
+        let z = b / se.max(1e-30); let p = 2.0 * (1.0 - normal_cdf(z.abs()));
+        println!("{tn:>24} | {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}", fmt_sh(b), fmt_sh(se), z, p, fmt_sh(b - zc * se), fmt_sh(b + zc * se));
+    }
+    println!("{:-<25}+{:-<52}", "", "");
+    let aux_off = p_w + p_s;
+    let print_aux = |lbl: String, val: f64, se: f64, is_corr: bool| {
+        if is_corr {
+            let z = val / se.max(1e-30);
+            let p = 2.0 * (1.0 - normal_cdf(z.abs()));
+            let at = val.clamp(-0.999999, 0.999999).atanh();
+            let seat = se / (1.0 - val * val).max(1e-6);
+            println!("{lbl:>24} | {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}", fmt_sh(val), fmt_sh(se), z, p, fmt_sh((at - zc * seat).tanh()), fmt_sh((at + zc * seat).tanh()));
+        } else {
+            let lv = val.max(1e-30).ln(); let slv = se / val.max(1e-30);
+            println!("{lbl:>24} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", fmt_sh(val), fmt_sh(se), "", "", fmt_sh((lv - zc * slv).exp()), fmt_sh((lv + zc * slv).exp()));
+        }
+    };
+    print_aux(format!("var(e.{})", meta.depvar), meta.theta_full[aux_off], meta.ses_full[aux_off], false);
+    print_aux(format!("corr(e.{},e.{})", meta.selvar, meta.depvar), meta.theta_full[aux_off + 1], meta.ses_full[aux_off + 1], true);
+    print_aux(format!("var({}[{}])", meta.depvar, meta.ivar), meta.theta_full[aux_off + 2], meta.ses_full[aux_off + 2], false);
+    print_aux(format!("var({}[{}])", meta.selvar, meta.ivar), meta.theta_full[aux_off + 3], meta.ses_full[aux_off + 3], false);
+    if !meta.norecorr {
+        print_aux(format!("corr({}[{}],{}[{}])", meta.selvar, meta.ivar, meta.depvar, meta.ivar), meta.theta_full[aux_off + 4], meta.ses_full[aux_off + 4], true);
+    }
+    println!("{line}");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn print_sh_margins_table(
+    title: &str,
+    vce_lbl: &str,
+    expr_str: &str,
+    dydx_wrt: Option<&str>,
+    n_obs: usize,
+    names: &[String],
+    vals: &[f64],
+    ses: &[f64],
+    eff_level: f64,
+    nose: bool,
+    has_factor_note: bool,
+) {
+    let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level / 100.0));
+    let lvl_s = coef_table::fmt_level(eff_level);
+    println!("{title:<48}Number of obs = {:>10}", coef_table::fmt_int_commas(n_obs));
+    println!("Model VCE: {vce_lbl}");
+    println!();
+    println!("Expression: {expr_str}");
+    if let Some(wrt) = dydx_wrt {
+        println!("dy/dx wrt: {wrt}");
+    }
+    println!();
+    let line = "-".repeat(78);
+    println!("{line}");
+    println!("{:>14} | {:>11}   Delta-method", "", "");
+    println!(
+        "{:>14} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]",
+        "",
+        if dydx_wrt.is_some() { "dy/dx" } else { "Margin" },
+        "std. err.",
+        "z",
+        "P>|z|"
+    );
+    println!("{:-<15}+{:-<62}", "", "");
+    for j in 0..names.len() {
+        let est = vals[j];
+        let se = ses[j];
+        let z = if !nose && se > 0.0 && se.is_finite() {
+            est / se
+        } else {
+            f64::NAN
+        };
+        let p = if z.is_finite() {
+            2.0 * (1.0 - normal_cdf(z.abs()))
+        } else {
+            f64::NAN
+        };
+        let se_s = if !nose && se.is_finite() { fmt_sh(se) } else { ".".to_string() };
+        let z_s = if z.is_finite() { format!("{z:.2}") } else { ".".to_string() };
+        let p_s = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
+        let lo_s = if !nose && se.is_finite() { fmt_sh(est - zc * se) } else { ".".to_string() };
+        let hi_s = if !nose && se.is_finite() { fmt_sh(est + zc * se) } else { ".".to_string() };
+        println!(
+            "{:>14} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}",
+            names[j], fmt_sh(est), se_s, z_s, p_s, lo_s, hi_s
+        );
+    }
+    println!("{line}");
+    if has_factor_note {
+        println!("Note: dy/dx for factor levels is the discrete change from the base level.");
+    }
 }
 
 fn surv_s_at(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: f64) -> f64 {
@@ -1023,10 +1159,59 @@ impl Interpreter {
         opts.accept_flag(&["nolog", "log", "noheader", "notable", "collinear", "coeflegend"]);
         let intm_raw = opts.value(&["intmethod", "intm"]);
         let intpts_raw = opts.value(&["intpoints", "intp"]);
-        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
+        let vce_opt = opts.parse_vce(VcePolicy::MLE)?;
+        let vce_specified = vce_opt.is_some();
+        let vce = vce_opt.unwrap_or(VceMode::Oim);
         let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
-        opts.accept_value(&["technique"]);
+        let tech_raw = opts.value(&["technique"]);
         opts.finish()?;
+
+        let (main_no_w, _w) = split_weight_clause(main_raw)?;
+        let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_s);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            let active_cmd = self
+                .e_results
+                .get("cmd")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            if active_cmd != "xtheckman" {
+                return Err(rc_err(301, "last estimates not found"));
+            }
+            if select_raw.is_some()
+                || norecorr
+                || noconstant
+                || intm_raw.is_some()
+                || intpts_raw.is_some()
+                || vce_specified
+                || tech_raw.is_some()
+            {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let meta = self
+                .last_xtheckman
+                .clone()
+                .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let eff_level_hk = level_opt.unwrap_or(self.level);
+            self.r_results.insert("level".to_string(), Cell::Number(eff_level_hk));
+            self.r_matrices.insert(
+                "table".to_string(),
+                build_r_table_sh(&meta.full_param_names, &meta.theta_full, &meta.ses_full, eff_level_hk, 0),
+            );
+            if !quiet {
+                let vt = self
+                    .e_results
+                    .get("vcetype")
+                    .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None });
+                let nc = self.e_results.get("N_clust").and_then(Cell::as_number).map(|v| v as usize);
+                let cv = self
+                    .e_results
+                    .get("clustvar")
+                    .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None });
+                print_xtheckman_output(&meta, eff_level_hk, vt, nc, cv);
+            }
+            return Ok(());
+        }
 
         let sel_spec = select_raw.ok_or_else(|| rc_err(198, "option select() required"))?;
         let (sel_lhs, sel_rhs_raw) = sel_spec
@@ -1037,9 +1222,6 @@ impl Interpreter {
         let has_cons_s = !split_option_tokens(sel_opts).iter().any(|o| is_noconstant_opt(o));
         let sel_rhs_toks = split_names(sel_rhs_main.trim());
 
-        let (main_no_w, _w) = split_weight_clause(main_raw)?;
-        let (varlist_s, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_s);
         if tokens.is_empty() {
             return Err(rc_err(198, "xtheckman requires depvar"));
         }
@@ -1270,61 +1452,11 @@ impl Interpreter {
         self.last_xtheckman = Some(meta.clone());
 
         if !quiet {
-            let zc = normal_inv_cdf(0.5 + 0.5 * (eff_level_hk / 100.0));
-            let lvl_s = coef_table::fmt_level(eff_level_hk);
-            println!("{:<48}Number of obs     = {:>10}", "Random-effects regression with selection", coef_table::fmt_int_commas(meta.n_obs));
-            println!("{:<48}        Selected  = {:>10}", "", coef_table::fmt_int_commas(meta.n_selected));
-            println!("{:<48}     Nonselected  = {:>10}", "", coef_table::fmt_int_commas(meta.n_nonselected));
-            println!("{:<48}Number of groups  = {:>10}", format!("Group variable: {}", meta.ivar), coef_table::fmt_int_commas(meta.n_groups));
-            println!("{:<48}Obs per group:", "");
-            println!("{:<48}              min = {:>10}", "", meta.g_min);
-            println!("{:<48}              avg = {:>10.1}", "", meta.g_avg);
-            println!("{:<48}              max = {:>10}", "", meta.g_max);
-            println!("{:<48}Integration pts.  = {:>10}", format!("Integration method: {}", meta.intmethod.as_str()), meta.n_quad);
-            println!("{:<48}Wald chi2({})      = {:>10.2}", "", meta.df_m, meta.chi2);
-            println!("{:<48}Prob > chi2       = {:>10.4}", format!("Log likelihood = {}", coef_table::fmt_g(meta.ll, 10)), meta.p_val);
-            let line = "-".repeat(78);
-            println!("{line}");
-            println!("{:>24} | {:>11} {:>10} {:>7} {:>7}   [{lvl_s}% conf. interval]", "", "Coefficient", "Std. err.", "z", "P>|z|");
-            println!("{:-<25}+{:-<52}", "", "");
-            println!("{}", meta.depvar);
-            let p_w = meta.w_term_names.len();
-            let p_s = meta.s_term_names.len();
-            for (j, tn) in meta.w_term_names.iter().enumerate() {
-                let b = meta.theta_full[j]; let se = meta.ses_full[j];
-                let z = b / se.max(1e-30); let p = 2.0 * (1.0 - normal_cdf(z.abs()));
-                println!("{tn:>24} | {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}", fmt_sh(b), fmt_sh(se), z, p, fmt_sh(b - zc * se), fmt_sh(b + zc * se));
-            }
-            println!("{:-<25}+{:-<52}", "", "");
-            println!("{}", meta.selvar);
-            for (j, tn) in meta.s_term_names.iter().enumerate() {
-                let idx = p_w + j;
-                let b = meta.theta_full[idx]; let se = meta.ses_full[idx];
-                let z = b / se.max(1e-30); let p = 2.0 * (1.0 - normal_cdf(z.abs()));
-                println!("{tn:>24} | {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}", fmt_sh(b), fmt_sh(se), z, p, fmt_sh(b - zc * se), fmt_sh(b + zc * se));
-            }
-            println!("{:-<25}+{:-<52}", "", "");
-            let aux_off = p_w + p_s;
-            let print_aux = |lbl: String, val: f64, se: f64, is_corr: bool| {
-                if is_corr {
-                    let z = val / se.max(1e-30);
-                    let p = 2.0 * (1.0 - normal_cdf(z.abs()));
-                    let at = val.clamp(-0.999999, 0.999999).atanh();
-                    let seat = se / (1.0 - val * val).max(1e-6);
-                    println!("{lbl:>24} | {:>11} {:>10} {:>7.2} {:>7.3}   {:>11} {:>11}", fmt_sh(val), fmt_sh(se), z, p, fmt_sh((at - zc * seat).tanh()), fmt_sh((at + zc * seat).tanh()));
-                } else {
-                    let lv = val.max(1e-30).ln(); let slv = se / val.max(1e-30);
-                    println!("{lbl:>24} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", fmt_sh(val), fmt_sh(se), "", "", fmt_sh((lv - zc * slv).exp()), fmt_sh((lv + zc * slv).exp()));
-                }
-            };
-            print_aux(format!("var(e.{})", meta.depvar), meta.theta_full[aux_off], meta.ses_full[aux_off], false);
-            print_aux(format!("corr(e.{},e.{})", meta.selvar, meta.depvar), meta.theta_full[aux_off + 1], meta.ses_full[aux_off + 1], true);
-            print_aux(format!("var({}[{}])", meta.depvar, meta.ivar), meta.theta_full[aux_off + 2], meta.ses_full[aux_off + 2], false);
-            print_aux(format!("var({}[{}])", meta.selvar, meta.ivar), meta.theta_full[aux_off + 3], meta.ses_full[aux_off + 3], false);
-            if !meta.norecorr {
-                print_aux(format!("corr({}[{}],{}[{}])", meta.selvar, meta.ivar, meta.depvar, meta.ivar), meta.theta_full[aux_off + 4], meta.ses_full[aux_off + 4], true);
-            }
-            println!("{line}");
+            let vt = self
+                .e_results
+                .get("vcetype")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None });
+            print_xtheckman_output(&meta, eff_level_hk, vt, n_clust_opt, clust_var_opt.as_deref());
         }
         Ok(())
     }
@@ -1351,6 +1483,10 @@ impl Interpreter {
                 b_lo = a; b_hi = b; stat = "ystar".to_string();
             } else if matches!(low.as_str(), "xb" | "xbsel" | "psel" | "ycond" | "scores" | "score") {
                 stat = if low == "score" { "scores".to_string() } else { low };
+            } else if matches!(low.as_str(), "nooffset" | "nooff") {
+                // accepted per [XT] xtheckman postestimation
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
         let mut toks = split_names(vars_raw.trim());
@@ -1358,10 +1494,26 @@ impl Interpreter {
             toks.remove(0);
         }
         if toks.is_empty() { return Err(rc_err(198, "predict requires newvar")); }
-        let out_names: Vec<String> = if stat == "scores" && toks.len() == 1 && toks[0].ends_with('*') {
-            let stub = toks[0].trim_end_matches('*');
-            vec![format!("{stub}1"), format!("{stub}2")]
-        } else { toks };
+        let out_names: Vec<String> = if stat == "scores" {
+            if toks.len() == 1 && toks[0].ends_with('*') {
+                let stub = toks[0].trim_end_matches('*');
+                if stub.is_empty() {
+                    return Err(rc_err(198, "invalid stub* in predict ..., scores"));
+                }
+                vec![format!("{stub}1"), format!("{stub}2")]
+            } else if toks.len() < 2 {
+                return Err(rc_err(102, "too few variables specified (scores requires 2 newvars or stub*)"));
+            } else if toks.len() > 2 {
+                return Err(rc_err(103, "too many variables specified (scores produces 2 variables)"));
+            } else {
+                toks
+            }
+        } else {
+            if toks.len() != 1 {
+                return Err(rc_err(103, "too many variables specified"));
+            }
+            toks
+        };
 
         let p_w = meta.w_term_names.len();
         let p_s = meta.s_term_names.len();
@@ -1718,6 +1870,7 @@ impl Interpreter {
             (v_out, ses)
         };
         let mut b_mat = StataMatrix::new(1, m_len, vals.clone());
+        b_mat.row_names = vec!["y1".to_string()];
         b_mat.col_names = names.clone();
         let mut v_flat = Vec::with_capacity(m_len * m_len);
         for r in &v_out {
@@ -1739,10 +1892,33 @@ impl Interpreter {
             } else {
                 "Predictive margins"
             };
-            println!("{title:<48}Number of obs = {:>10}", coef_table::fmt_int_commas(n_obs));
-            for (nm, v) in names.iter().zip(vals.iter()) {
-                println!("{nm:>24} | {:>11}", fmt_sh(*v));
-            }
+            let vce_lbl = self
+                .e_results
+                .get("vcetype")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .filter(|s| !s.is_empty())
+                .unwrap_or("OIM");
+            let expr_str = if matches!(stat.as_str(), "pr" | "e" | "ystar") {
+                let lo_s = if b_lo.is_finite() { fmt_sh(b_lo) } else { ".".to_string() };
+                let hi_s = if b_hi.is_finite() { fmt_sh(b_hi) } else { ".".to_string() };
+                format!("predict({stat}({lo_s},{hi_s}))")
+            } else {
+                format!("predict({stat})")
+            };
+            let has_fac = specs.iter().any(|sp| matches!(sp, HkSpec::DydxFac(..)));
+            print_sh_margins_table(
+                title,
+                vce_lbl,
+                &expr_str,
+                dydx_raw.as_deref(),
+                n_obs,
+                &names,
+                &vals,
+                &ses,
+                eff_level,
+                opts.nose,
+                has_fac,
+            );
         }
         if opts.post {
             self.post_xt_margins_to_eclass(&names, &vals, &ses, &v_out, n_obs, eff_level);
@@ -2103,6 +2279,7 @@ impl Interpreter {
             (v_out, ses)
         };
         let mut b_mat = StataMatrix::new(1, m_len, vals.clone());
+        b_mat.row_names = vec!["y1".to_string()];
         b_mat.col_names = names.clone();
         let mut v_flat = Vec::with_capacity(m_len * m_len);
         for r in &v_out { v_flat.extend_from_slice(r); }
@@ -2118,11 +2295,26 @@ impl Interpreter {
         self.r_matrices.insert("table".to_string(), build_r_table_sh(&names, &vals, &ses, eff_level, 0));
         if !quiet {
             let title = if dydx_raw.is_some() { "Average marginal effects" } else { "Predictive margins" };
-            println!("{title:<48}Number of obs = {:>10}", coef_table::fmt_int_commas(n_obs));
-            println!("Expression: predict({stat})");
-            for ((nm, v), se) in names.iter().zip(vals.iter()).zip(ses.iter()) {
-                println!("{nm:>24} | {:>11} {:>10}", fmt_sh(*v), fmt_sh(*se));
-            }
+            let vce_lbl = self
+                .e_results
+                .get("vcetype")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .filter(|s| !s.is_empty())
+                .unwrap_or("OIM");
+            let has_fac = specs.iter().any(|sp| matches!(sp, StSpec::DydxFac(..)));
+            print_sh_margins_table(
+                title,
+                vce_lbl,
+                &format!("predict({stat})"),
+                dydx_raw.as_deref(),
+                n_obs,
+                &names,
+                &vals,
+                &ses,
+                eff_level,
+                opts.nose,
+                has_fac,
+            );
         }
         if opts.post {
             self.post_xt_margins_to_eclass(&names, &vals, &ses, &v_out, n_obs, eff_level);

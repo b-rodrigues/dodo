@@ -289,13 +289,15 @@ pub(super) struct Qualifiers {
 
 const MAX_NESTING_DEPTH: usize = 32;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct XtAbsorbState {
+    #[serde(with = "crate::xt::serde_panel_f64_map")]
     pub panel_u: HashMap<crate::xt::PanelKey, f64>,
+    #[serde(with = "crate::xt::serde_opt_vec")]
     pub obs_d: Vec<Option<f64>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct XtEstState {
     last_quadchk: Option<crate::xt::QuadchkSpec>,
     last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
@@ -306,6 +308,48 @@ struct XtEstState {
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
     last_xt_absorb: Option<XtAbsorbState>,
+}
+
+impl XtEstState {
+    fn is_empty(&self) -> bool {
+        self.last_quadchk.is_none()
+            && self.last_xt_nonlinear.is_none()
+            && self.last_xtmlogit.is_none()
+            && self.last_xt_count_cens.is_none()
+            && self.last_xtstreg.is_none()
+            && self.last_xtheckman.is_none()
+            && self.last_dpd.is_none()
+            && self.last_xtvar.is_none()
+            && self.last_xt_absorb.is_none()
+    }
+
+    fn sample_mask(&self) -> Option<Vec<bool>> {
+        if let Some(ref m) = self.last_xt_nonlinear {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtmlogit {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xt_count_cens {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtstreg {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtheckman {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_dpd {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtvar {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_quadchk {
+            return Some(m.mask.clone());
+        }
+        None
+    }
 }
 
 #[derive(Debug, Clone)]

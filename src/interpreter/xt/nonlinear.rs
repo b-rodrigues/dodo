@@ -25,7 +25,7 @@ use dta::stata::dta::variable_type::VariableType;
 
 /// Stored metadata enabling replay, `estat wcorrelation`, `predict`, and `margins`.
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtNonlinearMeta {
     pub cmd: String,
     pub cmd2: Option<String>,
@@ -1469,6 +1469,121 @@ impl Interpreter {
             return Ok(());
         }
 
+        // --- jackknife:/bootstrap: prefix delegation for FE, RE, and PA ---
+        if is_fe && link != ReBinaryLink::Logit {
+            return Err(rc_err(198, format!("{cmd_name} does not support fe")));
+        }
+        if jk_opts.is_some() || bs_opts.is_some() {
+            let ivar = self.resolve_xt_panel_var(ivar_opt.as_deref())?;
+            let build_sub_opts = |id_var: &str| -> String {
+                let mut sub_opts = if is_fe {
+                    vec!["fe".to_string(), format!("i({id_var})")]
+                } else if is_pa {
+                    let mut v = vec!["pa".to_string(), format!("i({id_var})")];
+                    if let Some(ref t) = tvar_opt {
+                        v.push(format!("t({t})"));
+                    }
+                    if let Some(ref c) = corr_opt {
+                        v.push(format!("corr({c})"));
+                    }
+                    if let Some(ref s) = scale_opt {
+                        v.push(format!("scale({s})"));
+                    }
+                    if noconstant {
+                        v.push("noconstant".to_string());
+                    }
+                    if nmp {
+                        v.push("nmp".to_string());
+                    }
+                    if nolog {
+                        v.push("nolog".to_string());
+                    }
+                    v
+                } else {
+                    let mut v = vec!["re".to_string(), format!("i({id_var})")];
+                    if let Some(ref im) = intmethod_raw {
+                        v.push(format!("intmethod({im})"));
+                    }
+                    if let Some(ref ip) = intpoints_raw {
+                        v.push(format!("intpoints({ip})"));
+                    }
+                    v.push(format!("iterate({max_iter})"));
+                    if noconstant {
+                        v.push("noconstant".to_string());
+                    }
+                    if nolog {
+                        v.push("nolog".to_string());
+                    }
+                    v
+                };
+                if show_or && (is_fe || is_pa || link == ReBinaryLink::Logit) {
+                    sub_opts.push("or".to_string());
+                }
+                if let Some(ref ov) = offset_raw {
+                    sub_opts.push(format!("offset({ov})"));
+                }
+                if !is_fe {
+                    if let Some(ref ev) = exposure_raw {
+                        sub_opts.push(format!("exposure({ev})"));
+                    }
+                }
+                if let Some(lv) = level_opt {
+                    sub_opts.push(format!("level({lv})"));
+                }
+                sub_opts.join(" ")
+            };
+            if let Some(jko) = jk_opts {
+                let prefix_opts = if jko.is_empty() {
+                    format!("cluster({ivar})")
+                } else {
+                    format!("cluster({ivar}) {jko}")
+                };
+                let cmd = format!("jackknife, {prefix_opts}: {cmd_name} {main}, {}", build_sub_opts(&ivar));
+                let res = self.exec_command(&cmd, quiet).map(|_| ());
+                if res.is_ok() {
+                    self.e_results.insert("ivar".to_string(), Cell::String(ivar));
+                    if is_pa {
+                        self.e_results.insert("cmd2".to_string(), Cell::String(cmd_name.to_string()));
+                    }
+                }
+                return res;
+            }
+            if let Some(bso) = bs_opts {
+                let idc = format!("__xtbs_id_{}", self.temp_counter);
+                self.temp_counter += 1;
+                let had_orig = self
+                    .dataset
+                    .as_ref()
+                    .is_some_and(|ds| ds.variable_index(&idc).is_some());
+                if !had_orig {
+                    if let Some(ds) = self.dataset.as_mut() {
+                        let ic = ds.column_index(&ivar)?;
+                        let col_data: Vec<Cell> = ds.rows.iter().map(|r| r[ic].clone()).collect();
+                        ds.add_variable(idc.clone(), VariableType::Long, col_data)?;
+                    }
+                }
+                let prefix_opts = if bso.is_empty() {
+                    format!("cluster({ivar}) idcluster({idc})")
+                } else {
+                    format!("cluster({ivar}) idcluster({idc}) {bso}")
+                };
+                let cmd = format!("bootstrap, {prefix_opts}: {cmd_name} {main}, {}", build_sub_opts(&idc));
+                let res = self.exec_command(&cmd, quiet).map(|_| ());
+                if !had_orig {
+                    if let Some(ds) = self.dataset.as_mut() {
+                        let _ = ds.drop_variable(&idc);
+                    }
+                }
+                if res.is_ok() {
+                    self.e_results.insert("ivar".to_string(), Cell::String(ivar));
+                    if is_pa {
+                        self.e_results.insert("cmd2".to_string(), Cell::String(cmd_name.to_string()));
+                    }
+                }
+                return res;
+            }
+        }
+
         // --- PA branch: delegate to exec_xtgee with exact e(cmd)/e(cmd2) parity ---
         if is_pa {
             let mut gopts = vec![
@@ -1531,64 +1646,7 @@ impl Interpreter {
 
         // --- FE branch (`xtlogit, fe` via `clogit`) ---
         if is_fe {
-            if link != ReBinaryLink::Logit {
-                return Err(rc_err(198, format!("{cmd_name} does not support fe")));
-            }
             let ivar = self.resolve_xt_panel_var(ivar_opt.as_deref())?;
-            if let Some(jko) = jk_opts {
-                let mut sub_opts = vec!["fe".to_string(), format!("i({ivar})")];
-                if show_or {
-                    sub_opts.push("or".to_string());
-                }
-                if let Some(ref ov) = offset_raw {
-                    sub_opts.push(format!("offset({ov})"));
-                }
-                let prefix_opts = if jko.is_empty() {
-                    format!("cluster({ivar})")
-                } else {
-                    format!("cluster({ivar}) {jko}")
-                };
-                let cmd = format!("jackknife, {prefix_opts}: xtlogit {main}, {}", sub_opts.join(" "));
-                return self.exec_command(&cmd, quiet).map(|_| ());
-            }
-            if let Some(bso) = bs_opts {
-                let idc = format!("__xtbs_id_{}", self.temp_counter);
-                self.temp_counter += 1;
-                let mut sub_opts = vec!["fe".to_string(), format!("i({idc})")];
-                if show_or {
-                    sub_opts.push("or".to_string());
-                }
-                if let Some(ref ov) = offset_raw {
-                    sub_opts.push(format!("offset({ov})"));
-                }
-                let had_orig = self
-                    .dataset
-                    .as_ref()
-                    .is_some_and(|ds| ds.variable_index(&idc).is_some());
-                if !had_orig {
-                    if let Some(ds) = self.dataset.as_mut() {
-                        let ic = ds.column_index(&ivar)?;
-                        let col_data: Vec<Cell> = ds.rows.iter().map(|r| r[ic].clone()).collect();
-                        ds.add_variable(idc.clone(), VariableType::Long, col_data)?;
-                    }
-                }
-                let prefix_opts = if bso.is_empty() {
-                    format!("cluster({ivar}) idcluster({idc})")
-                } else {
-                    format!("cluster({ivar}) idcluster({idc}) {bso}")
-                };
-                let cmd = format!("bootstrap, {prefix_opts}: xtlogit {main}, {}", sub_opts.join(" "));
-                let res = self.exec_command(&cmd, quiet).map(|_| ());
-                if !had_orig {
-                    if let Some(ds) = self.dataset.as_mut() {
-                        let _ = ds.drop_variable(&idc);
-                    }
-                }
-                if res.is_ok() {
-                    self.e_results.insert("ivar".to_string(), Cell::String(ivar));
-                }
-                return res;
-            }
             let (main_no_w, weight_raw) = split_weight_clause(main)?;
             let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
             let tokens = split_names(&varlist_str);

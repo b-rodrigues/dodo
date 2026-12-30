@@ -1294,6 +1294,15 @@ pub fn run_ips(
     if n_g == 0 {
         return Err("no panels available for xtunitroot ips".to_string());
     }
+    match lag_spec {
+        Some(LagSpec::Fixed(k)) if k > 8 => {
+            return Err("lags() may not exceed 8 for xtunitroot ips".to_string());
+        }
+        Some(LagSpec::Aic(pmax) | LagSpec::Bic(pmax) | LagSpec::Hqic(pmax)) if pmax > 8 => {
+            return Err("maximum lags may not exceed 8 for xtunitroot ips".to_string());
+        }
+        _ => {}
+    }
     let trend = det == DetSpec::Trend;
     let total_obs: usize = panels.iter().map(|p| p.y.len()).sum();
     let avg_t = (total_obs as f64) / (n_g as f64);
@@ -1308,9 +1317,9 @@ pub fn run_ips(
             let y = &panel.y;
             let t_i = y.len();
             let p_i = match ls {
-                LagSpec::Fixed(k) => k.min(8),
+                LagSpec::Fixed(k) => k,
                 LagSpec::Aic(pmax) | LagSpec::Bic(pmax) | LagSpec::Hqic(pmax) => {
-                    select_adf_lag_panel(y, det, ls, pmax.min(8))
+                    select_adf_lag_panel(y, det, ls, pmax)
                 }
             };
             p_sum += p_i;
@@ -1347,7 +1356,7 @@ pub fn run_ips(
             let se0 = (s2 * xtx_inv[0][0]).max(1e-30).sqrt();
             t_sum += beta[0] / se0;
 
-            let p_idx = p_i.min(8);
+            let p_idx = p_i;
             let tf = t_i as f64;
             let (ei, vi) = if trend {
                 (

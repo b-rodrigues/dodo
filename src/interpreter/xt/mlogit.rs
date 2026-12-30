@@ -22,7 +22,7 @@ use crate::xt::{gh_rule, value_label_text, IntMethod, PanelKey};
 use dta::stata::dta::variable_type::VariableType;
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtmlogitMeta {
     pub model: String, // "re" or "fe"
     pub depvar: String,
@@ -50,7 +50,9 @@ pub(in crate::interpreter) struct XtmlogitMeta {
     pub ses_full: Vec<f64>,
     pub sigma_u: Vec<Vec<f64>>,
     pub chol_l: Vec<Vec<f64>>,
+    #[serde(with = "crate::xt::serde_panel_vec_map")]
     pub panel_eb_u: HashMap<PanelKey, Vec<f64>>,
+    #[serde(with = "crate::xt::serde_usize_vec_map")]
     pub row_scores: HashMap<usize, Vec<f64>>,
     pub sample_mask: Vec<bool>,
     pub n_obs: usize,
@@ -73,7 +75,9 @@ pub(in crate::interpreter) struct XtmlogitMeta {
     pub vcetype: String,
     pub clustvar: Option<String>,
     pub n_clust: Option<usize>,
+    #[serde(with = "crate::xt::serde_u64_hex")]
     pub n_perm_total: u64,
+    #[serde(with = "crate::xt::serde_u64_hex")]
     pub n_perm_sampled: u64,
     pub rsample_pct: Option<f64>,
     pub converged: bool,

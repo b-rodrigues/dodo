@@ -1633,6 +1633,270 @@ impl Interpreter {
     }
 
     // -----------------------------------------------------------------------
+    // Replay & option-validation helpers for linear [XT] commands
+    // -----------------------------------------------------------------------
+
+    fn parse_xtgls_panels(raw: &str) -> Result<XtglsPanelsMode, String> {
+        let s = raw.trim().to_ascii_lowercase();
+        if matches!(s.as_str(), "i" | "ii" | "iid") {
+            Ok(XtglsPanelsMode::Iid)
+        } else if !s.is_empty() && "heteroskedastic".starts_with(&s) {
+            Ok(XtglsPanelsMode::Heteroskedastic)
+        } else if !s.is_empty() && "correlated".starts_with(&s) {
+            Ok(XtglsPanelsMode::Correlated)
+        } else {
+            Err(rc_err(198, format!("invalid panels({raw})")))
+        }
+    }
+
+    fn parse_xtgls_corr(raw: &str) -> Result<XtglsCorrMode, String> {
+        let s = raw.trim().to_ascii_lowercase();
+        if !s.is_empty() && "independent".starts_with(&s) {
+            Ok(XtglsCorrMode::Independent)
+        } else if matches!(s.as_str(), "a" | "ar" | "ar1") {
+            Ok(XtglsCorrMode::Ar1)
+        } else if !s.is_empty() && "psar1".starts_with(&s) {
+            Ok(XtglsCorrMode::Psar1)
+        } else if !s.is_empty() && "unstructured".starts_with(&s) {
+            Ok(XtglsCorrMode::Unstructured)
+        } else {
+            Err(rc_err(198, format!("invalid corr({raw})")))
+        }
+    }
+
+    fn parse_xtpcse_corr(raw: &str) -> Result<XtglsCorrMode, String> {
+        let s = raw.trim().to_ascii_lowercase();
+        if !s.is_empty() && "independent".starts_with(&s) {
+            Ok(XtglsCorrMode::Independent)
+        } else if matches!(s.as_str(), "a" | "ar" | "ar1") {
+            Ok(XtglsCorrMode::Ar1)
+        } else if !s.is_empty() && "psar1".starts_with(&s) {
+            Ok(XtglsCorrMode::Psar1)
+        } else {
+            Err(rc_err(198, format!("invalid correlation({raw})")))
+        }
+    }
+
+    fn parse_xtgls_rhotype(raw: &str) -> Result<String, String> {
+        let s = raw.trim().to_ascii_lowercase();
+        if !s.is_empty() && "regress".starts_with(&s) {
+            Ok("regress".to_string())
+        } else if s == "dw" {
+            Ok("dw".to_string())
+        } else if !s.is_empty() && "freg".starts_with(&s) {
+            Ok("freg".to_string())
+        } else if !s.is_empty() && "nagar".starts_with(&s) {
+            Ok("nagar".to_string())
+        } else if s.len() >= 2 && "theil".starts_with(&s) {
+            Ok("theil".to_string())
+        } else if s.len() >= 2 && "tscorr".starts_with(&s) {
+            Ok("tscorr".to_string())
+        } else {
+            Err(rc_err(198, format!("invalid rhotype({raw})")))
+        }
+    }
+
+    fn parse_xtpcse_rhotype(raw: &str) -> Result<String, String> {
+        let s = raw.trim().to_ascii_lowercase();
+        if !s.is_empty() && "regress".starts_with(&s) {
+            Ok("regress".to_string())
+        } else if s == "dw" {
+            Ok("dw".to_string())
+        } else if !s.is_empty() && "freg".starts_with(&s) {
+            Ok("freg".to_string())
+        } else if s.len() >= 2 && "tscorr".starts_with(&s) {
+            Ok("tscorr".to_string())
+        } else {
+            Err(rc_err(198, format!("invalid rhotype({raw})")))
+        }
+    }
+
+    fn parse_xtregar_rhotype(raw: &str) -> Result<String, String> {
+        let s = raw.trim().to_ascii_lowercase();
+        if s == "dw" {
+            Ok("dw".to_string())
+        } else if !s.is_empty() && "regress".starts_with(&s) {
+            Ok("regress".to_string())
+        } else if !s.is_empty() && "freg".starts_with(&s) {
+            Ok("freg".to_string())
+        } else if s.len() >= 2 && "tscorr".starts_with(&s) {
+            Ok("tscorr".to_string())
+        } else if s.len() >= 2 && "theil".starts_with(&s) {
+            Ok("theil".to_string())
+        } else if !s.is_empty() && "nagar".starts_with(&s) {
+            Ok("nagar".to_string())
+        } else if !s.is_empty() && "onestep".starts_with(&s) {
+            Ok("onestep".to_string())
+        } else {
+            Err(rc_err(198, format!("invalid rhotype({raw})")))
+        }
+    }
+
+    fn replay_xt_linear_table(
+        &mut self,
+        expected_cmd: &str,
+        default_title: &str,
+        level_opt: Option<f64>,
+        quiet: bool,
+    ) -> Result<(), String> {
+        let active_cmd = self
+            .e_results
+            .get("cmd")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+            .unwrap_or("");
+        if active_cmd != expected_cmd {
+            return Err(rc_err(301, "last estimates not found"));
+        }
+        let (pnames, coefs, ses) = if let Some(b_mat) = self.e_matrices.get("b") {
+            let k = b_mat.cols;
+            let pnames: Vec<String> = (0..k)
+                .map(|j| {
+                    let eq = b_mat.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                    let nm = b_mat.col_names.get(j).map(String::as_str).unwrap_or("");
+                    if !eq.is_empty() && eq != "_" {
+                        format!("{eq}:{nm}")
+                    } else {
+                        nm.to_string()
+                    }
+                })
+                .collect();
+            let coefs = b_mat.data.clone();
+            let ses: Vec<f64> = if let Some(v_mat) = self.e_matrices.get("V") {
+                (0..k)
+                    .map(|j| v_mat.data.get(j * k + j).copied().unwrap_or(0.0).max(0.0).sqrt())
+                    .collect()
+            } else {
+                vec![0.0; k]
+            };
+            (pnames, coefs, ses)
+        } else if let Some(reg) = self.last_regression.as_ref() {
+            (reg.param_names(), reg.coefs.clone(), reg.ses.clone())
+        } else {
+            return Err(rc_err(301, "last estimates not found"));
+        };
+        let eff_level = level_opt.unwrap_or(self.level);
+        let model_str = self
+            .e_results
+            .get("model")
+            .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+            .unwrap_or("");
+        let df_r = self
+            .e_results
+            .get("df_r")
+            .and_then(Cell::as_number)
+            .map(|v| v.max(0.0) as usize)
+            .unwrap_or(0);
+        let is_small = matches!(
+            self.e_results.get("small"),
+            Some(Cell::String(s)) if s == "small"
+        );
+        let use_t = df_r > 0 && (is_small || (expected_cmd == "xtregar" && model_str == "fe"));
+        let alpha = 1.0 - eff_level / 100.0;
+        let crit = if use_t {
+            crate::regression::t_inv_cdf(1.0 - alpha / 2.0, df_r as f64)
+        } else {
+            normal_inv_cdf(1.0 - alpha / 2.0)
+        };
+        let k = pnames.len();
+        let mut tdata = vec![0.0_f64; 9 * k];
+        for j in 0..k {
+            let b = coefs[j];
+            let se = ses[j];
+            let stat = if se > 0.0 && se.is_finite() { b / se } else { f64::NAN };
+            let pv = if !stat.is_finite() {
+                f64::NAN
+            } else if use_t {
+                crate::regression::t_two_sided_p(stat.abs(), df_r as f64)
+            } else {
+                2.0 * (1.0 - crate::regression::normal_cdf(stat.abs()))
+            };
+            tdata[j] = b;
+            tdata[k + j] = se;
+            tdata[2 * k + j] = stat;
+            tdata[3 * k + j] = pv;
+            tdata[4 * k + j] = b - crit * se;
+            tdata[5 * k + j] = b + crit * se;
+            tdata[6 * k + j] = if use_t { df_r as f64 } else { f64::NAN };
+            tdata[7 * k + j] = crit;
+            tdata[8 * k + j] = 0.0;
+        }
+        let mut r_table = StataMatrix::new(9, k, tdata);
+        r_table.row_names = vec!["b", "se", if use_t { "t" } else { "z" }, "pvalue", "ll", "ul", "df", "crit", "eform"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        r_table.col_names = pnames.clone();
+        self.r_results.insert("level".to_string(), Cell::Number(eff_level));
+        self.r_matrices.insert("table".to_string(), r_table);
+        if !quiet {
+            let title = self
+                .e_results
+                .get("title")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_title);
+            let n_obs = self
+                .e_results
+                .get("N")
+                .and_then(Cell::as_number)
+                .map(|v| v.max(0.0) as usize)
+                .unwrap_or(0);
+            let dep_name = self
+                .e_results
+                .get("depvar")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            println!(
+                "{title:<48}Number of obs     = {:>10}",
+                coef_table::fmt_int_commas(n_obs)
+            );
+            if let Some(n_g) = self.e_results.get("N_g").and_then(Cell::as_number) {
+                let ivar = self
+                    .e_results
+                    .get("ivar")
+                    .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                    .unwrap_or("");
+                println!(
+                    "{:<48}Number of groups  = {:>10}",
+                    format!("Group variable: {ivar}"),
+                    coef_table::fmt_int_commas(n_g.max(0.0) as usize)
+                );
+            }
+            if let Some(vt) = self
+                .e_results
+                .get("vcetype")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .filter(|s| !s.is_empty())
+            {
+                println!("{:>24}   {vt}", "");
+            }
+            let st_lbl = if use_t { "t" } else { "z" };
+            println!("{}", "-".repeat(78));
+            println!(
+                "{dep_name:>12}   {:>11} {:>10} {st_lbl:>7} {:>8}     [{}% conf. interval]",
+                "Coefficient",
+                "Std. err.",
+                format!("P>|{st_lbl}|"),
+                coef_table::fmt_level(eff_level)
+            );
+            println!("{}", "-".repeat(78));
+            for j in 0..k {
+                let b = coefs[j];
+                let se = ses[j];
+                let st = if se > 0.0 && se.is_finite() { b / se } else { 0.0 };
+                let pv = if use_t {
+                    crate::regression::t_two_sided_p(st.abs(), df_r as f64)
+                } else {
+                    2.0 * (1.0 - crate::regression::normal_cdf(st.abs()))
+                };
+                print_coef_row(&pnames[j], b, se, st, pv, b - crit * se, b + crit * se);
+            }
+            println!("{}", "-".repeat(78));
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
     // 2. xtregar
     // -----------------------------------------------------------------------
 
@@ -1643,9 +1907,11 @@ impl Interpreter {
     ) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut is_fe = false;
+        let mut is_re_flag = false;
         let mut lbi = false;
         let mut twostep = false;
         let mut rhotype = "dw".to_string();
+        let mut rhotype_set = false;
         let mut rhof: Option<f64> = None;
         let mut panel_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
@@ -1655,7 +1921,7 @@ impl Interpreter {
             if low == "fe" {
                 is_fe = true;
             } else if low == "re" {
-                // default
+                is_re_flag = true;
             } else if low == "lbi" {
                 lbi = true;
             } else if low == "twostep" {
@@ -1663,7 +1929,8 @@ impl Interpreter {
             } else if low == "nolog" {
                 // accepted
             } else if let Some(inner) = parse_paren_option(&opt, &["rhotype", "rho"]) {
-                rhotype = inner.trim().to_ascii_lowercase();
+                rhotype = Self::parse_xtregar_rhotype(&inner)?;
+                rhotype_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["rhof"]) {
                 rhof = Some(
                     inner
@@ -1679,6 +1946,20 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
+        let (main_no_w, _) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            if is_fe || is_re_flag || lbi || twostep || rhotype_set || rhof.is_some() || panel_opt.is_some() {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let title = if matches!(self.e_results.get("model"), Some(Cell::String(s)) if s == "fe") {
+                "FE (within) regression with AR(1) disturbances"
+            } else {
+                "RE GLS regression with AR(1) disturbances"
+            };
+            return self.replay_xt_linear_table("xtregar", title, level_opt, quiet);
+        }
         let panel_var_opt = self.resolve_xt_panel_var(panel_opt.as_deref()).ok();
         let time_var_opt = self.resolve_xt_time_var(None);
         let (panel_var, time_var) = match (panel_var_opt, time_var_opt) {
@@ -1686,9 +1967,6 @@ impl Interpreter {
             _ => return Err(rc_err(459, "must specify panelvar and timevar; use xtset")),
         };
         let delta = self.resolve_xt_delta();
-        let (main_no_w, _) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtregar requires a dependent variable"));
         };
@@ -1942,15 +2220,20 @@ impl Interpreter {
         quiet: bool,
     ) -> Result<(), String> {
         let (main, options) = split_comma(rest);
-        let mut panels_str = "iid".to_string();
-        let mut corr_str = "independent".to_string();
+        let mut panels_mode = XtglsPanelsMode::Iid;
+        let mut panels_set = false;
+        let mut corr_mode = XtglsCorrMode::Independent;
+        let mut corr_set = false;
         let mut igls = false;
         let mut nmk = false;
         let mut force = false;
         let mut noconstant = false;
         let mut rhotype = "regress".to_string();
+        let mut rhotype_set = false;
         let mut max_iter = 16000usize;
+        let mut iter_set = false;
         let mut tol = 1e-7_f64;
+        let mut tol_set = false;
         let mut panel_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
 
@@ -1966,15 +2249,20 @@ impl Interpreter {
                 force = true;
             } else if low == "nolog" {
             } else if let Some(inner) = parse_paren_option(&opt, &["panels", "p"]) {
-                panels_str = inner.trim().to_ascii_lowercase();
+                panels_mode = Self::parse_xtgls_panels(&inner)?;
+                panels_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["corr", "c"]) {
-                corr_str = inner.trim().to_ascii_lowercase();
+                corr_mode = Self::parse_xtgls_corr(&inner)?;
+                corr_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["rhotype", "rho"]) {
-                rhotype = inner.trim().to_ascii_lowercase();
+                rhotype = Self::parse_xtgls_rhotype(&inner)?;
+                rhotype_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["iterate", "iter"]) {
                 max_iter = inner.trim().parse::<usize>().unwrap_or(16000);
+                iter_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["tolerance", "tol"]) {
                 tol = inner.trim().parse::<f64>().unwrap_or(1e-7);
+                tol_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
@@ -1983,27 +2271,22 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let panels_mode = if panels_str.starts_with('h') {
-            XtglsPanelsMode::Heteroskedastic
-        } else if panels_str.starts_with('c') {
-            XtglsPanelsMode::Correlated
-        } else {
-            XtglsPanelsMode::Iid
-        };
-        let corr_mode = if corr_str.starts_with("psar") {
-            XtglsCorrMode::Psar1
-        } else if corr_str.starts_with("ar") {
-            XtglsCorrMode::Ar1
-        } else if corr_str.starts_with("unstr") {
-            XtglsCorrMode::Unstructured
-        } else {
-            XtglsCorrMode::Independent
-        };
-        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
-        let time_var = self.resolve_xt_time_var(None);
         let (main_no_w, _) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            if igls || nmk || noconstant || force || panels_set || corr_set || rhotype_set || iter_set || tol_set || panel_opt.is_some() {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            return self.replay_xt_linear_table(
+                "xtgls",
+                "Cross-sectional time-series FGLS regression",
+                level_opt,
+                quiet,
+            );
+        }
+        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
+        let time_var = self.resolve_xt_time_var(None);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtgls requires a dependent variable"));
         };
@@ -2262,15 +2545,20 @@ impl Interpreter {
     ) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut panels_mode = XtglsPanelsMode::Correlated;
+        let mut hetonly_flag = false;
+        let mut ind_flag = false;
         let mut corr_mode = XtglsCorrMode::Independent;
+        let mut corr_set = false;
         let mut corr_str = "independent".to_string();
         let mut panels_str = "correlated".to_string();
         let mut pairwise = false;
+        let mut casewise_flag = false;
         let mut nmk = false;
         let mut np1 = false;
         let mut force = false;
         let mut noconstant = false;
         let mut rhotype = "regress".to_string();
+        let mut rhotype_set = false;
         let mut panel_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
 
@@ -2279,13 +2567,16 @@ impl Interpreter {
             if low == "hetonly" || low == "het" {
                 panels_mode = XtglsPanelsMode::Heteroskedastic;
                 panels_str = "heteroskedastic".to_string();
+                hetonly_flag = true;
             } else if low == "independent" || low == "ind" {
                 panels_mode = XtglsPanelsMode::Iid;
                 panels_str = "independent".to_string();
+                ind_flag = true;
             } else if low == "pairwise" {
                 pairwise = true;
             } else if low == "casewise" {
                 pairwise = false;
+                casewise_flag = true;
             } else if low == "nmk" {
                 nmk = true;
             } else if low == "np1" {
@@ -2295,19 +2586,16 @@ impl Interpreter {
             } else if low == "noconstant" || low == "nocons" || low == "nocon" {
                 noconstant = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["correlation", "corr", "c"]) {
-                let cl = inner.trim().to_ascii_lowercase();
-                if cl.starts_with("psar") {
-                    corr_mode = XtglsCorrMode::Psar1;
-                    corr_str = "psar1".to_string();
-                } else if cl.starts_with("ar") {
-                    corr_mode = XtglsCorrMode::Ar1;
-                    corr_str = "ar1".to_string();
-                } else {
-                    corr_mode = XtglsCorrMode::Independent;
-                    corr_str = "independent".to_string();
-                }
+                corr_mode = Self::parse_xtpcse_corr(&inner)?;
+                corr_str = match corr_mode {
+                    XtglsCorrMode::Psar1 => "psar1".to_string(),
+                    XtglsCorrMode::Ar1 => "ar1".to_string(),
+                    _ => "independent".to_string(),
+                };
+                corr_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["rhotype", "rho"]) {
-                rhotype = inner.trim().to_ascii_lowercase();
+                rhotype = Self::parse_xtpcse_rhotype(&inner)?;
+                rhotype_set = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
@@ -2316,13 +2604,24 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
+        let (main_no_w, _) = split_weight_clause(main)?;
+        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
+        let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            if hetonly_flag || ind_flag || pairwise || casewise_flag || nmk || np1 || force || noconstant || corr_set || rhotype_set || panel_opt.is_some() {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            return self.replay_xt_linear_table(
+                "xtpcse",
+                "Linear regression, correlated panels corrected standard errors (PCSEs)",
+                level_opt,
+                quiet,
+            );
+        }
         let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
         let time_var = self
             .resolve_xt_time_var(None)
             .ok_or_else(|| rc_err(459, "must xtset panelvar timevar before xtpcse"))?;
-        let (main_no_w, _) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtpcse requires a dependent variable"));
         };
@@ -2583,11 +2882,23 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
-        let time_var = self.resolve_xt_time_var(None);
         let (main_no_w, _) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            if noconstant || panel_opt.is_some() || offset_opt.is_some() {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let _ = show_betas;
+            return self.replay_xt_linear_table(
+                "xtrc",
+                "Random-coefficients regression",
+                level_opt,
+                quiet,
+            );
+        }
+        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
+        let time_var = self.resolve_xt_time_var(None);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xtrc requires a dependent variable"));
         };
@@ -2808,6 +3119,7 @@ impl Interpreter {
         let mut nosa = false;
         let mut small = false;
         let mut robust = false;
+        let mut vce_set = false;
         let mut cluster_var: Option<String> = None;
         let mut panel_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
@@ -2840,6 +3152,7 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["i"]) {
                 panel_opt = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                vce_set = true;
                 let (vt, vr) = split_word(inner.trim());
                 match vt.trim_end_matches(',').to_ascii_lowercase().as_str() {
                     "robust" | "r" => robust = true,
@@ -2858,6 +3171,25 @@ impl Interpreter {
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
+        }
+        let (varlist_s, qualifiers) = split_qualifiers(main)?;
+        if varlist_s.trim().is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            if is_fe || is_be || is_re || is_fd || ec2sls || nosa || small || robust || cluster_var.is_some() || panel_opt.is_some() || vce_set {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            let title = match self
+                .e_results
+                .get("model")
+                .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                .unwrap_or("")
+            {
+                "fe" => "Fixed-effects (within) IV regression",
+                "be" => "Between-effects IV regression",
+                "ec2sls" => "EC2SLS random-effects IV regression",
+                "fd" => "First-differenced IV regression",
+                _ => "G2SLS random-effects IV regression",
+            };
+            return self.replay_xt_linear_table("xtivreg", title, level_opt, quiet);
         }
         let model = if is_fe {
             XtivregModel::Fe
@@ -2880,7 +3212,6 @@ impl Interpreter {
         let eff_cluster = cluster_var
             .clone()
             .or_else(|| if robust { Some(panel_var.clone()) } else { None });
-        let (varlist_s, qualifiers) = split_qualifiers(main)?;
         // Parse `depvar [exog...] (endog... = excl_inst...)` — scan all (...) groups for '='
         // so TS lag ranges like `l(0/1).w` are not mistaken for the endogenous/instrument group.
         let mut found_group: Option<(usize, usize)> = None;
@@ -3539,6 +3870,7 @@ impl Interpreter {
         let mut const_vars: Vec<String> = Vec::new();
         let mut vary_vars: Vec<String> = Vec::new();
         let mut amacurdy = false;
+        let mut vce_set = false;
         let mut panel_opt: Option<String> = None;
         let mut level_opt: Option<f64> = None;
 
@@ -3557,6 +3889,7 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
                 level_opt = Some(parse_level_option(&inner)?);
             } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                vce_set = true;
                 let vl = inner.trim().to_ascii_lowercase();
                 if !matches!(vl.as_str(), "conventional" | "conv" | "ols") {
                     return Err(rc_err(198, format!("vcetype '{inner}' not allowed in xthtaylor")));
@@ -3565,11 +3898,22 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
-        let time_var = self.resolve_xt_time_var(None);
         let (main_no_w, _) = split_weight_clause(main)?;
         let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
         let tokens = split_names(&varlist_str);
+        if tokens.is_empty() && qualifiers.condition.is_none() && qualifiers.in_range.is_none() {
+            if amacurdy || !endog_vars.is_empty() || !const_vars.is_empty() || !vary_vars.is_empty() || panel_opt.is_some() || vce_set {
+                return Err(rc_err(198, "estimation options not allowed on replay"));
+            }
+            return self.replay_xt_linear_table(
+                "xthtaylor",
+                "Hausman-Taylor estimation",
+                level_opt,
+                quiet,
+            );
+        }
+        let panel_var = self.resolve_xt_panel_var(panel_opt.as_deref())?;
+        let time_var = self.resolve_xt_time_var(None);
         let Some((depvar, rhs_tokens)) = tokens.split_first() else {
             return Err(rc_err(100, "xthtaylor requires a dependent variable"));
         };

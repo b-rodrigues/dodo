@@ -20007,6 +20007,8 @@ struct SterEntry {
     fmm: Option<toml::Value>,
     #[serde(default)]
     erm: Option<crate::erm::SterErm>,
+    #[serde(default)]
+    xt_state: Option<toml::Value>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20064,6 +20066,11 @@ impl SterEntry {
             matrices,
             fmm: snap.fmm.as_ref().and_then(|f| toml::Value::try_from(f).ok()),
             erm: snap.erm.as_ref().map(crate::erm::SterErm::from),
+            xt_state: if snap.xt_state.is_empty() {
+                None
+            } else {
+                toml::Value::try_from(&snap.xt_state).ok()
+            },
         }
     }
 
@@ -20106,7 +20113,12 @@ impl SterEntry {
             .as_ref()
             .and_then(|v| v.clone().try_into().ok());
         let erm_model: Option<crate::erm::ErmFittedModel> = self.erm.clone().map(Into::into);
-        let (b_coefs, se_coefs, regression, e_sample, fmm) = if let Some(fmm_res) = restored_fmm {
+        let restored_xt_state: XtEstState = self
+            .xt_state
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok())
+            .unwrap_or_default();
+        let (mut b_coefs, mut se_coefs, regression, mut e_sample, fmm) = if let Some(fmm_res) = restored_fmm {
             let (bm, sm, reg) = super::fmm_cmds::build_fmm_postest_state(&fmm_res, &e_results);
             (
                 Some(bm),
@@ -20123,6 +20135,43 @@ impl SterEntry {
         } else {
             (None, None, None, None, None)
         };
+        if b_coefs.is_none() {
+            if let Some(b_mat) = e_matrices.get("b") {
+                let k = b_mat.cols;
+                let has_multi_eq = b_mat
+                    .col_eqs
+                    .iter()
+                    .any(|eq| !eq.is_empty() && eq != "_");
+                let mut bm = HashMap::with_capacity(k);
+                let mut sm = HashMap::with_capacity(k);
+                let v_mat = e_matrices.get("V");
+                for j in 0..k {
+                    let eq = b_mat.col_eqs.get(j).map(String::as_str).unwrap_or("");
+                    let nm = b_mat.col_names.get(j).map(String::as_str).unwrap_or("");
+                    let bv = b_mat.data.get(j).copied().unwrap_or(f64::NAN);
+                    let sv = v_mat
+                        .and_then(|v| v.data.get(j * k + j).copied())
+                        .map(|x| x.max(0.0).sqrt())
+                        .unwrap_or(f64::NAN);
+                    if !eq.is_empty() && eq != "_" {
+                        bm.insert(format!("{eq}:{nm}"), bv);
+                        sm.insert(format!("{eq}:{nm}"), sv);
+                    } else {
+                        bm.insert(nm.to_string(), bv);
+                        sm.insert(nm.to_string(), sv);
+                    }
+                    if !has_multi_eq {
+                        bm.entry(nm.to_string()).or_insert(bv);
+                        sm.entry(nm.to_string()).or_insert(sv);
+                    }
+                }
+                b_coefs = Some(bm);
+                se_coefs = Some(sm);
+            }
+        }
+        if e_sample.is_none() {
+            e_sample = restored_xt_state.sample_mask();
+        }
         StoredEclass {
             e_results,
             e_matrices,
@@ -20140,7 +20189,7 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
-            xt_state: XtEstState::default(),
+            xt_state: restored_xt_state,
         }
     }
 }
@@ -24768,6 +24817,111 @@ fn zio_row_predict(
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod xt_ster_tests {
+    use super::*;
+    use crate::regression::DesignTerm;
+    use crate::xt::{IntMethod, PanelKey, QuadchkSpec};
+
+    #[test]
+    fn xt_est_state_toml_roundtrip() {
+        let mut panel_u = HashMap::new();
+        panel_u.insert(PanelKey::from_num(1.0).unwrap(), 0.25);
+        panel_u.insert(PanelKey::from_num(-42.5).unwrap(), -1.5);
+        panel_u.insert(PanelKey::Str("panel_a".to_string()), 0.75);
+
+        let mut row_scores = HashMap::new();
+        row_scores.insert(0usize, vec![0.1, -0.2]);
+        row_scores.insert(3usize, vec![f64::NAN, 0.5]);
+
+        let mut extra_opts = HashMap::new();
+        extra_opts.insert("corr".to_string(), "exchangeable".to_string());
+
+        let state = XtEstState {
+            last_quadchk: Some(QuadchkSpec {
+                cmd: "xtprobit".to_string(),
+                depvar: "y".to_string(),
+                rhs_tokens: vec!["x1".to_string()],
+                panel_var: "id".to_string(),
+                time_var: Some("t".to_string()),
+                mask: vec![true, false, true],
+                offset_var: None,
+                offset_is_log: false,
+                noconstant: false,
+                intmethod: IntMethod::Mvaghermite,
+                intpoints: 12,
+                vce: VceMode::Oim,
+                extra_opts,
+                orig_ll: -12.34,
+                orig_param_names: vec!["x1".to_string(), "_cons".to_string()],
+                orig_coefs: vec![0.5, -0.1],
+                orig_raw_theta: vec![0.5, -0.1, -1.2],
+            }),
+            last_xt_nonlinear: None,
+            last_xtmlogit: None,
+            last_xt_count_cens: None,
+            last_xtstreg: None,
+            last_xtheckman: Some(xt::surv_heckman::XtheckmanMeta {
+                depvar: "wage".to_string(),
+                depvar_col: 0,
+                selvar: "working".to_string(),
+                ivar: "id".to_string(),
+                w_term_names: vec!["x1".to_string(), "_cons".to_string()],
+                w_terms: vec![DesignTerm::Continuous(1)],
+                s_term_names: vec!["z1".to_string(), "_cons".to_string()],
+                s_terms: vec![DesignTerm::Continuous(2)],
+                has_cons_w: true,
+                has_cons_s: true,
+                norecorr: false,
+                full_param_names: vec!["wage:x1".to_string(), "wage:_cons".to_string()],
+                theta_full: vec![1.0, 2.0],
+                vcov_full: vec![vec![0.1, 0.0], vec![0.0, 0.2]],
+                ses_full: vec![0.316, 0.447],
+                var_e: 1.0,
+                corr_e: 0.3,
+                var_u1: 0.5,
+                var_u2: 0.4,
+                corr_u: 0.2,
+                row_scores,
+                sample_mask: vec![true, true, false, true],
+                n_obs: 3,
+                n_selected: 2,
+                n_nonselected: 1,
+                n_groups: 2,
+                g_min: 1,
+                g_avg: 1.5,
+                g_max: 2,
+                ll: -100.0,
+                chi2: 12.3,
+                df_m: 1,
+                p_val: 0.001,
+                intmethod: IntMethod::Mvaghermite,
+                n_quad: 7,
+                converged: true,
+            }),
+            last_dpd: None,
+            last_xtvar: None,
+            last_xt_absorb: Some(XtAbsorbState {
+                panel_u,
+                obs_d: vec![Some(0.5), None, Some(-0.25)],
+            }),
+        };
+
+        let val = toml::Value::try_from(&state).expect("serialize XtEstState to toml::Value");
+        let txt = toml::to_string(&val).expect("serialize toml string");
+        let parsed: toml::Value = toml::from_str(&txt).expect("parse toml string");
+        let restored: XtEstState = parsed.try_into().expect("deserialize XtEstState");
+
+        let abs = restored.last_xt_absorb.expect("absorb restored");
+        assert_eq!(abs.obs_d, vec![Some(0.5), None, Some(-0.25)]);
+        assert_eq!(abs.panel_u.get(&PanelKey::from_num(1.0).unwrap()), Some(&0.25));
+        assert_eq!(abs.panel_u.get(&PanelKey::from_num(-42.5).unwrap()), Some(&-1.5));
+        assert_eq!(abs.panel_u.get(&PanelKey::Str("panel_a".to_string())), Some(&0.75));
+        assert_eq!(restored.last_xtheckman.expect("hk").row_scores.get(&0), Some(&vec![0.1, -0.2]));
+        assert_eq!(restored.last_quadchk.expect("qc").intpoints, 12);
     }
 }
 

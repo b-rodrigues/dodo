@@ -350,15 +350,29 @@ pub(super) fn expand_at_grid(
     ds: &Dataset,
     raw: &str,
 ) -> Result<Vec<(Vec<(usize, f64)>, String)>, String> {
+    if raw.trim().is_empty() {
+        return Err(rc_err(198, "option at() requires a specification"));
+    }
     // Normalize `= (` to `=(`
     let cleaned = raw.replace("= (", "=(").replace(" =(", "=(").replace("= ", "=");
     let mut axes: Vec<(String, usize, Vec<f64>)> = Vec::new();
     let mut rest = cleaned.trim();
     while !rest.is_empty() {
         let Some(eq_pos) = rest.find('=') else {
-            break;
+            return Err(rc_err(
+                198,
+                format!("invalid at() specification: '{rest}'"),
+            ));
         };
         let vname = rest[..eq_pos].trim().to_string();
+        if vname.is_empty()
+            || vname.chars().any(|c| c.is_whitespace() || c == '(' || c == ')')
+        {
+            return Err(rc_err(
+                198,
+                format!("invalid at() specification: '{raw}'"),
+            ));
+        }
         let after = rest[eq_pos + 1..].trim();
         let (val_spec, tail) = if let Some(stripped) = after.strip_prefix('(') {
             let mut depth = 1usize;
@@ -374,27 +388,44 @@ pub(super) fn expand_at_grid(
                     }
                 }
             }
-            if let Some(rp) = close_pos {
-                (&stripped[..rp], stripped[rp + 1..].trim())
-            } else {
-                (stripped, "")
-            }
+            let Some(rp) = close_pos else {
+                return Err(rc_err(198, "unbalanced parentheses in at()"));
+            };
+            (&stripped[..rp], stripped[rp + 1..].trim())
         } else {
             let (tok, tl) = split_word(after);
             (tok, tl.trim())
         };
-        let col = ds.column_index(&vname)?;
-        let vals: Vec<f64> = parse_numlist(val_spec)?
-            .into_iter()
-            .filter_map(|s| s.parse::<f64>().ok())
-            .collect();
-        if !vals.is_empty() {
-            axes.push((vname, col, vals));
+        let val_spec_trim = val_spec.trim();
+        if val_spec_trim.is_empty() {
+            return Err(rc_err(
+                198,
+                format!("invalid at() specification: '{raw}'"),
+            ));
         }
+        let col = ds.column_index(&vname)?;
+        let raw_vals = parse_numlist(val_spec_trim)?;
+        let mut vals: Vec<f64> = Vec::with_capacity(raw_vals.len());
+        for s in raw_vals {
+            let v = s.parse::<f64>().map_err(|_| {
+                rc_err(198, format!("invalid numlist '{val_spec_trim}' in at()"))
+            })?;
+            vals.push(v);
+        }
+        if vals.is_empty() {
+            return Err(rc_err(
+                198,
+                format!("invalid numlist '{val_spec_trim}' in at()"),
+            ));
+        }
+        axes.push((vname, col, vals));
         rest = tail;
     }
     if axes.is_empty() {
-        return Ok(vec![(Vec::new(), "_cons".to_string())]);
+        return Err(rc_err(
+            198,
+            format!("invalid at() specification: '{raw}'"),
+        ));
     }
     let mut combos: Vec<(Vec<(usize, f64)>, String)> = vec![(Vec::new(), String::new())];
     for (vname, col, vals) in axes {
@@ -707,11 +738,30 @@ impl Interpreter {
         let saved_dc = self.data_changed;
 
         let sample_var = if let Some(ds) = self.dataset.as_mut() {
-            if spec.mask.len() == ds.row_count() && spec.mask.iter().any(|&k| !k) {
+            let active_mask = self
+                .e_sample
+                .as_deref()
+                .filter(|m| m.len() == ds.row_count())
+                .or_else(|| {
+                    if spec.mask.len() == ds.row_count() {
+                        Some(spec.mask.as_slice())
+                    } else {
+                        None
+                    }
+                });
+            let Some(mask_slice) = active_mask else {
+                return Err(rc_err(
+                    459,
+                    "estimation sample does not match current dataset; cannot run quadchk",
+                ));
+            };
+            if !mask_slice.iter().any(|&k| k) {
+                return Err(rc_err(2000, "no observations"));
+            }
+            if mask_slice.iter().any(|&k| !k) {
                 let vname = format!("__quadchk_s_{}", self.temp_counter);
                 self.temp_counter += 1;
-                let col: Vec<Cell> = spec
-                    .mask
+                let col: Vec<Cell> = mask_slice
                     .iter()
                     .map(|&k| Cell::Number(if k { 1.0 } else { 0.0 }))
                     .collect();
@@ -721,7 +771,7 @@ impl Interpreter {
                 None
             }
         } else {
-            None
+            return Err(rc_err(3, "no variables defined"));
         };
 
         let refit = |interp: &mut Interpreter, nq: usize, svar: Option<&str>| -> Result<(f64, Vec<f64>), String> {
@@ -881,7 +931,13 @@ impl Interpreter {
                 } else if let Some(rest_p) = pname.strip_prefix('/') {
                     ("/:".to_string(), rest_p.to_string())
                 } else {
-                    (format!("{dep}:"), pname.clone())
+                    let eq_base = if spec.cmd == "xtintreg" || dep.contains(' ') {
+                        "model"
+                    } else {
+                        dep.as_str()
+                    };
+                    let eq_trunc = if eq_base.len() > 13 { &eq_base[..13] } else { eq_base };
+                    (format!("{eq_trunc}:"), pname.clone())
                 };
                 println!(
                     "{eq_hdr:<14}{:>15}  {:>15}  {:>15}",

@@ -211,7 +211,7 @@ fn wald_chi2_subset(beta: &[f64], vcov: &[Vec<f64>], idxs: &[usize]) -> (f64, us
 // 1. Generalized Estimating Equations (GEE) engine
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GeeFamily {
     Gaussian,
     Binomial,
@@ -308,7 +308,7 @@ impl GeeFamily {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GeeLink {
     Identity,
     Logit,
@@ -404,7 +404,7 @@ pub fn is_canonical_link(fam: GeeFamily, link: GeeLink) -> bool {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GeeCorr {
     Independent,
     Exchangeable,
@@ -1128,7 +1128,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
 // 2. Random-Effects Binary Panel MLE (`xtprobit`, `xtlogit`, `xtcloglog`)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReBinaryLink {
     Probit,
     Logit,
@@ -1854,7 +1854,7 @@ fn log_add_exp(a: f64, b: f64) -> f64 {
 // 3. Random-Effects Ordered Panel MLE (`xtologit`, `xtoprobit`)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OrderedLink {
     Logit,
     Probit,
