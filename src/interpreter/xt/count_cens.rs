@@ -2030,7 +2030,13 @@ impl Interpreter {
             } else {
                 (1.0, 1.0)
             };
-            let delta = s_v / (r_v - 1.0).max(1e-9);
+            let delta = if is_pois_cmd {
+                0.0
+            } else if r_v.is_finite() && r_v > 1.0 && s_v.is_finite() && s_v > 0.0 {
+                s_v / (r_v - 1.0)
+            } else {
+                f64::NAN
+            };
             let mut xb_no = 0.0;
             for j in 0..p_x {
                 xb_no += x[j] * th[j];
@@ -2042,6 +2048,9 @@ impl Interpreter {
                 "iru0" => xb_no.exp(),
                 "n" => (xb + 0.5 * th[p_x].exp()).exp(),
                 "pr0" => {
+                    if !is_pois_cmd && !delta.is_finite() {
+                        return f64::NAN;
+                    }
                     let mu = xb.exp();
                     let pmf = |k: usize| if is_pois_cmd { pois_pmf(k, mu) } else { nb_re_pmf(k, mu, delta) };
                     if b_hi.is_infinite() {

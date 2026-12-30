@@ -1047,6 +1047,7 @@ impl Interpreter {
         let mut kind = "survival".to_string();
         let mut marginal = true;
         let mut at_specs: Vec<(String, String)> = Vec::new();
+        let mut range_opt: Option<(f64, f64)> = None;
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if matches!(low.as_str(), "survival" | "surv" | "failure" | "fail" | "hazard" | "haz" | "cumhaz") {
@@ -1054,17 +1055,38 @@ impl Interpreter {
                     else if low.starts_with("fail") { "failure".to_string() }
                     else if low.starts_with("haz") { "hazard".to_string() }
                     else { "cumhaz".to_string() };
-            } else if low == "marginal" {
+            } else if low == "marginal" || low == "unconditional" {
                 marginal = true;
-            } else if low == "conditional" || low == "unconditional" {
+            } else if low == "conditional" || low == "fixedonly" {
                 marginal = false;
-            } else if low.starts_with("at") {
-                if let Some(open) = opt.find('(') {
-                    if opt.ends_with(')') {
-                        let inner = opt[open + 1..opt.len() - 1].to_string();
-                        at_specs.push((opt[..open].trim().to_string(), inner));
-                    }
+            } else if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                let parts: Vec<&str> = inner.split_whitespace().collect();
+                if parts.len() != 2 {
+                    return Err(rc_err(198, format!("invalid range({inner})")));
                 }
+                let lo = parts[0].parse::<f64>().map_err(|_| rc_err(198, format!("invalid range({inner})")))?;
+                let hi = parts[1].parse::<f64>().map_err(|_| rc_err(198, format!("invalid range({inner})")))?;
+                if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+                    return Err(rc_err(198, format!("invalid range({inner})")));
+                }
+                range_opt = Some((lo, hi));
+            } else if low.starts_with("at") && opt.contains('(') && opt.ends_with(')') {
+                let open = opt.find('(').unwrap();
+                let inner = opt[open + 1..opt.len() - 1].to_string();
+                at_specs.push((opt[..open].trim().to_string(), inner));
+            } else if matches!(low.as_str(), "nodraw" | "replace")
+                || parse_paren_option(
+                    &opt,
+                    &[
+                        "saving", "title", "ytitle", "xtitle", "name", "scheme",
+                        "legend", "outfile", "width", "lcolor", "lpattern",
+                    ],
+                )
+                .is_some()
+            {
+                // accepted standard graph options
+            } else {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
         if at_specs.is_empty() {
@@ -1082,9 +1104,10 @@ impl Interpreter {
         let has_cons = !meta.noconstant;
         let aux = meta.aux_val.unwrap_or(0.0);
         let rule = gh_rule(meta.n_quad);
-        let t_max = meta.max_t.max(1.0);
+        let (t_min, t_max) = range_opt.unwrap_or((0.0, meta.max_t.max(1.0)));
+        let t_span = (t_max - t_min).max(1e-12);
         let n_grid = 100usize;
-        let ts: Vec<f64> = (0..=n_grid).map(|i| t_max * (i as f64) / (n_grid as f64)).collect();
+        let ts: Vec<f64> = (0..=n_grid).map(|i| t_min + t_span * (i as f64) / (n_grid as f64)).collect();
 
         // Compute overall means of covariates as defaults
         let mut x_mean = vec![0.0_f64; p_x];
@@ -1177,16 +1200,22 @@ impl Interpreter {
             y_max = curves.iter().flat_map(|(_, ys)| ys.iter().copied()).fold(1e-6_f64, f64::max);
             y_min = 0.0;
         }
-        let sx = |t: f64| ml + (t / t_max) * pw;
+        let sx = |t: f64| ml + ((t - t_min) / t_span) * pw;
         let sy = |y: f64| mt + ph - ((y - y_min) / (y_max - y_min).max(1e-12)) * ph;
         let mut svg = String::new();
         svg.push_str(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n"));
         svg.push_str(&format!("<rect width=\"{w}\" height=\"{h}\" fill=\"#ffffff\"/>\n"));
         svg.push_str(&format!("<rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\" fill=\"none\" stroke=\"#000000\" stroke-width=\"1\"/>\n"));
-        let title = format!("Random-effects {} {} regression", meta.dist.display_name(), if meta.aft { "AFT" } else { "PH" });
+        let title_raw = format!("Random-effects {} {} regression", meta.dist.display_name(), if meta.aft { "AFT" } else { "PH" });
+        let title = crate::xt::xml_escape(&title_raw);
         svg.push_str(&format!("<text x=\"{}\" y=\"28\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"15\">{title}</text>\n", w / 2.0));
         svg.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\">Analysis time</text>\n", ml + pw / 2.0, h - 18.0));
-        let ylab = if kind == "survival" { "Marginal survival" } else { kind.as_str() };
+        let ylab_raw = if kind == "survival" {
+            if marginal { "Marginal survival" } else { "Survival" }
+        } else {
+            kind.as_str()
+        };
+        let ylab = crate::xt::xml_escape(ylab_raw);
         svg.push_str(&format!("<text x=\"20\" y=\"{}\" text-anchor=\"middle\" transform=\"rotate(-90 20 {})\" font-family=\"sans-serif\" font-size=\"12\">{ylab}</text>\n", mt + ph / 2.0, mt + ph / 2.0));
         for (ci, (lbl, ys)) in curves.iter().enumerate() {
             let col = palette[ci % palette.len()];
@@ -1194,8 +1223,9 @@ impl Interpreter {
             svg.push_str(&format!("<polyline fill=\"none\" stroke=\"{col}\" stroke-width=\"2\" points=\"{pts}\"/>\n"));
             let lx = ml + pw - 160.0;
             let ly = mt + 20.0 + (ci as f64) * 18.0;
+            let lbl_esc = crate::xt::xml_escape(lbl);
             svg.push_str(&format!("<line x1=\"{lx}\" y1=\"{ly}\" x2=\"{}\" y2=\"{ly}\" stroke=\"{col}\" stroke-width=\"2\"/>\n", lx + 20.0));
-            svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"sans-serif\" font-size=\"11\">{lbl}</text>\n", lx + 26.0, ly + 4.0));
+            svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"sans-serif\" font-size=\"11\">{lbl_esc}</text>\n", lx + 26.0, ly + 4.0));
         }
         svg.push_str("</svg>\n");
         self.last_graph_svg = Some(svg);

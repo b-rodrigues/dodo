@@ -612,6 +612,7 @@ fn adapt_all_panels_nd(
     half_n2: &[f64],
     adapts: &mut [PanelAdapt],
     max_iter: usize,
+    adapt_scale: bool,
 ) {
     let m_tot = nodes.len();
     let mut psi = vec![0.0_f64; dim];
@@ -662,38 +663,40 @@ fn adapt_all_panels_nd(
                     mu_new[d] += pm * psi_all[m][d];
                 }
             }
-            for d1 in 0..dim {
-                for d2 in 0..dim {
-                    v_new[d1][d2] = 0.0;
-                }
-            }
-            for m in 0..m_tot {
-                let pm = wts[m];
-                for d1 in 0..dim {
-                    let d_a = psi_all[m][d1] - mu_new[d1];
-                    for d2 in d1..dim {
-                        v_new[d1][d2] += pm * d_a * (psi_all[m][d2] - mu_new[d2]);
-                    }
-                }
-            }
-            for d1 in 0..dim {
-                for d2 in (d1 + 1)..dim {
-                    v_new[d2][d1] = v_new[d1][d2];
-                }
-                v_new[d1][d1] = v_new[d1][d1].clamp(1e-6, 25.0);
-            }
             let mut max_chg = 0.0_f64;
             for d in 0..dim {
                 max_chg = max_chg.max((mu_new[d] - ad.mu[d]).abs());
             }
-            let chol_new = cholesky_lower_pd(&v_new);
-            for d1 in 0..dim {
-                for d2 in 0..=d1 {
-                    max_chg = max_chg.max((chol_new[d1][d2] - ad.chol[d1][d2]).abs());
-                }
-            }
             ad.mu.copy_from_slice(&mu_new);
-            ad.chol = chol_new;
+            if adapt_scale {
+                for d1 in 0..dim {
+                    for d2 in 0..dim {
+                        v_new[d1][d2] = 0.0;
+                    }
+                }
+                for m in 0..m_tot {
+                    let pm = wts[m];
+                    for d1 in 0..dim {
+                        let d_a = psi_all[m][d1] - mu_new[d1];
+                        for d2 in d1..dim {
+                            v_new[d1][d2] += pm * d_a * (psi_all[m][d2] - mu_new[d2]);
+                        }
+                    }
+                }
+                for d1 in 0..dim {
+                    for d2 in (d1 + 1)..dim {
+                        v_new[d2][d1] = v_new[d1][d2];
+                    }
+                    v_new[d1][d1] = v_new[d1][d1].clamp(1e-6, 25.0);
+                }
+                let chol_new = cholesky_lower_pd(&v_new);
+                for d1 in 0..dim {
+                    for d2 in 0..=d1 {
+                        max_chg = max_chg.max((chol_new[d1][d2] - ad.chol[d1][d2]).abs());
+                    }
+                }
+                ad.chol = chol_new;
+            }
             if max_chg < 1e-6 {
                 break;
             }
@@ -988,6 +991,7 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
         adapt_all_panels_nd(
             inp.panels, inp.y_idx, &nonbase_of, &eta0, &l_mat, dim, r,
             &nodes, &log_w, &half_n2, &mut adapts, 20,
+            inp.intmethod == IntMethod::Mvaghermite,
         );
     }
 
@@ -1049,6 +1053,7 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
                 adapt_all_panels_nd(
                     inp.panels, inp.y_idx, &nonbase_of, &eta0, &l_mat, dim, r,
                     &nodes, &log_w, &half_n2, &mut adapts_cand, 10,
+                    inp.intmethod == IntMethod::Mvaghermite,
                 );
             }
             let (cll, cg, _) = eval_xtmlogit_re_lg(
@@ -1112,6 +1117,7 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
                 adapt_all_panels_nd(
                     inp.panels, inp.y_idx, &nonbase_of, &eta0, &l_mat, dim, r,
                     &nodes, &log_w, &half_n2, &mut adapts, 30,
+                    inp.intmethod == IntMethod::Mvaghermite,
                 );
                 fixed = true;
                 let (fll, fg, _) = eval_xtmlogit_re_lg(
@@ -1265,21 +1271,11 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
     theta_full.extend_from_slice(&var_nat_vals);
     let ses_full: Vec<f64> = (0..full_dim).map(|i| vcov_full[i][i].max(0.0).sqrt()).collect();
 
-    // 7. Compute EB posterior means u_hat_i = L * mu_i and final obs scores
+    // 7. Compute EB posterior means E[u_i | y_i] and final obs scores via quadrature
+    //    (works identically for mvaghermite, aghermite, and ghermite).
     let l_mat = build_loading_matrix(inp.cov, r, &var_theta);
     let sigma_u = sigma_from_loading(&l_mat);
     let mut eb_u = vec![vec![0.0_f64; r]; inp.panels.len()];
-    if is_adapt {
-        for (pi, ad) in adapts.iter().enumerate() {
-            for k in 0..r {
-                let mut uk = 0.0;
-                for d in 0..dim {
-                    uk += l_mat[k][d] * ad.mu[d];
-                }
-                eb_u[pi][k] = uk;
-            }
-        }
-    }
     let m_tot = nodes.len();
     let mut obs_scores = vec![vec![0.0_f64; r]; inp.n_obs];
     let mut psi_all = vec![vec![0.0_f64; dim]; m_tot];
@@ -1360,6 +1356,9 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
                 continue;
             }
             let um = &u_all[m];
+            for k in 0..r {
+                eb_u[pi][k] += pm * um[k];
+            }
             for li in 0..t_len {
                 let eb = &row_eta0[li];
                 let mut mx = 0.0_f64;

@@ -538,7 +538,7 @@ pub fn analyze_xtset(
             && panel_times.iter().all(|ts| {
                 ts.iter()
                     .zip(first.iter())
-                    .all(|(a, b)| (a - b).abs() <= 1e-9 * (1.0 + b.abs()))
+                    .all(|(a, b)| (a - b).abs() <= time_grid_tol(*b, tdelta))
             });
         if same_times {
             "strongly balanced"
@@ -1085,6 +1085,20 @@ pub fn fmt_commas(n: usize) -> String {
 }
 
 /// Escape XML special characters for SVG output.
+/// Bounded tolerance for matching panel timestamps on a grid with spacing `delta`.
+/// Always strictly below `0.25 * |delta|` so large `%tc` or `YYYYMMDD` timestamps never
+/// alias adjacent periods.
+pub fn time_grid_tol(target: f64, delta: f64) -> f64 {
+    let d = delta.abs();
+    if d > 0.0 {
+        (1e-6 * d)
+            .max(64.0 * f64::EPSILON * target.abs().max(1.0))
+            .min(0.25 * d)
+    } else {
+        1e-9 * (1.0 + target.abs())
+    }
+}
+
 pub fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {

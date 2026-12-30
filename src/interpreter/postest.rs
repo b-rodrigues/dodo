@@ -13925,6 +13925,9 @@ impl Interpreter {
         if cmd_name == "xtgls" && !ll.is_finite() {
             return Err(rc_err(321, "estat ic requires log likelihood from xtgls, igls"));
         }
+        if !ll.is_finite() {
+            return Err(rc_err(321, format!("estat ic is not appropriate after {cmd_name}")));
+        }
         let ll_0 = get_e_num(&self.e_results, "ll_0")
             .or_else(|| self.last_regression.as_ref().and_then(|r| r.ll_0))
             .unwrap_or(f64::NAN);
@@ -19245,9 +19248,11 @@ impl Interpreter {
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
                 self.e_sample = None;
-                self.last_regression = self
-                    .active_lasso()
-                    .and_then(|ls| self.build_lasso_inference_regression(ls));
+                if self.last_regression.is_none() {
+                    self.last_regression = self
+                        .active_lasso()
+                        .and_then(|ls| self.build_lasso_inference_regression(ls));
+                }
                 if self.b_coefs.is_none() {
                     if let Some(b_mat) = self.e_matrices.get("b") {
                         let v_mat = self.e_matrices.get("V");
@@ -20009,6 +20014,8 @@ struct SterEntry {
     erm: Option<crate::erm::SterErm>,
     #[serde(default)]
     xt_state: Option<toml::Value>,
+    #[serde(default)]
+    regression: Option<toml::Value>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20071,6 +20078,10 @@ impl SterEntry {
             } else {
                 toml::Value::try_from(&snap.xt_state).ok()
             },
+            regression: snap
+                .regression
+                .as_ref()
+                .and_then(|r| toml::Value::try_from(r).ok()),
         }
     }
 
@@ -20118,7 +20129,7 @@ impl SterEntry {
             .as_ref()
             .and_then(|v| v.clone().try_into().ok())
             .unwrap_or_default();
-        let (mut b_coefs, mut se_coefs, regression, mut e_sample, fmm) = if let Some(fmm_res) = restored_fmm {
+        let (mut b_coefs, mut se_coefs, mut regression, mut e_sample, fmm) = if let Some(fmm_res) = restored_fmm {
             let (bm, sm, reg) = super::fmm_cmds::build_fmm_postest_state(&fmm_res, &e_results);
             (
                 Some(bm),
@@ -20135,6 +20146,17 @@ impl SterEntry {
         } else {
             (None, None, None, None, None)
         };
+        if regression.is_none() {
+            if let Some(ref rv) = self.regression {
+                if let Ok(mut reg) = rv.clone().try_into::<FittedRegression>() {
+                    reg.extra_e = e_results.clone();
+                    if e_sample.is_none() {
+                        e_sample = Some(reg.sample_mask.clone());
+                    }
+                    regression = Some(reg);
+                }
+            }
+        }
         if b_coefs.is_none() {
             if let Some(b_mat) = e_matrices.get("b") {
                 let k = b_mat.cols;
@@ -24922,6 +24944,76 @@ mod xt_ster_tests {
         assert_eq!(abs.panel_u.get(&PanelKey::Str("panel_a".to_string())), Some(&0.75));
         assert_eq!(restored.last_xtheckman.expect("hk").row_scores.get(&0), Some(&vec![0.1, -0.2]));
         assert_eq!(restored.last_quadchk.expect("qc").intpoints, 12);
+
+        // Verify SterEntry TOML roundtrip preserves FittedRegression + e_sample
+        let reg = FittedRegression {
+            kind: ModelKind::Ols,
+            depvar_col: 0,
+            depvar_name: "y".to_string(),
+            term_names: vec!["x1".to_string(), "_cons".to_string()],
+            terms: vec![DesignTerm::Continuous(1)],
+            coefs: vec![1.5, -0.5],
+            ses: vec![0.1, 0.2],
+            vcov: vec![vec![0.01, 0.0], vec![0.0, 0.04]],
+            noconstant: false,
+            sample_mask: vec![true, false, true],
+            n_obs: 2,
+            df_m: 1,
+            df_r: 1,
+            df_a: Some(3),
+            absvar: None,
+            mss: 2.0,
+            rss: 0.5,
+            r2: 0.8,
+            r2_a: 0.6,
+            rmse: 0.707,
+            f_stat: Some(4.0),
+            ll: Some(-1.23),
+            ll_0: None,
+            chi2: None,
+            r2_p: None,
+            rank: 2,
+            vce: VceMode::Cluster("id".to_string()),
+            n_clust: Some(2),
+            offset_col: None,
+            offset_is_log: false,
+            categories: Vec::new(),
+            base_outcome: None,
+            extra_e: HashMap::new(),
+        };
+        let snap = StoredEclass {
+            e_results: [("cmd".to_string(), Cell::String("xtreg".to_string()))].into_iter().collect(),
+            e_matrices: HashMap::new(),
+            b_coefs: None,
+            se_coefs: None,
+            regression: Some(reg),
+            e_sample: Some(vec![true, false, true]),
+            bayes: None,
+            lasso: None,
+            arima: None,
+            capm: None,
+            arch: None,
+            irt: None,
+            fmm: None,
+            choice_model: None,
+            dsge: None,
+            erm: None,
+            xt_state: state,
+        };
+        let ster = SterEntry::from_snapshot(&snap);
+        let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
+        let ster_parsed: SterEntry = toml::from_str(&ster_toml).expect("parse SterEntry");
+        let snap2 = ster_parsed.to_snapshot();
+        assert_eq!(snap2.e_sample, Some(vec![true, false, true]));
+        let reg2 = snap2.regression.expect("FittedRegression restored from SterEntry");
+        assert_eq!(reg2.depvar_name, "y");
+        assert_eq!(reg2.coefs, vec![1.5, -0.5]);
+        assert_eq!(reg2.df_a, Some(3));
+        assert_eq!(reg2.vce, VceMode::Cluster("id".to_string()));
+        assert_eq!(
+            reg2.extra_e.get("cmd").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }),
+            Some("xtreg")
+        );
     }
 }
 

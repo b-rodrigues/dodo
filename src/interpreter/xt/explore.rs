@@ -991,8 +991,12 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        if !is_fe && !is_be && !is_re {
+        let n_modes = usize::from(is_fe) + usize::from(is_be) + usize::from(is_re);
+        if n_modes == 0 {
             return Err(rc_err(198, "xtdata requires one of fe, be, or re"));
+        }
+        if n_modes > 1 {
+            return Err(rc_err(198, "only one of fe, be, or re may be specified"));
         }
         // When variable list is specified in `xtdata`, keep non-missing complete sample for `re` only
         if self.data_changed && !clear {
@@ -1001,7 +1005,6 @@ impl Interpreter {
         let pvar = self.resolve_xt_panel_var(pvar_opt.as_deref())?;
         let tvar = self.resolve_xt_time_var(None);
         let (var_str, qualifiers) = split_qualifiers(main)?;
-        let _ = nodouble;
 
         let new_ds_and_theta = {
             let ds = self
@@ -1084,7 +1087,7 @@ impl Interpreter {
                 }
                 out.rows = new_rows;
                 for &c in &target_cols {
-                    if !crate::xt::is_string_var(&ds.variables[c]) {
+                    if !nodouble && !crate::xt::is_string_var(&ds.variables[c]) {
                         out.variables[c].storage_type = VariableType::Double;
                     }
                 }
@@ -1107,7 +1110,9 @@ impl Interpreter {
                     if crate::xt::is_string_var(&ds.variables[c]) {
                         continue;
                     }
-                    out.variables[c].storage_type = VariableType::Double;
+                    if !nodouble {
+                        out.variables[c].storage_type = VariableType::Double;
+                    }
                     let mut g_sum = 0.0;
                     let mut g_cnt = 0usize;
                     for &r in &c_idx.rows {
@@ -1186,7 +1191,9 @@ impl Interpreter {
                     if crate::xt::is_string_var(&ds.variables[c]) {
                         continue;
                     }
-                    out.variables[c].storage_type = VariableType::Double;
+                    if !nodouble {
+                        out.variables[c].storage_type = VariableType::Double;
+                    }
                     for (_, grp) in &c_idx.panels {
                         let ti = grp.len() as f64;
                         let theta_i = 1.0 - 1.0 / (1.0 + ti * ratio_sq).sqrt();
@@ -1244,7 +1251,8 @@ impl Interpreter {
                     kept_names.push(constant_name.clone());
                 }
                 let _ = out.drop_variable(&constant_name);
-                out.add_variable(constant_name.clone(), VariableType::Double, const_vals)?;
+                let const_type = if nodouble { VariableType::Float } else { VariableType::Double };
+                out.add_variable(constant_name.clone(), const_type, const_vals)?;
                 // Keep only rows in complete sample (matching Stata's xtdata, re behavior)
                 if c_idx.rows.len() < ds.row_count() {
                     let mut ri = 0usize;
@@ -1277,6 +1285,7 @@ impl Interpreter {
             });
         }
         self.dataset = Some(new_ds);
+        self.sync_xt_ts_after_var_drop();
         self.data_changed = true;
         if is_re && !quiet && !thetas.is_empty() {
             println!();

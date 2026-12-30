@@ -173,7 +173,7 @@ impl Interpreter {
                 && p.times
                     .iter()
                     .zip(first_t.iter())
-                    .all(|(a, b)| (a - b).abs() <= 1e-6 * (1.0 + b.abs()))
+                    .all(|(a, b)| (a - b).abs() <= crate::xt::time_grid_tol(*b, delta))
         });
         if require_balanced && !balanced {
             return Err(rc_err(498, "panel must be strongly balanced"));

@@ -2386,12 +2386,14 @@ impl Interpreter {
         let ivar_opt = opts.value(&["i"]);
         let offset_raw = opts.value(&["offset", "off"]);
         let intmethod_raw = opts.value(&["intmethod", "intm"]);
-        let intpoints = opts
-            .value(&["intpoints", "intp"])
+        let intpoints_raw = opts.value(&["intpoints", "intp"]);
+        let intpoints = intpoints_raw
+            .as_deref()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(12);
-        let max_iter = opts
-            .value(&["iterate", "iter"])
+        let iter_raw = opts.value(&["iterate", "iter"]);
+        let max_iter = iter_raw
+            .as_deref()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(100);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
@@ -2421,6 +2423,8 @@ impl Interpreter {
             if ivar_opt.is_some()
                 || offset_raw.is_some()
                 || intmethod_raw.is_some()
+                || intpoints_raw.is_some()
+                || iter_raw.is_some()
                 || matches!(vce, VceMode::Robust | VceMode::Cluster(_))
             {
                 return Err(rc_err(198, "estimation options not allowed on replay"));
@@ -3370,24 +3374,47 @@ impl Interpreter {
                     .collect()
             }
             "pr_arg" => {
+                if fam != GeeFamily::Poisson || link != GeeLink::Log {
+                    return Err(rc_err(
+                        198,
+                        "pr() is only allowed after family(poisson) link(log)",
+                    ));
+                }
                 let raw = pr_args.unwrap_or_default();
                 let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
-                let parse_int = |s: &str| -> Result<i64, String> {
-                    s.parse::<f64>()
-                        .map(|v| v.round() as i64)
-                        .map_err(|_| rc_err(198, format!("invalid pr({raw})")))
+                let parse_nonneg_int = |s: &str| -> Result<i64, String> {
+                    if s.is_empty() || s == "." {
+                        return Err(rc_err(198, format!("invalid pr({raw})")));
+                    }
+                    let v = s
+                        .parse::<f64>()
+                        .map_err(|_| rc_err(198, format!("invalid pr({raw})")))?;
+                    if !v.is_finite() || v < 0.0 || (v - v.round()).abs() > 1e-9 {
+                        return Err(rc_err(
+                            198,
+                            "argument to pr() must be a nonnegative integer",
+                        ));
+                    }
+                    Ok(v.round() as i64)
                 };
                 let (a, b_opt) = match parts.as_slice() {
                     [only] => {
-                        let k = parse_int(only)?;
+                        let k = parse_nonneg_int(only)?;
                         (k, Some(k))
                     }
                     [lo, hi] => {
-                        let k1 = parse_int(lo)?;
+                        let k1 = parse_nonneg_int(lo)?;
                         let k2 = if *hi == "." || hi.is_empty() {
                             None
                         } else {
-                            Some(parse_int(hi)?)
+                            let hi_k = parse_nonneg_int(hi)?;
+                            if hi_k < k1 {
+                                return Err(rc_err(
+                                    198,
+                                    "upper bound of pr() must be >= lower bound",
+                                ));
+                            }
+                            Some(hi_k)
                         };
                         (k1, k2)
                     }

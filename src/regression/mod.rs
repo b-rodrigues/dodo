@@ -33,7 +33,7 @@ pub enum VceMode {
     Cluster(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ModelKind {
     Ols,
     Areg,
@@ -96,7 +96,7 @@ impl DesignTerm {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FittedRegression {
     pub kind: ModelKind,
     pub depvar_col: usize,
@@ -130,6 +130,7 @@ pub struct FittedRegression {
     pub offset_is_log: bool,
     pub categories: Vec<f64>,
     pub base_outcome: Option<f64>,
+    #[serde(skip)]
     pub extra_e: HashMap<String, Cell>,
 }
 

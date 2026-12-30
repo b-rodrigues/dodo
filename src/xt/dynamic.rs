@@ -412,8 +412,8 @@ impl PanelTimeMap {
         }
         time_set.sort_by(|a, b| a.total_cmp(b));
         let mut all_times: Vec<f64> = Vec::new();
-        let tol = 1e-6 * (1.0 + delta.abs());
         for t in time_set {
+            let tol = crate::xt::time_grid_tol(t, delta);
             if all_times.last().is_none_or(|&prev| (t - prev).abs() > tol) {
                 all_times.push(t);
             }
@@ -427,7 +427,7 @@ impl PanelTimeMap {
     }
 
     fn lookup_row(grp: &[(f64, usize)], target: f64, delta: f64) -> Option<usize> {
-        let tol = 1e-6 * (1.0 + target.abs() + delta.abs());
+        let tol = crate::xt::time_grid_tol(target, delta);
         let idx = grp.binary_search_by(|probe| probe.0.total_cmp(&(target - tol)));
         let start = match idx {
             Ok(i) | Err(i) => i,
@@ -553,7 +553,7 @@ pub fn eval_panel_lag_diff_vec(
 }
 
 fn time_index(all_times: &[f64], t: f64, delta: f64) -> Option<usize> {
-    let tol = 1e-6 * (1.0 + t.abs() + delta.abs());
+    let tol = crate::xt::time_grid_tol(t, delta);
     let idx = all_times.binary_search_by(|probe| probe.total_cmp(&(t - tol)));
     let start = match idx {
         Ok(i) | Err(i) => i,

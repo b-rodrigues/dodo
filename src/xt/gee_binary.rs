@@ -576,7 +576,13 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
             }
             GeeLink::Log => mean_y.max(1e-4).ln() - mean_off,
             GeeLink::Reciprocal => 1.0 / mean_y.max(1e-4) - mean_off,
-            GeeLink::Power(_) => 0.0,
+            GeeLink::Power(pw) => {
+                if pw.abs() < 1e-12 {
+                    mean_y.max(1e-4).ln() - mean_off
+                } else {
+                    mean_y.max(1e-4).powf(pw) - mean_off
+                }
+            }
         };
         if init_c.is_finite() {
             beta[p - 1] = init_c;

@@ -2052,39 +2052,76 @@ impl Interpreter {
         let k = res.k_eq;
         let lags = res.spec.lags;
         let p_eq = res.p_eq;
-        let mut all_chi2 = Vec::with_capacity(lags * (k + 1));
+        let n_cols = k + 1;
+        let mut chi2_data = vec![0.0_f64; lags * n_cols];
+        let mut df_data = vec![0.0_f64; lags * n_cols];
+        let mut p_data = vec![0.0_f64; lags * n_cols];
+
         if !quiet {
             println!("VAR Wald lag-exclusion statistics");
-            for eq in 0..k {
-                let eq_name = &res.spec.depvars[eq].0;
+        }
+        for eq in 0..k {
+            let eq_name = &res.spec.depvars[eq].0;
+            if !quiet {
                 println!("Equation: {eq_name}");
                 println!("{:>5} | {:>10} {:>4} {:>10}", "lag", "chi2", "df", "Prob > chi2");
                 println!("{}", "-".repeat(36));
-                for l in 0..lags {
-                    let idxs: Vec<usize> = (0..k).map(|src| eq * p_eq + src * lags + l).collect();
-                    let (chi2, df, p) = wald_zero_subset(&res.theta, &res.vcov, &idxs);
-                    all_chi2.push(chi2);
+            }
+            for l in 0..lags {
+                let idxs: Vec<usize> = (0..k).map(|src| eq * p_eq + src * lags + l).collect();
+                let (chi2, df, p) = wald_zero_subset(&res.theta, &res.vcov, &idxs);
+                chi2_data[l * n_cols + eq] = chi2;
+                df_data[l * n_cols + eq] = df as f64;
+                p_data[l * n_cols + eq] = p;
+                if !quiet {
                     println!("{:>5} | {:>10.6} {:>4} {:>10.3}", l + 1, chi2, df, p);
                 }
+            }
+            if !quiet {
                 println!("{}", "-".repeat(36));
             }
+        }
+        if !quiet {
             println!("Equation: All");
             println!("{:>5} | {:>10} {:>4} {:>10}", "lag", "chi2", "df", "Prob > chi2");
             println!("{}", "-".repeat(36));
-            for l in 0..lags {
-                let mut idxs = Vec::with_capacity(k * k);
-                for eq in 0..k {
-                    for src in 0..k {
-                        idxs.push(eq * p_eq + src * lags + l);
-                    }
+        }
+        for l in 0..lags {
+            let mut idxs = Vec::with_capacity(k * k);
+            for eq in 0..k {
+                for src in 0..k {
+                    idxs.push(eq * p_eq + src * lags + l);
                 }
-                let (chi2, df, p) = wald_zero_subset(&res.theta, &res.vcov, &idxs);
-                all_chi2.push(chi2);
+            }
+            let (chi2, df, p) = wald_zero_subset(&res.theta, &res.vcov, &idxs);
+            chi2_data[l * n_cols + k] = chi2;
+            df_data[l * n_cols + k] = df as f64;
+            p_data[l * n_cols + k] = p;
+            if !quiet {
                 println!("{:>5} | {:>10.5} {:>4} {:>10.3}", l + 1, chi2, df, p);
             }
+        }
+        if !quiet {
             println!("{}", "-".repeat(36));
         }
+
+        let row_names: Vec<String> = (1..=lags).map(|l| format!("lag{l}")).collect();
+        let mut col_names: Vec<String> = res.spec.depvars.iter().map(|(nm, _)| nm.clone()).collect();
+        col_names.push("All".to_string());
+        let make_mat = |data: Vec<f64>| StataMatrix {
+            rows: lags,
+            cols: n_cols,
+            data,
+            row_names: row_names.clone(),
+            col_names: col_names.clone(),
+            row_eqs: vec![String::new(); lags],
+            col_eqs: vec![String::new(); n_cols],
+        };
         self.r_results.clear();
+        self.r_matrices.clear();
+        self.r_matrices.insert("chi2".to_string(), make_mat(chi2_data));
+        self.r_matrices.insert("df".to_string(), make_mat(df_data));
+        self.r_matrices.insert("p".to_string(), make_mat(p_data));
         Ok(())
     }
 
@@ -2645,10 +2682,22 @@ impl Interpreter {
         let (main, options) = split_comma(rest.trim());
         let (var_s, qualifiers) = split_qualifiers(main)?;
         let mut name_toks = split_names(&var_s);
+        let mut vtype = VariableType::Double;
         if name_toks.len() >= 2 {
             let t0 = name_toks[0].to_ascii_lowercase();
-            let is_type = matches!(t0.as_str(), "byte" | "int" | "long" | "float" | "double" | "strl");
-            if is_type {
+            let parsed_vt = match t0.as_str() {
+                "byte" => Some(VariableType::Byte),
+                "int" => Some(VariableType::Int),
+                "long" => Some(VariableType::Long),
+                "float" => Some(VariableType::Float),
+                "double" => Some(VariableType::Double),
+                "strl" => {
+                    return Err(rc_err(198, "string storage type not allowed in predict"));
+                }
+                _ => None,
+            };
+            if let Some(vt) = parsed_vt {
+                vtype = vt;
                 name_toks.remove(0);
             }
         }
@@ -2671,11 +2720,13 @@ impl Interpreter {
                 } else if let Some(inner) = parse_nested_paren(&opt, &["equation", "eq"]) {
                     let t = inner.trim();
                     if let Some(num) = t.strip_prefix('#') {
-                        eq_idx = num
+                        let k = num
                             .parse::<usize>()
-                            .ok()
-                            .and_then(|v| v.checked_sub(1))
-                            .unwrap_or(0);
+                            .map_err(|_| rc_err(198, format!("invalid equation({t})")))?;
+                        if k == 0 || k > res.spec.depvars.len() {
+                            return Err(rc_err(303, format!("equation {t} not found")));
+                        }
+                        eq_idx = k - 1;
                     } else if let Some(pos) = res
                         .spec
                         .depvars
@@ -2774,7 +2825,7 @@ impl Interpreter {
                 out
             };
             let ds = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
-            ds.add_variable(newvar, VariableType::Double, vals)?;
+            ds.add_variable(newvar, vtype, vals)?;
             return Ok(true);
         }
 
@@ -2886,7 +2937,7 @@ impl Interpreter {
             out
         };
         let ds = self.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
-        ds.add_variable(newvar, VariableType::Double, vals)?;
+        ds.add_variable(newvar, vtype, vals)?;
         Ok(true)
     }
 }

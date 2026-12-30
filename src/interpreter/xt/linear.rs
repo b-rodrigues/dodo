@@ -785,6 +785,10 @@ impl Interpreter {
                     for j in 0..reg.term_names.len() {
                         let b = reg.coefs[j];
                         let se = reg.ses[j];
+                        if b == 0.0 && se == 0.0 {
+                            print_omitted_row(&reg.term_names[j]);
+                            continue;
+                        }
                         let st = if se > 0.0 { b / se } else { 0.0 };
                         let pv = if use_t {
                             crate::regression::t_two_sided_p(st.abs(), reg.df_r as f64)
@@ -2289,6 +2293,16 @@ impl Interpreter {
             }
         }
 
+        let fe_ll = if is_fe && out.n_obs > 0 && out.sigma_e > 0.0 && out.df_r > 0 {
+            let nf = out.n_obs as f64;
+            let rss_fe = out.sigma_e * out.sigma_e * (out.df_r as f64);
+            let ll_v = -0.5 * nf * (1.0 + (2.0 * std::f64::consts::PI).ln() + (rss_fe / nf).ln());
+            extra.push(("ll".to_string(), Cell::Number(ll_v)));
+            Some(ll_v)
+        } else {
+            None
+        };
+
         let fitted = FittedRegression {
             kind: ModelKind::Ols,
             depvar_col: dep_col,
@@ -2311,7 +2325,7 @@ impl Interpreter {
             r2_a: out.r2_w,
             rmse: out.sigma_e,
             f_stat: out.f_stat,
-            ll: None,
+            ll: fe_ll,
             ll_0: None,
             chi2: out.chi2,
             r2_p: None,
@@ -4369,6 +4383,33 @@ impl Interpreter {
                 if !quiet {
                     let alpha = 1.0 - eff_level / 100.0;
                     let crit = normal_inv_cdf(1.0 - alpha / 2.0);
+                    let model_s = this
+                        .e_results
+                        .get("model")
+                        .and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None })
+                        .unwrap_or("ti");
+                    let title = if model_s == "tvd" {
+                        "Time-varying decay inefficiency model"
+                    } else {
+                        "Time-invariant inefficiency model"
+                    };
+                    let n_obs = this.e_results.get("N").and_then(Cell::as_number).unwrap_or(reg.n_obs as f64).round() as usize;
+                    let n_g = this.e_results.get("N_g").and_then(Cell::as_number).unwrap_or(0.0).round() as usize;
+                    let g_min = this.e_results.get("g_min").and_then(Cell::as_number).unwrap_or(0.0).round() as usize;
+                    let g_avg = this.e_results.get("g_avg").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                    let g_max = this.e_results.get("g_max").and_then(Cell::as_number).unwrap_or(0.0).round() as usize;
+                    let ivar = this.e_results.get("ivar").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }).unwrap_or("");
+                    let chi2_v = this.e_results.get("chi2").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                    let ll_v = this.e_results.get("ll").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                    let p_v = this.e_results.get("p").and_then(Cell::as_number).unwrap_or(f64::NAN);
+                    println!("{title:<48}Number of obs     = {:>9}", coef_table::fmt_int_commas(n_obs));
+                    println!("{:<48}Number of groups  = {:>9}", format!("Group variable: {ivar}"), coef_table::fmt_int_commas(n_g));
+                    println!("{:<48}Obs per group:", "");
+                    println!("{:<48}              min = {:>9}", "", g_min);
+                    println!("{:<48}              avg = {:>9.1}", "", g_avg);
+                    println!("{:<48}              max = {:>9}", "", g_max);
+                    println!("{:<48}Wald chi2({})      = {:>9.2}", "", reg.df_m, chi2_v);
+                    println!("Log likelihood = {:<31.4}Prob > chi2       = {:>9.4}", ll_v, p_v);
                     println!("{}", "-".repeat(78));
                     println!(
                         "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
@@ -4383,11 +4424,43 @@ impl Interpreter {
                     for j in 0..reg.term_names.len() {
                         let b = reg.coefs[j];
                         let se = reg.ses[j];
+                        if b == 0.0 && se == 0.0 {
+                            print_omitted_row(&reg.term_names[j]);
+                            continue;
+                        }
                         let z = if se > 0.0 { b / se } else { 0.0 };
                         let pv = 2.0 * (1.0 - crate::regression::normal_cdf(z.abs()));
                         print_coef_row(&reg.term_names[j], b, se, z, pv, b - crit * se, b + crit * se);
                     }
                     println!("{}", "-".repeat(78));
+                    if let (Some(idx_lns2), Some(idx_lgtg)) = (
+                        reg.term_names.iter().position(|n| n == "/lnsigma2"),
+                        reg.term_names.iter().position(|n| n == "/lgtgamma"),
+                    ) {
+                        let lns2 = reg.coefs[idx_lns2];
+                        let lns2_se = reg.ses[idx_lns2];
+                        let lgtg = reg.coefs[idx_lgtg];
+                        let lgtg_se = reg.ses[idx_lgtg];
+                        let sigma2 = lns2.exp();
+                        let se_sigma2 = sigma2 * lns2_se;
+                        let gamma = 1.0 / (1.0 + (-lgtg).exp());
+                        let se_gamma = gamma * (1.0 - gamma) * lgtg_se;
+                        let sigma_u2 = sigma2 * gamma;
+                        let sigma_v2 = sigma2 * (1.0 - gamma);
+                        let lo_g = 1.0 / (1.0 + (-(lgtg - crit * lgtg_se)).exp());
+                        let hi_g = 1.0 / (1.0 + (-(lgtg + crit * lgtg_se)).exp());
+                        println!(
+                            "{:>12}   {:>11.7} {:>10.7}                     {:>10.7}  {:>10.7}",
+                            "sigma2", sigma2, se_sigma2, (lns2 - crit * lns2_se).exp(), (lns2 + crit * lns2_se).exp()
+                        );
+                        println!(
+                            "{:>12}   {:>11.7} {:>10.7}                     {:>10.7}  {:>10.7}",
+                            "gamma", gamma, se_gamma, lo_g, hi_g
+                        );
+                        println!("{:>12}   {:>11.7}", "sigma_u2", sigma_u2);
+                        println!("{:>12}   {:>11.7}", "sigma_v2", sigma_v2);
+                        println!("{}", "-".repeat(78));
+                    }
                 }
             });
             return Ok(());

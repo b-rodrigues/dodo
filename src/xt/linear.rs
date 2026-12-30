@@ -1012,7 +1012,17 @@ pub fn fit_xtreg_be_engine(
         None
     };
     let p_val = f_stat.map(|f| f_sf(f, df_m as f64, df_r as f64));
-    let (_, _, _) = (0, 0, 0);
+    let ng_f = n_g as f64;
+    let ll = if n_g > 0 && rss > 0.0 {
+        Some(-0.5 * ng_f * (1.0 + (2.0 * std::f64::consts::PI).ln() + (rss / ng_f).ln()))
+    } else {
+        None
+    };
+    let ll_0 = if n_g > 0 && tss > 0.0 {
+        Some(-0.5 * ng_f * (1.0 + (2.0 * std::f64::consts::PI).ln() + (tss / ng_f).ln()))
+    } else {
+        None
+    };
 
     Ok(XtregOutput {
         model: "be",
@@ -1040,8 +1050,8 @@ pub fn fit_xtreg_be_engine(
         p_f: None,
         chi2: None,
         p: p_val,
-        ll: None,
-        ll_0: None,
+        ll,
+        ll_0,
         chi2_c: None,
         p_c: None,
         sigma_u: 0.0,
@@ -1523,6 +1533,18 @@ pub fn fit_xtreg_fe_engine(
         _ => (None, None),
     };
 
+    let nf = n as f64;
+    let ll = if n > 0 && rss > 0.0 {
+        Some(-0.5 * nf * (1.0 + (2.0 * std::f64::consts::PI).ln() + (rss / nf).ln()))
+    } else {
+        None
+    };
+    let ll_0 = if n > 0 && tss_w_dm > 0.0 {
+        Some(-0.5 * nf * (1.0 + (2.0 * std::f64::consts::PI).ln() + (tss_w_dm / nf).ln()))
+    } else {
+        None
+    };
+
     Ok(XtregOutput {
         model: "fe",
         coefs,
@@ -1549,8 +1571,8 @@ pub fn fit_xtreg_fe_engine(
         p_f,
         chi2: None,
         p: p_val,
-        ll: None,
-        ll_0: None,
+        ll,
+        ll_0,
         chi2_c: None,
         p_c: None,
         sigma_u,

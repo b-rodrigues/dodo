@@ -1894,7 +1894,7 @@ impl Interpreter {
         Ok(())
     }
 
-    fn sync_xt_ts_after_var_drop(&mut self) {
+    pub(in crate::interpreter) fn sync_xt_ts_after_var_drop(&mut self) {
         let Some(dataset) = self.dataset.as_mut() else {
             return;
         };

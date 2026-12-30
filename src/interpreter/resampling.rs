@@ -73,6 +73,8 @@ impl Interpreter {
             .dataset
             .clone()
             .ok_or_else(|| "no data in memory".to_string())?;
+        let orig_panel_var = self.panel_var.clone();
+        let orig_time_var = self.time_var.clone();
         let n_orig = orig_ds.row_count();
         if n_orig < 2 {
             return Err("bootstrap requires at least 2 observations".to_string());
@@ -102,6 +104,8 @@ impl Interpreter {
         // Run command once on original data to get observed statistics
         let init_res = self.exec_command(cmd, true);
         self.dataset = Some(orig_ds.clone());
+        self.panel_var = orig_panel_var.clone();
+        self.time_var = orig_time_var.clone();
         init_res?;
         let orig_reg = self.last_regression.clone();
         let orig_e_results = self.e_results.clone();
@@ -293,6 +297,8 @@ impl Interpreter {
 
         // Restore original dataset
         self.dataset = Some(orig_ds.clone());
+        self.panel_var = orig_panel_var.clone();
+        self.time_var = orig_time_var.clone();
         let n_reps = samples.len();
         if n_reps < 2 {
             return Err(format!("bootstrap failed: only {n_reps} successful replications"));
@@ -354,6 +360,8 @@ impl Interpreter {
                 }
             }
             self.dataset = Some(orig_ds.clone());
+            self.panel_var = orig_panel_var.clone();
+            self.time_var = orig_time_var.clone();
             if jk_vals.len() >= 2 {
                 let nj = jk_vals.len() as f64;
                 for j in 0..k {
