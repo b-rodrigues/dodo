@@ -49,7 +49,22 @@ pub fn compute_xtdescribe(
     max_patterns: usize,
     width: usize,
 ) -> XtdescribeResult {
-    let idx = build_panel_index(ds, pcol, tcol, mask);
+    let row_valid = |r: usize| -> bool {
+        if !mask.get(r).copied().unwrap_or(false) {
+            return false;
+        }
+        if ds.rows[r][pcol].is_missing() {
+            return false;
+        }
+        if let Some(tc) = tcol {
+            if ds.rows[r][tc].as_number().is_none() {
+                return false;
+            }
+        }
+        true
+    };
+    let valid_mask: Vec<bool> = (0..ds.row_count()).map(row_valid).collect();
+    let idx = build_panel_index(ds, pcol, tcol, &valid_mask);
     let n_panels = idx.panels.len();
     let total_obs = idx.rows.len();
     let mut t_lens: Vec<f64> = idx.panels.iter().map(|(_, g)| g.len() as f64).collect();

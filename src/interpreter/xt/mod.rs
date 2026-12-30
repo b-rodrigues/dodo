@@ -83,6 +83,38 @@ impl Interpreter {
         self.level = saved;
         out
     }
+
+    /// Clear row-indexed `[XT]` masks/scores when row positions are invalidated.
+    pub(super) fn clear_xt_sample_masks(&mut self) {
+        if let Some(ref mut m) = self.last_quadchk {
+            m.mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xt_nonlinear {
+            m.sample_mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xtmlogit {
+            m.sample_mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xt_count_cens {
+            m.sample_mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xtstreg {
+            m.sample_mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xtheckman {
+            m.sample_mask.clear();
+            m.row_scores.clear();
+        }
+        if let Some(ref mut m) = self.last_dpd {
+            m.sample_mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xtvar {
+            m.sample_mask.clear();
+        }
+        if let Some(ref mut m) = self.last_xt_absorb {
+            m.obs_d.clear();
+        }
+    }
 }
 
 /// Parsed options shared across custom `[XT]` `margins` handlers.

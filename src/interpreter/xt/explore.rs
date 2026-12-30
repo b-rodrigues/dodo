@@ -284,11 +284,8 @@ impl Interpreter {
                 }
             }
 
-            if let (Some(tc), Some(ref f)) = (tcol, &fmt_override) {
-                if !f.is_empty() && f != "%9.0g" {
-                    ds.variables[tc].format = f.clone();
-                }
-            }
+            // Validate numeric types and time values BEFORE mutating variable
+            // formats, row order, or dataset characteristics.
             let fmt_for_unit = tcol
                 .map(|tc| {
                     fmt_override
@@ -297,106 +294,119 @@ impl Interpreter {
                         .to_string()
                 })
                 .unwrap_or_default();
-            let (unit, _, _) = time_unit_info_from_fmt(&fmt_for_unit);
-            let tdelta_val = match &delta_raw {
-                Some(raw) => Self::parse_xt_delta(raw, unit)?,
-                None => 1.0,
-            };
-
-            // In Stata, `xtset panelvar timevar` sorts by (panel, time), whereas
-            // `xtset panelvar` (without timevar) preserves observation order.
-            if let Some(tc) = tcol {
-                let mut keys = Vec::new();
-                if let Some(pc) = pcol {
-                    keys.push((pc, true));
-                }
-                keys.push((tc, true));
-                ds.sort_rows(&keys);
-            }
-
-            // Check integer, duplicate, or off-grid / sub-delta time values (r(451))
-            if let Some(tc) = tcol {
-                if delta_raw.is_none() {
-                    for row in &ds.rows {
-                        if let Some(t) = row[tc].as_number() {
-                            if (t - t.round()).abs() > 1e-9 {
-                                return Err(rc_err(
-                                    451,
-                                    "time variable must contain only integer values",
-                                ));
+            let tdelta_val = {
+                if let Some(tc) = tcol {
+                    let (unit, _, _) = time_unit_info_from_fmt(&fmt_for_unit);
+                    let delta_v = match &delta_raw {
+                        Some(raw) => Self::parse_xt_delta(raw, unit)?,
+                        None => 1.0,
+                    };
+                    let mut order: Vec<usize> = (0..ds.row_count()).collect();
+                    order.sort_by(|&a, &b| {
+                        let po = match pcol {
+                            Some(pc) => crate::dataset::compare_cells(
+                                &ds.rows[a][pc],
+                                &ds.rows[b][pc],
+                            ),
+                            None => std::cmp::Ordering::Equal,
+                        };
+                        po.then_with(|| {
+                            crate::dataset::compare_cells(&ds.rows[a][tc], &ds.rows[b][tc])
+                        })
+                    });
+                    if delta_raw.is_none() {
+                        for &r in &order {
+                            if let Some(tv) = ds.rows[r][tc].as_number() {
+                                if (tv - tv.round()).abs() > 1e-9 {
+                                    return Err(rc_err(
+                                        451,
+                                        "time variable must contain only integer values",
+                                    ));
+                                }
                             }
                         }
                     }
-                }
-                let mut has_non_multiple = false;
-                if let Some(pc) = pcol {
-                    let mut prev_pk: Option<crate::xt::PanelKey> = None;
+                    let mut cur_pk: Option<crate::xt::PanelKey> = None;
                     let mut prev_t: Option<f64> = None;
-                    for row in &ds.rows {
-                        let pk = crate::xt::PanelKey::from_cell(&row[pc]);
-                        let tv = row[tc].as_number();
-                        if let (Some(ref p), Some(t)) = (&pk, tv) {
-                            if prev_pk.as_ref() == Some(p) {
-                                if let Some(pt) = prev_t {
-                                    let diff = t - pt;
-                                    if diff.abs() <= 1e-12 {
+                    for &r in &order {
+                        let tv_opt = ds.rows[r][tc].as_number();
+                        if let Some(pc) = pcol {
+                            let Some(pk) = crate::xt::PanelKey::from_cell(&ds.rows[r][pc]) else {
+                                continue;
+                            };
+                            let Some(tv) = tv_opt else {
+                                continue;
+                            };
+                            if cur_pk.as_ref() == Some(&pk) {
+                                if let Some(prev) = prev_t {
+                                    let diff = tv - prev;
+                                    if diff.abs() <= 1e-12 * delta_v.max(1.0) {
                                         return Err(rc_err(
                                             451,
                                             "repeated time values within panel",
                                         ));
                                     }
-                                    if diff < tdelta_val * (1.0 - 1e-9) {
+                                    if diff < delta_v - 1e-9 * delta_v {
                                         return Err(rc_err(
                                             451,
                                             "time values with period less than delta() found",
                                         ));
                                     }
-                                    let steps = diff / tdelta_val;
-                                    if (diff - steps.round() * tdelta_val).abs()
-                                        > 1e-6 * tdelta_val.max(1.0)
-                                    {
-                                        has_non_multiple = true;
+                                    let ratio = diff / delta_v;
+                                    if (ratio - ratio.round()).abs() > 1e-6 {
+                                        return Err(rc_err(
+                                            451,
+                                            "time values with period less than delta() or not multiples of delta() found",
+                                        ));
                                     }
                                 }
+                                prev_t = Some(tv);
+                            } else {
+                                cur_pk = Some(pk);
+                                prev_t = Some(tv);
                             }
-                            prev_pk = pk;
-                            prev_t = Some(t);
-                        } else {
-                            prev_pk = pk;
-                            prev_t = None;
-                        }
-                    }
-                } else {
-                    let mut prev_t: Option<f64> = None;
-                    for row in &ds.rows {
-                        if let Some(t) = row[tc].as_number() {
-                            if let Some(pt) = prev_t {
-                                let diff = t - pt;
-                                if diff.abs() <= 1e-12 {
+                        } else if let Some(tv) = tv_opt {
+                            if let Some(prev) = prev_t {
+                                let diff = tv - prev;
+                                if diff.abs() <= 1e-12 * delta_v.max(1.0) {
                                     return Err(rc_err(451, "repeated time values in sample"));
                                 }
-                                if diff < tdelta_val * (1.0 - 1e-9) {
+                                if diff < delta_v - 1e-9 * delta_v {
                                     return Err(rc_err(
                                         451,
                                         "time values with period less than delta() found",
                                     ));
                                 }
-                                let steps = diff / tdelta_val;
-                                if (diff - steps.round() * tdelta_val).abs()
-                                    > 1e-6 * tdelta_val.max(1.0)
-                                {
-                                    has_non_multiple = true;
+                                let ratio = diff / delta_v;
+                                if (ratio - ratio.round()).abs() > 1e-6 {
+                                    return Err(rc_err(
+                                        451,
+                                        "time values with period less than delta() or not multiples of delta() found",
+                                    ));
                                 }
                             }
-                            prev_t = Some(t);
+                            prev_t = Some(tv);
                         }
                     }
+                    delta_v
+                } else {
+                    1.0
                 }
-                if has_non_multiple {
-                    return Err(rc_err(
-                        451,
-                        "time values with period not a multiple of delta() found",
-                    ));
+            };
+
+            {
+                if let (Some(tc), Some(ref fmt)) = (tcol, &fmt_override) {
+                    ds.variables[tc].format = fmt.clone();
+                }
+                if let Some(tc) = tcol {
+                    let mut keys = Vec::new();
+                    if let Some(pc) = pcol {
+                        keys.push((pc, true));
+                    }
+                    keys.push((tc, true));
+                    // In Stata, `xtset panelvar timevar` sorts by (panel, time), whereas
+                    // `xtset panelvar` (without timevar) preserves observation order.
+                    ds.sort_rows(&keys);
                 }
             }
 
@@ -776,6 +786,9 @@ impl Interpreter {
         if vars.is_empty() {
             return Err(rc_err(100, "varlist required"));
         }
+        if vars.len() > 1 {
+            return Err(rc_err(103, "too many variables specified"));
+        }
         let res = {
             let ds = self
                 .dataset
@@ -879,6 +892,9 @@ impl Interpreter {
         if vars.is_empty() {
             return Err(rc_err(100, "varlist required"));
         }
+        if vars.len() > 1 {
+            return Err(rc_err(103, "too many variables specified"));
+        }
         let res = {
             let ds = self
                 .dataset
@@ -929,7 +945,8 @@ impl Interpreter {
                     let pct = 100.0 * (res.counts[i][j] as f64) / rt;
                     print!(" {pct:>9.2}");
                 }
-                println!(" {:>9.2}", 100.00);
+                let row_pct_tot = if res.row_totals[i] > 0 { 100.00 } else { 0.00 };
+                println!(" {row_pct_tot:>9.2}");
             }
             println!("{:-<15}+{:-<w$}", "", "", w = rule_w);
             if show_freq {
@@ -1286,6 +1303,11 @@ impl Interpreter {
         }
         self.dataset = Some(new_ds);
         self.sync_xt_ts_after_var_drop();
+        self.e_sample = None;
+        self.clear_xt_sample_masks();
+        if let Some(ref mut reg) = self.last_regression {
+            reg.sample_mask.clear();
+        }
         self.data_changed = true;
         if is_re && !quiet && !thetas.is_empty() {
             println!();
