@@ -1166,4 +1166,14 @@ mod tests {
             PanelKey::from_cell(&Cell::Number(0.0))
         );
     }
+
+    #[test]
+    fn parse_delta_spec_clock_units() {
+        assert_eq!(parse_delta_spec("500 ms", "clock").unwrap(), 500.0);
+        assert_eq!(parse_delta_spec("1 s", "clock").unwrap(), 1_000.0);
+        assert_eq!(parse_delta_spec("2 seconds", "Clock").unwrap(), 2_000.0);
+        assert_eq!(parse_delta_spec("5 minutes", "clock").unwrap(), 300_000.0);
+        assert_eq!(parse_delta_spec("2 weeks", "daily").unwrap(), 14.0);
+        assert!(parse_delta_spec("-1 s", "clock").is_err());
+    }
 }

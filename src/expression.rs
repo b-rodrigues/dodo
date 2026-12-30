@@ -9662,4 +9662,83 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn pr1_estcoef_nested_brackets_multieq_and_ancillary_aliases() {
+        let mut b_coefs = HashMap::new();
+        b_coefs.insert("wage:x1".to_string(), 1.25);
+        b_coefs.insert("wage:_cons".to_string(), -0.5);
+        b_coefs.insert("select:z1".to_string(), 0.75);
+        b_coefs.insert("/:lnsig2u".to_string(), -1.1);
+        b_coefs.insert("/:var(wage[id])".to_string(), 0.42);
+
+        let mut b_mat = StataMatrix::new(1, 5, vec![1.25, -0.5, 0.75, -1.1, 0.42]);
+        b_mat.col_eqs = vec![
+            "wage".into(),
+            "wage".into(),
+            "select".into(),
+            "/".into(),
+            "/".into(),
+        ];
+        b_mat.col_names = vec![
+            "x1".into(),
+            "_cons".into(),
+            "z1".into(),
+            "lnsig2u".into(),
+            "var(wage[id])".into(),
+        ];
+        let mut e_mats = HashMap::new();
+        e_mats.insert("b".to_string(), b_mat);
+
+        let mut env = EvalEnv::scalar("tester", Path::new("."))
+            .with_est_coefs(Some(&b_coefs), None);
+        env.e_matrices = Some(&e_mats);
+
+        assert_eq!(evaluate("_cons", &env).unwrap(), Cell::Number(1.0));
+        assert_eq!(evaluate("_b[_cons]", &env).unwrap(), Cell::Number(-0.5));
+        assert_eq!(evaluate("_b[x1]", &env).unwrap(), Cell::Number(1.25));
+        assert_eq!(evaluate("[#1]_b[x1]", &env).unwrap(), Cell::Number(1.25));
+        assert_eq!(evaluate("[#2]_b[z1]", &env).unwrap(), Cell::Number(0.75));
+        assert_eq!(evaluate("_b[/lnsig2u]", &env).unwrap(), Cell::Number(-1.1));
+        assert_eq!(evaluate("_b[/:lnsig2u]", &env).unwrap(), Cell::Number(-1.1));
+        assert_eq!(
+            evaluate("_b[/var(wage[id])]", &env).unwrap(),
+            Cell::Number(0.42)
+        );
+    }
+
+    #[test]
+    fn pr1_numeric_overflow_byte_strpos_hex_fmt_and_rng_domains() {
+        assert_eq!(eval("exp(1000)").unwrap(), Cell::Missing);
+        assert_eq!(eval("sinh(1000)").unwrap(), Cell::Missing);
+        assert_eq!(eval("cosh(1000)").unwrap(), Cell::Missing);
+        assert_eq!(eval("betaden(0.5, 2, 0)").unwrap(), Cell::Missing);
+        assert_eq!(eval("betaden(2, 0.5, 1)").unwrap(), Cell::Missing);
+        assert_eq!(eval_num("round(3.75, 0)"), 3.75);
+
+        assert_eq!(eval_num(r#"strpos("café_1", "_")"#), 6.0);
+        assert_eq!(eval_str(r#"substr("café_1", strpos("café_1", "_"), 2)"#), "_1");
+        assert_eq!(eval_num(r#"strrpos("café_a_b", "_")"#), 8.0);
+        assert_eq!(eval_num(r#"ustrrpos("café_a_b", "_")"#), 7.0);
+
+        assert_eq!(eval_str(r#"string(1, "%21x")"#), "+1.0000000000000X+000");
+        assert_eq!(eval_str(r#"string(-2.5, "%21x")"#), "-1.4000000000000X+001");
+
+        assert!(eval("cofc(0)").is_err());
+        assert_eq!(eval_num("Cofc(0)"), 0.0);
+
+        let rng = RefCell::new(crate::rng::Mt64::new(12345));
+        let env = EvalEnv::scalar("tester", Path::new(".")).with_rng(&rng);
+        assert_eq!(
+            evaluate("runiformint(1.9, 1.9)", &env).unwrap(),
+            Cell::Number(1.0)
+        );
+        assert_eq!(evaluate("rbinomial(0, 0.5)", &env).unwrap(), Cell::Missing);
+        assert_eq!(evaluate("rbinomial(5.5, 0.5)", &env).unwrap(), Cell::Missing);
+        let draw = evaluate("rbinomial(1e10, 0.25)", &env)
+            .unwrap()
+            .as_number()
+            .unwrap();
+        assert!((2.49e9..=2.51e9).contains(&draw), "unexpected draw {draw}");
+    }
 }
