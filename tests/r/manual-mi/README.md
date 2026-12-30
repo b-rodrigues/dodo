@@ -78,6 +78,7 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r
 | 49 | `mi varying` | <https://www.stata.com/manuals/mimivarying.pdf> | `test-049-mivarying.R` | Passing |
 | 50 | `mi xeq` | <https://www.stata.com/manuals/mimixeq.pdf> | `test-050-mixeq.R` | Passing |
 | 51 | `mi XXXset` | <https://www.stata.com/manuals/mimixxxset.pdf> | `test-051-mixxxset.R` | Passing |
+| 52 | Review regressions | — | `test-052-miregressions.R` | Passing |
 | — | `noupdate` option | <https://www.stata.com/manuals/minoupdateoption.pdf> | — | Inspected |
 | — | Styles | <https://www.stata.com/manuals/mistyles.pdf> | — | Inspected |
 | — | Technical | <https://www.stata.com/manuals/mitechnical.pdf> | — | Inspected |

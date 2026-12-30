@@ -57,13 +57,15 @@ All univariate methods support `add(#)`, `replace`, `rseed(#)`, `double`, `by(va
 
 ## 5. Return Codes
 
+- `110`: variable already defined in `mi predict`, `mi predictnl`, or `mi estimate, esample()`
 - `111`: variable or parameter not found
 - `119`: dataset not `mi set`
 - `121` / `125`: invalid imputation numlist / imputation exceeds `M`
 - `198`: syntax error, missing `add()`, invalid option, insufficient imputations
 - `301`: previous `mi estimate` results not found
-- `303`: equation not found in `mi predict` / `mi predictnl`
-- `459`: non-monotone missing pattern in `mi impute monotone`, varying estimation/prediction sample without `esampvaryok`, varying parameter stripes across imputations, or duplicate match keys in `mi add`
+- `303`: equation or outcome not found in `mi predict` / `mi predictnl`
+- `459`: non-monotone missing pattern in `mi impute monotone`, varying estimation/prediction sample without `esampvaryok`, varying parameter stripes across imputations, varying out-of-condition values in `conditional()`, or duplicate match keys in `mi add`
 - `498`: perfect prediction detected in categorical imputation without `augment` or `force`, or missing imputed values produced without `force`
 - `601`: `.dta`, `.ster`, or `.stptrace` file not found
 - `602`: output file already exists without `replace` (`saving()`, `savetrace()`, `savewlf()`, `saveptrace()`)
+- `610`: corrupt or invalid `.ster` / `.stptrace` file

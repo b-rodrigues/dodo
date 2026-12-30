@@ -232,6 +232,28 @@ fn check_monotone_order(ds: &Dataset, cols: &[usize], sample_mask: &[bool]) -> (
     (is_mono, order)
 }
 
+fn build_intreg_m0_col(ds: &Dataset, ll_col: usize, ul_col: usize) -> Vec<Cell> {
+    let mut m0_col = Vec::with_capacity(ds.row_count());
+    for r in 0..ds.row_count() {
+        let l = &ds.rows[r][ll_col];
+        let u = &ds.rows[r][ul_col];
+        if matches!(l, Cell::ExtendedMissing(_)) || matches!(u, Cell::ExtendedMissing(_)) {
+            m0_col.push(Cell::ExtendedMissing(
+                dta::stata::missing_value::MissingValue::A,
+            ));
+        } else if let (Some(lv), Some(uv)) = (l.as_number(), u.as_number()) {
+            if (lv - uv).abs() <= 1e-12 {
+                m0_col.push(Cell::Number(lv));
+            } else {
+                m0_col.push(Cell::Missing);
+            }
+        } else {
+            m0_col.push(Cell::Missing);
+        }
+    }
+    m0_col
+}
+
 fn is_monotone_in_given_order(ds: &Dataset, cols: &[usize], sample_mask: &[bool]) -> bool {
     for r in 0..ds.row_count() {
         if !sample_mask[r] {
@@ -601,9 +623,16 @@ impl Interpreter {
             opts: ImputeOpts::default(),
         };
 
-        let base_ds_for_parse = self.extract_mi_m0_dataset()?;
+        let opt_tokens = split_option_tokens(options);
+        for opt in &opt_tokens {
+            if opt.eq_ignore_ascii_case("noupdate") || opt.eq_ignore_ascii_case("noup") {
+                noupdate = true;
+            }
+        }
+        self.maybe_auto_update(noupdate, quiet)?;
+        let base_ds = self.extract_mi_m0_dataset()?;
 
-        for opt in split_option_tokens(options) {
+        for opt in opt_tokens {
             if let Some(inner) = parse_paren_option(&opt, &["add"]) {
                 add_m = inner
                     .trim()
@@ -729,8 +758,8 @@ impl Interpreter {
                 _nolog = true;
             } else if opt.eq_ignore_ascii_case("force") {
                 base_opts.force = true;
-            } else if opt.eq_ignore_ascii_case("noupdate") {
-                noupdate = true;
+            } else if opt.eq_ignore_ascii_case("noupdate") || opt.eq_ignore_ascii_case("noup") {
+                // handled before extracting base_ds
             } else if opt.eq_ignore_ascii_case("dryrun") {
                 dryrun = true;
             } else if opt.eq_ignore_ascii_case("report") {
@@ -785,7 +814,7 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("noimputed")
                 || opt.eq_ignore_ascii_case("ascontinuous")
             {
-                parse_uv_spec_options(&base_ds_for_parse, &opt, &mut base_opts, &mut eq_global)?;
+                parse_uv_spec_options(&base_ds, &opt, &mut base_opts, &mut eq_global)?;
             } else {
                 // ignore unknown options? No, report cleanly only for non-empty
                 if !opt.trim().is_empty() {
@@ -850,9 +879,6 @@ impl Interpreter {
             }
         }
 
-        self.maybe_auto_update(noupdate, quiet)?;
-        let base_ds = self.extract_mi_m0_dataset()?;
-
         let existing_m = self.detect_mi_m_count();
         let no_new_imp = dryrun || emonly || mcmconly || chainonly;
         let (target_m_indices, m_add, m_update): (Vec<usize>, usize, usize) = if no_new_imp {
@@ -883,7 +909,6 @@ impl Interpreter {
         };
         let n_draws = target_m_indices.len();
 
-        let _ = base_ds_for_parse;
         let n_base = base_ds.row_count();
         let global_mask = build_row_mask(self, &base_ds, global_if.as_deref(), global_in)?;
 
@@ -958,19 +983,35 @@ impl Interpreter {
             (sub, m)
         };
 
-        // Helper for conditional(if ...) constant filling
+        // Helper for conditional(if ...) constant filling with constancy validation
         let compute_cond_mask_and_const = |ds: &Dataset,
                                            ivar_col: usize,
-                                           cond_expr: &str|
+                                           cond_expr: &str,
+                                           active_mask: &[bool]|
          -> Result<(Vec<bool>, Option<Cell>), String> {
             let mut cmask = vec![false; ds.row_count()];
             let mut out_val: Option<Cell> = None;
             for r in 0..ds.row_count() {
+                if !active_mask.get(r).copied().unwrap_or(false) {
+                    continue;
+                }
                 let v = self.eval_expr_for_row(ds, r, cond_expr)?;
                 let inside = v.as_number().is_some_and(|x| x != 0.0);
                 cmask[r] = inside;
-                if !inside && !ds.rows[r][ivar_col].is_missing() && out_val.is_none() {
-                    out_val = Some(ds.rows[r][ivar_col].clone());
+                if !inside && !ds.rows[r][ivar_col].is_missing() {
+                    if let Some(ref prev) = out_val {
+                        if !super::state::cells_equal(prev, &ds.rows[r][ivar_col]) {
+                            return Err(rc_err(
+                                459,
+                                format!(
+                                    "conditional(): {} varies outside conditioning sample",
+                                    ds.variables[ivar_col].name
+                                ),
+                            ));
+                        }
+                    } else {
+                        out_val = Some(ds.rows[r][ivar_col].clone());
+                    }
                 }
             }
             Ok((cmask, out_val))
@@ -999,6 +1040,12 @@ impl Interpreter {
                 }
                 let ivar = toks[0].clone();
                 let rhs: Vec<String> = toks[1..].to_vec();
+                if !self.mi.imputed_vars.contains(&ivar) {
+                    return Err(rc_err(
+                        198,
+                        format!("variable {ivar} must be registered as imputed"),
+                    ));
+                }
                 imputed_var_list.push(ivar.clone());
                 let ivar_col = base_ds.column_index(&ivar)?;
                 let mut combined: Vec<Vec<Cell>> = (0..n_draws)
@@ -1018,7 +1065,9 @@ impl Interpreter {
                     let (sub_ds, mut sub_mask) = make_sub_ds_and_mask(grp);
                     let mut cond_const: Option<Cell> = None;
                     if let Some(ref cexpr) = eq_global.cond_if {
-                        let (cm, cv) = compute_cond_mask_and_const(&sub_ds, ivar_col, cexpr)?;
+                        let all_active = vec![true; sub_ds.row_count()];
+                        let (cm, cv) =
+                            compute_cond_mask_and_const(&sub_ds, ivar_col, cexpr, &all_active)?;
                         sub_mask = cm;
                         cond_const = cv;
                         if cond_legend_lines.is_empty() {
@@ -1184,8 +1233,9 @@ impl Interpreter {
                 passive_var_list.push(ul_name.clone());
                 intreg_bounds = Some((ll_name.clone(), ul_name.clone(), ll_col, ul_col));
 
+                let intreg_m0 = build_intreg_m0_col(&base_ds, ll_col, ul_col);
                 let mut combined: Vec<Vec<Cell>> =
-                    (0..n_draws).map(|_| vec![Cell::Missing; n_base]).collect();
+                    (0..n_draws).map(|_| intreg_m0.clone()).collect();
                 let (mut t_miss, mut t_cens, mut t_lc, mut t_rc, mut t_ic) = (0, 0, 0, 0, 0);
 
                 for grp in &subgroups {
@@ -1252,6 +1302,14 @@ impl Interpreter {
                         198,
                         "mi impute mvn requires at least one imputation variable",
                     ));
+                }
+                for v in &ivars {
+                    if !self.mi.imputed_vars.contains(v) {
+                        return Err(rc_err(
+                            198,
+                            format!("variable {v} must be registered as imputed"),
+                        ));
+                    }
                 }
                 let rhs = split_names(rhs_str);
                 for v in &ivars {
@@ -1342,6 +1400,7 @@ impl Interpreter {
                             } else {
                                 None
                             },
+                            base_opts.force,
                             &rng,
                         )?;
                         all_ptrace = pt;
@@ -1355,19 +1414,34 @@ impl Interpreter {
                         }
                     }
 
-                    for &ic in &ivar_cols {
+                    for (v_idx, &ic) in ivar_cols.iter().enumerate() {
                         let n_inc = (0..sub_ds.row_count())
                             .filter(|&r| is_soft_missing(&sub_ds.rows[r][ic]))
                             .count();
                         let n_comp = (0..sub_ds.row_count())
                             .filter(|&r| !sub_ds.rows[r][ic].is_missing())
                             .count();
-                        stats_rows.push((
-                            n_comp,
-                            n_inc,
-                            if emonly || mcmconly { 0 } else { n_inc },
-                            n_comp + n_inc,
-                        ));
+                        let n_imp = if emonly || mcmconly || n_draws == 0 {
+                            0
+                        } else {
+                            let mut min_imp = usize::MAX;
+                            for m_idx in 0..n_draws {
+                                let cnt = grp
+                                    .iter()
+                                    .filter(|&&orig_r| {
+                                        is_soft_missing(&base_ds.rows[orig_r][ic])
+                                            && !is_soft_missing(&combined[m_idx][v_idx][orig_r])
+                                    })
+                                    .count();
+                                min_imp = min_imp.min(cnt);
+                            }
+                            if min_imp == usize::MAX {
+                                0
+                            } else {
+                                min_imp
+                            }
+                        };
+                        stats_rows.push((n_comp, n_inc, n_imp, n_comp + n_inc));
                     }
                     last_em = Some(em);
                 }
@@ -1586,6 +1660,12 @@ impl Interpreter {
                     ));
                 }
                 for sp in &specs {
+                    if !self.mi.imputed_vars.contains(&sp.ivar) {
+                        return Err(rc_err(
+                            198,
+                            format!("variable {} must be registered as imputed", sp.ivar),
+                        ));
+                    }
                     if sp.opts.offset_col.is_some()
                         && matches!(sp.method.as_str(), "regress" | "pmm" | "mlogit")
                     {
@@ -1784,8 +1864,10 @@ impl Interpreter {
                                     let mut cond_const: Option<Cell> = None;
                                     if let Some(ref ce) = sp.cond_if {
                                         let (cm, cv) =
-                                            compute_cond_mask_and_const(&work_ds, vcol, ce)?;
-                                        smask = cm;
+                                            compute_cond_mask_and_const(&work_ds, vcol, ce, &smask)?;
+                                        for r in 0..smask.len() {
+                                            smask[r] = smask[r] && cm[r];
+                                        }
                                         cond_const = cv;
                                     }
                                     let rhs = build_rhs(s_idx);
@@ -1868,7 +1950,7 @@ impl Interpreter {
                             }
                         }
 
-                        for sp in &specs {
+                        for (s_idx, sp) in specs.iter().enumerate() {
                             let c = sub_ds.column_index(&sp.ivar)?;
                             let eq_mask = build_row_mask(self, &sub_ds, sp.eq_if.as_deref(), None)?;
                             let n_inc = (0..n_sub)
@@ -1877,12 +1959,29 @@ impl Interpreter {
                             let n_comp = (0..n_sub)
                                 .filter(|&r| eq_mask[r] && !sub_ds.rows[r][c].is_missing())
                                 .count();
-                            stats_rows.push((
-                                n_comp,
-                                n_inc,
-                                if chainonly { 0 } else { n_inc },
-                                n_comp + n_inc,
-                            ));
+                            let n_imp = if chainonly || n_draws == 0 {
+                                0
+                            } else {
+                                let mut min_imp = usize::MAX;
+                                for m_idx in 0..n_draws {
+                                    let cnt = grp
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|&(sub_r, &orig_r)| {
+                                            eq_mask[sub_r]
+                                                && is_soft_missing(&base_ds.rows[orig_r][c])
+                                                && !is_soft_missing(&combined[m_idx][s_idx][orig_r])
+                                        })
+                                        .count();
+                                    min_imp = min_imp.min(cnt);
+                                }
+                                if min_imp == usize::MAX {
+                                    0
+                                } else {
+                                    min_imp
+                                }
+                            };
+                            stats_rows.push((n_comp, n_inc, n_imp, n_comp + n_inc));
                         }
                     }
 
@@ -2007,18 +2106,6 @@ impl Interpreter {
                 }
             }
             _ => unreachable!(),
-        }
-
-        // Non-intreg methods require targets to be pre-registered as imputed.
-        if intreg_bounds.is_none() {
-            for v in &imputed_var_list {
-                if !self.mi.imputed_vars.contains(v) {
-                    return Err(rc_err(
-                        198,
-                        format!("variable {v} must be registered as imputed"),
-                    ));
-                }
-            }
         }
 
         // Write imputations back into dataset if any draws were produced
@@ -2187,26 +2274,7 @@ impl Interpreter {
                 .ok_or_else(|| "no data in memory".to_string())?;
             let newivar = &imputed_var_list[0];
             if ds.variable_index(newivar).is_none() {
-                let mut m0_col = Vec::with_capacity(ds.row_count());
-                for r in 0..ds.row_count() {
-                    let l = &ds.rows[r][ll_col];
-                    let u = &ds.rows[r][ul_col];
-                    if matches!(l, Cell::ExtendedMissing(_))
-                        || matches!(u, Cell::ExtendedMissing(_))
-                    {
-                        m0_col.push(Cell::ExtendedMissing(
-                            dta::stata::missing_value::MissingValue::A,
-                        ));
-                    } else if let (Some(lv), Some(uv)) = (l.as_number(), u.as_number()) {
-                        if (lv - uv).abs() <= 1e-12 {
-                            m0_col.push(Cell::Number(lv));
-                        } else {
-                            m0_col.push(Cell::Missing);
-                        }
-                    } else {
-                        m0_col.push(Cell::Missing);
-                    }
-                }
+                let m0_col = build_intreg_m0_col(ds, ll_col, ul_col);
                 let stype = if use_double {
                     VariableType::Double
                 } else {

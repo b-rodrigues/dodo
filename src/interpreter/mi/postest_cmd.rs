@@ -14,23 +14,51 @@ fn resolve_ster_path(cwd: &std::path::Path, raw: &str) -> std::path::PathBuf {
     }
 }
 
-fn parse_optional_type_and_name(raw: &str) -> (VariableType, String) {
+fn parse_optional_type_and_name(raw: &str) -> Result<(VariableType, String), String> {
     let toks: Vec<&str> = raw.split_whitespace().collect();
-    if toks.len() >= 2 {
-        let t = match toks[0].to_ascii_lowercase().as_str() {
-            "double" => VariableType::Double,
-            "float" => VariableType::Float,
-            "long" => VariableType::Long,
-            "int" => VariableType::Int,
-            "byte" => VariableType::Byte,
-            _ => return (VariableType::Double, toks[0].to_string()),
-        };
-        (t, toks[1].to_string())
-    } else if let Some(&vn) = toks.first() {
-        (VariableType::Double, vn.to_string())
-    } else {
-        (VariableType::Double, String::new())
+    match toks.len() {
+        0 => Err(rc_err(198, "new variable name required")),
+        1 => Ok((VariableType::Double, toks[0].to_string())),
+        2 => {
+            let t = match toks[0].to_ascii_lowercase().as_str() {
+                "double" => VariableType::Double,
+                "float" => VariableType::Float,
+                "long" => VariableType::Long,
+                "int" => VariableType::Int,
+                "byte" => VariableType::Byte,
+                _ => {
+                    return Err(rc_err(
+                        198,
+                        format!("invalid new variable specification: {raw}"),
+                    ));
+                }
+            };
+            Ok((t, toks[1].to_string()))
+        }
+        _ => Err(rc_err(
+            198,
+            format!("invalid new variable specification: {raw}"),
+        )),
     }
+}
+
+fn validate_new_predict_vars(ds: &Dataset, names: &[&str]) -> Result<(), String> {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for &name in names {
+        if name.is_empty() {
+            return Err(rc_err(198, "new variable name required"));
+        }
+        if is_mi_system_var(name) {
+            return Err(rc_err(
+                198,
+                format!("variable {name} cannot be an MI system variable"),
+            ));
+        }
+        if !seen.insert(name) || ds.variable_index(name).is_some() {
+            return Err(rc_err(110, format!("variable {name} already defined")));
+        }
+    }
+    Ok(())
 }
 
 fn filter_ster_ests(
@@ -308,6 +336,53 @@ fn link_from_xb(kind: &str, xb: f64) -> Option<f64> {
     }
 }
 
+fn resolve_outcome_code(est: &SterEst, outcome_opt: Option<&str>) -> Result<f64, String> {
+    let cats: Vec<f64> = if !est.categories.is_empty() {
+        est.categories.clone()
+    } else {
+        let mut out = Vec::new();
+        if let Some(b) = est.base_outcome {
+            out.push(b);
+        }
+        for eq in mlogit_non_base_eqs(est) {
+            if let Ok(v) = eq.parse::<f64>() {
+                if !out.iter().any(|&x| (x - v).abs() < 1e-9) {
+                    out.push(v);
+                }
+            }
+        }
+        out.sort_by(|a, b| a.total_cmp(b));
+        out
+    };
+    let Some(raw) = outcome_opt.map(str::trim).filter(|s| !s.is_empty()) else {
+        return cats
+            .first()
+            .copied()
+            .or(est.base_outcome)
+            .ok_or_else(|| rc_err(303, "outcome not found"));
+    };
+    if let Some(num_str) = raw.strip_prefix('#') {
+        let num = num_str
+            .parse::<usize>()
+            .map_err(|_| rc_err(303, format!("outcome {raw} not found")))?;
+        if num == 0 {
+            return Err(rc_err(303, format!("outcome {raw} not found")));
+        }
+        return cats
+            .get(num - 1)
+            .copied()
+            .ok_or_else(|| rc_err(303, format!("outcome {raw} not found")));
+    }
+    let val = raw
+        .parse::<f64>()
+        .map_err(|_| rc_err(303, format!("outcome {raw} not found")))?;
+    if cats.iter().any(|&c| (c - val).abs() < 1e-9) {
+        Ok(val)
+    } else {
+        Err(rc_err(303, format!("outcome {raw} not found")))
+    }
+}
+
 fn eval_predict_call(
     est: &SterEst,
     depvar: &str,
@@ -356,14 +431,7 @@ fn eval_predict_call(
                 .base_outcome
                 .or_else(|| est.categories.first().copied())
                 .unwrap_or(0.0);
-            let target_code = if let Some(ref o) = outcome_opt {
-                o.parse::<f64>().ok()
-            } else {
-                est.categories.first().copied().or(Some(base))
-            };
-            let Some(tc) = target_code else {
-                return Ok(None);
-            };
+            let tc = resolve_outcome_code(est, outcome_opt.as_deref())?;
             let mut max_e = 0.0_f64;
             let mut etas: Vec<(&str, f64)> = Vec::with_capacity(eq_list.len());
             for eq in &eq_list {
@@ -403,15 +471,15 @@ fn eval_predict_call(
             if cats.len() < 2 || b.len() < p_x + cats.len() - 1 {
                 return Ok(None);
             }
-            let target_code = if let Some(ref o) = outcome_opt {
-                o.parse::<f64>().ok()
-            } else {
-                Some(cats[0])
-            };
-            let Some(pos) =
-                target_code.and_then(|tc| cats.iter().position(|&c| (c - tc).abs() < 1e-9))
-            else {
-                return Ok(None);
+            let tc = resolve_outcome_code(est, outcome_opt.as_deref())?;
+            let Some(pos) = cats.iter().position(|&c| (c - tc).abs() < 1e-9) else {
+                return Err(rc_err(
+                    303,
+                    format!(
+                        "outcome {} not found",
+                        outcome_opt.as_deref().unwrap_or("")
+                    ),
+                ));
             };
             let cdf_fn = |z: f64| {
                 if est.kind_name == "oprobit" {
@@ -772,10 +840,7 @@ impl Interpreter {
         let before_using = main[..using_pos].trim();
         let ster_raw = main[using_pos + 5..].trim();
         let (lhs_raw, qualifiers) = split_qualifiers(before_using)?;
-        let (stype, newvar) = parse_optional_type_and_name(lhs_raw.trim());
-        if newvar.is_empty() {
-            return Err(rc_err(198, "mi predict requires a new variable name"));
-        }
+        let (stype, newvar) = parse_optional_type_and_name(lhs_raw.trim())?;
 
         let mut want_stdp = false;
         let mut storecompleted = false;
@@ -858,6 +923,7 @@ impl Interpreter {
             println!("(option xb assumed; linear prediction)");
         }
         let base_ds = self.extract_mi_m0_dataset()?;
+        validate_new_predict_vars(&base_ds, &[newvar.as_str()])?;
         let n_base = base_ds.row_count();
         let id_to_m0_idx = build_id_to_m0_idx(&base_ds);
         let m_count = chosen_ests.len();
@@ -926,7 +992,7 @@ impl Interpreter {
         for r in 0..n_base {
             let qs: Vec<f64> = (0..m_count).filter_map(|mi| m_preds[mi][r]).collect();
             let us: Vec<f64> = (0..m_count).filter_map(|mi| m_vars[mi][r]).collect();
-            if qs.len() < 2 {
+            if qs.len() != m_count {
                 m0_out.push(Cell::Missing);
                 continue;
             }
@@ -1049,10 +1115,7 @@ impl Interpreter {
             )
         })?;
         let lhs_raw = main[..eq_pos].trim();
-        let (stype, newvar) = parse_optional_type_and_name(lhs_raw);
-        if newvar.is_empty() {
-            return Err(rc_err(198, "mi predictnl requires a new variable name"));
-        }
+        let (stype, newvar) = parse_optional_type_and_name(lhs_raw)?;
         let after_eq = main[eq_pos + 1..].trim();
         let using_pos = find_using_keyword(after_eq)
             .ok_or_else(|| rc_err(198, "mi predictnl requires 'using miestfile'"))?;
@@ -1167,6 +1230,21 @@ impl Interpreter {
             nimp_opt,
         )?;
         let base_ds = self.extract_mi_m0_dataset()?;
+        let mut check_names: Vec<&str> = vec![newvar.as_str()];
+        if let Some((ref lo_n, ref hi_n)) = ci_vars {
+            check_names.push(lo_n.as_str());
+            check_names.push(hi_n.as_str());
+        }
+        for nm in [
+            &fmi_var, &df_var, &se_var, &var_var, &wald_var, &p_var, &bvar_var, &wvar_var,
+            &rvi_var, &re_var,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            check_names.push(nm.as_str());
+        }
+        validate_new_predict_vars(&base_ds, &check_names)?;
         let n_base = base_ds.row_count();
         let id_to_m0_idx = build_id_to_m0_idx(&base_ds);
 
@@ -1396,7 +1474,7 @@ impl Interpreter {
                     us.push(vec![vec![uv]]);
                 }
             }
-            if qs.len() < 2 {
+            if qs.len() != m_count {
                 continue;
             }
             let ns = vec![n_base; qs.len()];

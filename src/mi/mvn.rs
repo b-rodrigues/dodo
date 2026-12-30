@@ -547,6 +547,7 @@ pub fn impute_mvn_da(
     init_sigma: &[Vec<f64>],
     ridge_scale: Option<&[f64]>,
     wlf_wgt: Option<&[f64]>,
+    force: bool,
     rng: &MiRng<'_>,
 ) -> Result<
     (
@@ -583,6 +584,12 @@ pub fn impute_mvn_da(
             }
         }
         if !ok {
+            if !force && ivar_cols.iter().any(|&c| is_soft_missing(&row[c])) {
+                return Err(crate::errors::rc_err(
+                    498,
+                    "missing imputed values produced; specify force to proceed",
+                ));
+            }
             continue;
         }
         if !noconstant {

@@ -528,7 +528,7 @@ test_that("Review 2: mi predictnl xb(#1)/nooffset, mlogit equation(#2)/rc 303, u
     "mi predictnl xb0 = predict(xb) using pm_r2, se(se0)",
     "mi predictnl xb1 = xb(#1) using pm_r2, se(se1)",
     "mi predictnl xbn = predict(xb, nooffset) using pm_r2, se(sen)",
-    "capture mi predict bad = using pm_r2, bogusopt",
+    "capture mi predict bad using pm_r2, bogusopt",
     "display \"RC_BAD1=\" _rc",
     "capture mi predictnl bad2 = predict(xb) using pm_r2, bogusopt",
     "display \"RC_BAD2=\" _rc",
@@ -710,4 +710,155 @@ test_that("Review 2: augment i. factor levels, missing predictor rc 498, errorok
   expect_equal(res_ev$status, 0L, info = res_ev$output)
   expect_manual_num_approx(res_ev, "RC_EVBAD", 459, tol = 0)
   expect_manual_num_approx(res_ev, "EV_OK", 1, tol = 0)
+})
+
+test_that("Review 3: early reg check, intreg subsample, mvn !force/N_imputed, conditional rc 459, predict guards/full-M/outcome(#k)", {
+  # Unregistered var in mvn with savewlf(..., replace) fails rc 198 WITHOUT writing file
+  res_mvn_reg <- run_manual_example(c(
+    "use mvnexample0, clear",
+    "mi unregister x1",
+    "capture mi impute mvn x1-x3, add(2) savewlf(no_write_wlf, replace)",
+    "display \"RC_MREG=\" _rc"
+  ), data = "mvnexample0")
+  expect_equal(res_mvn_reg$status, 0L, info = res_mvn_reg$output)
+  expect_manual_num_approx(res_mvn_reg, "RC_MREG", 198, tol = 0)
+  expect_false(file.exists(file.path(res_mvn_reg$workdir, "no_write_wlf.dta")))
+
+  # Subsample intreg preserves out-of-sample point-observed rows in m > 0
+  res_ir_sub <- run_manual_example(c(
+    "use mheartintreg, clear",
+    "mi set wide",
+    "mi impute intreg newbmi attack smokes age hsgrad female if female==1, add(2) ll(lbmi) ul(ubmi) rseed(7)",
+    "save out_ir_sub.dta, replace"
+  ), data = "mheartintreg")
+  expect_equal(res_ir_sub$status, 0L, info = res_ir_sub$output)
+  dir_s <- read_dta(file.path(res_ir_sub$workdir, "out_ir_sub.dta"))
+  oos_obs <- dir_s$female == 0 & is.finite(dir_s$newbmi)
+  expect_true(any(oos_obs))
+  expect_equal(as.numeric(dir_s$`_1_newbmi`[oos_obs]), as.numeric(dir_s$newbmi[oos_obs]), tolerance = 1e-5)
+
+  # mvn with missing RHS predictor: rc 498 without force, succeeds with force & accurate N_imputed
+  res_mvn_f <- run_manual_example(c(
+    "drop _all",
+    "set obs 40",
+    "set seed 17",
+    "gen z = rnormal()",
+    "gen x1 = rnormal()",
+    "gen x2 = rnormal()",
+    "replace x1 = . in 1/5",
+    "replace z = . in 2",
+    "mi set wide",
+    "mi register imputed x1 x2",
+    "capture mi impute mvn x1 x2 = z, add(2) burnin(5) burnbetween(3) rseed(17)",
+    "display \"RC_MVNNF=\" _rc",
+    "mi impute mvn x1 x2 = z, add(2) burnin(5) burnbetween(3) force rseed(17)",
+    "matrix NI = r(N_imputed)",
+    "matrix NINC = r(N_incomplete)",
+    "display \"NI1=\" NI[1,1]",
+    "display \"NINC1=\" NINC[1,1]"
+  ))
+  expect_equal(res_mvn_f$status, 0L, info = res_mvn_f$output)
+  expect_manual_num_approx(res_mvn_f, "RC_MVNNF", 498, tol = 0)
+  expect_equal(manual_num(res_mvn_f, "NI1"), 4, tolerance = 0)
+  expect_equal(manual_num(res_mvn_f, "NINC1"), 5, tolerance = 0)
+
+  # conditional() constancy check -> rc 459 when out-of-sample values vary
+  res_cc <- run_manual_example(c(
+    "drop _all",
+    "input id grp y x",
+    "1 0 1 1",
+    "2 0 2 2",
+    "3 1 3 3",
+    "4 1 . 4",
+    "5 1 5 5",
+    "end",
+    "mi set wide",
+    "mi register imputed y",
+    "capture mi impute regress y x, add(2) conditional(if grp==1)",
+    "display \"RC_CC=\" _rc"
+  ))
+  expect_equal(res_cc$status, 0L, info = res_cc$output)
+  expect_manual_num_approx(res_cc, "RC_CC", 459, tol = 0)
+
+  # mi predict extra token rc 198, existing var rc 110, full-M pooling under esampvaryok, outcome(#k) & rc 303
+  res_pg <- run_manual_example(c(
+    "drop _all",
+    "set obs 40",
+    "set seed 31",
+    "gen x = rnormal()",
+    "gen y = 1 + x + rnormal()",
+    "gen z = rnormal()",
+    "replace x = . in 1/4",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y z, add(3) rseed(31)",
+    "mi estimate, saving(pg_t, replace): regress y x",
+    "capture mi predict v1 v2 using pg_t",
+    "display \"RC_EXTRA=\" _rc",
+    "capture mi predict x using pg_t",
+    "display \"RC_DUP=\" _rc",
+    "capture mi predictnl y = predict(xb) using pg_t",
+    "display \"RC_DUPNL=\" _rc",
+    "capture mi estimate, esample(x): regress y x",
+    "display \"RC_DUPES=\" _rc",
+    "replace x = . if _mi_id == 1 & _mi_m == 1",
+    "mi predict pv_sc using pg_t, esampvaryok storecompleted",
+    "save out_pg.dta, replace"
+  ))
+  expect_equal(res_pg$status, 0L, info = res_pg$output)
+  expect_manual_num_approx(res_pg, "RC_EXTRA", 198, tol = 0)
+  expect_manual_num_approx(res_pg, "RC_DUP", 110, tol = 0)
+  expect_manual_num_approx(res_pg, "RC_DUPNL", 110, tol = 0)
+  expect_manual_num_approx(res_pg, "RC_DUPES", 110, tol = 0)
+  dpg <- read_dta(file.path(res_pg$workdir, "out_pg.dta"))
+  expect_true(is.na(dpg$pv_sc[dpg$`_mi_m` == 0 & dpg$`_mi_id` == 1]))
+  expect_true(is.finite(dpg$pv_sc[dpg$`_mi_m` == 2 & dpg$`_mi_id` == 1]))
+  expect_true(is.finite(dpg$pv_sc[dpg$`_mi_m` == 3 & dpg$`_mi_id` == 1]))
+
+  # outcome(#2) matches outcome(2); outcome(999) -> rc 303
+  res_oc <- run_manual_example(c(
+    "use mheart3, clear",
+    "mi set mlong",
+    "mi register imputed marstatus",
+    "mi impute mlogit marstatus attack smokes age bmi female hsgrad, add(3) rseed(555)",
+    "mi estimate, saving(ml_oc, replace): mlogit marstatus age smokes, baseoutcome(1)",
+    "mi predictnl pr2 = predict(pr, outcome(2)) using ml_oc",
+    "mi predictnl prh2 = predict(pr, outcome(#2)) using ml_oc",
+    "capture mi predictnl prbad = predict(pr, outcome(999)) using ml_oc",
+    "display \"RC_OC=\" _rc",
+    "save out_oc.dta, replace"
+  ), data = "mheart3")
+  expect_equal(res_oc$status, 0L, info = res_oc$output)
+  doc <- read_dta(file.path(res_oc$workdir, "out_oc.dta"))
+  m0o <- doc[doc$`_mi_m` == 0, ]
+  expect_equal(as.numeric(m0o$prh2), as.numeric(m0o$pr2), tolerance = 1e-6)
+  expect_manual_num_approx(res_oc, "RC_OC", 303, tol = 0)
+
+  # rc 601 missing ster, rc 119 unset noupdate, rc 198 mutually exclusive opts, rc 198 passive sysvar, bare # augment
+  res_misc <- run_manual_example(c(
+    "drop _all",
+    "set obs 10",
+    "gen y = _n",
+    "gen x = _n * 2",
+    "capture mi estimate, noupdate: regress y x",
+    "display \"RC_UNSET=\" _rc",
+    "capture mi estimate using does_not_exist_ster",
+    "display \"RC_601=\" _rc",
+    "mi set flong",
+    "mi register imputed y",
+    "mi set M = 3",
+    "capture mi estimate, ni(2) imputations(1 2): regress y x",
+    "display \"RC_MUTEX=\" _rc",
+    "capture mi passive: replace _mi_miss = 0",
+    "display \"RC_SYS=\" _rc",
+    "use mheart10s0, clear",
+    "mi impute logit hightar smokes#hsgrad attack age bmi, add(2) augment force rseed(11)",
+    "display \"M_INT=\" r(M)"
+  ), data = "mheart10s0")
+  expect_equal(res_misc$status, 0L, info = res_misc$output)
+  expect_manual_num_approx(res_misc, "RC_UNSET", 119, tol = 0)
+  expect_manual_num_approx(res_misc, "RC_601", 601, tol = 0)
+  expect_manual_num_approx(res_misc, "RC_MUTEX", 198, tol = 0)
+  expect_manual_num_approx(res_misc, "RC_SYS", 198, tol = 0)
+  expect_manual_num_approx(res_misc, "M_INT", 2, tol = 0)
 })

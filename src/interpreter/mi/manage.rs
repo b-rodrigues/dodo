@@ -1506,6 +1506,12 @@ impl Interpreter {
         }
         self.maybe_auto_update(noupdate, quiet)?;
         if let Some(vclean) = extract_passive_replace_target(cmd) {
+            if is_mi_system_var(&vclean) || (style == MiStyle::Wide && is_wide_imp_var(&vclean)) {
+                return Err(rc_err(
+                    198,
+                    format!("variable {vclean} is an MI system variable; cannot use mi passive: replace"),
+                ));
+            }
             if self.mi.imputed_vars.contains(&vclean) || self.mi.regular_vars.contains(&vclean) {
                 return Err(rc_err(
                     198,

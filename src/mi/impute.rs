@@ -301,23 +301,29 @@ fn build_augmented_dataset(
     let mut direct_cols: Vec<usize> = Vec::new();
     let mut factor_cols: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for t in rhs_tokens {
+        let in_interaction = t.contains('#');
         for part in t.split('#').filter(|s| !s.is_empty()) {
             let (is_factor, clean) = if let Some((pfx, name)) = part.rsplit_once('.') {
-                let fac = pfx.split('.').any(|seg| {
-                    let sl = seg.to_ascii_lowercase();
+                let segs: Vec<String> = pfx
+                    .split('.')
+                    .map(|seg| seg.to_ascii_lowercase())
+                    .collect();
+                let explicit_cont = segs.iter().any(|sl| sl == "c" || sl == "co");
+                let explicit_fac = segs.iter().any(|sl| {
                     sl == "i"
                         || sl == "ib"
                         || sl == "ibn"
                         || sl == "b"
                         || sl == "o"
                         || sl.starts_with("ib")
+                        || (!sl.is_empty() && sl.chars().all(|ch| ch.is_ascii_digit()))
                         || (sl.starts_with('b')
                             && sl.len() > 1
                             && sl[1..].chars().all(|ch| ch.is_ascii_digit()))
                 });
-                (fac, name.trim())
+                (explicit_fac || (in_interaction && !explicit_cont), name.trim())
             } else {
-                (false, part.trim())
+                (in_interaction, part.trim())
             };
             if let Some(c) = dataset.variable_index(clean) {
                 if !direct_cols.contains(&c) {

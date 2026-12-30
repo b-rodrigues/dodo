@@ -64,11 +64,14 @@ impl SterFile {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let txt = std::fs::read_to_string(path)
-            .map_err(|_| format!("file {} not found", path.display()))?;
+            .map_err(|_| crate::errors::rc_err(601, format!("file {} not found", path.display())))?;
         toml::from_str(&txt).map_err(|e| {
-            format!(
-                "file {} is not a valid Dodo miest file: {e}",
-                path.display()
+            crate::errors::rc_err(
+                610,
+                format!(
+                    "file {} is not a valid Dodo miest file: {e}",
+                    path.display()
+                ),
             )
         })
     }
@@ -366,6 +369,8 @@ pub struct MiMcError {
     pub rvi: Vec<f64>,
     pub fmi: Vec<f64>,
     pub re: Vec<f64>,
+    pub df: Vec<f64>,
+    pub pise: Vec<f64>,
 }
 
 fn jk_se(vals: &[f64]) -> f64 {
@@ -391,7 +396,10 @@ pub fn compute_mcerror(
 ) -> Result<MiMcError, String> {
     let m = q_list.len();
     if m < 3 {
-        return Err("mcerror requires at least 3 imputations".to_string());
+        return Err(crate::errors::rc_err(
+            198,
+            "mcerror requires at least 3 imputations",
+        ));
     }
     let k = param_names.len();
     let mut b_jk = vec![Vec::with_capacity(m); k];
@@ -406,6 +414,8 @@ pub fn compute_mcerror(
     let mut rvi_jk = vec![Vec::with_capacity(m); k];
     let mut fmi_jk = vec![Vec::with_capacity(m); k];
     let mut re_jk = vec![Vec::with_capacity(m); k];
+    let mut df_jk = vec![Vec::with_capacity(m); k];
+    let mut pise_jk = vec![Vec::with_capacity(m); k];
 
     for drop_i in 0..m {
         let qs: Vec<Vec<f64>> = q_list
@@ -448,6 +458,12 @@ pub fn compute_mcerror(
             rvi_jk[j].push(r.base.rvi_mi[j]);
             fmi_jk[j].push(r.base.fmi_mi[j]);
             re_jk[j].push(r.base.re_mi[j]);
+            df_jk[j].push(if r.base.df_mi[j].is_finite() {
+                r.base.df_mi[j]
+            } else {
+                0.0
+            });
+            pise_jk[j].push(r.pise_mi[j]);
         }
     }
 
@@ -464,6 +480,8 @@ pub fn compute_mcerror(
         rvi: rvi_jk.iter().map(|v| jk_se(v)).collect(),
         fmi: fmi_jk.iter().map(|v| jk_se(v)).collect(),
         re: re_jk.iter().map(|v| jk_se(v)).collect(),
+        df: df_jk.iter().map(|v| jk_se(v)).collect(),
+        pise: pise_jk.iter().map(|v| jk_se(v)).collect(),
     })
 }
 

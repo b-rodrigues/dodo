@@ -499,8 +499,8 @@ fn print_mi_tables(
             );
             if let Some(m) = mce {
                 println!(
-                    "{:>12} | {:>11.7} {:>10.7} {:>7.2} {:>7.3} {:>10} {:>12}",
-                    "", m.b[i], m.se[i], m.t[i], m.p[i], "", ""
+                    "{:>12} | {:>11.7} {:>10.7} {:>7.2} {:>7.3} {:>10.1} {:>12.2}",
+                    "", m.b[i], m.se[i], m.t[i], m.p[i], m.df[i], m.pise[i]
                 );
             }
         }
@@ -548,17 +548,51 @@ impl Interpreter {
 
         // Case 1: `mi estimate [(exprs)] : est_cmd`
         if let Some(colon_pos) = find_top_level_char(trimmed, ':') {
+            let _ = self.assert_mi_set()?;
             let prefix = trimmed[..colon_pos].trim();
             let est_cmd = trimmed[colon_pos + 1..].trim();
             let (exprs, after_exprs) = parse_transform_specs(prefix);
             let (_, opt_str) = split_comma(&after_exprs);
             let pre_opts = parse_mi_est_opts(opt_str, usize::MAX)?;
+            if pre_opts.est_list.is_some() {
+                return Err(rc_err(
+                    198,
+                    "estimations() is allowed only with mi estimate using",
+                ));
+            }
+            if usize::from(pre_opts.imp_list.is_some())
+                + usize::from(pre_opts.nimp_opt.is_some())
+                > 1
+            {
+                return Err(rc_err(
+                    198,
+                    "only one of imputations() or nimputations() may be specified",
+                ));
+            }
             self.maybe_auto_update(pre_opts.noupdate, quiet)?;
             let total_m = self.detect_mi_m_count();
             if total_m < 2 {
                 return Err(rc_err(198, "mi estimate requires at least 2 imputations"));
             }
             let opts = parse_mi_est_opts(opt_str, total_m)?;
+            if let Some(ref evar) = opts.esample_var {
+                if !matches!(self.mi.style, Some(MiStyle::Flong | MiStyle::Flongsep(_))) {
+                    return Err(rc_err(198, "esample() requires flong or flongsep style"));
+                }
+                if is_mi_system_var(evar) {
+                    return Err(rc_err(
+                        198,
+                        format!("esample() variable '{evar}' cannot be an MI system variable"),
+                    ));
+                }
+                if self
+                    .dataset
+                    .as_ref()
+                    .is_some_and(|ds| ds.variable_index(evar).is_some())
+                {
+                    return Err(rc_err(110, format!("variable {evar} already defined")));
+                }
+            }
             if let Some((ref sname, rep)) = opts.saving {
                 let spath = resolve_ster_path(&self.cwd, sname);
                 if spath.exists() && !rep {
@@ -747,15 +781,16 @@ impl Interpreter {
                         if let Some(ds) = self.dataset.as_mut() {
                             let m_col = ds.column_index("_mi_m")?;
                             let id_col = ds.column_index("_mi_id")?;
-                            let mut vals = vec![Cell::Missing; ds.row_count()];
+                            let mut vals = vec![Cell::Number(0.0); ds.row_count()];
                             for (r_idx, row) in ds.rows.iter().enumerate() {
                                 let mv = row[m_col].as_number().unwrap_or(0.0).round() as usize;
-                                if mv == 0 {
-                                    vals[r_idx] = Cell::Number(0.0);
-                                } else if let Some(mask_map) = esamp_by_m.get(&mv) {
-                                    let id = row[id_col].as_number().unwrap_or(0.0).round() as i64;
-                                    if let Some(&in_s) = mask_map.get(&id) {
-                                        vals[r_idx] = Cell::Number(if in_s { 1.0 } else { 0.0 });
+                                if mv > 0 {
+                                    if let Some(mask_map) = esamp_by_m.get(&mv) {
+                                        let id =
+                                            row[id_col].as_number().unwrap_or(0.0).round() as i64;
+                                        if let Some(&in_s) = mask_map.get(&id) {
+                                            vals[r_idx] = Cell::Number(if in_s { 1.0 } else { 0.0 });
+                                        }
                                     }
                                 }
                             }
@@ -794,7 +829,7 @@ impl Interpreter {
                                         .get(&m_num)
                                         .and_then(|mp| mp.get(&id))
                                         .map(|&in_s| Cell::Number(if in_s { 1.0 } else { 0.0 }))
-                                        .unwrap_or(Cell::Missing)
+                                        .unwrap_or(Cell::Number(0.0))
                                 })
                                 .collect();
                             if let Some(ec) = sub.variable_index(evar) {
@@ -852,6 +887,16 @@ impl Interpreter {
                 .max()
                 .unwrap_or(ster.ests.len());
             let opts = parse_mi_est_opts(opt_str, max_m.max(ster.ests.len()))?;
+            if usize::from(opts.imp_list.is_some())
+                + usize::from(opts.est_list.is_some())
+                + usize::from(opts.nimp_opt.is_some())
+                > 1
+            {
+                return Err(rc_err(
+                    198,
+                    "only one of imputations(), nimputations(), or estimations() may be specified",
+                ));
+            }
             let chosen: Vec<SterEst> = if let Some(ref imps) = opts.imp_list {
                 ster.ests
                     .iter()
