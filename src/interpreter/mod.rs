@@ -72,6 +72,7 @@ mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
 mod lasso_cmds;
+mod spatial_cmds;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -531,6 +532,7 @@ pub struct Interpreter {
     forecast_models: forecast::ForecastState,
     collections: table_collect::CollectionStore,
     collect_settings: table_collect::CollectSettings,
+    spatial: spatial_cmds::SpatialState,
 }
 
 struct CmdLog {
@@ -753,6 +755,7 @@ impl Interpreter {
             forecast_models: forecast::ForecastState::default(),
             collections: table_collect::CollectionStore::default(),
             collect_settings: table_collect::CollectSettings::default(),
+            spatial: spatial_cmds::SpatialState::default(),
         }
     }
 
@@ -2953,6 +2956,34 @@ impl Interpreter {
                 self.exec_pwcorr(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "spset" => {
+                self.exec_spset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spmatrix" => {
+                self.exec_spmatrix(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spgenerate" => {
+                self.exec_spgenerate(rest)?;
+                Ok(Flow::Normal)
+            }
+            "spdistance" => {
+                self.exec_spdistance(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spbalance" => {
+                self.exec_spbalance(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spcompress" => {
+                self.exec_spcompress(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "spregress" | "spivregress" | "spxtregress" | "spshape2dta" | "grmap" | "spestatmoran" => {
+                self.exec_spatial_extra(&command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "regress" | "reg" | "regr" | "regre" | "regres" | "_regress" => {
                 self.exec_regress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3831,6 +3862,9 @@ impl Interpreter {
                 }
             }
             "estat" => {
+                if self.exec_spatial_estat(rest, quiet)? {
+                    return Ok(Flow::Normal);
+                }
                 self.exec_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -4418,6 +4452,9 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "predict" => {
+                if self.exec_spatial_predict(rest)? {
+                    return Ok(Flow::Normal);
+                }
                 self.exec_predict(rest)?;
                 Ok(Flow::Normal)
             }

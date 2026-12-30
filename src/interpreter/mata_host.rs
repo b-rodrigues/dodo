@@ -776,6 +776,24 @@ impl<'a> crate::mata::Host for MataHost<'a> {
 }
 
 impl Interpreter {
+    pub(super) fn call_mata_function(
+        &mut self,
+        fcn: &str,
+        vals: Vec<crate::mata::Value>,
+        quiet: bool,
+    ) -> Result<crate::mata::Value, String> {
+        let mut engine = match self.mata.take() {
+            Some(m) => m,
+            None => return Err(rc_err(3499, "Mata is not available")),
+        };
+        let result = {
+            let mut host = MataHost { interp: self, quiet };
+            engine.call_function_value(fcn, vals, &mut host)
+        };
+        self.mata = Some(engine);
+        result
+    }
+
     /// Run Mata source (a `mata:` block or one-liner) through the Mata engine.
     pub(super) fn run_mata_source(&mut self, src: &str, quiet: bool) -> Result<(), String> {
         let mut engine = match self.mata.take() {

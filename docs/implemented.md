@@ -163,6 +163,15 @@ Full Stata 19 Financial Statistics Reference Manual coverage is validated by [te
 | `finregress` / `estat grstest` | `finregress capm depvars [= indepvars]` (time-series CAPM, `rfrate()`, `adjust`, `vce()`, `predict`, `estat grstest [, finite]`) and `finregress fmb` (Fama–MacBeth two-pass OLS/GLS, `dfk`, `small`, `shanken`, `generate()`); full postestimation (`estat vce`, `estat summarize`, `test`, `lincom`, `nlcom`, `testnl`, `estimates`, `etable`) | [test-003-finregresscapm.R](../tests/r/manual-fin/test-003-finregresscapm.R), [test-005-finregressfmb.R](../tests/r/manual-fin/test-005-finregressfmb.R) | [finregress.md](specs/finregress.md) |
 | `finvalrisk` | `finvalrisk varlist [if] [in] [, percentiles() levels() altdef model(arima\|ewma\|arch[, distribution(normal\|t\|ged)]) novarlabel]` | [test-009-finvalrisk.R](../tests/r/manual-fin/test-009-finvalrisk.R) | [finvalrisk.md](specs/finvalrisk.md) |
 
+### 4.3b Spatial Models (`[SP]`)
+
+| Command | Supported forms, options & stored results | Example / Test reference | Spec |
+| --- | --- | --- | --- |
+| `spshape2dta` / `spset` | Convert ESRI shapefiles to Stata-format Sp datasets (`(name).dta`, `(name)_shp.dta`) and declare spatial metadata (`spset [idvar] [, modify ... clear]`); query mode stores `r(sp_ver)`, `r(sp_id)`, `r(sp_shp_dta)`, `r(sp_cx)`, `r(sp_cy)`, `r(sp_coord_sys)` | [test-001-spset.R](../tests/r/manual-sp/test-001-spset.R) | [spatial.md](specs/spatial.md) |
+| `spmatrix` | `create contiguity\|idistance\|fromdata\|userdefined`, `summarize`, `normalize`, `dir`, `drop`, `copy`, `note`, `export`, `import`, `save`, `use`, `matafromsp`, `spfrommata`; contiguity / inverse-distance weights with spectral, minmax, row, or none normalization; summary stores `r(n)`, `r(min0)`, `r(mean)`, `r(max)`, `r(n_min)`, `r(n_mean)`, `r(n_max)` | [test-002-spmatrix.R](../tests/r/manual-sp/test-002-spmatrix.R) | [spatial.md](specs/spatial.md) |
+| `spgenerate` / `spdistance` / `spbalance` / `spcompress` | Spatial lags (`spgenerate newvar = W*var`), pairwise coordinate distances (`spdistance id1 id2`, planar or lat/long), panel balancing (`spbalance [, balance]`), and coordinate compression | [test-003-spgenerate-spdistance.R](../tests/r/manual-sp/test-003-spgenerate-spdistance.R) | [spatial.md](specs/spatial.md) |
+| `spregress` / `spivregress` | Cross-sectional SAR/SARAR GS2SLS and ML estimation (`dvarlag()`, `errorlag()`, `ivarlag()`, `hetero`/`robust`, `level()`, `noconstant`); `spivregress depvar [exog] (endog = instruments)`; stores `e(b)`, `e(V)`, `e(chi2)`, `e(chi2_c)`, `e(r2_p)`, `r(table)`, and metadata | [test-004-spregress.R](../tests/r/manual-sp/test-004-spregress.R), [test-005-spivregress.R](../tests/r/manual-sp/test-005-spivregress.R) | [spatial.md](specs/spatial.md) |
+
 ### 4.4 Survival, Multilevel, Survey, Causal Inference, and Multiple Imputation
 
 | Command | Supported forms, options & stored results | Example / Test reference | Spec |
