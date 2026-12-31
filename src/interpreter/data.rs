@@ -979,6 +979,9 @@ impl Interpreter {
         }
 
         let opts = parse_egen_options(options_text)?;
+        if opts.p.is_some() && !function.eq_ignore_ascii_case("pctile") {
+            return Err(rc_err(198, "option p() is only allowed with egen pctile()"));
+        }
         let (trailing_rem, qualifiers) = if trailing.is_empty() {
             (String::new(), Qualifiers::default())
         } else {
@@ -8991,34 +8994,94 @@ impl Interpreter {
             Ok(out)
         };
 
+        let mut expand_tok = |tok: &str| -> Result<Option<Vec<String>>, String> {
+            let lower = tok.to_ascii_lowercase();
+            if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                Ok(Some(expand_star(ds, tok)?))
+            } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+                let vname = &tok[2..];
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                Ok(Some(expand_i_var(ds, vname)?))
+            } else {
+                Ok(None)
+            }
+        };
+
         if let Some(cmd_str) = prefix_cmd {
             // Expand `i.var` and `i.v1*i.v2` tokens in `cmd_str` before executing it.
-            // Options after the top-level comma are never expanded; a comma glued to the last
-            // term (`i.a*b,`) must not become part of a variable name.
+            // Options after the top-level comma are never expanded, and quoted strings,
+            // `[...]` clauses, delimiters `(`, `)`, `=`, and whitespace are preserved verbatim.
             let (cmd_head, cmd_opts) = split_comma(cmd_str);
-            let mut out_tokens = Vec::new();
-            for tok in cmd_head.split_whitespace() {
-                let lower = tok.to_ascii_lowercase();
-                if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
-                    let ds = self
-                        .dataset
-                        .as_mut()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let created = expand_star(ds, tok)?;
-                    out_tokens.extend(created);
-                } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
-                    let vname = &tok[2..];
-                    let ds = self
-                        .dataset
-                        .as_mut()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let created = expand_i_var(ds, vname)?;
-                    out_tokens.extend(created);
+            let mut expanded = String::with_capacity(cmd_str.len() + 32);
+            let bytes = cmd_head.as_bytes();
+            let mut i = 0usize;
+            let mut in_quote = false;
+            let mut bracket_depth = 0usize;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if in_quote {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                        in_quote = false;
+                    }
+                    expanded.push_str(&cmd_head[start..i]);
+                    continue;
+                }
+                if bracket_depth > 0 {
+                    let start = i;
+                    while i < bytes.len() && bracket_depth > 0 {
+                        if bytes[i] == b'"' {
+                            in_quote = !in_quote;
+                        } else if !in_quote && bytes[i] == b'[' {
+                            bracket_depth += 1;
+                        } else if !in_quote && bytes[i] == b']' {
+                            bracket_depth -= 1;
+                        }
+                        i += 1;
+                    }
+                    expanded.push_str(&cmd_head[start..i]);
+                    continue;
+                }
+                if b == b'"' {
+                    in_quote = true;
+                    expanded.push('"');
+                    i += 1;
+                } else if b == b'[' {
+                    bracket_depth = 1;
+                    expanded.push('[');
+                    i += 1;
+                } else if b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'=' | b',') {
+                    let ch = cmd_head[i..].chars().next().unwrap();
+                    expanded.push(ch);
+                    i += ch.len_utf8();
                 } else {
-                    out_tokens.push(tok.to_string());
+                    let start = i;
+                    while i < bytes.len() {
+                        let c = bytes[i];
+                        if c.is_ascii_whitespace() || matches!(c, b'"' | b'[' | b']' | b'(' | b')' | b'=' | b',') {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    let tok = &cmd_head[start..i];
+                    if let Some(created) = expand_tok(tok)? {
+                        expanded.push_str(&created.join(" "));
+                    } else {
+                        expanded.push_str(tok);
+                    }
                 }
             }
-            let mut expanded = out_tokens.join(" ");
             if !cmd_opts.trim().is_empty() {
                 expanded.push_str(", ");
                 expanded.push_str(cmd_opts.trim());
@@ -9027,21 +9090,7 @@ impl Interpreter {
         }
 
         for tok in terms_part.split_whitespace() {
-            let lower = tok.to_ascii_lowercase();
-            if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
-                let ds = self
-                    .dataset
-                    .as_mut()
-                    .ok_or_else(|| "no data in memory".to_string())?;
-                let _ = expand_star(ds, tok)?;
-            } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
-                let vname = &tok[2..];
-                let ds = self
-                    .dataset
-                    .as_mut()
-                    .ok_or_else(|| "no data in memory".to_string())?;
-                let _ = expand_i_var(ds, vname)?;
-            }
+            let _ = expand_tok(tok)?;
         }
         Ok(Flow::Normal)
     }

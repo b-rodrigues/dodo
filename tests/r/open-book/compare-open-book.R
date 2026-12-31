@@ -32,8 +32,9 @@ EST <- paste0("^(reg|regress|areg|xtreg|xtivreg|logit|logistic|probit|ivregress|
               "eventstudyinteract|xtabond|xtdidregress|didregress|binreg|fracreg|biprobit)$")
 
 # ---- 1. instrumentation ----------------------------------------------------
-dump_block <- function(k) c(
+dump_block <- function(k, label) c(
   "capture noisily {",
+  sprintf('  display "DODOCMD|%d|%s"', k, label),
   "  matrix __ob_b = e(b)", "  matrix __ob_V = e(V)",
   "  local __ob_n = colsof(__ob_b)", "  local __ob_nm : colfullnames __ob_b",
   "  forvalues __ob_j = 1/`__ob_n' {",
@@ -52,15 +53,26 @@ first_cmd <- function(line) {
 }
 
 instrument <- function(lines) {
-  out <- character(); k <- 0L; i <- 1L; n <- length(lines); in_block <- FALSE
+  # Estimations inside loops / programs are not instrumented: a static k would be re-used for every
+  # iteration (pooling thousands of vectors) and the dump loop would dominate the run time.
+  out <- character(); k <- 0L; i <- 1L; n <- length(lines)
+  stack <- character(); in_prog <- FALSE
   while (i <= n) {
-    stmt_start <- i; ln <- lines[i]
+    stmt_start <- i
     while (grepl("///\\s*$", lines[i]) && i < n) { i <- i + 1L }   # join continuations
     out <- c(out, lines[stmt_start:i])
     t <- trimws(lines[stmt_start])
-    if (nzchar(t) && !grepl("^(\\*|//)", t) && grepl(EST, first_cmd(t), perl = TRUE)) {
-      k <- k + 1L
-      out <- c(out, dump_block(k), sprintf('display "DODOCMD|%d|%s"', k, gsub('["`$]', "", substr(t, 1, 80))))
+    is_comment <- !nzchar(t) || grepl("^(\\*|//)", t)
+    if (!is_comment) {
+      if (grepl("^program\\s+(define\\s+)?\\w", t) && !grepl("^program\\s+(dir|drop|list)\\b", t)) in_prog <- TRUE
+      if (grepl("^end\\s*$", t)) in_prog <- FALSE
+      closes <- grepl("^\\}", t); opens <- grepl("\\{\\s*$", t)
+      if (closes && length(stack)) stack <- stack[-length(stack)]
+      if (opens) stack <- c(stack, if (grepl("^(foreach|forvalues|forv|while)\\b", t)) "loop" else "blk")
+      if (!in_prog && !("loop" %in% stack) && !closes && !opens && grepl(EST, first_cmd(t), perl = TRUE)) {
+        k <- k + 1L
+        out <- c(out, dump_block(k, gsub('["`$|]', "", substr(t, 1, 80))))
+      }
     }
     i <- i + 1L
   }
@@ -71,6 +83,9 @@ run_case <- function(case) {
   src <- file.path(pkg, "cases", case)
   wd <- tempfile("dodo-obcmp-"); dir.create(wd)
   file.copy(list.files(src, full.names = TRUE, all.files = FALSE), wd, recursive = TRUE)
+  # In-repo repairs (e.g. the `drop if wt82==.` alignment) take precedence over the package copy.
+  repo_case <- file.path(cases_dir, case)
+  file.copy(list.files(repo_case, pattern = "\\.do$", full.names = TRUE), wd, overwrite = TRUE)
   if (file.exists(file.path(wd, "test_aligned_to_r.do"))) file.copy(file.path(wd, "test_aligned_to_r.do"), file.path(wd, "test.do"), overwrite = TRUE)
   tdo <- file.path(wd, "test.do")
   extra_ado <- Sys.getenv("DODO_EXTRA_ADOPATH")  # optional local-only dirs (e.g. community ado not shipped with Dodo)
@@ -294,8 +309,13 @@ if (nzchar(Sys.getenv("OB_CHECK_BASELINE")) && file.exists(bl_path)) {
   key <- function(d) paste(d$case, d$oracle)
   now <- rep[match(key(b), key(rep)), ]
   rank <- c("exact(1e-9)" = 3, "tight(1e-6)" = 2, "loose(1e-3)" = 1)
-  bad <- b$status == "COEF MATCH" & (is.na(now$status) | now$status != "COEF MATCH" |
-           rank[now$tier] < rank[b$tier])
-  if (any(bad)) { cat("REGRESSIONS vs baseline:\n"); print(b[bad, c("case", "oracle", "tier")]); quit(status = 1) }
-  cat("baseline check passed:", sum(b$status == "COEF MATCH"), "matched models still match\n")
+  norm_status <- function(x) sub(" \\(.*$", "", x)
+  se_rank <- function(x) ifelse(grepl("^SE match", x), 3, ifelse(grepl("^SE close", x), 2, ifelse(grepl("^SE DIFFER", x), 1, NA)))
+  locked <- b$status %in% c("COEF MATCH", "REPARAM verified")
+  now_status <- norm_status(now$status)
+  worse_tier <- !is.na(b$tier) & !is.na(rank[now$tier]) & rank[now$tier] < rank[b$tier]
+  worse_se <- !is.na(se_rank(b$se)) & (is.na(se_rank(now$se)) | se_rank(now$se) < se_rank(b$se))
+  bad <- locked & (is.na(now_status) | now_status != b$status | worse_tier | worse_se)
+  if (any(bad)) { cat("REGRESSIONS vs baseline:\n"); print(data.frame(b[bad, c("case", "oracle", "status", "tier", "se")], now = now_status[bad]), row.names = FALSE); quit(status = 1) }
+  cat("baseline check passed:", sum(locked), "locked models (coefficient/reparam/SE) unchanged or better\n")
 }

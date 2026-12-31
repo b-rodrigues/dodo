@@ -7815,10 +7815,25 @@ fn ivregress_drops_collinear_instruments_instead_of_failing() {
         "gen w = cos(_n * 1.7)",
         "gen e = z1 + w + sin(_n * 2.3)",
         "gen y = 2 * e + w + cos(_n * 3.1)",
-        "ivregress 2sls y (e = z1 z2) w, robust",
+        "gen w2 = w",
+        "ivregress 2sls y (e = z1) w, robust",
+        "global b1 = _b[e]",
+        "global s1 = _se[e]",
+        "ivregress 2sls y (e = z1 z2) w w2, robust",
+        "global b2 = _b[e]",
+        "global s2 = _se[e]",
     ] {
         it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
     }
+    let g = |k: &str| it.globals.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap();
+    assert!((g("b1") - g("b2")).abs() < 1e-9, "b: {} vs {}", g("b1"), g("b2"));
+    assert!((g("s1") - g("s2")).abs() < 1e-9, "se: {} vs {}", g("s1"), g("s2"));
+    // Pruning must not hide under-identification: 2 endogenous, 1 distinct instrument.
+    it.exec_command("gen e2 = z1 + cos(_n * 0.37)", true).unwrap();
+    let err = it
+        .exec_command("ivregress 2sls y (e e2 = z1 z2) w, robust", true)
+        .unwrap_err();
+    assert!(err.contains("not identified"), "unexpected error: {err}");
     fs::remove_dir_all(&target).ok();
 }
 
@@ -7877,5 +7892,110 @@ fn url_arguments_are_staged_and_rewritten() {
         .exec_command("import delimited \"https://example.org/a.csv\", clear", true)
         .unwrap_err();
     assert!(err.contains("sandbox"), "unexpected error: {err}");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn review_edge_cases_matrix_accum_egen_stset() {
+    let target = temp_dir("review-edge");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 6",
+        "gen x1 = _n",
+        "gen x2 = _n^2",
+        "gen x3 = 1",
+        "gen d = mod(_n, 2)",
+        "gen t = _n",
+    ] {
+        it.exec_command(cmd, true).unwrap();
+    }
+    // spaced range `x1 - x3` is one range of three variables
+    it.exec_command("matrix accum A = x1 - x3, nocons", true).unwrap();
+    it.exec_command("global r = rowsof(A)", true).unwrap();
+    assert_eq!(it.globals.get("r").map(String::as_str), Some("3"));
+    // typos in the weight expression are errors, not silently-empty sums
+    assert!(it.exec_command("matrix accum B = x1 [aw = nonexist], nocons", true).is_err());
+    assert!(it.exec_command("matrix accum B = x1 [iw = 1 +], nocons", true).is_err());
+    // negative weights: iweights allowed, others r(402)
+    it.exec_command("gen neg = -1", true).unwrap();
+    it.exec_command("matrix accum C = x1 [iw = neg], nocons", true).unwrap();
+    it.exec_command("global c = C[1,1]", true).unwrap();
+    assert_eq!(it.globals.get("c").map(String::as_str), Some("-91"));
+    let err = it.exec_command("matrix accum C2 = x1 [aw = neg], nocons", true).unwrap_err();
+    assert!(err.contains("negative weights"), "{err}");
+    // egen pctile p(): strictly between 0 and 100; only valid for pctile
+    assert!(it.exec_command("egen q0 = pctile(x1), p(0)", true).is_err());
+    assert!(it.exec_command("egen q1 = pctile(x1), p(100)", true).is_err());
+    assert!(it.exec_command("egen m = mean(x1), p(80)", true).is_err());
+    // stset failure(): only = / == numlist
+    assert!(it.exec_command("stset t, failure(d != 1)", true).is_err());
+    assert!(it.exec_command("stset t, failure(d >= 1)", true).is_err());
+    it.exec_command("stset t, failure(d = 0/1)", true).unwrap();
+
+    // if!(cond) and if~(cond) qualifiers, plus top-level if(cond) / if!(cond) blocks
+    it.exec_command("count if!(x1 > 4)", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(4.0)));
+    it.exec_command("count if~(x1 > 4)", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(4.0)));
+    let lines = prepare_lines("if(1 == 1) {\ndisplay \"ok\"\n}\nif!(1 == 2) {\ndisplay \"ok2\"\n}\n");
+    let mut idx = 0;
+    let stmts = parse_statements(&lines, &mut idx, false, 0).unwrap();
+    assert_eq!(stmts.len(), 2);
+    assert!(matches!(stmts[0], Stmt::If { .. }));
+    assert!(matches!(stmts[1], Stmt::If { .. }));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn xi_preserves_delimiters_weights_and_quoted_spaces() {
+    let target = temp_dir("xi-delims");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 40",
+        "gen g = mod(_n, 2)",
+        "gen x = _n / 10",
+        "gen z = sin(_n) + g",
+        "gen wt = 1 + mod(_n, 3)",
+        "gen str8 lbl = cond(mod(_n, 4) == 0, \"A  B\", \"C\")",
+        "gen y = 2 * z + x + cos(_n)",
+        "xi: reg y i.g*x[aw=wt], robust",
+        "xi: reg y i.g if lbl != \"A  B\", robust",
+        "global n_kept = e(N)",
+        "xi: ivregress 2sls y (z = i.g*x) x, robust",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    assert_eq!(it.globals.get("n_kept").map(String::as_str), Some("30"));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn ivregress_drops_collinear_endogenous_and_rejects_all_collinear() {
+    let target = temp_dir("iv-endog-collinear");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 60",
+        "gen z1 = sin(_n)",
+        "gen z2 = cos(_n * 1.3)",
+        "gen w = cos(_n * 1.7)",
+        "gen e = z1 + w + sin(_n * 2.3)",
+        "gen e_dup = w",
+        "gen y = 2 * e + w + cos(_n * 3.1)",
+        "ivregress 2sls y (e = z1 z2) w, robust",
+        "global b1 = _b[e]",
+        "ivregress 2sls y (e e_dup = z1 z2) w, robust",
+        "global b2 = _b[e]",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    let g = |k: &str| it.globals.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap();
+    assert!((g("b1") - g("b2")).abs() < 1e-9, "b: {} vs {}", g("b1"), g("b2"));
+    let err = it
+        .exec_command("ivregress 2sls y (e_dup = z1) w, robust", true)
+        .unwrap_err();
+    assert!(err.contains("collinear"), "unexpected error: {err}");
     fs::remove_dir_all(&target).ok();
 }

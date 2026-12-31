@@ -69,7 +69,7 @@ fn brace_delta_mata(line: &str) -> i32 {
 pub(super) fn strip_if_prefix(s: &str) -> Option<&str> {
     let t = s.trim_start();
     if let Some(rest) = t.strip_prefix("if") {
-        if rest.starts_with('(') {
+        if rest.starts_with(['(', '!', '~']) {
             return Some(rest);
         }
         if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
@@ -1477,8 +1477,8 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
                 .trim()
                 .parse::<f64>()
                 .map_err(|_| rc_err(198, format!("invalid egen p({inner})")))?;
-            if !(0.0..=100.0).contains(&pv) {
-                return Err(rc_err(198, format!("egen p({inner}) must be between 0 and 100")));
+            if !(pv > 0.0 && pv < 100.0) {
+                return Err(rc_err(198, format!("egen p({inner}) must be strictly between 0 and 100")));
             }
             opts.p = Some(pv);
         } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
@@ -2601,13 +2601,12 @@ pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), Strin
                     break;
                 }
             }
-            let word_here = &text[start..index];
-            // Stata accepts `if(cond)` with no space after `if`.
+            let word = &text[start..index];
+            // Stata accepts `if(cond)`, `if!(cond)` and `if~(cond)` with no space after `if`.
             let followed_ok = index == bytes.len()
                 || bytes[index].is_ascii_whitespace()
-                || (bytes[index] == b'(' && word_here.eq_ignore_ascii_case("if"));
+                || (matches!(bytes[index], b'(' | b'!' | b'~') && word.eq_ignore_ascii_case("if"));
             if followed_ok {
-                let word = &text[start..index];
                 if word.eq_ignore_ascii_case("if") || word.eq_ignore_ascii_case("in") {
                     words.push((start, index));
                 }

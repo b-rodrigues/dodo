@@ -1,31 +1,12 @@
 * This test.do prepends earlier scripts in the same sequence because the original continues from them.
 * --- predecessor lmb_1 ---
-* Reduced runnable copy for Dodo. Original script is original.do.
-* Remote data URLs were rewritten to local files.
-* Graph commands and community commands Dodo may not have are commented out.
-* Stata code attributed to Marcelo Perraillon.
 use lmb-data.dta, clear
 
 * Replicating Table 1 of Lee, Moretti and Butler (2004)
 reg score lagdemocrat    if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
 reg score democrat       if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
 reg democrat lagdemocrat if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-
 * --- predecessor lmb_2 ---
-* This test.do prepends earlier scripts in the same sequence because the original continues from them.
-* --- predecessor lmb_1 ---
-* Reduced runnable copy for Dodo. Original script is original.do.
-* Remote data URLs were rewritten to local files.
-* Graph commands and community commands Dodo may not have are commented out.
-* Stata code attributed to Marcelo Perraillon.
-use lmb-data.dta, clear
-
-* Replicating Table 1 of Lee, Moretti and Butler (2004)
-reg score lagdemocrat    if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-reg score democrat       if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-reg democrat lagdemocrat if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-
-* --- this case lmb_2 ---
 * Reduced runnable copy for Dodo. Original script is original.do.
 * Remote data URLs were rewritten to local files.
 * Graph commands and community commands Dodo may not have are commented out.
@@ -33,45 +14,7 @@ reg democrat lagdemocrat if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(i
 reg score lagdemocrat, cluster(id)
 reg score democrat, cluster(id)
 reg democrat lagdemocrat, cluster(id)
-
 * --- predecessor lmb_3 ---
-* This test.do prepends earlier scripts in the same sequence because the original continues from them.
-* --- predecessor lmb_1 ---
-* Reduced runnable copy for Dodo. Original script is original.do.
-* Remote data URLs were rewritten to local files.
-* Graph commands and community commands Dodo may not have are commented out.
-* Stata code attributed to Marcelo Perraillon.
-use lmb-data.dta, clear
-
-* Replicating Table 1 of Lee, Moretti and Butler (2004)
-reg score lagdemocrat    if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-reg score democrat       if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-reg democrat lagdemocrat if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-
-* --- predecessor lmb_2 ---
-* This test.do prepends earlier scripts in the same sequence because the original continues from them.
-* --- predecessor lmb_1 ---
-* Reduced runnable copy for Dodo. Original script is original.do.
-* Remote data URLs were rewritten to local files.
-* Graph commands and community commands Dodo may not have are commented out.
-* Stata code attributed to Marcelo Perraillon.
-use lmb-data.dta, clear
-
-* Replicating Table 1 of Lee, Moretti and Butler (2004)
-reg score lagdemocrat    if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-reg score democrat       if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-reg democrat lagdemocrat if lagdemvoteshare>.48 & lagdemvoteshare<.52, cluster(id)
-
-* --- this case lmb_2 ---
-* Reduced runnable copy for Dodo. Original script is original.do.
-* Remote data URLs were rewritten to local files.
-* Graph commands and community commands Dodo may not have are commented out.
-* Stata code attributed to Marcelo Perraillon.
-reg score lagdemocrat, cluster(id)
-reg score democrat, cluster(id)
-reg democrat lagdemocrat, cluster(id)
-
-* --- this case lmb_3 ---
 * Reduced runnable copy for Dodo. Original script is original.do.
 * Remote data URLs were rewritten to local files.
 * Graph commands and community commands Dodo may not have are commented out.
@@ -80,8 +23,7 @@ gen demvoteshare_c = demvoteshare - 0.5
 reg score lagdemocrat demvoteshare_c, cluster(id)
 reg score democrat demvoteshare_c, cluster(id)
 reg democrat lagdemocrat demvoteshare_c, cluster(id)
-
-* --- this case lmb_4 ---
+* --- lmb_4 (own code) ---
 * Reduced runnable copy for Dodo. Original script is original.do.
 * Remote data URLs were rewritten to local files.
 * Graph commands and community commands Dodo may not have are commented out.

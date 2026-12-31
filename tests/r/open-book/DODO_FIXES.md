@@ -14,18 +14,18 @@ computations, **not Stata output**.
 ## Fixed in Dodo (this branch, with regression tests in `src/interpreter/tests.rs`)
 | Fix | Where | Cases that now run |
 |---|---|---|
-| `xi: reg y i.a*b, opts` — a comma glued to the last term was read as part of the variable name; options after the comma are no longer expanded | `exec_xi` | `lmb`-family scripts (`lmb_7`, `lmb_8`) |
-| `if(cond)` without a space after `if` | `split_qualifiers` | What If 17.3, 17.4 and others (13.3, 13.4, 15.4 progress further) |
-| `ivregress` now drops included regressors / excluded instruments that are collinear with the constant and earlier columns instead of failing with "singular matrix" | `IvDesign::prune_collinear` | `bail`, `judge_fe` get past the estimation (now stop at community `jive`) |
-| `egen y = pctile(x), p(#)` | `egen` options | both `moviestar` |
-| `matrix accum` kept only one copy of a repeated variable (Stata keeps each occurrence) and rejected expression weights such as `[iw = r^2]` | `exec_matrix_accum` | unblocked `jive.ado` |
-| `stset t, failure(d=1)` (single `=`) | `exec_stset` | What If 17.1 (checked by test; script may stop later) |
+| `xi: reg y i.a*b, opts` — comma glued to last term no longer read into variable name; preserves delimiters `(`, `)`, `[...]`, `=`, and spaces inside quotes | `exec_xi` | `lmb`-family scripts (`lmb_7`, `lmb_8`) |
+| `if(cond)`, `if!(cond)`, and `if~(cond)` without a space after `if` | `split_qualifiers`, `strip_if_prefix` | What If 17.3, 17.4 and others (13.3, 13.4, 15.4 progress further) |
+| `ivregress` drops collinear exogenous, endogenous, and instrument columns via 2-pass Gram-Schmidt, re-checking `p > 0` and `r(481)` after pruning | `IvDesign::prune_collinear` | `bail`, `judge_fe` get past the estimation (now stop at community `jive`) |
+| `egen y = pctile(x), p(#)` — requires `0 < p < 100` and rejects `p()` on other `egen` functions | `egen` options | both `moviestar` |
+| `matrix accum` keeps repeated variables, handles spaced ranges (`x1 - x3`), evaluates expression weights (`[iw = r^2]`), errors on invalid expressions, and rejects negative non-`iweight` weights (`r(402)`) | `exec_matrix_accum` | unblocked `jive.ado` |
+| `stset t, failure(d=1)` — validates `=`/`==` operators and parses a `numlist` | `exec_stset` | What If 17.1 (checked by test; script may stop later) |
 
 ## Still needed in Dodo
 ### Likely real gaps
 | Item | Cases | Notes |
 |---|---|---|
-| `jive` (community, SJ st0108): first call per script now runs; the second call stops with `singular matrix` because its regressors (`fel mis sum F1-F3 M1-M3`) are collinear and `jive.ado` uses `inv()`. Probably the script, not Dodo (verify in Stata). Needs StataCorp-internal `tsrevar` / `_find_tsops` (local stand-ins, not shipped with Dodo) | `bail` (both editions), `judge_fe` | Downloaded locally to `~/.local/share/dodo-ado-extra/` (not in the repo or install); use `DODO_EXTRA_ADOPATH` with the comparison script |
+| `jive` (community, SJ st0108): first call per script now runs; the second call stops with `singular matrix` because its regressors (`fel mis sum F1-F3 M1-M3`) are collinear and `jive.ado` uses `inv()`. Probably the script (`$off` has `F` collinear with `fel`/`F1-F3`; `$control2` has `day3`, `t6`, which `original.R` dropped by hand). Resolved: the Stata manual says `inv()` errors on a singular matrix and only `invsym()` returns a g2 (generalized) inverse, so Dodo's `inv()` error is correct and `invsym()` already zeroes dependent rows. `jive.ado` uses `inv()`, so real Stata would stop here too unless rounding makes the matrix numerically non-singular. Needs StataCorp-internal `tsrevar` / `_find_tsops` (local stand-ins, not shipped with Dodo) | `bail` (both editions), `judge_fe` | Downloaded locally to `~/.local/share/dodo-ado-extra/` (not in the repo or install); use `DODO_EXTRA_ADOPATH` with the comparison script |
 | Macro name with a trailing space inside quotes, `` `x ' `` — Dodo leaves it unexpanded; Stata (as used in `jive.ado`) treats it as expandable | `jive.ado` line 299 | Local copy was patched; verify real Stata behaviour before changing Dodo |
 | `mata matsave` / `mata matuse` | `program_13_3`, `13_4` | Official Mata utilities, not implemented |
 | `estat bootstrap` normal CI (`no ci_normal found`) | `program_15_4` | |
@@ -49,12 +49,12 @@ Prose/comments captured as commands (`command 33 / of / estimating / non-cluster
 | `what_if/program_15_3` (`fit.psdec`) | R's propensity score deciles come from its own predecessor model; Stata loads `nhefs-ps.dta` | Different inputs |
 | `mixtape_remix_second_edition/equivalence2` (`model1`) | `feols(l_homicide ~ post*treat)` recorded with 2 coefficients instead of 4; looks like a harvest error | Dodo's `reg … post##treat` has the 4 expected terms |
 | `the_effect_book/FixedEffects` (`m1`) | Oracle is a regression on within-demeaned data (intercept ≈ 0); slope matches Dodo | |
-| `mixtape_first_edition/abortion_ddd`, `abortion_ddd2` (`regddd`) | 130 of 170 coefficients match exactly; the other 36 are interaction terms (`yr*year`, `fip*t`) whose base categories differ. Not verified | Needs a manual R refit |
+| `mixtape_first_edition/abortion_ddd2` (`regddd`) | Upstream companion-code bug: `original.R` omits `younger2*repeal + younger2*year + yr2*year + fip*t` and fits a 40-coefficient model, while `original.do` fits the full ~170-coefficient specification | Not comparable; not a Dodo issue |
+| `mixtape_first_edition/abortion_ddd` (`regddd`) | 130 of 170 coefficients match exactly. `yr` (`repeal==1 & younger==1`) is collinear with `repeal*younger`, so R's QR pivoting drops `year2000`, `yr1`, `fip2`, `repeal1:year2000` where Stata drops other terms; the remaining 36 `yr*year` and `fip*t` terms differ by a re-parametrization that needs 3-4 term signed combinations of Dodo coefficients. The harness only searches combinations for models with at most 40 coefficients, so it stays `PARTIAL` | Not verified, not known to be a Dodo issue |
 | `what_if/program_14_3` | Test data file `nhefs-wcens.dta` missing from the main package (in the validation bundle) | |
 
 ## Standard-error conventions (not errors)
-Cluster/robust SEs differ from R's `lm_robust` (HC2/CR2) by ~1e-3 for the `lmb_*` cases; the `card` 2SLS SEs differ by
-~0.1%. Worth confirming Dodo's `ivregress` small-sample convention against Stata.
+Cluster/robust SEs differ from R's `lm_robust` (HC2/CR2) by ~1e-3 for the `lmb_*` cases. The `card` 2SLS ratio of 0.9988 is exactly sqrt((N-k)/N) = sqrt(2996/3003): Stata's `ivregress 2sls` scales by 1/N unless `, small` is given, whereas R's `AER::ivreg` uses 1/(N-k). Dodo follows Stata. (`wald_2sls` has the same cause: the do-file uses `, robust`, `original.R` fits homoskedastic `ivreg`.)
 
 ## All failing scripts (grouped by error; before the stset fix)
 | Error (normalised) | # | Cases |

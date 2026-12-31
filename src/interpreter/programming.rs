@@ -2152,7 +2152,11 @@ impl Interpreter {
         // Stata keeps repeated variables in `matrix accum` (each occurrence is a row/column), so
         // expand token by token instead of de-duplicating the whole varlist.
         let mut col_indices: Vec<usize> = Vec::new();
-        for tok in var_part.split_whitespace() {
+        // `x1 - x3` (spaces around the hyphen) is one range, not three tokens.
+        let var_part_norm = regex::Regex::new(r"\s*-\s*")
+            .map(|re| re.replace_all(&var_part, "-").to_string())
+            .unwrap_or_else(|_| var_part.to_string());
+        for tok in var_part_norm.split_whitespace() {
             col_indices.extend(expand_varlist_columns(ds, tok)?);
         }
         let var_names: Vec<String> = col_indices
@@ -2167,6 +2171,8 @@ impl Interpreter {
             },
             None => (None, None),
         };
+        // Negative weights are an error (r(402)) except for iweights, which may be negative.
+        let allow_neg = matches!(&weight, Some((WeightKind::IWeight, _)));
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut obs_rows: Vec<(Vec<f64>, f64)> = Vec::new();
         for (r, &included) in mask.iter().enumerate() {
@@ -2193,13 +2199,24 @@ impl Interpreter {
             }
             let w = if let Some(wc) = w_col {
                 match ds.rows[r][wc].as_number() {
-                    Some(v) if v.is_finite() && v >= 0.0 => v,
+                    Some(v) if v.is_finite() => {
+                        if v < 0.0 && !allow_neg {
+                            return Err(rc_err(402, "negative weights encountered"));
+                        }
+                        v
+                    }
                     _ => continue,
                 }
             } else if let Some(expr) = &w_expr {
                 let env = self.row_env(ds, r);
-                match evaluate(expr, &env) {
-                    Ok(Cell::Number(v)) if v.is_finite() && v >= 0.0 => v,
+                match evaluate(expr, &env)? {
+                    Cell::Number(v) if v.is_finite() => {
+                        if v < 0.0 && !allow_neg {
+                            return Err(rc_err(402, "negative weights encountered"));
+                        }
+                        v
+                    }
+                    Cell::String(_) => return Err(rc_err(109, "type mismatch in weight expression")),
                     _ => continue,
                 }
             } else {

@@ -634,9 +634,9 @@ impl IvDesign {
     }
 
 
-    /// Drop included exogenous regressors and excluded instruments that are collinear with
-    /// the constant and the columns before them (Stata drops these instead of failing).
-    /// Returns the names that were dropped.
+    /// Drop included exogenous regressors, collinear endogenous regressors, and excluded
+    /// instruments that are collinear with the constant and earlier columns (Stata drops these
+    /// instead of failing). Returns the names that were dropped.
     fn prune_collinear(&mut self, noconstant: bool) -> Vec<String> {
         let n = self.est_rows.len();
         let mut basis: Vec<Vec<f64>> = Vec::new();
@@ -644,14 +644,18 @@ impl IvDesign {
         let try_add = |col: Vec<f64>, basis: &mut Vec<Vec<f64>>| -> bool {
             let norm2: f64 = col.iter().map(|v| v * v).sum();
             let mut r = col;
-            for b in basis.iter() {
-                let dot: f64 = r.iter().zip(b).map(|(x, y)| x * y).sum();
-                for (ri, bi) in r.iter_mut().zip(b) {
-                    *ri -= dot * bi;
+            // Two Gram-Schmidt passes ("twice is enough") keep the basis orthogonal to working
+            // precision even for badly scaled columns.
+            for _pass in 0..2 {
+                for b in basis.iter() {
+                    let dot: f64 = r.iter().zip(b).map(|(x, y)| x * y).sum();
+                    for (ri, bi) in r.iter_mut().zip(b) {
+                        *ri -= dot * bi;
+                    }
                 }
             }
             let rn2: f64 = r.iter().map(|v| v * v).sum();
-            if norm2 <= 0.0 || rn2 <= tol * norm2 {
+            if !norm2.is_finite() || !rn2.is_finite() || norm2 <= 0.0 || rn2 <= tol * norm2 {
                 return false;
             }
             let s = rn2.sqrt();
@@ -667,7 +671,11 @@ impl IvDesign {
         }
         let mut dropped = Vec::new();
         let k1 = self.x1_nc.first().map_or(0, |r| r.len());
+        debug_assert_eq!(self.exog_terms.len(), k1, "exog_terms must align with x1_nc columns");
+        let ke = self.y_endog.first().map_or(0, |r| r.len());
+        debug_assert_eq!(self.endog_terms.len(), ke, "endog_terms must align with y_endog columns");
         let k2 = self.x2.first().map_or(0, |r| r.len());
+
         let mut keep1 = vec![true; k1];
         for j in 0..k1 {
             let col: Vec<f64> = self.x1_nc.iter().map(|r| r[j]).collect();
@@ -678,6 +686,21 @@ impl IvDesign {
                 }
             }
         }
+
+        // Check endogenous regressors against [_cons, kept x1_nc, earlier y_endog] using a
+        // cloned basis so excluded instruments are not tested against endogenous columns.
+        let mut endog_basis = basis.clone();
+        let mut keep_e = vec![true; ke];
+        for j in 0..ke {
+            let col: Vec<f64> = self.y_endog.iter().map(|r| r[j]).collect();
+            if !try_add(col, &mut endog_basis) {
+                keep_e[j] = false;
+                if let Some(nm) = self.endog_names.get(j) {
+                    dropped.push(nm.clone());
+                }
+            }
+        }
+
         let mut keep2 = vec![true; k2];
         for j in 0..k2 {
             let col: Vec<f64> = self.x2.iter().map(|r| r[j]).collect();
@@ -688,7 +711,7 @@ impl IvDesign {
                 }
             }
         }
-        if keep1.iter().all(|&k| k) && keep2.iter().all(|&k| k) {
+        if keep1.iter().all(|&k| k) && keep_e.iter().all(|&k| k) && keep2.iter().all(|&k| k) {
             return dropped;
         }
         let filter = |rows: &mut Vec<Vec<f64>>, keep: &[bool]| {
@@ -702,6 +725,7 @@ impl IvDesign {
             }
         };
         filter(&mut self.x1_nc, &keep1);
+        filter(&mut self.y_endog, &keep_e);
         filter(&mut self.x2, &keep2);
         let retain_vec = |v: &mut Vec<String>, keep: &[bool]| {
             let mut idx = 0;
@@ -712,13 +736,18 @@ impl IvDesign {
             });
         };
         retain_vec(&mut self.exog_names, &keep1);
+        retain_vec(&mut self.endog_names, &keep_e);
         retain_vec(&mut self.excl_names, &keep2);
-        let mut idx = 0;
-        self.exog_terms.retain(|_| {
-            let k = keep1.get(idx).copied().unwrap_or(true);
-            idx += 1;
-            k
-        });
+        let retain_terms = |v: &mut Vec<DesignTerm>, keep: &[bool]| {
+            let mut idx = 0;
+            v.retain(|_| {
+                let k = keep.get(idx).copied().unwrap_or(true);
+                idx += 1;
+                k
+            });
+        };
+        retain_terms(&mut self.exog_terms, &keep1);
+        retain_terms(&mut self.endog_terms, &keep_e);
         dropped
     }
 
@@ -1620,6 +1649,12 @@ impl Interpreter {
         let kz = z_mat[0].len();
         let p = design.endog_names.len();
         let c = usize::from(!noconstant);
+        if p == 0 {
+            return Err(rc_err(
+                498,
+                "all endogenous variables are collinear with exogenous variables",
+            ));
+        }
         if design.excl_names.len() < p {
             return Err(rc_err(481, "equation not identified; must have at least as many instruments not in the regression as there are instrumented variables"));
         }

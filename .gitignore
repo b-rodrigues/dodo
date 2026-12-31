@@ -62,3 +62,8 @@
 # Open-book oracle datasets are local-only
 /tests/r/testthat/open-book-oracles/**/*.dta
 /tests/r/testthat/open-book-oracles/**/data/
+/tests/r/testthat/open-book-oracles/*/*/*.csv
+/tests/r/testthat/open-book-oracles/*/*/*.xls*
+/tests/r/testthat/open-book-oracles/*/*/*.rda
+/tests/r/testthat/open-book-oracles/*/*/*.zip
+/tests/r/testthat/open-book-oracles/**/output_data/

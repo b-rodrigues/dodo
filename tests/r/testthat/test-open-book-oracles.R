@@ -39,6 +39,8 @@ test_that("open-book oracle cases execute under Dodo", {
     wd <- tempfile("dodo-ob-")
     dir.create(wd)
     file.copy(list.files(src, full.names = TRUE), wd, recursive = TRUE)
+    repo_case <- file.path(repo_root(), "tests", "r", "testthat", "open-book-oracles", case)
+    file.copy(list.files(repo_case, pattern = "\\.do$", full.names = TRUE), wd, overwrite = TRUE)
     res <- run_dodo(file.path(wd, "test.do"), workdir = wd, quiet = FALSE,
                     extra_args = c("--allow-gui-noop", "--timeout-secs", "40"))
     unlink(wd, recursive = TRUE)
