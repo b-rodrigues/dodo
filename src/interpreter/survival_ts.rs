@@ -10,15 +10,25 @@ impl Interpreter {
         let mut enter_var: Option<String> = None;
         let mut origin_var: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["failure", "fail", "f"]) {
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["failure", "failur", "failu", "fail", "fai", "fa", "f"],
+            ) {
                 let inner_t = inner.trim();
+                if inner_t.is_empty() {
+                    return Err(rc_err(198, "failure() requires a variable name"));
+                }
                 let eq_pos = inner_t.find(|c: char| matches!(c, '=' | '!' | '<' | '>' | '~'));
                 if let Some(p) = eq_pos {
                     let op_end = if inner_t[p..].starts_with("==") { p + 2 } else { p + 1 };
                     if !inner_t[p..op_end].chars().all(|c| c == '=') {
                         return Err(rc_err(198, format!("invalid failure({inner_t}): only = or == numlist is allowed")));
                     }
-                    fail_var = Some(inner_t[..p].trim().to_string());
+                    let vname = inner_t[..p].trim();
+                    if vname.is_empty() {
+                        return Err(rc_err(198, format!("invalid failure({inner_t}): variable name required")));
+                    }
+                    fail_var = Some(vname.to_string());
                     let rhs = inner_t[op_end..].trim();
                     let vals = parse_numlist(rhs)
                         .and_then(|v| v.iter().map(|s| s.parse::<f64>().map_err(|e| e.to_string())).collect::<Result<Vec<f64>, String>>())

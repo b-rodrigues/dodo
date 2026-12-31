@@ -477,34 +477,68 @@ impl Interpreter {
         l.starts_with("http://") || l.starts_with("https://") || l.starts_with("ftp://")
     }
 
-    /// Download `url` to `dst` with `curl` (the same mechanism `webuse` uses).
+    /// Download `url` to `dst` with `curl` via a temporary file so an existing `dst` is never
+    /// clobbered if the download fails.
     pub(super) fn download_url(&self, url: &str, dst: &Path) -> Result<(), String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static DL_COUNTER: AtomicUsize = AtomicUsize::new(0);
         if self.options.sandbox {
             return Err(rc_err(
                 677,
                 format!("network access is not allowed in sandbox mode: {url}"),
             ));
         }
+        let seq = DL_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!("dodo-dl-{}-{seq}.tmp", std::process::id()));
         let output = std::process::Command::new("curl")
-            .args(["-fsSL", "--max-time", "300", "-o"])
-            .arg(dst)
+            .args([
+                "-fsSLg",
+                "--proto",
+                "=http,https,ftp",
+                "--proto-redir",
+                "=http,https,ftp",
+                "--max-time",
+                "300",
+                "-o",
+            ])
+            .arg(&tmp)
+            .arg("--")
             .arg(url)
             .output()
-            .map_err(|err| rc_err(677, format!("could not run curl to fetch {url}: {err}")))?;
+            .map_err(|err| {
+                let _ = fs::remove_file(&tmp);
+                rc_err(677, format!("could not run curl to fetch {url}: {err}"))
+            })?;
         if !output.status.success() {
-            let _ = fs::remove_file(dst);
+            let _ = fs::remove_file(&tmp);
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(rc_err(
                 677,
                 format!("could not download {url}: {}", stderr.trim()),
             ));
         }
+        if fs::rename(&tmp, dst).is_err() {
+            // Cross-device fallback: remove any pre-existing target (including dangling symlinks)
+            // after download succeeds, then copy and clean up.
+            if fs::symlink_metadata(dst).is_ok() {
+                let _ = fs::remove_file(dst);
+            }
+            if let Err(err) = fs::copy(&tmp, dst) {
+                let _ = fs::remove_file(&tmp);
+                return Err(rc_err(603, format!("could not write {}: {err}", dst.display())));
+            }
+            let _ = fs::remove_file(&tmp);
+        }
         Ok(())
     }
 
     /// If `text` contains a URL (quoted or bare), download it to a temporary file and return the
     /// text with the URL replaced by the local path, plus the temporary path to delete afterwards.
-    pub(super) fn stage_url_in_args(&mut self, text: &str) -> Result<Option<(String, PathBuf)>, String> {
+    pub(super) fn stage_url_in_args(
+        &mut self,
+        text: &str,
+        default_ext: Option<&str>,
+    ) -> Result<Option<(String, PathBuf)>, String> {
         let lower = text.to_ascii_lowercase();
         let Some(start) = ["http://", "https://", "ftp://"]
             .iter()
@@ -518,7 +552,7 @@ impl Interpreter {
             text[start..].find('"').map_or(text.len(), |i| start + i)
         } else {
             text[start..]
-                .find(char::is_whitespace)
+                .find(|c: char| c.is_whitespace() || c == ',')
                 .map_or(text.len(), |i| start + i)
         };
         let url = &text[start..end];
@@ -527,13 +561,19 @@ impl Interpreter {
             .extension()
             .and_then(|e| e.to_str())
             .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
-            .unwrap_or("csv")
-            .to_string();
-        let tmp = std::env::temp_dir().join(format!(
-            "dodo-url-{}-{}.{ext}",
-            std::process::id(),
-            self.temp_counter
-        ));
+            .or(default_ext);
+        let tmp = match ext {
+            Some(ext) => std::env::temp_dir().join(format!(
+                "dodo-url-{}-{}.{ext}",
+                std::process::id(),
+                self.temp_counter
+            )),
+            None => std::env::temp_dir().join(format!(
+                "dodo-url-{}-{}",
+                std::process::id(),
+                self.temp_counter
+            )),
+        };
         self.temp_counter += 1;
         self.download_url(url, &tmp)?;
         let local = tmp.to_string_lossy().to_string();
@@ -547,16 +587,20 @@ impl Interpreter {
 
     pub(super) fn exec_import(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (sub, after) = split_word(rest.trim());
-        let is_file_import = sub.eq_ignore_ascii_case("delimited")
-            || sub.eq_ignore_ascii_case("excel")
-            || sub.eq_ignore_ascii_case("exc");
-        if is_file_import {
-            let (main, _) = split_comma(after.trim());
-            if Self::is_url(strip_quotes(main.trim().trim_start_matches("using").trim()))
-                || main.to_ascii_lowercase().contains("://")
-            {
-                if let Some((new_after, tmp)) = self.stage_url_in_args(after)? {
-                    let new_rest = format!("{sub} {new_after}");
+        let sub_l = sub.to_ascii_lowercase();
+        let is_delim = "delimited".starts_with(&sub_l) && sub_l.len() >= 3;
+        let is_excel = "excel".starts_with(&sub_l) && sub_l.len() >= 3;
+        if is_delim || is_excel {
+            let (main, opts) = split_comma(after.trim());
+            let target = strip_quotes(main.trim().trim_start_matches("using").trim());
+            if Self::is_url(target) || main.to_ascii_lowercase().contains("://") {
+                let default_ext = if is_delim { Some("csv") } else { None };
+                if let Some((new_main, tmp)) = self.stage_url_in_args(main, default_ext)? {
+                    let new_rest = if opts.is_empty() {
+                        format!("{sub} {new_main}")
+                    } else {
+                        format!("{sub} {new_main}, {opts}")
+                    };
                     let result = self.exec_import_local(&new_rest, quiet);
                     let _ = fs::remove_file(&tmp);
                     return result;
@@ -568,10 +612,11 @@ impl Interpreter {
 
     pub(super) fn exec_import_local(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
-        if subcmd.eq_ignore_ascii_case("excel") || subcmd.eq_ignore_ascii_case("exc") {
+        let sub_l = subcmd.to_ascii_lowercase();
+        if "excel".starts_with(&sub_l) && sub_l.len() >= 3 {
             return self.exec_import_excel(after_sub.trim(), quiet);
         }
-        if !subcmd.eq_ignore_ascii_case("delimited") {
+        if !("delimited".starts_with(&sub_l) && sub_l.len() >= 3) {
             return Err(format!("import {subcmd} is not implemented"));
         }
         let (main, options) = split_comma(after_sub.trim());
@@ -3127,6 +3172,10 @@ fn open_excel_workbook(
         Err(orig_err) => {
             if let Ok(xlsx) = calamine::open_workbook::<calamine::Xlsx<_>, _>(path) {
                 Ok(calamine::Sheets::Xlsx(xlsx))
+            } else if let Ok(xls) = calamine::open_workbook::<calamine::Xls<_>, _>(path) {
+                Ok(calamine::Sheets::Xls(xls))
+            } else if let Ok(ods) = calamine::open_workbook::<calamine::Ods<_>, _>(path) {
+                Ok(calamine::Sheets::Ods(ods))
             } else {
                 Err(format!(
                     "import excel failed to open {}: {orig_err}",

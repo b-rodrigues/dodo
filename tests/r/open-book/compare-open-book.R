@@ -66,9 +66,10 @@ instrument <- function(lines) {
     if (!is_comment) {
       if (grepl("^program\\s+(define\\s+)?\\w", t) && !grepl("^program\\s+(dir|drop|list)\\b", t)) in_prog <- TRUE
       if (grepl("^end\\s*$", t)) in_prog <- FALSE
-      closes <- grepl("^\\}", t); opens <- grepl("\\{\\s*$", t)
+      t_code <- trimws(sub("//.*$", "", t))
+      closes <- grepl("^\\}", t_code); opens <- grepl("\\{\\s*$", t_code)
       if (closes && length(stack)) stack <- stack[-length(stack)]
-      if (opens) stack <- c(stack, if (grepl("^(foreach|forvalues|forv|while)\\b", t)) "loop" else "blk")
+      if (opens) stack <- c(stack, if (grepl("^(foreach|forvalues|forv|while)\\b", t_code)) "loop" else "blk")
       if (!in_prog && !("loop" %in% stack) && !closes && !opens && grepl(EST, first_cmd(t), perl = TRUE)) {
         k <- k + 1L
         out <- c(out, dump_block(k, gsub('["`$|]', "", substr(t, 1, 80))))
@@ -89,12 +90,21 @@ run_case <- function(case) {
   if (file.exists(file.path(wd, "test_aligned_to_r.do"))) file.copy(file.path(wd, "test_aligned_to_r.do"), file.path(wd, "test.do"), overwrite = TRUE)
   tdo <- file.path(wd, "test.do")
   extra_ado <- Sys.getenv("DODO_EXTRA_ADOPATH")  # optional local-only dirs (e.g. community ado not shipped with Dodo)
-  pre <- if (nzchar(extra_ado)) sprintf('adopath + "%s"', strsplit(extra_ado, ":")[[1]]) else character()
+  pre <- character()
+  if (nzchar(extra_ado)) {
+    ado_dst <- file.path(wd, ".extra_ado")
+    dir.create(ado_dst, showWarnings = FALSE)
+    for (d in strsplit(extra_ado, ":")[[1]]) {
+      if (dir.exists(d)) file.copy(list.files(d, full.names = TRUE), ado_dst, recursive = TRUE)
+    }
+    pre <- 'adopath + ".extra_ado"'
+  }
   writeLines(c(pre, instrument(readLines(tdo, warn = FALSE))), tdo)
   log <- file.path(out_dir, paste0(gsub("/", "__", case), ".log"))
   owd <- setwd(wd); on.exit(setwd(owd), add = TRUE)
-  st <- system2(dodo, c("run", "test.do", "--no-color", "--no-profile", "--timeout-secs", "60",
-                        "--allow-gui-noop"), stdout = log, stderr = log)
+  st <- system2(dodo, c("run", "test.do", "--no-color", "--no-profile", "--sandbox",
+                        "--workdir", ".", "--timeout-secs", "60", "--allow-gui-noop"),
+                stdout = log, stderr = log)
   unlink(wd, recursive = TRUE)
   st
 }
@@ -207,7 +217,6 @@ compare_case <- function(case) {
           for (kk in 1:5) { cb <- utils::combn(length(d), kk); if (any(rel(colSums(matrix(d[cb], nrow = kk)), u) < 1e-6)) { expl[q] <- TRUE; break } }
         }
         if (!expl[q] && length(d) <= 40) {  # intercept shifts: sum of up to 3 signed Dodo coefficients
-          cmb <- c(list(0), lapply(seq_along(d), function(a) d[a]))
           for (a in seq_along(d)) for (b2 in seq_along(d)) for (c3 in seq_along(d)) if (a < b2 && b2 < c3) {
             for (sg in list(c(1,1,1), c(1,1,-1), c(1,-1,1), c(-1,1,1), c(1,-1,-1), c(-1,1,-1), c(-1,-1,1)))
               if (rel(sum(sg * d[c(a, b2, c3)]), u) < 1e-6) expl[q] <- TRUE

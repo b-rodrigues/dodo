@@ -39,8 +39,5 @@ dedupe <- function(group, name) {
 }
 
 group <- "mixtape_first_edition"
-originals <- new.env()
-# read all originals first so every case is deduplicated from the untouched chain
 targets <- c("castle_3", "lmb_3", "lmb_4", "lmb_5", "lmb_6", "lmb_7", "lmb_8", "lmb_9", "rdd_simulate4")
-snap <- lapply(setNames(targets, targets), function(t) rd(file.path(group, t)))
 for (t in rev(targets)) dedupe(group, t)  # deepest first so earlier files used as sources stay intact

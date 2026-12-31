@@ -640,10 +640,30 @@ impl IvDesign {
     fn prune_collinear(&mut self, noconstant: bool) -> Vec<String> {
         let n = self.est_rows.len();
         let mut basis: Vec<Vec<f64>> = Vec::new();
-        let tol = 1e-10;
+        // Centered squared-norm tolerance (~1e-13, Stata invsym()-grade) and constant-spread
+        // tolerance (1e-24, sigma/mu <= 1e-12) so shifted variables (e.g. 1e6 + i) and
+        // quadratic year trends (year^2 for 1985..2000) are preserved rather than dropped.
+        let tol = 1e-13;
+        let const_tol = 1e-24;
         let try_add = |col: Vec<f64>, basis: &mut Vec<Vec<f64>>| -> bool {
-            let norm2: f64 = col.iter().map(|v| v * v).sum();
+            let raw_norm2: f64 = col.iter().map(|v| v * v).sum();
+            if !raw_norm2.is_finite() || raw_norm2 <= 0.0 {
+                return false;
+            }
             let mut r = col;
+            let ref_norm2 = if !noconstant {
+                let mean = r.iter().sum::<f64>() / (n as f64);
+                for v in r.iter_mut() {
+                    *v -= mean;
+                }
+                let centered_norm2: f64 = r.iter().map(|v| v * v).sum();
+                if !centered_norm2.is_finite() || centered_norm2 <= const_tol * raw_norm2 {
+                    return false;
+                }
+                centered_norm2
+            } else {
+                raw_norm2
+            };
             // Two Gram-Schmidt passes ("twice is enough") keep the basis orthogonal to working
             // precision even for badly scaled columns.
             for _pass in 0..2 {
@@ -655,7 +675,7 @@ impl IvDesign {
                 }
             }
             let rn2: f64 = r.iter().map(|v| v * v).sum();
-            if !norm2.is_finite() || !rn2.is_finite() || norm2 <= 0.0 || rn2 <= tol * norm2 {
+            if !rn2.is_finite() || rn2 <= tol * ref_norm2 {
                 return false;
             }
             let s = rn2.sqrt();

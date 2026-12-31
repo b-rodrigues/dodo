@@ -7999,3 +7999,147 @@ fn ivregress_drops_collinear_endogenous_and_rejects_all_collinear() {
     assert!(err.contains("collinear"), "unexpected error: {err}");
     fs::remove_dir_all(&target).ok();
 }
+
+#[test]
+fn ivregress_preserves_shifted_variables_and_quadratic_year_trends() {
+    let target = temp_dir("iv-shifted");
+    let mut it = classroom_interpreter(target.clone());
+    // 1. Shifted variable (1e6 + i) has small spread/mean (~5.8e-6) and must not be dropped.
+    for cmd in [
+        "clear",
+        "set obs 20",
+        "gen double shifted = 1000000 + _n",
+        "gen z = sin(_n)",
+        "gen e = z + 0.01 * shifted + cos(_n * 1.3)",
+        "gen y = 2 * e + 0.5 * (shifted - 1000000) + sin(_n * 2.1)",
+        "gen c = 5",
+        "ivregress 2sls y (e = z) shifted c, robust",
+        "global b_shifted = _b[shifted]",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    let b_shifted: f64 = it.globals.get("b_shifted").unwrap().parse().unwrap();
+    assert!((b_shifted - 0.5).abs() < 0.25, "shifted dropped or wrong: {b_shifted}");
+    // Constant `c` must have been omitted from e(exogr) while `shifted` was kept.
+    assert_eq!(it.e_results.get("exogr"), Some(&Cell::String("shifted".to_string())));
+
+    // 2. Quadratic calendar-year trend: year in 1985..2000 and year2 = year^2 must both survive.
+    for cmd in [
+        "clear",
+        "set obs 16",
+        "gen double yr = 1984 + _n",
+        "gen double yr2 = yr^2",
+        "gen z = sin(_n)",
+        "gen e = z + cos(_n * 1.7)",
+        "gen y = 1.5 * e + 0.2 * (yr - 1992)^2 + sin(_n * 2.3)",
+        "ivregress 2sls y (e = z) yr yr2, robust",
+        "global b_yr2 = _b[yr2]",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    let b_yr2: f64 = it.globals.get("b_yr2").unwrap().parse().unwrap();
+    assert!(b_yr2.is_finite() && b_yr2.abs() > 0.05, "yr2 falsely dropped: {b_yr2}");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn url_import_abbreviations_unquoted_and_copy_safety() {
+    let target = temp_dir("url-copy-safe");
+    let mut it = classroom_interpreter(target.clone());
+    it.options.sandbox = true;
+    // Unquoted URL + `, clear` / `,clear` and `delim`/`exce` abbreviations must hit URL staging.
+    for cmd in [
+        "import delim https://example.org/a.csv, clear",
+        "import delim https://example.org/a.csv,clear",
+        "import exce https://example.org/a.xlsx, clear",
+    ] {
+        let err = it.exec_command(cmd, true).unwrap_err();
+        assert!(err.contains("sandbox"), "{cmd}: {err}");
+    }
+    // Dangling symlink must trigger r(602) on copy without `replace`.
+    #[cfg(unix)]
+    {
+        let link = target.join("dangling.csv");
+        std::os::unix::fs::symlink(target.join("nonexistent.csv"), &link).unwrap();
+        let err = it
+            .exec_command("copy \"https://example.org/a.csv\" \"dangling.csv\"", true)
+            .unwrap_err();
+        assert!(err.contains("already exists"), "dangling symlink check failed: {err}");
+    }
+    // Failed download must not clobber an existing file even with `, replace`.
+    it.options.sandbox = false;
+    let existing = target.join("keep.csv");
+    fs::write(&existing, "keep-me\n").unwrap();
+    let _ = it.exec_command("copy \"http://127.0.0.1:1/missing.csv\" \"keep.csv\", replace", true);
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "keep-me\n");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn matrix_accum_string_zero_fweight_and_empty_subset_checks() {
+    let target = temp_dir("accum-edge2");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 4",
+        "gen x = _n",
+        "gen str4 sw = \"a\"",
+        "gen w0 = cond(_n == 1, 0, 1)",
+        "gen wf = 1.5",
+    ] {
+        it.exec_command(cmd, true).unwrap();
+    }
+    // String weight variable must error with r(109), not silently return empty matrix.
+    let err = it.exec_command("matrix accum A = x [aw = sw], nocons", true).unwrap_err();
+    assert!(err.contains("type mismatch"), "{err}");
+    // Invalid weight expression must error even when 0 rows match `if 0`.
+    assert!(it.exec_command("matrix accum A = x [aw = no_such_var] if 0, nocons", true).is_err());
+    assert!(it.exec_command("matrix accum A = x [iw = 1 +] if 0, nocons", true).is_err());
+    // Zero aweight drops the row from r(N), whereas iweight retains it.
+    it.exec_command("matrix accum A0 = x [aw = w0], nocons", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(3.0)));
+    it.exec_command("matrix accum I0 = x [iw = w0], nocons", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(4.0)));
+    // Non-integer fweight raises r(401).
+    let err = it.exec_command("matrix accum F0 = x [fw = wf], nocons", true).unwrap_err();
+    assert!(err.contains("noninteger"), "{err}");
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
+    let target = temp_dir("xi-rowpctile-if");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 10",
+        "gen g = mod(_n, 2)",
+        "gen x = _n",
+        "gen x2 = _n * 2",
+        "gen x3 = _n * 3",
+        "gen d = mod(_n, 3)",
+        "gen t = _n",
+        "gen y = g + x + sin(_n)",
+        "gen IF = _n",
+    ] {
+        it.exec_command(cmd, true).unwrap();
+    }
+    // xi: with outer prefix having comma + mixed Stata 11+ ## factor notation.
+    it.exec_command("xi: by g, sort: reg y i.x", true).unwrap();
+    it.exec_command("xi: reg y i.g##c.x", true).unwrap();
+    // egen rowpctile() and rowmedian() (`by g, sort:` above sorted row 1 to g==0, x=2)
+    it.exec_command("egen rm = rowmedian(x x2 x3)", true).unwrap();
+    it.exec_command("egen rp = rowpctile(x x2 x3), p(50)", true).unwrap();
+    it.exec_command("global rm1 = rm[1]", true).unwrap();
+    it.exec_command("global rp1 = rp[1]", true).unwrap();
+    assert_eq!(it.globals.get("rm1").map(String::as_str), Some("4"));
+    assert_eq!(it.globals.get("rp1").map(String::as_str), Some("4"));
+    // stset failure() empty varname errors, fa() abbreviation and comma numlist work.
+    assert!(it.exec_command("stset t, failure(=1)", true).is_err());
+    assert!(it.exec_command("stset t, failure()", true).is_err());
+    it.exec_command("stset t, fa(d==1,2)", true).unwrap();
+    // Uppercase IF must resolve as a variable name, not an `if` qualifier.
+    it.exec_command("summarize IF", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(10.0)));
+    fs::remove_dir_all(&target).ok();
+}

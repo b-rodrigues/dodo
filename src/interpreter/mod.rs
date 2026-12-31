@@ -3018,17 +3018,23 @@ impl Interpreter {
                 if Self::is_url(&args[0]) {
                     let mut dst = self.resolve_path(&args[1])?;
                     if dst.is_dir() {
-                        let seg = args[0]
-                            .split(['?', '#'])
-                            .next()
-                            .unwrap_or(&args[0])
-                            .rsplit('/')
-                            .next()
-                            .filter(|s| !s.is_empty())
+                        let path_part = args[0].split(['?', '#']).next().unwrap_or(&args[0]);
+                        let after_scheme = path_part
+                            .split_once("://")
+                            .map(|(_, rest)| rest)
+                            .unwrap_or(path_part);
+                        let raw_seg = after_scheme
+                            .split_once('/')
+                            .map(|(_, p)| p.rsplit('/').next().unwrap_or(""))
+                            .unwrap_or("");
+                        let seg = Path::new(raw_seg)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
                             .unwrap_or("download");
-                        dst = dst.join(seg);
+                        dst = self.confine_to_sandbox(dst.join(seg), &args[1])?;
                     }
-                    if dst.exists() && !replace {
+                    if fs::symlink_metadata(&dst).is_ok() && !replace {
                         return Err(rc_err(602, format!("file {} already exists", dst.display())));
                     }
                     self.download_url(&args[0], &dst)?;
@@ -7298,6 +7304,10 @@ impl Interpreter {
                 candidate = slash_cand;
             }
         }
+        self.confine_to_sandbox(candidate, raw)
+    }
+
+    fn confine_to_sandbox(&self, candidate: PathBuf, raw: &str) -> Result<PathBuf, String> {
         if !self.options.sandbox {
             return Ok(candidate);
         }

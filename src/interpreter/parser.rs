@@ -1728,8 +1728,7 @@ fn parse_numlist_mode(
         }
     }
     let mut values = Vec::new();
-    for token in norm.split_whitespace() {
-        let token = token.trim_matches(',');
+    for token in norm.split(|c: char| c.is_whitespace() || c == ',') {
         if token.is_empty() {
             continue;
         }
@@ -2602,14 +2601,13 @@ pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), Strin
                 }
             }
             let word = &text[start..index];
-            // Stata accepts `if(cond)`, `if!(cond)` and `if~(cond)` with no space after `if`.
+            // Stata keywords `if` and `in` are strictly lowercase; Stata also accepts
+            // `if(cond)`, `if!(cond)` and `if~(cond)` with no space after `if`.
             let followed_ok = index == bytes.len()
                 || bytes[index].is_ascii_whitespace()
-                || (matches!(bytes[index], b'(' | b'!' | b'~') && word.eq_ignore_ascii_case("if"));
-            if followed_ok {
-                if word.eq_ignore_ascii_case("if") || word.eq_ignore_ascii_case("in") {
-                    words.push((start, index));
-                }
+                || (matches!(bytes[index], b'(' | b'!' | b'~') && word == "if");
+            if followed_ok && (word == "if" || word == "in") {
+                words.push((start, index));
             }
             continue;
         }

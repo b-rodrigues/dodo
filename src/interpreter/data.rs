@@ -705,6 +705,7 @@ impl Interpreter {
                 | "rowfirst"
                 | "rowlast"
                 | "rowmedian"
+                | "rowpctile"
                 | "concat"
                 | "cut"
                 | "pc"
@@ -979,8 +980,11 @@ impl Interpreter {
         }
 
         let opts = parse_egen_options(options_text)?;
-        if opts.p.is_some() && !function.eq_ignore_ascii_case("pctile") {
-            return Err(rc_err(198, "option p() is only allowed with egen pctile()"));
+        if opts.p.is_some() && !matches!(function.as_str(), "pctile" | "rowpctile") {
+            return Err(rc_err(
+                198,
+                "option p() is only allowed with egen pctile() or rowpctile()",
+            ));
         }
         let (trailing_rem, qualifiers) = if trailing.is_empty() {
             (String::new(), Qualifiers::default())
@@ -1075,6 +1079,29 @@ impl Interpreter {
                                 }
                             }
                         };
+                    }
+                }
+                "rowmedian" | "rowpctile" => {
+                    let columns = expand_varlist_columns(dataset, args)?;
+                    let p = if function == "rowmedian" {
+                        50.0
+                    } else {
+                        opts.p.unwrap_or(50.0)
+                    };
+                    for (row, slot) in values.iter_mut().enumerate() {
+                        if !mask[row] {
+                            continue;
+                        }
+                        let mut row_vals: Vec<f64> = columns
+                            .iter()
+                            .filter_map(|&c| dataset.rows[row][c].as_number())
+                            .collect();
+                        if row_vals.is_empty() {
+                            *slot = Cell::Missing;
+                        } else {
+                            row_vals.sort_by(|a, b| a.total_cmp(b));
+                            *slot = Cell::Number(stata_percentile(&row_vals, p));
+                        }
                     }
                 }
                 "tag" => {
@@ -8996,13 +9023,17 @@ impl Interpreter {
 
         let mut expand_tok = |tok: &str| -> Result<Option<Vec<String>>, String> {
             let lower = tok.to_ascii_lowercase();
+            // Leave Stata 11+ `#` / `##` factor terms untouched for the estimation command.
+            if tok.contains('#') || tok.contains('|') {
+                return Ok(None);
+            }
             if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
                 let ds = self
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 Ok(Some(expand_star(ds, tok)?))
-            } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+            } else if lower.starts_with("i.") {
                 let vname = &tok[2..];
                 let ds = self
                     .dataset
@@ -9015,11 +9046,27 @@ impl Interpreter {
         };
 
         if let Some(cmd_str) = prefix_cmd {
-            // Expand `i.var` and `i.v1*i.v2` tokens in `cmd_str` before executing it.
+            // Split after any outer prefixes (e.g. `xi: by g, sort: reg y i.x, robust`) so
+            // commas in outer prefixes are kept intact and only the target command is split.
+            let mut last_colon = None;
+            let mut off = 0usize;
+            while let Some(rel) = find_top_level_char(&cmd_str[off..], ':') {
+                last_colon = Some(off + rel);
+                off = off + rel + 1;
+            }
+            let (outer_prefix, target_cmd) = match last_colon {
+                Some(pos) => (&cmd_str[..=pos], cmd_str[pos + 1..].trim_start()),
+                None => ("", cmd_str),
+            };
+            // Expand `i.var` and `i.v1*i.v2` tokens in `target_cmd` before executing it.
             // Options after the top-level comma are never expanded, and quoted strings,
             // `[...]` clauses, delimiters `(`, `)`, `=`, and whitespace are preserved verbatim.
-            let (cmd_head, cmd_opts) = split_comma(cmd_str);
+            let (cmd_head, cmd_opts) = split_comma(target_cmd);
             let mut expanded = String::with_capacity(cmd_str.len() + 32);
+            expanded.push_str(outer_prefix);
+            if !outer_prefix.is_empty() && !outer_prefix.ends_with(char::is_whitespace) {
+                expanded.push(' ');
+            }
             let bytes = cmd_head.as_bytes();
             let mut i = 0usize;
             let mut in_quote = false;
