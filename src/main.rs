@@ -27,6 +27,7 @@ mod pkg;
 mod regression;
 mod repl;
 mod rng;
+mod xt;
 mod ts_models;
 
 use std::env;

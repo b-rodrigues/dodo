@@ -2022,30 +2022,70 @@ impl Interpreter {
                     } else {
                         println!("{name}[{},{}]", mat.rows, mat.cols);
                     }
-                    print!("{:>12}", "");
-                    for c in &mat.col_names {
-                        print!("{c:>12}");
-                    }
-                    println!();
-                    for r in 0..mat.rows {
-                        let rn = mat.row_names[r].as_str();
-                        let r_lbl = match mat.row_eqs.get(r).map(String::as_str) {
-                            Some(eq) if !eq.is_empty() && eq != "_" => format!("{eq}:{rn}"),
-                            _ => rn.to_string(),
-                        };
-                        print!("{r_lbl:>12}");
-                        let c_end = if is_sym { r + 1 } else { mat.cols };
-                        for c in 0..c_end {
-                            let v = mat.get(r, c);
-                            if crate::matrix::is_mat_missing(v) {
-                                print!("{:>12}", crate::mata::miss_str(v));
-                            } else if v.fract().abs() < 1e-12 && v.abs() < 1e12 {
-                                print!("{:>12}", v.round() as i64);
-                            } else {
-                                print!("{:>12}", coef_table::fmt_g(v, 10));
-                            }
+                    const MAX_COLS: usize = 6;
+                    if mat.cols <= MAX_COLS {
+                        print!("{:>12}", "");
+                        for c in &mat.col_names {
+                            print!("{c:>12}");
                         }
                         println!();
+                        for r in 0..mat.rows {
+                            let rn = mat.row_names[r].as_str();
+                            let r_lbl = match mat.row_eqs.get(r).map(String::as_str) {
+                                Some(eq) if !eq.is_empty() && eq != "_" => format!("{eq}:{rn}"),
+                                _ => rn.to_string(),
+                            };
+                            print!("{r_lbl:>12}");
+                            let c_end = if is_sym { r + 1 } else { mat.cols };
+                            for c in 0..c_end {
+                                let v = mat.get(r, c);
+                                if crate::matrix::is_mat_missing(v) {
+                                    print!("{:>12}", crate::mata::miss_str(v));
+                                } else if v.fract().abs() < 1e-12 && v.abs() < 1e12 {
+                                    print!("{:>12}", v.round() as i64);
+                                } else {
+                                    print!("{:>12}", coef_table::fmt_g(v, 10));
+                                }
+                            }
+                            println!();
+                        }
+                    } else {
+                        let mut start = 0;
+                        while start < mat.cols {
+                            let end = (start + MAX_COLS).min(mat.cols);
+                            if start > 0 {
+                                println!();
+                            }
+                            print!("{:>12}", "");
+                            for c in start..end {
+                                print!(" {:>11}", mat.col_names[c]);
+                            }
+                            println!();
+                            for r in 0..mat.rows {
+                                if is_sym && r < start {
+                                    continue;
+                                }
+                                let rn = mat.row_names[r].as_str();
+                                let r_lbl = match mat.row_eqs.get(r).map(String::as_str) {
+                                    Some(eq) if !eq.is_empty() && eq != "_" => format!("{eq}:{rn}"),
+                                    _ => rn.to_string(),
+                                };
+                                print!("{r_lbl:>12}");
+                                let c_end = if is_sym { (r + 1).min(end) } else { end };
+                                for c in start..c_end {
+                                    let v = mat.get(r, c);
+                                    if crate::matrix::is_mat_missing(v) {
+                                        print!("{:>12}", crate::mata::miss_str(v));
+                                    } else if v.fract().abs() < 1e-12 && v.abs() < 1e12 {
+                                        print!("{:>12}", v.round() as i64);
+                                    } else {
+                                        print!("{:>12}", coef_table::fmt_g(v, 10));
+                                    }
+                                }
+                                println!();
+                            }
+                            start = end;
+                        }
                     }
                 }
                 Ok(())
@@ -3326,6 +3366,7 @@ impl Interpreter {
                 self.last_arima = None;
                 self.last_arch = None;
                 self.last_erm = None;
+                self.clear_xt_est_state();
                 self.e_sample = None;
                 Ok(())
             }

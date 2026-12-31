@@ -160,6 +160,32 @@ jobs:
       - name: Run Stata Adaptive Designs manual example tests
         run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-adapt/runner.R'
 
+  manual-xt:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Download release binary
+        uses: actions/download-artifact@v4
+        with:
+          name: dodo-release
+          path: target/release
+      - name: Mark release binary executable
+        run: chmod +x target/release/dodo
+      - name: Cache Stata Press manual XT datasets
+        uses: actions/cache@v4
+        with:
+          path: tests/r/manual-xt/data
+          key: stata-press-r19-manual-xt-data-${{ hashFiles('tests/r/manual-xt/test-*.R', 'tests/r/manual-xt/helper-manual.R') }}
+          restore-keys: |
+            stata-press-r19-manual-xt-data-
+      - name: Run Stata Longitudinal/Panel Data manual example tests
+        run: nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r/manual-xt/runner.R'
+
   manual-lasso:
     needs: build-release
     runs-on: ubuntu-latest

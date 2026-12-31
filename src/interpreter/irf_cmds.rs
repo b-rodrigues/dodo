@@ -7,6 +7,8 @@ use crate::dsge::{compute_irfs, delta_method_vcov};
 use crate::interpreter::parser::{parse_paren_option, split_comma, split_names, split_option_tokens, split_word};
 use crate::regression::normal_inv_cdf;
 
+pub(super) type IrfGrid = Vec<Vec<Vec<(f64, f64)>>>;
+
 #[derive(Debug, Clone)]
 pub(super) struct FreqIrfSet {
     #[allow(dead_code)]
@@ -16,7 +18,10 @@ pub(super) struct FreqIrfSet {
     pub steps: usize,
     pub clevel: f64,
     /// `irf[imp_idx][resp_idx][step]` -> `(mean, se)`
-    pub irf: Vec<Vec<Vec<(f64, f64)>>>,
+    pub irf: IrfGrid,
+    pub oirf: Option<IrfGrid>,
+    pub cirf: Option<IrfGrid>,
+    pub coirf: Option<IrfGrid>,
 }
 
 fn ensure_irf_ext(raw: &str) -> String {
@@ -298,6 +303,52 @@ fn xml_esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+pub(in crate::interpreter) fn extract_top_level_paren_groups(s: &str) -> Result<Vec<&str>, String> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut in_quote = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_quote = !in_quote;
+            i += 1;
+            continue;
+        }
+        if !in_quote && b == b'(' {
+            let start = i + 1;
+            let mut depth = 1usize;
+            i += 1;
+            let mut found = None;
+            while i < bytes.len() {
+                let c = bytes[i];
+                if c == b'"' {
+                    in_quote = !in_quote;
+                } else if !in_quote {
+                    if c == b'(' {
+                        depth += 1;
+                    } else if c == b')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            let Some(end) = found else {
+                return Err(rc_err(198, "unbalanced parentheses in irf cgraph"));
+            };
+            out.push(&s[start..end]);
+            i = end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
 impl Interpreter {
     pub(super) fn exec_irf(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (sub_raw, after) = split_word(rest.trim());
@@ -308,11 +359,73 @@ impl Interpreter {
         };
         match sub.to_ascii_lowercase().as_str() {
             "set" => self.exec_irf_set(&after_owned, quiet),
-            "create" => self.exec_irf_create(&after_owned, quiet),
+            "create" => {
+                if self.last_xtvar.is_some()
+                    && matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
+                {
+                    self.exec_xt_irf_create(&after_owned, quiet)
+                } else {
+                    self.exec_irf_create(&after_owned, quiet)
+                }
+            }
             "table" => self.exec_irf_table(&after_owned, quiet),
             "ctable" => self.exec_irf_table(&after_owned, quiet),
-            "graph" => self.exec_irf_graph(&after_owned, quiet),
-            "cgraph" => self.exec_irf_graph(&after_owned, quiet),
+            "graph" => {
+                let want_xt = if !self.xt_irf_sets.is_empty() {
+                    let (_, o_raw) = split_comma(after_owned.trim());
+                    let req = split_option_tokens(o_raw)
+                        .into_iter()
+                        .find_map(|tok| parse_paren_option(&tok, &["irf"]));
+                    match req {
+                        Some(nm) => {
+                            let names = split_names(&nm);
+                            names.iter().any(|n| self.xt_irf_sets.contains_key(n))
+                                || self.irf_store.values().all(HashMap::is_empty)
+                        }
+                        None => {
+                            matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
+                                || self.irf_store.values().all(HashMap::is_empty)
+                        }
+                    }
+                } else {
+                    false
+                };
+                if want_xt {
+                    self.exec_xt_irf_graph(&after_owned)
+                } else {
+                    self.exec_irf_graph(&after_owned, quiet)
+                }
+            }
+            "cgraph" => {
+                let want_xt = if !self.xt_irf_sets.is_empty() {
+                    let (main_cg, _) = split_comma(after_owned.trim());
+                    let groups = extract_top_level_paren_groups(main_cg)?;
+                    let mut irf_names: Vec<&str> = Vec::new();
+                    for g in groups {
+                        let (spec_part, _) = split_comma(g);
+                        if let Some(first) = spec_part.split_whitespace().next() {
+                            irf_names.push(first);
+                        }
+                    }
+                    if !irf_names.is_empty() {
+                        let any_xt = irf_names.iter().any(|nm| self.xt_irf_sets.contains_key(*nm));
+                        let any_std = irf_names.iter().any(|nm| {
+                            self.irf_store.values().any(|b| b.contains_key(*nm))
+                        });
+                        any_xt || !any_std
+                    } else {
+                        matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar")
+                            || self.irf_store.values().all(HashMap::is_empty)
+                    }
+                } else {
+                    false
+                };
+                if want_xt {
+                    self.exec_xt_irf_cgraph(&after_owned)
+                } else {
+                    self.exec_irf_graph(&after_owned, quiet)
+                }
+            }
             "ograph" => self.exec_irf_ograph(&after_owned, quiet),
             "dir" => self.exec_irf_dir(quiet),
             "describe" | "des" | "d" => self.exec_irf_describe(&after_owned, quiet),
@@ -432,6 +545,9 @@ impl Interpreter {
             steps,
             clevel: level,
             irf: irf_3d,
+            oirf: None,
+            cirf: None,
+            coirf: None,
         };
         let bucket = self.irf_store.entry(key.clone()).or_default();
         if replace && !bucket.contains_key(&irf_name) && !quiet {
@@ -486,16 +602,20 @@ impl Interpreter {
         let names = split_names(rest);
         if let Some(ref key) = self.active_irf_key {
             if let Some(bucket) = self.irf_store.get_mut(key) {
-                for nm in names {
-                    bucket.remove(&nm);
+                for nm in &names {
+                    bucket.remove(nm);
                 }
             }
+        }
+        for nm in &names {
+            self.xt_irf_sets.remove(nm);
         }
         Ok(())
     }
 
     fn exec_irf_table(&self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (_, opts_raw) = split_comma(rest.trim());
+        let (stat_raw, opts_raw) = split_comma(rest.trim());
+        let stat = stat_raw.split_whitespace().next().unwrap_or("irf").to_ascii_lowercase();
         let mut irf_names = Vec::new();
         let mut impulses = Vec::new();
         let mut responses = Vec::new();
@@ -524,17 +644,23 @@ impl Interpreter {
         if !quiet {
             for nm in &irf_names {
                 let Some(iset) = bucket.get(nm) else { continue };
+                let series = match stat.as_str() {
+                    "oirf" => iset.oirf.as_ref().unwrap_or(&iset.irf),
+                    "cirf" => iset.cirf.as_ref().unwrap_or(&iset.irf),
+                    "coirf" => iset.coirf.as_ref().unwrap_or(&iset.irf),
+                    _ => &iset.irf,
+                };
                 let imps = if impulses.is_empty() { iset.impulses.clone() } else { impulses.clone() };
                 let resps = if responses.is_empty() { iset.responses.clone() } else { responses.clone() };
                 let z = -normal_inv_cdf((1.0 - iset.clevel / 100.0) / 2.0);
                 println!("Results from {nm}");
-                println!("  step        irf      Lower      Upper");
+                println!("  step  {:>9}      Lower      Upper", stat.as_str());
                 for imp in &imps {
                     let Some(ii) = iset.impulses.iter().position(|x| x == imp) else { continue };
                     for resp in &resps {
                         let Some(ri) = iset.responses.iter().position(|x| x == resp) else { continue };
                         println!("  impulse = {imp}, response = {resp}");
-                        for (s, &(m, se)) in iset.irf[ii][ri].iter().enumerate() {
+                        for (s, &(m, se)) in series[ii][ri].iter().enumerate() {
                             println!("  {:>4}  {:>9.5}  {:>9.5}  {:>9.5}", s, m, m - z * se, m + z * se);
                         }
                     }

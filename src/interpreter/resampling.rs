@@ -22,6 +22,7 @@ impl Interpreter {
         let mut do_bca = false;
         let mut fweights_varlist: Option<String> = None;
         let mut iweights_varlist: Option<String> = None;
+        let mut idcluster_var: Option<String> = None;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(&opt, &["reps", "rep", "r"]) {
                 reps = inner
@@ -37,6 +38,8 @@ impl Interpreter {
                 );
             } else if let Some(inner) = parse_paren_option(&opt, &["cluster", "cl"]) {
                 cluster_var = Some(inner);
+            } else if let Some(inner) = parse_paren_option(&opt, &["idcluster"]) {
+                idcluster_var = Some(inner.trim().to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["strata", "st"]) {
                 strata_var = Some(inner);
             } else if let Some(inner) = parse_paren_option(&opt, &["fweights", "fweight", "fw"]) {
@@ -56,7 +59,7 @@ impl Interpreter {
                 || opt.eq_ignore_ascii_case("nowarn")
                 || opt.eq_ignore_ascii_case("noheader")
                 || opt.eq_ignore_ascii_case("nolegend")
-                || parse_paren_option(&opt, &["level", "idcluster", "size"]).is_some()
+                || parse_paren_option(&opt, &["level", "size"]).is_some()
             {
                 // accepted
             } else {
@@ -70,14 +73,42 @@ impl Interpreter {
             .dataset
             .clone()
             .ok_or_else(|| "no data in memory".to_string())?;
+        let orig_panel_var = self.panel_var.clone();
+        let orig_time_var = self.time_var.clone();
         let n_orig = orig_ds.row_count();
         if n_orig < 2 {
             return Err("bootstrap requires at least 2 observations".to_string());
         }
 
+        // Pre-create sequential idcluster variable before initial command run if needed
+        if let (Some(ref cvar), Some(ref idc)) = (&cluster_var, &idcluster_var) {
+            if orig_ds.variable_index(idc).is_none() {
+                let ccol = orig_ds.column_index(cvar)?;
+                let mut cmap: std::collections::BTreeMap<crate::xt::PanelKey, i64> =
+                    std::collections::BTreeMap::new();
+                let mut id_cells = Vec::with_capacity(n_orig);
+                for row in &orig_ds.rows {
+                    if let Some(pk) = crate::xt::PanelKey::from_cell(&row[ccol]) {
+                        let next_id = (cmap.len() + 1) as i64;
+                        let cid = *cmap.entry(pk).or_insert(next_id);
+                        id_cells.push(Cell::Number(cid as f64));
+                    } else {
+                        id_cells.push(Cell::Missing);
+                    }
+                }
+                let mut init_ds = orig_ds.clone();
+                init_ds.add_variable(idc.clone(), VariableType::Long, id_cells)?;
+                self.dataset = Some(init_ds);
+            }
+        }
         // Run command once on original data to get observed statistics
-        self.exec_command(cmd, true)?;
+        let init_res = self.exec_command(cmd, true);
+        self.dataset = Some(orig_ds.clone());
+        self.panel_var = orig_panel_var.clone();
+        self.time_var = orig_time_var.clone();
+        init_res?;
         let orig_reg = self.last_regression.clone();
+        let orig_e_results = self.e_results.clone();
         let exp_trimmed = exp_str.trim();
         let exp_specs = if exp_trimmed.is_empty() || exp_trimmed == "_b" {
             Vec::new()
@@ -113,14 +144,14 @@ impl Interpreter {
         // Precompute cluster/strata index groups if requested
         let cluster_groups: Option<Vec<Vec<usize>>> = if let Some(ref cvar) = cluster_var {
             let ccol = orig_ds.column_index(cvar)?;
-            let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+            let mut map: std::collections::BTreeMap<crate::xt::PanelKey, Vec<usize>> =
+                std::collections::BTreeMap::new();
             for (r, row) in orig_ds.rows.iter().enumerate() {
-                let key = format!("{:?}", row[ccol]);
-                map.entry(key).or_default().push(r);
+                if let Some(pk) = crate::xt::PanelKey::from_cell(&row[ccol]) {
+                    map.entry(pk).or_default().push(r);
+                }
             }
-            let mut groups: Vec<Vec<usize>> = map.into_values().collect();
-            groups.sort_by_key(|g| g[0]);
-            Some(groups)
+            Some(map.into_values().collect())
         } else {
             None
         };
@@ -177,6 +208,7 @@ impl Interpreter {
                 self.exec_command(&weighted_cmd, true).is_ok()
             } else {
                 let mut boot_rows = Vec::with_capacity(n_orig);
+                let mut id_cells_opt: Option<Vec<Cell>> = None;
                 if let Some(ref fcols) = fw_cols {
                     let wcol = fcols[rep_idx];
                     for (r, row) in orig_ds.rows.iter().enumerate() {
@@ -187,10 +219,23 @@ impl Interpreter {
                     }
                 } else if let Some(ref groups) = cluster_groups {
                     let g_cnt = groups.len();
-                    for _ in 0..g_cnt {
-                        let g_idx = draw_idx(&self.rng_state, g_cnt);
-                        for &r in &groups[g_idx] {
-                            boot_rows.push(orig_ds.rows[r].clone());
+                    if idcluster_var.is_some() {
+                        let mut id_cells = Vec::with_capacity(n_orig);
+                        for draw_i in 0..g_cnt {
+                            let g_idx = draw_idx(&self.rng_state, g_cnt);
+                            let new_id = Cell::Number((draw_i + 1) as f64);
+                            for &r in &groups[g_idx] {
+                                boot_rows.push(orig_ds.rows[r].clone());
+                                id_cells.push(new_id.clone());
+                            }
+                        }
+                        id_cells_opt = Some(id_cells);
+                    } else {
+                        for _ in 0..g_cnt {
+                            let g_idx = draw_idx(&self.rng_state, g_cnt);
+                            for &r in &groups[g_idx] {
+                                boot_rows.push(orig_ds.rows[r].clone());
+                            }
                         }
                     }
                 } else if let Some(ref groups) = strata_groups {
@@ -209,6 +254,12 @@ impl Interpreter {
                 }
                 let mut boot_ds = orig_ds.clone();
                 boot_ds.rows = boot_rows;
+                if let (Some(ref idc), Some(id_cells)) = (&idcluster_var, id_cells_opt) {
+                    if boot_ds.variable_index(idc).is_some() {
+                        let _ = boot_ds.drop_variable(idc);
+                    }
+                    let _ = boot_ds.add_variable(idc.clone(), VariableType::Long, id_cells);
+                }
                 self.dataset = Some(boot_ds);
                 self.exec_command(cmd, true).is_ok()
             };
@@ -246,6 +297,8 @@ impl Interpreter {
 
         // Restore original dataset
         self.dataset = Some(orig_ds.clone());
+        self.panel_var = orig_panel_var.clone();
+        self.time_var = orig_time_var.clone();
         let n_reps = samples.len();
         if n_reps < 2 {
             return Err(format!("bootstrap failed: only {n_reps} successful replications"));
@@ -307,6 +360,8 @@ impl Interpreter {
                 }
             }
             self.dataset = Some(orig_ds.clone());
+            self.panel_var = orig_panel_var.clone();
+            self.time_var = orig_time_var.clone();
             if jk_vals.len() >= 2 {
                 let nj = jk_vals.len() as f64;
                 for j in 0..k {
@@ -426,7 +481,11 @@ impl Interpreter {
         }
 
         // Populate e() results, b_coefs, se_coefs, and last_regression
-        self.e_results.insert("N".to_string(), Cell::Number(n_orig as f64));
+        if exprs_opt.is_none() && orig_reg.is_some() {
+            self.e_results = orig_e_results;
+        }
+        let n_bs_obs = orig_reg.as_ref().map(|r| r.n_obs).unwrap_or(n_orig);
+        self.e_results.insert("N".to_string(), Cell::Number(n_bs_obs as f64));
         self.e_results.insert("N_reps".to_string(), Cell::Number(n_reps as f64));
         self.e_results.insert("reps".to_string(), Cell::Number(reps as f64));
         self.e_results.insert("vce".to_string(), Cell::String("bootstrap".to_string()));
@@ -486,6 +545,12 @@ impl Interpreter {
         } else {
             None
         };
+        if let Some(w) = wald_opt {
+            let df_m = orig_reg.as_ref().map(|r| r.df_m).unwrap_or(k) as f64;
+            self.e_results.insert("chi2".to_string(), Cell::Number(w));
+            self.e_results.insert("df_m".to_string(), Cell::Number(df_m));
+            self.e_results.insert("p".to_string(), Cell::Number(chi2_sf(w, df_m)));
+        }
         if let Some(mut reg) = orig_reg.clone() {
             if reg.coefs.len() == k && exprs_opt.is_none() {
                 reg.coefs = obs_vals.clone();
@@ -498,23 +563,75 @@ impl Interpreter {
 
         if !quiet {
             use super::coef_table::{fmt_g, fmt_int_commas, fmt_level};
-            println!("{:<48}Number of obs   = {:>9}", "Bootstrap results", fmt_int_commas(n_orig));
+            let is_xtlogit_fe = exprs_opt.is_none()
+                && (self.e_results.get("cmd").map(format_cell_for_display).as_deref() == Some("xtlogit")
+                    || self.e_results.get("cmd2").map(format_cell_for_display).as_deref() == Some("xtlogit"))
+                && self.e_results.get("model").map(format_cell_for_display).as_deref() == Some("fe");
+            let hdr_title = if is_xtlogit_fe {
+                "Conditional fixed-effects logistic regression"
+            } else {
+                "Bootstrap results"
+            };
+            println!("{hdr_title:<48}Number of obs   = {:>9}", fmt_int_commas(n_bs_obs));
             println!("{:<48}Replications    = {:>9}", "", n_reps);
+            if exprs_opt.is_none() {
+                if let (Some(Cell::String(ivar)), Some(ng)) = (
+                    self.e_results.get("ivar"),
+                    self.e_results.get("N_g").and_then(Cell::as_number),
+                ) {
+                    let gmin = self.e_results.get("g_min").and_then(Cell::as_number).unwrap_or(0.0);
+                    let gavg = self.e_results.get("g_avg").and_then(Cell::as_number).unwrap_or(0.0);
+                    let gmax = self.e_results.get("g_max").and_then(Cell::as_number).unwrap_or(0.0);
+                    let show_ivar = if ivar.starts_with("__xtbs_id_") {
+                        cluster_var.as_deref().unwrap_or(ivar.as_str())
+                    } else {
+                        ivar.as_str()
+                    };
+                    println!(
+                        "{:<48}Number of groups = {:>8}",
+                        format!("Group variable: {show_ivar}"),
+                        fmt_int_commas(ng.round() as usize)
+                    );
+                    println!("{:<48}Obs per group:", "");
+                    println!("{:<48}             min = {:>8}", "", gmin.round() as usize);
+                    println!("{:<48}             avg = {:>8.1}", "", gavg);
+                    println!("{:<48}             max = {:>8}", "", gmax.round() as usize);
+                }
+            }
             if let (Some(reg), Some(w)) = (&orig_reg, wald_opt) {
                 let wp = crate::regression::chi2_sf(w, reg.df_m as f64);
                 println!("{:<48}Wald chi2({})    = {:>9.2}", "", reg.df_m, w);
                 println!("{:<48}Prob > chi2     = {:>9.4}", "", wp);
+                if let Some(ll) = reg.ll {
+                    println!("Log likelihood = {ll:.5}");
+                }
                 if matches!(reg.kind, ModelKind::Ols) {
                     println!("{:<48}R-squared       = {:>9.4}", "", reg.r2);
                     println!("{:<48}Adj R-squared   = {:>9.4}", "", reg.r2_a);
                     println!("{:<48}Root MSE        = {:>9.4}", "", reg.rmse);
                 }
             }
+            if let (Some(ref cvar), Some(ref g)) = (&cluster_var, &cluster_groups) {
+                let show_cvar = if is_xtlogit_fe {
+                    self.e_results
+                        .get("ivar")
+                        .map(format_cell_for_display)
+                        .filter(|v| !v.starts_with("__xtbs_id_"))
+                        .unwrap_or_else(|| cvar.clone())
+                } else {
+                    cvar.clone()
+                };
+                println!(
+                    "                               (Replications based on {} clusters in {show_cvar})",
+                    g.len()
+                );
+            }
             println!("{}", "-".repeat(78));
             println!(
                 "{:>12}   {:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
                 "", "Observed", "Bootstrap", "z", "P>|z|", fmt_level(self.level)
             );
+            println!("{:>24} {:>10}", "", "Normal-based");
             println!("{}", "-".repeat(78));
             for (j, name) in names.iter().enumerate() {
                 let (b, se) = (obs_vals[j], se_bs[j]);

@@ -391,6 +391,9 @@ impl<'a> crate::mata::Host for MataHost<'a> {
         let bits = self.interp.rng_state.borrow_mut().next_u64();
         (bits >> 11) as f64 / ((1u64 << 53) as f64)
     }
+    fn uniform_int(&mut self, lo: i64, hi: i64) -> Option<f64> {
+        self.interp.rng_state.borrow_mut().uniform_int(lo, hi)
+    }
     fn rng_seed_get(&self) -> String {
         self.interp.rng_state.borrow().to_state_string()
     }

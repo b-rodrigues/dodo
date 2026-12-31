@@ -36,7 +36,7 @@ impl Interpreter {
         let (var_str, qualifiers) = split_qualifiers(main)?;
         let timevar = var_str.trim();
         if timevar.is_empty() {
-            return Err("stset requires a time variable".to_string());
+            return self.exec_stset_display(quiet);
         }
         let (st_col, d_col, t_col, t0_col, n_obs, n_fail, total_risk) = {
             let ds = self
@@ -129,6 +129,29 @@ impl Interpreter {
         ds.add_variable("_d".to_string(), VariableType::Byte, d_col)?;
         ds.add_variable("_t".to_string(), VariableType::Double, t_col)?;
         ds.add_variable("_t0".to_string(), VariableType::Double, t0_col)?;
+        for (cname, cval) in [
+            ("st_t", Some(timevar)),
+            ("st_bt", Some(timevar)),
+            ("st_d", fail_var.as_deref()),
+            ("st_bd", fail_var.as_deref()),
+            ("st_t0", enter_var.as_deref()),
+        ] {
+            ds.characteristics.retain(|c| {
+                !(matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && c.name() == cname)
+            });
+            if let Some(val) = cval {
+                if let Ok(ch) = crate::dataset::make_characteristic(
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                    cname,
+                    val,
+                ) {
+                    ds.characteristics.push(ch);
+                }
+            }
+        }
         if !quiet {
             println!("stset: {n_obs} observations, {n_fail} failures, total time at risk = {total_risk:.4}");
         }
