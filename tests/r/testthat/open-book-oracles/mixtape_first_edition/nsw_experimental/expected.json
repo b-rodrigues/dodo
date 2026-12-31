@@ -1,0 +1,19 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, nsw_experimental",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "ate": [
+        1794.3423818501024
+      ],
+      "mean0": [
+        4554.801120215196
+      ],
+      "mean1": [
+        6349.143502065298
+      ]
+    }
+  }
+}

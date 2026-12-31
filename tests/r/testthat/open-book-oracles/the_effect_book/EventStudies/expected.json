@@ -1,0 +1,22 @@
+{
+  "source": "Nick Huntington-Klein, The Effect, book code, EventStudies",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "m": {
+        "(Intercept)": -0.14593996968667763,
+        "t::1": 0.013558925555316709,
+        "t::2": -0.3630153067210893,
+        "t::3": -0.041350169018163185,
+        "t::4": 0.48793437042064064,
+        "t::6": 1.2014910027566212,
+        "t::7": -0.33898247990643515,
+        "t::8": 0.07028651541813541,
+        "t::9": -0.2516236573300932,
+        "t::10": 0.31561106213660517
+      }
+    }
+  }
+}

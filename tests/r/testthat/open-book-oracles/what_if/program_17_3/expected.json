@@ -1,0 +1,41 @@
+{
+  "source": "Hernan and Robins, Causal Inference: What If, companion Program 17.3",
+  "oracle": "numerical results from an actual R run of the chained companion programs; not Stata output",
+  "oracle_method": "ran R",
+  "results": {
+    "ipw_model": {
+      "nobs": 176764,
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 6.8969957602561296,
+          "se": 0.2207604496183013
+        },
+        "qsmk": {
+          "coef": 0.17938400529912396,
+          "se": 0.4398732095508136
+        },
+        "I(qsmk * time)": {
+          "coef": -0.018945457013325704,
+          "se": 0.016402641259109615
+        },
+        "I(qsmk * timesq)": {
+          "coef": 0.00021030157476930724,
+          "se": 0.00013519548533702036
+        },
+        "time": {
+          "coef": -0.018887453308993277,
+          "se": 0.0080527363946285326
+        },
+        "timesq": {
+          "coef": 0.00011811684958403156,
+          "se": 6.3991770796895675e-05
+        }
+      }
+    },
+    "sw_a": {
+      "mean": 0.99906522676044762,
+      "min": 0.33123581884808068,
+      "max": 4.2054318212596673
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb_5",
+  "oracle": "independent R computation of original.R models on lmb-data.dta; coefficients from lm_robust; clustered standard errors use se_type=\"stata\" because default CR2 did not finish; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Quadratic",
+  "results": {
+    "lm_1": {
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 33.547452891625554,
+          "se_stata_cluster": 0.70686972779845214
+        },
+        "lagdemocrat": {
+          "coef": 13.029681540957107,
+          "se_stata_cluster": 1.2684385773722051
+        },
+        "demvoteshare_c": {
+          "coef": 134.97650596874996,
+          "se_stata_cluster": 9.6343365761673532
+        },
+        "demvoteshare_sq": {
+          "coef": 212.12692831303576,
+          "se_stata_cluster": 22.394686281689356
+        },
+        "lagdemocrat:demvoteshare_c": {
+          "coef": 57.05469516616418,
+          "se_stata_cluster": 15.151784709698266
+        },
+        "lagdemocrat:demvoteshare_sq": {
+          "coef": -641.85088905403109,
+          "se_stata_cluster": 30.802408412085036
+        }
+      },
+      "nobs": 13577
+    },
+    "lm_2": {
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 15.606346532696524,
+          "se_stata_cluster": 0.57470611897169421
+        },
+        "democrat": {
+          "coef": 44.402289106559785,
+          "se_stata_cluster": 0.90862223858764846
+        },
+        "demvoteshare_c": {
+          "coef": -23.849603844804591,
+          "se_stata_cluster": 6.7109434794672547
+        },
+        "demvoteshare_sq": {
+          "coef": -41.729174044467584,
+          "se_stata_cluster": 14.671917234241343
+        },
+        "democrat:demvoteshare_c": {
+          "coef": 111.89627650193637,
+          "se_stata_cluster": 9.779382818840153
+        },
+        "democrat:demvoteshare_sq": {
+          "coef": -229.95436371574229,
+          "se_stata_cluster": 19.535768859125504
+        }
+      },
+      "nobs": 13577
+    },
+    "lm_3": {
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 0.32964678676260328,
+          "se_stata_cluster": 0.012553515246216236
+        },
+        "lagdemocrat": {
+          "coef": 0.32168368544894443,
+          "se_stata_cluster": 0.018191274668706455
+        },
+        "demvoteshare_c": {
+          "coef": 2.7983440684162,
+          "se_stata_cluster": 0.19285877828080614
+        },
+        "demvoteshare_sq": {
+          "coef": 4.2940140642268121,
+          "se_stata_cluster": 0.44724088577067511
+        },
+        "lagdemocrat:demvoteshare_c": {
+          "coef": 0.090940246173527084,
+          "se_stata_cluster": 0.23716110716885033
+        },
+        "lagdemocrat:demvoteshare_sq": {
+          "coef": -8.8043684127898327,
+          "se_stata_cluster": 0.50770028166996306
+        }
+      },
+      "nobs": 13577
+    }
+  }
+}

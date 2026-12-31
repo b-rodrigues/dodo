@@ -1,0 +1,16 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, thornton_ri",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "iterations": [
+        1000
+      ],
+      "p_value": [
+        0.001
+      ]
+    }
+  }
+}

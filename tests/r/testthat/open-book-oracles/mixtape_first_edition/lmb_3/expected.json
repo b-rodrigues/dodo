@@ -1,0 +1,104 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb_3",
+  "oracle": "independent R computation of the model in original.R using lmb-data.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Centered vote share",
+  "results": {
+    "lm_1": {
+      "class": "lm_robust",
+      "coefficients": {
+        "(Intercept)": {
+          "Estimate": 22.883447325004351,
+          "Std. Error": 0.44334150982438603,
+          "t value": 51.615846515407085,
+          "Pr(>|t|)": 0,
+          "CI Lower": 22.014345748408211,
+          "CI Upper": 23.752548901600491,
+          "DF": 6254.5982187189047
+        },
+        "lagdemocrat": {
+          "Estimate": 33.451184342410095,
+          "Std. Error": 0.84824363633732347,
+          "t value": 39.435821159650253,
+          "Pr(>|t|)": 4.501787946615115e-307,
+          "CI Lower": 31.788367203620197,
+          "CI Upper": 35.114001481199992,
+          "DF": 6936.1700775199597
+        },
+        "demvoteshare_c": {
+          "Estimate": -5.6255797293245271,
+          "Std. Error": 1.8982397528110457,
+          "t value": -2.9635770302427691,
+          "Pr(>|t|)": 0.0030563593301930069,
+          "CI Lower": -9.3470348728708412,
+          "CI Upper": -1.904124585778213,
+          "DF": 4626.4641993863543
+        }
+      }
+    },
+    "lm_2": {
+      "class": "lm_robust",
+      "coefficients": {
+        "(Intercept)": {
+          "Estimate": 11.034134347864114,
+          "Std. Error": 0.33630939996835707,
+          "t value": 32.809473505356387,
+          "Pr(>|t|)": 2.3837797215993394e-219,
+          "CI Lower": 10.374863033003622,
+          "CI Upper": 11.693405662724606,
+          "DF": 6819.949423800429
+        },
+        "democrat": {
+          "Estimate": 58.502355853443149,
+          "Std. Error": 0.65639082813503635,
+          "t value": 89.127320714797861,
+          "Pr(>|t|)": 0,
+          "CI Lower": 57.21567482126072,
+          "CI Upper": 59.789036885625578,
+          "DF": 8717.3586154556397
+        },
+        "demvoteshare_c": {
+          "Estimate": -48.937608261399795,
+          "Std. Error": 1.6415991460713519,
+          "t value": -29.810936718940475,
+          "Pr(>|t|)": 9.2617178278002756e-180,
+          "CI Lower": -52.155869645481665,
+          "CI Upper": -45.719346877317925,
+          "DF": 4954.654330768657
+        }
+      }
+    },
+    "lm_3": {
+      "class": "lm_robust",
+      "coefficients": {
+        "(Intercept)": {
+          "Estimate": 0.21166637609021549,
+          "Std. Error": 0.005274500850967377,
+          "t value": 40.130124550343858,
+          "Pr(>|t|)": 1.5117932683062074e-313,
+          "CI Lower": 0.20132654346964887,
+          "CI Upper": 0.22200620871078211,
+          "DF": 6254.5982187189047
+        },
+        "lagdemocrat": {
+          "Estimate": 0.55161149382578556,
+          "Std. Error": 0.010323953949749541,
+          "t value": 53.430255162961828,
+          "Pr(>|t|)": 0,
+          "CI Lower": 0.53137338435779491,
+          "CI Upper": 0.57184960329377621,
+          "DF": 6936.1700775199597
+        },
+        "demvoteshare_c": {
+          "Estimate": 0.77252476696453531,
+          "Std. Error": 0.018757729671621291,
+          "t value": 41.184342694377015,
+          "Pr(>|t|)": 3.7208534376173284e-316,
+          "CI Lower": 0.73575067166686137,
+          "CI Upper": 0.80929886226220926,
+          "DF": 4626.4641993863543
+        }
+      }
+    }
+  }
+}

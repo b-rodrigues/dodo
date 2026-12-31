@@ -1,0 +1,31 @@
+{
+  "source": "Causal Inference: The Remix, second edition, perfect_doctor",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "ate": [
+        0.5852722551066096
+      ],
+      "att": [
+        4.72249789552012
+      ],
+      "atu": [
+        -4.282041434157133
+      ],
+      "n": [
+        100000
+      ],
+      "sdo": [
+        0.2256526268632566
+      ],
+      "selection_bias": [
+        -4.496845268656863
+      ],
+      "share_treated": [
+        0.54054
+      ]
+    }
+  }
+}

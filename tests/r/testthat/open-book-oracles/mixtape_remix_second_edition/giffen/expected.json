@@ -1,0 +1,50 @@
+{
+  "source": "Causal Inference: The Remix, second edition, giffen",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "model_cal_share_06_08": {
+        "class": "fixest",
+        "coefficients": {
+          "pct_ch_sub_rice_arc": 0.6399406036641548,
+          "pct_ch_hh_pay": 0.02994201966310628,
+          "pct_ch_hh_nonwage": -0.05278692012323699,
+          "pct_ch_hh_people": 0.7870943175525973
+        },
+        "nobs": 513
+      },
+      "model_cal_share_gt_08": {
+        "class": "fixest",
+        "coefficients": {
+          "pct_ch_sub_rice_arc": -0.6443157526989647,
+          "pct_ch_hh_pay": 0.02375419332447211,
+          "pct_ch_hh_nonwage": -0.0734865198814008,
+          "pct_ch_hh_people": 1.1480945547549817
+        },
+        "nobs": 259
+      },
+      "model_cal_share_leq_08": {
+        "class": "fixest",
+        "coefficients": {
+          "pct_ch_sub_rice_arc": 0.4663523054447215,
+          "pct_ch_hh_pay": 0.046982016138569775,
+          "pct_ch_hh_nonwage": -0.03762930943061278,
+          "pct_ch_hh_people": 0.8253851025907876
+        },
+        "nobs": 997
+      },
+      "model_full": {
+        "class": "fixest",
+        "coefficients": {
+          "pct_ch_sub_rice_arc": 0.23539241804668223,
+          "pct_ch_hh_pay": 0.042699652773183626,
+          "pct_ch_hh_nonwage": -0.044364172499889096,
+          "pct_ch_hh_people": 0.88838589881642
+        },
+        "nobs": 1258
+      }
+    }
+  }
+}

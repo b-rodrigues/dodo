@@ -1,0 +1,58 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, synth_2",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "dataprep_out": {
+        "X1": [
+          17.222222010294598,
+          16485.777777777777,
+          22601.75,
+          2.4700000286102295,
+          14.21247911453247,
+          16.30466143290202,
+          7.703000545501709
+        ],
+        "Z1": [
+          14828,
+          15207,
+          15780,
+          16956,
+          19366,
+          22634,
+          23249,
+          27568,
+          29260
+        ],
+        "Y1plot": [
+          14828,
+          15207,
+          15780,
+          16956,
+          19366,
+          22634,
+          23249,
+          27568,
+          29260,
+          40451,
+          55602,
+          55810,
+          58393,
+          59709,
+          60785,
+          61861
+        ]
+      },
+      "synth_out": {
+        "loss.v": [
+          2015106.517486602
+        ],
+        "loss.w": [
+          0.004183695917006161
+        ]
+      }
+    }
+  }
+}

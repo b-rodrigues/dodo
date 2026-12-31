@@ -1,0 +1,139 @@
+{
+  "source": "Hernan and Robins, Causal Inference: What If, companion code, program_13_2",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "glm.obj": {
+        "class": "glm,lm",
+        "coefficients": {
+          "(Intercept)": 0.2499999999999998,
+          "A": 2.602402909493404e-16,
+          "L": 0.41666666666666685,
+          "A:L": -3.236828524569471e-16
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 0.2499999999999998,
+            "Std. Error": 0.2551551815399146,
+            "t value": 0.9797958971132695,
+            "Pr(>|t|)": 0.3417706861890454
+          },
+          "A": {
+            "Estimate": 2.602402909493404e-16,
+            "Std. Error": 0.36084391824351647,
+            "t value": 7.211990497612227e-16,
+            "Pr(>|t|)": 0.9999999999999994
+          },
+          "L": {
+            "Estimate": 0.41666666666666685,
+            "Std. Error": 0.3897559777889526,
+            "t value": 1.069044967649697,
+            "Pr(>|t|)": 0.30091325420832726
+          },
+          "A:L": {
+            "Estimate": -3.236828524569471e-16,
+            "Std. Error": 0.4959325297599205,
+            "t value": -6.526751786450488e-16,
+            "Pr(>|t|)": 0.9999999999999996
+          }
+        },
+        "nobs": 20
+      }
+    },
+    "numeric_objects": {
+      "A": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "interv": [
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "L": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "N": [
+        20
+      ],
+      "Y": [
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

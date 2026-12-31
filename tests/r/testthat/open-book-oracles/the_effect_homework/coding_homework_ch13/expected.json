@@ -1,0 +1,86 @@
+{
+  "source": "The Effect coding homework chapter 13",
+  "oracle": "independent R computation of the regressions specified in the assignment; no published solution code; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Assignment asks students to write the code. These values are computed from the stated specifications.",
+  "results": {
+    "m2_ols_NoYes_on_humid": {
+      "nobs": 1998,
+      "coefficients": {
+        "(Intercept)": {
+          "coef": -0.41611305803303161,
+          "se": 0.018432700908668154
+        },
+        "humid": {
+          "coef": 0.049758186888517922,
+          "se": 0.0010105433235921837
+        }
+      }
+    },
+    "humidity_summary": {
+      "min": 0.67138889431953397,
+      "q1": 10.008816385269174,
+      "median": 16.143251228332499,
+      "mean": 16.701331477568626,
+      "q3": 23.618362855911222,
+      "max": 30.266499710083,
+      "n_missing": 2
+    },
+    "m5_ols_NoYes_on_humid_temp": {
+      "nobs": 1998,
+      "coefficients": {
+        "(Intercept)": {
+          "coef": -0.40727171410525942,
+          "se": 0.019032819591369089
+        },
+        "humid": {
+          "coef": 0.052851216831438258,
+          "se": 0.0019549676239645204
+        },
+        "temp": {
+          "coef": -0.0032859341155287909,
+          "se": 0.0017782945809562546
+        }
+      }
+    },
+    "m6_logit": {
+      "nobs": 1998,
+      "coefficients": {
+        "(Intercept)": {
+          "coef": -6.5921856849949387,
+          "se": 0.30289765389112444
+        },
+        "humid": {
+          "coef": 0.30473629272436725,
+          "se": 0.019852166489819568
+        },
+        "temp": {
+          "coef": 0.039868205213667143,
+          "se": 0.019325345452609766
+        }
+      }
+    },
+    "m6_average_marginal_effects": {
+      "(Intercept)": -0.68639078114831731,
+      "humid": 0.031729716364547661,
+      "temp": 0.0041511525656625099
+    },
+    "m7_ols_humid_on_temp": {
+      "nobs": 1998,
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 2.3615234959863822,
+          "se": 0.21140511946796167
+        },
+        "temp": {
+          "coef": 0.77884949758387412,
+          "se": 0.010518086340596972
+        }
+      }
+    },
+    "m7_robust_se_HC1": {
+      "(Intercept)": 0.19591367051467282,
+      "temp": 0.011528889966013122
+    }
+  }
+}
