@@ -173,28 +173,37 @@ fn nb_re_pmf(k: usize, mu: f64, delta: f64) -> f64 {
 }
 
 fn parse_two_bounds(inner: &str, require_comma: bool) -> Result<(f64, f64), String> {
-    let toks: Vec<&str> = inner
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|t| !t.is_empty())
-        .collect();
+    let toks: Vec<&str> = inner.split(',').map(str::trim).collect();
     let bad = |t: &str| rc_err(198, format!("invalid bound '{t}'"));
+    let parse_num = |t: &str| -> Result<f64, String> {
+        match t.parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(v),
+            _ => Err(bad(t)),
+        }
+    };
     let parse_one = |t: &str, missing: f64| -> Result<f64, String> {
         if t == "." {
             Ok(missing)
         } else {
-            t.parse::<f64>().map_err(|_| bad(t))
+            parse_num(t)
         }
     };
     match toks.len() {
-        0 => Err(rc_err(198, "invalid bounds")),
         1 => {
             if require_comma {
                 return Err(rc_err(198, "two bounds required"));
             }
-            let n = toks[0].parse::<f64>().map_err(|_| bad(toks[0]))?;
+            let n = parse_num(toks[0])?;
             Ok((n, n))
         }
-        2 => Ok((parse_one(toks[0], f64::NEG_INFINITY)?, parse_one(toks[1], f64::INFINITY)?)),
+        2 => {
+            let a = parse_one(toks[0], f64::NEG_INFINITY)?;
+            let b = parse_one(toks[1], f64::INFINITY)?;
+            if require_comma && a > b {
+                return Err(rc_err(198, "lower bound must not exceed upper bound"));
+            }
+            Ok((a, b))
+        }
         _ => Err(rc_err(198, "too many arguments")),
     }
 }

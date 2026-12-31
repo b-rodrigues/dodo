@@ -3175,9 +3175,6 @@ impl Interpreter {
                     let gcol = ds.column_index(&meta.ivar)?;
                     let mut groups: HashMap<PanelKey, Vec<(usize, f64)>> = HashMap::new();
                     for r in 0..n {
-                        if !meta.sample_mask.get(r).copied().unwrap_or(false) {
-                            continue;
-                        }
                         if let (Some(pk), Some(xb)) =
                             (PanelKey::from_cell(&ds.rows[r][gcol]), eval_xb(r, !nooffset))
                         {
@@ -3206,7 +3203,7 @@ impl Interpreter {
                     let dcol = ds.column_index(&meta.depvar)?;
                     let mut groups: HashMap<PanelKey, Vec<(usize, bool, f64)>> = HashMap::new();
                     for r in 0..n {
-                        if !meta.sample_mask.get(r).copied().unwrap_or(false) {
+                        if !meta.sample_mask.is_empty() && !meta.sample_mask.get(r).copied().unwrap_or(false) {
                             continue;
                         }
                         if let (Some(pk), Some(yv), Some(xb)) = (
@@ -3696,6 +3693,20 @@ impl Interpreter {
                     collect_model_base_vars(ds, &meta.term_names)
                 } else {
                     split_names(dr)
+                        .into_iter()
+                        .map(|t| {
+                            let mut s = t.as_str();
+                            while let Some((pfx, rest)) = s.split_once('.') {
+                                let p = pfx.to_ascii_lowercase();
+                                if p == "i" || p == "c" || p == "o" || (p.starts_with("ib") && p[2..].chars().all(|ch| ch.is_ascii_digit())) {
+                                    s = rest;
+                                } else {
+                                    break;
+                                }
+                            }
+                            s.to_string()
+                        })
+                        .collect::<Vec<String>>()
                 };
                 let ctx_cells: Vec<(Vec<(usize, f64)>, String)> =
                     match (at_grid.is_empty(), ml_cells.is_empty()) {
@@ -3817,9 +3828,6 @@ impl Interpreter {
                 let mut specs: Vec<(String, usize, bool, f64, f64)> = Vec::new();
                 for vn in &req_vars {
                     let vc = ds.column_index(vn)?;
-                    if !meta.terms.iter().any(|t| term_uses_col(t, vc)) {
-                        continue;
-                    }
                     if var_is_factor_in_model(&meta.term_names, vn) {
                         has_factor = true;
                         let (base, non_base) =
@@ -3910,7 +3918,7 @@ impl Interpreter {
                     "Predicted probabilities, predict(pu0)".to_string()
                 };
                 self.store_and_print_margins(
-                    "Average marginal effects",
+                    if atm_ctx.is_some() { "Conditional marginal effects" } else { "Average marginal effects" },
                     if meta.vcetype.is_empty() { "OIM" } else { &meta.vcetype },
                     &expr,
                     Some(&wrt_names.join(" ")),

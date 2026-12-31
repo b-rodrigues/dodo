@@ -123,6 +123,29 @@ pub fn inv_normal_cdf(p: f64) -> f64 {
     }
 }
 
+/// Cholesky-based positive-definiteness test for a symmetric matrix.
+fn is_pos_def(m: &[Vec<f64>]) -> bool {
+    let n = m.len();
+    let mut l = vec![vec![0.0_f64; n]; n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut s = m[i][j];
+            for k in 0..j {
+                s -= l[i][k] * l[j][k];
+            }
+            if i == j {
+                if !(s > 1e-12) {
+                    return false;
+                }
+                l[i][i] = s.sqrt();
+            } else {
+                l[i][j] = s / l[j][j];
+            }
+        }
+    }
+    true
+}
+
 /// Invert a symmetric matrix with progressive ridge fallback if nearly singular.
 fn safe_invert_sym(m: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     if let Ok(inv) = invert_matrix(m) {
@@ -954,6 +977,12 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                             let sb = t_slot[grp[b]];
                             ri_mat[a][b] = r_mat[sa][sb];
                         }
+                    }
+                    if !is_pos_def(&ri_mat) {
+                        return Err(crate::errors::rc_err(
+                            459,
+                            "working correlation matrix not positive definite; convergence not achieved",
+                        ));
                     }
                     let rinv_r = match solve_linear_system(&ri_mat, &rg) {
                         Ok(v) => v,

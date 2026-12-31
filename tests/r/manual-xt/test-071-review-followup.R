@@ -111,7 +111,7 @@ assert _rc == 198
 
 xtreg y x, fe absorb(grp) nouitest
 assert missing(e(F_f))
-assert missing(e(sigma_u))
+assert !missing(e(sigma_u))
 '
   )
   expect_identical(res$status, 0L, info = res$output)

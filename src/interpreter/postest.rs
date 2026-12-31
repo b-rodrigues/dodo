@@ -19383,6 +19383,10 @@ impl Interpreter {
                 // Per Stata [R] estimates use: e(sample) is cleared when restoring from disk.
                 self.restore_eclass(snap);
                 self.e_sample = None;
+                self.clear_xt_sample_masks();
+                if let Some(ref mut lr) = self.last_regression {
+                    lr.sample_mask.clear();
+                }
                 if self.last_regression.is_none() {
                     self.last_regression = self
                         .active_lasso()

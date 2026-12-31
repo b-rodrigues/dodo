@@ -57,7 +57,7 @@ display "KV:bogus_rc=" _rc
   expect_equal(as.integer(res$kv$bogus_rc), 198L)
 })
 
-test_that("pr2: dkraay kernel-only uses Newey-West automatic lag and explicit lag honored", {
+test_that("pr2: dkraay lag selection variants", {
   res <- pr2_run_kv(
     '
 clear
@@ -68,15 +68,21 @@ xtset id t
 gen x = sin(_n * 1.3) + 0.1 * t
 gen y = id + 1.2 * x + cos(_n * 1.7)
 
-xtreg y L.x D.x, fe vce(dkraay bartlett)
-display "KV:lag_auto=" e(hac_lag)
-xtreg y L.x D.x, fe vce(dkraay bartlett 2)
+xtreg y L.x, fe vce(dkraay bartlett opt)
+display "KV:lag_opt=" e(hac_lag)
+xtreg y L.x, fe vce(dkraay bartlett)
+display "KV:lag_full=" e(hac_lag)
+xtreg y L.x, fe vce(dkraay bartlett 2)
 display "KV:lag_two=" e(hac_lag)
+xtreg y L.x, fe vce(dkraay opt)
+display "KV:lag_optonly=" e(hac_lag)
 '
   )
-  expect_gt(as.numeric(res$kv$lag_auto), 0)
-  expect_lt(as.numeric(res$kv$lag_auto), 18)
+  expect_gt(as.numeric(res$kv$lag_opt), 0)
+  expect_lt(as.numeric(res$kv$lag_opt), 17)
+  expect_equal(as.integer(res$kv$lag_full), 17L)
   expect_equal(as.integer(res$kv$lag_two), 2L)
+  expect_gt(as.numeric(res$kv$lag_optonly), 0)
 })
 
 test_that("pr2: xtivreg fd noconstant, xtfrontier cost te/replay/noconstant, tvd error", {

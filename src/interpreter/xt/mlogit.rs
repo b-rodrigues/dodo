@@ -161,7 +161,7 @@ fn build_r_table_ml(
         } else {
             f64::NAN
         };
-        let (est, se_o, lo, hi) = if eform {
+        let (est, se_o, lo, hi) = if eform && !names[j].starts_with("/") {
             let eb = b.exp();
             (eb, eb * se, (b - zcrit * se).exp(), (b + zcrit * se).exp())
         } else {
@@ -175,7 +175,7 @@ fn build_r_table_ml(
         data[5 * k + j] = hi;
         data[6 * k + j] = f64::NAN;
         data[7 * k + j] = zcrit;
-        data[8 * k + j] = if eform { 1.0 } else { 0.0 };
+        data[8 * k + j] = if eform && !names[j].starts_with("/") { 1.0 } else { 0.0 };
     }
     let mut m = StataMatrix::new(9, k, data);
     m.row_names = vec![
@@ -1689,7 +1689,7 @@ impl Interpreter {
                     if meta.cov == XtmlogitCov::Exchangeable {
                         let var = th[v_off].max(1e-12);
                         let lo = if r > 1 { -var / (r as f64 - 1.0) * (1.0 - 1e-9) } else { -var };
-                        let cv = th[v_off + 1].clamp(lo, var * (1.0 - 1e-9));
+                        let cv = th.get(v_off + 1).copied().unwrap_or(0.0).clamp(lo, var * (1.0 - 1e-9));
                         for i in 0..r {
                             for j in 0..r {
                                 sig[i][j] = if i == j { var } else { cv };
@@ -2126,11 +2126,104 @@ impl Interpreter {
         }
 
         if main_toks.len() > 1 {
-            let first = main_s.trim().to_string();
-            for tok in &main_toks {
-                let sub = rest.replacen(first.as_str(), tok, 1);
-                self.exec_xtmlogit_margins(&sub, quiet)?;
+            let at_sc = super::expand_at_clauses(ds, &opts.at_clauses)?;
+            let ctx_sc: Vec<(Vec<(usize, f64)>, String)> = if at_sc.is_empty() {
+                vec![(Vec::new(), String::new())]
+            } else {
+                at_sc
+            };
+            struct MlTok {
+                vcol: usize,
+                lvls: Vec<f64>,
+                contrast: bool,
             }
+            let mut toks: Vec<MlTok> = Vec::new();
+            let mut m_names: Vec<String> = Vec::new();
+            for tok in &main_toks {
+                let (contrast, mvar) = match tok.strip_prefix("r.").or_else(|| tok.strip_prefix("R.")) {
+                    Some(v) => (true, v.to_string()),
+                    None => (false, tok.clone()),
+                };
+                let vcol = ds.column_index(&mvar)?;
+                let mut lvls: Vec<f64> = rows
+                    .iter()
+                    .filter_map(|&row| ds.rows[row][vcol].as_number())
+                    .collect();
+                lvls.sort_by(|a, b| a.total_cmp(b));
+                lvls.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+                let lbls: Vec<String> = lvls
+                    .iter()
+                    .map(|&v| {
+                        value_label_text(ds, vcol, v).unwrap_or_else(|| {
+                            if (v - v.round()).abs() < 1e-9 {
+                                format!("{}", v.round() as i64)
+                            } else {
+                                format!("{v}")
+                            }
+                        })
+                    })
+                    .collect();
+                let contrast = contrast && lvls.len() >= 2 && ctx_sc.len() == 1;
+                for &oi in &target_outcomes {
+                    if contrast {
+                        for lbl in &lbls[1..] {
+                            m_names.push(format!("({lbl} vs {}) {}", lbls[0], oi + 1));
+                        }
+                    } else {
+                        for lbl in &lbls {
+                            for (si, (_, albl)) in ctx_sc.iter().enumerate() {
+                                if albl.is_empty() {
+                                    m_names.push(format!("{}#{lbl}", oi + 1));
+                                } else {
+                                    m_names.push(format!("{}._at#{}#{lbl}", si + 1, oi + 1));
+                                }
+                            }
+                        }
+                    }
+                }
+                toks.push(MlTok { vcol, lvls, contrast });
+            }
+            let eval_joint = |th: &[f64]| -> Vec<f64> {
+                let mut out = Vec::new();
+                for t in &toks {
+                    if t.contrast {
+                        let base = eval_avg_vec_ovs(th, &[(t.vcol, t.lvls[0])]);
+                        for oi_pos in 0..target_outcomes.len() {
+                            for lv in &t.lvls[1..] {
+                                let cur = eval_avg_vec_ovs(th, &[(t.vcol, *lv)]);
+                                out.push(cur[oi_pos] - base[oi_pos]);
+                            }
+                        }
+                    } else {
+                        let mut by_combo = Vec::new();
+                        for &lv in &t.lvls {
+                            for (ov_a, _) in &ctx_sc {
+                                let mut ov = ov_a.clone();
+                                ov.push((t.vcol, lv));
+                                by_combo.push(eval_avg_vec_ovs(th, &ov));
+                            }
+                        }
+                        for oi_pos in 0..target_outcomes.len() {
+                            for lvec in &by_combo {
+                                out.push(lvec[oi_pos]);
+                            }
+                        }
+                    }
+                }
+                out
+            };
+            let vals = eval_joint(&meta.theta_full);
+            let (v_out, ses) = compute_delta_v(&eval_joint, vals.len());
+            finalize_margins(
+                self,
+                m_names,
+                vals,
+                ses,
+                v_out,
+                "Predictive margins",
+                "Margin",
+                false,
+            );
             return Ok(true);
         }
 

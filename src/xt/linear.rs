@@ -938,6 +938,7 @@ pub struct XtregOutput {
     pub df_m: usize,
     pub df_r: usize,
     pub df_a: usize,
+    pub df_u: usize,
     pub rank: usize,
     pub r2: f64,
     pub r2_w: f64,
@@ -1079,6 +1080,7 @@ pub fn fit_xtreg_be_engine(
         df_m,
         df_r,
         df_a: 0,
+        df_u: 0,
         rank,
         r2: r2_b,
         r2_w,
@@ -1170,6 +1172,39 @@ fn are_factor_levels_nested(factor: &[usize], n_levels: usize, outer: &[PanelKey
         }
     }
     true
+}
+
+/// Numerator df for the F test of panel effects given one absorbed factor:
+/// n_g minus connected components of the panel-by-level bipartite graph.
+fn absorb_panel_df_u(panel_factor: &[usize], n_g: usize, factor: &[usize], levels: usize) -> usize {
+    let mut parent: Vec<usize> = (0..n_g + levels).collect();
+    fn find(p: &mut Vec<usize>, mut a: usize) -> usize {
+        while p[a] != a {
+            p[a] = p[p[a]];
+            a = p[a];
+        }
+        a
+    }
+    for i in 0..panel_factor.len() {
+        let a = find(&mut parent, panel_factor[i]);
+        let b = find(&mut parent, n_g + factor[i]);
+        if a != b {
+            parent[a] = b;
+        }
+    }
+    let mut roots = std::collections::HashSet::new();
+    let mut used = vec![false; n_g + levels];
+    for i in 0..panel_factor.len() {
+        used[panel_factor[i]] = true;
+        used[n_g + factor[i]] = true;
+    }
+    for v in 0..n_g + levels {
+        if used[v] {
+            let r = find(&mut parent, v);
+            roots.insert(r);
+        }
+    }
+    n_g.saturating_sub(roots.len())
 }
 
 pub fn fit_xtreg_fe_engine(
@@ -1419,7 +1454,7 @@ pub fn fit_xtreg_fe_engine(
 
     // Panel fixed effects u_i and corr(u_i, Xb)
     let (panel_u, absorbed_d, sigma_u, corr) = if let Some((ef, el)) = extra_factors {
-        if nouitest || nosigmau {
+        if nosigmau {
             (vec![0.0; n_g], Vec::new(), 0.0, 0.0)
         } else {
             let u_hat: Vec<f64> = (0..n)
@@ -1450,7 +1485,7 @@ pub fn fit_xtreg_fe_engine(
             (u_grp, d_obs, su, cr)
         }
     } else {
-        if nouitest || nosigmau {
+        if nosigmau {
             (vec![0.0; n_g], Vec::new(), 0.0, 0.0)
         } else {
             let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);
@@ -1458,8 +1493,12 @@ pub fn fit_xtreg_fe_engine(
         }
     };
     // Restricted RSS for F test that all u_i = 0, projecting [y, x] out of absorb() factors under H0.
+    let df_u_eff = match extra_factors {
+        Some((ef, el)) if ef.len() == 1 => absorb_panel_df_u(&panel_factor, n_g, &ef[0], el[0]),
+        _ => n_g.saturating_sub(1),
+    };
     let f_u_absorb_fixed = if !nouitest && extra_factors.is_some() {
-        let df_u = n_g.saturating_sub(1);
+        let df_u = df_u_eff;
         if df_u > 0 && rss > 0.0 && df_r_conv > 0 {
             let (ef, el) = extra_factors.unwrap();
             let active: Vec<usize> = kept_slope.iter().copied().filter(|&j| !omitted[j]).collect();
@@ -1613,6 +1652,7 @@ pub fn fit_xtreg_fe_engine(
         df_m,
         df_r,
         df_a,
+        df_u: df_u_eff,
         rank,
         r2: r2_w,
         r2_w,
@@ -1855,6 +1895,7 @@ pub fn fit_xtreg_re_engine(
         df_m,
         df_r: 0,
         df_a: 0,
+        df_u: 0,
         rank,
         r2: r2_o,
         r2_w,
@@ -2063,6 +2104,7 @@ pub fn fit_xtreg_cre_engine(
         df_m,
         df_r: 0,
         df_a: 0,
+        df_u: 0,
         rank,
         r2: r2_o,
         r2_w,
@@ -2402,6 +2444,7 @@ fn fit_xtreg_mle_core(
         df_m: k,
         df_r: 0,
         df_a: 0,
+        df_u: 0,
         rank: p_out,
         r2: r2_o,
         r2_w,

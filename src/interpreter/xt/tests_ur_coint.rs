@@ -25,7 +25,8 @@ fn parse_lag_spec(raw: &str, default_max: usize, allow_zero_ic: bool) -> Result<
     let pmax = toks[1]
         .parse::<usize>()
         .map_err(|_| rc_err(198, format!("invalid lags({raw})")))?;
-    if !allow_zero_ic && pmax == 0 {
+    let _ = allow_zero_ic;
+    if pmax == 0 {
         return Err(rc_err(198, format!("invalid lags({raw})")));
     }
     let _ = default_max;

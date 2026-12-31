@@ -1817,15 +1817,6 @@ fn ln_gamma_acc(a: f64) -> f64 {
     }
 }
 
-/// `gamma ln gamma - ln Gamma(gamma)` computed without cancellation for large `gamma`.
-fn gamma_const(g: f64) -> f64 {
-    if g >= 10.0 {
-        g + 0.5 * g.ln() - LN_SQRT_2PI - stirling_rem(g)
-    } else {
-        g * g.ln() - ln_gamma(g)
-    }
-}
-
 /// `w - expm1(w)`, accurate for small `|w|`.
 fn w_minus_expm1(w: f64) -> f64 {
     if w.abs() < 0.2 {
@@ -1884,13 +1875,25 @@ fn ln_pq_temme(a: f64, w: f64) -> (f64, f64) {
     let sa = a.sqrt();
     let zeta = eta * sa;
     let lpdf = normal_log_pdf(zeta);
-    // Q = Phi(-zeta) + R, P = Phi(zeta) - R with R = phi(zeta)/sqrt(a) * c
-    let lq = {
+    // Q = Phi(-zeta) + R, P = Phi(zeta) - R with R = phi(zeta)/sqrt(a) * c.
+    // For |zeta| > 25 the 1/u - 1/eta subtraction cancels catastrophically, so the
+    // dominant tail is evaluated with its asymptotic form instead.
+    let corr = |inv_u: f64| inv_u * inv_u + inv_u + 1.0 / 12.0;
+    let lq = if zeta > 25.0 {
+        let inv_u = 1.0 / u;
+        let rem = (1.0 - corr(inv_u) / a).max(1e-300);
+        lpdf - 0.5 * a.ln() - u.ln() + rem.ln()
+    } else {
         let lp = ln_phi(-zeta);
         let ratio = (lpdf - lp).exp() / sa * c;
         lp + (1.0 + ratio).max(1e-300).ln()
     };
-    let lpp = {
+    let lpp = if zeta < -25.0 {
+        let abs_u = (-u).max(1e-300);
+        let inv_u = 1.0 / u;
+        let rem = (1.0 - corr(inv_u) / a).max(1e-300);
+        lpdf - 0.5 * a.ln() - abs_u.ln() + rem.ln()
+    } else {
         let lp = ln_phi(zeta);
         let ratio = (lpdf - lp).exp() / sa * c;
         lp + (1.0 - ratio).max(1e-300).ln()
@@ -3053,5 +3056,85 @@ mod surv_gamma_tests {
             assert!(close(mean_num, mean_an, 1e-5), "kappa {kap}: {mean_num} vs {mean_an}");
         }
         assert!(surv_cond_mean_u0(SurvDist::Ggamma, true, 0.0, &[1.0, -1.0]).is_nan());
+    }
+}
+
+#[cfg(test)]
+mod temme_tail_tests {
+    use super::*;
+
+    fn ln_p_series(a: f64, w: f64) -> f64 {
+        let lnx = a.ln() + w;
+        let x = lnx.exp();
+        let (mut term, mut sum, mut ap) = (1.0_f64, 1.0_f64, a);
+        for _ in 0..5_000_000 {
+            ap += 1.0;
+            term *= x / ap;
+            sum += term;
+            if term < sum * 1e-17 {
+                break;
+            }
+        }
+        a * lnx - x - ln_gamma_acc(a + 1.0) + sum.ln()
+    }
+
+    fn ln_q_cf(a: f64, w: f64) -> f64 {
+        let lnx = a.ln() + w;
+        let x = lnx.exp();
+        let tiny = 1e-300;
+        let mut b = x + 1.0 - a;
+        let mut c = 1.0 / tiny;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..5_000_000 {
+            let an = -(i as f64) * (i as f64 - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < tiny {
+                d = tiny;
+            }
+            c = b + an / c;
+            if c.abs() < tiny {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-16 {
+                break;
+            }
+        }
+        a * lnx - x - ln_gamma_acc(a) + h.ln()
+    }
+
+    #[test]
+    fn temme_tail_matches_series_and_cf() {
+        for &a in &[1e4_f64, 1e5, 1e6] {
+            for &z in &[24.0_f64, 26.0, 30.0, 38.0, 50.0, 80.0] {
+                for sign in [1.0_f64, -1.0] {
+                    let target = sign * z;
+                    let zeta_of = |w: f64| {
+                        let u = w.exp_m1();
+                        (2.0 * (u - w)).sqrt() * u.signum() * a.sqrt()
+                    };
+                    let (mut lo, mut hi) = if sign > 0.0 { (0.0, 3.0) } else { (-3.0, 0.0) };
+                    for _ in 0..200 {
+                        let mid = 0.5 * (lo + hi);
+                        if zeta_of(mid) < target {
+                            lo = mid
+                        } else {
+                            hi = mid
+                        }
+                    }
+                    let w = 0.5 * (lo + hi);
+                    let (lpp, lq) = ln_pq_temme(a, w);
+                    let (got, r) = if sign > 0.0 { (lq, ln_q_cf(a, w)) } else { (lpp, ln_p_series(a, w)) };
+                    assert!(
+                        (got - r).abs() < 1e-7 * r.abs().max(1.0),
+                        "a={a} zeta={target} got={got} ref={r}"
+                    );
+                }
+            }
+        }
     }
 }

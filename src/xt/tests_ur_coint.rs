@@ -2311,6 +2311,9 @@ pub fn run_pedroni(
         let ua = ols_residuals(&xa, &ya);
         let ua_c = demean_vec(&ua);
         let sstar2_i = (dot(&ua_c, &ua_c) / (t_adf as f64)).max(1e-30);
+        if t_adf <= p_i + 1 {
+            return Err(crate::errors::rc_err(2001, "insufficient observations"));
+        }
         let (ya_p, ela_p) = if p_i > 0 {
             let w_lags: Vec<Vec<f64>> = (start_a..t_i)
                 .map(|t| (1..=p_i).map(|l| de[t - 1 - l]).collect())
