@@ -668,7 +668,43 @@ pub fn fit_nbreg_mle(
     full_names.push("/lnalpha".to_string());
 
     let alpha = theta_sub[k_act].exp();
-    let chi2 = (2.0 * (current_ll - ll_0)).max(0.0);
+    let chi2 = if !matches!(vce, VceMode::Oim | VceMode::Ols) {
+        let slope_idx: Vec<usize> = active_cols
+            .iter()
+            .enumerate()
+            .filter_map(|(ai, &orig_col)| {
+                if !noconstant && orig_col == p - 1 {
+                    None
+                } else {
+                    Some(ai)
+                }
+            })
+            .collect();
+        let df_s = slope_idx.len();
+        if df_s == 0 {
+            0.0
+        } else {
+            let mut vsub = vec![vec![0.0; df_s]; df_s];
+            for (a, &ia) in slope_idx.iter().enumerate() {
+                for (b, &ib) in slope_idx.iter().enumerate() {
+                    vsub[a][b] = vcov_sub[ia][ib];
+                }
+            }
+            if let Ok(vinv) = invert_matrix(&vsub) {
+                let mut q = 0.0;
+                for (a, &ia) in slope_idx.iter().enumerate() {
+                    for (b, &ib) in slope_idx.iter().enumerate() {
+                        q += theta_sub[ia] * vinv[a][b] * theta_sub[ib];
+                    }
+                }
+                q.max(0.0)
+            } else {
+                0.0
+            }
+        }
+    } else {
+        (2.0 * (current_ll - ll_0)).max(0.0)
+    };
     let r2_p = if ll_0.abs() > 0.0 {
         1.0 - current_ll / ll_0
     } else {
