@@ -633,6 +633,95 @@ impl IvDesign {
         })
     }
 
+
+    /// Drop included exogenous regressors and excluded instruments that are collinear with
+    /// the constant and the columns before them (Stata drops these instead of failing).
+    /// Returns the names that were dropped.
+    fn prune_collinear(&mut self, noconstant: bool) -> Vec<String> {
+        let n = self.est_rows.len();
+        let mut basis: Vec<Vec<f64>> = Vec::new();
+        let tol = 1e-10;
+        let try_add = |col: Vec<f64>, basis: &mut Vec<Vec<f64>>| -> bool {
+            let norm2: f64 = col.iter().map(|v| v * v).sum();
+            let mut r = col;
+            for b in basis.iter() {
+                let dot: f64 = r.iter().zip(b).map(|(x, y)| x * y).sum();
+                for (ri, bi) in r.iter_mut().zip(b) {
+                    *ri -= dot * bi;
+                }
+            }
+            let rn2: f64 = r.iter().map(|v| v * v).sum();
+            if norm2 <= 0.0 || rn2 <= tol * norm2 {
+                return false;
+            }
+            let s = rn2.sqrt();
+            for v in r.iter_mut() {
+                *v /= s;
+            }
+            basis.push(r);
+            true
+        };
+        if !noconstant {
+            let c = vec![1.0 / (n as f64).sqrt(); n];
+            basis.push(c);
+        }
+        let mut dropped = Vec::new();
+        let k1 = self.x1_nc.first().map_or(0, |r| r.len());
+        let k2 = self.x2.first().map_or(0, |r| r.len());
+        let mut keep1 = vec![true; k1];
+        for j in 0..k1 {
+            let col: Vec<f64> = self.x1_nc.iter().map(|r| r[j]).collect();
+            if !try_add(col, &mut basis) {
+                keep1[j] = false;
+                if let Some(nm) = self.exog_names.get(j) {
+                    dropped.push(nm.clone());
+                }
+            }
+        }
+        let mut keep2 = vec![true; k2];
+        for j in 0..k2 {
+            let col: Vec<f64> = self.x2.iter().map(|r| r[j]).collect();
+            if !try_add(col, &mut basis) {
+                keep2[j] = false;
+                if let Some(nm) = self.excl_names.get(j) {
+                    dropped.push(nm.clone());
+                }
+            }
+        }
+        if keep1.iter().all(|&k| k) && keep2.iter().all(|&k| k) {
+            return dropped;
+        }
+        let filter = |rows: &mut Vec<Vec<f64>>, keep: &[bool]| {
+            for r in rows.iter_mut() {
+                let mut idx = 0;
+                r.retain(|_| {
+                    let k = keep[idx];
+                    idx += 1;
+                    k
+                });
+            }
+        };
+        filter(&mut self.x1_nc, &keep1);
+        filter(&mut self.x2, &keep2);
+        let retain_vec = |v: &mut Vec<String>, keep: &[bool]| {
+            let mut idx = 0;
+            v.retain(|_| {
+                let k = keep.get(idx).copied().unwrap_or(true);
+                idx += 1;
+                k
+            });
+        };
+        retain_vec(&mut self.exog_names, &keep1);
+        retain_vec(&mut self.excl_names, &keep2);
+        let mut idx = 0;
+        self.exog_terms.retain(|_| {
+            let k = keep1.get(idx).copied().unwrap_or(true);
+            idx += 1;
+            k
+        });
+        dropped
+    }
+
     fn x_mat(&self, noconstant: bool) -> Vec<Vec<f64>> {
         self.y_endog
             .iter()
@@ -1505,7 +1594,7 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let base_mask = self.selected_mask(dataset, &qualifiers)?;
-            let d = IvDesign::build(
+            let mut d = IvDesign::build(
                 dataset,
                 &base_mask,
                 &spec.depvar,
@@ -1514,6 +1603,12 @@ impl Interpreter {
                 &spec.instr_tokens,
                 cluster_var,
             )?;
+            let dropped = d.prune_collinear(noconstant);
+            if !quiet {
+                for nm in &dropped {
+                    println!("note: {nm} omitted because of collinearity.");
+                }
+            }
             let xm = d.x_mat(noconstant);
             let x1m = d.x1_mat(noconstant);
             let zm = d.z_mat(noconstant);

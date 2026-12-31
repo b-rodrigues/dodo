@@ -1427,6 +1427,7 @@ pub(super) struct EgenOptions {
     pub(super) group: Option<usize>,
     pub(super) mean: Option<f64>,
     pub(super) std: Option<f64>,
+    pub(super) p: Option<f64>,
 }
 
 pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
@@ -1471,6 +1472,15 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
                 return Err(rc_err(198, format!("egen std({inner}) must be positive")));
             }
             opts.std = Some(s);
+        } else if let Some(inner) = parse_paren_option(&tok, &["p"]) {
+            let pv = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid egen p({inner})")))?;
+            if !(0.0..=100.0).contains(&pv) {
+                return Err(rc_err(198, format!("egen p({inner}) must be between 0 and 100")));
+            }
+            opts.p = Some(pv);
         } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
             opts.label = true;
             opts.lname = Some(inner.trim().to_string());
@@ -2591,7 +2601,11 @@ pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), Strin
                     break;
                 }
             }
-            let followed_ok = index == bytes.len() || bytes[index].is_ascii_whitespace();
+            let word_here = &text[start..index];
+            // Stata accepts `if(cond)` with no space after `if`.
+            let followed_ok = index == bytes.len()
+                || bytes[index].is_ascii_whitespace()
+                || (bytes[index] == b'(' && word_here.eq_ignore_ascii_case("if"));
             if followed_ok {
                 let word = &text[start..index];
                 if word.eq_ignore_ascii_case("if") || word.eq_ignore_ascii_case("in") {

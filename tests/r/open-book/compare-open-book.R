@@ -73,7 +73,9 @@ run_case <- function(case) {
   file.copy(list.files(src, full.names = TRUE, all.files = FALSE), wd, recursive = TRUE)
   if (file.exists(file.path(wd, "test_aligned_to_r.do"))) file.copy(file.path(wd, "test_aligned_to_r.do"), file.path(wd, "test.do"), overwrite = TRUE)
   tdo <- file.path(wd, "test.do")
-  writeLines(instrument(readLines(tdo, warn = FALSE)), tdo)
+  extra_ado <- Sys.getenv("DODO_EXTRA_ADOPATH")  # optional local-only dirs (e.g. community ado not shipped with Dodo)
+  pre <- if (nzchar(extra_ado)) sprintf('adopath + "%s"', strsplit(extra_ado, ":")[[1]]) else character()
+  writeLines(c(pre, instrument(readLines(tdo, warn = FALSE))), tdo)
   log <- file.path(out_dir, paste0(gsub("/", "__", case), ".log"))
   owd <- setwd(wd); on.exit(setwd(owd), add = TRUE)
   st <- system2(dodo, c("run", "test.do", "--no-color", "--no-profile", "--timeout-secs", "60",

@@ -1,45 +1,41 @@
-# Open-book oracles: findings and fixes needed for Dodo
+# Open-book oracles: findings and fixes for Dodo
 
-Generated from running all 189 `test.do` files with the release build of `dodo`
-(branch `xt-oracles`) and comparing coefficient vectors with the R oracles
-(`compare-open-book.R`). Oracles are R / independent computations, **not Stata output**.
+Generated from running all 189 `test.do` files with the release build of `dodo` (branch `xt-oracles`)
+and comparing coefficient vectors with the R oracles (`compare-open-book.R`). Oracles are R / independent
+computations, **not Stata output**.
 
 ## Status
-- 189 scripts run: **113 complete, 76 fail** (table at the end).
-- Of the oracle models Dodo can compare: **51 match R** (coefficients 1e-9..1e-6), **17 more match up
-  to a different base category** (verified as sums/differences), and 144 are leftovers from earlier
-  scripts in the same R session (not part of that case). Details: `baseline.csv`.
-- `what_if/program_12_6` and `lmb_6` were first reported as mismatches; both are **oracle-package
-  issues, not Dodo bugs** (see below). After the fix Dodo agrees with R.
+- Scripts: **119 of 189 complete, 70 fail** (was 113 / 76 before the fixes below; the `stset` fix adds at
+  least one more). Table of remaining failures at the end.
+- Oracle models Dodo can compare: **51 match R** (coefficients 1e-9..1e-6), **17 more match up to a different
+  base category** (verified as sums/differences of Dodo coefficients), 144 are leftovers from earlier scripts in
+  the same R session (not part of that case). See `baseline.csv`.
 
-## Dodo fixes needed (ordered by value)
-
-### 1. Likely real bugs (parsing / estimation)
-| Symptom | Cases | Notes |
+## Fixed in Dodo (this branch, with regression tests in `src/interpreter/tests.rs`)
+| Fix | Where | Cases that now run |
 |---|---|---|
-| `variable 'demvoteshare_c,' not found` — a comma glued to the last variable of an `xi: reg y i.a*b, opts` list is read as part of the name | `lmb`, `lmb_7`, `lmb_8` (and 10 scripts the validation bundle had to repair by inserting a space) | Stata accepts `b,` — tokenizer should split at the comma |
-| `variable 'if(interv' / 'if(qsmk==0' / 'death=1' not found` — `if(` with no space after `if` | `program_13_3`, `13_4`, `15_4`, `17_1`, `17_3`, `17_4` | Stata allows `if(cond)`; parser treats `if(cond` as a variable |
-| `singular matrix in estimation/test` where Stata drops collinear columns and continues | `bail` (both editions), `judge_fe` | Needs omitted-variable (collinearity) handling instead of erroring |
-| `unclosed if block` | `synth_3`, `synth_5` | Block parser issue; check the original do-file layout |
-| `egen option is not implemented: p(85)`, `egen function first()` | `moviestar` (both editions), `Simulation` | `egen pctile(x), p(#)` and `first()` are missing |
-| `matuse` unsupported in Mata block | `program_13_4` | |
-| `weights not yet supported in xtreg` | 3 cases (see table) | |
-| `variable '_sim_1'/'cem_weights'/'earnings' not found` | `independence`, `cem`, `ddd_equivalence` | Probably results of unsupported commands (`simulate`, `cem`) upstream; confirm |
+| `xi: reg y i.a*b, opts` — a comma glued to the last term was read as part of the variable name; options after the comma are no longer expanded | `exec_xi` | `lmb`-family scripts (`lmb_7`, `lmb_8`) |
+| `if(cond)` without a space after `if` | `split_qualifiers` | What If 17.3, 17.4 and others (13.3, 13.4, 15.4 progress further) |
+| `ivregress` now drops included regressors / excluded instruments that are collinear with the constant and earlier columns instead of failing with "singular matrix" | `IvDesign::prune_collinear` | `bail`, `judge_fe` get past the estimation (now stop at community `jive`) |
+| `egen y = pctile(x), p(#)` | `egen` options | both `moviestar` |
+| `stset t, failure(d=1)` (single `=`) | `exec_stset` | What If 17.1 (checked by test; script may stop later) |
 
-### 2. Missing commands / features
-`teffects nnmatch` and `teffects psmatch` (only ra/ipw/aipw exist), `rdrobust` and `rddensity` (commented out
-in the reduced scripts, so their oracles are not exercised), `synth` and friends (`synth_*` outputs
-missing), `csdid2`, `ddtiming`, `weakivtest`, `combin`, `extremes`, `numlabel`, `reganat`, `ssc`
-(install; expected to stay unsupported), `egen p()`/`first()`.
-
-### 3. Performance (still time out at 60 s on the release build)
-`dw`, `ipw`, `teffects_ipw`, `teffects_nn`, `confounder_multiple` (see table). Also 5 cases exceed 40 s on a
-debug build.
-
-### 4. Probably *not* Dodo bugs (script extraction noise)
-`command 33 / of / estimating / non-clustered / title(kolmogorov-smirnov is unrecognized`, `directory not found: /Users/…`,
-`variable yhat/dep_type already defined`, `option pre not allowed`: prose, comments or absolute paths
-captured in `test.do`. These need cleanup of the oracle package, not Dodo.
+## Still needed in Dodo
+### Likely real gaps
+| Item | Cases | Notes |
+|---|---|---|
+| `jive` (community, SJ st0108) runs only partly: needs StataCorp's internal `tsrevar` / `_find_tsops` (not shipped with Dodo) and then fails with `matrix index out of range` on the second call | `bail` (both editions), `judge_fe` | Downloaded locally to `~/.local/share/dodo-ado-extra/` (not in the repo or install). Use `DODO_EXTRA_ADOPATH` with the comparison script. Root cause of the matrix error not yet found |
+| Macro name with a trailing space inside quotes, `` `x ' `` — Dodo leaves it unexpanded; Stata (as used in `jive.ado`) treats it as expandable | `jive.ado` line 299 | Local copy was patched; verify real Stata behaviour before changing Dodo |
+| `mata matsave` / `mata matuse` | `program_13_3`, `13_4` | Official Mata utilities, not implemented |
+| `estat bootstrap` normal CI (`no ci_normal found`) | `program_15_4` | |
+| `weights not yet supported in xtreg` | 3 cases (table) | |
+| `teffects nnmatch` / `psmatch`, `egen first()`, `rdrobust`, `rddensity`, `synth`, `csdid2`, `ddtiming`, `weakivtest`, `combin`, `extremes`, `numlabel`, `reganat` | table | Community or unimplemented commands; `ssc` is expected to stay unsupported |
+| `DCdensity` | `lmb` | Community (McCrary) |
+### Performance (time out at 60 s on release)
+`dw`, `ipw`, `teffects_ipw`, `teffects_nn`, `confounder_multiple`.
+### Script extraction noise (not Dodo)
+Prose/comments captured as commands (`command 33 / of / estimating / non-clustered / title(kolmogorov-smirnov`), absolute
+`/Users/...` paths, `synth_3`/`synth_5` (the `synth` command line itself was lost in the reduced script, hence "unclosed if block").
 
 ## Oracle-package issues found while comparing (not Dodo bugs)
 | Case | Finding | Evidence |
@@ -59,19 +55,17 @@ captured in `test.do`. These need cleanup of the oracle package, not Dodo.
 Cluster/robust SEs differ from R's `lm_robust` (HC2/CR2) by ~1e-3 for the `lmb_*` cases; the `card` 2SLS SEs differ by
 ~0.1%. Worth confirming Dodo's `ivregress` small-sample convention against Stata.
 
-## All failing scripts (grouped by error)
+## All failing scripts (grouped by error; before the stset fix)
 | Error (normalised) | # | Cases |
 |---|---:|---|
-| Error : command X is unrecognized | 21 | mixtape_first_edition:baker<br>mixtape_first_edition:castle_5<br>mixtape_first_edition:cluster<br>mixtape_first_edition:cluster4b<br>mixtape_first_edition:ks<br>mixtape_first_edition:reganat<br>mixtape_first_edition:ri<br>mixtape_first_edition:synth_4<br>mixtape_first_edition:tea<br>mixtape_remix_second_edition:baker_cs<br>mixtape_remix_second_edition:cs_long<br>mixtape_remix_second_edition:fish<br>mixtape_remix_second_edition:ri<br>mixtape_remix_second_edition:synth_1<br>mixtape_remix_second_edition:synth_6<br>mixtape_remix_second_edition:titanic<br>mixtape_remix_second_edition:weakiv<br>openintro/01_intro_to_stata<br>what_if/program_14_1<br>what_if/program_15_2<br>what_if/program_17_5 |
-| Error : variable X not found | 11 | mixtape_first_edition:cem<br>mixtape_first_edition:independence<br>mixtape_first_edition:lmb<br>mixtape_first_edition:lmb_7<br>mixtape_first_edition:lmb_8<br>mixtape_remix_second_edition:ddd_equivalence<br>what_if/program_13_3<br>what_if/program_15_4<br>what_if/program_17_1<br>what_if/program_17_3<br>what_if/program_17_4 |
+| Error : command X is unrecognized | 25 | mixtape_first_edition:bail<br>mixtape_first_edition:baker<br>mixtape_first_edition:castle_5<br>mixtape_first_edition:cluster<br>mixtape_first_edition:cluster4b<br>mixtape_first_edition:judge_fe<br>mixtape_first_edition:ks<br>mixtape_first_edition:lmb<br>mixtape_first_edition:reganat<br>mixtape_first_edition:ri<br>mixtape_first_edition:synth_4<br>mixtape_first_edition:tea<br>mixtape_remix_second_edition:bail<br>mixtape_remix_second_edition:baker_cs<br>mixtape_remix_second_edition:cs_long<br>mixtape_remix_second_edition:fish<br>mixtape_remix_second_edition:ri<br>mixtape_remix_second_edition:synth_1<br>mixtape_remix_second_edition:synth_6<br>mixtape_remix_second_edition:titanic<br>mixtape_remix_second_edition:weakiv<br>openintro/01_intro_to_stata<br>what_if/program_14_1<br>what_if/program_15_2<br>what_if/program_17_5 |
 | Error: execution timed out (--timeout-secs exceeded) | 5 | mixtape_first_edition:dw<br>mixtape_first_edition:ipw<br>mixtape_first_edition:teffects_ipw<br>mixtape_first_edition:teffects_nn<br>mixtape_remix_second_edition:confounder_multiple |
+| Error : variable X not found | 4 | mixtape_first_edition:cem<br>mixtape_first_edition:independence<br>mixtape_remix_second_edition:ddd_equivalence<br>what_if/program_17_1 |
 | Error: teffects nnmatch is not implemented (supported: ra, ipw, aipw) | 4 | mixtape_remix_second_edition:matching_biasadj<br>mixtape_remix_second_edition:nnmatch1<br>mixtape_remix_second_edition:nnmatch2<br>the_effect_book/Matching |
 | Error : weights not yet supported in xtreg | 3 | mixtape_first_edition:castle_1<br>mixtape_first_edition:castle_2<br>mixtape_first_edition:castle_3 |
-| Error: singular matrix in estimation/test | 3 | mixtape_first_edition:bail<br>mixtape_first_edition:judge_fe<br>mixtape_remix_second_edition:bail |
 | Error : variable X already defined | 2 | mixtape_first_edition:rdd_simulate4<br>openintro/02_intro_to_data |
 | Error: <tmp>/../data/synth/placebo_bmprate.dta: file not found (output of an earlier script) | 2 | mixtape_first_edition:synth_7<br>mixtape_remix_second_edition:synth_7 |
 | Error: <tmp>/../data/synth/synth_bmprate.dta: file not found (output of an earlier script) | 2 | mixtape_first_edition:synth_2<br>mixtape_remix_second_edition:synth_2 |
-| Error: egen option is not implemented: p(85) | 2 | mixtape_first_edition:moviestar<br>mixtape_remix_second_edition:moviestar |
 | Error: no data in memory | 2 | mixtape_first_edition:castle_4<br>mixtape_first_edition:rdd_simulate3 |
 | Error: unclosed if block | 2 | mixtape_first_edition:synth_3<br>mixtape_first_edition:synth_5 |
 | Error : option pre not allowed | 1 | the_effect_book/PartialIdentification |
@@ -81,8 +75,10 @@ Cluster/robust SEs differ from R's `lm_robust` (HC2/CR2) by ~1e-3 for the `lmb_*
 | Error: <tmp>/./data/nhefs-wcens.dta: file not found (output of an earlier script) | 1 | what_if/program_14_2 |
 | Error: coefficient X not found | 1 | the_effect_book/DifferenceinDifference |
 | Error: egen function '…' is not implemented | 1 | the_effect_book/Simulation |
+| Error: estat bootstrap: no ci_normal found | 1 | what_if/program_15_4 |
 | Error: foreach/forvalues requires '…' on the same line: foreach x of varlist lnw age asq bmi hispanic black other asian schooling cohab married divorc | 1 | mixtape_first_edition:sasp |
 | Error: invalid set seed value '…' | 1 | openintro/04_probability |
+| Error: Mata: syntax error on line 1: unexpected Ident("matsave") | 1 | what_if/program_13_3 |
 | Error: Mata: syntax error on line 1: unexpected Ident("matuse") | 1 | what_if/program_13_4 |
 | Error: matrix X not found | 1 | mixtape_first_edition:synth_1 |
 | Error: syntax error: Stata requires '…' alone on a line and '…' on the next line: }) | 1 | openintro/05_sampling_distributions |

@@ -18,6 +18,14 @@ impl Interpreter {
                         .filter_map(|t| t.parse::<f64>().ok())
                         .collect();
                     fail_vals = Some(vals);
+                } else if let Some((v, rhs)) = inner.split_once('=') {
+                    // `failure(var=1)`: single `=` is accepted like `==`
+                    fail_var = Some(v.trim().to_string());
+                    let vals: Vec<f64> = rhs
+                        .split_whitespace()
+                        .filter_map(|t| t.parse::<f64>().ok())
+                        .collect();
+                    fail_vals = Some(vals);
                 } else {
                     fail_var = Some(inner.trim().to_string());
                 }

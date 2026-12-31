@@ -7741,3 +7741,83 @@ fn dangling_symlink_log_collision_returns_604() {
     .unwrap();
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn xi_term_followed_by_glued_comma_keeps_options() {
+    let target = temp_dir("xi-comma");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 40",
+        "gen g = mod(_n, 3)",
+        "gen x = _n / 10",
+        "gen y = x + g + sin(_n)",
+        "xi: reg y i.g*x, robust",
+        "xi: reg y i.g*x , robust",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn if_qualifier_without_space_before_parenthesis() {
+    let target = temp_dir("if-paren");
+    let mut it = classroom_interpreter(target.clone());
+    it.exec_command("clear", true).unwrap();
+    it.exec_command("set obs 10", true).unwrap();
+    it.exec_command("gen x = _n", true).unwrap();
+    it.exec_command("count if(x > 6)", true).unwrap();
+    it.exec_command("global nn = r(N)", true).unwrap();
+    assert_eq!(it.globals.get("nn").map(String::as_str), Some("4"));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn egen_pctile_with_p_option() {
+    let target = temp_dir("egen-pctile");
+    let mut it = classroom_interpreter(target.clone());
+    it.exec_command("clear", true).unwrap();
+    it.exec_command("set obs 10", true).unwrap();
+    it.exec_command("gen x = _n", true).unwrap();
+    it.exec_command("egen p80 = pctile(x), p(80)", true).unwrap();
+    it.exec_command("global v = p80[1]", true).unwrap();
+    // Stata: n*p/100 = 8 is an integer, so the average of the 8th and 9th values.
+    assert_eq!(it.globals.get("v").map(String::as_str), Some("8.5"));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn stset_failure_accepts_single_equals() {
+    let target = temp_dir("stset-eq");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 12",
+        "gen t = _n",
+        "gen d = mod(_n, 2)",
+        "stset t, failure(d=1)",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn ivregress_drops_collinear_instruments_instead_of_failing() {
+    let target = temp_dir("iv-collinear");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 60",
+        "gen z1 = sin(_n)",
+        "gen z2 = z1",
+        "gen w = cos(_n * 1.7)",
+        "gen e = z1 + w + sin(_n * 2.3)",
+        "gen y = 2 * e + w + cos(_n * 3.1)",
+        "ivregress 2sls y (e = z1 z2) w, robust",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    fs::remove_dir_all(&target).ok();
+}

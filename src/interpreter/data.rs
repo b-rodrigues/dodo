@@ -1428,7 +1428,7 @@ impl Interpreter {
                         }
                     }
                 }
-                "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" => {
+                "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" | "pctile" => {
                     if args.is_empty() {
                         return Err(format!("egen {function}() requires an argument"));
                     }
@@ -1473,6 +1473,15 @@ impl Interpreter {
                                         .sum::<f64>()
                                         / (group_values.len() - 1) as f64;
                                     Cell::Number(var.sqrt())
+                                }
+                            }
+                            "pctile" => {
+                                if group_values.is_empty() {
+                                    Cell::Missing
+                                } else {
+                                    let mut sorted = group_values.clone();
+                                    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                                    Cell::Number(stata_percentile(&sorted, opts.p.unwrap_or(50.0)))
                                 }
                             }
                             "median" => {
@@ -8984,8 +8993,11 @@ impl Interpreter {
 
         if let Some(cmd_str) = prefix_cmd {
             // Expand `i.var` and `i.v1*i.v2` tokens in `cmd_str` before executing it.
+            // Options after the top-level comma are never expanded; a comma glued to the last
+            // term (`i.a*b,`) must not become part of a variable name.
+            let (cmd_head, cmd_opts) = split_comma(cmd_str);
             let mut out_tokens = Vec::new();
-            for tok in cmd_str.split_whitespace() {
+            for tok in cmd_head.split_whitespace() {
                 let lower = tok.to_ascii_lowercase();
                 if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
                     let ds = self
@@ -9006,7 +9018,11 @@ impl Interpreter {
                     out_tokens.push(tok.to_string());
                 }
             }
-            let expanded = out_tokens.join(" ");
+            let mut expanded = out_tokens.join(" ");
+            if !cmd_opts.trim().is_empty() {
+                expanded.push_str(", ");
+                expanded.push_str(cmd_opts.trim());
+            }
             return self.exec_command_line(&expanded, quiet);
         }
 
