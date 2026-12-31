@@ -1082,6 +1082,12 @@ impl Interpreter {
                     }
                 }
                 "rowmedian" | "rowpctile" => {
+                    if !key_columns.is_empty() {
+                        return Err(rc_err(
+                            190,
+                            format!("egen {function}() may not be combined with by"),
+                        ));
+                    }
                     let columns = expand_varlist_columns(dataset, args)?;
                     if columns.is_empty() {
                         return Err(rc_err(100, format!("egen {function}() requires a variable list")));
@@ -9046,6 +9052,9 @@ impl Interpreter {
                 Ok(Some(expand_star(ds, tok)?))
             } else if lower.starts_with("i.") {
                 let vname = &tok[2..];
+                if vname.is_empty() {
+                    return Ok(None);
+                }
                 let ds = self
                     .dataset
                     .as_mut()

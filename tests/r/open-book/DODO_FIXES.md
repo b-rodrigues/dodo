@@ -17,7 +17,7 @@ computations, **not Stata output**.
 | `xi: reg y i.a*b, opts` — comma glued to last term no longer read into variable name; preserves delimiters `(`, `)`, `[...]`, `=`, and spaces inside quotes | `exec_xi` | `lmb`-family scripts (`lmb_7`, `lmb_8`) |
 | `if(cond)`, `if!(cond)`, and `if~(cond)` without a space after `if` | `split_qualifiers`, `strip_if_prefix` | What If 17.3, 17.4 and others (13.3, 13.4, 15.4 progress further) |
 | `ivregress` drops collinear exogenous, endogenous, and instrument columns via 2-pass Gram-Schmidt, re-checking `p > 0` and `r(481)` after pruning | `IvDesign::prune_collinear` | `bail`, `judge_fe` get past the estimation (now stop at community `jive`) |
-| `egen y = pctile(x), p(#)` — requires `0 < p < 100` and rejects `p()` on other `egen` functions | `egen` options | both `moviestar` |
+| `egen y = pctile(x), p(#)` and `rowpctile()` / `rowmedian()` — requires `0 < p < 100` and rejects `p()` on other `egen` functions (while preserving `concat(..., p(_))`) | `egen` options | both `moviestar` |
 | `matrix accum` keeps repeated variables, handles spaced ranges (`x1 - x3`), evaluates expression weights (`[iw = r^2]`), errors on invalid expressions, and rejects negative non-`iweight` weights (`r(402)`) | `exec_matrix_accum` | unblocked `jive.ado` |
 | `stset t, failure(d=1)` — validates `=`/`==` operators and parses a `numlist` | `exec_stset` | What If 17.1 (checked by test; script may stop later) |
 
@@ -30,10 +30,10 @@ computations, **not Stata output**.
 | `mata matsave` / `mata matuse` | `program_13_3`, `13_4` | Official Mata utilities, not implemented |
 | `estat bootstrap` normal CI (`no ci_normal found`) | `program_15_4` | |
 | `weights not yet supported in xtreg` | 3 cases (table) | |
-| `teffects nnmatch` / `psmatch`, `egen first()`, `rdrobust`, `rddensity`, `synth`, `csdid2`, `ddtiming`, `weakivtest`, `combin`, `extremes`, `numlabel`, `reganat` | table | Community or unimplemented commands; `ssc` is expected to stay unsupported |
+| `teffects nnmatch` / `psmatch`, `teffects ipw, osample(overlap)` (`overlap` var not created), `egen first()`, `rdrobust`, `rddensity`, `synth`, `csdid2`, `ddtiming`, `weakivtest`, `combin`, `extremes`, `numlabel`, `reganat` | table | Community or unimplemented commands; `ssc` is expected to stay unsupported |
 | `DCdensity` | `lmb` | Community (McCrary) |
 ### Performance (time out at 60 s on release)
-`dw`, `ipw`, `teffects_ipw`, `teffects_nn`, `confounder_multiple`.
+`dw`, `confounder_multiple`. (`ipw`, `teffects_ipw`, and `teffects_nn` previously timed out only because a dead `predecessor dw` block was prepended before `use nsw_mixtape.dta, clear`; with `dw` removed, `ipw` completes in ~1 s, `teffects_ipw` reaches `osample(overlap)`, and `teffects_nn` reaches `teffects psmatch`.)
 ### Script extraction noise (not Dodo)
 Prose/comments captured as commands (`command 33 / of / estimating / non-clustered / title(kolmogorov-smirnov`), absolute
 `/Users/...` paths, `synth_3`/`synth_5` (the `synth` command line itself was lost in the reduced script, hence "unclosed if block").

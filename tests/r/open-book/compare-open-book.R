@@ -61,7 +61,8 @@ instrument <- function(lines) {
     stmt_start <- i
     while (grepl("///\\s*$", lines[i]) && i < n) { i <- i + 1L }   # join continuations
     out <- c(out, lines[stmt_start:i])
-    t <- trimws(lines[stmt_start])
+    joined <- paste(sub("///.*$", "", lines[stmt_start:i]), collapse = " ")
+    t <- trimws(joined)
     is_comment <- !nzchar(t) || grepl("^(\\*|//)", t)
     if (!is_comment) {
       if (grepl("^program\\s+(define\\s+)?\\w", t) && !grepl("^program\\s+(dir|drop|list)\\b", t)) in_prog <- TRUE
@@ -313,6 +314,7 @@ cat("\nModel oracles by status:\n"); print(table(sub("^(PARTIAL|REPARAM|ABSENT|L
 bl_path <- file.path(root, "tests", "r", "open-book", "baseline.csv")
 cols <- c("case", "oracle", "status", "tier", "se")
 if (nzchar(Sys.getenv("OB_WRITE_BASELINE"))) {
+  if (!is.na(filter)) stop("refusing OB_WRITE_BASELINE=1 with a case filter; run unfiltered to update baseline.csv")
   b <- rep[, cols]; b$status <- sub(" \\(.*$", "", b$status); b$se <- ifelse(grepl("^unmatched", b$se), NA, b$se)
   write.csv(b, bl_path, row.names = FALSE); cat("baseline written\n")
 }

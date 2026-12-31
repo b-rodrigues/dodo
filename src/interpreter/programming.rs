@@ -2331,8 +2331,13 @@ impl Interpreter {
             mmat.set_col_names(&var_names);
             self.matrices.insert(mm, mmat);
         }
+        let r_n = if matches!(&weight, Some((WeightKind::FWeight | WeightKind::IWeight, _))) {
+            w_sum
+        } else {
+            n_obs as f64
+        };
         self.r_results
-            .insert("N".to_string(), Cell::Number(n_obs as f64));
+            .insert("N".to_string(), Cell::Number(r_n));
         Ok(())
     }
 

@@ -771,6 +771,26 @@ impl IvDesign {
         dropped
     }
 
+    fn prune_and_validate(&mut self, noconstant: bool, quiet: bool) -> Result<(), String> {
+        let dropped = self.prune_collinear(noconstant);
+        if !quiet {
+            for nm in &dropped {
+                println!("note: {nm} omitted because of collinearity.");
+            }
+        }
+        let p = self.endog_names.len();
+        if p == 0 {
+            return Err(rc_err(
+                498,
+                "all endogenous variables are collinear with exogenous variables",
+            ));
+        }
+        if self.excl_names.len() < p {
+            return Err(rc_err(481, "equation not identified; must have at least as many instruments not in the regression as there are instrumented variables"));
+        }
+        Ok(())
+    }
+
     fn x_mat(&self, noconstant: bool) -> Vec<Vec<f64>> {
         self.y_endog
             .iter()
@@ -1652,12 +1672,7 @@ impl Interpreter {
                 &spec.instr_tokens,
                 cluster_var,
             )?;
-            let dropped = d.prune_collinear(noconstant);
-            if !quiet {
-                for nm in &dropped {
-                    println!("note: {nm} omitted because of collinearity.");
-                }
-            }
+            d.prune_and_validate(noconstant, quiet)?;
             let xm = d.x_mat(noconstant);
             let x1m = d.x1_mat(noconstant);
             let zm = d.z_mat(noconstant);
@@ -1667,17 +1682,7 @@ impl Interpreter {
         let n = design.est_rows.len();
         let k = x_mat[0].len();
         let kz = z_mat[0].len();
-        let p = design.endog_names.len();
         let c = usize::from(!noconstant);
-        if p == 0 {
-            return Err(rc_err(
-                498,
-                "all endogenous variables are collinear with exogenous variables",
-            ));
-        }
-        if design.excl_names.len() < p {
-            return Err(rc_err(481, "equation not identified; must have at least as many instruments not in the regression as there are instrumented variables"));
-        }
         if n <= k || n <= kz {
             return Err(rc_err(2001, "insufficient observations"));
         }
@@ -2882,12 +2887,7 @@ impl Interpreter {
                 &spec.instr_tokens,
                 cluster_var,
             )?;
-            let dropped = d.prune_collinear(false);
-            if !quiet {
-                for nm in &dropped {
-                    println!("note: {nm} omitted because of collinearity.");
-                }
-            }
+            d.prune_and_validate(false, quiet)?;
             let zm = d.x_mat(false); // [Y, X1, 1]
             let xm = d.z_mat(false); // [X1, X2, 1]
             (d, zm, xm)

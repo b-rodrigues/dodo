@@ -8095,11 +8095,17 @@ fn matrix_accum_string_zero_fweight_and_empty_subset_checks() {
     // Invalid weight expression must error even when 0 rows match `if 0`.
     assert!(it.exec_command("matrix accum A = x [aw = no_such_var] if 0, nocons", true).is_err());
     assert!(it.exec_command("matrix accum A = x [iw = 1 +] if 0, nocons", true).is_err());
-    // Zero aweight drops the row from r(N), whereas iweight retains it.
+    // Zero aweight drops the row from r(N); fweight and iweight report sum of weights in r(N).
     it.exec_command("matrix accum A0 = x [aw = w0], nocons", true).unwrap();
     assert_eq!(it.r_results.get("N"), Some(&Cell::Number(3.0)));
     it.exec_command("matrix accum I0 = x [iw = w0], nocons", true).unwrap();
-    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(4.0)));
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(3.0)));
+    it.exec_command("gen fw_int = _n", true).unwrap();
+    it.exec_command("matrix accum F_ok = x [fw = fw_int], nocons", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(10.0)));
+    it.exec_command("gen iw_neg = cond(_n == 4, -1, w0)", true).unwrap();
+    it.exec_command("matrix accum I_neg = x [iw = iw_neg], nocons", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(1.0)));
     // Non-integer fweight raises r(401).
     let err = it.exec_command("matrix accum F0 = x [fw = wf], nocons", true).unwrap_err();
     assert!(err.contains("noninteger"), "{err}");
@@ -8124,9 +8130,10 @@ fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
     ] {
         it.exec_command(cmd, true).unwrap();
     }
-    // xi: with outer prefix having comma + mixed Stata 11+ ## factor notation.
+    // xi: with outer prefix having comma + mixed Stata 11+ ## and i.(varlist) factor notation.
     it.exec_command("xi: by g, sort: reg y i.x", true).unwrap();
     it.exec_command("xi: reg y i.g##c.x", true).unwrap();
+    it.exec_command("xi: reg y i.(g)", true).unwrap();
     // egen rowpctile() and rowmedian() (`by g, sort:` above sorted row 1 to g==0, x=2)
     it.exec_command("egen rm = rowmedian(x x2 x3)", true).unwrap();
     it.exec_command("egen rp = rowpctile(x x2 x3), p(50)", true).unwrap();
@@ -8134,6 +8141,8 @@ fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
     it.exec_command("global rp1 = rp[1]", true).unwrap();
     assert_eq!(it.globals.get("rm1").map(String::as_str), Some("4"));
     assert_eq!(it.globals.get("rp1").map(String::as_str), Some("4"));
+    assert!(it.exec_command("by g: egen bad_by_rp = rowpctile(x x2), p(50)", true).is_err());
+    assert!(it.exec_command("egen bad_by_rm = rowmedian(x x2), by(g)", true).is_err());
     // stset failure() empty varname errors, fa() abbreviation and comma numlist work.
     assert!(it.exec_command("stset t, failure(=1)", true).is_err());
     assert!(it.exec_command("stset t, failure()", true).is_err());
@@ -8162,5 +8171,16 @@ fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
     assert!(it.exec_command("matrix accum A0 = x [aw = no_such_var], nocons", true).is_err());
     assert!(it.exec_command("matrix accum A0 = x [iw = 1 +], nocons", true).is_err());
     it.exec_command("matrix accum A0 = x [aw = x], nocons", true).unwrap();
+    // ivtobit must reject all-collinear endogenous regressors with r(498) via prune_and_validate.
+    it.exec_command("clear", true).unwrap();
+    it.exec_command("set obs 40", true).unwrap();
+    it.exec_command("gen w = sin(_n)", true).unwrap();
+    it.exec_command("gen z = cos(_n * 1.3)", true).unwrap();
+    it.exec_command("gen e = w", true).unwrap();
+    it.exec_command("gen y = max(0, w + cos(_n * 2.1))", true).unwrap();
+    let err = it
+        .exec_command("ivtobit y (e = z) w, ll(0)", true)
+        .unwrap_err();
+    assert!(err.contains("collinear"), "unexpected error: {err}");
     fs::remove_dir_all(&target).ok();
 }
