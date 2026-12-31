@@ -1,0 +1,23 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb_10",
+  "oracle": "independent R rddensity computation on lmb-data.dta, matching original.R; not Stata output",
+  "oracle_method": "computed independently",
+  "results": {
+    "rddensity": {
+      "N_left": [
+        13577
+      ],
+      "N_right": [
+        5480
+      ],
+      "t_jk": 0.36278386517607114,
+      "p_jk": 0.71676634567390896,
+      "h_left": [
+        0.081123633673199205
+      ],
+      "h_right": [
+        0.10310379197527408
+      ]
+    }
+  }
+}

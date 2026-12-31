@@ -69,7 +69,7 @@ fn brace_delta_mata(line: &str) -> i32 {
 pub(super) fn strip_if_prefix(s: &str) -> Option<&str> {
     let t = s.trim_start();
     if let Some(rest) = t.strip_prefix("if") {
-        if rest.starts_with('(') {
+        if rest.starts_with(['(', '!', '~']) {
             return Some(rest);
         }
         if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
@@ -1427,6 +1427,7 @@ pub(super) struct EgenOptions {
     pub(super) group: Option<usize>,
     pub(super) mean: Option<f64>,
     pub(super) std: Option<f64>,
+    pub(super) p: Option<f64>,
 }
 
 pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
@@ -1471,6 +1472,15 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
                 return Err(rc_err(198, format!("egen std({inner}) must be positive")));
             }
             opts.std = Some(s);
+        } else if let Some(inner) = parse_paren_option(&tok, &["p"]) {
+            let pv = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid egen p({inner})")))?;
+            if !(pv > 0.0 && pv < 100.0) {
+                return Err(rc_err(198, format!("egen p({inner}) must be strictly between 0 and 100")));
+            }
+            opts.p = Some(pv);
         } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
             opts.label = true;
             opts.lname = Some(inner.trim().to_string());
@@ -1718,8 +1728,7 @@ fn parse_numlist_mode(
         }
     }
     let mut values = Vec::new();
-    for token in norm.split_whitespace() {
-        let token = token.trim_matches(',');
+    for token in norm.split(|c: char| c.is_whitespace() || c == ',') {
         if token.is_empty() {
             continue;
         }
@@ -2591,12 +2600,14 @@ pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), Strin
                     break;
                 }
             }
-            let followed_ok = index == bytes.len() || bytes[index].is_ascii_whitespace();
-            if followed_ok {
-                let word = &text[start..index];
-                if word.eq_ignore_ascii_case("if") || word.eq_ignore_ascii_case("in") {
-                    words.push((start, index));
-                }
+            let word = &text[start..index];
+            // Stata keywords `if` and `in` are strictly lowercase; Stata also accepts
+            // `if(cond)`, `if!(cond)` and `if~(cond)` with no space after `if`.
+            let followed_ok = index == bytes.len()
+                || bytes[index].is_ascii_whitespace()
+                || (matches!(bytes[index], b'(' | b'!' | b'~') && word == "if");
+            if followed_ok && (word == "if" || word == "in") {
+                words.push((start, index));
             }
             continue;
         }

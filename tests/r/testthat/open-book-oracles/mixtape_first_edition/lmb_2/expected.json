@@ -1,0 +1,80 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb_2",
+  "oracle": "independent R computation of the model in original.R using lmb-data.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Full sample, clustered lm_robust",
+  "results": {
+    "lm_1": {
+      "class": "lm_robust",
+      "nobs": 13588,
+      "coefficients": {
+        "(Intercept)": {
+          "Estimate": 23.539456823902796,
+          "Std. Error": 0.3374618332343568,
+          "t value": 69.75442703636169,
+          "Pr(>|t|)": 0,
+          "CI Lower": 22.877902539406019,
+          "CI Upper": 24.201011108399573,
+          "DF": 5668.9999971133948
+        },
+        "lagdemocrat": {
+          "Estimate": 31.506280810772452,
+          "Std. Error": 0.48366688807493841,
+          "t value": 65.140454282847102,
+          "Pr(>|t|)": 0,
+          "CI Lower": 30.558217158882055,
+          "CI Upper": 32.454344462662846,
+          "DF": 12211.255726274707
+        }
+      }
+    },
+    "lm_2": {
+      "class": "lm_robust",
+      "nobs": 13588,
+      "coefficients": {
+        "(Intercept)": {
+          "Estimate": 17.575598589492614,
+          "Std. Error": 0.26255054616256418,
+          "t value": 66.941771199402794,
+          "Pr(>|t|)": 0,
+          "CI Lower": 17.060895272322551,
+          "CI Upper": 18.090301906662678,
+          "DF": 5479.0000031959717
+        },
+        "democrat": {
+          "Estimate": 40.762658750476511,
+          "Std. Error": 0.4181662425685172,
+          "t value": 97.479553825527859,
+          "Pr(>|t|)": 0,
+          "CI Lower": 39.942983599000826,
+          "CI Upper": 41.582333901952197,
+          "DF": 11758.063451346088
+        }
+      }
+    },
+    "lm_3": {
+      "class": "lm_robust",
+      "nobs": 13588,
+      "coefficients": {
+        "(Intercept)": {
+          "Estimate": 0.1201058201058357,
+          "Std. Error": 0.004317616060556877,
+          "t value": 27.817623990018397,
+          "Pr(>|t|)": 9.3955651027444216e-160,
+          "CI Lower": 0.11164164098282994,
+          "CI Upper": 0.12856999922884146,
+          "DF": 5668.9999971133948
+        },
+        "lagdemocrat": {
+          "Estimate": 0.81788357115456778,
+          "Std. Error": 0.0050979107511994791,
+          "t value": 160.43505095928353,
+          "Pr(>|t|)": 0,
+          "CI Lower": 0.80789085922212589,
+          "CI Upper": 0.82787628308700967,
+          "DF": 12211.255726274707
+        }
+      }
+    }
+  }
+}

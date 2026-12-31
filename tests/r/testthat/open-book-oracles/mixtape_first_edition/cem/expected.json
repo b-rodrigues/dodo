@@ -1,0 +1,14 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, cem",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results from an actual R run of original.R after predecessor scripts; library(Zelig) was unused and skipped because Zelig is unavailable; not Stata output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "m_ate": {
+        "(Intercept)": 4098.650165419961,
+        "treat": 2759.926491407098
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "source": "Causal Inference: The Remix, second edition, nnmatch2",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "att_manual": [
+        1607.5
+      ],
+      "i": [
+        10
+      ],
+      "j": [
+        20
+      ],
+      "nearest_control_indices": [
+        14,
+        6,
+        9,
+        2,
+        8,
+        13,
+        17,
+        1,
+        3,
+        10
+      ]
+    }
+  }
+}

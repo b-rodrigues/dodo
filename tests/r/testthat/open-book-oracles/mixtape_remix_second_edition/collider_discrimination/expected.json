@@ -1,0 +1,37 @@
+{
+  "source": "Causal Inference: The Remix, second edition, collider_discrimination",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "lm_1": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 2.0233939103076155,
+          "female": -3.0662738080733503
+        },
+        "nobs": 10000
+      },
+      "lm_2": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 0.22247033121924442,
+          "female": 0.5865755925483853,
+          "occupation": 1.7964277569629767
+        },
+        "nobs": 10000
+      },
+      "lm_3": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 1.025274968911262,
+          "female": -1.0500356586604163,
+          "occupation": 0.9870752720827891,
+          "ability": 2.0334227593265872
+        },
+        "nobs": 10000
+      }
+    }
+  }
+}

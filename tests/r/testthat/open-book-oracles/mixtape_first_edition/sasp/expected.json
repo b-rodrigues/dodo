@@ -1,0 +1,810 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, sasp",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "model_fe": {
+        "class": "lm_robust",
+        "coefficients": {
+          "age": null,
+          "asq": null,
+          "bmi": null,
+          "hispanic": null,
+          "black": null,
+          "other": null,
+          "asian": null,
+          "schooling": null,
+          "cohab": null,
+          "married": null,
+          "divorced": null,
+          "separated": null,
+          "age_cl": 0.0023054024043302757,
+          "unsafe": 0.05103387366543253,
+          "llength": -0.43450639606389013,
+          "reg": -0.0373412147022484,
+          "asq_cl": -1.4701560375385174e-05,
+          "appearance_cl": 0.005634983855058884,
+          "provider_second": 0.1131372867731599,
+          "asian_cl": -0.009873356442730427,
+          "black_cl": 0.02650760814337682,
+          "hispanic_cl": -0.06208798807995776,
+          "othrace_cl": 0.14217112822036732,
+          "hot": 0.05247817455442677,
+          "massage_cl": -0.0010343762181833976
+        },
+        "coef_table": {
+          "age": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "asq": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "bmi": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "hispanic": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "black": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "other": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "asian": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "schooling": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "cohab": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "married": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "divorced": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "separated": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "age_cl": {
+            "Estimate": 0.0023054024043302757,
+            "Std. Error": 0.006393342641503065,
+            "t value": 0.3605942202072059,
+            "Pr(>|t|)": 0.7185032731585239,
+            "CI Lower": -0.01024535925369527,
+            "CI Upper": 0.014856164062355822,
+            "DF": 758
+          },
+          "unsafe": {
+            "Estimate": 0.05103387366543253,
+            "Std. Error": 0.029957261021613883,
+            "t value": 1.703556063707295,
+            "Pr(>|t|)": 0.08887394130192429,
+            "CI Lower": -0.007775181955766097,
+            "CI Upper": 0.10984292928663116,
+            "DF": 758
+          },
+          "llength": {
+            "Estimate": -0.43450639606389013,
+            "Std. Error": 0.021466306309924063,
+            "t value": -20.241320970204082,
+            "Pr(>|t|)": 3.654709597277362e-73,
+            "CI Lower": -0.47664687081727936,
+            "CI Upper": -0.3923659213105009,
+            "DF": 758
+          },
+          "reg": {
+            "Estimate": -0.0373412147022484,
+            "Std. Error": 0.01941481203453059,
+            "t value": -1.9233364008796203,
+            "Pr(>|t|)": 0.054812090838434774,
+            "CI Lower": -0.07545440402186117,
+            "CI Upper": 0.0007719746173643627,
+            "DF": 758
+          },
+          "asq_cl": {
+            "Estimate": -1.4701560375385174e-05,
+            "Std. Error": 7.00600149930649e-05,
+            "t value": -0.20984238123329624,
+            "Pr(>|t|)": 0.8338470814469842,
+            "CI Lower": -0.00015223627409892965,
+            "CI Upper": 0.00012283315334815932,
+            "DF": 758
+          },
+          "appearance_cl": {
+            "Estimate": 0.005634983855058884,
+            "Std. Error": 0.005482898962427279,
+            "t value": 1.0277380439934782,
+            "Pr(>|t|)": 0.30440090675019965,
+            "CI Lower": -0.005128487138305888,
+            "CI Upper": 0.016398454848423654,
+            "DF": 758
+          },
+          "provider_second": {
+            "Estimate": 0.1131372867731599,
+            "Std. Error": 0.05577458511100363,
+            "t value": 2.028473838899777,
+            "Pr(>|t|)": 0.042861062784227494,
+            "CI Lower": 0.003646279712275269,
+            "CI Upper": 0.22262829383404453,
+            "DF": 758
+          },
+          "asian_cl": {
+            "Estimate": -0.009873356442730427,
+            "Std. Error": 0.0347420874769022,
+            "t value": -0.2841900749140244,
+            "Pr(>|t|)": 0.7763423345055742,
+            "CI Lower": -0.07807549793195324,
+            "CI Upper": 0.058328785046492394,
+            "DF": 758
+          },
+          "black_cl": {
+            "Estimate": 0.02650760814337682,
+            "Std. Error": 0.04224010714001119,
+            "t value": 0.627545949528806,
+            "Pr(>|t|)": 0.5304904187578099,
+            "CI Lower": -0.05641388486127578,
+            "CI Upper": 0.10942910114802942,
+            "DF": 758
+          },
+          "hispanic_cl": {
+            "Estimate": -0.06208798807995776,
+            "Std. Error": 0.051682877970829204,
+            "t value": -1.201326058409545,
+            "Pr(>|t|)": 0.22999996975093362,
+            "CI Lower": -0.16354657079408513,
+            "CI Upper": 0.039370594634169614,
+            "DF": 758
+          },
+          "othrace_cl": {
+            "Estimate": 0.14217112822036732,
+            "Std. Error": 0.051931988151767784,
+            "t value": 2.7376407736380446,
+            "Pr(>|t|)": 0.006333242251671604,
+            "CI Lower": 0.04022351767168411,
+            "CI Upper": 0.24411873876905052,
+            "DF": 758
+          },
+          "hot": {
+            "Estimate": 0.05247817455442677,
+            "Std. Error": 0.02718497270369674,
+            "t value": 1.930411154957332,
+            "Pr(>|t|)": 0.05392863633158428,
+            "CI Lower": -0.0008886058945269809,
+            "CI Upper": 0.10584495500338052,
+            "DF": 758
+          },
+          "massage_cl": {
+            "Estimate": -0.0010343762181833976,
+            "Std. Error": 0.027182369750013955,
+            "t value": -0.03805320241377655,
+            "Pr(>|t|)": 0.9696552827837075,
+            "CI Lower": -0.0543960468125413,
+            "CI Upper": 0.052327294376174505,
+            "DF": 758
+          }
+        },
+        "r.squared": 0.8322138551690726,
+        "adj.r.squared": 0.7726696955918702,
+        "nobs": 1028
+      },
+      "ols": {
+        "class": "lm_robust",
+        "coefficients": {
+          "(Intercept)": 7.007286404305754,
+          "age": 0.002752662487843033,
+          "asq": -0.00012823109133785083,
+          "bmi": -0.0216957124572706,
+          "hispanic": -0.22587112080453084,
+          "black": 0.028367181490942917,
+          "other": -0.11156905695622257,
+          "asian": 0.08623791348778415,
+          "schooling": 0.019826067325793215,
+          "cohab": -0.054034256094522594,
+          "married": 0.0046482750896829,
+          "divorced": -0.020929887064069452,
+          "separated": -0.05569529890595326,
+          "age_cl": -0.0013336516138544585,
+          "unsafe": 0.013407388914931966,
+          "llength": -0.3082507424996731,
+          "reg": -0.0470074886307418,
+          "asq_cl": 4.4012747635683355e-05,
+          "appearance_cl": 0.020017435358143973,
+          "provider_second": 0.05536514757453809,
+          "asian_cl": -0.013539167873032346,
+          "black_cl": 0.09188565044490545,
+          "hispanic_cl": 0.051650145040165546,
+          "othrace_cl": 0.15581654654901708,
+          "hot": 0.13315664191771545,
+          "massage_cl": -0.13383133673622583
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 7.007286404305754,
+            "Std. Error": 0.34118095635014056,
+            "t value": 20.538328045233722,
+            "Pr(>|t|)": 1.6512850334270708e-78,
+            "CI Lower": 6.337775299388267,
+            "CI Upper": 7.676797509223241,
+            "DF": 1002
+          },
+          "age": {
+            "Estimate": 0.002752662487843033,
+            "Std. Error": 0.01164541856384687,
+            "t value": 0.23637299705041573,
+            "Pr(>|t|)": 0.8131915573011694,
+            "CI Lower": -0.02009954219941462,
+            "CI Upper": 0.025604867175100687,
+            "DF": 1002
+          },
+          "asq": {
+            "Estimate": -0.00012823109133785083,
+            "Std. Error": 0.0001566633046820072,
+            "t value": -0.8185138925680928,
+            "Pr(>|t|)": 0.41325842553962844,
+            "CI Lower": -0.00043565687306886073,
+            "CI Upper": 0.00017919469039315907,
+            "DF": 1002
+          },
+          "bmi": {
+            "Estimate": -0.0216957124572706,
+            "Std. Error": 0.0022856450384678532,
+            "t value": -9.492161771459484,
+            "Pr(>|t|)": 1.5977772185103183e-20,
+            "CI Lower": -0.02618091219269585,
+            "CI Upper": -0.017210512721845348,
+            "DF": 1002
+          },
+          "hispanic": {
+            "Estimate": -0.22587112080453084,
+            "Std. Error": 0.08312685818085544,
+            "t value": -2.7171858259470483,
+            "Pr(>|t|)": 0.006697465116493286,
+            "CI Lower": -0.3889938087304885,
+            "CI Upper": -0.06274843287857318,
+            "DF": 1002
+          },
+          "black": {
+            "Estimate": 0.028367181490942917,
+            "Std. Error": 0.06469571312092234,
+            "t value": 0.4384708062174382,
+            "Pr(>|t|)": 0.6611395456584386,
+            "CI Lower": -0.09858743766007885,
+            "CI Upper": 0.15532180064196469,
+            "DF": 1002
+          },
+          "other": {
+            "Estimate": -0.11156905695622257,
+            "Std. Error": 0.07706010306630691,
+            "t value": -1.4478186832974023,
+            "Pr(>|t|)": 0.14798057296242756,
+            "CI Lower": -0.2627867430220038,
+            "CI Upper": 0.03964862910955866,
+            "DF": 1002
+          },
+          "asian": {
+            "Estimate": 0.08623791348778415,
+            "Std. Error": 0.16722034013116793,
+            "t value": 0.5157142571300775,
+            "Pr(>|t|)": 0.6061677637597567,
+            "CI Lower": -0.24190430137546376,
+            "CI Upper": 0.41438012835103205,
+            "DF": 1002
+          },
+          "schooling": {
+            "Estimate": 0.019826067325793215,
+            "Std. Error": 0.009676851175932906,
+            "t value": 2.0488139132595333,
+            "Pr(>|t|)": 0.040740374675830505,
+            "CI Lower": 0.0008368500135818406,
+            "CI Upper": 0.038815284638004585,
+            "DF": 1002
+          },
+          "cohab": {
+            "Estimate": -0.054034256094522594,
+            "Std. Error": 0.03641840653499888,
+            "t value": -1.4837073127456717,
+            "Pr(>|t|)": 0.1382010586618293,
+            "CI Lower": -0.12549934564529605,
+            "CI Upper": 0.01743083345625087,
+            "DF": 1002
+          },
+          "married": {
+            "Estimate": 0.0046482750896829,
+            "Std. Error": 0.04334925569924692,
+            "t value": 0.10722848673417135,
+            "Pr(>|t|)": 0.9146291818228452,
+            "CI Lower": -0.08041745774321446,
+            "CI Upper": 0.08971400792258027,
+            "DF": 1002
+          },
+          "divorced": {
+            "Estimate": -0.020929887064069452,
+            "Std. Error": 0.03798084074061026,
+            "t value": -0.5510643433885491,
+            "Pr(>|t|)": 0.5817124161254021,
+            "CI Lower": -0.09546099490188416,
+            "CI Upper": 0.05360122077374525,
+            "DF": 1002
+          },
+          "separated": {
+            "Estimate": -0.05569529890595326,
+            "Std. Error": 0.05904825392217257,
+            "t value": -0.943216694931596,
+            "Pr(>|t|)": 0.3457974368540563,
+            "CI Lower": -0.1715677149686788,
+            "CI Upper": 0.06017711715677228,
+            "DF": 1002
+          },
+          "age_cl": {
+            "Estimate": -0.0013336516138544585,
+            "Std. Error": 0.009462700446367633,
+            "t value": -0.14093773985695554,
+            "Pr(>|t|)": 0.8879474554385414,
+            "CI Lower": -0.019902633596685402,
+            "CI Upper": 0.017235330368976485,
+            "DF": 1002
+          },
+          "unsafe": {
+            "Estimate": 0.013407388914931966,
+            "Std. Error": 0.028308572521958585,
+            "t value": 0.47361585980826243,
+            "Pr(>|t|)": 0.6358770344041006,
+            "CI Lower": -0.04214349490509779,
+            "CI Upper": 0.06895827273496172,
+            "DF": 1002
+          },
+          "llength": {
+            "Estimate": -0.3082507424996731,
+            "Std. Error": 0.02835163595572295,
+            "t value": -10.872414663516121,
+            "Pr(>|t|)": 4.1874712477786073e-26,
+            "CI Lower": -0.3638861311743394,
+            "CI Upper": -0.2526153538250068,
+            "DF": 1002
+          },
+          "reg": {
+            "Estimate": -0.0470074886307418,
+            "Std. Error": 0.028097455339745597,
+            "t value": -1.6730158678905982,
+            "Pr(>|t|)": 0.09463631950824447,
+            "CI Lower": -0.1021440899555158,
+            "CI Upper": 0.008129112694032194,
+            "DF": 1002
+          },
+          "asq_cl": {
+            "Estimate": 4.4012747635683355e-05,
+            "Std. Error": 0.0001010743599030509,
+            "t value": 0.43544918491593476,
+            "Pr(>|t|)": 0.6633301975984971,
+            "CI Lower": -0.00015432893913792388,
+            "CI Upper": 0.0002423544344092906,
+            "DF": 1002
+          },
+          "appearance_cl": {
+            "Estimate": 0.020017435358143973,
+            "Std. Error": 0.007520014564393897,
+            "t value": 2.6618878443299065,
+            "Pr(>|t|)": 0.007894769453765611,
+            "CI Lower": 0.005260652582624686,
+            "CI Upper": 0.03477421813366326,
+            "DF": 1002
+          },
+          "provider_second": {
+            "Estimate": 0.05536514757453809,
+            "Std. Error": 0.0678609519226777,
+            "t value": 0.8158616406917248,
+            "Pr(>|t|)": 0.41477317229333943,
+            "CI Lower": -0.07780072835400476,
+            "CI Upper": 0.18853102350308093,
+            "DF": 1002
+          },
+          "asian_cl": {
+            "Estimate": -0.013539167873032346,
+            "Std. Error": 0.04907787066566304,
+            "t value": -0.2758711347781623,
+            "Pr(>|t|)": 0.7827039289697059,
+            "CI Lower": -0.1098463585435589,
+            "CI Upper": 0.0827680227974942,
+            "DF": 1002
+          },
+          "black_cl": {
+            "Estimate": 0.09188565044490545,
+            "Std. Error": 0.07313890655715424,
+            "t value": 1.2563169832611811,
+            "Pr(>|t|)": 0.20929388910953492,
+            "CI Lower": -0.05163733707871222,
+            "CI Upper": 0.23540863796852313,
+            "DF": 1002
+          },
+          "hispanic_cl": {
+            "Estimate": 0.051650145040165546,
+            "Std. Error": 0.08107974925203475,
+            "t value": 0.6370289192633307,
+            "Pr(>|t|)": 0.5242515191105344,
+            "CI Lower": -0.10745543074834141,
+            "CI Upper": 0.2107557208286725,
+            "DF": 1002
+          },
+          "othrace_cl": {
+            "Estimate": 0.15581654654901708,
+            "Std. Error": 0.06879535010902536,
+            "t value": 2.264928462491759,
+            "Pr(>|t|)": 0.023729952653932764,
+            "CI Lower": 0.020817068977325964,
+            "CI Upper": 0.29081602412070817,
+            "DF": 1002
+          },
+          "hot": {
+            "Estimate": 0.13315664191771545,
+            "Std. Error": 0.02885950019632107,
+            "t value": 4.613962161918864,
+            "Pr(>|t|)": 4.462499138739266e-06,
+            "CI Lower": 0.07652465380646754,
+            "CI Upper": 0.18978863002896335,
+            "DF": 1002
+          },
+          "massage_cl": {
+            "Estimate": -0.13383133673622583,
+            "Std. Error": 0.02913659847508126,
+            "t value": -4.593238186354648,
+            "Pr(>|t|)": 4.919453608702154e-06,
+            "CI Lower": -0.1910070843139109,
+            "CI Upper": -0.07665558915854077,
+            "DF": 1002
+          }
+        },
+        "r.squared": 0.3026425717976876,
+        "adj.r.squared": 0.2852434343674901,
+        "nobs": 1028
+      },
+      "ols_demean": {
+        "class": "lm_robust",
+        "coefficients": {
+          "(Intercept)": 5.281585842194167e-18,
+          "demean_age": null,
+          "demean_asq": null,
+          "demean_bmi": null,
+          "demean_hispanic": null,
+          "demean_black": null,
+          "demean_other": null,
+          "demean_asian": null,
+          "demean_schooling": null,
+          "demean_cohab": null,
+          "demean_married": null,
+          "demean_divorced": null,
+          "demean_separated": null,
+          "demean_age_cl": 0.002305402404330267,
+          "demean_unsafe": 0.05103387366543249,
+          "demean_llength": -0.43450639606388985,
+          "demean_reg": -0.03734121470224835,
+          "demean_asq_cl": -1.4701560375385108e-05,
+          "demean_appearance_cl": 0.005634983855058881,
+          "demean_provider_second": 0.11313728677315987,
+          "demean_asian_cl": -0.009873356442730429,
+          "demean_black_cl": 0.02650760814337681,
+          "demean_hispanic_cl": -0.06208798807995778,
+          "demean_othrace_cl": 0.14217112822036732,
+          "demean_hot": 0.052478174554426854,
+          "demean_massage_cl": -0.001034376218183383
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 5.281585842194167e-18,
+            "Std. Error": 1.2600813240046975e-18,
+            "t value": 4.191464266297211,
+            "Pr(>|t|)": 3.8199674064202755e-05,
+            "CI Lower": 2.8001405919889485e-18,
+            "CI Upper": 7.763031092399385e-18,
+            "DF": 256
+          },
+          "demean_age": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_asq": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_bmi": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_hispanic": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_black": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_other": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_asian": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_schooling": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_cohab": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_married": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_divorced": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_separated": {
+            "Estimate": null,
+            "Std. Error": null,
+            "t value": null,
+            "Pr(>|t|)": null,
+            "CI Lower": null,
+            "CI Upper": null,
+            "DF": null
+          },
+          "demean_age_cl": {
+            "Estimate": 0.002305402404330267,
+            "Std. Error": 0.006776174282063718,
+            "t value": 0.3402218284781402,
+            "Pr(>|t|)": 0.7339684789420902,
+            "CI Lower": -0.011038740681094183,
+            "CI Upper": 0.015649545489754717,
+            "DF": 256
+          },
+          "demean_unsafe": {
+            "Estimate": 0.05103387366543249,
+            "Std. Error": 0.028283095375735152,
+            "t value": 1.804394921682294,
+            "Pr(>|t|)": 0.0723446452192257,
+            "CI Lower": -0.004663287576644248,
+            "CI Upper": 0.10673103490750922,
+            "DF": 256
+          },
+          "demean_llength": {
+            "Estimate": -0.43450639606388985,
+            "Std. Error": 0.024322720556166116,
+            "t value": -17.864218563072583,
+            "Pr(>|t|)": 6.738919695151924e-47,
+            "CI Lower": -0.4824044945805394,
+            "CI Upper": -0.3866082975472403,
+            "DF": 256
+          },
+          "demean_reg": {
+            "Estimate": -0.03734121470224835,
+            "Std. Error": 0.01876073701010323,
+            "t value": -1.9903916718271228,
+            "Pr(>|t|)": 0.04761120966771103,
+            "CI Lower": -0.07428624424694175,
+            "CI Upper": -0.0003961851575549555,
+            "DF": 256
+          },
+          "demean_asq_cl": {
+            "Estimate": -1.4701560375385108e-05,
+            "Std. Error": 7.550358553220363e-05,
+            "t value": -0.19471340694296735,
+            "Pr(>|t|)": 0.8457717504298297,
+            "CI Lower": -0.0001633887999393386,
+            "CI Upper": 0.00013398567918856838,
+            "DF": 256
+          },
+          "demean_appearance_cl": {
+            "Estimate": 0.005634983855058881,
+            "Std. Error": 0.005802607939025962,
+            "t value": 0.9711122850744904,
+            "Pr(>|t|)": 0.33240900250856453,
+            "CI Lower": -0.005791940451173743,
+            "CI Upper": 0.017061908161291505,
+            "DF": 256
+          },
+          "demean_provider_second": {
+            "Estimate": 0.11313728677315987,
+            "Std. Error": 0.060400410731634956,
+            "t value": 1.8731211493882072,
+            "Pr(>|t|)": 0.062191166754885466,
+            "CI Lower": -0.005807665005127999,
+            "CI Upper": 0.23208223855144774,
+            "DF": 256
+          },
+          "demean_asian_cl": {
+            "Estimate": -0.009873356442730429,
+            "Std. Error": 0.033832003509680804,
+            "t value": -0.2918348137409371,
+            "Pr(>|t|)": 0.7706492742302089,
+            "CI Lower": -0.0764978375890844,
+            "CI Upper": 0.05675112470362354,
+            "DF": 256
+          },
+          "demean_black_cl": {
+            "Estimate": 0.02650760814337681,
+            "Std. Error": 0.04234070988188182,
+            "t value": 0.6260548823419653,
+            "Pr(>|t|)": 0.5318367287590557,
+            "CI Lower": -0.05687284629649958,
+            "CI Upper": 0.1098880625832532,
+            "DF": 256
+          },
+          "demean_hispanic_cl": {
+            "Estimate": -0.06208798807995778,
+            "Std. Error": 0.05171526334806818,
+            "t value": -1.2005737583134064,
+            "Pr(>|t|)": 0.2310263116470183,
+            "CI Lower": -0.1639295058879762,
+            "CI Upper": 0.03975352972806063,
+            "DF": 256
+          },
+          "demean_othrace_cl": {
+            "Estimate": 0.14217112822036732,
+            "Std. Error": 0.049286125435356744,
+            "t value": 2.8846075232032136,
+            "Pr(>|t|)": 0.004252661266231026,
+            "CI Lower": 0.04511324827822426,
+            "CI Upper": 0.23922900816251036,
+            "DF": 256
+          },
+          "demean_hot": {
+            "Estimate": 0.052478174554426854,
+            "Std. Error": 0.027108651412666607,
+            "t value": 1.9358460056004945,
+            "Pr(>|t|)": 0.05398752191100871,
+            "CI Lower": -0.0009061848563152453,
+            "CI Upper": 0.10586253396516895,
+            "DF": 256
+          },
+          "demean_massage_cl": {
+            "Estimate": -0.001034376218183383,
+            "Std. Error": 0.027803873784051223,
+            "t value": -0.03720259364638315,
+            "Pr(>|t|)": 0.9703524640788567,
+            "CI Lower": -0.05578781889239772,
+            "CI Upper": 0.05371906645603095,
+            "DF": 256
+          }
+        },
+        "r.squared": 0.5159588724833829,
+        "adj.r.squared": 0.5097532170024006,
+        "nobs": 1028
+      }
+    }
+  }
+}

@@ -2149,14 +2149,92 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let col_indices = expand_varlist_columns(ds, &var_part)?;
+        // Stata keeps repeated variables in `matrix accum` (each occurrence is a row/column), so
+        // expand token by token instead of de-duplicating the whole varlist.
+        let mut col_indices: Vec<usize> = Vec::new();
+        // `x1 - x3` (spaces around the hyphen) is one range, not three tokens.
+        let mut var_part_norm = String::with_capacity(var_part.len());
+        let vchars: Vec<char> = var_part.chars().collect();
+        let mut vi = 0usize;
+        while vi < vchars.len() {
+            if vchars[vi] == '-' {
+                while var_part_norm.ends_with(char::is_whitespace) {
+                    var_part_norm.pop();
+                }
+                var_part_norm.push('-');
+                vi += 1;
+                while vi < vchars.len() && vchars[vi].is_whitespace() {
+                    vi += 1;
+                }
+            } else {
+                var_part_norm.push(vchars[vi]);
+                vi += 1;
+            }
+        }
+        for tok in var_part_norm.split_whitespace() {
+            col_indices.extend(expand_varlist_columns(ds, tok)?);
+        }
         let var_names: Vec<String> = col_indices
             .iter()
             .map(|&c| ds.variables[c].name.clone())
             .collect();
-        let w_col = match &weight {
-            Some((_, wv)) => Some(ds.column_index(wv)?),
-            None => None,
+        // Weight may be a variable or an expression such as `resid^2` (Stata allows both).
+        let (w_col, w_expr) = match &weight {
+            Some((_, wv)) => {
+                let wv_t = wv.trim();
+                match ds.column_index(wv_t) {
+                    Ok(c) => {
+                        if matches!(
+                            ds.variables[c].storage_type,
+                            VariableType::FixedString(_) | VariableType::LongString
+                        ) {
+                            return Err(rc_err(109, "type mismatch in weight"));
+                        }
+                        (Some(c), None)
+                    }
+                    Err(_) => (None, Some(wv_t.to_string())),
+                }
+            }
+            None => (None, None),
+        };
+        if let Some(expr) = &w_expr {
+            // Validate expression syntax/variables/type even when 0 rows exist or 0 rows pass `if`/`in`.
+            let val = if !ds.rows.is_empty() {
+                evaluate(expr, &self.row_env(ds, 0))?
+            } else {
+                let mut synth_ds = ds.clone();
+                let synth_row: Vec<Cell> = ds
+                    .variables
+                    .iter()
+                    .map(|v| match v.storage_type {
+                        VariableType::FixedString(_) | VariableType::LongString => {
+                            Cell::String(String::new())
+                        }
+                        _ => Cell::Missing,
+                    })
+                    .collect();
+                synth_ds.rows.push(synth_row);
+                evaluate(expr, &self.row_env(&synth_ds, 0))?
+            };
+            if let Cell::String(_) = val {
+                return Err(rc_err(109, "type mismatch in weight expression"));
+            }
+        }
+        // Negative weights are an error (r(402)) except for iweights, which may be negative;
+        // zero weights are excluded from the sample except for iweights; non-integer fweights error.
+        let allow_neg = matches!(&weight, Some((WeightKind::IWeight, _)));
+        let is_fweight = matches!(&weight, Some((WeightKind::FWeight, _)));
+        let validate_weight = |v: f64| -> Result<Option<f64>, String> {
+            if v < 0.0 && !allow_neg {
+                return Err(rc_err(402, "negative weights encountered"));
+            }
+            if v == 0.0 && !allow_neg {
+                return Ok(None);
+            }
+            if is_fweight && (v - v.round()).abs() > 1e-12 {
+                return Err(rc_err(401, "may not use noninteger frequency weights"));
+            }
+            Ok(Some(v))
         };
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut obs_rows: Vec<(Vec<f64>, f64)> = Vec::new();
@@ -2183,8 +2261,22 @@ impl Interpreter {
                 continue;
             }
             let w = if let Some(wc) = w_col {
-                match ds.rows[r][wc].as_number() {
-                    Some(v) if v.is_finite() && v >= 0.0 => v,
+                match &ds.rows[r][wc] {
+                    Cell::Number(v) if v.is_finite() => match validate_weight(*v)? {
+                        Some(w) => w,
+                        None => continue,
+                    },
+                    Cell::String(_) => return Err(rc_err(109, "type mismatch in weight")),
+                    _ => continue,
+                }
+            } else if let Some(expr) = &w_expr {
+                let env = self.row_env(ds, r);
+                match evaluate(expr, &env)? {
+                    Cell::Number(v) if v.is_finite() => match validate_weight(v)? {
+                        Some(w) => w,
+                        None => continue,
+                    },
+                    Cell::String(_) => return Err(rc_err(109, "type mismatch in weight expression")),
                     _ => continue,
                 }
             } else {
@@ -2239,8 +2331,13 @@ impl Interpreter {
             mmat.set_col_names(&var_names);
             self.matrices.insert(mm, mmat);
         }
+        let r_n = if matches!(&weight, Some((WeightKind::FWeight | WeightKind::IWeight, _))) {
+            w_sum
+        } else {
+            n_obs as f64
+        };
         self.r_results
-            .insert("N".to_string(), Cell::Number(n_obs as f64));
+            .insert("N".to_string(), Cell::Number(r_n));
         Ok(())
     }
 

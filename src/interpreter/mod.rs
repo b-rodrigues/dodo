@@ -3015,6 +3015,31 @@ impl Interpreter {
                 let replace = split_option_tokens(options)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
+                if Self::is_url(&args[0]) {
+                    let mut dst = self.resolve_path(&args[1])?;
+                    if dst.is_dir() {
+                        let path_part = args[0].split(['?', '#']).next().unwrap_or(&args[0]);
+                        let after_scheme = path_part
+                            .split_once("://")
+                            .map(|(_, rest)| rest)
+                            .unwrap_or(path_part);
+                        let raw_seg = after_scheme
+                            .split_once('/')
+                            .map(|(_, p)| p.rsplit('/').next().unwrap_or(""))
+                            .unwrap_or("");
+                        let seg = Path::new(raw_seg)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+                            .unwrap_or("download");
+                        dst = self.confine_to_sandbox(dst.join(seg), &args[1])?;
+                    }
+                    if fs::symlink_metadata(&dst).is_ok() && !replace {
+                        return Err(rc_err(602, format!("file {} already exists", dst.display())));
+                    }
+                    self.download_url(&args[0], &dst)?;
+                    return Ok(Flow::Normal);
+                }
                 let src = self.resolve_path(&args[0])?;
                 let mut dst = self.resolve_path(&args[1])?;
                 if dst.is_dir() {
@@ -7279,6 +7304,10 @@ impl Interpreter {
                 candidate = slash_cand;
             }
         }
+        self.confine_to_sandbox(candidate, raw)
+    }
+
+    fn confine_to_sandbox(&self, candidate: PathBuf, raw: &str) -> Result<PathBuf, String> {
         if !self.options.sandbox {
             return Ok(candidate);
         }

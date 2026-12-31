@@ -1,0 +1,32 @@
+{
+  "source": "OpenIntro Statistics Stata lab 01 intro to stata",
+  "oracle": "independent R computation from arbuthnot.dta and the displayed arithmetic in the lab; not Stata output",
+  "oracle_method": "computed independently",
+  "results": {
+    "display_5218_plus_4683": 9901,
+    "display_5218_div_4683": 1.1142430066196882,
+    "display_boy_share": 0.52701747298252699,
+    "total": {
+      "N": 82,
+      "mean": 11441.743902439024,
+      "min": 5612,
+      "max": 16145
+    },
+    "ratio_boys_girls": {
+      "mean": 1.070748087302591,
+      "min": 1.0106729142262136,
+      "max": 1.1560749939128319
+    },
+    "boyratio": {
+      "mean": 0.51697512459240447,
+      "min": 0.50265406525116518,
+      "max": 0.53619424054206666
+    },
+    "moreboys_count": 82,
+    "years": {
+      "min": 1629,
+      "max": 1710,
+      "N": 82
+    }
+  }
+}

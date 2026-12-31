@@ -1,0 +1,19 @@
+{
+  "source": "Nick Huntington-Klein, The Effect, book code, Simulation",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "results": {
+        "t0": {
+          "mpg": -9.416845439752741,
+          "wt": -4.168012475037156
+        },
+        "R": [
+          1000
+        ]
+      }
+    }
+  }
+}

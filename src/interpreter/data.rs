@@ -705,6 +705,7 @@ impl Interpreter {
                 | "rowfirst"
                 | "rowlast"
                 | "rowmedian"
+                | "rowpctile"
                 | "concat"
                 | "cut"
                 | "pc"
@@ -979,6 +980,12 @@ impl Interpreter {
         }
 
         let opts = parse_egen_options(options_text)?;
+        if opts.p.is_some() && !matches!(function.as_str(), "pctile" | "rowpctile") {
+            return Err(rc_err(
+                198,
+                "option p() is only allowed with egen pctile() or rowpctile()",
+            ));
+        }
         let (trailing_rem, qualifiers) = if trailing.is_empty() {
             (String::new(), Qualifiers::default())
         } else {
@@ -1072,6 +1079,46 @@ impl Interpreter {
                                 }
                             }
                         };
+                    }
+                }
+                "rowmedian" | "rowpctile" => {
+                    if !key_columns.is_empty() {
+                        return Err(rc_err(
+                            190,
+                            format!("egen {function}() may not be combined with by"),
+                        ));
+                    }
+                    let columns = expand_varlist_columns(dataset, args)?;
+                    if columns.is_empty() {
+                        return Err(rc_err(100, format!("egen {function}() requires a variable list")));
+                    }
+                    for &c in &columns {
+                        if matches!(
+                            dataset.variables[c].storage_type,
+                            VariableType::FixedString(_) | VariableType::LongString
+                        ) {
+                            return Err(rc_err(109, "type mismatch"));
+                        }
+                    }
+                    let p = if function == "rowmedian" {
+                        50.0
+                    } else {
+                        opts.p.unwrap_or(50.0)
+                    };
+                    for (row, slot) in values.iter_mut().enumerate() {
+                        if !mask[row] {
+                            continue;
+                        }
+                        let mut row_vals: Vec<f64> = columns
+                            .iter()
+                            .filter_map(|&c| dataset.rows[row][c].as_number())
+                            .collect();
+                        if row_vals.is_empty() {
+                            *slot = Cell::Missing;
+                        } else {
+                            row_vals.sort_by(|a, b| a.total_cmp(b));
+                            *slot = Cell::Number(stata_percentile(&row_vals, p));
+                        }
                     }
                 }
                 "tag" => {
@@ -1428,7 +1475,7 @@ impl Interpreter {
                         }
                     }
                 }
-                "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" => {
+                "mean" | "median" | "sd" | "min" | "max" | "sum" | "total" | "count" | "pctile" => {
                     if args.is_empty() {
                         return Err(format!("egen {function}() requires an argument"));
                     }
@@ -1473,6 +1520,15 @@ impl Interpreter {
                                         .sum::<f64>()
                                         / (group_values.len() - 1) as f64;
                                     Cell::Number(var.sqrt())
+                                }
+                            }
+                            "pctile" => {
+                                if group_values.is_empty() {
+                                    Cell::Missing
+                                } else {
+                                    let mut sorted = group_values.clone();
+                                    sorted.sort_by(|a, b| a.total_cmp(b));
+                                    Cell::Number(stata_percentile(&sorted, opts.p.unwrap_or(50.0)))
                                 }
                             }
                             "median" => {
@@ -8982,50 +9038,126 @@ impl Interpreter {
             Ok(out)
         };
 
-        if let Some(cmd_str) = prefix_cmd {
-            // Expand `i.var` and `i.v1*i.v2` tokens in `cmd_str` before executing it.
-            let mut out_tokens = Vec::new();
-            for tok in cmd_str.split_whitespace() {
-                let lower = tok.to_ascii_lowercase();
-                if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
-                    let ds = self
-                        .dataset
-                        .as_mut()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let created = expand_star(ds, tok)?;
-                    out_tokens.extend(created);
-                } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
-                    let vname = &tok[2..];
-                    let ds = self
-                        .dataset
-                        .as_mut()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let created = expand_i_var(ds, vname)?;
-                    out_tokens.extend(created);
-                } else {
-                    out_tokens.push(tok.to_string());
-                }
-            }
-            let expanded = out_tokens.join(" ");
-            return self.exec_command_line(&expanded, quiet);
-        }
-
-        for tok in terms_part.split_whitespace() {
+        let mut expand_tok = |tok: &str| -> Result<Option<Vec<String>>, String> {
             let lower = tok.to_ascii_lowercase();
+            // Leave Stata 11+ `#` / `##` factor terms untouched for the estimation command.
+            if tok.contains('#') || tok.contains('|') {
+                return Ok(None);
+            }
             if tok.contains('*') && (lower.starts_with("i.") || lower.contains("*i.")) {
                 let ds = self
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                let _ = expand_star(ds, tok)?;
-            } else if lower.starts_with("i.") && !tok.contains('*') && !tok.contains('|') {
+                Ok(Some(expand_star(ds, tok)?))
+            } else if lower.starts_with("i.") {
                 let vname = &tok[2..];
+                if vname.is_empty() {
+                    return Ok(None);
+                }
                 let ds = self
                     .dataset
                     .as_mut()
                     .ok_or_else(|| "no data in memory".to_string())?;
-                let _ = expand_i_var(ds, vname)?;
+                Ok(Some(expand_i_var(ds, vname)?))
+            } else {
+                Ok(None)
             }
+        };
+
+        if let Some(cmd_str) = prefix_cmd {
+            // Split after any outer prefixes (e.g. `xi: by g, sort: reg y i.x, robust`) so
+            // commas in outer prefixes are kept intact and only the target command is split.
+            let mut last_colon = None;
+            let mut off = 0usize;
+            while let Some(rel) = find_top_level_char(&cmd_str[off..], ':') {
+                last_colon = Some(off + rel);
+                off = off + rel + 1;
+            }
+            let (outer_prefix, target_cmd) = match last_colon {
+                Some(pos) => (&cmd_str[..=pos], cmd_str[pos + 1..].trim_start()),
+                None => ("", cmd_str),
+            };
+            // Expand `i.var` and `i.v1*i.v2` tokens in `target_cmd` before executing it.
+            // Options after the top-level comma are never expanded, and quoted strings,
+            // `[...]` clauses, delimiters `(`, `)`, `=`, and whitespace are preserved verbatim.
+            let (cmd_head, cmd_opts) = split_comma(target_cmd);
+            let mut expanded = String::with_capacity(cmd_str.len() + 32);
+            expanded.push_str(outer_prefix);
+            if !outer_prefix.is_empty() && !outer_prefix.ends_with(char::is_whitespace) {
+                expanded.push(' ');
+            }
+            let bytes = cmd_head.as_bytes();
+            let mut i = 0usize;
+            let mut in_quote = false;
+            let mut bracket_depth = 0usize;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if in_quote {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                        in_quote = false;
+                    }
+                    expanded.push_str(&cmd_head[start..i]);
+                    continue;
+                }
+                if bracket_depth > 0 {
+                    let start = i;
+                    while i < bytes.len() && bracket_depth > 0 {
+                        if bytes[i] == b'"' {
+                            in_quote = !in_quote;
+                        } else if !in_quote && bytes[i] == b'[' {
+                            bracket_depth += 1;
+                        } else if !in_quote && bytes[i] == b']' {
+                            bracket_depth -= 1;
+                        }
+                        i += 1;
+                    }
+                    expanded.push_str(&cmd_head[start..i]);
+                    continue;
+                }
+                if b == b'"' {
+                    in_quote = true;
+                    expanded.push('"');
+                    i += 1;
+                } else if b == b'[' {
+                    bracket_depth = 1;
+                    expanded.push('[');
+                    i += 1;
+                } else if b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b']' | b'=' | b',') {
+                    let ch = cmd_head[i..].chars().next().unwrap();
+                    expanded.push(ch);
+                    i += ch.len_utf8();
+                } else {
+                    let start = i;
+                    while i < bytes.len() {
+                        let c = bytes[i];
+                        if c.is_ascii_whitespace() || matches!(c, b'"' | b'[' | b']' | b'(' | b')' | b'=' | b',') {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    let tok = &cmd_head[start..i];
+                    if let Some(created) = expand_tok(tok)? {
+                        expanded.push_str(&created.join(" "));
+                    } else {
+                        expanded.push_str(tok);
+                    }
+                }
+            }
+            if !cmd_opts.trim().is_empty() {
+                expanded.push_str(", ");
+                expanded.push_str(cmd_opts.trim());
+            }
+            return self.exec_command_line(&expanded, quiet);
+        }
+
+        for tok in terms_part.split_whitespace() {
+            let _ = expand_tok(tok)?;
         }
         Ok(Flow::Normal)
     }
