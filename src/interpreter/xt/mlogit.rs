@@ -2140,10 +2140,11 @@ impl Interpreter {
             let mut toks: Vec<MlTok> = Vec::new();
             let mut m_names: Vec<String> = Vec::new();
             for tok in &main_toks {
-                let (contrast, mvar) = match tok.strip_prefix("r.").or_else(|| tok.strip_prefix("R.")) {
-                    Some(v) => (true, v.to_string()),
-                    None => (false, tok.clone()),
+                let (contrast, raw_mv) = match tok.strip_prefix("r.").or_else(|| tok.strip_prefix("R.")) {
+                    Some(v) => (true, v),
+                    None => (false, tok.as_str()),
                 };
+                let mvar = super::strip_marginlist_factor_prefix(raw_mv)?.to_string();
                 let vcol = ds.column_index(&mvar)?;
                 let mut lvls: Vec<f64> = rows
                     .iter()
@@ -2240,6 +2241,7 @@ impl Interpreter {
         let at_sc = super::expand_at_clauses(ds, &opts.at_clauses)?;
 
         if let Some(mvar) = mvar_opt {
+            let mvar = super::strip_marginlist_factor_prefix(&mvar)?.to_string();
             let vcol = ds.column_index(&mvar)?;
             let mut lvls: Vec<f64> = rows
                 .iter()

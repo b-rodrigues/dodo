@@ -544,7 +544,7 @@ impl Interpreter {
             Some(ref s) => SurvDist::parse(s)?,
             None => return Err(rc_err(198, "option distribution() required")),
         };
-        let aft = aft_flag || matches!(dist, SurvDist::Lognormal | SurvDist::Loglogistic | SurvDist::Gamma | SurvDist::Ggamma);
+        let aft = aft_flag || dist.aft_only();
         let show_hr = !aft && !nohr && matches!(dist, SurvDist::Exponential | SurvDist::Weibull);
         let show_tr = tratio && aft;
         let intmethod = match intm_raw {

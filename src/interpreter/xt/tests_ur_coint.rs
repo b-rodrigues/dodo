@@ -129,6 +129,9 @@ impl Interpreter {
                 Ok(v)
             } else {
                 let c = ds.column_index(name)?;
+                if crate::interpreter::parser::is_string_type(ds.variables[c].storage_type) {
+                    return Err(rc_err(109, "type mismatch"));
+                }
                 Ok(ds.rows.iter().map(|r| r[c].as_number()).collect())
             }
         };

@@ -2827,6 +2827,7 @@ pub fn compute_xtvar_irf(
                        sig_ma: Option<&[Vec<Vec<f64>>]>|
      -> Vec<Vec<Vec<(f64, f64, f64)>>> {
         let mut out = vec![vec![vec![(0.0, 0.0, 0.0); steps + 1]; k]; k];
+        // All tensors are indexed in original `depvars` order; consumers look names up in `depvars`.
         for imp in 0..k {
             for resp in 0..k {
                 for s in 0..=steps {
