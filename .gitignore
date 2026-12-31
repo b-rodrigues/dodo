@@ -58,3 +58,7 @@
 
 # Book companion datasets for tests/r/testthat/book-oracles (redistribution terms unclear)
 /tests/r/testthat/book-oracles/*/*.dta
+
+# Open-book oracle datasets are local-only
+/tests/r/testthat/open-book-oracles/**/*.dta
+/tests/r/testthat/open-book-oracles/**/data/
