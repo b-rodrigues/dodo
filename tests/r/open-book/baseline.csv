@@ -1,0 +1,245 @@
+"case","oracle","status","tier","se"
+"mixtape_first_edition/abortion_dd","results/models/reg","REPARAM verified","tight(1e-6)",NA
+"mixtape_first_edition/abortion_dd2","results/models/reg","REPARAM verified","tight(1e-6)",NA
+"mixtape_first_edition/abortion_ddd","results/models/regddd","PARTIAL 130/170","tight(1e-6)",NA
+"mixtape_first_edition/abortion_ddd2","results/models/regddd","ABSENT",NA,NA
+"mixtape_first_edition/card","results/models/iv_reg","COEF MATCH","exact(1e-9)","SE DIFFER (median ratio 0.9988)"
+"mixtape_first_edition/card","results/models/ols_reg","COEF MATCH","exact(1e-9)","SE match(1e-6)"
+"mixtape_first_edition/cluster3",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_first_edition/lmb_1","results/models/lm_1","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_1","results/models/lm_2","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_1","results/models/lm_3","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_10",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_first_edition/lmb_2","results/lm_1","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_2","results/lm_2","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_2","results/lm_3","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_3","results/lm_1","COEF MATCH","tight(1e-6)","SE close(1e-3)"
+"mixtape_first_edition/lmb_3","results/lm_2","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_3","results/lm_3","COEF MATCH","exact(1e-9)","SE close(1e-3)"
+"mixtape_first_edition/lmb_4","results/lm_1","COEF MATCH","exact(1e-9)","SE match(1e-6)"
+"mixtape_first_edition/lmb_4","results/lm_2","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_4","results/lm_3","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_5","results/lm_1","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_5","results/lm_2","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_5","results/lm_3","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_6","results/lm_1","ABSENT",NA,NA
+"mixtape_first_edition/lmb_6","results/lm_2","ABSENT",NA,NA
+"mixtape_first_edition/lmb_6","results/lm_3","ABSENT",NA,NA
+"mixtape_first_edition/lmb_9","results/models/rdr","ABSENT",NA,NA
+"mixtape_first_edition/nsw_experimental",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_first_edition/nsw_pscore","results/models/logit_nsw","COEF MATCH","loose(1e-3)","SE close(1e-3)"
+"mixtape_first_edition/ols","results/models/reg_tb","COEF MATCH","exact(1e-9)","SE match(1e-6)"
+"mixtape_first_edition/thornton_ri",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_first_edition/titanic",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_first_edition/training_bias_reduction","results/models/train_reg","COEF MATCH","exact(1e-9)","SE match(1e-6)"
+"mixtape_first_edition/yule","results/models/yule","COEF MATCH","exact(1e-9)","SE match(1e-6)"
+"mixtape_remix_second_edition/equivalence","results/models/model","COEF MATCH","exact(1e-9)","oracle has no SE"
+"mixtape_remix_second_edition/equivalence2","results/models/model1","ABSENT",NA,NA
+"mixtape_remix_second_edition/exact_example",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/giffen","results/models/model_cal_share_06_08","COEF MATCH","exact(1e-9)","oracle has no SE"
+"mixtape_remix_second_edition/giffen","results/models/model_cal_share_gt_08","ABSENT",NA,NA
+"mixtape_remix_second_edition/giffen","results/models/model_cal_share_leq_08","COEF MATCH","exact(1e-9)","oracle has no SE"
+"mixtape_remix_second_edition/giffen","results/models/model_full","COEF MATCH","exact(1e-9)","oracle has no SE"
+"mixtape_remix_second_edition/hansen1",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/hansen2",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/ks",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/sasp",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/thornton_ri",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/titanic_subclass",NA,"no coefficient-shaped oracle",NA,NA
+"mixtape_remix_second_edition/wald_2sls","results/models/fs_model","COEF MATCH","exact(1e-9)","oracle has no SE"
+"mixtape_remix_second_edition/wald_2sls","results/models/iv_model","COEF MATCH","exact(1e-9)","SE DIFFER (median ratio 0.9938)"
+"mixtape_remix_second_edition/wald_2sls","results/models/rf_model","COEF MATCH","exact(1e-9)","oracle has no SE"
+"mixtape_remix_second_edition/wald_2sls","results/models/ss_model","COEF MATCH","exact(1e-9)","oracle has no SE"
+"openintro/03_normal_distribution",NA,"no coefficient-shaped oracle",NA,NA
+"openintro/06_confidence_intervals",NA,"no coefficient-shaped oracle",NA,NA
+"openintro/07_inf_for_numerical_data",NA,"no coefficient-shaped oracle",NA,NA
+"openintro/09_simple_regression","results/regression","COEF MATCH","exact(1e-9)","SE match(1e-6)"
+"openintro/10_multiple_regression","results/score_on_bty_avg_gender","REPARAM verified","exact(1e-9)",NA
+"the_effect_book/DescribingRelationships","results/models/model1","COEF MATCH","tight(1e-6)","oracle has no SE"
+"the_effect_book/DescribingRelationships","results/models/model2","COEF MATCH","tight(1e-6)","oracle has no SE"
+"the_effect_book/EventStudies","results/models/m","ABSENT",NA,NA
+"the_effect_book/FixedEffects","results/models/m1","PARTIAL 1/2","tight(1e-6)",NA
+"the_effect_book/FixedEffects","results/models/m2","COEF MATCH","loose(1e-3)","oracle has no SE"
+"the_effect_book/InstrumentalVariables","results/models/m","COEF MATCH","tight(1e-6)","oracle has no SE"
+"the_effect_book/RegressionDiscontinuity",NA,"no coefficient-shaped oracle",NA,NA
+"the_effect_book/StatisticalAdjustment","results/models/m","COEF MATCH","exact(1e-9)","oracle has no SE"
+"the_effect_book/StatisticalAdjustment","results/models/m1","ABSENT",NA,NA
+"the_effect_book/StatisticalAdjustment","results/models/m2","COEF MATCH","exact(1e-9)","oracle has no SE"
+"the_effect_homework/coding_homework_ch13","results/m2_ols_NoYes_on_humid","no estimation captured",NA,NA
+"the_effect_homework/coding_homework_ch13","results/m5_ols_NoYes_on_humid_temp","no estimation captured",NA,NA
+"the_effect_homework/coding_homework_ch13","results/m6_logit","no estimation captured",NA,NA
+"the_effect_homework/coding_homework_ch13","results/m7_ols_humid_on_temp","no estimation captured",NA,NA
+"what_if/program_11_2",NA,"no coefficient-shaped oracle",NA,NA
+"what_if/program_11_3","results/models/mod3","COEF MATCH","exact(1e-9)","oracle has no SE"
+"what_if/program_12_1",NA,"no coefficient-shaped oracle",NA,NA
+"what_if/program_12_2","results/models/fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_2","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_2","results/models/msm.w","COEF MATCH","tight(1e-6)","oracle has no SE"
+"what_if/program_12_3","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_3","results/models/fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_3","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_3","results/models/msm.sw","COEF MATCH","tight(1e-6)","oracle has no SE"
+"what_if/program_12_3","results/models/msm.w","COEF MATCH","tight(1e-6)","oracle has no SE"
+"what_if/program_12_4","results/models/den.fit.obj","REPARAM verified","exact(1e-9)",NA
+"what_if/program_12_4","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_12_4","results/models/fit","ABSENT",NA,NA
+"what_if/program_12_4","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_4","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_12_4","results/models/msm.sw.cont","COEF MATCH","tight(1e-6)","oracle has no SE"
+"what_if/program_12_4","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_12_5","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_12_5","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_5","results/models/fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_5","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_5","results/models/msm.logistic","COEF MATCH","tight(1e-6)","oracle has no SE"
+"what_if/program_12_5","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_12_5","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_12_5","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_12_6","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_12_6","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_12_6","results/models/fit","ABSENT",NA,NA
+"what_if/program_12_6","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_6","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_12_6","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_12_6","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_12_6","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_12_6","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_12_6","results/models/numer.fit","ABSENT",NA,NA
+"what_if/program_12_7","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_12_7","results/models/denom.cens","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_7","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_7","results/models/fit","ABSENT",NA,NA
+"what_if/program_12_7","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_7","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_12_7","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_12_7","results/models/msm.sw","COEF MATCH","tight(1e-6)","oracle has no SE"
+"what_if/program_12_7","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_12_7","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_12_7","results/models/numer.cens","COEF MATCH","exact(1e-9)","oracle has no SE"
+"what_if/program_13_1","results/models/fit","REPARAM verified","exact(1e-9)",NA
+"what_if/program_13_2","results/models/glm.obj","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"what_if/program_14_3","results/models/cw.denom","ABSENT",NA,NA
+"what_if/program_14_3","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_14_3","results/models/denom.cens","ABSENT",NA,NA
+"what_if/program_14_3","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_14_3","results/models/fit","PARTIAL 10/20","loose(1e-3)",NA
+"what_if/program_14_3","results/models/gest.fit","ABSENT",NA,NA
+"what_if/program_14_3","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_14_3","results/models/logit.est","REPARAM verified","tight(1e-6)",NA
+"what_if/program_14_3","results/models/mod3","ABSENT",NA,NA
+"what_if/program_14_3","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_14_3","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_14_3","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_14_3","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_14_3","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_14_3","results/models/numer.cens","ABSENT",NA,NA
+"what_if/program_14_3","results/models/std","ABSENT",NA,NA
+"what_if/program_15_1","results/models/fit","REPARAM verified","exact(1e-9)",NA
+"what_if/program_15_1","results/models/fit2","REPARAM verified","exact(1e-9)",NA
+"what_if/program_15_3","results/models/cw.denom","ABSENT",NA,NA
+"what_if/program_15_3","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_15_3","results/models/denom.cens","ABSENT",NA,NA
+"what_if/program_15_3","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_15_3","results/models/fit","ABSENT",NA,NA
+"what_if/program_15_3","results/models/fit.psdec","ABSENT",NA,NA
+"what_if/program_15_3","results/models/fit2","ABSENT",NA,NA
+"what_if/program_15_3","results/models/fit3","ABSENT",NA,NA
+"what_if/program_15_3","results/models/gest.fit","ABSENT",NA,NA
+"what_if/program_15_3","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_15_3","results/models/logit.est","ABSENT",NA,NA
+"what_if/program_15_3","results/models/mod3","ABSENT",NA,NA
+"what_if/program_15_3","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_15_3","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_15_3","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_15_3","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_15_3","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_15_3","results/models/numer.cens","ABSENT",NA,NA
+"what_if/program_15_3","results/models/std","ABSENT",NA,NA
+"what_if/program_16_1",NA,"no coefficient-shaped oracle",NA,NA
+"what_if/program_16_2","results/models/bootmod","ABSENT",NA,NA
+"what_if/program_16_2","results/models/cw.denom","ABSENT",NA,NA
+"what_if/program_16_2","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_16_2","results/models/denom.cens","ABSENT",NA,NA
+"what_if/program_16_2","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_16_2","results/models/fit","ABSENT",NA,NA
+"what_if/program_16_2","results/models/fit.psdec","ABSENT",NA,NA
+"what_if/program_16_2","results/models/fit2","ABSENT",NA,NA
+"what_if/program_16_2","results/models/fit3","ABSENT",NA,NA
+"what_if/program_16_2","results/models/gest.fit","ABSENT",NA,NA
+"what_if/program_16_2","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_16_2","results/models/logit.est","ABSENT",NA,NA
+"what_if/program_16_2","results/models/mod3","ABSENT",NA,NA
+"what_if/program_16_2","results/models/model6","ABSENT",NA,NA
+"what_if/program_16_2","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_16_2","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_16_2","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_16_2","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_16_2","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_16_2","results/models/numer.cens","ABSENT",NA,NA
+"what_if/program_16_2","results/models/std","ABSENT",NA,NA
+"what_if/program_16_3","results/models/bootmod","ABSENT",NA,NA
+"what_if/program_16_3","results/models/cw.denom","ABSENT",NA,NA
+"what_if/program_16_3","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_16_3","results/models/denom.cens","ABSENT",NA,NA
+"what_if/program_16_3","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_16_3","results/models/fit","ABSENT",NA,NA
+"what_if/program_16_3","results/models/fit.psdec","ABSENT",NA,NA
+"what_if/program_16_3","results/models/fit2","ABSENT",NA,NA
+"what_if/program_16_3","results/models/fit3","ABSENT",NA,NA
+"what_if/program_16_3","results/models/g.est","COEF MATCH","loose(1e-3)","oracle has no SE"
+"what_if/program_16_3","results/models/gest.fit","ABSENT",NA,NA
+"what_if/program_16_3","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_16_3","results/models/logit.est","ABSENT",NA,NA
+"what_if/program_16_3","results/models/mod3","ABSENT",NA,NA
+"what_if/program_16_3","results/models/model6","ABSENT",NA,NA
+"what_if/program_16_3","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_16_3","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_16_3","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_16_3","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_16_3","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_16_3","results/models/numer.cens","ABSENT",NA,NA
+"what_if/program_16_3","results/models/std","ABSENT",NA,NA
+"what_if/program_16_4","results/models/bootmod","ABSENT",NA,NA
+"what_if/program_16_4","results/models/cw.denom","ABSENT",NA,NA
+"what_if/program_16_4","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_16_4","results/models/denom.cens","ABSENT",NA,NA
+"what_if/program_16_4","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_16_4","results/models/fit","ABSENT",NA,NA
+"what_if/program_16_4","results/models/fit.psdec","ABSENT",NA,NA
+"what_if/program_16_4","results/models/fit2","ABSENT",NA,NA
+"what_if/program_16_4","results/models/fit3","ABSENT",NA,NA
+"what_if/program_16_4","results/models/g.est","ABSENT",NA,NA
+"what_if/program_16_4","results/models/gest.fit","ABSENT",NA,NA
+"what_if/program_16_4","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_16_4","results/models/logit.est","ABSENT",NA,NA
+"what_if/program_16_4","results/models/mod3","ABSENT",NA,NA
+"what_if/program_16_4","results/models/model6","ABSENT",NA,NA
+"what_if/program_16_4","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_16_4","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_16_4","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_16_4","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_16_4","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_16_4","results/models/numer.cens","ABSENT",NA,NA
+"what_if/program_16_4","results/models/std","ABSENT",NA,NA
+"what_if/program_16_5","results/models/bootmod","ABSENT",NA,NA
+"what_if/program_16_5","results/models/cw.denom","ABSENT",NA,NA
+"what_if/program_16_5","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_16_5","results/models/denom.cens","ABSENT",NA,NA
+"what_if/program_16_5","results/models/denom.fit","ABSENT",NA,NA
+"what_if/program_16_5","results/models/fit","ABSENT",NA,NA
+"what_if/program_16_5","results/models/fit.psdec","ABSENT",NA,NA
+"what_if/program_16_5","results/models/fit2","ABSENT",NA,NA
+"what_if/program_16_5","results/models/fit3","ABSENT",NA,NA
+"what_if/program_16_5","results/models/g.est","ABSENT",NA,NA
+"what_if/program_16_5","results/models/gest.fit","ABSENT",NA,NA
+"what_if/program_16_5","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_16_5","results/models/logit.est","ABSENT",NA,NA
+"what_if/program_16_5","results/models/mod3","ABSENT",NA,NA
+"what_if/program_16_5","results/models/model6","ABSENT",NA,NA
+"what_if/program_16_5","results/models/msm.emm","ABSENT",NA,NA
+"what_if/program_16_5","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_16_5","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_16_5","results/models/msm.sw.cont","ABSENT",NA,NA
+"what_if/program_16_5","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_16_5","results/models/numer.cens","ABSENT",NA,NA
+"what_if/program_16_5","results/models/std","ABSENT",NA,NA
