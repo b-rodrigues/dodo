@@ -1450,7 +1450,7 @@ pub fn fit_xtreg_fe_engine(
             (u_grp, d_obs, su, cr)
         }
     } else {
-        if nosigmau {
+        if nouitest || nosigmau {
             (vec![0.0; n_g], Vec::new(), 0.0, 0.0)
         } else {
             let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);

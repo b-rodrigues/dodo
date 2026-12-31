@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::*;
 use crate::output::println;
-use crate::bma::ln_gamma;
 use crate::dataset::{Cell, Dataset};
 use crate::regression::{
     expand_rhs_design, normal_cdf, normal_inv_cdf, DesignTerm, FittedRegression,
     ModelKind, VceMode,
 };
-use crate::xt::count_cens_surv::{fit_xtheckman, fit_xtstreg, SurvDist};
+use crate::xt::count_cens_surv::{
+    fit_xtheckman, fit_xtstreg, surv_cond_mean_u0, surv_cond_median_u0, surv_log_f_and_s, SurvDist,
+};
 use crate::xt::gee_binary::normal_log_pdf;
 use crate::xt::{gh_rule, IntMethod, PanelKey, QuadchkSpec};
 
@@ -34,8 +35,10 @@ pub(in crate::interpreter) struct XtstregMeta {
     pub theta_full: Vec<f64>,
     pub vcov_full: Vec<Vec<f64>>,
     pub ses_full: Vec<f64>,
-    pub aux_name: Option<String>,
-    pub aux_val: Option<f64>,
+    #[serde(default)]
+    pub aux_names: Vec<String>,
+    #[serde(default)]
+    pub aux_vals: Vec<f64>,
     pub sigma2_u: f64,
     pub sigma2_u_se: f64,
     pub sigma_u: f64,
@@ -321,59 +324,19 @@ fn print_sh_margins_table(
     }
 }
 
-fn surv_s_at(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: f64) -> f64 {
+fn surv_s_at(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: &[f64]) -> f64 {
     if t <= 0.0 {
         return 1.0;
     }
-    let lt = t.ln();
-    match (dist, aft) {
-        (SurvDist::Exponential, false) => (-eta.exp() * t).exp(),
-        (SurvDist::Exponential, true) => (-(-eta).exp() * t).exp(),
-        (SurvDist::Weibull, false) => {
-            let p = aux.exp();
-            (-(eta + p * lt).clamp(-50.0, 50.0).exp()).exp()
-        }
-        (SurvDist::Weibull, true) => {
-            let p = aux.exp();
-            (-(-p * eta + p * lt).clamp(-50.0, 50.0).exp()).exp()
-        }
-        (SurvDist::Lognormal, _) => 1.0 - normal_cdf((lt - eta) / aux.exp()),
-        (SurvDist::Loglogistic, _) => {
-            let z = (lt - eta) / aux.exp();
-            1.0 / (1.0 + z.clamp(-50.0, 50.0).exp())
-        }
-    }
+    surv_log_f_and_s(dist, aft, t, eta, aux).1.exp()
 }
 
-fn surv_h_at(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: f64) -> f64 {
+fn surv_h_at(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: &[f64]) -> f64 {
     if t <= 0.0 {
         return 0.0;
     }
-    let lt = t.ln();
-    match (dist, aft) {
-        (SurvDist::Exponential, false) => eta.exp(),
-        (SurvDist::Exponential, true) => (-eta).exp(),
-        (SurvDist::Weibull, false) => {
-            let p = aux.exp();
-            p * (eta + (p - 1.0) * lt).clamp(-50.0, 50.0).exp()
-        }
-        (SurvDist::Weibull, true) => {
-            let p = aux.exp();
-            p * (-p * eta + (p - 1.0) * lt).clamp(-50.0, 50.0).exp()
-        }
-        (SurvDist::Lognormal, _) => {
-            let sig = aux.exp();
-            let z = (lt - eta) / sig;
-            let s = (1.0 - normal_cdf(z)).max(1e-300);
-            (normal_log_pdf(z) - aux - lt).exp() / s
-        }
-        (SurvDist::Loglogistic, _) => {
-            let gam = aux.exp();
-            let z = (lt - eta) / gam;
-            let ez = z.clamp(-50.0, 50.0).exp();
-            (ez / (1.0 + ez)) / (gam * t)
-        }
-    }
+    let (lf, ls) = surv_log_f_and_s(dist, aft, t, eta, aux);
+    (lf - ls).exp()
 }
 
 fn parse_bounds_sh(inner: &str) -> Result<(f64, f64), String> {
@@ -564,7 +527,7 @@ impl Interpreter {
             let show_tr = tratio && meta.aft;
             let p_x = meta.term_names.len();
             let mut pnames = meta.term_names.clone();
-            if let Some(ref an) = meta.aux_name { pnames.push(an.clone()); }
+            pnames.extend(meta.aux_names.iter().cloned());
             pnames.push("/sigma2_u".to_string());
             let eform_p = if show_hr || show_tr { p_x } else { 0 };
             self.with_display_level(level_opt, |this| {
@@ -581,7 +544,7 @@ impl Interpreter {
             Some(ref s) => SurvDist::parse(s)?,
             None => return Err(rc_err(198, "option distribution() required")),
         };
-        let aft = aft_flag || matches!(dist, SurvDist::Lognormal | SurvDist::Loglogistic);
+        let aft = aft_flag || matches!(dist, SurvDist::Lognormal | SurvDist::Loglogistic | SurvDist::Gamma | SurvDist::Ggamma);
         let show_hr = !aft && !nohr && matches!(dist, SurvDist::Exponential | SurvDist::Weibull);
         let show_tr = tratio && aft;
         let intmethod = match intm_raw {
@@ -721,7 +684,7 @@ impl Interpreter {
                 dist, aft, ivar, fail_var, time_var, term_names, terms, noconstant,
                 offset_col: off_col, offset_is_log: false,
                 theta_full: res.theta_full, vcov_full: res.vcov_full, ses_full: res.ses_full,
-                aux_name: res.aux_name, aux_val: res.aux_val,
+                aux_names: res.aux_names, aux_vals: res.aux_vals,
                 sigma2_u: res.sigma2_u, sigma2_u_se: res.sigma2_u_se, sigma_u: res.sigma_u,
                 sample_mask, max_t, n_obs, n_groups, g_min, g_avg, g_max,
                 ll: res.ll, ll_c: res.ll_c, chi2: res.chi2, df_m: res.df_m,
@@ -735,7 +698,7 @@ impl Interpreter {
 
         let p_x = meta.term_names.len();
         let mut pnames = meta.term_names.clone();
-        if let Some(ref an) = meta.aux_name { pnames.push(an.clone()); }
+        pnames.extend(meta.aux_names.iter().cloned());
         pnames.push("/sigma2_u".to_string());
         let k_tot = pnames.len();
 
@@ -902,9 +865,9 @@ impl Interpreter {
             );
         }
         println!("{:-<13}+{:-<64}", "", "");
-        if let Some(ref an) = meta.aux_name {
-            let av = meta.theta_full[p_x];
-            let ase = meta.ses_full[p_x];
+        for (k, an) in meta.aux_names.iter().enumerate() {
+            let av = meta.theta_full[p_x + k];
+            let ase = meta.ses_full[p_x + k];
             println!("{an:>12} | {:>11} {:>10} {:>7} {:>7}   {:>11} {:>11}", fmt_sh(av), fmt_sh(ase), "", "", fmt_sh(av - zc * ase), fmt_sh(av + zc * ase));
         }
         let s2 = meta.sigma2_u;
@@ -949,8 +912,8 @@ impl Interpreter {
         let (vtype, newvar) = super::parse_xt_single_predict_var(&vars_raw)?;
         let p_x = meta.term_names.len();
         let has_cons = !meta.noconstant;
-        let aux = meta.aux_val.unwrap_or(0.0);
-        let p_w = aux.exp();
+        let aux: Vec<f64> = meta.aux_vals.clone();
+        let p_w = aux.first().copied().unwrap_or(0.0).exp();
         let rule = gh_rule(meta.n_quad);
 
         let vals = {
@@ -978,42 +941,18 @@ impl Interpreter {
                         for a in 0..p_x { for b in 0..p_x { vv += x[a] * meta.vcov_full[a][b] * x[b]; } }
                         vv.max(0.0).sqrt()
                     }
-                    "mean0" => match (meta.dist, meta.aft) {
-                        (SurvDist::Exponential, false) => (-xb).exp(),
-                        (SurvDist::Exponential, true) => xb.exp(),
-                        (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                        (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                        (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
-                        (SurvDist::Loglogistic, _) if p_w < 1.0 => xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin(),
-                        _ => f64::NAN,
-                    },
+                    "mean0" => surv_cond_mean_u0(meta.dist, meta.aft, xb, &aux),
                     "mean" => {
                         // Verified Stata 19 `xtstreg, predict(mean)` scaling: mean0 * exp(sigma2_u / 2).
-                        let m0 = match (meta.dist, meta.aft) {
-                            (SurvDist::Exponential, false) => (-xb).exp(),
-                            (SurvDist::Exponential, true) => xb.exp(),
-                            (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                            (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                            (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
-                            (SurvDist::Loglogistic, _) if p_w < 1.0 => {
-                                xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
-                            }
-                            _ => f64::NAN,
-                        };
+                        let m0 = surv_cond_mean_u0(meta.dist, meta.aft, xb, &aux);
                         let fr = if meta.dist == SurvDist::Weibull && !meta.aft { 0.5 * meta.sigma2_u / (p_w * p_w) } else { 0.5 * meta.sigma2_u };
                         m0 * fr.exp()
                     }
                     "median" => {
-                        let med0 = match (meta.dist, meta.aft) {
-                            (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
-                            (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
-                            (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
-                            (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
-                            (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
-                        };
+                        let med0 = surv_cond_median_u0(meta.dist, meta.aft, xb, &aux);
                         let s_marg = |t: f64| -> f64 {
                             (0..rule.z.len())
-                                .map(|m| rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t, xb + meta.sigma_u * rule.z[m], aux))
+                                .map(|m| rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t, xb + meta.sigma_u * rule.z[m], &aux))
                                 .sum()
                         };
                         let mut lo = 0.0_f64;
@@ -1027,26 +966,20 @@ impl Interpreter {
                         }
                         0.5 * (lo + hi)
                     }
-                    "median0" => match (meta.dist, meta.aft) {
-                        (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
-                        (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
-                        (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
-                        (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
-                        (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
-                    },
-                    "surv0" => surv_s_at(meta.dist, meta.aft, t_obs, xb, aux),
-                    "hazard0" => surv_h_at(meta.dist, meta.aft, t_obs, xb, aux),
+                    "median0" => surv_cond_median_u0(meta.dist, meta.aft, xb, &aux),
+                    "surv0" => surv_s_at(meta.dist, meta.aft, t_obs, xb, &aux),
+                    "hazard0" => surv_h_at(meta.dist, meta.aft, t_obs, xb, &aux),
                     "surv" => {
                         let mut s = 0.0;
                         for m in 0..rule.z.len() {
-                            s += rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t_obs, xb + meta.sigma_u * rule.z[m], aux);
+                            s += rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t_obs, xb + meta.sigma_u * rule.z[m], &aux);
                         }
                         s
                     }
                     "hazard" => {
                         let mut s = 0.0;
                         for m in 0..rule.z.len() {
-                            s += rule.log_w[m].exp() * surv_h_at(meta.dist, meta.aft, t_obs, xb + meta.sigma_u * rule.z[m], aux);
+                            s += rule.log_w[m].exp() * surv_h_at(meta.dist, meta.aft, t_obs, xb + meta.sigma_u * rule.z[m], &aux);
                         }
                         s
                     }
@@ -1131,7 +1064,7 @@ impl Interpreter {
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
         let p_x = meta.term_names.len();
         let has_cons = !meta.noconstant;
-        let aux = meta.aux_val.unwrap_or(0.0);
+        let aux: Vec<f64> = meta.aux_vals.clone();
         let rule = gh_rule(meta.n_quad);
         let (t_min, t_max) = range_opt.unwrap_or((0.0, meta.max_t.max(1.0)));
         let t_span = (t_max - t_min).max(1e-12);
@@ -1220,20 +1153,20 @@ impl Interpreter {
                         let eta = xb + meta.sigma_u * rule.z[m];
                         let w = rule.log_w[m].exp();
                         let fx = match kind.as_str() {
-                            "survival" => surv_s_at(meta.dist, meta.aft, t, eta, aux),
-                            "failure" => 1.0 - surv_s_at(meta.dist, meta.aft, t, eta, aux),
-                            "hazard" => surv_h_at(meta.dist, meta.aft, t, eta, aux),
-                            _ => -surv_s_at(meta.dist, meta.aft, t, eta, aux).max(1e-300).ln(),
+                            "survival" => surv_s_at(meta.dist, meta.aft, t, eta, &aux),
+                            "failure" => 1.0 - surv_s_at(meta.dist, meta.aft, t, eta, &aux),
+                            "hazard" => surv_h_at(meta.dist, meta.aft, t, eta, &aux),
+                            _ => -surv_s_at(meta.dist, meta.aft, t, eta, &aux).max(1e-300).ln(),
                         };
                         s += w * fx;
                     }
                     s
                 } else {
                     match kind.as_str() {
-                        "survival" => surv_s_at(meta.dist, meta.aft, t, xb, aux),
-                        "failure" => 1.0 - surv_s_at(meta.dist, meta.aft, t, xb, aux),
-                        "hazard" => surv_h_at(meta.dist, meta.aft, t, xb, aux),
-                        _ => -surv_s_at(meta.dist, meta.aft, t, xb, aux).max(1e-300).ln(),
+                        "survival" => surv_s_at(meta.dist, meta.aft, t, xb, &aux),
+                        "failure" => 1.0 - surv_s_at(meta.dist, meta.aft, t, xb, &aux),
+                        "hazard" => surv_h_at(meta.dist, meta.aft, t, xb, &aux),
+                        _ => -surv_s_at(meta.dist, meta.aft, t, xb, &aux).max(1e-300).ln(),
                     }
                 };
                 ys.push(val);
@@ -2097,8 +2030,8 @@ impl Interpreter {
         if n_obs == 0 { return Err(rc_err(2000, "no observations")); }
         let p_x = meta.term_names.len();
         let has_cons = !meta.noconstant;
-        let has_aux = meta.aux_val.is_some();
-        let s2_idx = p_x + usize::from(has_aux);
+        let n_aux = meta.aux_names.len();
+        let s2_idx = p_x + n_aux;
         let full_dim = meta.theta_full.len();
         let t_col = ds.variable_index("_t");
         let rule = gh_rule(meta.n_quad);
@@ -2144,53 +2077,21 @@ impl Interpreter {
         };
         let eval_st_x = |th: &[f64], x: &[f64], off: f64, t_obs: f64| -> f64 {
             let xb: f64 = (0..p_x).map(|j| x[j] * th[j]).sum::<f64>() + off;
-            let aux = if has_aux { th[p_x] } else { 0.0 };
-            let p_w = aux.exp();
+            let aux = &th[p_x..p_x + n_aux];
+            let p_w = aux.first().copied().unwrap_or(0.0).exp();
             let s2u = if s2_idx < th.len() { th[s2_idx].max(0.0) } else { meta.sigma2_u };
             let su = s2u.sqrt();
             match stat.as_str() {
                 "xb" => xb,
-                "mean0" => match (meta.dist, meta.aft) {
-                    (SurvDist::Exponential, false) => (-xb).exp(),
-                    (SurvDist::Exponential, true) => xb.exp(),
-                    (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                    (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                    (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
-                    (SurvDist::Loglogistic, _) if p_w < 1.0 => {
-                        xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
-                    }
-                    _ => f64::NAN,
-                },
+                "mean0" => surv_cond_mean_u0(meta.dist, meta.aft, xb, aux),
                 "mean" => {
-                    let m0 = match (meta.dist, meta.aft) {
-                        (SurvDist::Exponential, false) => (-xb).exp(),
-                        (SurvDist::Exponential, true) => xb.exp(),
-                        (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                        (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
-                        (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
-                        (SurvDist::Loglogistic, _) if p_w < 1.0 => {
-                            xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
-                        }
-                        _ => f64::NAN,
-                    };
+                    let m0 = surv_cond_mean_u0(meta.dist, meta.aft, xb, aux);
                     let fr = if meta.dist == SurvDist::Weibull && !meta.aft { 0.5 * s2u / (p_w * p_w) } else { 0.5 * s2u };
                     m0 * fr.exp()
                 }
-                "median0" => match (meta.dist, meta.aft) {
-                    (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
-                    (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
-                    (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
-                    (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
-                    (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
-                },
+                "median0" => surv_cond_median_u0(meta.dist, meta.aft, xb, aux),
                 "median" => {
-                    let med0 = match (meta.dist, meta.aft) {
-                        (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
-                        (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
-                        (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
-                        (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
-                        (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
-                    };
+                    let med0 = surv_cond_median_u0(meta.dist, meta.aft, xb, aux);
                     let s_marg = |t: f64| -> f64 {
                         (0..rule.z.len())
                             .map(|m| rule.log_w[m].exp() * surv_s_at(meta.dist, meta.aft, t, xb + su * rule.z[m], aux))

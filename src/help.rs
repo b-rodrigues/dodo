@@ -224,7 +224,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &[],
         section: "[XT] xtstreg",
         summary: "Random-effects parametric survival models for panel data",
-        syntax: "xtstreg [indepvars] [if] [in], distribution(exp|weibull|lognormal|loglogistic) [nohr time]",
+        syntax: "xtstreg [indepvars] [if] [in], distribution(exp|weibull|lognormal|loglogistic|gamma|ggamma) [nohr time]",
         manual_slug: "xtxtstreg",
     },
     HelpEntry {

@@ -2971,7 +2971,7 @@ impl Interpreter {
         }
         if ord_pr_multi && !(name_toks.len() == 1 && name_toks[0].ends_with('*')) {
             let kc = meta.categories.len();
-            if name_toks.len() < kc {
+            if name_toks.len() > 1 && name_toks.len() < kc {
                 return Err(rc_err(102, "too few variables specified"));
             }
             if name_toks.len() > kc {

@@ -1713,6 +1713,11 @@ pub enum SurvDist {
     Weibull,
     Lognormal,
     Loglogistic,
+    /// Two-parameter gamma (gsem-style): one ancillary `/logs`, `s = exp(logs)`,
+    /// shape `k = s^-2`, mean `exp(eta)`.
+    Gamma,
+    /// Three-parameter generalized gamma: ancillaries `/lnsigma`, `/kappa`.
+    Ggamma,
 }
 
 impl SurvDist {
@@ -1720,8 +1725,10 @@ impl SurvDist {
         match raw.trim().to_ascii_lowercase().as_str() {
             "exponential" | "exp" | "e" => Ok(Self::Exponential),
             "weibull" | "weib" | "wei" | "w" => Ok(Self::Weibull),
-            "lognormal" | "lnorm" | "ln" => Ok(Self::Lognormal),
+            "lognormal" | "lnormal" | "lnorm" | "ln" => Ok(Self::Lognormal),
             "loglogistic" | "llogistic" | "llog" => Ok(Self::Loglogistic),
+            "gamma" | "gam" => Ok(Self::Gamma),
+            "ggamma" | "ggam" => Ok(Self::Ggamma),
             other => Err(crate::errors::rc_err(198, format!("invalid distribution({other})"))),
         }
     }
@@ -1732,6 +1739,8 @@ impl SurvDist {
             Self::Weibull => "weibull",
             Self::Lognormal => "lognormal",
             Self::Loglogistic => "loglogistic",
+            Self::Gamma => "gamma",
+            Self::Ggamma => "ggamma",
         }
     }
 
@@ -1741,19 +1750,38 @@ impl SurvDist {
             Self::Weibull => "Weibull",
             Self::Lognormal => "Lognormal",
             Self::Loglogistic => "Loglogistic",
+            Self::Gamma => "Gamma",
+            Self::Ggamma => "Generalized gamma",
         }
+    }
+
+    /// Names of the ancillary parameters, in theta order (after beta).
+    pub fn aux_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Exponential => &[],
+            Self::Weibull => &["/ln_p"],
+            Self::Lognormal => &["/ln_sig"],
+            Self::Loglogistic => &["/ln_gam"],
+            Self::Gamma => &["/logs"],
+            Self::Ggamma => &["/lnsigma", "/kappa"],
+        }
+    }
+
+    /// Distributions that are accelerated-failure-time only.
+    pub fn aft_only(self) -> bool {
+        matches!(self, Self::Lognormal | Self::Loglogistic | Self::Gamma | Self::Ggamma)
     }
 }
 
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct XtstregResult {
-    pub theta_full: Vec<f64>,     // [beta..., (aux: ln_p/lnsigma/lngamma), sigma2_u]
+    pub theta_full: Vec<f64>,     // [beta..., aux..., sigma2_u]
     pub vcov_full: Vec<Vec<f64>>,
     pub ses_full: Vec<f64>,
     pub raw_theta: Vec<f64>,
-    pub aux_name: Option<String>,
-    pub aux_val: Option<f64>,
+    pub aux_names: Vec<String>,
+    pub aux_vals: Vec<f64>,
     pub sigma2_u: f64,
     pub sigma2_u_se: f64,
     pub sigma_u: f64,
@@ -1767,62 +1795,349 @@ pub struct XtstregResult {
     pub converged: bool,
 }
 
-fn surv_obs_ll(dist: SurvDist, aft: bool, t0: f64, t: f64, d: f64, eta: f64, aux: f64) -> f64 {
-    let mut ll = surv_obs_ll_core(dist, aft, t, d, eta, aux);
-    if t0 > 0.0 {
-        ll -= surv_log_s(dist, aft, t0, eta, aux);
+// ---------------------------------------------------------------------------
+// Log-space regularized incomplete gamma and generalized-gamma helpers
+// ---------------------------------------------------------------------------
+
+const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_7;
+
+/// Stirling remainder `ln Gamma(a) - [(a-1/2) ln a - a + ln sqrt(2 pi)]` (a >= 10).
+fn stirling_rem(a: f64) -> f64 {
+    let i = 1.0 / a;
+    let i2 = i * i;
+    i * (1.0 / 12.0 - i2 * (1.0 / 360.0 - i2 * (1.0 / 1260.0 - i2 * (1.0 / 1680.0))))
+}
+
+/// Accurate `ln Gamma(a)` for `a > 0` (Stirling series for large `a`).
+fn ln_gamma_acc(a: f64) -> f64 {
+    if a >= 10.0 {
+        (a - 0.5) * a.ln() - a + LN_SQRT_2PI + stirling_rem(a)
+    } else {
+        ln_gamma(a)
     }
-    ll
 }
 
-/// Log survival function `ln S(t)` for each supported distribution.
-fn surv_log_s(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: f64) -> f64 {
-    surv_obs_ll_core(dist, aft, t, 0.0, eta, aux)
+/// `gamma ln gamma - ln Gamma(gamma)` computed without cancellation for large `gamma`.
+fn gamma_const(g: f64) -> f64 {
+    if g >= 10.0 {
+        g + 0.5 * g.ln() - LN_SQRT_2PI - stirling_rem(g)
+    } else {
+        g * g.ln() - ln_gamma(g)
+    }
 }
 
-fn surv_obs_ll_core(dist: SurvDist, aft: bool, t: f64, d: f64, eta: f64, aux: f64) -> f64 {
+/// `w - expm1(w)`, accurate for small `|w|`.
+fn w_minus_expm1(w: f64) -> f64 {
+    if w.abs() < 0.2 {
+        let mut term = w * w / 2.0; // w^n / n!, n = 2
+        let mut sum = 0.0;
+        for n in 2..30 {
+            sum += term;
+            term *= w / (n as f64 + 1.0);
+        }
+        -sum
+    } else {
+        w - w.exp_m1()
+    }
+}
+
+/// `ln(1 - exp(x))` for `x <= 0`.
+fn ln1mexp(x: f64) -> f64 {
+    if x >= 0.0 {
+        f64::NEG_INFINITY
+    } else if x > -std::f64::consts::LN_2 {
+        (-x.exp_m1()).ln()
+    } else {
+        (-x.exp()).ln_1p()
+    }
+}
+
+fn ln_phi(z: f64) -> f64 {
+    normal_log_cdf_and_mills(z).0
+}
+
+/// Temme uniform asymptotic expansion (a large). Returns (ln P, ln Q).
+fn ln_pq_temme(a: f64, w: f64) -> (f64, f64) {
+    // lambda = x/a = e^w;  u = lambda - 1.
+    let u = w.exp_m1();
+    // eta^2 / 2 = u - ln(1+u)
+    let half_eta2 = if u.abs() < 0.2 {
+        let mut s = 0.0;
+        let mut pw = u * u;
+        for n in 2..60 {
+            let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+            s += sign * pw / n as f64;
+            pw *= u;
+        }
+        s
+    } else {
+        u - w
+    };
+    let eta = (2.0 * half_eta2.max(0.0)).sqrt() * if u >= 0.0 { 1.0 } else { -1.0 };
+    let c0 = if eta.abs() > 1e-3 { 1.0 / u - 1.0 / eta } else { -1.0 / 3.0 + eta / 12.0 };
+    let c1 = if eta.abs() > 0.02 {
+        1.0 / (eta * eta * eta) - 1.0 / (u * u * u) - 1.0 / (u * u) - 1.0 / (12.0 * u)
+    } else {
+        0.0
+    };
+    let c = c0 + c1 / a;
+    let sa = a.sqrt();
+    let zeta = eta * sa;
+    let lpdf = normal_log_pdf(zeta);
+    // Q = Phi(-zeta) + R, P = Phi(zeta) - R with R = phi(zeta)/sqrt(a) * c
+    let lq = {
+        let lp = ln_phi(-zeta);
+        let ratio = (lpdf - lp).exp() / sa * c;
+        lp + (1.0 + ratio).max(1e-300).ln()
+    };
+    let lpp = {
+        let lp = ln_phi(zeta);
+        let ratio = (lpdf - lp).exp() / sa * c;
+        lp + (1.0 - ratio).max(1e-300).ln()
+    };
+    (lpp.min(0.0), lq.min(0.0))
+}
+
+/// `(ln P(a, x), ln Q(a, x))` with `x = a * exp(w)`, `ln a` supplied.
+fn ln_pq_w(a: f64, ln_a: f64, w: f64) -> (f64, f64) {
+    let lnx = ln_a + w;
+    if lnx > 700.0 {
+        return (0.0, -1e300);
+    }
+    if a >= 1.0e4 {
+        return ln_pq_temme(a, w);
+    }
+    let x = lnx.exp();
+    if x < a + 1.0 {
+        // series for P
+        let mut term = 1.0;
+        let mut sum = 1.0;
+        let mut ap = a;
+        for _ in 0..200_000 {
+            ap += 1.0;
+            term *= x / ap;
+            sum += term;
+            if term < sum * 1e-17 {
+                break;
+            }
+        }
+        let lp = a * lnx - x - ln_gamma_acc(a + 1.0) + sum.ln();
+        let lp = lp.min(0.0);
+        (lp, ln1mexp(lp))
+    } else {
+        // modified Lentz continued fraction for Q
+        let tiny = 1e-300;
+        let mut b = x + 1.0 - a;
+        let mut c = 1.0 / tiny;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..200_000 {
+            let an = -(i as f64) * (i as f64 - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < tiny {
+                d = tiny;
+            }
+            c = b + an / c;
+            if c.abs() < tiny {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-16 {
+                break;
+            }
+        }
+        let lq = (a * lnx - x - ln_gamma_acc(a) + h.ln()).min(0.0);
+        (ln1mexp(lq), lq)
+    }
+}
+
+/// `(ln P(a, x), ln Q(a, x))` for the regularized incomplete gamma functions.
+pub fn ln_gamma_pq(a: f64, ln_x: f64) -> (f64, f64) {
+    let ln_a = a.ln();
+    ln_pq_w(a, ln_a, ln_x - ln_a)
+}
+
+fn gg_clamp(lnsigma: f64, kappa: f64) -> (f64, f64) {
+    (lnsigma.clamp(-8.0, 8.0), kappa.clamp(-50.0, 50.0))
+}
+
+/// Generalized gamma `(ln f, ln S)` with location `eta` on `ln t`.
+fn ggamma_log_f_and_s(t: f64, eta: f64, lnsigma: f64, kappa: f64, want_f: bool, want_s: bool) -> (f64, f64) {
+    let (lns, kap) = gg_clamp(lnsigma, kappa);
+    let lt = t.max(1e-30).ln();
+    let z0 = (lt - eta) / lns.exp();
+    if kap.abs() < 1e-8 {
+        let lf = if want_f { normal_log_pdf(z0) - lns - lt } else { 0.0 };
+        let ls = if want_s { ln_phi(-z0) } else { 0.0 };
+        return (lf, ls);
+    }
+    let ak = kap.abs();
+    let g = 1.0 / (kap * kap);
+    let ln_g = -2.0 * ak.ln();
+    let w = (kap * z0).clamp(-700.0, 300.0);
+    let lf = if want_f {
+        if g >= 10.0 {
+            g * w_minus_expm1(w) + 0.5 * ln_g - LN_SQRT_2PI - stirling_rem(g) + ak.ln() - lns - lt
+        } else {
+            g * ln_g - ln_gamma(g) + g * (w - w.exp()) + ak.ln() - lns - lt
+        }
+    } else {
+        0.0
+    };
+    let ls = if want_s {
+        let (lp, lq) = ln_pq_w(g, ln_g, w);
+        if kap > 0.0 { lq } else { lp }
+    } else {
+        0.0
+    };
+    (lf, ls)
+}
+
+/// `(ancillary ln sigma, kappa)` of the generalized-gamma representation.
+fn gg_params(dist: SurvDist, aux: &[f64]) -> (f64, f64) {
+    match dist {
+        SurvDist::Gamma => {
+            let logs = aux.first().copied().unwrap_or(0.0).clamp(-8.0, 50.0_f64.ln());
+            (logs, logs.exp())
+        }
+        _ => (aux.first().copied().unwrap_or(0.0), aux.get(1).copied().unwrap_or(0.0)),
+    }
+}
+
+fn surv_core(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: &[f64], want_f: bool, want_s: bool) -> (f64, f64) {
+    let a0 = aux.first().copied().unwrap_or(0.0);
     let lt = t.max(1e-30).ln();
     match (dist, aft) {
         (SurvDist::Exponential, false) => {
             let e = eta.clamp(-30.0, 30.0);
-            d * e - e.exp() * t
+            (e - e.exp() * t, -e.exp() * t)
         }
         (SurvDist::Exponential, true) => {
             let e = (-eta).clamp(-30.0, 30.0);
-            d * e - e.exp() * t
+            (e - e.exp() * t, -e.exp() * t)
         }
-        (SurvDist::Weibull, false) => {
-            let lp = aux.clamp(-5.0, 5.0);
+        (SurvDist::Weibull, _) => {
+            let lp = a0.clamp(-5.0, 5.0);
             let p = lp.exp();
-            let e = eta.clamp(-30.0, 30.0);
+            let e = if aft { (-p * eta).clamp(-30.0, 30.0) } else { eta.clamp(-30.0, 30.0) };
             let h_cum = (e + p * lt).clamp(-50.0, 50.0).exp();
-            d * (lp + (p - 1.0) * lt + e) - h_cum
-        }
-        (SurvDist::Weibull, true) => {
-            let lp = aux.clamp(-5.0, 5.0);
-            let p = lp.exp();
-            let e = (-p * eta).clamp(-30.0, 30.0);
-            let h_cum = (e + p * lt).clamp(-50.0, 50.0).exp();
-            d * (lp + (p - 1.0) * lt + e) - h_cum
+            (lp + (p - 1.0) * lt + e - h_cum, -h_cum)
         }
         (SurvDist::Lognormal, _) => {
-            let sig = aux.clamp(-6.0, 6.0).exp();
+            let sig = a0.clamp(-6.0, 6.0).exp();
             let z = (lt - eta) / sig;
-            if d > 0.5 {
-                normal_log_pdf(z) - aux - lt
-            } else {
-                normal_log_cdf_and_mills(-z).0
-            }
+            let lf = if want_f { normal_log_pdf(z) - a0 - lt } else { 0.0 };
+            let ls = if want_s { normal_log_cdf_and_mills(-z).0 } else { 0.0 };
+            (lf, ls)
         }
         (SurvDist::Loglogistic, _) => {
-            let gam = aux.clamp(-6.0, 6.0).exp();
+            let gam = a0.clamp(-6.0, 6.0).exp();
             let z = (lt - eta) / gam;
             let l1p = if z >= 0.0 { z + (-z).exp().ln_1p() } else { z.exp().ln_1p() };
-            if d > 0.5 {
-                z - aux - lt - 2.0 * l1p
-            } else {
-                -l1p
+            (z - a0 - lt - 2.0 * l1p, -l1p)
+        }
+        (SurvDist::Gamma | SurvDist::Ggamma, _) => {
+            let (lns, kap) = gg_params(dist, aux);
+            ggamma_log_f_and_s(t, eta, lns, kap, want_f, want_s)
+        }
+    }
+}
+
+/// `(ln f(t), ln S(t))` for every supported distribution (`aux` = ancillary parameters).
+pub fn surv_log_f_and_s(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: &[f64]) -> (f64, f64) {
+    surv_core(dist, aft, t, eta, aux, true, true)
+}
+
+pub fn surv_obs_ll(dist: SurvDist, aft: bool, t0: f64, t: f64, d: f64, eta: f64, aux: &[f64]) -> f64 {
+    let (lf, ls) = if d > 0.5 {
+        (surv_core(dist, aft, t, eta, aux, true, false).0, 0.0)
+    } else {
+        (0.0, surv_core(dist, aft, t, eta, aux, false, true).1)
+    };
+    let mut ll = if d > 0.5 { lf } else { ls };
+    if t0 > 0.0 {
+        ll -= surv_core(dist, aft, t0, eta, aux, false, true).1;
+    }
+    ll
+}
+
+/// `ln[ gamma^(-delta) Gamma(gamma + delta) / Gamma(gamma) ]`, cancellation-safe.
+fn ln_gg_moment(g: f64, delta: f64) -> f64 {
+    let ga = g + delta;
+    if g >= 10.0 && ga >= 10.0 {
+        (ga - 0.5) * (delta / g).ln_1p() - delta + stirling_rem(ga) - stirling_rem(g)
+    } else {
+        ln_gamma(ga) - ln_gamma(g) - delta * g.ln()
+    }
+}
+
+/// Solve `P(g, x) = 1/2`; returns `ln(x / g)`.
+fn gamma_median_logratio(g: f64) -> f64 {
+    let ln_g = g.ln();
+    let target = 0.5_f64.ln();
+    let mut lo = -1.0e5 - ln_g;
+    let mut hi = 1e-9;
+    for _ in 0..120 {
+        let mid = 0.5 * (lo + hi);
+        if ln_pq_w(g, ln_g, mid).0 < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Mean of `T` given zero random effect.
+pub fn surv_cond_mean_u0(dist: SurvDist, aft: bool, xb: f64, aux: &[f64]) -> f64 {
+    let p_w = aux.first().copied().unwrap_or(0.0).exp();
+    match (dist, aft) {
+        (SurvDist::Exponential, false) => (-xb).exp(),
+        (SurvDist::Exponential, true) => xb.exp(),
+        (SurvDist::Weibull, false) => (-xb / p_w).exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
+        (SurvDist::Weibull, true) => xb.exp() * ln_gamma(1.0 + 1.0 / p_w).exp(),
+        (SurvDist::Lognormal, _) => (xb + 0.5 * p_w * p_w).exp(),
+        (SurvDist::Loglogistic, _) if p_w < 1.0 => {
+            xb.exp() * (std::f64::consts::PI * p_w) / (std::f64::consts::PI * p_w).sin()
+        }
+        (SurvDist::Gamma, _) => xb.exp(),
+        (SurvDist::Ggamma, _) => {
+            let (lns, kap) = gg_clamp(aux.first().copied().unwrap_or(0.0), aux.get(1).copied().unwrap_or(0.0));
+            let sigma = lns.exp();
+            if kap.abs() < 1e-8 {
+                return (xb + 0.5 * sigma * sigma).exp();
             }
+            if 1.0 + sigma * kap <= 0.0 {
+                return f64::NAN;
+            }
+            let g = 1.0 / (kap * kap);
+            (xb + ln_gg_moment(g, sigma / kap)).exp()
+        }
+        _ => f64::NAN,
+    }
+}
+
+/// Median of `T` given zero random effect.
+pub fn surv_cond_median_u0(dist: SurvDist, aft: bool, xb: f64, aux: &[f64]) -> f64 {
+    let p_w = aux.first().copied().unwrap_or(0.0).exp();
+    match (dist, aft) {
+        (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),
+        (SurvDist::Exponential, true) => 2.0_f64.ln() * xb.exp(),
+        (SurvDist::Weibull, false) => (2.0_f64.ln() * (-xb).exp()).powf(1.0 / p_w),
+        (SurvDist::Weibull, true) => (2.0_f64.ln()).powf(1.0 / p_w) * xb.exp(),
+        (SurvDist::Lognormal | SurvDist::Loglogistic, _) => xb.exp(),
+        (SurvDist::Gamma | SurvDist::Ggamma, _) => {
+            let (lns, kap) = gg_params(dist, aux);
+            let (lns, kap) = gg_clamp(lns, kap);
+            if kap.abs() < 1e-8 {
+                return xb.exp();
+            }
+            let g = 1.0 / (kap * kap);
+            let lr = gamma_median_logratio(g);
+            (xb + (lns.exp() / kap) * lr).exp()
         }
     }
 }
@@ -1844,25 +2159,45 @@ pub fn fit_xtstreg(
     n_clust: usize,
 ) -> Result<XtstregResult, String> {
     let p_x = x_mat[0].len();
-    let has_aux = dist != SurvDist::Exponential;
-    let aux_name = match dist {
-        SurvDist::Exponential => None,
-        SurvDist::Weibull => Some("/ln_p".to_string()),
-        SurvDist::Lognormal => Some("/ln_sig".to_string()),
-        SurvDist::Loglogistic => Some("/ln_gam".to_string()),
-    };
+    let aux_names: Vec<String> = dist.aux_names().iter().map(|s| s.to_string()).collect();
+    let n_aux = aux_names.len();
 
     // Pooled comparison model
     let total_d: f64 = d_vec.iter().sum();
     let total_t: f64 = t_vec.iter().sum();
-    let mut init_pool = vec![0.0_f64; p_x + usize::from(has_aux)];
+    let mut init_pool = vec![0.0_f64; p_x + n_aux];
     if has_cons {
         let rate = (total_d.max(1.0) / total_t.max(1.0)).ln();
         init_pool[p_x - 1] = if aft { -rate } else { rate };
     }
+    if matches!(dist, SurvDist::Gamma | SurvDist::Ggamma) {
+        // Warm start from the pooled lognormal AFT MLE (kappa = 0 for ggamma).
+        let mut ln_init = init_pool[..p_x].to_vec();
+        ln_init.push(0.0);
+        let (ln_th, _, _) = maximize_bfgs_newton(
+            &|th| {
+                let mut tot = 0.0;
+                for row in 0..t_vec.len() {
+                    let mut eta = off[row];
+                    for j in 0..p_x {
+                        eta += x_mat[row][j] * th[j];
+                    }
+                    tot += surv_obs_ll(SurvDist::Lognormal, true, t0_vec[row], t_vec[row], d_vec[row], eta, &th[p_x..p_x + 1]);
+                }
+                tot
+            },
+            &ln_init,
+            100,
+        );
+        init_pool[..p_x].copy_from_slice(&ln_th[..p_x]);
+        init_pool[p_x] = ln_th[p_x].clamp(-2.0, 1.0);
+        if dist == SurvDist::Ggamma {
+            init_pool[p_x + 1] = 0.0;
+        }
+    }
     let (pool_th, ll_c, _) = maximize_bfgs_newton(
         &|th| {
-            let aux = if has_aux { th[p_x] } else { 0.0 };
+            let aux = &th[p_x..p_x + n_aux];
             let mut tot = 0.0;
             for row in 0..t_vec.len() {
                 let mut eta = off[row];
@@ -1878,12 +2213,12 @@ pub fn fit_xtstreg(
     );
 
     // RE model: [beta..., (aux), ln(sigma2_u)]
-    let ls2_idx = p_x + usize::from(has_aux);
+    let ls2_idx = p_x + n_aux;
     let mut init = pool_th;
     init.push(-0.5); // sigma2_u ~ 0.61
     let rule = gh_rule(n_quad);
     let mut scales_s = col_rms_scales(x_mat);
-    if has_aux {
+    for _ in 0..n_aux {
         scales_s.push(1.0);
     }
     scales_s.push(1.0);
@@ -1903,7 +2238,7 @@ pub fn fit_xtstreg(
                 .collect()
         },
         |xb, th, pi, u| {
-            let aux = if has_aux { th[p_x] } else { 0.0 };
+            let aux = &th[p_x..p_x + n_aux];
             let su = (0.5 * th[ls2_idx].clamp(-12.0, 10.0)).exp();
             let u_val = su * u;
             let mut s = 0.0;
@@ -1926,7 +2261,7 @@ pub fn fit_xtstreg(
             let ad_one = [adapts[pi]];
             pscores.push(fd_grad(
                 &|th| {
-                    let aux = if has_aux { th[p_x] } else { 0.0 };
+                    let aux = &th[p_x..p_x + n_aux];
                     let su = (0.5 * th[ls2_idx].clamp(-12.0, 10.0)).exp();
                     eval_panels_1d_ll(1, &rule, method, &ad_one, |_, u| {
                         let u_val = su * u;
@@ -1964,14 +2299,14 @@ pub fn fit_xtstreg(
     let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 1.0 };
     let sigma2_u = theta_full[ls2_idx];
     let sigma2_u_se = ses_full[ls2_idx];
-    let aux_val = if has_aux { Some(theta_full[p_x]) } else { None };
+    let aux_vals: Vec<f64> = theta_full[p_x..p_x + n_aux].to_vec();
     Ok(XtstregResult {
         theta_full,
         vcov_full,
         ses_full,
         raw_theta,
-        aux_name,
-        aux_val,
+        aux_names,
+        aux_vals,
         sigma2_u,
         sigma2_u_se,
         sigma_u: sigma2_u.max(0.0).sqrt(),
@@ -2549,4 +2884,174 @@ pub fn fit_xtheckman(
         p_val,
         converged,
     })
+}
+
+#[cfg(test)]
+mod surv_gamma_tests {
+    use super::*;
+
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol * (1.0 + b.abs())
+    }
+
+    /// Simpson integration.
+    fn integ<F: Fn(f64) -> f64>(f: F, lo: f64, hi: f64, n: usize) -> f64 {
+        let h = (hi - lo) / n as f64;
+        let mut s = f(lo) + f(hi);
+        for i in 1..n {
+            s += f(lo + h * i as f64) * if i % 2 == 1 { 4.0 } else { 2.0 };
+        }
+        s * h / 3.0
+    }
+
+    #[test]
+    fn gamma_logs0_is_exponential() {
+        for &t in &[0.1, 1.0, 3.7] {
+            let eta = 0.4;
+            let (lf, ls) = surv_log_f_and_s(SurvDist::Gamma, true, t, eta, &[0.0]);
+            let (ef, es) = surv_log_f_and_s(SurvDist::Exponential, true, t, eta, &[]);
+            assert!(close(lf, ef, 1e-12), "{lf} {ef}");
+            assert!(close(ls, es, 1e-11), "{ls} {es}");
+        }
+        assert!(close(surv_cond_mean_u0(SurvDist::Gamma, true, 0.4, &[0.0]), 0.4_f64.exp(), 1e-12));
+    }
+
+    #[test]
+    fn ggamma_kappa1_is_weibull_aft() {
+        // kappa = 1 => Weibull with p = 1/sigma and scale exp(eta).
+        let (lns, eta) = (-0.3_f64, 0.2_f64);
+        let p = (-lns).exp();
+        for &t in &[0.2, 1.0, 2.5] {
+            let (lf, ls) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, 1.0]);
+            let (wf, ws) = surv_log_f_and_s(SurvDist::Weibull, true, t, eta, &[p.ln()]);
+            assert!(close(lf, wf, 1e-11), "{lf} {wf}");
+            assert!(close(ls, ws, 1e-11), "{ls} {ws}");
+        }
+    }
+
+    #[test]
+    fn ggamma_kappa0_is_lognormal_and_continuous() {
+        let (lns, eta) = (0.1_f64, 0.3_f64);
+        for &t in &[0.3, 1.0, 4.0] {
+            let (lf0, ls0) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, 0.0]);
+            let (nf, ns) = surv_log_f_and_s(SurvDist::Lognormal, true, t, eta, &[lns]);
+            assert!(close(lf0, nf, 1e-12) && close(ls0, ns, 1e-12));
+            for &k in &[1e-4, 1e-6] {
+                let (a, b) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, k]);
+                let (c, d) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, -k]);
+                let tol = 200.0 * k;
+                assert!((a - nf).abs() < tol && (b - ns).abs() < tol, "k={k}: {a} {nf} {b} {ns}");
+                assert!((c - nf).abs() < tol && (d - ns).abs() < tol);
+            }
+            // continuity across kappa = 1e-4, 1e-8 (lognormal switch) and 1e-2 (Temme/CF switch)
+            for &k in &[1e-4, 1e-2] {
+                let (a, b) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, k * (1.0 - 1e-9)]);
+                let (c, d) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, k * (1.0 + 1e-9)]);
+                assert!((a - c).abs() < 1e-6 && (b - d).abs() < 1e-6, "k={k}: {a} {c} {b} {d}");
+            }
+            let (a, b) = surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &[lns, 0.99999e-8]);
+            assert!((a - nf).abs() < 1e-6 && (b - ns).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn incomplete_gamma_known_values() {
+        let (lp, lq) = ln_gamma_pq(1.0, 0.7_f64.ln());
+        assert!(close(lq, -0.7, 1e-13));
+        assert!(close(lp.exp(), 1.0 - (-0.7_f64).exp(), 1e-13));
+        // Q(2, x) = (1+x) e^-x
+        let (_, lq) = ln_gamma_pq(2.0, 5.0_f64.ln());
+        assert!(close(lq, 6.0_f64.ln() - 5.0, 1e-12));
+        // Q(3, x) = (1 + x + x^2/2) e^-x, far tail stays finite
+        let (_, lq) = ln_gamma_pq(3.0, 600.0_f64.ln());
+        assert!(close(lq, (1.0 + 600.0 + 600.0 * 600.0 / 2.0_f64).ln() - 600.0, 1e-10), "{lq}");
+        let (lp, _) = ln_gamma_pq(50.0, (1e-5_f64).ln());
+        assert!(lp.is_finite() && lp < -400.0);
+        assert!(close(ln_gamma_acc(10.5), ln_gamma(10.5), 1e-13));
+    }
+
+    #[test]
+    fn temme_matches_series_and_cf() {
+        // For a < 1e4 the series/CF path is used; compare Temme against it just below the switch.
+        for &a in &[9000.0_f64, 5000.0] {
+            for &z in &[-4.0_f64, -1.5, -0.2, 0.0, 0.3, 1.0, 2.5, 4.0] {
+                let ln_a = a.ln();
+                let w = z / a.sqrt();
+                let (tp, tq) = ln_pq_temme(a, w);
+                let (rp, rq) = ln_pq_w(a, ln_a, w);
+                assert!(
+                    (tp - rp).abs() < 1e-6 * (1.0 + rp.abs()) && (tq - rq).abs() < 1e-6 * (1.0 + rq.abs()),
+                    "a={a} z={z}: P {tp} vs {rp}; Q {tq} vs {rq}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn densities_integrate_to_one_and_match_survival() {
+        for &(lns, kap, eta) in &[(0.0, 0.5, 0.2), (-0.4, 1.5, 0.0), (0.2, -0.7, 0.5), (0.0, 3.0, -0.3), (-0.5, -1.5, 0.1), (-0.2, 0.05, 0.0)] {
+            let aux = [lns, kap];
+            let f = |s: f64| {
+                let t = s.exp();
+                surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &aux).0.exp() * t
+            };
+            let tot = integ(f, -150.0, 14.0, 164000);
+            assert!(close(tot, 1.0, 2e-6), "lns={lns} kap={kap} integral {tot}");
+            let t0 = 0.8_f64;
+            let tail = integ(f, t0.ln(), 14.0, 40000);
+            let s = surv_log_f_and_s(SurvDist::Ggamma, true, t0, eta, &aux).1.exp();
+            assert!(close(tail, s, 2e-6), "lns={lns} kap={kap} S {s} vs {tail}");
+        }
+        for &lg in &[-1.0, 0.0, 0.7] {
+            let tot = integ(
+                |s: f64| {
+                    let t = s.exp();
+                    surv_log_f_and_s(SurvDist::Gamma, true, t, 0.3, &[lg]).0.exp() * t
+                },
+                -150.0,
+                14.0,
+                164000,
+            );
+            assert!(close(tot, 1.0, 2e-6), "gamma logs={lg} integral {tot}");
+        }
+    }
+
+    #[test]
+    fn moments_and_medians() {
+        for &lg in &[-0.8_f64, 0.0, 0.5] {
+            let eta = 0.25;
+            let m = surv_cond_median_u0(SurvDist::Gamma, true, eta, &[lg]);
+            let s = surv_log_f_and_s(SurvDist::Gamma, true, m, eta, &[lg]).1.exp();
+            assert!(close(s, 0.5, 1e-9), "{s}");
+            let mean_num = integ(
+                |u: f64| {
+                    let t = u.exp();
+                    t * t * surv_log_f_and_s(SurvDist::Gamma, true, t, eta, &[lg]).0.exp()
+                },
+                -30.0,
+                12.0,
+                40000,
+            );
+            assert!(close(mean_num, surv_cond_mean_u0(SurvDist::Gamma, true, eta, &[lg]), 1e-5));
+        }
+        for &(lns, kap) in &[(0.0_f64, 0.5_f64), (-0.4, 1.5), (-0.5, -0.7), (-0.3, 0.02), (0.1, 0.0)] {
+            let eta = -0.1;
+            let aux = [lns, kap];
+            let m = surv_cond_median_u0(SurvDist::Ggamma, true, eta, &aux);
+            let s = surv_log_f_and_s(SurvDist::Ggamma, true, m, eta, &aux).1.exp();
+            assert!(close(s, 0.5, 1e-9), "kappa {kap}: S(median) = {s}");
+            let mean_num = integ(
+                |u: f64| {
+                    let t = u.exp();
+                    t * t * surv_log_f_and_s(SurvDist::Ggamma, true, t, eta, &aux).0.exp()
+                },
+                -30.0,
+                14.0,
+                60000,
+            );
+            let mean_an = surv_cond_mean_u0(SurvDist::Ggamma, true, eta, &aux);
+            assert!(close(mean_num, mean_an, 1e-5), "kappa {kap}: {mean_num} vs {mean_an}");
+        }
+        assert!(surv_cond_mean_u0(SurvDist::Ggamma, true, 0.0, &[1.0, -1.0]).is_nan());
+    }
 }

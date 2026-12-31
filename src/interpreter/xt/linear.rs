@@ -5305,6 +5305,17 @@ impl Interpreter {
         if matches!(stat.as_str(), "d" | "xbd") && !(cmd == "xtreg" && self.last_xt_absorb.is_some()) {
             return Err(rc_err(198, format!("option {stat} not allowed")));
         }
+        let has_absvar = self
+            .e_results
+            .get("absvar")
+            .is_some_and(|c| matches!(c, Cell::String(s) if !s.trim().is_empty()));
+        if cmd == "xtreg"
+            && has_absvar
+            && self.last_xt_absorb.is_none()
+            && matches!(stat.as_str(), "u" | "e" | "ue" | "xbu")
+        {
+            return Err(rc_err(198, format!("option {stat} not allowed after nosigmau or nouitest")));
+        }
         if stat == "group" && cmd != "xtrc" {
             return Err(rc_err(198, "option group() not allowed"));
         }
