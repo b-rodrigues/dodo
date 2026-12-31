@@ -22,9 +22,9 @@
 "mixtape_first_edition/lmb_5","results/lm_1","COEF MATCH","tight(1e-6)","SE match(1e-6)"
 "mixtape_first_edition/lmb_5","results/lm_2","COEF MATCH","tight(1e-6)","SE match(1e-6)"
 "mixtape_first_edition/lmb_5","results/lm_3","COEF MATCH","tight(1e-6)","SE match(1e-6)"
-"mixtape_first_edition/lmb_6","results/lm_1","ABSENT",NA,NA
-"mixtape_first_edition/lmb_6","results/lm_2","ABSENT",NA,NA
-"mixtape_first_edition/lmb_6","results/lm_3","ABSENT",NA,NA
+"mixtape_first_edition/lmb_6","results/lm_1","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_6","results/lm_2","COEF MATCH","tight(1e-6)","SE match(1e-6)"
+"mixtape_first_edition/lmb_6","results/lm_3","COEF MATCH","tight(1e-6)","SE match(1e-6)"
 "mixtape_first_edition/lmb_9","results/models/rdr","ABSENT",NA,NA
 "mixtape_first_edition/nsw_experimental",NA,"no coefficient-shaped oracle",NA,NA
 "mixtape_first_edition/nsw_pscore","results/models/logit_nsw","COEF MATCH","loose(1e-3)","SE close(1e-3)"
@@ -73,173 +73,173 @@
 "what_if/program_11_3","results/models/mod3","COEF MATCH","exact(1e-9)","oracle has no SE"
 "what_if/program_12_1",NA,"no coefficient-shaped oracle",NA,NA
 "what_if/program_12_2","results/models/fit","REPARAM verified","tight(1e-6)",NA
-"what_if/program_12_2","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_2","results/models/mod3","LEFTOVER",NA,NA
 "what_if/program_12_2","results/models/msm.w","COEF MATCH","tight(1e-6)","oracle has no SE"
 "what_if/program_12_3","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
 "what_if/program_12_3","results/models/fit","REPARAM verified","tight(1e-6)",NA
-"what_if/program_12_3","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_3","results/models/mod3","LEFTOVER",NA,NA
 "what_if/program_12_3","results/models/msm.sw","COEF MATCH","tight(1e-6)","oracle has no SE"
 "what_if/program_12_3","results/models/msm.w","COEF MATCH","tight(1e-6)","oracle has no SE"
 "what_if/program_12_4","results/models/den.fit.obj","REPARAM verified","exact(1e-9)",NA
-"what_if/program_12_4","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_12_4","results/models/fit","ABSENT",NA,NA
-"what_if/program_12_4","results/models/mod3","ABSENT",NA,NA
-"what_if/program_12_4","results/models/msm.sw","ABSENT",NA,NA
+"what_if/program_12_4","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_12_4","results/models/fit","LEFTOVER",NA,NA
+"what_if/program_12_4","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_12_4","results/models/msm.sw","LEFTOVER",NA,NA
 "what_if/program_12_4","results/models/msm.sw.cont","COEF MATCH","tight(1e-6)","oracle has no SE"
-"what_if/program_12_4","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_12_5","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_12_4","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_12_5","results/models/den.fit.obj","LEFTOVER",NA,NA
 "what_if/program_12_5","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
 "what_if/program_12_5","results/models/fit","REPARAM verified","tight(1e-6)",NA
-"what_if/program_12_5","results/models/mod3","ABSENT",NA,NA
+"what_if/program_12_5","results/models/mod3","LEFTOVER",NA,NA
 "what_if/program_12_5","results/models/msm.logistic","COEF MATCH","tight(1e-6)","oracle has no SE"
-"what_if/program_12_5","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_12_5","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_12_5","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_12_6","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_12_6","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_12_6","results/models/fit","ABSENT",NA,NA
-"what_if/program_12_6","results/models/mod3","ABSENT",NA,NA
-"what_if/program_12_6","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_12_6","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_12_6","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_12_6","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_12_6","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_12_6","results/models/numer.fit","ABSENT",NA,NA
-"what_if/program_12_7","results/models/den.fit.obj","ABSENT",NA,NA
+"what_if/program_12_5","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_12_5","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_12_5","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_6","results/models/fit","REPARAM verified","tight(1e-6)",NA
+"what_if/program_12_6","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/msm.emm","COEF MATCH","loose(1e-3)","oracle has no SE"
+"what_if/program_12_6","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_12_6","results/models/numer.fit","COEF MATCH","exact(1e-9)","oracle has no SE"
+"what_if/program_12_7","results/models/den.fit.obj","LEFTOVER",NA,NA
 "what_if/program_12_7","results/models/denom.cens","REPARAM verified","tight(1e-6)",NA
 "what_if/program_12_7","results/models/denom.fit","REPARAM verified","tight(1e-6)",NA
-"what_if/program_12_7","results/models/fit","ABSENT",NA,NA
-"what_if/program_12_7","results/models/mod3","ABSENT",NA,NA
-"what_if/program_12_7","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_12_7","results/models/msm.logistic","ABSENT",NA,NA
+"what_if/program_12_7","results/models/fit","LEFTOVER",NA,NA
+"what_if/program_12_7","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_12_7","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_12_7","results/models/msm.logistic","LEFTOVER",NA,NA
 "what_if/program_12_7","results/models/msm.sw","COEF MATCH","tight(1e-6)","oracle has no SE"
-"what_if/program_12_7","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_12_7","results/models/msm.w","ABSENT",NA,NA
+"what_if/program_12_7","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_12_7","results/models/msm.w","LEFTOVER",NA,NA
 "what_if/program_12_7","results/models/numer.cens","COEF MATCH","exact(1e-9)","oracle has no SE"
 "what_if/program_13_1","results/models/fit","REPARAM verified","exact(1e-9)",NA
 "what_if/program_13_2","results/models/glm.obj","COEF MATCH","tight(1e-6)","SE match(1e-6)"
-"what_if/program_14_3","results/models/cw.denom","ABSENT",NA,NA
-"what_if/program_14_3","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_14_3","results/models/denom.cens","ABSENT",NA,NA
-"what_if/program_14_3","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_14_3","results/models/fit","PARTIAL 10/20","loose(1e-3)",NA
-"what_if/program_14_3","results/models/gest.fit","ABSENT",NA,NA
-"what_if/program_14_3","results/models/glm.obj","ABSENT",NA,NA
+"what_if/program_14_3","results/models/cw.denom","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/denom.cens","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/fit","LEFTOVER","loose(1e-3)",NA
+"what_if/program_14_3","results/models/gest.fit","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/glm.obj","LEFTOVER",NA,NA
 "what_if/program_14_3","results/models/logit.est","REPARAM verified","tight(1e-6)",NA
-"what_if/program_14_3","results/models/mod3","ABSENT",NA,NA
-"what_if/program_14_3","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_14_3","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_14_3","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_14_3","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_14_3","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_14_3","results/models/numer.cens","ABSENT",NA,NA
-"what_if/program_14_3","results/models/std","ABSENT",NA,NA
+"what_if/program_14_3","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/numer.cens","LEFTOVER",NA,NA
+"what_if/program_14_3","results/models/std","LEFTOVER",NA,NA
 "what_if/program_15_1","results/models/fit","REPARAM verified","exact(1e-9)",NA
 "what_if/program_15_1","results/models/fit2","REPARAM verified","exact(1e-9)",NA
-"what_if/program_15_3","results/models/cw.denom","ABSENT",NA,NA
-"what_if/program_15_3","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_15_3","results/models/denom.cens","ABSENT",NA,NA
-"what_if/program_15_3","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_15_3","results/models/fit","ABSENT",NA,NA
+"what_if/program_15_3","results/models/cw.denom","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/denom.cens","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/fit","LEFTOVER",NA,NA
 "what_if/program_15_3","results/models/fit.psdec","ABSENT",NA,NA
-"what_if/program_15_3","results/models/fit2","ABSENT",NA,NA
-"what_if/program_15_3","results/models/fit3","ABSENT",NA,NA
-"what_if/program_15_3","results/models/gest.fit","ABSENT",NA,NA
-"what_if/program_15_3","results/models/glm.obj","ABSENT",NA,NA
-"what_if/program_15_3","results/models/logit.est","ABSENT",NA,NA
-"what_if/program_15_3","results/models/mod3","ABSENT",NA,NA
-"what_if/program_15_3","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_15_3","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_15_3","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_15_3","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_15_3","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_15_3","results/models/numer.cens","ABSENT",NA,NA
-"what_if/program_15_3","results/models/std","ABSENT",NA,NA
+"what_if/program_15_3","results/models/fit2","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/fit3","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/gest.fit","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/glm.obj","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/logit.est","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/numer.cens","LEFTOVER",NA,NA
+"what_if/program_15_3","results/models/std","LEFTOVER",NA,NA
 "what_if/program_16_1",NA,"no coefficient-shaped oracle",NA,NA
-"what_if/program_16_2","results/models/bootmod","ABSENT",NA,NA
-"what_if/program_16_2","results/models/cw.denom","ABSENT",NA,NA
-"what_if/program_16_2","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_16_2","results/models/denom.cens","ABSENT",NA,NA
-"what_if/program_16_2","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_16_2","results/models/fit","ABSENT",NA,NA
-"what_if/program_16_2","results/models/fit.psdec","ABSENT",NA,NA
-"what_if/program_16_2","results/models/fit2","ABSENT",NA,NA
-"what_if/program_16_2","results/models/fit3","ABSENT",NA,NA
-"what_if/program_16_2","results/models/gest.fit","ABSENT",NA,NA
-"what_if/program_16_2","results/models/glm.obj","ABSENT",NA,NA
-"what_if/program_16_2","results/models/logit.est","ABSENT",NA,NA
-"what_if/program_16_2","results/models/mod3","ABSENT",NA,NA
-"what_if/program_16_2","results/models/model6","ABSENT",NA,NA
-"what_if/program_16_2","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_16_2","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_16_2","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_16_2","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_16_2","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_16_2","results/models/numer.cens","ABSENT",NA,NA
-"what_if/program_16_2","results/models/std","ABSENT",NA,NA
-"what_if/program_16_3","results/models/bootmod","ABSENT",NA,NA
-"what_if/program_16_3","results/models/cw.denom","ABSENT",NA,NA
-"what_if/program_16_3","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_16_3","results/models/denom.cens","ABSENT",NA,NA
-"what_if/program_16_3","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_16_3","results/models/fit","ABSENT",NA,NA
-"what_if/program_16_3","results/models/fit.psdec","ABSENT",NA,NA
-"what_if/program_16_3","results/models/fit2","ABSENT",NA,NA
-"what_if/program_16_3","results/models/fit3","ABSENT",NA,NA
+"what_if/program_16_2","results/models/bootmod","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/cw.denom","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/denom.cens","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/fit","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/fit.psdec","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/fit2","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/fit3","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/gest.fit","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/glm.obj","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/logit.est","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/model6","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/numer.cens","LEFTOVER",NA,NA
+"what_if/program_16_2","results/models/std","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/bootmod","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/cw.denom","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/denom.cens","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/fit","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/fit.psdec","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/fit2","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/fit3","LEFTOVER",NA,NA
 "what_if/program_16_3","results/models/g.est","COEF MATCH","loose(1e-3)","oracle has no SE"
-"what_if/program_16_3","results/models/gest.fit","ABSENT",NA,NA
-"what_if/program_16_3","results/models/glm.obj","ABSENT",NA,NA
-"what_if/program_16_3","results/models/logit.est","ABSENT",NA,NA
-"what_if/program_16_3","results/models/mod3","ABSENT",NA,NA
-"what_if/program_16_3","results/models/model6","ABSENT",NA,NA
-"what_if/program_16_3","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_16_3","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_16_3","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_16_3","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_16_3","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_16_3","results/models/numer.cens","ABSENT",NA,NA
-"what_if/program_16_3","results/models/std","ABSENT",NA,NA
-"what_if/program_16_4","results/models/bootmod","ABSENT",NA,NA
-"what_if/program_16_4","results/models/cw.denom","ABSENT",NA,NA
-"what_if/program_16_4","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_16_4","results/models/denom.cens","ABSENT",NA,NA
-"what_if/program_16_4","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_16_4","results/models/fit","ABSENT",NA,NA
-"what_if/program_16_4","results/models/fit.psdec","ABSENT",NA,NA
-"what_if/program_16_4","results/models/fit2","ABSENT",NA,NA
-"what_if/program_16_4","results/models/fit3","ABSENT",NA,NA
-"what_if/program_16_4","results/models/g.est","ABSENT",NA,NA
-"what_if/program_16_4","results/models/gest.fit","ABSENT",NA,NA
-"what_if/program_16_4","results/models/glm.obj","ABSENT",NA,NA
-"what_if/program_16_4","results/models/logit.est","ABSENT",NA,NA
-"what_if/program_16_4","results/models/mod3","ABSENT",NA,NA
-"what_if/program_16_4","results/models/model6","ABSENT",NA,NA
-"what_if/program_16_4","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_16_4","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_16_4","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_16_4","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_16_4","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_16_4","results/models/numer.cens","ABSENT",NA,NA
-"what_if/program_16_4","results/models/std","ABSENT",NA,NA
-"what_if/program_16_5","results/models/bootmod","ABSENT",NA,NA
-"what_if/program_16_5","results/models/cw.denom","ABSENT",NA,NA
-"what_if/program_16_5","results/models/den.fit.obj","ABSENT",NA,NA
-"what_if/program_16_5","results/models/denom.cens","ABSENT",NA,NA
-"what_if/program_16_5","results/models/denom.fit","ABSENT",NA,NA
-"what_if/program_16_5","results/models/fit","ABSENT",NA,NA
-"what_if/program_16_5","results/models/fit.psdec","ABSENT",NA,NA
-"what_if/program_16_5","results/models/fit2","ABSENT",NA,NA
-"what_if/program_16_5","results/models/fit3","ABSENT",NA,NA
-"what_if/program_16_5","results/models/g.est","ABSENT",NA,NA
-"what_if/program_16_5","results/models/gest.fit","ABSENT",NA,NA
-"what_if/program_16_5","results/models/glm.obj","ABSENT",NA,NA
-"what_if/program_16_5","results/models/logit.est","ABSENT",NA,NA
-"what_if/program_16_5","results/models/mod3","ABSENT",NA,NA
-"what_if/program_16_5","results/models/model6","ABSENT",NA,NA
-"what_if/program_16_5","results/models/msm.emm","ABSENT",NA,NA
-"what_if/program_16_5","results/models/msm.logistic","ABSENT",NA,NA
-"what_if/program_16_5","results/models/msm.sw","ABSENT",NA,NA
-"what_if/program_16_5","results/models/msm.sw.cont","ABSENT",NA,NA
-"what_if/program_16_5","results/models/msm.w","ABSENT",NA,NA
-"what_if/program_16_5","results/models/numer.cens","ABSENT",NA,NA
-"what_if/program_16_5","results/models/std","ABSENT",NA,NA
+"what_if/program_16_3","results/models/gest.fit","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/glm.obj","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/logit.est","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/model6","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/numer.cens","LEFTOVER",NA,NA
+"what_if/program_16_3","results/models/std","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/bootmod","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/cw.denom","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/denom.cens","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/fit","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/fit.psdec","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/fit2","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/fit3","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/g.est","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/gest.fit","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/glm.obj","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/logit.est","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/model6","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/numer.cens","LEFTOVER",NA,NA
+"what_if/program_16_4","results/models/std","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/bootmod","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/cw.denom","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/den.fit.obj","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/denom.cens","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/denom.fit","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/fit","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/fit.psdec","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/fit2","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/fit3","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/g.est","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/gest.fit","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/glm.obj","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/logit.est","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/mod3","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/model6","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/msm.emm","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/msm.logistic","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/msm.sw","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/msm.sw.cont","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/msm.w","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/numer.cens","LEFTOVER",NA,NA
+"what_if/program_16_5","results/models/std","LEFTOVER",NA,NA

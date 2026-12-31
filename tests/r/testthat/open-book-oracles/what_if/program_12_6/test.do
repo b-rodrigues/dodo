@@ -3,6 +3,8 @@
 * Graph commands and community commands Dodo may not have are commented out.
 * Extracted from remlapmot/cibookex-r Stata companion, Program 12.6
 use ./data/nhefs, clear
+* [oracle alignment] R oracle uses nhefs.nmv (wt82 non-missing); the reduced script omitted this predecessor step
+drop if wt82==.
 
 * drop pd_qsmk pn_qsmk sw_a
 

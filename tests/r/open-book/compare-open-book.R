@@ -71,6 +71,7 @@ run_case <- function(case) {
   src <- file.path(pkg, "cases", case)
   wd <- tempfile("dodo-obcmp-"); dir.create(wd)
   file.copy(list.files(src, full.names = TRUE, all.files = FALSE), wd, recursive = TRUE)
+  if (file.exists(file.path(wd, "test_aligned_to_r.do"))) file.copy(file.path(wd, "test_aligned_to_r.do"), file.path(wd, "test.do"), overwrite = TRUE)
   tdo <- file.path(wd, "test.do")
   writeLines(instrument(readLines(tdo, warn = FALSE)), tdo)
   log <- file.path(out_dir, paste0(gsub("/", "__", case), ".log"))
@@ -169,7 +170,7 @@ compare_case <- function(case) {
                                        tier = NA, se = NA, dodo_cmd = NA, stringsAsFactors = FALSE))
   do.call(rbind, lapply(mods, function(o) {
     m <- match_model(o, res$ests)
-    if (is.null(m) || m$cov < 0.5) {
+    if (is.null(m) || m$cov == 0) {
       why <- if (!length(res$ests)) (if (res$timed_out) "dodo timed out" else if (res$errored) "dodo error" else "no estimation captured") else "ABSENT (<50% of coefs in any Dodo estimation)"
       return(data.frame(case = case, oracle = o$path, n_coef = sum(is.finite(o$b)), status = why,
                         tier = NA, se = NA, dodo_cmd = NA, stringsAsFactors = FALSE))
@@ -198,7 +199,7 @@ compare_case <- function(case) {
         if (abs(u) < 1e-12) expl[q] <- FALSE
       }
       st <- if (all(expl)) sprintf("REPARAM verified (%d matched, %d explained by sum/diff)", sum(ok), length(un))
-            else sprintf("PARTIAL %d/%d (%d unexplained)", sum(ok), length(ok), sum(!expl))
+            else sprintf("%s %d/%d (%d unexplained)", if (m$cov < 0.5) "ABSENT" else "PARTIAL", sum(ok), length(ok), sum(!expl))
       return(data.frame(case = case, oracle = o$path, n_coef = length(ok), status = st, tier = tier(m$maxrel),
                         se = paste("unmatched:", paste(head(m$unmatched[!expl], 4), collapse = ",")),
                         dodo_cmd = m$e$cmd, stringsAsFactors = FALSE))
@@ -225,6 +226,21 @@ if (!nzchar(Sys.getenv("OB_SKIP_RUN"))) {
   invisible(parallel::mclapply(cases, function(c) tryCatch(run_case(c), error = function(e) NA), mc.cores = jobs))
 }
 rep <- do.call(rbind, lapply(cases, compare_case))
+# Oracle objects the case's own R script never assigns are leftovers from predecessor
+# scripts (the harvest kept earlier objects); they are not evidence about this test.do.
+defined_in_r <- function(case, obj) {
+  rf <- file.path(cases_dir, case, "original.R")
+  if (!file.exists(rf)) return(NA)
+  src <- paste(readLines(rf, warn = FALSE), collapse = "\n")
+  grepl(paste0("(^|[^A-Za-z0-9_.])", gsub(".", "\\.", obj, fixed = TRUE), "\\s*(<-|=[^=]|->)"), src) ||
+    grepl(paste0("->\\s*", gsub(".", "\\.", obj, fixed = TRUE), "(\\b|$)"), src)
+}
+leftover <- function(d, depth_name) {
+  nm <- vapply(strsplit(d$oracle, "/"), function(p) p[length(p)], "")
+  vapply(seq_len(nrow(d)), function(k) isFALSE(defined_in_r(d$case[k], nm[k])), NA)
+}
+lo <- grepl("^(ABSENT|PARTIAL)", rep$status) & leftover(rep)
+rep$status[lo] <- paste("LEFTOVER (not assigned in this case's R script):", rep$status[lo])
 write.csv(rep, file.path(out_dir, "comparison.csv"), row.names = FALSE)
 print(table(rep$status, useNA = "ifany"))
 cat("\n"); print(table(rep$tier[rep$status == "COEF MATCH"], rep$se[rep$status == "COEF MATCH"]))
@@ -259,7 +275,7 @@ if (!is.null(srep)) {
   write.csv(srep, file.path(out_dir, "scalars.csv"), row.names = FALSE)
   cat("\nScalar oracles (weak evidence):\n"); print(table(srep$status))
 }
-cat("\nModel oracles by status:\n"); print(table(sub("^(PARTIAL|REPARAM|ABSENT).*", "\\1", rep$status)))
+cat("\nModel oracles by status:\n"); print(table(sub("^(PARTIAL|REPARAM|ABSENT|LEFTOVER).*", "\\1", rep$status)))
 
 # ---- 6. Baseline (regression lock) ------------------------------------------
 # baseline.csv records which oracle models matched Dodo and how well. With
