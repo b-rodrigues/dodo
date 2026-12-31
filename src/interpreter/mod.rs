@@ -73,6 +73,7 @@ mod bayes_prefix;
 mod bayes_ts_select;
 mod xt;
 mod lasso_cmds;
+mod meta_cmds;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -371,6 +372,9 @@ pub(super) struct StoredEclass {
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
     pub(super) xt_state: XtEstState,
+    pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
+    pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
+    pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -526,6 +530,9 @@ pub struct Interpreter {
     last_fmm: Option<crate::fmm::FmmResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
+    last_meta_reg: Option<crate::meta::regress::MetaRegResult>,
+    last_meta_me: Option<crate::meta::meregress::MetaMeResult>,
+    last_meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -759,6 +766,9 @@ impl Interpreter {
             last_fmm: None,
             last_choice_model: None,
             last_erm: None,
+            last_meta_reg: None,
+            last_meta_me: None,
+            last_meta_mv: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -2312,6 +2322,9 @@ impl Interpreter {
                         self.last_dsge = None;
                         self.last_erm = None;
                         self.clear_xt_est_state();
+                        self.last_meta_reg = None;
+                        self.last_meta_me = None;
+                        self.last_meta_mv = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -2351,6 +2364,9 @@ impl Interpreter {
                         self.last_erm = None;
                         self.clear_xt_est_state();
                         self.xt_irf_sets.clear();
+                        self.last_meta_reg = None;
+                        self.last_meta_me = None;
+                        self.last_meta_mv = None;
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -2404,6 +2420,9 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_meta_reg = None;
+                self.last_meta_me = None;
+                self.last_meta_mv = None;
                 self.named_graphs.clear();
                 self.irf_store.clear();
                 self.bayes_irf_sets.clear();
@@ -2447,6 +2466,9 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_meta_reg = None;
+                self.last_meta_me = None;
+                self.last_meta_mv = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -3289,6 +3311,14 @@ impl Interpreter {
             }
             "fmm," => {
                 self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meta" => {
+                self.exec_meta(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "qnorm" => {
+                self.exec_qnorm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lcstats" => {

@@ -52,3 +52,6 @@
 
 # Stata Press FMM manual example datasets (downloaded on demand)
 /tests/r/manual-fmm/data/*.dta
+
+# Stata Press Meta-Analysis manual example datasets (downloaded on demand)
+/tests/r/manual-meta/data/*.dta

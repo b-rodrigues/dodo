@@ -4425,6 +4425,9 @@ impl Interpreter {
                     dsge: None,
                     erm: None,
                     xt_state: XtEstState::default(),
+                    meta_reg: None,
+                    meta_me: None,
+                    meta_mv: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);
