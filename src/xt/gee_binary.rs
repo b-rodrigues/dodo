@@ -649,6 +649,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
     let mut final_tol = 0.0_f64;
     let mut n_iter = 0usize;
 
+    let nmp_dp = if inp.nmp { p as f64 } else { 0.0 };
     let max_it = inp.max_iter.max(1);
     let mut converged = false;
 
@@ -702,7 +703,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                     den += (ni * (ni - 1)) as f64;
                 }
                 alpha_corr = if den > 0.0 {
-                    (num / (phi_r * den)).clamp(-0.99, 0.999)
+                    (num / (phi_r * (den - 2.0 * nmp_dp).max(1.0))).clamp(-1.0 / ((g_max as f64 - 1.0).max(1.0)) + 1e-6, 0.999)
                 } else {
                     0.0
                 };
@@ -737,7 +738,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                 for a in 0..r_dim {
                     for b in (a + 1)..r_dim {
                         let val = if c_mat[a][b] > 0 {
-                            (s_mat[a][b] / ((c_mat[a][b] as f64) * phi_r)).clamp(-0.999, 0.999)
+                            (s_mat[a][b] / (((c_mat[a][b] as f64) - nmp_dp).max(1.0) * phi_r)).clamp(-0.999, 0.999)
                         } else {
                             0.0
                         };
@@ -766,7 +767,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                         }
                     }
                     r_hat[d] = if den > 0.0 {
-                        (num / (phi_r * den)).clamp(-0.99, 0.99)
+                        (num / (phi_r * (den - nmp_dp).max(1.0))).clamp(-0.99, 0.99)
                     } else {
                         0.0
                     };
@@ -821,7 +822,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                     for b in (a + 1)..r_dim {
                         let d = b - a;
                         let v = if d <= g_lag && dens[d] > 0.0 {
-                            (nums[d] / (dens[d] * phi_r)).clamp(-0.99, 0.99)
+                            (nums[d] / ((dens[d] - nmp_dp).max(1.0) * phi_r)).clamp(-0.99, 0.99)
                         } else {
                             0.0
                         };
@@ -853,7 +854,7 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                 for a in 0..r_dim {
                     for b in (a + 1)..r_dim {
                         let v = if b - a <= g_lag && c_mat[a][b] > 0 {
-                            (s_mat[a][b] / ((c_mat[a][b] as f64) * phi_r)).clamp(-0.99, 0.99)
+                            (s_mat[a][b] / (((c_mat[a][b] as f64) - nmp_dp).max(1.0) * phi_r)).clamp(-0.99, 0.99)
                         } else {
                             0.0
                         };
@@ -994,15 +995,10 @@ pub fn fit_xtgee_engine(inp: &GeeInput, k_x: usize) -> Result<GeeResult, String>
                             }
                         }
                     } else {
-                        for a in 0..p {
-                            for b in a..p {
-                                let mut dot = 0.0;
-                                for k in 0..ni {
-                                    dot += dg[k][a] * dg[k][b];
-                                }
-                                h[a][b] += dot;
-                            }
-                        }
+                        return Err(crate::errors::rc_err(
+                            459,
+                            "working correlation matrix not positive definite; convergence not achieved",
+                        ));
                     }
                 }
             }
@@ -1742,7 +1738,7 @@ pub fn fit_xt_re_binary(inp: &ReBinaryInput, k_x: usize) -> Result<ReBinaryResul
         0.0
     };
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
-    let p_c = 0.5 * chi2_sf(chi2_c, 1.0);
+    let p_c = if chi2_c <= 0.0 { 1.0 } else { 0.5 * chi2_sf(chi2_c, 1.0) };
 
     // Constant-only LL approximation (pooled constant-only or NAN)
     let pos_cnt = inp.y.iter().filter(|&&b| b).count() as f64;
@@ -2523,7 +2519,7 @@ pub fn fit_xt_re_ordered(inp: &ReOrderedInput) -> Result<ReOrderedResult, String
         0.0
     };
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
-    let p_c = 0.5 * chi2_sf(chi2_c, 1.0);
+    let p_c = if chi2_c <= 0.0 { 1.0 } else { 0.5 * chi2_sf(chi2_c, 1.0) };
 
     let mut counts = vec![0usize; n_cats];
     for &c in &inp.y_idx {

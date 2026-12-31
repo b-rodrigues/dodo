@@ -18,7 +18,6 @@ use crate::xt::count_cens_surv::{
     fit_xt_re_intreg, fit_xtnbreg_fe, fit_xtnbreg_re, fit_xtpoisson_re_normal, ObsCens,
 };
 use crate::xt::{IntMethod, PanelKey, QuadchkSpec};
-use dta::stata::dta::variable_type::VariableType;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtCountCensMeta {
@@ -142,6 +141,9 @@ fn build_r_table_cc(
         data[3 * k + j] = p;
         data[4 * k + j] = lo;
         data[5 * k + j] = hi;
+        data[6 * k + j] = f64::NAN;
+        data[7 * k + j] = zcrit;
+        data[8 * k + j] = if j < eform_p { 1.0 } else { 0.0 };
     }
     let mut m = StataMatrix::new(9, k, data);
     m.row_names = vec!["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"]
@@ -170,30 +172,44 @@ fn nb_re_pmf(k: usize, mu: f64, delta: f64) -> f64 {
     (ln_gamma(mu + kf) - ln_gamma(mu) - ln_gamma(kf + 1.0) + mu * lp + kf * lq).exp()
 }
 
-fn parse_two_bounds(inner: &str) -> Result<(f64, f64), String> {
-    let s = inner.trim();
-    if let Some((a_s, b_s)) = s.split_once(',') {
-        let a = if a_s.trim() == "." || a_s.trim().is_empty() {
-            f64::NEG_INFINITY
+fn parse_two_bounds(inner: &str, require_comma: bool) -> Result<(f64, f64), String> {
+    let toks: Vec<&str> = inner
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let bad = |t: &str| rc_err(198, format!("invalid bound '{t}'"));
+    let parse_one = |t: &str, missing: f64| -> Result<f64, String> {
+        if t == "." {
+            Ok(missing)
         } else {
-            a_s.trim()
-                .parse::<f64>()
-                .map_err(|_| rc_err(198, format!("invalid bound '{a_s}'")))?
-        };
-        let b = if b_s.trim() == "." || b_s.trim().is_empty() {
-            f64::INFINITY
-        } else {
-            b_s.trim()
-                .parse::<f64>()
-                .map_err(|_| rc_err(198, format!("invalid bound '{b_s}'")))?
-        };
-        Ok((a, b))
-    } else {
-        let n: f64 = s
-            .parse()
-            .map_err(|_| rc_err(198, format!("invalid bound '{s}'")))?;
-        Ok((n, n))
+            t.parse::<f64>().map_err(|_| bad(t))
+        }
+    };
+    match toks.len() {
+        0 => Err(rc_err(198, "invalid bounds")),
+        1 => {
+            if require_comma {
+                return Err(rc_err(198, "two bounds required"));
+            }
+            let n = toks[0].parse::<f64>().map_err(|_| bad(toks[0]))?;
+            Ok((n, n))
+        }
+        2 => Ok((parse_one(toks[0], f64::NEG_INFINITY)?, parse_one(toks[1], f64::INFINITY)?)),
+        _ => Err(rc_err(198, "too many arguments")),
     }
+}
+
+fn validate_pr0_bounds(a: f64, b: f64) -> Result<(), String> {
+    if !a.is_finite() || a < 0.0 || (a - a.round()).abs() > 1e-9 {
+        return Err(rc_err(198, "lower bound of pr0() must be a nonnegative integer"));
+    }
+    if b.is_finite() && (b < 0.0 || (b - b.round()).abs() > 1e-9) {
+        return Err(rc_err(198, "upper bound of pr0() must be a nonnegative integer"));
+    }
+    if b.is_finite() && b < a - 1e-9 {
+        return Err(rc_err(198, "upper bound of pr0() must be >= lower bound"));
+    }
+    Ok(())
 }
 
 fn trunc_cens_eval(stat: &str, xb: f64, sigma: f64, a: f64, b: f64) -> f64 {
@@ -948,7 +964,10 @@ impl Interpreter {
                 let mut pmap: BTreeMap<PanelKey, Vec<usize>> = BTreeMap::new();
                 for &r in &raw_rows {
                     let cells = &ds.rows[r];
-                    if cells.get(dep_col).and_then(Cell::as_number).is_none() { continue; }
+                    let Some(yv0) = cells.get(dep_col).and_then(Cell::as_number) else { continue; };
+                    if yv0 < 0.0 {
+                        return Err(rc_err(459, format!("{depvar} must be nonnegative")));
+                    }
                     let Some(pk) = cells.get(pcol).and_then(PanelKey::from_cell) else { continue; };
                     if let Some(cc) = cl_col {
                         if cells.get(cc).and_then(PanelKey::from_cell).is_none() { continue; }
@@ -1457,6 +1476,9 @@ impl Interpreter {
                         (None, Some(b)) => ObsCens::Left(b),
                         (Some(a), None) => ObsCens::Right(a),
                         (Some(a), Some(b)) if a < b => ObsCens::Interval(a, b),
+                        (Some(_), Some(_)) => {
+                            return Err(rc_err(459, "depvar1 > depvar2 in some observations"));
+                        }
                         _ => continue,
                     }
                 } else {
@@ -1722,18 +1744,20 @@ impl Interpreter {
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
             if let Some(inner) = parse_paren_option(&opt, &["pr0"]) {
-                pr0_bounds = Some(parse_two_bounds(&inner)?);
+                let pb = parse_two_bounds(&inner, false)?;
+                validate_pr0_bounds(pb.0, pb.1)?;
+                pr0_bounds = Some(pb);
                 stat = "pr0".to_string();
             } else if let Some(inner) = parse_paren_option(&opt, &["pr"]) {
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, true)?;
                 b_lo = a; b_hi = b;
                 stat = "pr".to_string();
             } else if let Some(inner) = parse_paren_option(&opt, &["e"]) {
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, true)?;
                 b_lo = a; b_hi = b;
                 stat = "e".to_string();
             } else if let Some(inner) = parse_paren_option(&opt, &["ystar"]) {
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, true)?;
                 b_lo = a; b_hi = b;
                 stat = "ystar".to_string();
             } else if low == "nooffset" {
@@ -1767,8 +1791,8 @@ impl Interpreter {
                 return Err(rc_err(198, "upper bound of pr0() must be >= lower bound"));
             }
         }
-        if stat == "n" && !(meta.cmd == "xtpoisson" && meta.model == "re" && meta.n_quad > 0) {
-            return Err(rc_err(198, "option n is only allowed after xtpoisson, re normal"));
+        if stat == "n" && !(meta.cmd == "xtpoisson" && meta.model == "re") {
+            return Err(rc_err(198, "option n is only allowed after xtpoisson, re"));
         }
         let (vtype, newvar) = super::parse_xt_single_predict_var(&vars_raw)?;
         let has_cons = !meta.noconstant;
@@ -1795,10 +1819,9 @@ impl Interpreter {
                         _ => None,
                     }
                 } else { Some(0.0) };
+                let eff_off = if nooffset { Some(0.0) } else { off_val };
                 let val_opt = match stat.as_str() {
-                    "xb" => {
-                        if nooffset { Some(xb_no) } else { off_val.map(|o| xb_no + o) }
-                    }
+                    "xb" => eff_off.map(|o| xb_no + o),
                     "stdp" => {
                         let mut v = 0.0;
                         for a in 0..p_x {
@@ -1817,9 +1840,12 @@ impl Interpreter {
                         }
                         Some((v.max(0.0) + sigma_marg * sigma_marg).sqrt())
                     }
-                    "nu0" => off_val.map(|o| (xb_no + o).exp()),
+                    "nu0" => eff_off.map(|o| (xb_no + o).exp()),
                     "iru0" => Some(xb_no.exp()),
-                    "n" => off_val.map(|o| (xb_no + o + 0.5 * meta.sigma_u * meta.sigma_u).exp()),
+                    "n" => eff_off.map(|o| {
+                        let fr = if meta.n_quad > 0 { 0.5 * meta.sigma_u * meta.sigma_u } else { 0.0 };
+                        (xb_no + o + fr).exp()
+                    }),
                     "pr0" => {
                         let (a, b) = pr0_bounds.unwrap();
                         let is_pois = meta.cmd == "xtpoisson";
@@ -1834,7 +1860,7 @@ impl Interpreter {
                         } else {
                             None
                         };
-                        match (off_val, delta_opt) {
+                        match (eff_off, delta_opt) {
                             (Some(o), Some(delta)) => {
                                 let mu = (xb_no + o).exp();
                                 let pmf = |k: usize| if is_pois { pois_pmf(k, mu) } else { nb_re_pmf(k, mu, delta) };
@@ -1854,7 +1880,7 @@ impl Interpreter {
                         }
                     }
                     "pr" | "e" | "ystar" => {
-                        let xb_use = if nooffset { Some(xb_no) } else { off_val.map(|o| xb_no + o) };
+                        let xb_use = eff_off.map(|o| xb_no + o);
                         xb_use.map(|xb| trunc_cens_eval(&stat, xb, sigma_marg, b_lo, b_hi))
                     }
                     _ => None,
@@ -1912,31 +1938,32 @@ impl Interpreter {
                 if !matches!(meta.cmd.as_str(), "xtnbreg" | "xtpoisson") || meta.model != "re" {
                     return Err(rc_err(198, format!("option predict(pr0) not allowed with margins after {}", meta.cmd)));
                 }
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, false)?;
+                validate_pr0_bounds(a, b)?;
                 ("pr0".to_string(), a, b)
             } else if let Some(inner) = parse_paren_option(pr, &["pr"]) {
                 if !matches!(meta.cmd.as_str(), "xttobit" | "xtintreg") {
                     return Err(rc_err(198, format!("option predict(pr) not allowed with margins after {}", meta.cmd)));
                 }
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, true)?;
                 ("pr".to_string(), a, b)
             } else if let Some(inner) = parse_paren_option(pr, &["e"]) {
                 if !matches!(meta.cmd.as_str(), "xttobit" | "xtintreg") {
                     return Err(rc_err(198, format!("option predict(e) not allowed with margins after {}", meta.cmd)));
                 }
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, true)?;
                 ("e".to_string(), a, b)
             } else if let Some(inner) = parse_paren_option(pr, &["ystar"]) {
                 if !matches!(meta.cmd.as_str(), "xttobit" | "xtintreg") {
                     return Err(rc_err(198, format!("option predict(ystar) not allowed with margins after {}", meta.cmd)));
                 }
-                let (a, b) = parse_two_bounds(&inner)?;
+                let (a, b) = parse_two_bounds(&inner, true)?;
                 ("ystar".to_string(), a, b)
             } else if low == "xb" {
                 ("xb".to_string(), f64::NEG_INFINITY, f64::INFINITY)
             } else if matches!(low.as_str(), "nu0" | "iru0") && matches!(meta.cmd.as_str(), "xtpoisson" | "xtnbreg") {
                 (low, f64::NEG_INFINITY, f64::INFINITY)
-            } else if low == "n" && is_pois_normal {
+            } else if low == "n" && meta.cmd == "xtpoisson" && meta.model == "re" {
                 ("n".to_string(), f64::NEG_INFINITY, f64::INFINITY)
             } else {
                 return Err(rc_err(
@@ -2032,7 +2059,7 @@ impl Interpreter {
                 "xb" => xb,
                 "nu0" => xb.exp(),
                 "iru0" => xb_no.exp(),
-                "n" => (xb + 0.5 * th[p_x].exp()).exp(),
+                "n" => (xb + if is_pois_normal { 0.5 * th[p_x].exp() } else { 0.0 }).exp(),
                 "pr0" => {
                     if !is_pois_cmd && !delta.is_finite() {
                         return f64::NAN;

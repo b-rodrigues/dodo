@@ -1195,7 +1195,7 @@ pub fn run_breitung(
                     let future_mean = du_i[(s + 1)..s_len].iter().sum::<f64>() / rem;
                     let scale = (rem / ((s_len - s) as f64)).sqrt();
                     dv_i.push(scale * (du_i[s] - future_mean));
-                    vl_i.push(ul_i[s] - ul_i[0] - (s_len as f64) * du_bar);
+                    vl_i.push(ul_i[s] - ul_i[0] - (s as f64) * du_bar);
                 }
                 dy_all.push(dv_i);
                 yl_all.push(vl_i);
@@ -2311,8 +2311,16 @@ pub fn run_pedroni(
         let ua = ols_residuals(&xa, &ya);
         let ua_c = demean_vec(&ua);
         let sstar2_i = (dot(&ua_c, &ua_c) / (t_adf as f64)).max(1e-30);
-        let num_adf_i = dot(&ela, &ya);
-        let den_adf_i = dot(&ela, &ela).max(1e-30);
+        let (ya_p, ela_p) = if p_i > 0 {
+            let w_lags: Vec<Vec<f64>> = (start_a..t_i)
+                .map(|t| (1..=p_i).map(|l| de[t - 1 - l]).collect())
+                .collect();
+            (ols_residuals(&w_lags, &ya), ols_residuals(&w_lags, &ela))
+        } else {
+            (ya.clone(), ela.clone())
+        };
+        let num_adf_i = dot(&ela_p, &ya_p);
+        let den_adf_i = dot(&ela_p, &ela_p).max(1e-30);
 
         g_mpp_sum += num_pp_i / den_e2;
         g_pp_sum += num_pp_i / (sig2_i * den_e2).sqrt();

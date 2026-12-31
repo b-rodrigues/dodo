@@ -208,24 +208,31 @@ fn parse_nested_paren<'a>(opt: &'a str, names: &[&str]) -> Option<&'a str> {
     }
 }
 
-fn parse_lag_pair_arg(raw: &str) -> Result<(usize, Option<usize>), String> {
+fn parse_lag_pair_arg(raw: &str) -> Result<(usize, Option<Option<usize>>), String> {
     let cleaned = raw.replace(',', " ");
     let parts: Vec<&str> = cleaned.split_whitespace().collect();
-    if parts.is_empty() {
-        return Err(rc_err(198, "invalid lag specification"));
+    if parts.is_empty() || parts.len() > 2 {
+        return Err(rc_err(198, format!("invalid lag specification: {raw}")));
     }
-    let lo = parts[0]
-        .parse::<usize>()
-        .map_err(|_| rc_err(198, format!("invalid lag specification: {raw}")))?;
-    let hi = if parts.len() >= 2 {
+    let p1 = parts[0].trim();
+    let lo = if p1 == "." {
+        0
+    } else {
+        p1.parse::<usize>()
+            .map_err(|_| rc_err(198, format!("invalid lag specification: {raw}")))?
+    };
+    let hi = if parts.len() == 2 {
         let p2 = parts[1].trim();
         if p2 == "." {
-            None
+            Some(None)
         } else {
-            Some(
-                p2.parse::<usize>()
-                    .map_err(|_| rc_err(198, format!("invalid lag specification: {raw}")))?,
-            )
+            let m = p2
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid lag specification: {raw}")))?;
+            if m == 0 {
+                return Err(rc_err(198, format!("invalid lag specification: {raw}")));
+            }
+            Some(Some(m))
         }
     } else {
         None
@@ -397,7 +404,7 @@ fn build_r_table(coefs: &[f64], vcov: &[Vec<f64>], names: &[String], col_eqs: &[
         data[4 * k + i] = b - zc * se;
         data[5 * k + i] = b + zc * se;
         data[6 * k + i] = f64::NAN;
-        data[7 * k + i] = f64::NAN;
+        data[7 * k + i] = zc;
         data[8 * k + i] = 0.0;
     }
     StataMatrix {
@@ -786,15 +793,17 @@ impl Interpreter {
                 if let Some(inner) = parse_nested_paren(&sub_opt, &["lagstruct", "lag", "lags"]) {
                     let (p, m) = parse_lag_pair_arg(inner)?;
                     p_lags = p;
-                    m_lags = m;
+                    if let Some(mm) = m {
+                        m_lags = mm;
+                    }
                 } else {
                     return Err(rc_err(198, format!("invalid option {sub_opt}")));
                 }
             }
             let vars = expand_dpd_varlist(ds, vpart)?;
-            for (vname, vcol, _, vdiff) in vars {
-                if vdiff > 0 {
-                    return Err(rc_err(198, "difference operator D. not allowed in pre() or endogenous()"));
+            for (vname, vcol, vlag, vdiff) in vars {
+                if vdiff > 0 || vlag > 0 {
+                    return Err(rc_err(198, "time-series operators not allowed in pre() or endogenous()"));
                 }
                 for l in 0..=p_lags {
                     x_specs.push(DpdVarLag {
@@ -990,9 +999,9 @@ impl Interpreter {
         if var_items.is_empty() {
             return Err(rc_err(102, "varlist required"));
         }
-        let (depvar, dep_col, _, dep_diff) = var_items[0].clone();
-        if dep_diff > 0 {
-            return Err(rc_err(198, "difference operator D. not allowed on dependent variable"));
+        let (depvar, dep_col, dep_lag, dep_diff) = var_items[0].clone();
+        if dep_diff > 0 || dep_lag > 0 {
+            return Err(rc_err(198, "time-series operators not allowed on dependent variable"));
         }
         let x_specs: Vec<DpdVarLag> = var_items
             .into_iter()
@@ -1014,7 +1023,7 @@ impl Interpreter {
                 if let Some(inner) = parse_nested_paren(&sub, &["lagrange", "lagr", "lag"]) {
                     let (lo, hi) = parse_lag_pair_arg(inner)?;
                     min_lag = lo;
-                    max_lag = hi;
+                    max_lag = hi.unwrap_or(None);
                 } else {
                     return Err(rc_err(198, format!("invalid dgmmiv option: {sub}")));
                 }
@@ -1530,6 +1539,20 @@ impl Interpreter {
             .ok_or_else(|| rc_err(459, "time variable not set; use xtset varname timevar"))?;
         let delta = self.resolve_xt_delta();
 
+        if onestep && matches!(vce_opt.as_deref(), Some("wcrobust" | "wcrob" | "wc")) {
+            return Err(rc_err(198, "onestep may not be combined with vce(wcrobust)"));
+        }
+        if lags == 0 {
+            return Err(rc_err(198, "lags() must be positive"));
+        }
+        if minldep == 0 {
+            return Err(rc_err(198, "minldep() must be positive"));
+        }
+        if let Some(ml) = maxldep {
+            if ml == 0 || ml < minldep {
+                return Err(rc_err(198, "invalid maxldep()"));
+            }
+        }
         let vce_wcrobust = match vce_opt.as_deref() {
             None => !onestep,
             Some("wcrobust" | "wcrob" | "wc") => true,
@@ -1762,6 +1785,25 @@ impl Interpreter {
         self.e_matrices.clear();
         self.e_matrices.insert("b".to_string(), b_mat);
         self.e_matrices.insert("V".to_string(), v_mat);
+        {
+            let kk = res.sigma_u.len();
+            let mut sd = Vec::with_capacity(kk * kk);
+            for row in &res.sigma_u {
+                sd.extend_from_slice(row);
+            }
+            self.e_matrices.insert(
+                "Sigma".to_string(),
+                StataMatrix {
+                    rows: kk,
+                    cols: kk,
+                    data: sd,
+                    row_names: dep_names.clone(),
+                    col_names: dep_names.clone(),
+                    row_eqs: vec![String::new(); kk],
+                    col_eqs: vec![String::new(); kk],
+                },
+            );
+        }
         self.e_sample = Some(res.sample_mask.clone());
         let mut bc = HashMap::with_capacity(k_p);
         let mut sc = HashMap::with_capacity(k_p);
@@ -2296,6 +2338,7 @@ impl Interpreter {
         let mut order: Option<Vec<String>> = None;
         let mut est_name: Option<String> = None;
         let mut level = self.level;
+        let mut replace_irf = false;
         for opt in split_top_options(opts_raw) {
             let low = opt.trim().to_ascii_lowercase();
             if let Some(inner) = parse_nested_paren(&opt, &["step", "steps"]) {
@@ -2321,7 +2364,9 @@ impl Interpreter {
                 }
             } else if let Some(inner) = parse_nested_paren(&opt, &["level", "l"]) {
                 level = parse_level_option(inner)?;
-            } else if matches!(low.as_str(), "replace" | "nose" | "nodots") {
+            } else if low == "replace" {
+                replace_irf = true;
+            } else if matches!(low.as_str(), "nose" | "nodots") {
                 // accepted flags
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
@@ -2341,6 +2386,9 @@ impl Interpreter {
                 .clone()
                 .ok_or_else(|| rc_err(301, "last xtvar estimates not found"))?
         };
+        if self.xt_irf_sets.contains_key(&irf_name) && !replace_irf {
+            return Err(rc_err(110, format!("{irf_name} already exists")));
+        }
         let iset = compute_xtvar_irf(&res, irf_name.clone(), steps, order.as_deref(), level);
         self.xt_irf_sets.insert(irf_name.clone(), iset.clone());
         let store_key = if let Some((ref fname, _)) = set_file {
@@ -2401,13 +2449,19 @@ impl Interpreter {
         Ok(())
     }
 
-    fn irf_series<'a>(iset: &'a XtIrfSet, stat: &str, imp: usize, resp: usize) -> &'a [(f64, f64, f64)] {
-        match stat.to_ascii_lowercase().as_str() {
+    fn irf_series<'a>(
+        iset: &'a XtIrfSet,
+        stat: &str,
+        imp: usize,
+        resp: usize,
+    ) -> Result<&'a [(f64, f64, f64)], String> {
+        Ok(match stat.to_ascii_lowercase().as_str() {
+            "irf" => &iset.irf[imp][resp],
             "oirf" => &iset.oirf[imp][resp],
             "cirf" => &iset.cirf[imp][resp],
             "coirf" => &iset.coirf[imp][resp],
-            _ => &iset.irf[imp][resp],
-        }
+            _ => return Err(rc_err(198, format!("statistic {stat} not allowed"))),
+        })
     }
 
     #[allow(clippy::type_complexity)]
@@ -2600,7 +2654,7 @@ impl Interpreter {
                     else {
                         continue;
                     };
-                    let series: Vec<(f64, f64, f64)> = Self::irf_series(iset, stat, imp, resp)
+                    let series: Vec<(f64, f64, f64)> = Self::irf_series(iset, stat, imp, resp)?
                         .iter()
                         .map(|&(est, lo, hi)| {
                             if (scale - 1.0).abs() > 1e-12 {
@@ -2653,7 +2707,7 @@ impl Interpreter {
                 .iter()
                 .position(|v| v.eq_ignore_ascii_case(resp_nm))
                 .ok_or_else(|| rc_err(111, format!("variable {resp_nm} not found in irf")))?;
-            let series = Self::irf_series(iset, stat, imp, resp).to_vec();
+            let series = Self::irf_series(iset, stat, imp, resp)?.to_vec();
             panels.push((format!("{nm}, {imp_nm}, {resp_nm}, {stat}"), series));
         }
         if panels.is_empty() {

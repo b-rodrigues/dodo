@@ -1401,7 +1401,13 @@ pub fn fit_xtmlogit_re(inp: &XtmlogitReInput<'_>) -> Result<XtmlogitReResult, St
     let p_val = chi2_sf(chi2, df_m as f64);
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
     let df_c = n_nat;
-    let p_c = chi2_sf(chi2_c, df_c as f64);
+    let p_c = if chi2_c <= 0.0 {
+        1.0
+    } else if df_c == 1 {
+        0.5 * chi2_sf(chi2_c, 1.0)
+    } else {
+        chi2_sf(chi2_c, df_c as f64)
+    };
 
     let beta: Vec<Vec<f64>> = (0..r).map(|k| theta[k * p_x..(k + 1) * p_x].to_vec()).collect();
     let _ = grad;
@@ -1464,15 +1470,31 @@ fn multinomial_count(ys: &[usize], k_out: usize) -> u64 {
     for &y in ys {
         counts[y] += 1;
     }
+    fn gcd(a: u128, b: u128) -> u128 {
+        if b == 0 {
+            a
+        } else {
+            gcd(b, a % b)
+        }
+    }
     let mut num = 1u128;
     let mut t_cur = 0usize;
     for &c in &counts {
         for j in 1..=c {
             t_cur += 1;
-            num = num * (t_cur as u128) / (j as u128);
+            let mut a = t_cur as u128;
+            let mut d = j as u128;
+            let g = gcd(a, d);
+            a /= g;
+            d /= g;
+            num /= gcd(num, d);
+            num = match num.checked_mul(a) {
+                Some(v) if v <= u64::MAX as u128 => v,
+                _ => return u64::MAX,
+            };
         }
     }
-    num.min(u64::MAX as u128) as u64
+    num as u64
 }
 
 /// Fit conditional fixed-effects multinomial logit (`xtmlogit, fe`).

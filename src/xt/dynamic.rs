@@ -994,7 +994,11 @@ pub fn fit_dpd(ds: &Dataset, spec: &DpdSpec) -> Result<DpdResult, String> {
 
     // Pass 2 collinearity on differenced regressors (unless `hascons` only checks levels).
     let xd_kept_for_check: Vec<Vec<f64>> = kept_x_idx.iter().map(|&j| xd_raw[j].clone()).collect();
-    let keep_x_p2 = col_orthogonal_keep(&xd_kept_for_check, &valid_d, false, 1e-10);
+    let keep_x_p2 = if spec.hascons_opt && has_level_eq {
+        vec![true; xd_kept_for_check.len()]
+    } else {
+        col_orthogonal_keep(&xd_kept_for_check, &valid_d, false, 1e-10)
+    };
 
     let mut coef_names: Vec<String> = Vec::new();
     let mut omitted: Vec<bool> = Vec::new();
@@ -2758,8 +2762,69 @@ pub fn compute_xtvar_irf(
     }
     let z_crit = 0.5 * (lo_z + hi_z);
 
+    // Sigma-uncertainty: derivative of the (original-order) Cholesky factor wrt vech(Sigma).
+    let mut inv_perm = vec![0usize; k];
+    for (i, &pi) in perm.iter().enumerate() {
+        inv_perm[pi] = i;
+    }
+    // L^{-1} (lower triangular).
+    let mut l_inv = vec![vec![0.0; k]; k];
+    for c in 0..k {
+        for i in c..k {
+            let mut s = if i == c { 1.0 } else { 0.0 };
+            for m in c..i {
+                s -= l_p[i][m] * l_inv[m][c];
+            }
+            l_inv[i][c] = if l_p[i][i].abs() > 0.0 { s / l_p[i][i] } else { 0.0 };
+        }
+    }
+    let vech: Vec<(usize, usize)> = (0..k).flat_map(|a| (0..=a).map(move |b| (a, b))).collect();
+    let nv = vech.len();
+    let n_obs_f = (res.n_obs as f64).max(1.0);
+    let mut v_sig = vec![vec![0.0; nv]; nv];
+    for (u, &(a, b)) in vech.iter().enumerate() {
+        for (w, &(c, d)) in vech.iter().enumerate() {
+            v_sig[u][w] = (res.sigma_u[a][c] * res.sigma_u[b][d]
+                + res.sigma_u[a][d] * res.sigma_u[b][c])
+                / n_obs_f;
+        }
+    }
+    // d_chol[u][c][imp] in original ordering.
+    let mut d_chol = vec![vec![vec![0.0; k]; k]; nv];
+    for (u, &(a, b)) in vech.iter().enumerate() {
+        let (ia, ib) = (inv_perm[a], inv_perm[b]);
+        let mut ds = vec![vec![0.0; k]; k];
+        ds[ia][ib] += 1.0;
+        if ia != ib {
+            ds[ib][ia] += 1.0;
+        }
+        // M = L^{-1} dS L^{-T}
+        let lt: Vec<Vec<f64>> = (0..k).map(|i| (0..k).map(|j| l_inv[j][i]).collect()).collect();
+        let m = mat_mul(&mat_mul(&l_inv, &ds), &lt);
+        let mut phi = vec![vec![0.0; k]; k];
+        for i in 0..k {
+            for j in 0..=i {
+                phi[i][j] = if i == j { 0.5 * m[i][j] } else { m[i][j] };
+            }
+        }
+        let dl = mat_mul(&l_p, &phi);
+        for i in 0..k {
+            for j in 0..k {
+                d_chol[u][perm[i]][perm[j]] = dl[i][j];
+            }
+        }
+    }
+    let sig_var = |ma: &[Vec<Vec<f64>>], imp: usize, resp: usize, s: usize| -> f64 {
+        let g: Vec<f64> = (0..nv)
+            .map(|u| (0..k).map(|c| ma[s][resp][c] * d_chol[u][c][imp]).sum::<f64>())
+            .collect();
+        let vg = mat_vec(&v_sig, &g);
+        g.iter().zip(vg.iter()).map(|(a, b)| a * b).sum::<f64>()
+    };
+
     let build_bands = |pt: &[Vec<Vec<f64>>],
-                       jac: &[Vec<Vec<Vec<f64>>>]|
+                       jac: &[Vec<Vec<Vec<f64>>>],
+                       sig_ma: Option<&[Vec<Vec<f64>>]>|
      -> Vec<Vec<Vec<(f64, f64, f64)>>> {
         let mut out = vec![vec![vec![(0.0, 0.0, 0.0); steps + 1]; k]; k];
         for imp in 0..k {
@@ -2768,7 +2833,10 @@ pub fn compute_xtvar_irf(
                     let est = pt[s][resp][imp];
                     let g = &jac[imp][resp][s];
                     let vg = mat_vec(&v_ar, g);
-                    let var = g.iter().zip(vg.iter()).map(|(a, b)| a * b).sum::<f64>();
+                    let mut var = g.iter().zip(vg.iter()).map(|(a, b)| a * b).sum::<f64>();
+                    if let Some(ma) = sig_ma {
+                        var += sig_var(ma, imp, resp, s);
+                    }
                     let se = var.max(0.0).sqrt();
                     out[imp][resp][s] = (est, est - z_crit * se, est + z_crit * se);
                 }
@@ -2783,9 +2851,9 @@ pub fn compute_xtvar_irf(
         order,
         steps,
         clevel,
-        irf: build_bands(&psi0, &d_psi),
-        oirf: build_bands(&opsi0, &d_opsi),
-        cirf: build_bands(&cpsi0, &d_cpsi),
-        coirf: build_bands(&copsi0, &d_copsi),
+        irf: build_bands(&psi0, &d_psi, None),
+        oirf: build_bands(&opsi0, &d_opsi, Some(&psi0)),
+        cirf: build_bands(&cpsi0, &d_cpsi, None),
+        coirf: build_bands(&copsi0, &d_copsi, Some(&cpsi0)),
     }
 }

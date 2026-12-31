@@ -630,7 +630,7 @@ fn parse_dkraay_spec(raw: &str) -> Result<(HacKernel, Option<usize>, bool, Optio
         return Err(rc_err(198, format!("unknown dkraay kernel '{kl}'")));
     };
     match toks.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
-        None => Ok((kernel, None, true, None)),
+        None => Ok((kernel, None, false, None)),
         Some("opt") => {
             if toks.len() > 3 {
                 return Err(rc_err(198, format!("invalid vce(dkraay {raw})")));
@@ -5270,7 +5270,7 @@ impl Interpreter {
 
         let (main, options) = split_comma(rest.trim());
         let (var_s, qualifiers) = split_qualifiers(main)?;
-        let (_vtype, newvar) = super::parse_xt_single_predict_var(&var_s)?;
+        let (vtype, newvar) = super::parse_xt_single_predict_var(&var_s)?;
         let mut stat = "xb".to_string();
         let mut group_arg: Option<f64> = None;
         let mut nooffset = false;
@@ -5714,7 +5714,7 @@ impl Interpreter {
         if ds.variable_index(&newvar).is_some() {
             return Err(rc_err(110, format!("variable {newvar} already defined")));
         }
-        ds.add_variable(newvar, VariableType::Double, vals)?;
+        ds.add_variable(newvar, vtype, vals)?;
         Ok(true)
     }
 

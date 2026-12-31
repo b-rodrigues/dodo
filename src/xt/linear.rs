@@ -540,7 +540,7 @@ pub fn hac_kernel_weight(kernel: HacKernel, l: usize, m: f64) -> f64 {
             }
         }
         HacKernel::QuadraticSpectral => {
-            let x = (l as f64) / m;
+            let x = (l as f64) / (m + 1.0);
             if x <= 1e-12 {
                 1.0
             } else {
@@ -687,9 +687,10 @@ pub fn driscoll_kraay_vcov(
         g_t
     };
     let t_span = s_grid.len();
-    let _ = use_opt;
     let lag = if let Some(l) = lag_opt {
         l.min(t_span.saturating_sub(1))
+    } else if !use_opt {
+        t_len.saturating_sub(2).min(t_span.saturating_sub(1))
     } else {
         let inc: Vec<bool> = (0..p).map(|j| !omitted[j] && j + 1 < p).collect();
         newey_west_opt_lag(&s_grid, kernel, &inc, opt_tuning)
@@ -1449,30 +1450,41 @@ pub fn fit_xtreg_fe_engine(
             (u_grp, d_obs, su, cr)
         }
     } else {
-        let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);
-        (u_g, Vec::new(), su, cr)
+        if nosigmau {
+            (vec![0.0; n_g], Vec::new(), 0.0, 0.0)
+        } else {
+            let (u_g, su, cr) = panel_u_stats(y, x, &coefs[..k], cons, &groups);
+            (u_g, Vec::new(), su, cr)
+        }
     };
     // Restricted RSS for F test that all u_i = 0, projecting [y, x] out of absorb() factors under H0.
     let f_u_absorb_fixed = if !nouitest && extra_factors.is_some() {
         let df_u = n_g.saturating_sub(1);
         if df_u > 0 && rss > 0.0 && df_r_conv > 0 {
-            let mut x_pool = Vec::with_capacity(n);
-            for i in 0..n {
-                let mut row = kept_slope
-                    .iter()
-                    .filter(|&&j| !omitted[j])
-                    .map(|&j| x[i][j])
-                    .collect::<Vec<_>>();
-                row.push(1.0);
-                x_pool.push(row);
-            }
-            let (b_pool, _, _, _) = ols_with_omitted(&x_pool, y, None);
-            let rss_pool: f64 = (0..n)
-                .map(|i| {
-                    let yh: f64 = x_pool[i].iter().zip(&b_pool).map(|(a, b)| a * b).sum();
-                    (y[i] - yh).powi(2)
+            let (ef, el) = extra_factors.unwrap();
+            let active: Vec<usize> = kept_slope.iter().copied().filter(|&j| !omitted[j]).collect();
+            let (y_p, _, _) = apm_halperin_residual(y, ef, el, 1e-10, 2000);
+            let cols_p: Vec<Vec<f64>> = active
+                .iter()
+                .map(|&j| {
+                    let col: Vec<f64> = (0..n).map(|i| x[i][j]).collect();
+                    apm_halperin_residual(&col, ef, el, 1e-10, 2000).0
                 })
-                .sum();
+                .collect();
+            let x_pool: Vec<Vec<f64>> = (0..n)
+                .map(|i| cols_p.iter().map(|c| c[i]).collect())
+                .collect();
+            let rss_pool: f64 = if x_pool.first().is_some_and(|r| !r.is_empty()) {
+                let (b_pool, _, _, _) = ols_with_omitted(&x_pool, &y_p, None);
+                (0..n)
+                    .map(|i| {
+                        let yh: f64 = x_pool[i].iter().zip(&b_pool).map(|(a, b)| a * b).sum();
+                        (y_p[i] - yh).powi(2)
+                    })
+                    .sum()
+            } else {
+                y_p.iter().map(|v| v * v).sum()
+            };
             let ff = (((rss_pool - rss).max(0.0)) / (df_u as f64))
                 / (rss / (df_r_conv as f64));
             Some((ff.max(0.0), f_sf(ff.max(0.0), df_u as f64, df_r_conv as f64)))
@@ -2100,6 +2112,63 @@ pub fn fit_xtreg_mle_engine(
     panel_keys: &[PanelKey],
     noconstant: bool,
 ) -> Result<XtregOutput, String> {
+    let k_full = x.first().map_or(0, Vec::len);
+    // Screen collinear columns left-to-right.
+    let x_scr: Vec<Vec<f64>> = x
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            if !noconstant {
+                r.push(1.0);
+            }
+            r
+        })
+        .collect();
+    let om_scr = if k_full > 0 && !x.is_empty() {
+        ols_with_omitted(&x_scr, y, None).2
+    } else {
+        vec![false; k_full]
+    };
+    let om_x: Vec<bool> = (0..k_full).map(|j| om_scr.get(j).copied().unwrap_or(false)).collect();
+    if !om_x.iter().any(|&o| o) {
+        return fit_xtreg_mle_core(y, x, panel_keys, noconstant);
+    }
+    let act: Vec<usize> = (0..k_full).filter(|&j| !om_x[j]).collect();
+    let x_act: Vec<Vec<f64>> = x.iter().map(|r| act.iter().map(|&j| r[j]).collect()).collect();
+    let mut out = fit_xtreg_mle_core(y, &x_act, panel_keys, noconstant)?;
+    let ka = act.len();
+    let p_full = k_full + usize::from(!noconstant) + 2;
+    // map from active output index -> full output index
+    let mut map: Vec<usize> = act.clone();
+    let tail = ka + usize::from(!noconstant) + 2;
+    for t in ka..tail {
+        map.push(k_full + (t - ka));
+    }
+    let mut coefs = vec![0.0; p_full];
+    let mut ses = vec![0.0; p_full];
+    let mut vcov = vec![vec![0.0; p_full]; p_full];
+    let mut omitted = vec![false; p_full];
+    omitted[..k_full].copy_from_slice(&om_x);
+    for (a, &fa) in map.iter().enumerate() {
+        coefs[fa] = out.coefs[a];
+        ses[fa] = out.ses[a];
+        for (b, &fb) in map.iter().enumerate() {
+            vcov[fa][fb] = out.vcov[a][b];
+        }
+    }
+    out.coefs = coefs;
+    out.ses = ses;
+    out.vcov = vcov;
+    out.omitted = omitted;
+    Ok(out)
+}
+
+fn fit_xtreg_mle_core(
+    y: &[f64],
+    x: &[Vec<f64>],
+    panel_keys: &[PanelKey],
+    noconstant: bool,
+) -> Result<XtregOutput, String> {
     let n = y.len();
     let k = x.first().map_or(0, Vec::len);
     let p_b = k + usize::from(!noconstant);
@@ -2107,9 +2176,13 @@ pub fn fit_xtreg_mle_engine(
     let (n_g, g_min, g_avg, g_max, t_con) = group_size_stats(&groups);
 
     // Initialize from RE GLS
-    let re0 = fit_xtreg_re_engine(y, x, panel_keys, false, None)?;
-    let su0 = re0.sigma_u.max(0.05);
-    let se0 = re0.sigma_e.max(0.05);
+    let (su0, se0) = match fit_xtreg_re_engine(y, x, panel_keys, false, None) {
+        Ok(re0) => (re0.sigma_u.max(0.05), re0.sigma_e.max(0.05)),
+        Err(_) => {
+            let sd = sample_sd(y).max(0.05);
+            ((0.5 * sd).max(0.05), sd)
+        }
+    };
 
     // Optimize over theta = [beta_0..beta_{k-1}, cons, ln_sigma_u, ln_sigma_e]
     // Using exact profile likelihood for speed on beta via iterated GLS + 2D optimization over (ln_su, ln_se),
@@ -2209,7 +2282,13 @@ pub fn fit_xtreg_mle_engine(
             num += w * sy;
             den += w * ti;
         }
-        let c0 = if den > 0.0 { num / den } else { y_mean };
+        let c0 = if noconstant {
+            0.0
+        } else if den > 0.0 {
+            num / den
+        } else {
+            y_mean
+        };
         let mut l0 = 0.0;
         let ln2pi_se2 = (2.0 * std::f64::consts::PI * se2).ln();
         for (_, g) in &groups {

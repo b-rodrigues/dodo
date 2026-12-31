@@ -607,6 +607,7 @@ struct Adapt1D {
 }
 
 fn adapt_panels_1d<F>(
+    adapt_scale: bool,
     n_panels: usize,
     rule: &GhRule,
     adapts: &mut [Adapt1D],
@@ -642,7 +643,7 @@ fn adapt_panels_1d<F>(
                 let d = us[m] - m1;
                 v += (lterms[m] - ll_i).exp() * d * d;
             }
-            let t_new = v.clamp(1e-8, 25.0).sqrt();
+            let t_new = if adapt_scale { v.clamp(1e-8, 25.0).sqrt() } else { 1.0 };
             let chg = (m1 - mu).abs() + (t_new - tau).abs();
             mu = m1;
             tau = t_new;
@@ -704,11 +705,12 @@ where
     F: Fn(&C, &[f64], usize, f64) -> f64,
 {
     let is_adapt = matches!(method, IntMethod::Mvaghermite | IntMethod::Aghermite);
+    let adapt_scale = method == IntMethod::Mvaghermite;
     let mut adapts = vec![Adapt1D { mu: 0.0, tau: 1.0 }; n_panels];
     let mut theta = init.to_vec();
     if is_adapt {
         let ctx = precompute(&theta);
-        adapt_panels_1d(n_panels, rule, &mut adapts, 25, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
+        adapt_panels_1d(adapt_scale, n_panels, rule, &mut adapts, 25, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
     }
     let ctx0 = precompute(&theta);
     let mut ll = eval_panels_1d_ll(n_panels, rule, method, &adapts, |pi, u| panel_ll_fn(&ctx0, &theta, pi, u));
@@ -737,7 +739,7 @@ where
             break;
         }
         let ctx = precompute(&theta);
-        adapt_panels_1d(n_panels, rule, &mut adapts, 25, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
+        adapt_panels_1d(adapt_scale, n_panels, rule, &mut adapts, 25, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
         let new_ll = eval_panels_1d_ll(n_panels, rule, method, &adapts, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
         let adapt_dl = (new_ll - ll).abs() / (ll.abs() + 1.0);
         ll = new_ll;
@@ -747,7 +749,7 @@ where
     }
     if !fixed {
         let ctx = precompute(&theta);
-        adapt_panels_1d(n_panels, rule, &mut adapts, 30, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
+        adapt_panels_1d(adapt_scale, n_panels, rule, &mut adapts, 30, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
         let ads_snap = adapts.clone();
         let (cand, cll, conv) = maximize_bfgs_scaled(
             &|th| {
@@ -764,26 +766,16 @@ where
         converged = conv;
         if is_adapt {
             let ctx = precompute(&theta);
-            adapt_panels_1d(n_panels, rule, &mut adapts, 20, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
+            adapt_panels_1d(adapt_scale, n_panels, rule, &mut adapts, 20, |pi, u| panel_ll_fn(&ctx, &theta, pi, u));
         }
     }
     let ads_snap = adapts.clone();
     let nh = fd_neg_hess_scaled(
         &|th| {
             let ctx = precompute(th);
-            if is_adapt {
-                let mut tmp_ads = ads_snap.clone();
-                adapt_panels_1d(n_panels, rule, &mut tmp_ads, 10, |pi, u| {
-                    panel_ll_fn(&ctx, th, pi, u)
-                });
-                eval_panels_1d_ll(n_panels, rule, method, &tmp_ads, |pi, u| {
-                    panel_ll_fn(&ctx, th, pi, u)
-                })
-            } else {
-                eval_panels_1d_ll(n_panels, rule, method, &ads_snap, |pi, u| {
-                    panel_ll_fn(&ctx, th, pi, u)
-                })
-            }
+            eval_panels_1d_ll(n_panels, rule, method, &ads_snap, |pi, u| {
+                panel_ll_fn(&ctx, th, pi, u)
+            })
         },
         &theta,
         scales,
@@ -1059,7 +1051,7 @@ fn nb_re_panel_grad(
     let (chi2, df_m) = wald_chi2_subset(&theta, &vcov, &slope_idx);
     let p_val = chi2_sf(chi2, df_m as f64);
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
-    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 0.5 };
+    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 1.0 };
     let ln_r = theta[p_x];
     let ln_s = theta[p_x + 1];
     Ok(XtnbregResult {
@@ -1349,7 +1341,7 @@ pub fn fit_xtpoisson_re_normal(
     let (chi2, df_m) = wald_chi2_subset(&theta, &vcov, &slope_idx);
     let p_val = chi2_sf(chi2, df_m as f64);
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
-    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 0.5 };
+    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 1.0 };
     let lnsig2u = theta[p_x];
     Ok(XtpoissonNormalResult {
         theta,
@@ -1505,6 +1497,7 @@ pub fn fit_xt_re_intreg(
 
     let n_obs = cens.len();
     let is_adapt = matches!(method, IntMethod::Mvaghermite | IntMethod::Aghermite);
+    let adapt_scale = method == IntMethod::Mvaghermite;
     let mut adapts = vec![Adapt1D { mu: 0.0, tau: 1.0 }; panels.len()];
     let q = rule.z.len();
     let eval_intreg_ll_grad = |th: &[f64], ads: &[Adapt1D]| -> (f64, Vec<f64>) {
@@ -1585,7 +1578,7 @@ pub fn fit_xt_re_intreg(
     let mut raw_theta = init;
     if is_adapt {
         let xb = make_xb(&raw_theta);
-        adapt_panels_1d(panels.len(), &rule, &mut adapts, 25, |pi, u| {
+        adapt_panels_1d(adapt_scale, panels.len(), &rule, &mut adapts, 25, |pi, u| {
             panel_ll_intreg(&xb, &raw_theta, pi, u)
         });
     }
@@ -1611,7 +1604,7 @@ pub fn fit_xt_re_intreg(
             break;
         }
         let xb = make_xb(&raw_theta);
-        adapt_panels_1d(panels.len(), &rule, &mut adapts, 25, |pi, u| {
+        adapt_panels_1d(adapt_scale, panels.len(), &rule, &mut adapts, 25, |pi, u| {
             panel_ll_intreg(&xb, &raw_theta, pi, u)
         });
         let new_ll = eval_intreg_ll_grad(&raw_theta, &adapts).0;
@@ -1623,7 +1616,7 @@ pub fn fit_xt_re_intreg(
     }
     if !fixed {
         let xb = make_xb(&raw_theta);
-        adapt_panels_1d(panels.len(), &rule, &mut adapts, 30, |pi, u| {
+        adapt_panels_1d(adapt_scale, panels.len(), &rule, &mut adapts, 30, |pi, u| {
             panel_ll_intreg(&xb, &raw_theta, pi, u)
         });
         let ads_snap = adapts.clone();
@@ -1640,7 +1633,7 @@ pub fn fit_xt_re_intreg(
         conv = c_ok;
         if is_adapt {
             let xb2 = make_xb(&raw_theta);
-            adapt_panels_1d(panels.len(), &rule, &mut adapts, 25, |pi, u| {
+            adapt_panels_1d(adapt_scale, panels.len(), &rule, &mut adapts, 25, |pi, u| {
                 panel_ll_intreg(&xb2, &raw_theta, pi, u)
             });
             ll = eval_intreg_ll_grad(&raw_theta, &adapts).0;
@@ -1648,18 +1641,7 @@ pub fn fit_xt_re_intreg(
     }
     let ads_snap = adapts.clone();
     let nh = hess_from_grad(
-        &|th| {
-            if is_adapt {
-                let xb = make_xb(th);
-                let mut tmp = ads_snap.clone();
-                adapt_panels_1d(panels.len(), &rule, &mut tmp, 10, |pi, u| {
-                    panel_ll_intreg(&xb, th, pi, u)
-                });
-                eval_intreg_ll_grad(th, &tmp).1
-            } else {
-                eval_intreg_ll_grad(th, &ads_snap).1
-            }
-        },
+        &|th| eval_intreg_ll_grad(th, &ads_snap).1,
         &raw_theta,
         &scales_i,
     );
@@ -1693,7 +1675,7 @@ pub fn fit_xt_re_intreg(
     let (chi2, df_m) = wald_chi2_subset(&theta_full, &vcov_full, &slope_idx);
     let p_val = chi2_sf(chi2, df_m as f64);
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
-    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 0.5 };
+    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 1.0 };
 
     Ok(XtIntregResult {
         theta_full,
@@ -1785,7 +1767,20 @@ pub struct XtstregResult {
     pub converged: bool,
 }
 
-fn surv_obs_ll(dist: SurvDist, aft: bool, t: f64, d: f64, eta: f64, aux: f64) -> f64 {
+fn surv_obs_ll(dist: SurvDist, aft: bool, t0: f64, t: f64, d: f64, eta: f64, aux: f64) -> f64 {
+    let mut ll = surv_obs_ll_core(dist, aft, t, d, eta, aux);
+    if t0 > 0.0 {
+        ll -= surv_log_s(dist, aft, t0, eta, aux);
+    }
+    ll
+}
+
+/// Log survival function `ln S(t)` for each supported distribution.
+fn surv_log_s(dist: SurvDist, aft: bool, t: f64, eta: f64, aux: f64) -> f64 {
+    surv_obs_ll_core(dist, aft, t, 0.0, eta, aux)
+}
+
+fn surv_obs_ll_core(dist: SurvDist, aft: bool, t: f64, d: f64, eta: f64, aux: f64) -> f64 {
     let lt = t.max(1e-30).ln();
     match (dist, aft) {
         (SurvDist::Exponential, false) => {
@@ -1835,6 +1830,7 @@ fn surv_obs_ll(dist: SurvDist, aft: bool, t: f64, d: f64, eta: f64, aux: f64) ->
 #[allow(clippy::too_many_arguments)]
 pub fn fit_xtstreg(
     panels: &[Vec<usize>],
+    t0_vec: &[f64],
     t_vec: &[f64],
     d_vec: &[f64],
     x_mat: &[Vec<f64>],
@@ -1873,7 +1869,7 @@ pub fn fit_xtstreg(
                 for j in 0..p_x {
                     eta += x_mat[row][j] * th[j];
                 }
-                tot += surv_obs_ll(dist, aft, t_vec[row], d_vec[row], eta, aux);
+                tot += surv_obs_ll(dist, aft, t0_vec[row], t_vec[row], d_vec[row], eta, aux);
             }
             tot
         },
@@ -1912,7 +1908,7 @@ pub fn fit_xtstreg(
             let u_val = su * u;
             let mut s = 0.0;
             for &row in &panels[pi] {
-                s += surv_obs_ll(dist, aft, t_vec[row], d_vec[row], xb[row] + u_val, aux);
+                s += surv_obs_ll(dist, aft, t0_vec[row], t_vec[row], d_vec[row], xb[row] + u_val, aux);
             }
             s
         },
@@ -1939,7 +1935,7 @@ pub fn fit_xtstreg(
                             .map(|&row| {
                                 let eta: f64 = off[row]
                                     + (0..p_x).map(|j| x_mat[row][j] * th[j]).sum::<f64>();
-                                surv_obs_ll(dist, aft, t_vec[row], d_vec[row], eta + u_val, aux)
+                                surv_obs_ll(dist, aft, t0_vec[row], t_vec[row], d_vec[row], eta + u_val, aux)
                             })
                             .sum()
                     })
@@ -1965,7 +1961,7 @@ pub fn fit_xtstreg(
     let (chi2, df_m) = wald_chi2_subset(&theta_full, &vcov_full, &slope_idx);
     let p_val = chi2_sf(chi2, df_m as f64);
     let chi2_c = (2.0 * (ll - ll_c)).max(0.0);
-    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 0.5 };
+    let p_c = if chi2_c > 0.0 { 0.5 * chi2_sf(chi2_c, 1.0) } else { 1.0 };
     let sigma2_u = theta_full[ls2_idx];
     let sigma2_u_se = ses_full[ls2_idx];
     let aux_val = if has_aux { Some(theta_full[p_x]) } else { None };
@@ -2068,6 +2064,9 @@ pub fn fit_xtheckman(
             }
         }
     }
+    if ys_sel.is_empty() {
+        return Err(crate::errors::rc_err(2000, "no observations"));
+    }
     let (beta_init, sig_init) = ols_init(&xs_sel, &ys_sel);
     let mut alpha_init = vec![0.0_f64; p_s];
     let p_bar = (ys_sel.len() as f64 / n_obs.max(1) as f64).clamp(0.05, 0.95);
@@ -2099,6 +2098,7 @@ pub fn fit_xtheckman(
     let (nodes, log_w, half_n2) = try_build_nd_gh_grid(&rule, 2)?;
     let m_tot = nodes.len();
     let is_adapt = matches!(method, IntMethod::Mvaghermite | IntMethod::Aghermite);
+    let adapt_scale = method == IntMethod::Mvaghermite;
 
     // Raw theta: [beta..., alpha..., ln(var_e), atanh(rho), ln(var_u1), ln(var_u2), (atanh(rho_u))]
     let mut theta = Vec::with_capacity(total_p);
@@ -2187,9 +2187,13 @@ pub fn fit_xtheckman(
                 }
                 v00 = v00.clamp(1e-6, 25.0);
                 v11 = v11.clamp(1e-6, 25.0);
-                let nc00 = v00.sqrt();
-                let nc10 = v10 / nc00;
-                let nc11 = (v11 - nc10 * nc10).max(1e-6).sqrt();
+                let (nc00, nc10, nc11) = if adapt_scale {
+                    let nc00 = v00.sqrt();
+                    let nc10 = v10 / nc00;
+                    (nc00, nc10, (v11 - nc10 * nc10).max(1e-6).sqrt())
+                } else {
+                    (1.0, 0.0, 1.0)
+                };
                 let chg = (m0 - ad.mu0).abs() + (m1 - ad.mu1).abs()
                     + (nc00 - ad.c00).abs() + (nc10 - ad.c10).abs() + (nc11 - ad.c11).abs();
                 ad.mu0 = m0; ad.mu1 = m1; ad.c00 = nc00; ad.c10 = nc10; ad.c11 = nc11;
@@ -2381,15 +2385,7 @@ pub fn fit_xtheckman(
     }
     let ads_snap = adapts.clone();
     let nh = hess_from_grad(
-        &|th| {
-            if is_adapt {
-                let mut tmp = ads_snap.clone();
-                adapt_2d(th, &mut tmp, 10);
-                eval_ll_grad(th, &tmp).1
-            } else {
-                eval_ll_grad(th, &ads_snap).1
-            }
-        },
+        &|th| eval_ll_grad(th, &ads_snap).1,
         &theta,
         &scales_h,
     );

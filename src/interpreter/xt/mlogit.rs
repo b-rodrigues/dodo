@@ -173,9 +173,9 @@ fn build_r_table_ml(
         data[3 * k + j] = p;
         data[4 * k + j] = lo;
         data[5 * k + j] = hi;
-        data[6 * k + j] = 0.0;
-        data[7 * k + j] = 0.0;
-        data[8 * k + j] = 0.0;
+        data[6 * k + j] = f64::NAN;
+        data[7 * k + j] = zcrit;
+        data[8 * k + j] = if eform { 1.0 } else { 0.0 };
     }
     let mut m = StataMatrix::new(9, k, data);
     m.row_names = vec![
@@ -481,11 +481,18 @@ impl Interpreter {
             }
         }
         println!("{line}");
-        if is_re {
-            println!(
-                "LR test vs. multinomial logit: chi2({}) = {:.2}   Prob > chi2 = {:.4}",
-                meta.df_c, meta.chi2_c, meta.p_c
-            );
+        if is_re && meta.vce_name != "robust" && meta.vce_name != "cluster" && meta.vcetype != "Robust" {
+            if meta.df_c == 1 {
+                println!(
+                    "LR test vs. multinomial logit: chibar2(01) = {:.2}   Prob >= chibar2 = {:.4}",
+                    meta.chi2_c, meta.p_c
+                );
+            } else {
+                println!(
+                    "LR test vs. multinomial logit: chi2({}) = {:.2}   Prob > chi2 = {:.4}",
+                    meta.df_c, meta.chi2_c, meta.p_c
+                );
+            }
         }
     }
 
@@ -561,7 +568,7 @@ impl Interpreter {
             return Err(rc_err(198, "vce(cluster) not allowed with xtmlogit, fe"));
         }
 
-        if tokens.len() < 2 {
+        if tokens.is_empty() || (is_fe && tokens.len() < 2) {
             return Err(rc_err(198, "xtmlogit requires depvar and at least one indepvar"));
         }
         let depvar_in = tokens[0].clone();
@@ -752,6 +759,10 @@ impl Interpreter {
                 let g_max = kept_panels.iter().map(|(_, g)| g.len()).max().unwrap_or(0);
                 let g_avg = n_obs as f64 / n_groups as f64;
                 let force_robust = matches!(vce, VceMode::Robust | VceMode::Cluster(_));
+                let rseed = Some(match rseed {
+                    Some(s) => s,
+                    None => self.rng_state.borrow_mut().next_u64(),
+                });
                 let res = fit_xtmlogit_fe(&XtmlogitFeInput {
                     panels: &panels_local,
                     y_idx: &y_idx,
@@ -1675,20 +1686,27 @@ impl Interpreter {
                 }
                 XtmlogitCov::Unstructured | XtmlogitCov::Exchangeable => {
                     let mut sig = vec![vec![0.0; r]; r];
-                    for k in 0..r {
-                        sig[k][k] = th[v_off + k].max(1e-12);
-                    }
-                    let mut pos = r;
-                    for i in 0..r {
-                        for j in (i + 1)..r {
-                            let c = if meta.cov == XtmlogitCov::Exchangeable {
-                                th[v_off + 1]
-                            } else {
-                                th[v_off + pos]
-                            };
-                            sig[i][j] = c;
-                            sig[j][i] = c;
-                            pos += 1;
+                    if meta.cov == XtmlogitCov::Exchangeable {
+                        let var = th[v_off].max(1e-12);
+                        let lo = if r > 1 { -var / (r as f64 - 1.0) * (1.0 - 1e-9) } else { -var };
+                        let cv = th[v_off + 1].clamp(lo, var * (1.0 - 1e-9));
+                        for i in 0..r {
+                            for j in 0..r {
+                                sig[i][j] = if i == j { var } else { cv };
+                            }
+                        }
+                    } else {
+                        for k in 0..r {
+                            sig[k][k] = th[v_off + k].max(1e-12);
+                        }
+                        let mut pos = r;
+                        for i in 0..r {
+                            for j in (i + 1)..r {
+                                let c = th[v_off + pos];
+                                sig[i][j] = c;
+                                sig[j][i] = c;
+                                pos += 1;
+                            }
                         }
                     }
                     for i in 0..r {
@@ -2104,6 +2122,15 @@ impl Interpreter {
                 "dy/dx",
                 has_fac,
             );
+            return Ok(true);
+        }
+
+        if main_toks.len() > 1 {
+            let first = main_s.trim().to_string();
+            for tok in &main_toks {
+                let sub = rest.replacen(first.as_str(), tok, 1);
+                self.exec_xtmlogit_margins(&sub, quiet)?;
+            }
             return Ok(true);
         }
 

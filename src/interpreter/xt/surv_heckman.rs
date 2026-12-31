@@ -17,8 +17,7 @@ use crate::regression::{
 };
 use crate::xt::count_cens_surv::{fit_xtheckman, fit_xtstreg, SurvDist};
 use crate::xt::gee_binary::normal_log_pdf;
-use crate::xt::{gh_rule, IntMethod, PanelKey};
-use dta::stata::dta::variable_type::VariableType;
+use crate::xt::{gh_rule, IntMethod, PanelKey, QuadchkSpec};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::interpreter) struct XtstregMeta {
@@ -174,6 +173,9 @@ fn build_r_table_sh(names: &[String], vals: &[f64], ses: &[f64], level: f64, efo
         data[3 * k + j] = p;
         data[4 * k + j] = lo;
         data[5 * k + j] = hi;
+        data[6 * k + j] = f64::NAN;
+        data[7 * k + j] = zc;
+        data[8 * k + j] = if j < eform_p { 1.0 } else { 0.0 };
     }
     let mut m = StataMatrix::new(9, k, data);
     m.row_names = vec!["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"]
@@ -529,7 +531,7 @@ impl Interpreter {
         let off_raw = opts.value(&["offset", "off"]);
         let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
         let level_opt = opts.value(&["level", "l"]).map(|s| parse_level_option(&s)).transpose()?;
-        opts.accept_value(&["startgrid"]);
+        opts.accept_value(&["startgrid", "i"]);
         opts.finish()?;
         match &vce {
             VceMode::Oim | VceMode::Robust | VceMode::Cluster(_) => {}
@@ -673,6 +675,7 @@ impl Interpreter {
             let mut sample_mask = vec![false; ds.row_count()];
             let mut panels_loc = Vec::with_capacity(pmap.len());
             let mut t_vec = Vec::new();
+            let mut t0_vec: Vec<f64> = Vec::new();
             let mut d_vec = Vec::new();
             let mut x_mat = Vec::new();
             let mut off_vec = Vec::new();
@@ -682,6 +685,7 @@ impl Interpreter {
                     sample_mask[r] = true;
                     pl.push(t_vec.len());
                     t_vec.push(ds.rows[r][t_col].as_number().unwrap());
+                    t0_vec.push(t0_col.and_then(|c| ds.rows[r].get(c)).and_then(Cell::as_number).unwrap_or(0.0));
                     d_vec.push(ds.rows[r][d_col].as_number().unwrap());
                     x_mat.push(eval_x_sh(&terms, &ds.rows[r], has_cons, &[]).unwrap());
                     off_vec.push(off_col.and_then(|oc| ds.rows[r][oc].as_number()).unwrap_or(0.0));
@@ -700,6 +704,7 @@ impl Interpreter {
             let g_avg = n_obs as f64 / n_groups as f64;
             let res = fit_xtstreg(
                 &panels_loc,
+                &t0_vec,
                 &t_vec,
                 &d_vec,
                 &x_mat,
@@ -799,7 +804,7 @@ impl Interpreter {
             df_r: 0, df_a: None, absvar: None,
             mss: 0.0, rss: 0.0, r2: 0.0, r2_a: 0.0, rmse: 0.0, f_stat: None,
             ll: Some(meta.ll), ll_0: Some(meta.ll_c), chi2: Some(meta.chi2), r2_p: None,
-            rank: k_tot, vce, n_clust: meta.n_clust,
+            rank: k_tot, vce: vce.clone(), n_clust: meta.n_clust,
             offset_col: meta.offset_col, offset_is_log: meta.offset_is_log,
             categories: Vec::new(), base_outcome: None, extra_e: e_map.clone(),
         };
@@ -814,6 +819,32 @@ impl Interpreter {
         self.last_regression = Some(fitted);
         let eform_p = if show_hr || show_tr { p_x } else { 0 };
         self.last_xtstreg = Some(meta.clone());
+        {
+            let mut extra_opts: HashMap<String, String> = HashMap::new();
+            extra_opts.insert("distribution".to_string(), meta.dist.as_str().to_ascii_lowercase());
+            if aft_flag {
+                extra_opts.insert("time".to_string(), String::new());
+            }
+            self.last_quadchk = Some(QuadchkSpec {
+                cmd: "xtstreg".to_string(),
+                depvar: String::new(),
+                rhs_tokens: rhs_tokens.to_vec(),
+                panel_var: meta.ivar.clone(),
+                time_var: None,
+                mask: meta.sample_mask.clone(),
+                offset_var: off_raw.clone(),
+                offset_is_log: false,
+                noconstant: meta.noconstant,
+                intmethod: meta.intmethod,
+                intpoints: meta.n_quad,
+                vce: vce.clone(),
+                extra_opts,
+                orig_ll: meta.ll,
+                orig_param_names: pnames.clone(),
+                orig_coefs: meta.theta_full.clone(),
+                orig_raw_theta: Vec::new(),
+            });
+        }
         self.with_display_level(level_opt, |this| {
             this.r_results.insert("level".to_string(), Cell::Number(this.level));
             this.r_matrices.insert("table".to_string(), build_r_table_sh(&pnames, &meta.theta_full, &meta.ses_full, this.level, eform_p));
@@ -915,7 +946,7 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (_vtype, newvar) = super::parse_xt_single_predict_var(&vars_raw)?;
+        let (vtype, newvar) = super::parse_xt_single_predict_var(&vars_raw)?;
         let p_x = meta.term_names.len();
         let has_cons = !meta.noconstant;
         let aux = meta.aux_val.unwrap_or(0.0);
@@ -969,7 +1000,8 @@ impl Interpreter {
                             }
                             _ => f64::NAN,
                         };
-                        m0 * (0.5 * meta.sigma2_u).exp()
+                        let fr = if meta.dist == SurvDist::Weibull && !meta.aft { 0.5 * meta.sigma2_u / (p_w * p_w) } else { 0.5 * meta.sigma2_u };
+                        m0 * fr.exp()
                     }
                     "median" => {
                         let med0 = match (meta.dist, meta.aft) {
@@ -1028,7 +1060,7 @@ impl Interpreter {
         if ds_mut.variable_index(&newvar).is_some() {
             return Err(rc_err(110, format!("variable {newvar} already defined")));
         }
-        ds_mut.add_variable(newvar, VariableType::Double, vals)?;
+        ds_mut.add_variable(newvar, vtype, vals)?;
         Ok(true)
     }
 
@@ -1127,10 +1159,34 @@ impl Interpreter {
 
         let mut curves: Vec<(String, Vec<f64>)> = Vec::new();
         for (_tag, spec) in &at_specs {
-            let mut ovs = Vec::new();
-            for tok in spec.split_whitespace() {
-                if let Some((vn, vs)) = tok.split_once('=') {
-                    if let (Ok(col), Ok(val)) = (ds.column_index(vn.trim()), vs.trim().parse::<f64>()) {
+            let mut ovs: Vec<(usize, f64)> = Vec::new();
+            {
+                let mut norm = String::new();
+                for ch in spec.chars() {
+                    match ch {
+                        ',' => norm.push(' '),
+                        '=' => norm.push_str(" = "),
+                        c => norm.push(c),
+                    }
+                }
+                let toks: Vec<&str> = norm.split_whitespace().collect();
+                if toks.len() % 3 != 0 {
+                    return Err(rc_err(198, format!("invalid at({spec})")));
+                }
+                for tri in toks.chunks(3) {
+                    if tri[1] != "=" {
+                        return Err(rc_err(198, format!("invalid at({spec})")));
+                    }
+                    let col = ds.column_index(tri[0])?;
+                    if crate::interpreter::parser::is_string_type(ds.variables[col].storage_type) {
+                        return Err(rc_err(109, "type mismatch"));
+                    }
+                    let val = tri[2]
+                        .parse::<f64>()
+                        .map_err(|_| rc_err(198, format!("invalid at({spec})")))?;
+                    if let Some(e) = ovs.iter_mut().find(|(c, _)| *c == col) {
+                        e.1 = val;
+                    } else {
                         ovs.push((col, val));
                     }
                 }
@@ -1577,7 +1633,7 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        let (_vtype, toks) = super::parse_xt_predict_vars(&vars_raw)?;
+        let (vtype, toks) = super::parse_xt_predict_vars(&vars_raw)?;
         if stat != "scores" && toks.len() > 1 {
             return Err(rc_err(103, "too many variables specified"));
         }
@@ -1643,7 +1699,7 @@ impl Interpreter {
         let ds_mut = self.dataset.as_mut().unwrap();
         for (nm, data) in out_names.iter().zip(cols.drain(..)) {
             if ds_mut.variable_index(nm).is_some() { return Err(rc_err(110, format!("variable {nm} already defined"))); }
-            ds_mut.add_variable(nm.clone(), VariableType::Double, data)?;
+            ds_mut.add_variable(nm.clone(), vtype, data)?;
         }
         Ok(true)
     }
@@ -2117,7 +2173,8 @@ impl Interpreter {
                         }
                         _ => f64::NAN,
                     };
-                    m0 * (0.5 * s2u).exp()
+                    let fr = if meta.dist == SurvDist::Weibull && !meta.aft { 0.5 * s2u / (p_w * p_w) } else { 0.5 * s2u };
+                    m0 * fr.exp()
                 }
                 "median0" => match (meta.dist, meta.aft) {
                     (SurvDist::Exponential, false) => 2.0_f64.ln() * (-xb).exp(),

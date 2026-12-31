@@ -41,6 +41,7 @@ fn parse_kernel_spec(
     raw: &str,
     default_mode: KernelLagMode,
     allow_llc: bool,
+    allow_nwest: bool,
 ) -> Result<(KernelType, KernelLagMode), String> {
     let cleaned = raw.replace(',', " ");
     let toks: Vec<&str> = cleaned.split_whitespace().collect();
@@ -53,6 +54,9 @@ fn parse_kernel_spec(
     }
     let arg = toks[1].to_ascii_lowercase();
     if arg == "nwest" || arg == "nw" {
+        if !allow_nwest {
+            return Err(rc_err(198, "kernel(..., nwest) not allowed here"));
+        }
         Ok((kern, KernelLagMode::Nwest))
     } else if arg == "llc" {
         if allow_llc {
@@ -64,6 +68,9 @@ fn parse_kernel_spec(
         let m = arg
             .parse::<usize>()
             .map_err(|_| rc_err(198, format!("invalid kernel({raw})")))?;
+        if m == 0 {
+            return Err(rc_err(198, "kernel() lags must be a positive integer"));
+        }
         Ok((kern, KernelLagMode::Fixed(m)))
     }
 }
@@ -109,23 +116,36 @@ impl Interpreter {
             .ok_or_else(|| rc_err(3, "no data in memory"))?;
         let pcol = ds.column_index(&pv)?;
         let tcol = ds.column_index(&tv)?;
-        let ycol = ds.column_index(y_var)?;
-        let mut xcols = Vec::with_capacity(x_vars.len());
-        for xv in x_vars {
-            xcols.push(ds.column_index(xv)?);
-        }
+        let ts_vals = |name: &str| -> Result<Vec<Option<f64>>, String> {
+            if crate::dataset::parse_ts_op(name.trim()).is_some() {
+                let (_, _, v) = crate::interpreter::fin_cmds::eval_var_or_ts_col(
+                    ds,
+                    &tv,
+                    Some(&pv),
+                    delta,
+                    name,
+                )?;
+                Ok(v)
+            } else {
+                let c = ds.column_index(name)?;
+                Ok(ds.rows.iter().map(|r| r[c].as_number()).collect())
+            }
+        };
+        let yvals = ts_vals(y_var)?;
+        let xvals: Vec<Vec<Option<f64>>> =
+            x_vars.iter().map(|xv| ts_vals(xv)).collect::<Result<_, _>>()?;
 
         let mut mask = self.selected_mask(ds, qualifiers)?;
         for (r, keep) in mask.iter_mut().enumerate() {
             if !*keep {
                 continue;
             }
-            if ds.rows[r][tcol].as_number().is_none() || ds.rows[r][ycol].as_number().is_none() {
+            if ds.rows[r][tcol].as_number().is_none() || yvals[r].is_none() {
                 *keep = false;
                 continue;
             }
-            for &xc in &xcols {
-                if ds.rows[r][xc].as_number().is_none() {
+            for xv in &xvals {
+                if xv[r].is_none() {
                     *keep = false;
                     break;
                 }
@@ -142,7 +162,7 @@ impl Interpreter {
         for (_, grp) in &idx.panels {
             let mut times = Vec::with_capacity(grp.len());
             let mut y = Vec::with_capacity(grp.len());
-            let mut xs = vec![Vec::with_capacity(grp.len()); xcols.len()];
+            let mut xs = vec![Vec::with_capacity(grp.len()); xvals.len()];
             for &r in grp {
                 let tv_val = ds.rows[r][tcol].as_number().unwrap();
                 if let Some(&prev) = times.last() {
@@ -155,9 +175,9 @@ impl Interpreter {
                     }
                 }
                 times.push(tv_val);
-                y.push(ds.rows[r][ycol].as_number().unwrap());
-                for (k, &xc) in xcols.iter().enumerate() {
-                    xs[k].push(ds.rows[r][xc].as_number().unwrap());
+                y.push(yvals[r].unwrap());
+                for (k, xv) in xvals.iter().enumerate() {
+                    xs[k].push(xv[r].unwrap());
                 }
             }
             panels.push(PanelSeries { times, y, xs });
@@ -225,7 +245,7 @@ impl Interpreter {
                     } else if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
                         lag_spec = parse_lag_spec(&inner, 10, true)?;
                     } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "kern"]) {
-                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Llc, true)?;
+                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Llc, true, true)?;
                         kernel = k;
                         kernel_lag_mode = m;
                     } else {
@@ -1038,10 +1058,12 @@ impl Interpreter {
                     } else if low == "robust" || low == "rob" {
                         robust = true;
                     } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "kern"]) {
-                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Fixed(1), false)?;
+                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Fixed(1), false, false)?;
                         let lags = match m {
                             KernelLagMode::Fixed(v) => v,
-                            _ => 1,
+                            _ => {
+                                return Err(rc_err(198, "kernel() requires a positive integer lag"))
+                            }
                         };
                         kernel_opt = Some((k, lags));
                     } else {
@@ -1197,7 +1219,7 @@ impl Interpreter {
                     } else if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
                         lag_spec = parse_lag_spec(&inner, 10, false)?;
                     } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "kern"]) {
-                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Nwest, false)?;
+                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Nwest, false, true)?;
                         kernel = k;
                         kernel_lag_mode = m;
                     } else {
@@ -1330,7 +1352,7 @@ impl Interpreter {
                     } else if let Some(inner) = parse_paren_option(&opt, &["lags", "lag"]) {
                         lag_spec = parse_lag_spec(&inner, 10, false)?;
                     } else if let Some(inner) = parse_paren_option(&opt, &["kernel", "kern"]) {
-                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Nwest, false)?;
+                        let (k, m) = parse_kernel_spec(&inner, KernelLagMode::Nwest, false, true)?;
                         kernel = k;
                         kernel_lag_mode = m;
                     } else {
