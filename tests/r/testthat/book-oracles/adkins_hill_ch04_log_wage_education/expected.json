@@ -1,0 +1,27 @@
+{
+  "source": "Adkins and Hill, Using Stata for Principles of Econometrics, 3rd edition, companion chap04.do",
+  "command": "reg lwage educ",
+  "oracle": "independent OLS computed in Python from cps_small.dta; not Stata output",
+  "results": {
+    "N": 1000,
+    "r2": 0.2146206656893479,
+    "r2_a": 0.21383371244855565,
+    "rmse": 0.49015110632342357,
+    "F": 272.72352989268626,
+    "df_r": 998,
+    "rss": 239.76761081601592,
+    "mss": 65.52131179927824,
+    "coefficients": {
+      "_cons": {
+        "coef": 0.7883743108323965,
+        "se": 0.08489753382538362,
+        "t": 9.286186244866862
+      },
+      "educ": {
+        "coef": 0.10376080824014206,
+        "se": 0.006283072069924399,
+        "t": 16.514343156562035
+      }
+    }
+  }
+}

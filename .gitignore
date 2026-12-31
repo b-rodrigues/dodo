@@ -55,3 +55,6 @@
 
 # Stata Press Meta-Analysis manual example datasets (downloaded on demand)
 /tests/r/manual-meta/data/*.dta
+
+# Book companion datasets for tests/r/testthat/book-oracles (redistribution terms unclear)
+/tests/r/testthat/book-oracles/*/*.dta

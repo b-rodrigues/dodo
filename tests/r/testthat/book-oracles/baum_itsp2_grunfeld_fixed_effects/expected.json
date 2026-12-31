@@ -1,0 +1,20 @@
+{
+  "source": "Christopher F. Baum, An Introduction to Stata Programming, 2nd edition, companion chapter12.do",
+  "command": "xtreg invest mvalue kstock, fe",
+  "oracle": "independent Python regression with company dummies on grunfeld.dta, equivalent to the within estimator; residual degrees of freedom N - groups - slopes; not Stata output",
+  "results": {
+    "N": 200,
+    "groups": 10,
+    "df_r": 188,
+    "coefficients": {
+      "mvalue": {
+        "coef": 0.11012379666722731,
+        "se": 0.011856693636128799
+      },
+      "kstock": {
+        "coef": 0.31006534105443817,
+        "se": 0.017354502131845858
+      }
+    }
+  }
+}
