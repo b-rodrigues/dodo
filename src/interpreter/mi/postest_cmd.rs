@@ -273,7 +273,7 @@ fn remap_design_term(
 fn resolve_ster_est_for_dataset(
     est: &SterEst,
     comp: &Dataset,
-    nooffset: bool,
+    require_offset: bool,
 ) -> Result<SterEst, String> {
     if est.var_names.is_empty() {
         return Ok(est.clone());
@@ -281,13 +281,6 @@ fn resolve_ster_est_for_dataset(
     let mut old_cols = Vec::new();
     for term in &est.terms {
         collect_term_cols(term, &mut old_cols);
-    }
-    if !nooffset {
-        if let Some(oc) = est.offset_col {
-            if !old_cols.contains(&oc) {
-                old_cols.push(oc);
-            }
-        }
     }
     let mut col_map = HashMap::with_capacity(old_cols.len());
     for old_c in old_cols {
@@ -308,10 +301,26 @@ fn resolve_ster_est_for_dataset(
         .iter()
         .map(|t| remap_design_term(t, &col_map))
         .collect();
-    if !nooffset {
-        mapped.offset_col = est
-            .offset_col
-            .and_then(|oc| col_map.get(&oc).copied());
+    mapped.missing_offset_var = None;
+    if let Some(oc) = est.offset_col {
+        if let Some(vname) = est.var_names.get(oc) {
+            if let Some(new_c) = comp.variable_index(vname) {
+                mapped.offset_col = Some(new_c);
+            } else if require_offset {
+                return Err(rc_err(111, format!("variable {vname} not found")));
+            } else {
+                mapped.offset_col = None;
+                mapped.missing_offset_var = Some(vname.clone());
+            }
+        } else if require_offset {
+            return Err(rc_err(
+                111,
+                format!("variable at column {oc} not found in saved estimation metadata"),
+            ));
+        } else {
+            mapped.offset_col = None;
+            mapped.missing_offset_var = Some(format!("column {oc}"));
+        }
     }
     Ok(mapped)
 }
@@ -330,22 +339,132 @@ fn normalize_mi_test_token(raw: &str) -> String {
     t.to_string()
 }
 
-fn eval_offset_val(est: &SterEst, row: &[Cell], nooffset: bool) -> Option<f64> {
+fn is_base_factor_part(part: &str) -> bool {
+    let Some((lvl, _)) = part.split_once('.') else {
+        return false;
+    };
+    let lvl_clean = lvl.strip_prefix('o').unwrap_or(lvl);
+    lvl_clean.ends_with('b')
+        && lvl_clean.len() > 1
+        && lvl_clean[..lvl_clean.len() - 1]
+            .chars()
+            .all(|c| c.is_ascii_digit())
+}
+
+fn strip_factor_prefix(tok: &str) -> Option<&str> {
+    if let Some(v) = tok.strip_prefix("i.").or_else(|| tok.strip_prefix("I.")) {
+        return Some(v);
+    }
+    if let Some(rest) = tok.strip_prefix("ib").or_else(|| tok.strip_prefix("IB")) {
+        if let Some((_, v)) = rest.split_once('.') {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn factor_part_matches(want_part: &str, col_part: &str) -> bool {
+    if let Some(vname) = strip_factor_prefix(want_part) {
+        col_part
+            .rsplit_once('.')
+            .is_some_and(|(_, cv)| cv == vname)
+    } else if let Some(vname) = want_part.strip_prefix("c.").or_else(|| want_part.strip_prefix("C."))
+    {
+        col_part.strip_prefix("c.").unwrap_or(col_part) == vname
+    } else {
+        want_part == col_part
+    }
+}
+
+fn expand_mi_test_token(col_names: &[String], norm_tv: &str) -> Vec<usize> {
+    if let Some(pos) = col_names.iter().position(|n| n == norm_tv) {
+        return vec![pos];
+    }
+    let (req_eq, pat) = match norm_tv.split_once(':') {
+        Some((eq, p)) => (Some(eq), p),
+        None => (None, norm_tv),
+    };
+    let is_interact = pat.contains('#');
+    let is_factor = strip_factor_prefix(pat).is_some();
+
+    let mut non_base = Vec::new();
+    let mut base_only = Vec::new();
+    for (pos, full) in col_names.iter().enumerate() {
+        let (col_eq, col_bare) = match full.split_once(':') {
+            Some((eq, b)) => (Some(eq), b),
+            None => (None, full.as_str()),
+        };
+        if let Some(eq) = req_eq {
+            if col_eq != Some(eq) {
+                continue;
+            }
+        }
+        if is_interact {
+            let wparts: Vec<&str> = pat.split('#').collect();
+            let bparts: Vec<&str> = col_bare.split('#').collect();
+            if wparts.len() != bparts.len() {
+                continue;
+            }
+            let mut used = vec![false; bparts.len()];
+            let all_ok = wparts.iter().all(|w| {
+                if let Some(bi) = bparts
+                    .iter()
+                    .enumerate()
+                    .position(|(idx, b)| !used[idx] && factor_part_matches(w, b))
+                {
+                    used[bi] = true;
+                    true
+                } else {
+                    false
+                }
+            });
+            if all_ok {
+                if bparts.iter().any(|b| is_base_factor_part(b)) {
+                    base_only.push(pos);
+                } else {
+                    non_base.push(pos);
+                }
+            }
+        } else if is_factor {
+            if !col_bare.contains('#') && factor_part_matches(pat, col_bare) {
+                if is_base_factor_part(col_bare) {
+                    base_only.push(pos);
+                } else {
+                    non_base.push(pos);
+                }
+            }
+        } else if req_eq.is_none() && col_bare == pat {
+            non_base.push(pos);
+        }
+    }
+    if !non_base.is_empty() {
+        non_base
+    } else {
+        base_only
+    }
+}
+
+fn eval_offset_val(est: &SterEst, row: &[Cell], nooffset: bool) -> Result<Option<f64>, String> {
     if nooffset {
-        return Some(0.0);
+        return Ok(Some(0.0));
+    }
+    if let Some(ref vname) = est.missing_offset_var {
+        return Err(rc_err(111, format!("variable {vname} not found")));
     }
     let Some(ocol) = est.offset_col else {
-        return Some(0.0);
+        return Ok(Some(0.0));
     };
-    let ov = row.get(ocol).and_then(Cell::as_number)?;
+    let Some(ov) = row.get(ocol).and_then(Cell::as_number) else {
+        return Ok(None);
+    };
     if est.offset_is_log {
         if ov <= 0.0 {
-            None
+            Ok(None)
         } else {
-            Some(ov.ln())
+            Ok(Some(ov.ln()))
         }
     } else {
-        Some(ov)
+        Ok(Some(ov))
     }
 }
 
@@ -364,7 +483,7 @@ fn eval_linear_pred_with_b(
     else {
         return Ok(Some(0.0));
     };
-    let Some(mut xb) = eval_offset_val(est, row, nooffset) else {
+    let Some(mut xb) = eval_offset_val(est, row, nooffset)? else {
         return Ok(None);
     };
     for (j, term) in est.terms.iter().enumerate() {
@@ -859,27 +978,15 @@ impl Interpreter {
         let mut matched_labels = Vec::with_capacity(test_vars.len());
         for tv in &test_vars {
             let norm_tv = normalize_mi_test_token(tv);
-            if let Some(pos) = b_mat.col_names.iter().position(|n| n == &norm_tv) {
+            let hits = expand_mi_test_token(&b_mat.col_names, &norm_tv);
+            if hits.is_empty() {
+                return Err(rc_err(111, format!("{label}: parameter '{tv}' not found")));
+            }
+            for pos in hits {
                 if !idxs.contains(&pos) {
                     idxs.push(pos);
                     matched_labels.push(b_mat.col_names[pos].clone());
                 }
-            } else if !norm_tv.contains(':') {
-                let mut found = false;
-                for (pos, n) in b_mat.col_names.iter().enumerate() {
-                    if n.rsplit_once(':').is_some_and(|(_, bare)| bare == norm_tv) {
-                        found = true;
-                        if !idxs.contains(&pos) {
-                            idxs.push(pos);
-                            matched_labels.push(n.clone());
-                        }
-                    }
-                }
-                if !found {
-                    return Err(rc_err(111, format!("{label}: parameter '{tv}' not found")));
-                }
-            } else {
-                return Err(rc_err(111, format!("{label}: parameter '{tv}' not found")));
             }
         }
 
@@ -1087,7 +1194,7 @@ impl Interpreter {
 
         for (mi, est) in chosen_ests.iter().enumerate() {
             let comp = self.build_completed_dataset(est.m_id)?;
-            let est_mapped = resolve_ster_est_for_dataset(est, &comp, nooffset)?;
+            let est_mapped = resolve_ster_est_for_dataset(est, &comp, !nooffset)?;
             let comp_id_col = comp.variable_index("_mi_id");
             let qmask = self.selected_mask(&comp, &qualifiers)?;
             let mut this_sample = vec![false; n_base];
@@ -1453,11 +1560,7 @@ impl Interpreter {
 
         for (mi, est) in chosen_ests.iter().enumerate() {
             let comp = self.build_completed_dataset(est.m_id)?;
-            let est_mapped = resolve_ster_est_for_dataset(
-                est,
-                &comp,
-                nooffset || pnl_exp.to_ascii_lowercase().contains("nooffset"),
-            )?;
+            let est_mapped = resolve_ster_est_for_dataset(est, &comp, false)?;
             let comp_id_col = comp.variable_index("_mi_id");
             let qmask = self.selected_mask(&comp, &qualifiers)?;
             let es_col = if let Some(ref ev) = esample_var {

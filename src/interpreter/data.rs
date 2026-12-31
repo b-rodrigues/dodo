@@ -1952,7 +1952,22 @@ impl Interpreter {
             });
             let deleted = before - dataset.rows.len();
             if deleted > 0 {
-                dataset.sort_preserve_tags.clear();
+                let mut tags_ok = true;
+                for tags in &mut dataset.sort_preserve_tags {
+                    if tags.len() == before {
+                        let mut ti = 0usize;
+                        tags.retain(|_| {
+                            let keep = !mask[ti];
+                            ti += 1;
+                            keep
+                        });
+                    } else {
+                        tags_ok = false;
+                    }
+                }
+                if !tags_ok {
+                    dataset.sort_preserve_tags.clear();
+                }
                 self.data_changed = true;
             }
             if !self.options.quiet {
@@ -2009,12 +2024,32 @@ impl Interpreter {
                 self.selected_mask(dataset, &qualifiers)?
             };
             let dataset = self.dataset.as_mut().unwrap();
+            let before = dataset.rows.len();
             let mut index = 0usize;
             dataset.rows.retain(|_| {
                 let keep = mask[index];
                 index += 1;
                 keep
             });
+            if dataset.rows.len() != before {
+                let mut tags_ok = true;
+                for tags in &mut dataset.sort_preserve_tags {
+                    if tags.len() == before {
+                        let mut ti = 0usize;
+                        tags.retain(|_| {
+                            let keep = mask[ti];
+                            ti += 1;
+                            keep
+                        });
+                    } else {
+                        tags_ok = false;
+                    }
+                }
+                if !tags_ok {
+                    dataset.sort_preserve_tags.clear();
+                }
+                self.data_changed = true;
+            }
             return Ok(());
         }
         let dataset = self

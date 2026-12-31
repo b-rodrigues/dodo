@@ -699,6 +699,7 @@ impl Interpreter {
                             offset_col: None,
                             offset_is_log: false,
                             var_names: Vec::new(),
+                            missing_offset_var: None,
                         });
                         continue;
                     }
@@ -727,6 +728,7 @@ impl Interpreter {
                                 offset_col: None,
                                 offset_is_log: false,
                                 var_names: Vec::new(),
+                                missing_offset_var: None,
                             });
                             continue;
                         }
@@ -799,6 +801,7 @@ impl Interpreter {
                     offset_col: reg.offset_col,
                     offset_is_log: reg.offset_is_log,
                     var_names,
+                    missing_offset_var: None,
                 });
                 last_fit_template = Some(reg);
             }

@@ -1282,3 +1282,89 @@ test_that("Review 5 audit: factor modeltest/df, sorted alignment, ster var remap
   expect_manual_num_approx(res_esg, "RC_P_MLONG", 198, tol = 0)
   expect_manual_num_approx(res_esg, "RC_NL_MLONG", 198, tol = 0)
 })
+
+test_that("Sixth audit edge cases: predictnl mixed nooffset remap, wide mi xeq drop/sort, and mi test i.var", {
+  # 1. mi predictnl with mixed predict(xb) - predict(xb, nooffset) and "nooffset" varname after column reorder
+  res_off <- run_manual_example(c(
+    "drop _all",
+    "set obs 40",
+    "set seed 77",
+    "gen off = 0.25 * _n / 40",
+    "gen x = rnormal()",
+    "gen y = rpoisson(exp(0.5 + 0.4 * x + off))",
+    "replace x = . in 1/4",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y off, add(3) rseed(77)",
+    "mi estimate, saving(off_s, replace): poisson y x, offset(off)",
+    "mi convert wide, clear",
+    "order y x off",
+    "mi predictnl diff_off = predict(xb) - predict(xb, nooffset) using off_s",
+    "gen err_off = abs(diff_off - off)",
+    "summarize err_off",
+    "display \"MAX_OFF_ERR=\" %12.8f r(max)",
+    "drop off",
+    "mi predictnl xb_no = predict(xb, nooffset) using off_s",
+    "capture mi predictnl xb_with = predict(xb) using off_s",
+    "display \"RC_DROPPED_OFF=\" _rc"
+  ))
+  expect_equal(res_off$status, 0L, info = res_off$output)
+  expect_manual_num_approx(res_off, "MAX_OFF_ERR", 0, tol = 1e-6)
+  expect_manual_num_approx(res_off, "RC_DROPPED_OFF", 111, tol = 0)
+
+  # 2. mi xeq wide: subsetting (m=0 drop if) preserves _1_*.._M_*; sorting (mi xeq: sort ivar) aligns by row identity
+  res_xeq <- run_manual_example(c(
+    "drop _all",
+    "input id x",
+    "1 30",
+    "2 .",
+    "3 10",
+    "4 40",
+    "end",
+    "mi set wide",
+    "mi register imputed x",
+    "mi set M = 2",
+    "replace _1_x = 5 in 2",
+    "replace _2_x = 15 in 2",
+    "mi xeq 0: drop if id == 4",
+    "display \"DROP_N=\" _N",
+    "display \"DROP_1_ID2=\" _1_x[2]",
+    "display \"DROP_2_ID3=\" _2_x[3]",
+    "mi xeq: sort x",
+    "save \"wide_sorted.dta\", replace"
+  ))
+  expect_equal(res_xeq$status, 0L, info = res_xeq$output)
+  expect_manual_num_approx(res_xeq, "DROP_N", 3, tol = 0)
+  expect_manual_num_approx(res_xeq, "DROP_1_ID2", 5, tol = 0)
+  expect_manual_num_approx(res_xeq, "DROP_2_ID3", 10, tol = 0)
+  ws <- haven::read_dta(file.path(res_xeq$workdir, "wide_sorted.dta"))
+  # Sorted by m=0 x: id=3 (x=10), id=1 (x=30), id=2 (x=.)
+  expect_equal(as.numeric(ws$id), c(3, 1, 2))
+  expect_equal(as.numeric(ws$`_1_x`), c(10, 30, 5))
+  expect_equal(as.numeric(ws$`_2_x`), c(10, 30, 15))
+
+  # 3. mi test i.<varname> factor-varlist shorthand
+  res_fac <- run_manual_example(c(
+    "drop _all",
+    "set obs 45",
+    "set seed 91",
+    "gen grp = mod(_n - 1, 3) + 1",
+    "gen x = rnormal()",
+    "gen y = 1 + 0.8 * (grp == 2) - 0.5 * (grp == 3) + 0.6 * x + rnormal()",
+    "replace x = . in 1/5",
+    "mi set flong",
+    "mi register imputed x",
+    "mi impute regress x y i.grp, add(3) rseed(91)",
+    "mi estimate: regress y i.grp x",
+    "mi test i.grp",
+    "display \"FAC_DF=\" r(df)",
+    "display \"FAC_DROP=\" r(drop)",
+    "display \"FAC_F=\" %10.6f r(F)",
+    "mi test 2.grp 3.grp",
+    "display \"EXP_F=\" %10.6f r(F)"
+  ))
+  expect_equal(res_fac$status, 0L, info = res_fac$output)
+  expect_manual_num_approx(res_fac, "FAC_DF", 2, tol = 0)
+  expect_manual_num_approx(res_fac, "FAC_DROP", 0, tol = 0)
+  expect_equal(manual_num(res_fac, "FAC_F"), manual_num(res_fac, "EXP_F"), tolerance = 1e-6)
+})

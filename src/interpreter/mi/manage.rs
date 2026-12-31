@@ -2352,13 +2352,13 @@ impl Interpreter {
         };
         let saved_ds = self.dataset.clone();
         let saved_mi = self.mi.clone();
-        let mut modified_ds: Vec<(usize, Dataset)> = Vec::new();
+        let mut modified_ds: Vec<(usize, Dataset, Option<Vec<usize>>)> = Vec::new();
         let mut before_vars_m0: Option<Vec<String>> = None;
         let mut any_changed = false;
         for m_num in m_list {
             self.dataset = saved_ds.clone();
             self.mi = saved_mi.clone();
-            let ds_m = self.build_completed_dataset(m_num)?;
+            let mut ds_m = self.build_completed_dataset(m_num)?;
             let before_vars: Vec<String> = ds_m.variables.iter().map(|v| v.name.clone()).collect();
             if m_num == 0 {
                 before_vars_m0 = Some(
@@ -2370,6 +2370,9 @@ impl Interpreter {
                 );
             }
             let before_rows = ds_m.rows.clone();
+            if style == MiStyle::Wide {
+                ds_m.push_sort_preserve();
+            }
             self.dataset = Some(ds_m);
             if !quiet {
                 println!("m={m_num} data:");
@@ -2384,7 +2387,15 @@ impl Interpreter {
                     return Err(err);
                 }
             }
-            if let Some(updated) = self.dataset.take() {
+            if let Some(mut updated) = self.dataset.take() {
+                let row_tags = if style == MiStyle::Wide {
+                    updated
+                        .sort_preserve_tags
+                        .pop()
+                        .filter(|t| t.len() == updated.row_count())
+                } else {
+                    None
+                };
                 let after_vars: Vec<String> =
                     updated.variables.iter().map(|v| v.name.clone()).collect();
                 let changed = after_vars != before_vars
@@ -2400,7 +2411,7 @@ impl Interpreter {
                         self.write_flongsep_sub(name, m_num, updated.clone())?;
                     }
                 }
-                modified_ds.push((m_num, updated));
+                modified_ds.push((m_num, updated, row_tags));
             }
         }
         self.mi = saved_mi;
@@ -2411,7 +2422,7 @@ impl Interpreter {
         match style {
             MiStyle::Flongsep(ref name) => {
                 // Persist m=0 if it was modified
-                if let Some((_, m0_ds)) = modified_ds.into_iter().find(|(m, _)| *m == 0) {
+                if let Some((_, m0_ds, _)) = modified_ds.into_iter().find(|(m, _, _)| *m == 0) {
                     self.dataset = Some(m0_ds);
                     self.save_flongsep_m0(name)?;
                 } else {
@@ -2420,8 +2431,9 @@ impl Interpreter {
             }
             MiStyle::Wide => {
                 let mut ds = saved_ds.unwrap();
-                // Handle dropped variables and row count changes when m=0 ran
-                if let Some((_, m0_upd)) = modified_ds.iter().find(|(m, _)| *m == 0) {
+                let mut ds_orig_ids: Vec<usize> = (0..ds.row_count()).collect();
+                // Handle dropped variables and row subsetting/reordering when m=0 ran
+                if let Some((_, m0_upd, m0_tags)) = modified_ds.iter().find(|(m, _, _)| *m == 0) {
                     if let Some(ref bvars) = before_vars_m0 {
                         let dropped_vars: Vec<String> = bvars
                             .iter()
@@ -2444,16 +2456,48 @@ impl Interpreter {
                             self.mi.regular_vars.retain(|v| v != dv);
                         }
                     }
-                    if m0_upd.row_count() != ds.row_count() {
+                    if let Some(t0) = m0_tags {
+                        // Rebuild ds.rows by original row index so surviving/reordered rows
+                        // keep their _1_*.._M_* and _mi_miss columns.
+                        let orig_rows = std::mem::take(&mut ds.rows);
+                        ds.rows = t0
+                            .iter()
+                            .map(|&orig_id| {
+                                orig_rows
+                                    .get(orig_id)
+                                    .cloned()
+                                    .unwrap_or_else(|| vec![Cell::Missing; ds.variables.len()])
+                            })
+                            .collect();
+                        ds_orig_ids = t0.clone();
+                    } else if m0_upd.row_count() != ds.row_count() {
                         let ncols = ds.variables.len();
                         ds.rows = vec![vec![Cell::Missing; ncols]; m0_upd.row_count()];
+                        ds_orig_ids = (0..ds.row_count()).collect();
                     }
                 }
-                for (m_num, upd) in modified_ds {
+                let mut orig_to_ds_row: HashMap<usize, usize> =
+                    HashMap::with_capacity(ds_orig_ids.len());
+                for (dr, &oid) in ds_orig_ids.iter().enumerate() {
+                    orig_to_ds_row.insert(oid, dr);
+                }
+                let has_m_gt_0 = modified_ds.iter().any(|(m, _, _)| *m > 0);
+                for (m_num, upd, row_tags) in modified_ds {
                     if m_num == 0 {
-                        // Sync modified/added non-MI variables into m=0
+                        // Sync modified/added non-MI variables into m=0 (and preserve wide imp vars
+                        // if m>0 did not run and m0_tags was unavailable)
                         for (uc, uv) in upd.variables.iter().enumerate() {
-                            if is_mi_system_var(&uv.name) || is_wide_imp_var(&uv.name) {
+                            if is_mi_system_var(&uv.name) {
+                                continue;
+                            }
+                            if is_wide_imp_var(&uv.name) {
+                                if !has_m_gt_0 && row_tags.is_none() {
+                                    if let Some(dc) = ds.variable_index(&uv.name) {
+                                        for r in 0..ds.row_count().min(upd.row_count()) {
+                                            ds.rows[r][dc] = upd.rows[r][uc].clone();
+                                        }
+                                    }
+                                }
                                 continue;
                             }
                             if let Some(dc) = ds.variable_index(&uv.name) {
@@ -2483,8 +2527,16 @@ impl Interpreter {
                             {
                                 let wn = format!("_{m_num}_{}", uv.name);
                                 if let Some(wc) = ds.variable_index(&wn) {
-                                    for r in 0..ds.row_count().min(upd.row_count()) {
-                                        ds.rows[r][wc] = upd.rows[r][uc].clone();
+                                    if let Some(ref tm) = row_tags {
+                                        for (ur, &oid) in tm.iter().enumerate() {
+                                            if let Some(&dr) = orig_to_ds_row.get(&oid) {
+                                                ds.rows[dr][wc] = upd.rows[ur][uc].clone();
+                                            }
+                                        }
+                                    } else {
+                                        for r in 0..ds.row_count().min(upd.row_count()) {
+                                            ds.rows[r][wc] = upd.rows[r][uc].clone();
+                                        }
                                     }
                                 }
                             }
@@ -2509,7 +2561,7 @@ impl Interpreter {
             MiStyle::Flong | MiStyle::Mlong => {
                 let is_mlong = style == MiStyle::Mlong;
                 let mut ds = saved_ds.unwrap();
-                if let Some((_, m0_upd)) = modified_ds.iter().find(|(m, _)| *m == 0) {
+                if let Some((_, m0_upd, _)) = modified_ds.iter().find(|(m, _, _)| *m == 0) {
                     if let Some(ref bvars) = before_vars_m0 {
                         let dropped_vars: Vec<String> = bvars
                             .iter()
@@ -2534,7 +2586,7 @@ impl Interpreter {
                     .fold(0.0_f64, f64::max)
                     .round() as i64
                     + 1;
-                for (m_num, upd) in modified_ds {
+                for (m_num, upd, _) in modified_ds {
                     let Some(uid_col) = upd.variable_index("_mi_id") else {
                         continue;
                     };

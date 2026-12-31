@@ -28,6 +28,8 @@ pub struct SterEst {
     pub offset_is_log: bool,
     #[serde(default)]
     pub var_names: Vec<String>,
+    #[serde(skip)]
+    pub missing_offset_var: Option<String>,
 }
 
 /// Cached raw per-imputation estimates on `Interpreter` for replay (`mcerror`, `dftable`, `vartable`, `or`, `hr`).
