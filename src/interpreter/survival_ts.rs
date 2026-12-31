@@ -39,6 +39,7 @@ impl Interpreter {
                     fail_vals = Some(vals);
                 } else {
                     fail_var = Some(inner_t.to_string());
+                    fail_vals = None;
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["enter", "time0"]) {
                 enter_var = Some(inner.trim().to_string());

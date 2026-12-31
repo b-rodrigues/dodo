@@ -1083,6 +1083,17 @@ impl Interpreter {
                 }
                 "rowmedian" | "rowpctile" => {
                     let columns = expand_varlist_columns(dataset, args)?;
+                    if columns.is_empty() {
+                        return Err(rc_err(100, format!("egen {function}() requires a variable list")));
+                    }
+                    for &c in &columns {
+                        if matches!(
+                            dataset.variables[c].storage_type,
+                            VariableType::FixedString(_) | VariableType::LongString
+                        ) {
+                            return Err(rc_err(109, "type mismatch"));
+                        }
+                    }
                     let p = if function == "rowmedian" {
                         50.0
                     } else {
@@ -1510,7 +1521,7 @@ impl Interpreter {
                                     Cell::Missing
                                 } else {
                                     let mut sorted = group_values.clone();
-                                    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                                    sorted.sort_by(|a, b| a.total_cmp(b));
                                     Cell::Number(stata_percentile(&sorted, opts.p.unwrap_or(50.0)))
                                 }
                             }
@@ -9108,7 +9119,7 @@ impl Interpreter {
                     bracket_depth = 1;
                     expanded.push('[');
                     i += 1;
-                } else if b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'=' | b',') {
+                } else if b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b']' | b'=' | b',') {
                     let ch = cmd_head[i..].chars().next().unwrap();
                     expanded.push(ch);
                     i += ch.len_utf8();

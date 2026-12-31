@@ -2873,7 +2873,7 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let base_mask = self.selected_mask(dataset, &qualifiers)?;
-            let d = IvDesign::build(
+            let mut d = IvDesign::build(
                 dataset,
                 &base_mask,
                 &spec.depvar,
@@ -2882,6 +2882,12 @@ impl Interpreter {
                 &spec.instr_tokens,
                 cluster_var,
             )?;
+            let dropped = d.prune_collinear(false);
+            if !quiet {
+                for nm in &dropped {
+                    println!("note: {nm} omitted because of collinearity.");
+                }
+            }
             let zm = d.x_mat(false); // [Y, X1, 1]
             let xm = d.z_mat(false); // [X1, X2, 1]
             (d, zm, xm)

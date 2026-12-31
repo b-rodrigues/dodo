@@ -2198,8 +2198,25 @@ impl Interpreter {
             None => (None, None),
         };
         if let Some(expr) = &w_expr {
-            // Validate expression syntax/variables/type even when 0 rows pass `if`/`in`.
-            if let Cell::String(_) = evaluate(expr, &self.row_env(ds, 0))? {
+            // Validate expression syntax/variables/type even when 0 rows exist or 0 rows pass `if`/`in`.
+            let val = if !ds.rows.is_empty() {
+                evaluate(expr, &self.row_env(ds, 0))?
+            } else {
+                let mut synth_ds = ds.clone();
+                let synth_row: Vec<Cell> = ds
+                    .variables
+                    .iter()
+                    .map(|v| match v.storage_type {
+                        VariableType::FixedString(_) | VariableType::LongString => {
+                            Cell::String(String::new())
+                        }
+                        _ => Cell::Missing,
+                    })
+                    .collect();
+                synth_ds.rows.push(synth_row);
+                evaluate(expr, &self.row_env(&synth_ds, 0))?
+            };
+            if let Cell::String(_) = val {
                 return Err(rc_err(109, "type mismatch in weight expression"));
             }
         }

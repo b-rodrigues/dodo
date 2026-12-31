@@ -66,7 +66,7 @@ instrument <- function(lines) {
     if (!is_comment) {
       if (grepl("^program\\s+(define\\s+)?\\w", t) && !grepl("^program\\s+(dir|drop|list)\\b", t)) in_prog <- TRUE
       if (grepl("^end\\s*$", t)) in_prog <- FALSE
-      t_code <- trimws(sub("//.*$", "", t))
+      t_code <- trimws(sub("(//.*|/\\*.*\\*/\\s*)$", "", t))
       closes <- grepl("^\\}", t_code); opens <- grepl("\\{\\s*$", t_code)
       if (closes && length(stack)) stack <- stack[-length(stack)]
       if (opens) stack <- c(stack, if (grepl("^(foreach|forvalues|forv|while)\\b", t_code)) "loop" else "blk")
@@ -101,11 +101,14 @@ run_case <- function(case) {
   }
   writeLines(c(pre, instrument(readLines(tdo, warn = FALSE))), tdo)
   log <- file.path(out_dir, paste0(gsub("/", "__", case), ".log"))
-  owd <- setwd(wd); on.exit(setwd(owd), add = TRUE)
+  owd <- setwd(wd)
+  on.exit({
+    setwd(owd)
+    unlink(wd, recursive = TRUE)
+  }, add = TRUE)
   st <- system2(dodo, c("run", "test.do", "--no-color", "--no-profile", "--sandbox",
                         "--workdir", ".", "--timeout-secs", "60", "--allow-gui-noop"),
                 stdout = log, stderr = log)
-  unlink(wd, recursive = TRUE)
   st
 }
 
@@ -315,6 +318,7 @@ if (nzchar(Sys.getenv("OB_WRITE_BASELINE"))) {
 }
 if (nzchar(Sys.getenv("OB_CHECK_BASELINE")) && file.exists(bl_path)) {
   b <- read.csv(bl_path, stringsAsFactors = FALSE)
+  if (!is.na(filter)) b <- b[grepl(filter, b$case), ]
   key <- function(d) paste(d$case, d$oracle)
   now <- rep[match(key(b), key(rep)), ]
   rank <- c("exact(1e-9)" = 3, "tight(1e-6)" = 2, "loose(1e-3)" = 1)

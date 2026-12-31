@@ -477,19 +477,43 @@ impl Interpreter {
         l.starts_with("http://") || l.starts_with("https://") || l.starts_with("ftp://")
     }
 
+    /// Reserve a unique temporary file path atomically so concurrent `Interpreter` threads cannot
+    /// collide on the same filename.
+    fn reserve_temp_file(prefix: &str, ext: Option<&str>) -> Result<PathBuf, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir();
+        for _ in 0..64 {
+            let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let name = match ext {
+                Some(e) => format!("{prefix}-{}-{seq}.{e}", std::process::id()),
+                None => format!("{prefix}-{}-{seq}", std::process::id()),
+            };
+            let path = dir.join(name);
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(path),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(rc_err(
+                        677,
+                        format!("could not create temporary file {}: {err}", path.display()),
+                    ));
+                }
+            }
+        }
+        Err(rc_err(677, "could not allocate unique temporary file"))
+    }
+
     /// Download `url` to `dst` with `curl` via a temporary file so an existing `dst` is never
     /// clobbered if the download fails.
     pub(super) fn download_url(&self, url: &str, dst: &Path) -> Result<(), String> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static DL_COUNTER: AtomicUsize = AtomicUsize::new(0);
         if self.options.sandbox {
             return Err(rc_err(
                 677,
                 format!("network access is not allowed in sandbox mode: {url}"),
             ));
         }
-        let seq = DL_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = std::env::temp_dir().join(format!("dodo-dl-{}-{seq}.tmp", std::process::id()));
+        let tmp = Self::reserve_temp_file("dodo-dl", Some("tmp"))?;
         let output = std::process::Command::new("curl")
             .args([
                 "-fsSLg",
@@ -562,20 +586,11 @@ impl Interpreter {
             .and_then(|e| e.to_str())
             .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
             .or(default_ext);
-        let tmp = match ext {
-            Some(ext) => std::env::temp_dir().join(format!(
-                "dodo-url-{}-{}.{ext}",
-                std::process::id(),
-                self.temp_counter
-            )),
-            None => std::env::temp_dir().join(format!(
-                "dodo-url-{}-{}",
-                std::process::id(),
-                self.temp_counter
-            )),
-        };
-        self.temp_counter += 1;
-        self.download_url(url, &tmp)?;
+        let tmp = Self::reserve_temp_file("dodo-url", ext)?;
+        if let Err(err) = self.download_url(url, &tmp) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
         let local = tmp.to_string_lossy().to_string();
         let replaced = if quoted {
             format!("{}{}{}", &text[..start], local, &text[end..])

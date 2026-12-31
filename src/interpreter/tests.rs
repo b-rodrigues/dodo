@@ -8138,8 +8138,29 @@ fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
     assert!(it.exec_command("stset t, failure(=1)", true).is_err());
     assert!(it.exec_command("stset t, failure()", true).is_err());
     it.exec_command("stset t, fa(d==1,2)", true).unwrap();
+    // Repeated failure(d2) clears earlier failure(d==1) numlist.
+    it.exec_command("gen d2 = 2", true).unwrap();
+    it.exec_command("stset t, failure(d==1) failure(d2)", true).unwrap();
+    it.exec_command("count if _d == 1", true).unwrap();
+    assert_eq!(it.r_results.get("N"), Some(&Cell::Number(10.0)));
     // Uppercase IF must resolve as a variable name, not an `if` qualifier.
     it.exec_command("summarize IF", true).unwrap();
     assert_eq!(it.r_results.get("N"), Some(&Cell::Number(10.0)));
+    // Unmatched `]` in xi: must error cleanly instead of looping infinitely.
+    assert!(it.exec_command("xi: reg y ]", true).is_err());
+    // egen concat(), p(_) still parses as punct(_), while rowmedian/rowpctile reject strings & empty varlists.
+    it.exec_command("gen str2 sa = \"a\"", true).unwrap();
+    it.exec_command("gen str2 sb = \"b\"", true).unwrap();
+    it.exec_command("egen sc = concat(sa sb), p(_)", true).unwrap();
+    it.exec_command("global sc1 = sc[1]", true).unwrap();
+    assert_eq!(it.globals.get("sc1").map(String::as_str), Some("a_b"));
+    assert!(it.exec_command("egen bad_rm = rowmedian(x sa)", true).is_err());
+    assert!(it.exec_command("egen bad_rp = rowpctile(x sa), p(50)", true).is_err());
+    assert!(it.exec_command("egen bad_empty = rowpctile()", true).is_err());
+    // matrix accum on a 0-observation dataset must validate weight expressions without panicking.
+    it.exec_command("drop if 1", true).unwrap();
+    assert!(it.exec_command("matrix accum A0 = x [aw = no_such_var], nocons", true).is_err());
+    assert!(it.exec_command("matrix accum A0 = x [iw = 1 +], nocons", true).is_err());
+    it.exec_command("matrix accum A0 = x [aw = x], nocons", true).unwrap();
     fs::remove_dir_all(&target).ok();
 }
