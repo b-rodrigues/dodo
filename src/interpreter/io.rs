@@ -471,7 +471,102 @@ impl Interpreter {
         self.exec_import(&import_rest, quiet)
     }
 
+    /// True for `http://`, `https://` and `ftp://` locations.
+    pub(super) fn is_url(s: &str) -> bool {
+        let l = s.trim().to_ascii_lowercase();
+        l.starts_with("http://") || l.starts_with("https://") || l.starts_with("ftp://")
+    }
+
+    /// Download `url` to `dst` with `curl` (the same mechanism `webuse` uses).
+    pub(super) fn download_url(&self, url: &str, dst: &Path) -> Result<(), String> {
+        if self.options.sandbox {
+            return Err(rc_err(
+                677,
+                format!("network access is not allowed in sandbox mode: {url}"),
+            ));
+        }
+        let output = std::process::Command::new("curl")
+            .args(["-fsSL", "--max-time", "300", "-o"])
+            .arg(dst)
+            .arg(url)
+            .output()
+            .map_err(|err| rc_err(677, format!("could not run curl to fetch {url}: {err}")))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(dst);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(rc_err(
+                677,
+                format!("could not download {url}: {}", stderr.trim()),
+            ));
+        }
+        Ok(())
+    }
+
+    /// If `text` contains a URL (quoted or bare), download it to a temporary file and return the
+    /// text with the URL replaced by the local path, plus the temporary path to delete afterwards.
+    pub(super) fn stage_url_in_args(&mut self, text: &str) -> Result<Option<(String, PathBuf)>, String> {
+        let lower = text.to_ascii_lowercase();
+        let Some(start) = ["http://", "https://", "ftp://"]
+            .iter()
+            .filter_map(|p| lower.find(p))
+            .min()
+        else {
+            return Ok(None);
+        };
+        let quoted = text[..start].ends_with('"');
+        let end = if quoted {
+            text[start..].find('"').map_or(text.len(), |i| start + i)
+        } else {
+            text[start..]
+                .find(char::is_whitespace)
+                .map_or(text.len(), |i| start + i)
+        };
+        let url = &text[start..end];
+        let path_part = url.split(['?', '#']).next().unwrap_or(url);
+        let ext = Path::new(path_part)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or("csv")
+            .to_string();
+        let tmp = std::env::temp_dir().join(format!(
+            "dodo-url-{}-{}.{ext}",
+            std::process::id(),
+            self.temp_counter
+        ));
+        self.temp_counter += 1;
+        self.download_url(url, &tmp)?;
+        let local = tmp.to_string_lossy().to_string();
+        let replaced = if quoted {
+            format!("{}{}{}", &text[..start], local, &text[end..])
+        } else {
+            format!("{}\"{}\"{}", &text[..start], local, &text[end..])
+        };
+        Ok(Some((replaced, tmp)))
+    }
+
     pub(super) fn exec_import(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        let is_file_import = sub.eq_ignore_ascii_case("delimited")
+            || sub.eq_ignore_ascii_case("excel")
+            || sub.eq_ignore_ascii_case("exc");
+        if is_file_import {
+            let (main, _) = split_comma(after.trim());
+            if Self::is_url(strip_quotes(main.trim().trim_start_matches("using").trim()))
+                || main.to_ascii_lowercase().contains("://")
+            {
+                if let Some((new_after, tmp)) = self.stage_url_in_args(after)? {
+                    let new_rest = format!("{sub} {new_after}");
+                    let result = self.exec_import_local(&new_rest, quiet);
+                    let _ = fs::remove_file(&tmp);
+                    return result;
+                }
+            }
+        }
+        self.exec_import_local(rest, quiet)
+    }
+
+    pub(super) fn exec_import_local(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
         if subcmd.eq_ignore_ascii_case("excel") || subcmd.eq_ignore_ascii_case("exc") {
             return self.exec_import_excel(after_sub.trim(), quiet);

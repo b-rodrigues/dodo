@@ -7859,3 +7859,23 @@ fn matrix_accum_accepts_expression_weights() {
     assert_eq!(it.globals.get("a").map(String::as_str), Some("220"));
     fs::remove_dir_all(&target).ok();
 }
+
+#[test]
+fn url_arguments_are_staged_and_rewritten() {
+    // No network needed: only check URL detection and that sandbox mode refuses downloads.
+    assert!(Interpreter::is_url("https://example.org/a.csv?x=1"));
+    assert!(Interpreter::is_url("HTTP://example.org/a.csv"));
+    assert!(!Interpreter::is_url("data/https_notes.csv"));
+    let target = temp_dir("url-sandbox");
+    let mut it = classroom_interpreter(target.clone());
+    it.options.sandbox = true;
+    let err = it
+        .exec_command("copy \"https://example.org/a.csv\" \"a.csv\", replace", true)
+        .unwrap_err();
+    assert!(err.contains("sandbox"), "unexpected error: {err}");
+    let err = it
+        .exec_command("import delimited \"https://example.org/a.csv\", clear", true)
+        .unwrap_err();
+    assert!(err.contains("sandbox"), "unexpected error: {err}");
+    fs::remove_dir_all(&target).ok();
+}

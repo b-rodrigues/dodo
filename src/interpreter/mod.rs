@@ -3015,6 +3015,25 @@ impl Interpreter {
                 let replace = split_option_tokens(options)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
+                if Self::is_url(&args[0]) {
+                    let mut dst = self.resolve_path(&args[1])?;
+                    if dst.is_dir() {
+                        let seg = args[0]
+                            .split(['?', '#'])
+                            .next()
+                            .unwrap_or(&args[0])
+                            .rsplit('/')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("download");
+                        dst = dst.join(seg);
+                    }
+                    if dst.exists() && !replace {
+                        return Err(rc_err(602, format!("file {} already exists", dst.display())));
+                    }
+                    self.download_url(&args[0], &dst)?;
+                    return Ok(Flow::Normal);
+                }
                 let src = self.resolve_path(&args[0])?;
                 let mut dst = self.resolve_path(&args[1])?;
                 if dst.is_dir() {
