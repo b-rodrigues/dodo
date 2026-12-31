@@ -7821,3 +7821,41 @@ fn ivregress_drops_collinear_instruments_instead_of_failing() {
     }
     fs::remove_dir_all(&target).ok();
 }
+
+#[test]
+fn matrix_accum_keeps_repeated_variables() {
+    let target = temp_dir("accum-dup");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 20",
+        "gen x = _n",
+        "gen z = x^2",
+        "gen one = 1",
+        "matrix accum A = x one z x one, nocons",
+        "global r = rowsof(A)",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    assert_eq!(it.globals.get("r").map(String::as_str), Some("5"));
+    fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn matrix_accum_accepts_expression_weights() {
+    let target = temp_dir("accum-expr-weight");
+    let mut it = classroom_interpreter(target.clone());
+    for cmd in [
+        "clear",
+        "set obs 5",
+        "gen x = _n",
+        "gen r = 2",
+        "matrix accum A = x [iw = r^2], nocons",
+        "global a = A[1,1]",
+    ] {
+        it.exec_command(cmd, true).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    // sum of 4 * x^2 for x = 1..5
+    assert_eq!(it.globals.get("a").map(String::as_str), Some("220"));
+    fs::remove_dir_all(&target).ok();
+}

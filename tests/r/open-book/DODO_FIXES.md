@@ -18,13 +18,14 @@ computations, **not Stata output**.
 | `if(cond)` without a space after `if` | `split_qualifiers` | What If 17.3, 17.4 and others (13.3, 13.4, 15.4 progress further) |
 | `ivregress` now drops included regressors / excluded instruments that are collinear with the constant and earlier columns instead of failing with "singular matrix" | `IvDesign::prune_collinear` | `bail`, `judge_fe` get past the estimation (now stop at community `jive`) |
 | `egen y = pctile(x), p(#)` | `egen` options | both `moviestar` |
+| `matrix accum` kept only one copy of a repeated variable (Stata keeps each occurrence) and rejected expression weights such as `[iw = r^2]` | `exec_matrix_accum` | unblocked `jive.ado` |
 | `stset t, failure(d=1)` (single `=`) | `exec_stset` | What If 17.1 (checked by test; script may stop later) |
 
 ## Still needed in Dodo
 ### Likely real gaps
 | Item | Cases | Notes |
 |---|---|---|
-| `jive` (community, SJ st0108) runs only partly: needs StataCorp's internal `tsrevar` / `_find_tsops` (not shipped with Dodo) and then fails with `matrix index out of range` on the second call | `bail` (both editions), `judge_fe` | Downloaded locally to `~/.local/share/dodo-ado-extra/` (not in the repo or install). Use `DODO_EXTRA_ADOPATH` with the comparison script. Root cause of the matrix error not yet found |
+| `jive` (community, SJ st0108): first call per script now runs; the second call stops with `singular matrix` because its regressors (`fel mis sum F1-F3 M1-M3`) are collinear and `jive.ado` uses `inv()`. Probably the script, not Dodo (verify in Stata). Needs StataCorp-internal `tsrevar` / `_find_tsops` (local stand-ins, not shipped with Dodo) | `bail` (both editions), `judge_fe` | Downloaded locally to `~/.local/share/dodo-ado-extra/` (not in the repo or install); use `DODO_EXTRA_ADOPATH` with the comparison script |
 | Macro name with a trailing space inside quotes, `` `x ' `` — Dodo leaves it unexpanded; Stata (as used in `jive.ado`) treats it as expandable | `jive.ado` line 299 | Local copy was patched; verify real Stata behaviour before changing Dodo |
 | `mata matsave` / `mata matuse` | `program_13_3`, `13_4` | Official Mata utilities, not implemented |
 | `estat bootstrap` normal CI (`no ci_normal found`) | `program_15_4` | |

@@ -2149,14 +2149,23 @@ impl Interpreter {
             .dataset
             .as_ref()
             .ok_or_else(|| "no data in memory".to_string())?;
-        let col_indices = expand_varlist_columns(ds, &var_part)?;
+        // Stata keeps repeated variables in `matrix accum` (each occurrence is a row/column), so
+        // expand token by token instead of de-duplicating the whole varlist.
+        let mut col_indices: Vec<usize> = Vec::new();
+        for tok in var_part.split_whitespace() {
+            col_indices.extend(expand_varlist_columns(ds, tok)?);
+        }
         let var_names: Vec<String> = col_indices
             .iter()
             .map(|&c| ds.variables[c].name.clone())
             .collect();
-        let w_col = match &weight {
-            Some((_, wv)) => Some(ds.column_index(wv)?),
-            None => None,
+        // Weight may be a variable or an expression such as `resid^2` (Stata allows both).
+        let (w_col, w_expr) = match &weight {
+            Some((_, wv)) => match ds.column_index(wv) {
+                Ok(c) => (Some(c), None),
+                Err(_) => (None, Some(wv.clone())),
+            },
+            None => (None, None),
         };
         let mask = self.selected_mask(ds, &qualifiers)?;
         let mut obs_rows: Vec<(Vec<f64>, f64)> = Vec::new();
@@ -2185,6 +2194,12 @@ impl Interpreter {
             let w = if let Some(wc) = w_col {
                 match ds.rows[r][wc].as_number() {
                     Some(v) if v.is_finite() && v >= 0.0 => v,
+                    _ => continue,
+                }
+            } else if let Some(expr) = &w_expr {
+                let env = self.row_env(ds, r);
+                match evaluate(expr, &env) {
+                    Ok(Cell::Number(v)) if v.is_finite() && v >= 0.0 => v,
                     _ => continue,
                 }
             } else {
