@@ -47,19 +47,31 @@ impl Interpreter {
                     settings.push_str(", ");
                     settings.push_str(&opt_parts.join(" "));
                 }
-                if let Some(ref w2) = d.stage2_weight {
-                    settings.push_str(&format!(" || _n, weight({w2})"));
+                if d.stage2_su.is_some() || d.stage2_weight.is_some() {
+                    let su2 = d.stage2_su.as_deref().unwrap_or("_n");
+                    if let Some(ref w2) = d.stage2_weight {
+                        settings.push_str(&format!(" || {su2}, weight({w2})"));
+                    } else {
+                        settings.push_str(&format!(" || {su2}"));
+                    }
                 }
                 self.r_results
                     .insert("settings".to_string(), Cell::String(settings));
                 self.r_results
                     .insert("su1".to_string(), Cell::String(su1.to_string()));
-                let stages = if d.stage2_weight.is_some() { 2.0 } else { 1.0 };
+                let stages = if d.stage2_su.is_some() || d.stage2_weight.is_some() {
+                    2.0
+                } else {
+                    1.0
+                };
                 self.r_results.insert("stages".to_string(), Cell::Number(stages));
-                if let Some(ref w2) = d.stage2_weight {
-                    self.r_results.insert("su2".to_string(), Cell::String("_n".to_string()));
-                    self.r_results.insert("wtype2".to_string(), Cell::String("pweight".to_string()));
-                    self.r_results.insert("wvar2".to_string(), Cell::String(w2.clone()));
+                if d.stage2_su.is_some() || d.stage2_weight.is_some() {
+                    let su2 = d.stage2_su.as_deref().unwrap_or("_n");
+                    self.r_results.insert("su2".to_string(), Cell::String(su2.to_string()));
+                    if let Some(ref w2) = d.stage2_weight {
+                        self.r_results.insert("wtype2".to_string(), Cell::String("pweight".to_string()));
+                        self.r_results.insert("wvar2".to_string(), Cell::String(w2.clone()));
+                    }
                 }
                 self.r_results.insert(
                     "vce".to_string(),
@@ -169,12 +181,21 @@ impl Interpreter {
                 pweight.as_deref().unwrap_or("<none>")
             );
         }
+        let mut stage2_su: Option<String> = None;
         let mut stage2_weight: Option<String> = None;
         if let Some(s2) = stage2_str {
             let (s2_main, s2_opts) = split_comma(s2);
-            if let Ok((_, Some((_, w2)))) = split_weight_clause(s2_main) {
-                stage2_weight = Some(w2);
-            }
+            let s2_unit = match split_weight_clause(s2_main) {
+                Ok((unit_part, w_opt)) => {
+                    if let Some((_, w2)) = w_opt {
+                        stage2_weight = Some(w2);
+                    }
+                    unit_part
+                }
+                Err(_) => s2_main.to_string(),
+            };
+            let su2 = s2_unit.split_whitespace().next().unwrap_or("_n").trim();
+            stage2_su = Some(if su2.is_empty() { "_n".to_string() } else { su2.to_string() });
             for opt in split_option_tokens(s2_opts) {
                 if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
                     let s = inner.trim();
@@ -197,6 +218,7 @@ impl Interpreter {
             vce,
             singleunit,
             dof,
+            stage2_su,
             stage2_weight,
         });
         // Populate r() to match Stata svyset
@@ -1009,6 +1031,46 @@ impl Interpreter {
                 quiet,
             );
         }
+        // For non-ME svy: commands, combine multistage weights into a temporary column w1 * w2
+        // and clean it up unconditionally after dispatch.
+        const TEMP_SVY_PW: &str = "__dodo_svy_pw_comb";
+        let (eff_pw_name, added_temp_pw, orig_pw_label): (Option<String>, bool, Option<String>) =
+            match (design.pweight.as_deref(), design.stage2_weight.as_deref()) {
+                (Some(w1), Some(w2)) => {
+                    let ds = self
+                        .dataset
+                        .as_mut()
+                        .ok_or_else(|| "no data in memory".to_string())?;
+                    let c1 = ds.column_index(w1)?;
+                    let c2 = ds.column_index(w2)?;
+                    let col_vals: Vec<Cell> = ds
+                        .rows
+                        .iter()
+                        .map(|row| match (row[c1].as_number(), row[c2].as_number()) {
+                            (Some(a), Some(b)) if a.is_finite() && b.is_finite() && a >= 0.0 && b >= 0.0 => {
+                                Cell::Number(a * b)
+                            }
+                            _ => Cell::Missing,
+                        })
+                        .collect();
+                    ds.variables.push(VariableMeta {
+                        name: TEMP_SVY_PW.to_string(),
+                        storage_type: VariableType::Double,
+                        format: "%10.0g".to_string(),
+                        label: String::new(),
+                        value_label: String::new(),
+                    });
+                    for (r, cell) in col_vals.into_iter().enumerate() {
+                        ds.rows[r].push(cell);
+                    }
+                    (Some(TEMP_SVY_PW.to_string()), true, Some(format!("{w1}*{w2}")))
+                }
+                (None, Some(w2)) => (Some(w2.to_string()), false, Some(w2.to_string())),
+                (Some(w1), None) => (Some(w1.to_string()), false, Some(w1.to_string())),
+                (None, None) => (None, false, None),
+            };
+        let eff_pw_ref = eff_pw_name.as_deref();
+        let dispatch_res: Result<(), String> = (|| {
         if low == "irt" {
             let sm = {
                 let ds = self
@@ -1022,7 +1084,7 @@ impl Interpreter {
                 subrest,
                 design.psu.as_deref(),
                 design.strata.as_deref(),
-                design.pweight.as_deref(),
+                eff_pw_ref,
                 sm.as_deref(),
                 quiet,
             );
@@ -1050,7 +1112,7 @@ impl Interpreter {
                 &fmm_rest,
                 design.psu.as_deref(),
                 design.strata.as_deref(),
-                design.pweight.as_deref(),
+                eff_pw_ref,
                 subpop_base.as_deref(),
                 sm_opt.as_deref(),
                 quiet,
@@ -1078,7 +1140,7 @@ impl Interpreter {
                     sm.as_deref(),
                     design.psu.as_deref(),
                     design.strata.as_deref(),
-                    design.pweight.as_deref(),
+                    eff_pw_ref,
                 )?
             };
             if !quiet {
@@ -1191,7 +1253,7 @@ impl Interpreter {
                     kind,
                     design.psu.as_deref(),
                     design.strata.as_deref(),
-                    design.pweight.as_deref(),
+                    eff_pw_ref,
                 )?
             };
             if !quiet {
@@ -1286,7 +1348,7 @@ impl Interpreter {
                     Some(v) => Some(ds.column_index(v)?),
                     None => None,
                 };
-                let pw_col = match design.pweight.as_deref() {
+                let pw_col = match eff_pw_ref {
                     Some(v) => Some(ds.column_index(v)?),
                     None => None,
                 };
@@ -1515,6 +1577,29 @@ impl Interpreter {
                 "svy: {subcmd} is not implemented (supported: regress, logit, logistic, probit, poisson, mean, total, proportion)"
             ))
         }
+        })();
+        if added_temp_pw {
+            if let Some(ds) = self.dataset.as_mut() {
+                if let Some(pos) = ds.variables.iter().position(|v| v.name == TEMP_SVY_PW) {
+                    ds.variables.remove(pos);
+                    for row in &mut ds.rows {
+                        if pos < row.len() {
+                            row.remove(pos);
+                        }
+                    }
+                }
+            }
+            if let Some(ref lbl) = orig_pw_label {
+                for key in ["wvar", "wexp"] {
+                    if let Some(Cell::String(s)) = self.e_results.get_mut(key) {
+                        if s.contains(TEMP_SVY_PW) {
+                            *s = s.replace(TEMP_SVY_PW, lbl);
+                        }
+                    }
+                }
+            }
+        }
+        dispatch_res
     }
 
     pub(super) fn exec_teffects(&mut self, rest: &str, quiet: bool) -> Result<(), String> {

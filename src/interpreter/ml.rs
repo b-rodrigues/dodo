@@ -1303,6 +1303,10 @@ impl Interpreter {
                 Some(v) => Some(ds_ref.column_index(v)?),
                 None => None,
             };
+            let pw2_col = match design.stage2_weight.as_deref() {
+                Some(v) => Some(ds_ref.column_index(v)?),
+                None => None,
+            };
             let sub_col = match &subpop_var {
                 Some(v) => Some(ds_ref.column_index(v)?),
                 None => None,
@@ -1312,6 +1316,9 @@ impl Interpreter {
             if let Some(pw_name) = &design.pweight {
                 weight_type = Some("pweight".to_string());
                 weight_exp = Some(format!("={pw_name}"));
+            } else if let Some(pw2_name) = &design.stage2_weight {
+                weight_type = Some("pweight".to_string());
+                weight_exp = Some(format!("={pw2_name}"));
             }
             for (r, m) in mask.iter_mut().enumerate().take(n_all) {
                 if !*m {
@@ -1319,7 +1326,16 @@ impl Interpreter {
                 }
                 if let Some(wc) = pw_col {
                     match ds_ref.rows[r][wc].as_number() {
-                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] = x,
+                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] *= x,
+                        _ => {
+                            *m = false;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(wc2) = pw2_col {
+                    match ds_ref.rows[r][wc2].as_number() {
+                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] *= x,
                         _ => {
                             *m = false;
                             continue;

@@ -2021,6 +2021,7 @@ impl Interpreter {
                 vce: Some(vce),
                 singleunit,
                 dof: None,
+                stage2_su: None,
                 stage2_weight: None,
             });
         } else {

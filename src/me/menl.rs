@@ -408,6 +408,7 @@ pub struct ParsedMenl {
     pub cov_specs: Vec<(Vec<String>, ReCovType)>,
     pub res_type: MenlResType,
     pub init_map: HashMap<String, f64>,
+    pub init_fixed: bool,
     pub tsinit: Vec<(String, String)>,
     pub tsorder_var: Option<String>,
     pub tsmissing: bool,
@@ -422,6 +423,8 @@ pub struct ParsedMenl {
     pub coeflegend: bool,
     pub estmetric: bool,
     pub nolog: bool,
+    pub noci: bool,
+    pub nopvalues: bool,
     pub iterate: Option<usize>,
     pub level: f64,
 }
@@ -444,22 +447,29 @@ fn parse_menl_cov_type(s: &str) -> Result<ReCovType, String> {
 fn strip_if_in(s: &str) -> (String, Option<String>, Option<String>) {
     let mut paren = 0i32;
     let mut brace = 0i32;
+    let mut in_quote = false;
     let mut if_pos = None;
     let mut in_pos = None;
     let bytes = s.as_bytes();
     for (i, ch) in s.char_indices() {
         match ch {
-            '(' => paren += 1,
-            ')' => paren -= 1,
-            '{' => brace += 1,
-            '}' => brace -= 1,
+            '"' => in_quote = !in_quote,
+            '(' if !in_quote => paren += 1,
+            ')' if !in_quote => paren -= 1,
+            '{' if !in_quote => brace += 1,
+            '}' if !in_quote => brace -= 1,
             _ => {}
         }
-        if paren == 0 && brace == 0 {
+        if !in_quote && paren == 0 && brace == 0 {
             let prev_ws = i == 0 || bytes[i - 1].is_ascii_whitespace();
-            if prev_ws && s[i..].starts_with("if ") && if_pos.is_none() {
+            let rest = &s[i..];
+            let is_if = rest.starts_with("if ")
+                || rest.starts_with("if\t")
+                || rest.starts_with("if(");
+            let is_in = rest.starts_with("in ") || rest.starts_with("in\t");
+            if prev_ws && is_if && if_pos.is_none() {
                 if_pos = Some(i);
-            } else if prev_ws && s[i..].starts_with("in ") && in_pos.is_none() {
+            } else if prev_ws && is_in && in_pos.is_none() {
                 in_pos = Some(i);
             }
         }
@@ -468,11 +478,11 @@ fn strip_if_in(s: &str) -> (String, Option<String>, Option<String>) {
     let main = s[..cut].trim().to_string();
     let if_c = if_pos.map(|p| {
         let end = in_pos.filter(|&q| q > p).unwrap_or(s.len());
-        s[p + 3..end].trim().to_string()
+        s[p + 2..end].trim().to_string()
     });
     let in_c = in_pos.map(|p| {
         let end = if_pos.filter(|&q| q > p).unwrap_or(s.len());
-        s[p + 3..end].trim().to_string()
+        s[p + 2..end].trim().to_string()
     });
     (main, if_c, in_c)
 }
@@ -492,6 +502,7 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
         cov_specs: Vec::new(),
         res_type: MenlResType::Identity,
         init_map: HashMap::new(),
+        init_fixed: false,
         tsinit: Vec::new(),
         tsorder_var: None,
         tsmissing: false,
@@ -506,6 +517,8 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
         coeflegend: false,
         estmetric: false,
         nolog: false,
+        noci: false,
+        nopvalues: false,
         iterate: None,
         level: default_level,
     };
@@ -576,13 +589,51 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
                 out.res_type = MenlResType::Exchangeable { group_var: g_var };
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["initial", "init"]) {
-            let norm = inner.replace('=', " ");
-            let toks: Vec<&str> = norm.split_whitespace().collect();
+            let (body, subopts) = split_top_level_comma(&inner);
+            for so in subopts.split_whitespace() {
+                let sl = so.trim().to_ascii_lowercase();
+                if sl == "fixed" {
+                    out.init_fixed = true;
+                } else if sl == "skip" {
+                    // accepted
+                } else if !sl.is_empty() {
+                    return Err(rc_err(198, format!("invalid initial() suboption '{so}'")));
+                }
+            }
+            // Depth-aware tokenizer preserving `{...}` and `var(...)`/`corr(...)` intact
+            let mut toks: Vec<String> = Vec::new();
+            let mut cur = String::new();
+            let mut paren = 0i32;
+            let mut brace = 0i32;
+            for ch in body.chars() {
+                match ch {
+                    '(' => { paren += 1; cur.push(ch); }
+                    ')' => { paren -= 1; cur.push(ch); }
+                    '{' => { brace += 1; cur.push(ch); }
+                    '}' => { brace -= 1; cur.push(ch); }
+                    c if (c.is_whitespace() || c == '=') && paren == 0 && brace == 0 => {
+                        let t = cur.trim();
+                        if !t.is_empty() {
+                            toks.push(t.to_string());
+                        }
+                        cur.clear();
+                    }
+                    c => cur.push(c),
+                }
+            }
+            if !cur.trim().is_empty() {
+                toks.push(cur.trim().to_string());
+            }
             if toks.len() % 2 != 0 {
                 return Err(rc_err(198, format!("invalid initial({inner}) specification")));
             }
             for pair in toks.chunks_exact(2) {
-                let name = pair[0].trim();
+                let raw_name = pair[0].trim();
+                let name = raw_name
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .map(|s| s.trim().trim_end_matches(':').trim())
+                    .unwrap_or(raw_name);
                 let val: f64 = pair[1]
                     .trim()
                     .parse()
@@ -819,6 +870,16 @@ impl<'a> MenlCompiler<'a> {
             {
                 return false;
             }
+        }
+        // A bare single token without `, xb`, RE brackets `[...]`, or factor prefix/interaction
+        // (e.g. `define(a: x)`) is a scalar expression, not a linear combination with `_cons`.
+        if !b.chars().any(|c| c.is_whitespace())
+            && !b.contains('[')
+            && !b.contains('#')
+            && !b.contains('.')
+            && !b.eq_ignore_ascii_case("_cons")
+        {
+            return false;
         }
         true
     }
@@ -2348,6 +2409,7 @@ pub fn fit_menl_model(
     parsed: &ParsedMenl,
     sample_mask: &[bool],
     cmdline: &str,
+    tsset_time_var: Option<&str>,
 ) -> Result<MeFittedModel, String> {
     let depvar_col = dataset.column_index(&parsed.depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -2428,7 +2490,12 @@ pub fn fit_menl_model(
         visit_def_cycle(&def.name, &adj, &mut dfs_state)?;
     }
 
-    let tsorder_col = if let Some(ref tv) = parsed.tsorder_var {
+    let eff_tsorder_var = parsed.tsorder_var.clone().or_else(|| {
+        tsset_time_var
+            .filter(|tv| dataset.column_index(tv).is_ok())
+            .map(|tv| tv.to_string())
+    });
+    let tsorder_col = if let Some(ref tv) = eff_tsorder_var {
         let c = dataset.column_index(tv)?;
         comp.var_cols.insert(dataset.variables[c].name.clone(), c);
         Some(c)
@@ -2720,7 +2787,7 @@ pub fn fit_menl_model(
         defines,
         define_map,
         tsinit: tsinit_map,
-        tsorder_var: parsed.tsorder_var.clone(),
+        tsorder_var: eff_tsorder_var,
         tsorder_col,
         tsmissing: parsed.tsmissing,
         res_type: parsed.res_type.clone(),
@@ -2889,7 +2956,8 @@ pub fn fit_menl_model(
             _ => {}
         }
     }
-    // Validate that all keys supplied in `initial()` correspond to model parameters.
+    // Validate & categorize keys supplied in `initial()`.
+    let mut init_var_map: HashMap<String, f64> = HashMap::new();
     if !parsed.init_map.is_empty() {
         let mut valid_init: std::collections::HashSet<String> = std::collections::HashSet::new();
         for j in 0..p {
@@ -2902,10 +2970,37 @@ pub fn fit_menl_model(
                 valid_init.insert(format!("{eq}:{nm}"));
             }
         }
-        for k in parsed.init_map.keys() {
-            if !valid_init.contains(k) {
-                return Err(rc_err(111, format!("parameter '{k}' not found")));
+        let is_res_or_var_key = |k: &str| -> bool {
+            let kl = k.to_ascii_lowercase();
+            kl.starts_with("var(")
+                || kl.starts_with("sd(")
+                || kl.starts_with("corr(")
+                || kl.starts_with("cov(")
+                || matches!(
+                    kl.as_str(),
+                    "sigma" | "sigma2" | "lnsigma" | "lnsig_e" | "rho" | "delta" | "const"
+                )
+        };
+        for (k, &v) in &parsed.init_map {
+            if valid_init.contains(k) {
+                continue;
             }
+            if is_res_or_var_key(k) {
+                let kl = k.to_ascii_lowercase();
+                if (kl.starts_with("var(") || kl.starts_with("sd(") || kl == "sigma" || kl == "sigma2")
+                    && v <= 0.0
+                {
+                    return Err(rc_err(198, format!("initial() value for '{k}' must be positive")));
+                }
+                if kl.starts_with("corr(") || kl == "rho" {
+                    if v <= -1.0 || v >= 1.0 {
+                        return Err(rc_err(198, format!("initial() correlation '{k}' must be in (-1, 1)")));
+                    }
+                }
+                init_var_map.insert(kl, v);
+                continue;
+            }
+            return Err(rc_err(111, format!("parameter '{k}' not found")));
         }
     }
 
@@ -3258,38 +3353,85 @@ pub fn fit_menl_model(
     // Initialize theta_re & theta_r
     let n_re_params = theta_off;
     let n_r_params = res_n_params(&st.res_type);
+    // Apply variance/residual initializers from `initial(...)`
     let mut theta_re = vec![0.0; n_re_params];
     for blk in &st.cov_blocks {
         let q = blk.re_names.len();
         let off = blk.theta_offset;
         let init_ls = (0.25 * y_var).max(1e-4).sqrt().ln();
+        let lvl_tag = st.level_paths[blk.lvl_idx].join(">").to_ascii_lowercase();
+        let lookup_re_ls = |rn: &str| -> Option<f64> {
+            let rl = rn.to_ascii_lowercase();
+            let vk1 = format!("var({rl}[{lvl_tag}])");
+            let sk1 = format!("sd({rl}[{lvl_tag}])");
+            if let Some(&v) = init_var_map.get(&vk1) {
+                return Some(0.5 * v.max(1e-12).ln());
+            }
+            if let Some(&s) = init_var_map.get(&sk1) {
+                return Some(s.max(1e-12).ln());
+            }
+            for (k, &val) in &init_var_map {
+                if k == &format!("var({rl})") {
+                    return Some(0.5 * val.max(1e-12).ln());
+                }
+                if k == &format!("sd({rl})") {
+                    return Some(val.max(1e-12).ln());
+                }
+            }
+            None
+        };
         match &blk.cov_type {
-            ReCovType::Identity => theta_re[off] = init_ls,
+            ReCovType::Identity => {
+                theta_re[off] = blk
+                    .re_names
+                    .first()
+                    .and_then(|rn| lookup_re_ls(rn))
+                    .unwrap_or(init_ls);
+            }
             ReCovType::Independent => {
                 for j in 0..q {
-                    theta_re[off + j] = init_ls;
+                    theta_re[off + j] = lookup_re_ls(&blk.re_names[j]).unwrap_or(init_ls);
                 }
             }
             ReCovType::Exchangeable => {
-                theta_re[off] = init_ls;
+                theta_re[off] = blk
+                    .re_names
+                    .first()
+                    .and_then(|rn| lookup_re_ls(rn))
+                    .unwrap_or(init_ls);
                 theta_re[off + 1] = 0.0;
             }
             ReCovType::Unstructured => {
                 for j in 0..q {
-                    theta_re[off + j] = init_ls;
+                    theta_re[off + j] = lookup_re_ls(&blk.re_names[j]).unwrap_or(init_ls);
                 }
             }
             _ => {}
         }
     }
     let mut theta_r = vec![0.0; n_r_params];
-    theta_r[0] = (0.5 * y_var).max(1e-6).sqrt().ln();
+    theta_r[0] = init_var_map
+        .get("lnsigma")
+        .or_else(|| init_var_map.get("lnsig_e"))
+        .copied()
+        .or_else(|| init_var_map.get("sigma").or_else(|| init_var_map.get("sd(e)")).map(|v| v.max(1e-12).ln()))
+        .or_else(|| init_var_map.get("sigma2").or_else(|| init_var_map.get("var(e)")).map(|v| 0.5 * v.max(1e-12).ln()))
+        .unwrap_or_else(|| (0.5 * y_var).max(1e-6).sqrt().ln());
     if matches!(st.res_type, MenlResType::PowerYhat { .. }) {
-        theta_r[1] = 0.0;
+        theta_r[1] = init_var_map.get("delta").copied().unwrap_or(0.0);
         if theta_r.len() >= 3 {
-            theta_r[2] = -1.0;
+            theta_r[2] = init_var_map.get("const").copied().unwrap_or(-1.0);
+        }
+    } else if matches!(st.res_type, MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. } | MenlResType::Exchangeable { .. }) {
+        if let Some(&rho) = init_var_map.get("rho") {
+            let clamped = rho.clamp(-0.999, 0.999);
+            if theta_r.len() >= 2 {
+                theta_r[1] = clamped.atanh();
+            }
         }
     }
+    let hard_fixed = parsed.init_fixed;
+    let beta_fixed_vals = beta.clone();
 
     let get_g_blocks = |tr: &[f64]| -> Vec<Vec<Vec<f64>>> {
         st.cov_blocks
@@ -3375,7 +3517,14 @@ pub fn fit_menl_model(
                 for a in 0..p {
                     h[a][a] += lam * h[a][a].max(1e-4);
                 }
-                if let Ok(s) = crate::regression::solve_linear_system(&h, &jtr) {
+                if let Ok(mut s) = crate::regression::solve_linear_system(&h, &jtr) {
+                    if hard_fixed {
+                        for j in 0..p {
+                            if user_fixed[j] {
+                                s[j] = 0.0;
+                            }
+                        }
+                    }
                     let step_ok = bv.iter().zip(s.iter()).all(|(a, d)| {
                         d.is_finite() && d.abs() <= 5.0 * (1.0 + a.abs())
                     });
@@ -3732,7 +3881,14 @@ pub fn fit_menl_model(
                 }
                 continue;
             }
-            let cand_b: Vec<f64> = beta.iter().zip(db.iter()).map(|(a, b)| a + b).collect();
+            let mut cand_b: Vec<f64> = beta.iter().zip(db.iter()).map(|(a, b)| a + b).collect();
+            if hard_fixed {
+                for j in 0..p {
+                    if user_fixed[j] {
+                        cand_b[j] = beta_fixed_vals[j];
+                    }
+                }
+            }
             let mut cand_u = u_all.clone();
             for ci in 0..n_cl {
                 let act = &active_by_cl[ci];
@@ -3981,11 +4137,18 @@ pub fn fit_menl_model(
             // Guard against wild linearized GLS jumps (e.g. `/lka -> 3377` on `quinidine` or wrong cosine period on `wafer`).
             let mut accepted = false;
             for &alpha in &[1.0_f64, 0.5, 0.25, 0.125] {
-                let cand_b: Vec<f64> = beta
+                let mut cand_b: Vec<f64> = beta
                     .iter()
                     .zip(beta_gls.iter())
                     .map(|(a, b)| a + alpha * (b - a))
                     .collect();
+                if hard_fixed {
+                    for j in 0..p {
+                        if user_fixed[j] {
+                            cand_b[j] = beta_fixed_vals[j];
+                        }
+                    }
+                }
                 let jump_ok = beta.iter().zip(cand_b.iter()).all(|(a, c)| {
                     c.is_finite() && (c - a).abs() <= 5.0 * (1.0 + a.abs())
                 });
@@ -4847,6 +5010,8 @@ pub fn fit_menl_model(
         nofetable: parsed.nofetable,
         noretable: parsed.noretable,
         coeflegend: parsed.coeflegend,
+        noci: parsed.noci,
+        nopvalues: parsed.nopvalues,
         estmetric: parsed.estmetric,
         small_display: false,
         is_svy: false,

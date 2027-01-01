@@ -394,6 +394,7 @@ struct SvyDesign {
     vce: Option<String>,
     singleunit: Option<String>,
     dof: Option<f64>,
+    stage2_su: Option<String>,
     stage2_weight: Option<String>,
 }
 

@@ -1354,7 +1354,7 @@ impl Interpreter {
                     }
                 }
             };
-            let file_name = if raw_name.contains('.') {
+            let file_name = if std::path::Path::new(&raw_name).extension().is_some() {
                 raw_name.clone()
             } else {
                 format!("{raw_name}.gph")

@@ -285,6 +285,8 @@ impl Interpreter {
             disp.noretable = parsed.noretable;
             disp.coeflegend = parsed.coeflegend;
             disp.estmetric = parsed.estmetric;
+            disp.noci = parsed.noci;
+            disp.nopvalues = parsed.nopvalues;
             disp.nogroup = parsed.nogroup;
             disp.noheader = parsed.noheader;
             disp.notable = parsed.notable;
@@ -401,6 +403,17 @@ impl Interpreter {
         quiet: bool,
     ) -> Result<(), String> {
         let parsed = parse_me_command(cmd, rest, self.level, split_qualifiers)?;
+        if parsed.fe_weight.is_some()
+            || parsed
+                .re_levels
+                .iter()
+                .any(|sp| sp.fweight.is_some() || sp.pweight.is_some() || sp.iweight.is_some())
+        {
+            return Err(rc_err(101, "weights not allowed with svy prefix"));
+        }
+        if parsed.vce_explicit || parsed.vce != MeVce::Oim {
+            return Err(rc_err(198, "vce() option not allowed with svy prefix"));
+        }
         let dataset = self
             .dataset
             .as_ref()
@@ -424,13 +437,25 @@ impl Interpreter {
             Ok(ws)
         };
         // In 2-stage svyset: stage-1 weight is cluster weight (w_j), stage-2 is level-1 (w_{i|j}).
-        // In 1-stage svyset: pweight is level-1 weight.
+        // In 1-stage svyset: if PSU matches the top-level RE cluster (and is not `_n`),
+        // assign stage-1 weight as level-2 cluster weight; otherwise as level-1 weight.
         let (fe_w, re_w) = if let (Some(sw1), Some(sw2)) = (w1_svy, w2_svy) {
             (Some(eval_w(sw2)?), Some(eval_w(sw1)?))
         } else if let Some(sw2) = w2_svy {
             (Some(eval_w(sw2)?), None)
         } else if let Some(sw1) = w1_svy {
-            (Some(eval_w(sw1)?), None)
+            let psu_matches_top_re = psu.is_some_and(|p| {
+                p != "_n"
+                    && parsed
+                        .re_levels
+                        .first()
+                        .is_some_and(|sp| !sp.is_all && sp.level_var.eq_ignore_ascii_case(p))
+            });
+            if psu_matches_top_re {
+                (None, Some(eval_w(sw1)?))
+            } else {
+                (Some(eval_w(sw1)?), None)
+            }
         } else {
             (None, None)
         };
@@ -694,7 +719,13 @@ impl Interpreter {
         };
         let sample_mask = self.selected_mask(ds, &quals)?;
         let cmdline = format!("menl {}", rest.trim());
-        let model = crate::me::menl::fit_menl_model(ds, &parsed, &sample_mask, &cmdline)?;
+        let model = crate::me::menl::fit_menl_model(
+            ds,
+            &parsed,
+            &sample_mask,
+            &cmdline,
+            self.time_var.as_deref(),
+        )?;
         if !quiet {
             print!("{}", format_me_output(&model, self.dataset.as_ref()));
         }
@@ -912,6 +943,8 @@ impl Interpreter {
         let mut pr_bounds: Option<(Option<f64>, Option<f64>)> = None;
         let mut e_bounds: Option<(Option<f64>, Option<f64>)> = None;
         let mut ystar_bounds: Option<(Option<f64>, Option<f64>)> = None;
+        let mut explicit_cond = false;
+        let mut explicit_ebmeans = false;
         let mut use_modes = false;
         let mut nooffset = false;
         let mut cond_mode = GlmmCondMode::EbMeans;
@@ -985,27 +1018,37 @@ impl Interpreter {
             } else if low == "yhat" {
                 is_yhat = true;
             } else if "ebmodes".starts_with(&low) && low.len() >= 4 {
+                explicit_cond = true;
                 use_modes = true;
                 cond_mode = GlmmCondMode::EbModes;
             } else if "ebmeans".starts_with(&low) && low.len() >= 4 {
+                explicit_cond = true;
+                explicit_ebmeans = true;
                 use_modes = false;
                 cond_mode = GlmmCondMode::EbMeans;
             } else if "marginal".starts_with(&low) && low.len() >= 4 {
+                explicit_cond = true;
                 cond_mode = GlmmCondMode::Marginal;
             } else if "fixedonly".starts_with(&low) && low.len() >= 5 {
+                explicit_cond = true;
                 cond_mode = GlmmCondMode::FixedOnly;
             } else if low == "conditional" || low == "cond" {
+                explicit_cond = true;
                 cond_mode = GlmmCondMode::EbMeans;
             } else if let Some(inner) = parse_paren_option(&opt, &["conditional", "cond"]) {
+                explicit_cond = true;
                 let il = inner.trim().to_ascii_lowercase();
                 if il.starts_with("fix") {
                     cond_mode = GlmmCondMode::FixedOnly;
                 } else if il.starts_with("ebmod") {
                     cond_mode = GlmmCondMode::EbModes;
                     use_modes = true;
-                } else {
+                } else if il.starts_with("ebmean") {
+                    explicit_ebmeans = true;
                     cond_mode = GlmmCondMode::EbMeans;
                     use_modes = false;
+                } else {
+                    return Err(rc_err(198, format!("option conditional({inner}) not allowed")));
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["outcome", "out"]) {
                 let t = inner.trim();
@@ -1034,6 +1077,16 @@ impl Interpreter {
                 relevel = Some(rl.trim().to_string());
             } else {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
+        }
+
+        if model.glmm_cache.is_some() && model.int_method.is_laplace() {
+            if explicit_ebmeans {
+                return Err(rc_err(198, "option ebmeans not allowed with intmethod(laplace)"));
+            }
+            if !explicit_cond || cond_mode == GlmmCondMode::EbMeans {
+                use_modes = true;
+                cond_mode = GlmmCondMode::EbModes;
             }
         }
 

@@ -607,6 +607,8 @@ pub struct MeFittedModel {
     pub nofetable: bool,
     pub noretable: bool,
     pub coeflegend: bool,
+    pub noci: bool,
+    pub nopvalues: bool,
     pub estmetric: bool,
     pub small_display: bool,
     pub is_svy: bool,

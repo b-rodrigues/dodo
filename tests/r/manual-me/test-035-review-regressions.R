@@ -1857,3 +1857,282 @@ test_that("Audit6 1.5 & Low 1-5: mestreg time/tratio, mixed offset/dup/pattern/s
   expect_manual_output_match(res_mn2, "TSINIT_OK=1")
   expect_true(as.numeric(sub(".*FIRST_EQ_DIFF=([0-9.eE+-]+).*", "\\1", paste(res_mn2$output, collapse = "\n"))) < 1e-12)
 })
+
+test_that("Audit7: Laplace grid/ebmeans, Gamma logs, multistage svy, 3-level mixed weights, anova vs repeated DF, ignored opts, Gaussian log nd2, menl initial/if/define/tsset, rstandard _all, estat icc/sd, graph save", {
+  # High 1: 12-study Laplace meglm (no 5^12 OOM), predict defaults to ebmodes, explicit ebmeans rejected
+  res_h1 <- run_manual_example(c(
+    'clear',
+    'set obs 12',
+    'gen study = _n',
+    'gen y = rnormal(0, 1)',
+    'matrix f = J(12, 12, 0)',
+    'forvalues i = 1/12 {',
+    '  matrix f[`i\', `i\'] = 0.25',
+    '}',
+    'meglm y || _all: ibn.study, nocons cov(fixed(f)) intm(laplace) nocnsreport nolog',
+    'di "LAP_CONV=" e(converged)',
+    'predict u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12, reffects',
+    'count if !missing(u1)',
+    'di "LAP_U_N=" r(N)',
+    'capture noisily predict ue1 ue2 ue3 ue4 ue5 ue6 ue7 ue8 ue9 ue10 ue11 ue12, reffects ebmeans',
+    'di "LAP_EBM_RC=" _rc'
+  ))
+  expect_identical(res_h1$status, 0L, info = res_h1$output)
+  expect_manual_output_match(res_h1, "LAP_CONV=1")
+  expect_manual_output_match(res_h1, "LAP_U_N=12")
+  expect_manual_output_match(res_h1, "LAP_EBM_RC=198")
+
+  # High 2: meglm family(gamma) /logs matches Stata (-2.648873, SE 0.0360505) on pig.dta
+  res_h2 <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'meglm weight week || id:, family(gamma) nolog',
+      'di "GAM_LOGS=" %10.6f _b[/logs] " GAM_SE=" %10.6f _se[/logs]'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_h2$status, 0L, info = res_h2$output)
+  expect_manual_num_approx(res_h2, "GAM_LOGS", -2.648873, tol = 5e-3)
+  expect_manual_num_approx(res_h2, "GAM_SE", 0.0360505, tol = 2e-3)
+
+  # High 3: 2-stage svyset su2 + non-ME svy combined weights + 1-stage cluster svy: melogit + rejection of weights/vce
+  res_h3 <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'gen ssu = _n',
+      'gen w1 = 1 + mod(district, 3) * 0.5',
+      'gen w2 = 1 + mod(_n, 4) * 0.25',
+      'gen wcomb = w1 * w2',
+      'svyset district, weight(w1) || ssu, weight(w2)',
+      'svyset',
+      'di "SVY_SU2=" r(su2) " SVY_STAGES=" r(stages)',
+      'svy: regress age urban',
+      'scalar b_svy = _b[urban]',
+      'scalar pop_svy = e(N_pop)',
+      'svy: mean age',
+      'scalar m_svy = _b[age]',
+      'svyset district [pw=wcomb]',
+      'svy: regress age urban',
+      'di "REG_DIFF=" %12.8f abs(_b[urban] - b_svy) " POP_DIFF=" %12.8f abs(e(N_pop) - pop_svy)',
+      'svy: mean age',
+      'di "MEAN_DIFF=" %12.8f abs(_b[age] - m_svy)',
+      'svyset district [pw=w1]',
+      'svy: melogit c_use urban age || district:, nolog',
+      'scalar b_svy_me = _b[urban]',
+      'melogit c_use urban age || district:, pweight(w1) nolog',
+      'di "ME1S_DIFF=" %12.8f abs(_b[urban] - b_svy_me)',
+      'svyset district [pw=w1]',
+      'capture noisily svy: melogit c_use urban [pw=w2] || district:',
+      'di "SVY_W_RC=" _rc',
+      'capture noisily svy: melogit c_use urban || district:, vce(robust)',
+      'di "SVY_VCE_RC=" _rc'
+    ),
+    data = "bangladesh"
+  )
+  expect_identical(res_h3$status, 0L, info = res_h3$output)
+  expect_manual_output_match(res_h3, "SVY_SU2=ssu SVY_STAGES=2")
+  expect_manual_num_approx(res_h3, "REG_DIFF", 0.0, tol = 1e-6)
+  expect_manual_num_approx(res_h3, "POP_DIFF", 0.0, tol = 1e-6)
+  expect_manual_num_approx(res_h3, "MEAN_DIFF", 0.0, tol = 1e-6)
+  expect_manual_num_approx(res_h3, "ME1S_DIFF", 0.0, tol = 1e-3)
+  expect_manual_output_match(res_h3, "SVY_W_RC=101")
+  expect_manual_output_match(res_h3, "SVY_VCE_RC=198")
+
+  # High 4: 3-level mixed fw() matches expanded unweighted mixed; mixed weight types & crossed/laplace weights rejected
+  res_h4 <- run_manual_example(c(
+    'clear',
+    'set obs 24',
+    'gen r = int((_n - 1) / 8) + 1',
+    'gen c = int((_n - 1) / 4) + 1',
+    'set seed 123',
+    'gen x = rnormal()',
+    'gen y = 2 + 1.5 * x + 0.4 * r + 0.2 * c + rnormal(0, 0.5)',
+    'gen w3 = cond(r == 1, 2, 1)',
+    'gen w2 = cond(mod(c, 2) == 1, 2, 1)',
+    'gen w1 = cond(mod(_n, 2) == 1, 2, 1)',
+    'mixed y x [fw=w1] || r:, fw(w3) || c:, fw(w2) nolog',
+    'scalar ll_fw = e(ll)',
+    'scalar b_fw = _b[x]',
+    'scalar se_fw = _se[x]',
+    'scalar n_fw = e(N)',
+    'preserve',
+    'gen obs_id = _n',
+    'expand w3',
+    'bysort obs_id: gen r_rep = _n',
+    'egen r_exp = group(r r_rep)',
+    'expand w2',
+    'bysort obs_id r_rep: gen c_rep = _n',
+    'egen c_exp = group(r_exp c c_rep)',
+    'expand w1',
+    'quietly mixed y x || r_exp: || c_exp:, nolog',
+    'di "FW3_NDIFF=" abs(e(N) - n_fw)',
+    'di "FW3_LLDIFF=" %12.8f abs(e(ll) - ll_fw)',
+    'di "FW3_BDIFF=" %12.8f abs(_b[x] - b_fw)',
+    'di "FW3_SEDIFF=" %12.8f abs(_se[x] - se_fw)',
+    'restore',
+    'capture noisily mixed y x [fw=w1] || r:, pw(w3)',
+    'di "MIX_WT_RC=" _rc',
+    'gen yb = (y > 2)',
+    'capture noisily melogit yb x [fw=w1] || r:, pw(w3)',
+    'di "GLMM_WT_RC=" _rc',
+    'capture noisily melogit yb x || _all: R.r, fw(w3) intm(laplace)',
+    'di "CROSS_W_RC=" _rc',
+    'capture noisily melogit yb x || r:, fw(w3) intm(laplace)',
+    'di "LAP_W_RC=" _rc'
+  ))
+  expect_identical(res_h4$status, 0L, info = res_h4$output)
+  expect_manual_output_match(res_h4, "MIX_WT_RC=198")
+  expect_manual_output_match(res_h4, "GLMM_WT_RC=198")
+  expect_manual_output_match(res_h4, "CROSS_W_RC=198")
+  expect_manual_output_match(res_h4, "LAP_W_RC=198")
+  expect_manual_num_approx(res_h4, "FW3_NDIFF", 0.0, tol = 1e-6)
+  expect_manual_num_approx(res_h4, "FW3_LLDIFF", 0.0, tol = 1e-3)
+  expect_manual_num_approx(res_h4, "FW3_BDIFF", 0.0, tol = 1e-3)
+  expect_manual_num_approx(res_h4, "FW3_SEDIFF", 0.0, tol = 1e-3)
+
+  # High 5: dfmethod(anova) containment vs dfmethod(repeated) 2-level restriction
+  res_h5 <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id: week, reml dfmethod(anova) nolog',
+      'estat df, method(anova)',
+      'matrix DFA = r(df)',
+      'di "ANOVA_WEEK_DF=" DFA[1,1]',
+      'estat df, method(repeated)',
+      'matrix DFR = r(df)',
+      'di "REP_WEEK_DF=" DFR[1,1]',
+      'use "veneer.dta", clear',
+      'capture noisily mixed gcf followup || patient: || tooth:, reml dfmethod(repeated) nolog',
+      'di "REP3_RC=" _rc'
+    ),
+    data = c("pig", "veneer")
+  )
+  expect_identical(res_h5$status, 0L, info = res_h5$output)
+  expect_manual_num_approx(res_h5, "ANOVA_WEEK_DF", 47.0, tol = 1e-6)
+  expect_manual_num_approx(res_h5, "REP_WEEK_DF", 383.0, tol = 1e-6)
+  expect_manual_output_match(res_h5, "REP3_RC=198")
+
+  # Medium 1: by() on non-independent residuals, constraints() on mixed, emonly, noci/nopvalues, nested meglm constraints
+  res_m1 <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'capture noisily mixed weight week || id:, residuals(ar 1, t(week) by(week)) nolog',
+      'di "BY_AR_RC=" _rc',
+      'constraint 1 _b[week] = 6',
+      'capture noisily mixed weight week || id:, constraints(1) nolog',
+      'di "MIX_CSTR_RC=" _rc',
+      'capture noisily mixed weight week || id:, emonly nolog',
+      'di "EMONLY_RC=" _rc',
+      'di "NOCI_BEGIN"',
+      'mixed weight week || id:, noci nolog',
+      'di "NOCI_END"',
+      'di "NOPV_BEGIN"',
+      'mixed weight week || id:, nopvalues nolog',
+      'di "NOPV_END"',
+      'use "bangladesh.dta", clear',
+      'gen c2 = mod(_n, 2) + 1',
+      'constraint 2 _b[/var(_cons[district>c2])] = 0.5',
+      'meglm c_use urban || district: || c2:, family(bernoulli) constraints(2) nolog',
+      'di "NEST_CSTR_OK=" e(converged)',
+      'constraint 3 _b[/var(_cons[district>c2])] = 0',
+      'capture noisily meglm c_use urban || district: || c2:, family(bernoulli) constraints(3) nolog',
+      'di "ZERO_CSTR_RC=" _rc'
+    ),
+    data = c("pig", "bangladesh")
+  )
+  expect_identical(res_m1$status, 0L, info = res_m1$output)
+  expect_manual_output_match(res_m1, "BY_AR_RC=198")
+  expect_manual_output_match(res_m1, "MIX_CSTR_RC=198")
+  expect_manual_output_match(res_m1, "EMONLY_RC=198")
+  noci_sec <- manual_section(res_m1, "NOCI_BEGIN", "NOCI_END")
+  expect_false(any(grepl("conf\\. interval", noci_sec$lines)))
+  nopv_sec <- manual_section(res_m1, "NOPV_BEGIN", "NOPV_END")
+  expect_false(any(grepl("P>\\|z\\|", nopv_sec$lines)))
+  expect_manual_output_match(res_m1, "NEST_CSTR_OK=1")
+  expect_manual_output_match(res_m1, "ZERO_CSTR_RC=198")
+
+  # Medium 2: Gaussian log-link GLMM converges cleanly when y > 2 * mu
+  res_m2 <- run_manual_example(c(
+    'clear',
+    'set obs 60',
+    'set seed 42',
+    'gen id = int((_n - 1) / 6) + 1',
+    'gen x = rnormal()',
+    'gen y = exp(0.5 + 0.3 * x) + cond(mod(_n, 10) == 0, 8, rnormal(0, 0.2))',
+    'replace y = max(y, 0.1)',
+    'meglm y x || id:, family(gaussian) link(log) nolog',
+    'di "GLOG_CONV=" e(converged)'
+  ))
+  expect_identical(res_m2$status, 0L, info = res_m2$output)
+  expect_manual_output_match(res_m2, "GLOG_CONV=1")
+
+  # Medium 3: menl initial(..., fixed), sd(...), quoted if/in & if(...), bare define(a: x), tsset fallback
+  res_m3 <- run_manual_example(c(
+    'clear',
+    'set obs 40',
+    'set seed 77',
+    'gen id = int((_n - 1) / 4) + 1',
+    'gen t = mod(_n - 1, 4) + 1',
+    'tsset id t',
+    'gen x = rnormal()',
+    'gen grp = cond(mod(_n, 2) == 0, "in a", "out")',
+    'gen y = 1.0 + 0.8 * x + 0.1 * rnormal()',
+    'menl y = {b0} + {b1} * {a:} + {U0[id]}, define(a: x) initial({b0} 1.0, fixed) nolog',
+    'di "MN_B0=" %10.6f _b[/b0]',
+    'menl y = {b0} + {b1} * x + {U0[id]} if grp == "in a", initial(sd(U0[id]) 0.5) nolog',
+    'di "MN_IFQ_N=" e(N)',
+    'menl y = {b0} + {b1} * x + {U0[id]} if(x>0), nolog',
+    'di "MN_IFP_CONV=" e(converged)',
+    'menl y = {b0} + {b1} * L.{s:}, tsinit({s:} = 1.0) tsmissing nolog',
+    'di "MN_TSSET_CONV=" e(converged)'
+  ))
+  expect_identical(res_m3$status, 0L, info = res_m3$output)
+  expect_manual_num_approx(res_m3, "MN_B0", 1.0, tol = 1e-6)
+  expect_manual_output_match(res_m3, "MN_IFQ_N=20")
+  expect_manual_output_match(res_m3, "MN_IFP_CONV=1")
+  expect_manual_output_match(res_m3, "MN_TSSET_CONV=1")
+
+  # Medium 4: mixed rstandard panel grouping with trailing _all
+  res_m4 <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id: || _all: R.week, residuals(ar 1, t(week)) nolog',
+      'predict rs, rstandard',
+      'count if !missing(rs)',
+      'di "RS_N=" r(N)'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_m4$status, 0L, info = res_m4$output)
+  expect_manual_output_match(res_m4, "RS_N=432")
+
+  # Low 1 & Low 2: estat icc binomial(n>1) + r(ci1), estat sd level(90), graph save ./tmp_audit7_gph
+  res_l <- run_manual_example(c(
+    'clear',
+    'set obs 40',
+    'set seed 9',
+    'gen id = int((_n - 1) / 4) + 1',
+    'gen n_tr = 10',
+    'gen y = rbinomial(n_tr, 0.5)',
+    'gen x = rnormal()',
+    'meglm y x || id:, family(binomial n_tr) link(logit) nolog',
+    'capture noisily estat icc',
+    'di "ICC_BIN_RC=" _rc',
+    'gen yb = (y >= 5)',
+    'melogit yb x || id:, nolog',
+    'estat icc',
+    'matrix CI2 = r(ci2)',
+    'di "CI2_DIMS=" rowsof(CI2) "x" colsof(CI2)',
+    'di "SD90_BEGIN"',
+    'estat sd, level(90)',
+    'di "SD90_END"',
+    'scatter y x',
+    'graph save ./tmp_audit7_gph, replace'
+  ))
+  expect_identical(res_l$status, 0L, info = res_l$output)
+  expect_manual_output_match(res_l, "ICC_BIN_RC=321")
+  expect_manual_output_match(res_l, "CI2_DIMS=1x2")
+  sd90_sec <- manual_section(res_l, "SD90_BEGIN", "SD90_END")
+  expect_true(any(grepl("90% conf\\. interval", sd90_sec$lines)))
+  expect_manual_output_match(res_l, "\\./tmp_audit7_gph\\.gph saved")
+})

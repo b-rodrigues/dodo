@@ -757,7 +757,7 @@ fn obs_ll_d1_nd2(
                 (ll, r / var_e, 1.0 / var_e)
             } else {
                 let dmu = mu; // log link
-                (ll, r * dmu / var_e, (dmu * dmu - r * dmu) / var_e)
+                (ll, r * dmu / var_e, ((dmu * dmu - r * dmu) / var_e).max(0.0))
             }
         }
         MeFamily::Bernoulli | MeFamily::Binomial => {
@@ -3144,7 +3144,7 @@ fn fill_eb_node(
                 c_mat[i][j] = linv[j][i];
             }
         }
-        if use_modes {
+        if use_modes || cache.lvl_grids.get(eq).is_none() {
             let u_vec = mat_vec(lg, &alpha_hat);
             let lg_c = mat_mul(lg, &c_mat);
             let cov = mat_mul_t_right(&lg_c, &lg_c);
@@ -3219,7 +3219,7 @@ fn fill_eb_node(
         let mut all_obs = Vec::new();
         collect_obs_indices(node, &mut all_obs);
 
-        if use_modes {
+        if use_modes || cache.lvl_grids.get(eq).is_none() {
             if let Some((st, _, _)) =
                 solve_nested_tree_cholesky(cache, node, eta_outer, lg_mats, aux_vals)
             {
@@ -5283,7 +5283,51 @@ pub fn fit_glmm_model(
     let int_points = parsed.int_points.max(1);
     let (gh_nodes, gh_weights) = gauss_hermite_prob(int_points);
 
-    // Weights
+    // Weights & consistency validation
+    let mut wtype_set: Option<&str> = None;
+    if let Some((ref wt, _)) = parsed.fe_weight {
+        wtype_set = Some(wt.as_str());
+    }
+    if is_svy {
+        if let Some(wt) = wtype_set {
+            if wt != "pweight" {
+                return Err(rc_err(198, "may not mix different weight types across levels"));
+            }
+        }
+        wtype_set = Some("pweight");
+    }
+    let mut any_re_w = false;
+    for sp in &parsed.re_levels {
+        let cnt = sp.fweight.is_some() as u8 + sp.pweight.is_some() as u8 + sp.iweight.is_some() as u8;
+        if cnt > 1 {
+            return Err(rc_err(198, "only one weight option allowed per random-effects level"));
+        }
+        let eq_wt = if sp.fweight.is_some() {
+            Some("fweight")
+        } else if sp.pweight.is_some() {
+            Some("pweight")
+        } else if sp.iweight.is_some() {
+            Some("iweight")
+        } else {
+            None
+        };
+        if let Some(wt) = eq_wt {
+            any_re_w = true;
+            if let Some(prev) = wtype_set {
+                if prev != wt {
+                    return Err(rc_err(198, "may not mix different weight types across levels"));
+                }
+            } else {
+                wtype_set = Some(wt);
+            }
+        }
+    }
+    if is_crossed && (fe_weights_opt.is_some() || any_re_w) {
+        return Err(rc_err(198, "weights not allowed with crossed-effects models"));
+    }
+    if int_method.is_laplace() && any_re_w {
+        return Err(rc_err(198, "higher-level weights not allowed with intmethod(laplace)"));
+    }
     let (wtype, wexp) = match parsed.fe_weight {
         Some((ref wt, ref wv)) => (Some(wt.clone()), Some(format!("= {wv}"))),
         None => (None, None),
@@ -5838,7 +5882,7 @@ pub fn fit_glmm_model(
         _ => 0,
     };
 
-    let lvl_grids = if is_crossed || n_eq == 0 {
+    let lvl_grids = if is_crossed || n_eq == 0 || int_method.is_laplace() {
         Vec::new()
     } else {
         build_lvl_flat_grids(&re_layouts, &lvl_eqs, &gh_nodes, &gh_weights)
@@ -6017,8 +6061,8 @@ pub fn fit_glmm_model(
             let val = rhs
                 .parse::<f64>()
                 .map_err(|_| rc_err(198, format!("constraint {cid} invalid rhs '{rhs}'")))?;
-            if !val.is_finite() {
-                return Err(rc_err(198, format!("constraint {cid} invalid rhs '{rhs}'")));
+            if !val.is_finite() || val <= 0.0 {
+                return Err(rc_err(198, format!("constraint {cid}: variance constraint must be positive")));
             }
             let Some(inner) = lhs
                 .strip_prefix("_b[/var(")
@@ -6029,17 +6073,29 @@ pub fn fit_glmm_model(
             let Some((term, lvl_rest)) = inner.split_once('[') else {
                 return Err(rc_err(198, format!("constraint {cid} '{cstr}' not supported")));
             };
-            let lvl = lvl_rest.trim_end_matches(']').trim();
+            let lvl_norm: String = lvl_rest
+                .trim_end_matches(']')
+                .split('>')
+                .map(|s| s.trim())
+                .collect::<Vec<_>>()
+                .join(">");
             let term = term.trim();
             let mut matched = false;
             for lay in &cache.re_layouts {
                 let sp = &parsed.re_levels[lay.eq_idx];
-                if sp.level_var.eq_ignore_ascii_case(lvl) {
+                let lvl_idx = ivars
+                    .iter()
+                    .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
+                    .unwrap_or(0);
+                let nested_path = ivars[..=lvl_idx].join(">");
+                if sp.level_var.eq_ignore_ascii_case(&lvl_norm)
+                    || nested_path.eq_ignore_ascii_case(&lvl_norm)
+                {
                     if let Some(pos) = re_term_names[lay.eq_idx]
                         .iter()
                         .position(|tn| tn.eq_ignore_ascii_case(term))
                     {
-                        let lns_val = 0.5 * val.max(1e-16).ln();
+                        let lns_val = 0.5 * val.ln();
                         let opt_idx = match &lay.cov_type {
                             ReCovType::Identity => Some(p_fe + n_aux + lay.offset),
                             ReCovType::Independent if pos < lay.n_params => {
@@ -7330,6 +7386,8 @@ pub fn fit_glmm_model(
         nofetable: parsed.nofetable,
         noretable: parsed.noretable,
         coeflegend: parsed.coeflegend,
+        noci: parsed.noci,
+        nopvalues: parsed.nopvalues,
         estmetric: parsed.estmetric,
         small_display: false,
         is_svy,

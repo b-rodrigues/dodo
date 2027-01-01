@@ -44,6 +44,25 @@ pub struct ClusterReBlock {
 }
 
 #[derive(Debug, Clone)]
+pub struct MixedWeightNode {
+    pub lvl_idx: usize,
+    pub w: f64,
+    pub obs: Vec<usize>,
+    pub children: Vec<MixedWeightNode>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MixedWeightTree {
+    pub root: MixedWeightNode,
+    /// `[local_obs_a][lvl_idx]` -> concatenated RE design row for all equations at `lvl_idx`
+    pub obs_z_by_lvl: Vec<Vec<Vec<f64>>>,
+    /// `w1[a] * prod(w_ancestors)` for each cluster-local obs `a`
+    pub obs_eff_w: Vec<f64>,
+    pub lvl_eq_idxs: Vec<Vec<usize>>,
+    pub lvl_q: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
 pub struct ClusterData {
     pub id_label: String,
     pub id_num: Option<f64>,
@@ -67,6 +86,8 @@ pub struct ClusterData {
     /// Lowest-level residual panel IDs (`None` when top cluster is the lowest level)
     pub res_panel_ids: Option<Vec<usize>>,
     pub re_blocks: Vec<ClusterReBlock>,
+    /// Exact recursive Schur-complement tree for 3+ level weighted nested models
+    pub weight_tree: Option<MixedWeightTree>,
 }
 
 #[derive(Debug, Clone)]
@@ -1088,6 +1109,233 @@ struct EvalSummary {
     phi: Vec<Vec<f64>>,
 }
 
+/// Exact bottom-up Gaussian Schur-complement reduction for a 3+ level weighted nested cluster.
+/// Returns `(ld_root, q_root)` where variables are ordered `[X (0..p), -y (p)]`, so:
+/// - `xt_vinv_x = q_root[0..p][0..p]`
+/// - `xt_vinv_y = -q_root[0..p][p]`
+/// - `yt_vinv_y = q_root[p][p]`
+fn eval_weight_node(
+    node: &MixedWeightNode,
+    tree: &MixedWeightTree,
+    cl: &ClusterData,
+    lg_lvl_mats: &[Vec<Vec<f64>>],
+    s2_inv: f64,
+    s2_ld: f64,
+) -> Option<(f64, Vec<Vec<f64>>)> {
+    let p = cl.x.first().map(|r| r.len()).unwrap_or(0);
+    let p1 = p + 1;
+    let lvl = node.lvl_idx;
+    let q_upto: usize = tree.lvl_q[..=lvl].iter().sum();
+    let d_node = p1 + q_upto;
+    let u_q = tree.lvl_q[lvl];
+    let a_dim = d_node - u_q;
+
+    let mut q_acc = vec![vec![0.0; d_node]; d_node];
+    let mut ld_acc = 0.0;
+
+    if node.children.is_empty() {
+        let mut v = vec![0.0; d_node];
+        for &a in &node.obs {
+            let w1 = cl.w1[a].max(1e-12);
+            for j in 0..p {
+                v[j] = cl.x[a][j];
+            }
+            v[p] = -cl.y[a];
+            let mut off = p1;
+            for l in 0..=lvl {
+                let zr = &tree.obs_z_by_lvl[a][l];
+                for &zv in zr {
+                    v[off] = zv;
+                    off += 1;
+                }
+            }
+            let scale = w1 * s2_inv;
+            ld_acc += w1 * s2_ld;
+            for i in 0..d_node {
+                let vi = v[i] * scale;
+                if vi == 0.0 {
+                    continue;
+                }
+                for j in i..d_node {
+                    q_acc[i][j] += vi * v[j];
+                }
+            }
+        }
+        for i in 0..d_node {
+            for j in 0..i {
+                q_acc[i][j] = q_acc[j][i];
+            }
+        }
+    } else {
+        for ch in &node.children {
+            let (ld_c, q_c) = eval_weight_node(ch, tree, cl, lg_lvl_mats, s2_inv, s2_ld)?;
+            ld_acc += ld_c;
+            for i in 0..d_node {
+                for j in 0..d_node {
+                    q_acc[i][j] += q_c[i][j];
+                }
+            }
+        }
+    }
+
+    let (ld_out, mut q_out) = if u_q == 0 {
+        (ld_acc, q_acc)
+    } else {
+        let lg = &lg_lvl_mats[lvl];
+        let mut q_uu_lg = vec![vec![0.0; u_q]; u_q];
+        for i in 0..u_q {
+            for k in 0..u_q {
+                let qik = q_acc[a_dim + i][a_dim + k];
+                if qik == 0.0 {
+                    continue;
+                }
+                for j in 0..u_q {
+                    q_uu_lg[i][j] += qik * lg[k][j];
+                }
+            }
+        }
+        let mut m = vec![vec![0.0; u_q]; u_q];
+        for i in 0..u_q {
+            for j in i..u_q {
+                let mut s = if i == j { 1.0 } else { 0.0 };
+                for k in 0..u_q {
+                    s += lg[k][i] * q_uu_lg[k][j];
+                }
+                m[i][j] = s;
+                m[j][i] = s;
+            }
+        }
+        let (lm, ld_m) = chol_logdet(&m)?;
+        let mut b = vec![vec![0.0; a_dim]; u_q];
+        for i in 0..u_q {
+            for k in 0..u_q {
+                let lki = lg[k][i];
+                if lki == 0.0 {
+                    continue;
+                }
+                let q_row = &q_acc[a_dim + k];
+                for j in 0..a_dim {
+                    b[i][j] += lki * q_row[j];
+                }
+            }
+        }
+        let mut y_cols = vec![vec![0.0; u_q]; a_dim];
+        let mut rhs = vec![0.0; u_q];
+        for j in 0..a_dim {
+            for i in 0..u_q {
+                rhs[i] = b[i][j];
+            }
+            y_cols[j] = solve_lower(&lm, &rhs);
+        }
+        let mut q_aa = vec![vec![0.0; a_dim]; a_dim];
+        for i in 0..a_dim {
+            let yi = &y_cols[i];
+            for j in i..a_dim {
+                let yj = &y_cols[j];
+                let mut s = 0.0;
+                for k in 0..u_q {
+                    s += yi[k] * yj[k];
+                }
+                let v = q_acc[i][j] - s;
+                q_aa[i][j] = v;
+                q_aa[j][i] = v;
+            }
+        }
+        (ld_acc + ld_m, q_aa)
+    };
+
+    let w = node.w;
+    if (w - 1.0).abs() > 1e-15 {
+        for row in &mut q_out {
+            for v in row.iter_mut() {
+                *v *= w;
+            }
+        }
+    }
+    Some((ld_out * w, q_out))
+}
+
+fn build_lvl_lg_mats(tree: &MixedWeightTree, g_mats: &[Vec<Vec<f64>>]) -> Vec<Vec<Vec<f64>>> {
+    let mut out = Vec::with_capacity(tree.lvl_q.len());
+    for (lvl, eqs) in tree.lvl_eq_idxs.iter().enumerate() {
+        let ql = tree.lvl_q[lvl];
+        let mut lg = vec![vec![0.0; ql]; ql];
+        let mut off = 0usize;
+        for &ei in eqs {
+            let lgm = re_cov_sqrt(&g_mats[ei]);
+            let qe = lgm.len();
+            for i in 0..qe {
+                for j in 0..qe {
+                    lg[off + i][off + j] = lgm[i][j];
+                }
+            }
+            off += qe;
+        }
+        out.push(lg);
+    }
+    out
+}
+
+fn build_weight_subtree(
+    lvl_idx: usize,
+    local_obs: &[usize],
+    cl_loc_idx: &[usize],
+    row_group_ids: &[Vec<usize>],
+    sg_weights: &[HashMap<usize, f64>],
+    n_lvls: usize,
+) -> Vec<MixedWeightNode> {
+    let mut grouped: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &a in local_obs {
+        let gid = row_group_ids[lvl_idx][cl_loc_idx[a]];
+        grouped.entry(gid).or_default().push(a);
+    }
+    let is_leaf = lvl_idx + 1 >= n_lvls;
+    let mut nodes = Vec::with_capacity(grouped.len());
+    for (gid, list) in grouped {
+        let w = sg_weights
+            .get(lvl_idx)
+            .and_then(|m| m.get(&gid).copied())
+            .unwrap_or(1.0);
+        if is_leaf {
+            nodes.push(MixedWeightNode {
+                lvl_idx,
+                w,
+                obs: list,
+                children: Vec::new(),
+            });
+        } else {
+            let children = build_weight_subtree(
+                lvl_idx + 1,
+                &list,
+                cl_loc_idx,
+                row_group_ids,
+                sg_weights,
+                n_lvls,
+            );
+            nodes.push(MixedWeightNode {
+                lvl_idx,
+                w,
+                obs: Vec::new(),
+                children,
+            });
+        }
+    }
+    nodes
+}
+
+fn fill_obs_eff_w(node: &MixedWeightNode, anc_w: f64, cl_w1: &[f64], out: &mut [f64]) {
+    let cur_w = anc_w * node.w;
+    if node.children.is_empty() {
+        for &a in &node.obs {
+            out[a] = cl_w1[a] * cur_w;
+        }
+    } else {
+        for ch in &node.children {
+            fill_obs_eff_w(ch, cur_w, cl_w1, out);
+        }
+    }
+}
+
 /// Evaluate exact profiled ML or REML log-likelihood at `theta`.
 /// If `explicit_sigma2` is `Some(s2)`, evaluates unprofiled log-likelihood with fixed `sigma_e^2 = s2`
 /// (and `G` scaled directly without dividing by `sigma_e^2`, used for exact OIM Hessian).
@@ -1118,6 +1366,35 @@ fn eval_mixed_ll(
     let mut sum_quad_override = 0.0;
 
     for cl in &cache.clusters {
+        if let Some(ref tree) = cl.weight_tree {
+            let lg_lvl_mats = build_lvl_lg_mats(tree, &g_mats);
+            let (s2_inv, s2_ld) = if !use_profile && cache.res_layout.has_common_scale {
+                (1.0 / s2_mult.max(1e-18), s2_mult.max(1e-18).ln())
+            } else {
+                (1.0, 0.0)
+            };
+            let (ld_root, q_root) =
+                eval_weight_node(&tree.root, tree, cl, &lg_lvl_mats, s2_inv, s2_ld)?;
+            sum_logdet += ld_root;
+            for j in 0..p {
+                xvy[j] += -q_root[j][p];
+                for k in 0..p {
+                    xvx[j][k] += q_root[j][k];
+                }
+            }
+            yvy += q_root[p][p];
+            if let Some(b_ov) = override_beta {
+                let mut v = Vec::with_capacity(p + 1);
+                v.extend_from_slice(b_ov);
+                v.push(1.0);
+                for i in 0..=p {
+                    for j in 0..=p {
+                        sum_quad_override += v[i] * q_root[i][j] * v[j];
+                    }
+                }
+            }
+            continue;
+        }
         let w2 = cl.w2;
         sum_w2 += w2;
         let n = cl.y.len();
@@ -2078,6 +2355,24 @@ fn eval_single_cluster_ll(
         .iter()
         .map(|lay| unpack_re_cov(lay, theta))
         .collect();
+    if let Some(ref tree) = cl.weight_tree {
+        let lg_lvl_mats = build_lvl_lg_mats(tree, &g_mats);
+        let s2_safe = s2.max(1e-18);
+        let (ld_root, q_root) =
+            eval_weight_node(&tree.root, tree, cl, &lg_lvl_mats, 1.0 / s2_safe, s2_safe.ln())?;
+        let p = beta.len();
+        let mut v = Vec::with_capacity(p + 1);
+        v.extend_from_slice(beta);
+        v.push(1.0);
+        let mut quad = 0.0;
+        for i in 0..=p {
+            for j in 0..=p {
+                quad += v[i] * q_root[i][j] * v[j];
+            }
+        }
+        let sw_eff: f64 = tree.obs_eff_w.iter().sum();
+        return Some(-0.5 * (sw_eff * TWO_PI.ln() + ld_root + quad));
+    }
     let n = cl.y.len();
     let p = beta.len();
     let mut r_mat = build_cluster_r(cl, &cache.res_layout, theta, &cache.spatial_metric);
@@ -2173,6 +2468,24 @@ fn compute_robust_full_vcov(
         let entry = scores_by_cluster.entry(c_id).or_insert_with(|| vec![0.0; k]);
 
         // FE score
+        if let Some(ref tree) = cl.weight_tree {
+            let lg_lvl_mats = build_lvl_lg_mats(tree, &g_mats);
+            let s2_safe = s20.max(1e-18);
+            if let Some((_, q_root)) =
+                eval_weight_node(&tree.root, tree, cl, &lg_lvl_mats, 1.0 / s2_safe, s2_safe.ln())
+            {
+                let mut v = Vec::with_capacity(kf + 1);
+                v.extend_from_slice(beta);
+                v.push(1.0);
+                for j in 0..kf {
+                    let mut g = 0.0;
+                    for k in 0..=kf {
+                        g -= q_root[j][k] * v[k];
+                    }
+                    entry[j] += g;
+                }
+            }
+        } else {
         let n = cl.y.len();
         let mut r_mat = build_cluster_r(cl, &cache.res_layout, &th0, &cache.spatial_metric);
         if cache.res_layout.has_common_scale {
@@ -2219,6 +2532,7 @@ fn compute_robust_full_vcov(
             for j in 0..kf {
                 entry[j] += cl.w2 * sc_fe[j];
             }
+        }
         }
 
         // Variance-parameter scores
@@ -2789,65 +3103,242 @@ pub fn compute_linear_contrast_df(
             let df = (cache.n_obs_eff - cache.p_fe as f64).max(1.0);
             Some((df, 1.0))
         }
-        DfMethod::Repeated | DfMethod::Anova => {
-            // Multi-level classification: assign each FE column `j` the finest level
-            // at which it is constant (0..n_lvls = group levels, n_lvls = observation level).
+        DfMethod::Repeated => {
             let p = cache.p_fe;
-            let n_lvls = m.ivars.len().min(m.row_group_ids.len());
-            // Build local_idx -> (cluster_idx, pos_in_cluster) lookup once
+            let named_lvls: Vec<usize> = m
+                .ivars
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| {
+                    if v != "_all" && i < m.row_group_ids.len() && i < m.groups.len() {
+                        Some(i)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if m.is_crossed || named_lvls.len() != 1 {
+                return None;
+            }
+            let lvl = named_lvls[0];
+            let g_ids = &m.row_group_ids[lvl];
             let mut loc_map: HashMap<usize, (usize, usize)> = HashMap::new();
             for (ci, cl) in cache.clusters.iter().enumerate() {
                 for (pos, &li) in cl.local_idx.iter().enumerate() {
                     loc_map.insert(li, (ci, pos));
                 }
             }
-            let mut col_lvl = vec![n_lvls; p];
+            let mut is_between = vec![false; p];
             for j in 0..p {
-                for lvl in 0..n_lvls {
-                    let g_ids = &m.row_group_ids[lvl];
-                    let mut seen: HashMap<usize, f64> = HashMap::new();
-                    let mut is_const = true;
-                    for (&li, &(ci, pos)) in &loc_map {
-                        let gid = g_ids[li];
-                        let v = cache.clusters[ci].x[pos][j];
-                        if let Some(&prev) = seen.get(&gid) {
-                            if (prev - v).abs() > 1e-10 {
-                                is_const = false;
-                                break;
-                            }
-                        } else {
-                            seen.insert(gid, v);
+                let mut seen: HashMap<usize, f64> = HashMap::new();
+                let mut is_const = true;
+                for (&li, &(ci, pos)) in &loc_map {
+                    let gid = g_ids[li];
+                    let v = cache.clusters[ci].x[pos][j];
+                    if let Some(&prev) = seen.get(&gid) {
+                        if (prev - v).abs() > 1e-10 {
+                            is_const = false;
+                            break;
                         }
-                    }
-                    if is_const {
-                        col_lvl[j] = lvl;
-                        break;
+                    } else {
+                        seen.insert(gid, v);
                     }
                 }
+                is_between[j] = is_const;
             }
-            // Target level is the coarsest level among columns involved in the contrast.
-            let mut target_lvl = n_lvls;
+            let g_n = m.groups[lvl].n_groups as f64;
+            let p_between = is_between.iter().filter(|&&b| b).count() as f64;
+            let p_within = p as f64 - p_between;
+            let df_between = (g_n - p_between).max(1.0);
+            let df_within = (cache.n_obs_eff - g_n - p_within).max(1.0);
+            let mut min_df = f64::INFINITY;
             for j in 0..p {
                 let involved = l_mat
                     .iter()
                     .any(|row| row.get(j).copied().unwrap_or(0.0).abs() > 1e-12);
-                if involved && col_lvl[j] < target_lvl {
-                    target_lvl = col_lvl[j];
+                if involved {
+                    let d = if is_between[j] { df_between } else { df_within };
+                    if d < min_df {
+                        min_df = d;
+                    }
                 }
             }
-            let n_at_lvl = if target_lvl < n_lvls {
-                m.groups[target_lvl].n_groups as f64
-            } else {
-                cache.n_obs_eff
+            let df = if min_df.is_finite() { min_df } else { df_within };
+            Some((df.max(1.0), 1.0))
+        }
+        DfMethod::Anova => {
+            // Containment DF method: assign each FE term to the finest containing random-slope
+            // stratum, or else the coarsest named level at which it is constant, or residual.
+            let term_var_set = |name: &str| -> std::collections::BTreeSet<String> {
+                let mut set = std::collections::BTreeSet::new();
+                if name == "_cons" || name.is_empty() {
+                    return set;
+                }
+                for part in name.split('#') {
+                    let pt = part.trim();
+                    if pt.is_empty() || pt == "_cons" {
+                        continue;
+                    }
+                    let base = if let Some((_, rhs)) = pt.split_once('.') {
+                        rhs.trim()
+                    } else {
+                        pt
+                    };
+                    if !base.is_empty() {
+                        set.insert(base.to_ascii_lowercase());
+                    }
+                }
+                set
             };
-            let n_parent = if target_lvl == 0 {
+            let p = cache.p_fe;
+            let named_lvls: Vec<usize> = m
+                .ivars
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| {
+                    if v != "_all" && i < m.row_group_ids.len() && i < m.groups.len() {
+                        Some(i)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let n_named = named_lvls.len();
+            let mut loc_map: HashMap<usize, (usize, usize)> = HashMap::new();
+            for (ci, cl) in cache.clusters.iter().enumerate() {
+                for (pos, &li) in cl.local_idx.iter().enumerate() {
+                    loc_map.insert(li, (ci, pos));
+                }
+            }
+            // Collect random slopes `(named_pos, var_set_key)` from fitted RE specs/terms
+            let mut slope_terms: Vec<(usize, std::collections::BTreeSet<String>, String)> = Vec::new();
+            for (eq_idx, sp) in m.re_specs.iter().enumerate() {
+                if sp.r_var.is_some() || sp.is_all {
+                    continue;
+                }
+                let Some(n_pos) = named_lvls
+                    .iter()
+                    .position(|&li| m.ivars[li].eq_ignore_ascii_case(&sp.level_var))
+                else {
+                    continue;
+                };
+                if let Some(tnames) = m.re_term_names.get(eq_idx) {
+                    for tn in tnames {
+                        if tn == "_cons" {
+                            continue;
+                        }
+                        let vs = term_var_set(tn);
+                        if !vs.is_empty() {
+                            let sk = vs.iter().cloned().collect::<Vec<_>>().join("#");
+                            slope_terms.push((n_pos, vs, sk));
+                        }
+                    }
+                }
+            }
+            // Assign each non-omitted FE column `j` to stratum `(n_pos, stratum_key)`.
+            // Intercept stratum uses key `"_cons"`; residual uses `(n_named, "_resid")`.
+            let mut col_stratum: Vec<(usize, String)> = Vec::with_capacity(p);
+            let mut stratum_counts: HashMap<(usize, String), usize> = HashMap::new();
+            for j in 0..p {
+                let orig_j = cache.non_omitted_fe_idx.get(j).copied().unwrap_or(j);
+                let fe_name = m.fe_names.get(orig_j).map(|s| s.as_str()).unwrap_or("");
+                let fe_vs = term_var_set(fe_name);
+                let mut best_slope: Option<(usize, String)> = None;
+                if !fe_vs.is_empty() {
+                    for (s_pos, s_vs, s_key) in &slope_terms {
+                        if fe_vs.is_subset(s_vs) {
+                            if best_slope.as_ref().is_none_or(|(bp, _)| *s_pos > *bp) {
+                                best_slope = Some((*s_pos, s_key.clone()));
+                            }
+                        }
+                    }
+                }
+                let strat = if let Some(sl) = best_slope {
+                    sl
+                } else {
+                    let mut const_pos: Option<usize> = None;
+                    for (n_pos, &lvl) in named_lvls.iter().enumerate() {
+                        let g_ids = &m.row_group_ids[lvl];
+                        let mut seen: HashMap<usize, f64> = HashMap::new();
+                        let mut is_const = true;
+                        for (&li, &(ci, pos)) in &loc_map {
+                            let gid = g_ids[li];
+                            let v = cache.clusters[ci].x[pos][j];
+                            if let Some(&prev) = seen.get(&gid) {
+                                if (prev - v).abs() > 1e-10 {
+                                    is_const = false;
+                                    break;
+                                }
+                            } else {
+                                seen.insert(gid, v);
+                            }
+                        }
+                        if is_const {
+                            const_pos = Some(n_pos);
+                            break;
+                        }
+                    }
+                    match const_pos {
+                        Some(cp) => (cp, "_cons".to_string()),
+                        None => (n_named, "_resid".to_string()),
+                    }
+                };
+                *stratum_counts.entry(strat.clone()).or_insert(0) += 1;
+                col_stratum.push(strat);
+            }
+            // Compute denominator DF for each stratum
+            let mut stratum_df: HashMap<(usize, String), f64> = HashMap::new();
+            let mut slope_extra_df = 0.0;
+            for (strat, &cnt) in &stratum_counts {
+                let (s_pos, ref s_key) = *strat;
+                if s_pos >= n_named {
+                    continue;
+                }
+                let g_here = m.groups[named_lvls[s_pos]].n_groups as f64;
+                if s_key == "_cons" {
+                    let g_parent = if s_pos == 0 {
+                        0.0
+                    } else {
+                        m.groups[named_lvls[s_pos - 1]].n_groups as f64
+                    };
+                    stratum_df.insert(strat.clone(), (g_here - g_parent - cnt as f64).max(1.0));
+                } else {
+                    let g_parent_slope = slope_terms
+                        .iter()
+                        .filter(|(op, _, ok)| *op < s_pos && ok == s_key)
+                        .map(|(op, _, _)| m.groups[named_lvls[*op]].n_groups as f64)
+                        .fold(0.0_f64, f64::max);
+                    let extra = (g_here - g_parent_slope).max(0.0);
+                    slope_extra_df += extra;
+                    stratum_df.insert(strat.clone(), (extra - cnt as f64).max(1.0));
+                }
+            }
+            let g_finest = if n_named > 0 {
+                m.groups[named_lvls[n_named - 1]].n_groups as f64
+            } else {
                 0.0
-            } else {
-                m.groups[target_lvl - 1].n_groups as f64
             };
-            let p_at_lvl = col_lvl.iter().filter(|&&cl| cl == target_lvl).count() as f64;
-            let df = (n_at_lvl - n_parent - p_at_lvl).max(1.0);
-            Some((df, 1.0))
+            let p_resid = stratum_counts
+                .get(&(n_named, "_resid".to_string()))
+                .copied()
+                .unwrap_or(0) as f64;
+            let resid_df = (cache.n_obs_eff - g_finest - slope_extra_df - p_resid).max(1.0);
+            stratum_df.insert((n_named, "_resid".to_string()), resid_df);
+
+            let mut min_df = f64::INFINITY;
+            for j in 0..p {
+                let involved = l_mat
+                    .iter()
+                    .any(|row| row.get(j).copied().unwrap_or(0.0).abs() > 1e-12);
+                if involved {
+                    let d = stratum_df.get(&col_stratum[j]).copied().unwrap_or(resid_df);
+                    if d < min_df {
+                        min_df = d;
+                    }
+                }
+            }
+            let df = if min_df.is_finite() { min_df } else { resid_df };
+            Some((df.max(1.0), 1.0))
         }
         DfMethod::Satterthwaite | DfMethod::Kroger => {
             let st = compute_kr_satt_state(cache, m.df_use_oim);
@@ -3518,15 +4009,14 @@ pub fn predict_mixed(
                             .map(|(i, s)| (s.clone(), i))
                             .collect();
                         let mut live_clusters: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-                        let res_lvl_idx = lvl_cols.len().saturating_sub(1);
+                        let res_lvl_idx_opt = lvl_cols.iter().rposition(|c| c.is_some());
                         for r in 0..n_total {
                             if dataset.rows[r][yc].as_number().is_none() || eval_xb(r).is_none() || zu[r].is_none() {
                                 continue;
                             }
-                            let ck = if lvl_cols.len() > 1 {
-                                live_level_key(&dataset.rows[r], res_lvl_idx)
-                            } else {
-                                live_cluster_key(&dataset.rows[r])
+                            let ck = match res_lvl_idx_opt {
+                                Some(rli) => live_level_key(&dataset.rows[r], rli),
+                                None => "_all".to_string(),
                             };
                             live_clusters.entry(ck).or_default().push(r);
                         }
@@ -3626,6 +4116,7 @@ pub fn predict_mixed(
                                 dist_mat,
                                 res_panel_ids: None,
                                 re_blocks: Vec::new(),
+                                weight_tree: None,
                             };
                             let mut r_mat = build_cluster_r(
                                 &tmp_cl,
@@ -4248,10 +4739,11 @@ pub fn fit_mixed_model(
                 t_levels.push(v);
             }
         }
-        // Check duplicate time values within the lowest-level residual panels
+        // Check duplicate time values within the lowest-level named residual panels
         if !matches!(parsed.residual_cov.cov_type, ResidualCovType::Independent) {
             let mut seen_pt: HashMap<usize, Vec<f64>> = HashMap::new();
-            let panel_ids = row_group_ids.last();
+            let res_lvl_idx_opt = ivars.iter().rposition(|v| v != "_all");
+            let panel_ids = res_lvl_idx_opt.and_then(|idx| row_group_ids.get(idx));
             for (i, &r) in sample_rows.iter().enumerate() {
                 if let Some(tv) = dataset.rows[r][tc].as_number() {
                     let pid = panel_ids.map(|v| v[i]).unwrap_or(0);
@@ -4303,7 +4795,63 @@ pub fn fit_mixed_model(
         cluster_map.entry(key).or_default().push(i);
     }
 
-    // Level-1 and level-2 weights (inspect ALL RE equations, not just the first!)
+    if parsed.residual_cov.by_var.is_some()
+        && parsed.residual_cov.cov_type != ResidualCovType::Independent
+    {
+        return Err(rc_err(
+            198,
+            "residuals(..., by()) is only supported with residuals(independent)",
+        ));
+    }
+    if parsed.df_method == Some(DfMethod::Repeated) {
+        let n_named = ivars.iter().filter(|v| v.as_str() != "_all").count();
+        if is_crossed || n_named != 1 {
+            return Err(rc_err(
+                198,
+                "dfmethod(repeated) is only allowed for two-level nested models",
+            ));
+        }
+    }
+
+    // Weight-type consistency validation across all levels
+    let mut wtype_set: Option<&str> = None;
+    if let Some((ref wt, _)) = parsed.fe_weight {
+        wtype_set = Some(wt.as_str());
+    }
+    if is_svy {
+        if let Some(wt) = wtype_set {
+            if wt != "pweight" {
+                return Err(rc_err(198, "may not mix different weight types across levels"));
+            }
+        }
+        wtype_set = Some("pweight");
+    }
+    for sp in &parsed.re_levels {
+        let cnt = sp.fweight.is_some() as u8 + sp.pweight.is_some() as u8 + sp.iweight.is_some() as u8;
+        if cnt > 1 {
+            return Err(rc_err(198, "only one weight option allowed per random-effects level"));
+        }
+        let eq_wt = if sp.fweight.is_some() {
+            Some("fweight")
+        } else if sp.pweight.is_some() {
+            Some("pweight")
+        } else if sp.iweight.is_some() {
+            Some("iweight")
+        } else {
+            None
+        };
+        if let Some(wt) = eq_wt {
+            if let Some(prev) = wtype_set {
+                if prev != wt {
+                    return Err(rc_err(198, "may not mix different weight types across levels"));
+                }
+            } else {
+                wtype_set = Some(wt);
+            }
+        }
+    }
+
+    // Level-1 and higher-level weights (inspect ALL RE equations, not just the first!)
     let (wtype, wexp) = match parsed.fe_weight {
         Some((ref wt, ref wv)) => (Some(wt.clone()), Some(format!("= {wv}"))),
         None => (None, None),
@@ -4311,6 +4859,7 @@ pub fn fit_mixed_model(
     let is_fweight = fe_is_fw || any_re_fw;
     let mut top_re_w_eq: Option<usize> = None;
     let mut deeper_re_w_eqs: Vec<usize> = Vec::new();
+    let mut lvl_w_eq: Vec<Option<usize>> = vec![None; ivars.len()];
     for (eq_idx, ws_opt) in re_weights_by_eq.iter().enumerate() {
         if ws_opt.is_none() {
             continue;
@@ -4320,19 +4869,53 @@ pub fn fit_mixed_model(
             .iter()
             .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
             .unwrap_or(0);
+        if lvl_w_eq[li].is_none() {
+            lvl_w_eq[li] = Some(eq_idx);
+        }
         if li == 0 && top_re_w_eq.is_none() {
             top_re_w_eq = Some(eq_idx);
-        } else {
+        } else if li > 0 {
             deeper_re_w_eqs.push(eq_idx);
         }
     }
+    let has_deeper_weights = !deeper_re_w_eqs.is_empty();
+    let is_diag_r_fit = parsed.residual_cov.cov_type == ResidualCovType::Independent;
+    if has_deeper_weights {
+        if is_crossed || !is_diag_r_fit || parsed.residual_cov.by_var.is_some() {
+            return Err(rc_err(
+                198,
+                "weights on intermediate levels require nested models with independent homogeneous residuals",
+            ));
+        }
+        if parsed.pwscale.is_some() {
+            return Err(rc_err(
+                198,
+                "pwscale() not supported with weights on three or more levels",
+            ));
+        }
+    }
+    let mut sg_weights: Vec<HashMap<usize, f64>> = vec![HashMap::new(); ivars.len()];
+    if has_deeper_weights {
+        for (li, eq_opt) in lvl_w_eq.iter().enumerate() {
+            if let Some(ei) = *eq_opt {
+                if let Some(ref ws) = re_weights_by_eq[ei] {
+                    for (i, &r) in sample_rows.iter().enumerate() {
+                        let gid = row_group_ids[li][i];
+                        let wv = ws.get(r).and_then(|v| *v).unwrap_or(1.0).max(1e-12);
+                        sg_weights[li].entry(gid).or_insert(wv);
+                    }
+                }
+            }
+        }
+    }
     let re_w2_opt = top_re_w_eq.and_then(|ei| re_weights_by_eq[ei].as_deref());
-    let has_w1 = fe_weights_opt.is_some() || !deeper_re_w_eqs.is_empty();
+    let has_w1 = fe_weights_opt.is_some();
     let has_w2 = re_w2_opt.is_some();
     let is_pweight = is_svy
         || matches!(wtype.as_deref(), Some("pweight"))
         || parsed.re_levels.iter().any(|sp| sp.pweight.is_some());
-    let has_weights = has_w1 || has_w2;
+    let has_weights = has_w1 || has_w2 || has_deeper_weights;
+    let res_lvl_idx_opt = ivars.iter().rposition(|v| v != "_all");
 
     let mut higher_weights: Vec<(String, String)> = Vec::new();
     for sp in &parsed.re_levels {
@@ -4372,15 +4955,10 @@ pub fn fit_mixed_model(
         let raw_w1: Vec<f64> = if has_w1 {
             rows.iter()
                 .map(|&r| {
-                    let mut w = fe_weights_opt
+                    fe_weights_opt
                         .and_then(|ws| ws.get(r).and_then(|v| *v))
-                        .unwrap_or(1.0);
-                    for &dei in &deeper_re_w_eqs {
-                        if let Some(ref ws) = re_weights_by_eq[dei] {
-                            w *= ws.get(r).and_then(|v| *v).unwrap_or(1.0);
-                        }
-                    }
-                    w.max(1e-12)
+                        .unwrap_or(1.0)
+                        .max(1e-12)
                 })
                 .collect()
         } else {
@@ -4419,8 +4997,10 @@ pub fn fit_mixed_model(
             (vec![1.0; n], raw_w2)
         };
         let sw1: f64 = w1.iter().sum();
-        w1_sum += w2 * sw1;
-        n_obs_eff += if has_weights { w2 * sw1 } else { n as f64 };
+        if !has_deeper_weights {
+            w1_sum += w2 * sw1;
+            n_obs_eff += if has_weights { w2 * sw1 } else { n as f64 };
+        }
 
         let t_vals = t_col.map(|tc| {
             rows.iter()
@@ -4571,9 +5151,76 @@ pub fn fit_mixed_model(
             }
         }
 
-        let res_panel_ids = if row_group_ids.len() > 1 {
-            let last_lvl = row_group_ids.last().unwrap();
-            Some(loc_indices.iter().map(|&li| last_lvl[li]).collect())
+        let res_panel_ids = if ivars.len() > 1 {
+            res_lvl_idx_opt.and_then(|rli| {
+                row_group_ids
+                    .get(rli)
+                    .map(|lvl_ids| loc_indices.iter().map(|&li| lvl_ids[li]).collect())
+            })
+        } else {
+            None
+        };
+
+        let weight_tree = if has_deeper_weights && !ivars.is_empty() {
+            let n_lvls = ivars.len();
+            let mut lvl_eq_idxs: Vec<Vec<usize>> = vec![Vec::new(); n_lvls];
+            let mut lvl_q: Vec<usize> = vec![0; n_lvls];
+            for (eq_idx, sp) in parsed.re_levels.iter().enumerate() {
+                let li = ivars
+                    .iter()
+                    .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
+                    .unwrap_or(0);
+                lvl_eq_idxs[li].push(eq_idx);
+                lvl_q[li] += re_term_names[eq_idx].len();
+            }
+            let mut obs_z_by_lvl: Vec<Vec<Vec<f64>>> = (0..n)
+                .map(|_| (0..n_lvls).map(|l| vec![0.0; lvl_q[l]]).collect())
+                .collect();
+            let mut eq_off = vec![0usize; parsed.re_levels.len()];
+            for l in 0..n_lvls {
+                let mut off = 0usize;
+                for &ei in &lvl_eq_idxs[l] {
+                    eq_off[ei] = off;
+                    off += re_term_names[ei].len();
+                }
+            }
+            for blk in &re_blocks {
+                let sp = &parsed.re_levels[blk.eq_idx];
+                let li = ivars
+                    .iter()
+                    .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
+                    .unwrap_or(0);
+                let off = eq_off[blk.eq_idx];
+                for sg in &blk.sub_groups {
+                    for (r_loc, &obs_a) in sg.local_rows.iter().enumerate() {
+                        for j in 0..blk.q {
+                            obs_z_by_lvl[obs_a][li][off + j] += sg.z[r_loc][j];
+                        }
+                    }
+                }
+            }
+            let all_local: Vec<usize> = (0..n).collect();
+            let roots = build_weight_subtree(
+                0,
+                &all_local,
+                &loc_indices,
+                &row_group_ids,
+                &sg_weights,
+                n_lvls,
+            );
+            let root = roots.into_iter().next().unwrap();
+            let mut obs_eff_w = vec![0.0; n];
+            fill_obs_eff_w(&root, 1.0, &w1, &mut obs_eff_w);
+            let eff_sum: f64 = obs_eff_w.iter().sum();
+            w1_sum += eff_sum;
+            n_obs_eff += eff_sum;
+            Some(MixedWeightTree {
+                root,
+                obs_z_by_lvl,
+                obs_eff_w,
+                lvl_eq_idxs,
+                lvl_q,
+            })
         } else {
             None
         };
@@ -4593,6 +5240,7 @@ pub fn fit_mixed_model(
             dist_mat,
             res_panel_ids,
             re_blocks,
+            weight_tree,
         });
     }
 
@@ -5055,6 +5703,24 @@ pub fn fit_mixed_model(
             let sk = svy.strata_keys.get(r0).cloned().unwrap_or_default();
             let pk = svy.psu_keys.get(r0).cloned().unwrap_or_else(|| r0.to_string());
             let entry = by_stratum.entry(sk).or_default().entry(pk).or_insert_with(|| vec![0.0; k_tot]);
+            if let Some(ref tree) = cl.weight_tree {
+                let lg_lvl_mats = build_lvl_lg_mats(tree, &g_mats);
+                let s2_safe = s20.max(1e-18);
+                if let Some((_, q_root)) =
+                    eval_weight_node(&tree.root, tree, cl, &lg_lvl_mats, 1.0 / s2_safe, s2_safe.ln())
+                {
+                    let mut v = Vec::with_capacity(kf + 1);
+                    v.extend_from_slice(&final_ev.beta);
+                    v.push(1.0);
+                    for j in 0..kf {
+                        let mut g = 0.0;
+                        for k in 0..=kf {
+                            g -= q_root[j][k] * v[k];
+                        }
+                        entry[j] += g;
+                    }
+                }
+            } else {
             let n = cl.y.len();
             let mut r_mat = build_cluster_r(cl, &cache.res_layout, &th0, &cache.spatial_metric);
             if cache.res_layout.has_common_scale {
@@ -5101,6 +5767,7 @@ pub fn fit_mixed_model(
                 for j in 0..kf {
                     entry[j] += cl.w2 * sc_fe[j];
                 }
+            }
             }
             for r in 0..kr {
                 if let (Some((ref tp, sp)), Some((ref tm, sm))) = (&th_p[r], &th_m[r]) {
@@ -5870,6 +6537,10 @@ pub fn fit_mixed_model(
             cl.t_vals = None;
             cl.t_idx = None;
             cl.dist_mat = None;
+            if let Some(tree) = cl.weight_tree.take() {
+                cl.w1 = tree.obs_eff_w;
+                cl.w2 = 1.0;
+            }
         }
         null_cache.re_layouts.clear();
         null_cache.res_layout = ResParamLayout {
@@ -5915,9 +6586,16 @@ pub fn fit_mixed_model(
         for (lvl_idx, gsum) in groups.into_iter().enumerate() {
             let mut g_counts: Vec<f64> = vec![0.0; gsum.n_groups];
             for cl in &cache.clusters {
-                for (a, &li) in cl.local_idx.iter().enumerate() {
-                    let gid = row_group_ids[lvl_idx][li];
-                    g_counts[gid] += cl.w1[a] * cl.w2;
+                if let Some(ref tree) = cl.weight_tree {
+                    for (a, &li) in cl.local_idx.iter().enumerate() {
+                        let gid = row_group_ids[lvl_idx][li];
+                        g_counts[gid] += tree.obs_eff_w[a];
+                    }
+                } else {
+                    for (a, &li) in cl.local_idx.iter().enumerate() {
+                        let gid = row_group_ids[lvl_idx][li];
+                        g_counts[gid] += cl.w1[a] * cl.w2;
+                    }
                 }
             }
             let min_c = g_counts.iter().map(|v| v.round() as usize).min().unwrap_or(0);
@@ -6098,6 +6776,8 @@ pub fn fit_mixed_model(
         nofetable: parsed.nofetable,
         noretable: parsed.noretable,
         coeflegend: parsed.coeflegend,
+        noci: parsed.noci,
+        nopvalues: parsed.nopvalues,
         estmetric: parsed.estmetric,
         small_display: parsed.small,
         is_svy,

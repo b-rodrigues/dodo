@@ -374,8 +374,8 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
 
     if !m.notable && !m.estmetric {
         let dft = m.dftable.as_deref().unwrap_or("default");
-        let show_p = !m.coeflegend && dft != "ci";
-        let show_ci = !m.coeflegend && dft != "pvalue";
+        let show_p = !m.coeflegend && !m.nopvalues && dft != "ci";
+        let show_ci = !m.coeflegend && !m.noci && dft != "pvalue";
         if !m.nofetable {
         out.push('\n');
         let coef_hdr = if m.show_eform {
@@ -677,7 +677,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         })
                         .unwrap_or_else(|| format!("_b[{nm}]"));
                     out.push_str(&format!("{:>14} | {}  {leg}\n", nm, fmt_stata_num(val, 11)));
-                } else {
+                } else if show_ci {
                     let lo = val - z_crit * se;
                     let hi = val + z_crit * se;
                     out.push_str(&format!(
@@ -687,6 +687,13 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         fmt_stata_num(se, 10),
                         fmt_stata_num(lo, 11),
                         fmt_stata_num(hi, 11)
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{:>14} | {} {}\n",
+                        nm,
+                        fmt_stata_num(val, 11),
+                        fmt_stata_num(se, 10)
                     ));
                 }
             }
@@ -700,12 +707,15 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 if m.coeflegend {
                     out.push_str("  Random-effects parameters  |   Estimate  Legend\n");
                     out.push_str("-----------------------------+--------------------------------------------------\n");
-                } else {
+                } else if show_ci {
                     out.push_str(&format!(
                         "  Random-effects parameters  |   Estimate   Std. err.     [{}% conf. interval]\n",
                         level_lbl
                     ));
                     out.push_str("-----------------------------+--------------------------------------------------\n");
+                } else {
+                    out.push_str("  Random-effects parameters  |   Estimate   Std. err.\n");
+                    out.push_str("-----------------------------+-------------------------\n");
                 }
             }
             let fmt_b_legend = |bi_opt: Option<usize>, fallback: &str| -> String {
@@ -744,7 +754,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         if m.coeflegend {
                             let leg = fmt_b_legend(blk.b_indices.get(i).copied(), &sd_lbl);
                             out.push_str(&format!("{:>28} | {}  {leg}\n", sd_lbl, fmt_stata_num(sd, 11)));
-                        } else {
+                        } else if show_ci {
                             out.push_str(&format!(
                                 "{:>28} | {} {}   {} {}\n",
                                 sd_lbl,
@@ -753,11 +763,18 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                                 fmt_stata_num(sd_lo, 11),
                                 fmt_stata_num(sd_hi, 11)
                             ));
+                        } else {
+                            out.push_str(&format!(
+                                "{:>28} | {} {}\n",
+                                sd_lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10)
+                            ));
                         }
                     } else if m.coeflegend {
                         let leg = fmt_b_legend(blk.b_indices.get(i).copied(), lbl);
                         out.push_str(&format!("{:>28} | {}  {leg}\n", lbl, fmt_stata_num(est, 11)));
-                    } else {
+                    } else if show_ci {
                         out.push_str(&format!(
                             "{:>28} | {} {}   {} {}\n",
                             lbl,
@@ -765,6 +782,13 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                             fmt_stata_num(se, 10),
                             fmt_stata_num(lo, 11),
                             fmt_stata_num(hi, 11)
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{:>28} | {} {}\n",
+                            lbl,
+                            fmt_stata_num(est, 11),
+                            fmt_stata_num(se, 10)
                         ));
                     }
                 }
@@ -789,7 +813,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         if m.coeflegend {
                             let leg = fmt_b_legend(res.b_indices.get(i).copied(), &sd_lbl);
                             out.push_str(&format!("{:>28} | {}  {leg}\n", sd_lbl, fmt_stata_num(sd, 11)));
-                        } else {
+                        } else if show_ci {
                             out.push_str(&format!(
                                 "{:>28} | {} {}   {} {}\n",
                                 sd_lbl,
@@ -798,11 +822,18 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                                 fmt_stata_num(sd_lo, 11),
                                 fmt_stata_num(sd_hi, 11)
                             ));
+                        } else {
+                            out.push_str(&format!(
+                                "{:>28} | {} {}\n",
+                                sd_lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10)
+                            ));
                         }
                     } else if m.coeflegend {
                         let leg = fmt_b_legend(res.b_indices.get(i).copied(), lbl);
                         out.push_str(&format!("{:>28} | {}  {leg}\n", lbl, fmt_stata_num(est, 11)));
-                    } else {
+                    } else if show_ci {
                         out.push_str(&format!(
                             "{:>28} | {} {}   {} {}\n",
                             lbl,
@@ -810,6 +841,13 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                             fmt_stata_num(se, 10),
                             fmt_stata_num(lo, 11),
                             fmt_stata_num(hi, 11)
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{:>28} | {} {}\n",
+                            lbl,
+                            fmt_stata_num(est, 11),
+                            fmt_stata_num(se, 10)
                         ));
                     }
                 }

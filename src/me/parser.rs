@@ -35,6 +35,7 @@ pub struct ParsedMeCommand {
     pub dftable: Option<String>,
     pub small: bool,
     pub vce: MeVce,
+    pub vce_explicit: bool,
     pub clustvar: Option<String>,
     pub int_method: Option<IntMethod>,
     pub int_points: usize,
@@ -63,6 +64,8 @@ pub struct ParsedMeCommand {
     pub nolog: bool,
     pub coeflegend: bool,
     pub estmetric: bool,
+    pub noci: bool,
+    pub nopvalues: bool,
 }
 
 /// Split command string on top-level `||` separators (ignoring parentheses/quotes).
@@ -457,6 +460,7 @@ pub fn parse_me_command(
         dftable: None,
         small: false,
         vce: MeVce::Oim,
+        vce_explicit: false,
         clustvar: None,
         int_method: None,
         int_points: 7,
@@ -484,6 +488,8 @@ pub fn parse_me_command(
         nolog: false,
         coeflegend: false,
         estmetric: false,
+        noci: false,
+        nopvalues: false,
     };
 
     let trimmed = rest.trim();
@@ -823,10 +829,14 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             parsed.nofetable = true;
         } else if low == "noretable" {
             parsed.noretable = true;
+        } else if low == "noci" {
+            parsed.noci = true;
+        } else if low == "nopvalues" || low == "nopval" {
+            parsed.nopvalues = true;
         } else if low == "nolog" || low == "log" || low == "nocnsreport" || low == "nostderr"
             || low == "noomitted" || low == "noomit" || low == "vsquish" || low == "noemptycells"
             || low == "baselevels" || low == "baselevel" || low == "allbaselevels"
-            || low == "nolstretch" || low == "noci" || low == "nopvalues"
+            || low == "nolstretch"
             || low == "difficult" || low == "diff" || low == "trace" || low == "gradient"
             || low == "showstep" || low == "hessian" || low == "showtolerance"
             || low == "nonrtolerance" || low == "dnumerical" || low == "collinear"
@@ -846,7 +856,9 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             return Err(rc_err(198, "option small not allowed"));
         } else if low == "robust" || low == "rob" || low == "r" {
             parsed.vce = MeVce::Robust;
+            parsed.vce_explicit = true;
         } else if let Some(v) = parse_paren_option(&opt, &["vce"]) {
+            parsed.vce_explicit = true;
             let mut ws = v.split_whitespace();
             let vt = ws.next().unwrap_or("").to_ascii_lowercase();
             match vt.as_str() {
@@ -988,6 +1000,9 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             }
             parsed.level = lv;
         } else if let Some(v) = parse_paren_option(&opt, &["c", "constr", "constraints"]) {
+            if parsed.cmd == MeCommand::Mixed {
+                return Err(rc_err(198, "option constraints() not allowed"));
+            }
             parsed.constraints = Some(v.trim().to_string());
         } else if parse_paren_option(&opt, &["from"]).is_some() {
             return Err(rc_err(198, format!("option {opt} is not implemented")));
@@ -1051,10 +1066,11 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
         )
         .is_some()
             || low == "emlog"
-            || low == "emonly"
             || low == "nostd"
             || low == "stddeviations"
         {
+        } else if low == "emonly" {
+            return Err(rc_err(198, "option emonly is not implemented"));
         } else if is_nocons_opt(&opt) {
             parsed.fe_noconstant = true;
         } else if low == "asis" {

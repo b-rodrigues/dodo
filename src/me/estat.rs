@@ -187,6 +187,14 @@ pub fn exec_estat_icc(
             ));
         }
     }
+    if m.family == MeFamily::Binomial
+        && (m.binomial_var.is_some() || m.binomial_const.is_some_and(|c| c > 1.0 + 1e-12))
+    {
+        return Err(rc_err(
+            321,
+            "estat icc not allowed after binomial models with n > 1",
+        ));
+    }
     let alpha = (100.0 - level) / 100.0;
     let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
     let level_lbl = if (level - level.round()).abs() < 1e-9 {
@@ -312,7 +320,7 @@ pub fn exec_estat_icc(
     let total_var: f64 = levels.iter().map(|lv| lv.total_var).sum::<f64>() + var_e;
     let k = levels.len();
     let mut r_scalars = HashMap::new();
-    let r_mats = HashMap::new();
+    let mut r_mats = HashMap::new();
     r_scalars.insert("level".to_string(), Cell::Number(level));
 
     // Cumulative variance indices from topmost (0) down to level idx (inclusive)
@@ -387,6 +395,18 @@ pub fn exec_estat_icc(
         let stata_lvl = k - idx + 1;
         r_scalars.insert(format!("icc{stata_lvl}"), Cell::Number(icc));
         r_scalars.insert(format!("se{stata_lvl}"), Cell::Number(se));
+        r_mats.insert(
+            format!("ci{stata_lvl}"),
+            Matrix {
+                rows: 1,
+                cols: 2,
+                data: vec![ci_lo, ci_hi],
+                row_names: vec!["r1".to_string()],
+                col_names: vec!["ll".to_string(), "ul".to_string()],
+                row_eqs: vec![String::new()],
+                col_eqs: vec![String::new(); 2],
+            },
+        );
         if idx == 0 {
             r_scalars.insert("icc".to_string(), Cell::Number(icc));
         }
@@ -543,7 +563,7 @@ pub fn exec_estat_recovariance(
     Ok((out, r_scalars, r_mats))
 }
 
-/// `estat sd [, variance verbose post coeflegend]`
+/// `estat sd [, variance level(#) verbose post coeflegend]`
 pub fn exec_estat_sd(
     m: &MeFittedModel,
     opts_str: &str,
@@ -559,6 +579,7 @@ pub fn exec_estat_sd(
     let mut show_var = false;
     let mut do_post = false;
     let mut coeflegend = false;
+    let mut level = m.level;
     for opt in split_option_tokens(opts_str) {
         let low = opt.trim().to_ascii_lowercase();
         if "variance".starts_with(&low) && low.len() >= 3 {
@@ -567,6 +588,15 @@ pub fn exec_estat_sd(
             do_post = true;
         } else if low == "coeflegend" || low == "coefl" {
             coeflegend = true;
+        } else if let Some(v) = parse_paren_option(&opt, &["level", "lev", "l"]) {
+            let lv = v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid level({v})")))?;
+            if !lv.is_finite() || !(10.0..=99.99).contains(&lv) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
+            }
+            level = lv;
         } else if "verbose".starts_with(&low) && low.len() >= 4 {
             // accepted
         } else {
@@ -574,12 +604,12 @@ pub fn exec_estat_sd(
         }
     }
 
-    let alpha = (100.0 - m.level) / 100.0;
+    let alpha = (100.0 - level) / 100.0;
     let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
-    let level_lbl = if (m.level - m.level.round()).abs() < 1e-9 {
-        format!("{}", m.level.round() as i64)
+    let level_lbl = if (level - level.round()).abs() < 1e-9 {
+        format!("{}", level.round() as i64)
     } else {
-        format!("{:.1}", m.level)
+        format!("{level:.1}")
     };
 
     let mut out = String::new();
@@ -1107,6 +1137,16 @@ pub fn exec_estat_df(
     let mut cols: Vec<(DfMethod, Vec<f64>, Option<Vec<Vec<f64>>>, Option<f64>, Option<f64>)> =
         Vec::new();
     for dm in &methods {
+        if *dm == DfMethod::Repeated {
+            let n_named = m.ivars.iter().filter(|v| v.as_str() != "_all").count();
+            if m.is_crossed || n_named != 1 {
+                m.df_use_oim = prev_use_oim;
+                return Err(rc_err(
+                    198,
+                    "dfmethod(repeated) is only allowed for two-level nested models",
+                ));
+            }
+        }
         let Some(res) = compute_df_for_method(m, *dm) else {
             m.df_use_oim = prev_use_oim;
             return Err(rc_err(301, "could not compute degrees of freedom"));
