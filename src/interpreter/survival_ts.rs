@@ -10,16 +10,36 @@ impl Interpreter {
         let mut enter_var: Option<String> = None;
         let mut origin_var: Option<String> = None;
         for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["failure", "fail", "f"]) {
-                if let Some((v, rhs)) = inner.split_once("==") {
-                    fail_var = Some(v.trim().to_string());
-                    let vals: Vec<f64> = rhs
-                        .split_whitespace()
-                        .filter_map(|t| t.parse::<f64>().ok())
-                        .collect();
+            if let Some(inner) = parse_paren_option(
+                &opt,
+                &["failure", "failur", "failu", "fail", "fai", "fa", "f"],
+            ) {
+                let inner_t = inner.trim();
+                if inner_t.is_empty() {
+                    return Err(rc_err(198, "failure() requires a variable name"));
+                }
+                let eq_pos = inner_t.find(|c: char| matches!(c, '=' | '!' | '<' | '>' | '~'));
+                if let Some(p) = eq_pos {
+                    let op_end = if inner_t[p..].starts_with("==") { p + 2 } else { p + 1 };
+                    if !inner_t[p..op_end].chars().all(|c| c == '=') {
+                        return Err(rc_err(198, format!("invalid failure({inner_t}): only = or == numlist is allowed")));
+                    }
+                    let vname = inner_t[..p].trim();
+                    if vname.is_empty() {
+                        return Err(rc_err(198, format!("invalid failure({inner_t}): variable name required")));
+                    }
+                    fail_var = Some(vname.to_string());
+                    let rhs = inner_t[op_end..].trim();
+                    let vals = parse_numlist(rhs)
+                        .and_then(|v| v.iter().map(|s| s.parse::<f64>().map_err(|e| e.to_string())).collect::<Result<Vec<f64>, String>>())
+                        .map_err(|_| rc_err(198, format!("invalid numlist in failure({inner_t})")))?;
+                    if vals.is_empty() {
+                        return Err(rc_err(198, format!("invalid numlist in failure({inner_t})")));
+                    }
                     fail_vals = Some(vals);
                 } else {
-                    fail_var = Some(inner.trim().to_string());
+                    fail_var = Some(inner_t.to_string());
+                    fail_vals = None;
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["enter", "time0"]) {
                 enter_var = Some(inner.trim().to_string());
@@ -36,7 +56,7 @@ impl Interpreter {
         let (var_str, qualifiers) = split_qualifiers(main)?;
         let timevar = var_str.trim();
         if timevar.is_empty() {
-            return Err("stset requires a time variable".to_string());
+            return self.exec_stset_display(quiet);
         }
         let (st_col, d_col, t_col, t0_col, n_obs, n_fail, total_risk) = {
             let ds = self
@@ -129,6 +149,29 @@ impl Interpreter {
         ds.add_variable("_d".to_string(), VariableType::Byte, d_col)?;
         ds.add_variable("_t".to_string(), VariableType::Double, t_col)?;
         ds.add_variable("_t0".to_string(), VariableType::Double, t0_col)?;
+        for (cname, cval) in [
+            ("st_t", Some(timevar)),
+            ("st_bt", Some(timevar)),
+            ("st_d", fail_var.as_deref()),
+            ("st_bd", fail_var.as_deref()),
+            ("st_t0", enter_var.as_deref()),
+        ] {
+            ds.characteristics.retain(|c| {
+                !(matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && c.name() == cname)
+            });
+            if let Some(val) = cval {
+                if let Ok(ch) = crate::dataset::make_characteristic(
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset,
+                    cname,
+                    val,
+                ) {
+                    ds.characteristics.push(ch);
+                }
+            }
+        }
         if !quiet {
             println!("stset: {n_obs} observations, {n_fail} failures, total time at risk = {total_risk:.4}");
         }

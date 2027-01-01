@@ -1,0 +1,15 @@
+{
+  "source": "Christopher F. Baum, An Introduction to Stata Programming, 2nd edition, companion chapter5.do",
+  "command": "ttest age, by(union)",
+  "oracle": "independent two-sample t test with equal variances, computed in Python from uniont.dta; not Stata output",
+  "results": {
+    "group0_union0_N": 20389,
+    "group0_union0_mean": 30.32301731325715,
+    "group1_union1_N": 5811,
+    "group1_union1_mean": 30.815350197900532,
+    "difference_mean0_minus_mean1": -0.4923328846433819,
+    "t": -5.104552026506758,
+    "df": 26198.0,
+    "p_two_sided": 3.3389635440798e-07
+  }
+}

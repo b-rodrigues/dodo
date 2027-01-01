@@ -1,0 +1,11 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, independence",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "printed": [
+      "[1] 0.59112"
+    ]
+  }
+}

@@ -250,7 +250,8 @@ impl Parser {
             }
         }
         if let Tok::Ident(w) = self.peek() {
-            if (TYPE_WORDS.contains(&w.as_str()) || MODIFIERS.contains(&w.as_str()) || w == "function")
+            if (TYPE_WORDS.contains(&w.as_str()) || ORG_WORDS.contains(&w.as_str())
+                    || MODIFIERS.contains(&w.as_str()) || w == "function")
                 && self.looks_like_func_def()
             {
                 return Ok(TopItem::Func(self.parse_func_def()?));

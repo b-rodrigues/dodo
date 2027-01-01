@@ -2260,25 +2260,59 @@ impl Interpreter {
                 col_vals.sort_by(crate::dataset::compare_cells);
                 let rkeys: Vec<String> = row_vals.iter().map(format_cell_for_display).collect();
                 let ckeys: Vec<String> = col_vals.iter().map(format_cell_for_display).collect();
+                let fmt_tab_label = |cell: &Cell, fallback: &str| -> String {
+                    match cell {
+                        Cell::Number(v) if v.is_finite() => {
+                            if (*v - v.round()).abs() < 1e-9 && v.abs() < 1e12 {
+                                format!("{}", v.round() as i64)
+                            } else if *v == 0.0 {
+                                "0".to_string()
+                            } else {
+                                let av = v.abs();
+                                let exp10 = av.log10().floor() as i32;
+                                let decimals = (6 - exp10).clamp(0, 12) as usize;
+                                let mut s = format!("{v:.decimals$}");
+                                if s.contains('.') {
+                                    while s.ends_with('0') {
+                                        s.pop();
+                                    }
+                                    if s.ends_with('.') {
+                                        s.pop();
+                                    }
+                                }
+                                if let Some(rest) = s.strip_prefix("0.") {
+                                    format!(".{rest}")
+                                } else if let Some(rest) = s.strip_prefix("-0.") {
+                                    format!("-.{rest}")
+                                } else {
+                                    s
+                                }
+                            }
+                        }
+                        _ => fallback.to_string(),
+                    }
+                };
                 let rlabels: Vec<String> = rkeys
                     .iter()
-                    .map(|k| {
+                    .zip(row_vals.iter())
+                    .map(|(k, cell)| {
                         if opts.nolabel {
-                            k.clone()
+                            fmt_tab_label(cell, k)
                         } else {
                             super::coef_table::lookup_value_label(Some(dataset), row_var, k)
-                                .unwrap_or_else(|| k.clone())
+                                .unwrap_or_else(|| fmt_tab_label(cell, k))
                         }
                     })
                     .collect();
                 let clabels: Vec<String> = ckeys
                     .iter()
-                    .map(|k| {
+                    .zip(col_vals.iter())
+                    .map(|(k, cell)| {
                         if opts.nolabel {
-                            k.clone()
+                            fmt_tab_label(cell, k)
                         } else {
                             super::coef_table::lookup_value_label(Some(dataset), col_var, k)
-                                .unwrap_or_else(|| k.clone())
+                                .unwrap_or_else(|| fmt_tab_label(cell, k))
                         }
                     })
                     .collect();
@@ -9990,73 +10024,6 @@ impl Interpreter {
                 if showstarsnote {
                     println!("{STARS_NOTE}");
                 }
-            }
-        }
-        Ok(())
-    }
-
-    /// `[XT] xtdescribe [if] [in] [, patterns(#) width(#) i(varname) t(varname)]`: describe participation pattern of panel data.
-    pub(super) fn exec_xtdescribe(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest.trim());
-        let mut pvar_opt: Option<String> = None;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["i"]) {
-                pvar_opt = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["patterns", "p", "width", "w", "t"]).is_some() {
-                // accepted display / time-var options
-            } else {
-                return Err(rc_err(198, format!("option {opt} not allowed")));
-            }
-        }
-        let pvar = pvar_opt
-            .or_else(|| self.panel_var.clone())
-            .ok_or_else(|| rc_err(459, "panel variable not set; use xtset varname"))?;
-        let (_, qualifiers) = split_qualifiers(main)?;
-        let ds = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| "no data in memory".to_string())?;
-        let pcol = ds.column_index(&pvar)?;
-        let mask = self.selected_mask(ds, &qualifiers)?;
-        let mut counts: HashMap<KeyVal, usize> = HashMap::new();
-        for (r, &sel) in mask.iter().enumerate() {
-            if !sel || ds.rows[r][pcol].is_missing() {
-                continue;
-            }
-            *counts.entry(KeyVal::from_cell(&ds.rows[r][pcol])).or_insert(0) += 1;
-        }
-        let mut t_lens: Vec<f64> = counts.values().map(|&c| c as f64).collect();
-        t_lens.sort_by(|a, b| a.total_cmp(b));
-        let n_panels = t_lens.len();
-        let total_obs: f64 = t_lens.iter().sum();
-        self.r_results.clear();
-        self.r_results
-            .insert("N".to_string(), Cell::Number(n_panels as f64));
-        self.r_results
-            .insert("sum".to_string(), Cell::Number(total_obs));
-        if !t_lens.is_empty() {
-            let stats = summary_stats(&t_lens, None, None);
-            self.r_results.insert("min".to_string(), Cell::Number(stats.min));
-            self.r_results.insert("max".to_string(), Cell::Number(stats.max));
-            self.r_results.insert("mean".to_string(), Cell::Number(stats.mean));
-            if let Some(v) = stats.var {
-                self.r_results.insert("sd".to_string(), Cell::Number(v.sqrt()));
-            }
-            for &(p, key) in &[
-                (5.0, "p5"),
-                (25.0, "p25"),
-                (50.0, "p50"),
-                (75.0, "p75"),
-                (95.0, "p95"),
-            ] {
-                self.r_results
-                    .insert(key.to_string(), Cell::Number(stata_percentile(&t_lens, p)));
-            }
-            if !quiet {
-                println!(
-                    "{pvar}: n = {n_panels}, T_i: min = {:.0}, mean = {:.2}, max = {:.0}",
-                    stats.min, stats.mean, stats.max
-                );
             }
         }
         Ok(())

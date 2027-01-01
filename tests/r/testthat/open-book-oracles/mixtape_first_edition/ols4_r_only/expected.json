@@ -1,0 +1,105 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, ols4_r_only",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "lm1": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": 6165.256756756756,
+          "length": 57.20223824674032
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 6165.256756756756,
+            "Std. Error": 311.3950522034728,
+            "t value": 19.798826966358583,
+            "Pr(>|t|)": 7.530967519435821e-31
+          },
+          "length": {
+            "Estimate": 57.20223824674032,
+            "Std. Error": 14.080474912132344,
+            "t value": 4.062521939331209,
+            "Pr(>|t|)": 0.00012219611379572182
+          }
+        },
+        "r.squared": 0.18647822413371198,
+        "adj.r.squared": 0.17517931058001357,
+        "sigma": 2678.721525601992,
+        "nobs": 74,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": 6165.256756756756,
+          "length": 57.20223824674032
+        }
+      },
+      "lm2": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": -3581.376560790523,
+          "length": -94.4965095252567,
+          "weight": 4.335044713424327,
+          "headroom": -490.96665427029933,
+          "mpg": -87.958382835128
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": -3581.376560790523,
+            "Std. Error": 4538.812857785389,
+            "t value": -0.7890557890368661,
+            "Pr(>|t|)": 0.43278233631613783
+          },
+          "length": {
+            "Estimate": -94.4965095252567,
+            "Std. Error": 40.39562511099925,
+            "t value": -2.3392758316178757,
+            "Pr(>|t|)": 0.022222611349621064
+          },
+          "weight": {
+            "Estimate": 4.335044713424327,
+            "Std. Error": 1.1627449527634617,
+            "t value": 3.7282851266061,
+            "Pr(>|t|)": 0.00039124789062494223
+          },
+          "headroom": {
+            "Estimate": -490.96665427029933,
+            "Std. Error": 388.48915442921054,
+            "t value": -1.2637847123213886,
+            "Pr(>|t|)": 0.21056035217033978
+          },
+          "mpg": {
+            "Estimate": -87.958382835128,
+            "Std. Error": 83.59269887808877,
+            "t value": -1.0522256610401601,
+            "Pr(>|t|)": 0.2963670826197318
+          }
+        },
+        "r.squared": 0.37191481024919965,
+        "adj.r.squared": 0.335504074611472,
+        "sigma": 2404.3293374064365,
+        "nobs": 74,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": -3581.376560790523,
+          "length": -94.4965095252567,
+          "weight": 4.335044713424327,
+          "headroom": -490.96665427029933,
+          "mpg": -87.958382835128
+        }
+      }
+    },
+    "numeric_objects": {
+      "coef_lm1": {
+        "(Intercept)": 6165.256756756756,
+        "length": 57.20223824674032
+      },
+      "coef_lm2": {
+        "(Intercept)": -3581.376560790523,
+        "length": -94.4965095252567,
+        "weight": 4.335044713424327,
+        "headroom": -490.96665427029933,
+        "mpg": -87.958382835128
+      }
+    }
+  }
+}

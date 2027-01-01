@@ -1,0 +1,17 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, cluster1",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "sim_params": [
+        0.4,
+        0
+      ]
+    },
+    "printed": [
+      "type1_error\n1      0.0475"
+    ]
+  }
+}

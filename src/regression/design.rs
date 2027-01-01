@@ -804,3 +804,22 @@ pub fn expand_rhs_design_all_levels(
     }
     Ok((term_names, terms))
 }
+
+pub fn term_interaction_order(term: &DesignTerm) -> usize {
+    match term {
+        DesignTerm::Continuous(_) | DesignTerm::Indicator { .. } => 1,
+        DesignTerm::Product(inner) => inner.iter().map(term_interaction_order).sum::<usize>().max(1),
+    }
+}
+
+pub fn collinearity_sweep_order(terms: &[DesignTerm], noconstant: bool) -> Vec<usize> {
+    let p = terms.len() + usize::from(!noconstant);
+    let mut ord = Vec::with_capacity(p);
+    if !noconstant {
+        ord.push(p - 1);
+    }
+    let mut rhs_ord: Vec<usize> = (0..terms.len()).collect();
+    rhs_ord.sort_by_key(|&j| term_interaction_order(&terms[j]));
+    ord.extend(rhs_ord);
+    ord
+}

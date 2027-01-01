@@ -1,0 +1,23 @@
+{
+  "source": "OpenIntro Statistics labs, 09_simple_regression",
+  "oracle": "independent R correlation and OLS from mlb11.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "regress runs at_bats",
+  "results": {
+    "correlation_runs_at_bats": 0.6106270467206687,
+    "regression": {
+      "N": 30,
+      "r_squared": 0.3728653901868047,
+      "coefficients": {
+        "at_bats": {
+          "coef": 0.63054999283828228,
+          "se": 0.1545414053080009
+        },
+        "intercept": {
+          "coef": -2789.2428854422519,
+          "se": 853.69572146973803
+        }
+      }
+    }
+  }
+}

@@ -1570,6 +1570,7 @@ pub type BandChartPanel<'a> = (String, Vec<BandChartSeries<'a>>);
 
 /// Render a line/band SVG chart for forecasts and IRFs.
 /// Each series has `(label, xs, ys, optional_band (lo, hi), color)`.
+#[allow(clippy::type_complexity)]
 pub fn render_band_chart_svg(
     title: &str,
     panels: &[BandChartPanel<'_>],

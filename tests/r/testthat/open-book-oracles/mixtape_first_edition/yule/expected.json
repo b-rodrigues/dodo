@@ -1,0 +1,55 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, yule",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "yule": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": 63.18773719802419,
+          "outrelief": 0.7520945011431514,
+          "old": 0.05560200033800663,
+          "pop": -0.3107383206120981
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 63.18773719802419,
+            "Std. Error": 27.143879894769423,
+            "t value": 2.327881549836962,
+            "Pr(>|t|)": 0.027368143268572027
+          },
+          "outrelief": {
+            "Estimate": 0.7520945011431514,
+            "Std. Error": 0.13498727047160144,
+            "t value": 5.57159574021742,
+            "Pr(>|t|)": 5.830765784532693e-06
+          },
+          "old": {
+            "Estimate": 0.05560200033800663,
+            "Std. Error": 0.2233567868224248,
+            "t value": 0.2489380382348169,
+            "Pr(>|t|)": 0.8052256996794263
+          },
+          "pop": {
+            "Estimate": -0.3107383206120981,
+            "Std. Error": 0.06685136016101177,
+            "t value": -4.648197431790223,
+            "Pr(>|t|)": 7.253788202053385e-05
+          }
+        },
+        "r.squared": 0.6971837706639318,
+        "adj.r.squared": 0.6647391746636387,
+        "sigma": 9.546687169726198,
+        "nobs": 32,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": 63.18773719802419,
+          "outrelief": 0.7520945011431514,
+          "old": 0.05560200033800663,
+          "pop": -0.3107383206120981
+        }
+      }
+    }
+  }
+}

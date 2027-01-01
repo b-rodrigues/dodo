@@ -12,7 +12,24 @@ pub fn fit_binary_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fit_binary_mle_with_offset(
+    dataset: &Dataset,
+    depvar: &str,
+    rhs_tokens: &[String],
+    mask: &[bool],
+    noconstant: bool,
+    vce: VceMode,
+    kind: ModelKind,
+    weights: Option<WeightSpec>,
+    offset_col: Option<usize>,
+    offset_is_log: bool,
+) -> Result<FittedRegression, String> {
+    let offset = offset_col.map(|c| (c, offset_is_log));
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, false, offset)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -27,7 +44,7 @@ pub fn fit_binary_mle_asis(
     weights: Option<WeightSpec>,
     asis: bool,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, asis)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, false, asis, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -41,7 +58,7 @@ pub fn fit_fractional_mle(
     kind: ModelKind,
     weights: Option<WeightSpec>,
 ) -> Result<FittedRegression, String> {
-    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true, false)
+    fit_binary_mle_impl(dataset, depvar, rhs_tokens, mask, noconstant, vce, kind, weights, true, false, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -56,6 +73,7 @@ fn fit_binary_mle_impl(
     weights: Option<WeightSpec>,
     fractional: bool,
     asis: bool,
+    offset: Option<(usize, bool)>,
 ) -> Result<FittedRegression, String> {
     let depvar_col = dataset.column_index(depvar)?;
     let depvar_name = dataset.variables[depvar_col].name.clone();
@@ -93,6 +111,14 @@ fn fit_binary_mle_impl(
                 _ => continue,
             }
         }
+        if let Some((ocol, is_log)) = offset {
+            let Some(ov) = row[ocol].as_number() else {
+                continue;
+            };
+            if is_log && ov <= 0.0 {
+                continue;
+            }
+        }
         est_rows.push(row_idx);
         sample_mask[row_idx] = true;
     }
@@ -120,11 +146,16 @@ fn fit_binary_mle_impl(
 
     let mut x = vec![vec![0.0_f64; p]; n];
     let mut y = vec![0.0_f64; n];
+    let mut off_vec = vec![0.0_f64; n];
     let mut n_pos = 0usize;
     let mut n_pos_w = 0.0_f64;
     for (i, &row_idx) in est_rows.iter().enumerate() {
         let row = &dataset.rows[row_idx];
         let yv = row[depvar_col].as_number().unwrap();
+        if let Some((ocol, is_log)) = offset {
+            let ov = row[ocol].as_number().unwrap();
+            off_vec[i] = if is_log { ov.ln() } else { ov };
+        }
         if fractional {
             if !(0.0..=1.0).contains(&yv) {
                 return Err(crate::errors::rc_err(
@@ -211,21 +242,25 @@ fn fit_binary_mle_impl(
             let mut new_x = Vec::new();
             let mut new_y = Vec::new();
             let mut new_wt = Vec::new();
+            let mut new_off = Vec::new();
             for i in 0..n {
                 if keep_row[i] {
                     new_rows.push(est_rows[i]);
                     new_x.push(x[i].clone());
                     new_y.push(y[i]);
                     new_wt.push(wt[i]);
+                    new_off.push(off_vec[i]);
                 }
             }
             est_rows = new_rows;
             x = new_x;
             y = new_y;
             wt = new_wt;
+            off_vec = new_off;
         }
     }
     let n = est_rows.len();
+    debug_assert_eq!(off_vec.len(), n);
     let n_w: f64 = wt.iter().sum();
     let n_pos_w: f64 = y.iter().zip(&wt).map(|(&yi, &wi)| yi * wi).sum();
     if n == 0 || n_pos_w <= 0.0 || n_pos_w >= n_w {
@@ -291,7 +326,7 @@ fn fit_binary_mle_impl(
     let eval_ll = |b: &[f64]| -> f64 {
         let mut ll = 0.0;
         for i in 0..n {
-            let mut eta = 0.0;
+            let mut eta = off_vec[i];
             for j in 0..k_act {
                 eta += x_sub[i][j] * b[j];
             }
@@ -316,7 +351,7 @@ fn fit_binary_mle_impl(
         info_sub = vec![vec![0.0; k_act]; k_act];
         let mut grad = vec![0.0; k_act];
         for i in 0..n {
-            let mut eta = 0.0;
+            let mut eta = off_vec[i];
             for j in 0..k_act {
                 eta += x_sub[i][j] * beta_sub[j];
             }
@@ -410,7 +445,7 @@ fn fit_binary_mle_impl(
     // Recompute final Fisher information & observation scores at converged beta.
     info_sub = vec![vec![0.0; k_act]; k_act];
     for i in 0..n {
-        let mut eta = 0.0;
+        let mut eta = off_vec[i];
         for j in 0..k_act {
             eta += x_sub[i][j] * beta_sub[j];
         }
@@ -560,8 +595,8 @@ fn fit_binary_mle_impl(
     let mut n_cdf = 0usize;
     let mut n_cds = 0usize;
     if matches!(kind, ModelKind::Logit | ModelKind::Probit | ModelKind::Cloglog) {
-        for row in x_sub.iter().take(n) {
-            let mut eta = 0.0;
+        for (i, row) in x_sub.iter().enumerate().take(n) {
+            let mut eta = off_vec[i];
             for (x, b) in row.iter().zip(beta_sub.iter().take(k_act)) {
                 eta += x * b;
             }
@@ -611,8 +646,8 @@ fn fit_binary_mle_impl(
         rank: k_act,
         vce,
         n_clust,
-        offset_col: None,
-        offset_is_log: false,
+        offset_col: offset.map(|(c, _)| c),
+        offset_is_log: offset.is_some_and(|(_, is_log)| is_log),
         categories: Vec::new(),
         base_outcome: None,
         extra_e,
@@ -2328,4 +2363,115 @@ pub fn fit_clogit(
         base_outcome: None,
         extra_e,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dta::stata::dta::variable_type::VariableType;
+
+    #[test]
+    fn fit_binary_mle_with_offset_aligns_with_missing_rhs() {
+        let mut ds_full = Dataset::empty();
+        let rows = vec![
+            (0.0, Some(0.0), 0.2),
+            (1.0, None, -1.5), // missing RHS with non-missing y and offset
+            (1.0, Some(1.0), 0.8),
+            (0.0, Some(-1.0), 0.4),
+            (1.0, Some(2.0), -0.3),
+            (0.0, None, 2.0), // missing RHS with non-missing y and offset
+            (1.0, Some(0.5), 0.1),
+            (0.0, Some(-0.5), -0.6),
+            (1.0, Some(1.5), -0.2),
+            (0.0, Some(-1.5), 0.5),
+            (1.0, Some(0.3), 0.7),
+            (0.0, Some(0.1), -0.9),
+        ];
+        ds_full.rows = vec![Vec::new(); rows.len()];
+        ds_full
+            .add_variable(
+                "y".to_string(),
+                VariableType::Double,
+                rows.iter().map(|r| Cell::Number(r.0)).collect(),
+            )
+            .unwrap();
+        ds_full
+            .add_variable(
+                "x".to_string(),
+                VariableType::Double,
+                rows.iter()
+                    .map(|r| r.1.map(Cell::Number).unwrap_or(Cell::Missing))
+                    .collect(),
+            )
+            .unwrap();
+        ds_full
+            .add_variable(
+                "off".to_string(),
+                VariableType::Double,
+                rows.iter().map(|r| Cell::Number(r.2)).collect(),
+            )
+            .unwrap();
+
+        let mut ds_clean = Dataset::empty();
+        let clean_rows: Vec<_> = rows.iter().filter(|r| r.1.is_some()).copied().collect();
+        ds_clean.rows = vec![Vec::new(); clean_rows.len()];
+        ds_clean
+            .add_variable(
+                "y".to_string(),
+                VariableType::Double,
+                clean_rows.iter().map(|r| Cell::Number(r.0)).collect(),
+            )
+            .unwrap();
+        ds_clean
+            .add_variable(
+                "x".to_string(),
+                VariableType::Double,
+                clean_rows
+                    .iter()
+                    .map(|r| Cell::Number(r.1.unwrap()))
+                    .collect(),
+            )
+            .unwrap();
+        ds_clean
+            .add_variable(
+                "off".to_string(),
+                VariableType::Double,
+                clean_rows.iter().map(|r| Cell::Number(r.2)).collect(),
+            )
+            .unwrap();
+
+        let m_full = vec![true; ds_full.row_count()];
+        let m_clean = vec![true; ds_clean.row_count()];
+        let f_full = fit_binary_mle_with_offset(
+            &ds_full,
+            "y",
+            &["x".to_string()],
+            &m_full,
+            false,
+            VceMode::Oim,
+            ModelKind::Logit,
+            None,
+            Some(2),
+            false,
+        )
+        .unwrap();
+        let f_clean = fit_binary_mle_with_offset(
+            &ds_clean,
+            "y",
+            &["x".to_string()],
+            &m_clean,
+            false,
+            VceMode::Oim,
+            ModelKind::Logit,
+            None,
+            Some(2),
+            false,
+        )
+        .unwrap();
+        assert_eq!(f_full.n_obs, f_clean.n_obs);
+        assert!((f_full.ll.unwrap() - f_clean.ll.unwrap()).abs() < 1e-10);
+        for (a, b) in f_full.coefs.iter().zip(&f_clean.coefs) {
+            assert!((a - b).abs() < 1e-10);
+        }
+    }
 }

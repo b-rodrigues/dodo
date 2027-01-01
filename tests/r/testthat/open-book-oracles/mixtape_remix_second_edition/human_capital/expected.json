@@ -1,0 +1,32 @@
+{
+  "source": "Causal Inference: The Remix, second edition, human_capital",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "adjusted_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 0.993587771497392,
+          "college": 1.9998466469097593,
+          "income": 1.0006893240718568
+        },
+        "nobs": 10000
+      },
+      "naive_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 0.9307861708591787,
+          "college": 2.759991460328701
+        },
+        "nobs": 10000
+      }
+    },
+    "numeric_objects": {
+      "n": [
+        10000
+      ]
+    }
+  }
+}

@@ -16,6 +16,7 @@ pub enum PlotKind {
     Connected,
     Bar,
     RArea,
+    RCap,
 }
 
 #[derive(Debug, Clone)]
@@ -533,7 +534,7 @@ pub fn render_histogram_svg(
                     }
                 }
             }
-            PlotKind::RArea => {}
+            PlotKind::RArea | PlotKind::RCap => {}
         }
     }
 
@@ -1215,6 +1216,31 @@ pub fn render_twoway_svg(
                             "<polygon points=\"{}\" fill=\"{color}\" fill-opacity=\"{op:.2}\" stroke=\"none\"/>\n",
                             poly.trim()
                         ));
+                    }
+                }
+            }
+            PlotKind::RCap => {
+                if let Some(hi_vals) = st.and_then(|x| x.rarea_hi.as_deref()) {
+                    let lw = st.and_then(|x| x.stroke_width).unwrap_or(1.5);
+                    for ((&x, &y1), &y2) in s.xs.iter().zip(s.ys.iter()).zip(hi_vals.iter()) {
+                        if x.is_finite() && y1.is_finite() && y2.is_finite() {
+                            let px = sx(x);
+                            let py1 = sy(y1);
+                            let py2 = sy(y2);
+                            svg.push_str(&format!(
+                                "<line x1=\"{px:.2}\" y1=\"{py1:.2}\" x2=\"{px:.2}\" y2=\"{py2:.2}\" stroke=\"{color}\" stroke-width=\"{lw:.2}\"/>\n"
+                            ));
+                            svg.push_str(&format!(
+                                "<line x1=\"{:.2}\" y1=\"{py1:.2}\" x2=\"{:.2}\" y2=\"{py1:.2}\" stroke=\"{color}\" stroke-width=\"{lw:.2}\"/>\n",
+                                px - 4.0,
+                                px + 4.0
+                            ));
+                            svg.push_str(&format!(
+                                "<line x1=\"{:.2}\" y1=\"{py2:.2}\" x2=\"{:.2}\" y2=\"{py2:.2}\" stroke=\"{color}\" stroke-width=\"{lw:.2}\"/>\n",
+                                px - 4.0,
+                                px + 4.0
+                            ));
+                        }
                     }
                 }
             }

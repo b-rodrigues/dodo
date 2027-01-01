@@ -1,0 +1,27 @@
+{
+  "source": "Causal Inference: The Remix, second edition, moviestar",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "model_1": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": -0.0030732429945525934,
+          "talent": -0.01880910356765257
+        },
+        "nobs": 2500
+      },
+      "model_2": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": -0.26013473955530536,
+          "talent": -0.2885512298868257,
+          "star": 1.6179930674145673
+        },
+        "nobs": 2500
+      }
+    }
+  }
+}

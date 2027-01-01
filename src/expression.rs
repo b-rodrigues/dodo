@@ -79,6 +79,8 @@ pub struct EvalEnv<'a> {
     pub logtype: &'a str,
     /// Whether default log open/close banners are shown (`c(logmsg)`).
     pub logmsg: bool,
+    /// Current trace depth set by `set tracedepth` (`c(tracedepth)`).
+    pub tracedepth: usize,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -132,6 +134,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -185,6 +188,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -246,6 +250,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -299,6 +304,40 @@ impl<'a> EvalEnv<'a> {
         self.active_version = active_version;
         self
     }
+
+    pub fn effective_panel_var(&self) -> Option<&'a str> {
+        if let Some(p) = self.panel_var {
+            return Some(p);
+        }
+        let ds = self.dataset?;
+        ds.characteristics
+            .iter()
+            .find(|c| {
+                matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && matches!(c.name(), "_TSpanel" | "iis")
+            })
+            .map(|c| c.value().trim())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn effective_time_var(&self) -> Option<&'a str> {
+        if let Some(t) = self.time_var {
+            return Some(t);
+        }
+        let ds = self.dataset?;
+        ds.characteristics
+            .iter()
+            .find(|c| {
+                matches!(
+                    c.target(),
+                    dta::stata::dta::characteristic::CharacteristicTarget::Dataset
+                ) && matches!(c.name(), "_TStvar" | "tis")
+            })
+            .map(|c| c.value().trim())
+            .filter(|s| !s.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -342,8 +381,7 @@ enum Expr {
     ValueLabelLookup(String, String),
     Variable(String),
     TimeSeriesOp {
-        op: char,
-        order: usize,
+        ops: Vec<(char, usize)>,
         var: String,
     },
     Subscript {
@@ -742,22 +780,28 @@ fn quote_stata_date_pseudofns(text: &str) -> String {
             && chars[i + 2] == '('
             && (i == 0 || (!chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_'))
         {
-            if let Some(rel_close) = chars[i + 3..].iter().position(|&c| c == ')') {
-                let inner: String = chars[i + 3..i + 3 + rel_close].iter().collect();
-                let trimmed = inner.trim();
-                out.push('t');
-                out.push(chars[i + 1]);
-                out.push('(');
-                if trimmed.starts_with('"') && trimmed.ends_with('"') {
-                    out.push_str(trimmed);
-                } else {
+            let mut scan = i + 3;
+            while scan < chars.len() && chars[scan].is_whitespace() {
+                scan += 1;
+            }
+            if chars.get(scan).is_some_and(|c| c.is_ascii_digit()) {
+                let rel_close_opt = chars[i + 3..]
+                    .iter()
+                    .take_while(|&&c| c != '(' && c != '"')
+                    .position(|&c| c == ')');
+                if let Some(rel_close) = rel_close_opt {
+                    let inner: String = chars[i + 3..i + 3 + rel_close].iter().collect();
+                    let trimmed = inner.trim();
+                    out.push('t');
+                    out.push(chars[i + 1]);
+                    out.push('(');
                     out.push('"');
                     out.push_str(trimmed);
                     out.push('"');
+                    out.push(')');
+                    i += 3 + rel_close + 1;
+                    continue;
                 }
-                out.push(')');
-                i += 3 + rel_close + 1;
-                continue;
             }
         }
         out.push(ch);
@@ -828,7 +872,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         }
 
         if ch == '.'
-            && !matches!(tokens.last(), Some(Token::Ident(_)))
+            && !matches!(tokens.last(), Some(Token::Ident(_)) | Some(Token::Number(_)))
             && index + 1 < chars.len()
             && chars[index + 1].is_ascii_lowercase()
             && !chars
@@ -977,25 +1021,49 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                     continue;
                 }
             }
-            // Stata date pseudo-function literals: d(13jul2021), d(15 Apr 2025), td(...), tm(2020m1), tq(2020q1), etc.
-            if matches!(raw.as_str(), "d" | "td" | "tm" | "tq" | "tw" | "th")
-                && chars.get(index) == Some(&'(')
+            // Stata date pseudo-function literals: d(13jul2021), m(2005m1), q(2020q1), td(...), tm(2020m1), tq(2020q1), etc.
+            if matches!(
+                raw.as_str(),
+                "d" | "m" | "q" | "w" | "h" | "td" | "tm" | "tq" | "tw" | "th"
+            ) && chars.get(index) == Some(&'(')
             {
                 let mut scan = index + 1;
                 while scan < chars.len() && chars[scan].is_whitespace() {
                     scan += 1;
                 }
                 if chars.get(scan).is_some_and(|c| c.is_ascii_digit()) {
-                    if let Some(rel_close) = chars[index + 1..].iter().position(|&c| c == ')') {
+                    let rel_close_opt = chars[index + 1..]
+                        .iter()
+                        .take_while(|&&c| c != '(' && c != '"')
+                        .position(|&c| c == ')');
+                    if let Some(rel_close) = rel_close_opt {
                         let inner: String = chars[index + 1..index + 1 + rel_close]
                             .iter()
                             .collect();
-                        tokens.push(Token::Ident(raw));
-                        tokens.push(Token::LParen);
-                        tokens.push(Token::String(inner.trim().to_string()));
-                        tokens.push(Token::RParen);
-                        index = index + 2 + rel_close;
-                        continue;
+                        let trimmed = inner.trim();
+                        let allow = match raw.as_str() {
+                            "m" | "q" | "w" | "h" => {
+                                let sep = raw.as_bytes()[0] as char;
+                                let low = trimmed.to_ascii_lowercase();
+                                low.split_once(sep).is_some_and(|(lhs, rhs)| {
+                                    let l = lhs.trim();
+                                    let r = rhs.trim();
+                                    !l.is_empty()
+                                        && !r.is_empty()
+                                        && l.bytes().all(|b| b.is_ascii_digit())
+                                        && r.bytes().all(|b| b.is_ascii_digit())
+                                })
+                            }
+                            _ => true,
+                        };
+                        if allow {
+                            tokens.push(Token::Ident(raw));
+                            tokens.push(Token::LParen);
+                            tokens.push(Token::String(trimmed.to_string()));
+                            tokens.push(Token::RParen);
+                            index = index + 2 + rel_close;
+                            continue;
+                        }
                     }
                 }
             }
@@ -1202,21 +1270,46 @@ impl Parser {
                     if name == "_b" || name == "_se" || name == "_coef" {
                         let is_se = name == "_se";
                         let mut term_parts = String::new();
+                        let mut b_depth = 1usize;
                         while let Some(tok) = self.next() {
                             match tok {
-                                Token::RBracket => break,
+                                Token::LBracket => {
+                                    b_depth += 1;
+                                    term_parts.push('[');
+                                }
+                                Token::RBracket => {
+                                    b_depth -= 1;
+                                    if b_depth == 0 {
+                                        break;
+                                    }
+                                    term_parts.push(']');
+                                }
+                                Token::Greater => term_parts.push('>'),
                                 Token::Ident(s) => term_parts.push_str(&s),
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),
                                 Token::At => term_parts.push('@'),
+                                // In coefficient names such as c.x, i.g, L.y, or c.y@1.g, the
+                                // lexer reads `.x` as an extended missing value. Accept it only
+                                // when it follows an identifier/number character (factor/TS dot).
+                                Token::ExtendedMissing(value) => {
+                                    if !term_parts.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                                        return Err(format!(
+                                            "unexpected token {:?} inside {name}[...]",
+                                            Token::ExtendedMissing(value)
+                                        ));
+                                    }
+                                    term_parts.push_str(&value.to_string());
+                                }
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
+                                Token::Plus => term_parts.push('+'),
                                 Token::LParen => term_parts.push('('),
                                 Token::RParen => term_parts.push(')'),
                                 Token::Comma => term_parts.push(','),
                                 Token::Number(n) => {
-                                    if n.fract() == 0.0 {
+                                    if n.fract() == 0.0 && n.abs() < 1e15 {
                                         term_parts.push_str(&format!("{n:.0}"));
                                     } else {
                                         term_parts.push_str(&format!("{n}"));
@@ -1226,6 +1319,9 @@ impl Parser {
                                     return Err(format!("unexpected token {other:?} inside {name}[...]"));
                                 }
                             }
+                        }
+                        if b_depth != 0 {
+                            return Err(format!("expected ']' after {name}[..."));
                         }
                         return Ok(Expr::EstCoef {
                             is_se,
@@ -1277,8 +1373,18 @@ impl Parser {
                             _ => 'S',
                         };
                         self.next();
-                        let Some(Token::Ident(result_name)) = self.next() else {
-                            return Err(format!("expected {name}(name)"));
+                        let result_name = match self.next() {
+                            Some(Token::Ident(s)) => s,
+                            Some(Token::Number(n)) if n.is_finite() && n.fract() == 0.0 => {
+                                let prefix = format!("{}", n as i64);
+                                if let Some(Token::Ident(suffix)) = self.peek().cloned() {
+                                    self.next();
+                                    format!("{prefix}{suffix}")
+                                } else {
+                                    prefix
+                                }
+                            }
+                            _ => return Err(format!("expected {name}(name)")),
                         };
                         if !matches!(self.next(), Some(Token::RParen)) {
                             return Err(format!("expected ')' after {name}(name"));
@@ -1324,27 +1430,12 @@ impl Parser {
                     }
                     Ok(Expr::Call { name, args })
                 } else if matches!(self.peek(), Some(Token::Dot)) {
-                    let mut chars = name.chars();
-                    let first_ch = chars.next().map(|c| c.to_ascii_uppercase());
-                    let rest_digits: String = chars.collect();
-                    let is_ts = matches!(first_ch, Some('L' | 'F' | 'D' | 'S'))
-                        && (rest_digits.is_empty()
-                            || rest_digits.chars().all(|c| c.is_ascii_digit()));
-                    if is_ts {
+                    if let Some(ops) = parse_ts_prefix_ops(&name) {
                         self.next(); // consume '.'
                         let Some(Token::Ident(var)) = self.next() else {
                             return Err(format!("expected variable name after '{name}.'"));
                         };
-                        let order = if rest_digits.is_empty() {
-                            1
-                        } else {
-                            rest_digits.parse::<usize>().unwrap_or(1)
-                        };
-                        Ok(Expr::TimeSeriesOp {
-                            op: first_ch.unwrap(),
-                            order,
-                            var,
-                        })
+                        Ok(Expr::TimeSeriesOp { ops, var })
                     } else {
                         Ok(Expr::Variable(name))
                     }
@@ -1395,11 +1486,19 @@ impl Parser {
                             }
                         }
                         Token::Ident(s) => eq_parts.push(s.clone()),
-                        Token::Number(n) => eq_parts.push(format!("{n}")),
+                        Token::Number(n) => {
+                            if n.fract() == 0.0 && n.abs() < 1e15 {
+                                eq_parts.push(format!("{n:.0}"));
+                            } else {
+                                eq_parts.push(format!("{n}"));
+                            }
+                        }
                         Token::Dot => eq_parts.push(".".to_string()),
                         Token::Hash => eq_parts.push("#".to_string()),
                         Token::Colon => eq_parts.push(":".to_string()),
                         Token::Minus => eq_parts.push("-".to_string()),
+                        Token::Slash => eq_parts.push("/".to_string()),
+                        Token::Plus => eq_parts.push("+".to_string()),
                         _ => break,
                     }
                 }
@@ -1413,16 +1512,35 @@ impl Parser {
                             self.next(); // _b or _se
                             self.next(); // [
                             let mut var_parts = Vec::new();
+                            let mut v_depth = 1usize;
                             while let Some(t) = self.next() {
                                 match t {
-                                    Token::RBracket => break,
+                                    Token::LBracket => {
+                                        v_depth += 1;
+                                        var_parts.push("[".to_string());
+                                    }
+                                    Token::RBracket => {
+                                        v_depth -= 1;
+                                        if v_depth == 0 {
+                                            break;
+                                        }
+                                        var_parts.push("]".to_string());
+                                    }
                                     Token::Ident(s) => var_parts.push(s.clone()),
-                                    Token::Number(n) => var_parts.push(format!("{n}")),
+                                    Token::Number(n) => {
+                                        if n.fract() == 0.0 && n.abs() < 1e15 {
+                                            var_parts.push(format!("{n:.0}"));
+                                        } else {
+                                            var_parts.push(format!("{n}"));
+                                        }
+                                    }
                                     Token::Dot => var_parts.push(".".to_string()),
                                     Token::Hash => var_parts.push("#".to_string()),
                                     Token::At => var_parts.push("@".to_string()),
                                     Token::Colon => var_parts.push(":".to_string()),
                                     Token::Minus => var_parts.push("-".to_string()),
+                                    Token::Plus => var_parts.push("+".to_string()),
+                                    Token::Slash => var_parts.push("/".to_string()),
                                     Token::LParen => var_parts.push("(".to_string()),
                                     Token::RParen => var_parts.push(")".to_string()),
                                     Token::Comma => var_parts.push(",".to_string()),
@@ -1455,10 +1573,132 @@ impl Parser {
     }
 }
 
+fn parse_ts_prefix_ops(prefix: &str) -> Option<Vec<(char, usize)>> {
+    if prefix.is_empty() {
+        return None;
+    }
+    let bytes = prefix.as_bytes();
+    let mut i = 0usize;
+    let mut ops = Vec::new();
+    while i < bytes.len() {
+        let op = (bytes[i] as char).to_ascii_uppercase();
+        if !matches!(op, 'L' | 'F' | 'D' | 'S') {
+            return None;
+        }
+        i += 1;
+        let d_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        let order = if i == d_start {
+            1usize
+        } else {
+            prefix[d_start..i].parse::<usize>().ok()?
+        };
+        ops.push((op, order));
+    }
+    (!ops.is_empty()).then_some(ops)
+}
+
+fn eval_compound_ts_ops(
+    dataset: &Dataset,
+    row: usize,
+    panel_var: Option<&str>,
+    time_var: Option<&str>,
+    col: usize,
+    ops: &[(char, usize)],
+) -> Result<Cell, String> {
+    if ops.len() == 1 && ops[0].1 > 0 {
+        return crate::dataset::eval_ts_op(
+            dataset, row, panel_var, time_var, col, ops[0].0, ops[0].1,
+        );
+    }
+    let tvar = time_var.ok_or_else(|| "time variable not set".to_string())?;
+    let tcol = dataset.column_index(tvar)?;
+    if dataset.rows[row][tcol].as_number().is_none() {
+        return Ok(Cell::Missing);
+    }
+    if let Some(pv) = panel_var {
+        let pcol = dataset.column_index(pv)?;
+        if dataset.rows[row][pcol].is_missing() {
+            return Ok(Cell::Missing);
+        }
+    }
+
+    let mut poly: std::collections::BTreeMap<isize, f64> = std::collections::BTreeMap::new();
+    poly.insert(0, 1.0);
+    for &(op, order) in ops {
+        match op {
+            'L' => {
+                let m = order as isize;
+                poly = poly.into_iter().map(|(k, w)| (k + m, w)).collect();
+            }
+            'F' => {
+                let m = order as isize;
+                poly = poly.into_iter().map(|(k, w)| (k - m, w)).collect();
+            }
+            'D' => {
+                for _ in 0..order {
+                    let mut next = std::collections::BTreeMap::new();
+                    for (k, w) in poly {
+                        *next.entry(k).or_insert(0.0) += w;
+                        *next.entry(k + 1).or_insert(0.0) -= w;
+                    }
+                    poly = next;
+                }
+            }
+            'S' => {
+                if order == 0 {
+                    return Ok(Cell::Number(0.0));
+                }
+                let m = order as isize;
+                let mut next = std::collections::BTreeMap::new();
+                for (k, w) in poly {
+                    *next.entry(k).or_insert(0.0) += w;
+                    *next.entry(k + m).or_insert(0.0) -= w;
+                }
+                poly = next;
+            }
+            _ => return Err(format!("unsupported time-series operator '{op}'")),
+        }
+    }
+
+    let mut acc = 0.0_f64;
+    for (shift, weight) in poly {
+        if weight == 0.0 {
+            continue;
+        }
+        let cell = if shift > 0 {
+            crate::dataset::eval_ts_op(dataset, row, panel_var, time_var, col, 'L', shift as usize)?
+        } else if shift < 0 {
+            crate::dataset::eval_ts_op(
+                dataset,
+                row,
+                panel_var,
+                time_var,
+                col,
+                'F',
+                (-shift) as usize,
+            )?
+        } else {
+            dataset.get_value(row, col).cloned().unwrap_or(Cell::Missing)
+        };
+        let Some(v) = cell.as_number() else {
+            return Ok(Cell::Missing);
+        };
+        acc += weight * v;
+    }
+    Ok(if acc.is_finite() {
+        Cell::Number(acc)
+    } else {
+        Cell::Missing
+    })
+}
+
 fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
     match expr {
         Expr::Number(value) => Ok(Cell::Number(*value)),
-        Expr::TimeSeriesOp { op, order, var } => {
+        Expr::TimeSeriesOp { ops, var } => {
             let dataset = env
                 .dataset
                 .ok_or_else(|| "time-series operator requires a dataset in memory".to_string())?;
@@ -1466,7 +1706,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 .row
                 .ok_or_else(|| "time-series operator requires a row context".to_string())?;
             let col = dataset.column_index(var)?;
-            crate::dataset::eval_ts_op(dataset, row, env.panel_var, env.time_var, col, *op, *order)
+            eval_compound_ts_ops(
+                dataset,
+                row,
+                env.effective_panel_var(),
+                env.effective_time_var(),
+                col,
+                ops,
+            )
         }
         Expr::Missing => Ok(Cell::Missing),
         Expr::MissingValue(value) => Ok(Cell::from_missing_value(*value)),
@@ -1552,6 +1799,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "linesize" => Ok(Cell::Number(env.linesize as f64)),
                 "logtype" => Ok(Cell::String(env.logtype.to_string())),
                 "logmsg" => Ok(Cell::String(if env.logmsg { "on" } else { "off" }.to_string())),
+                "tracedepth" => Ok(Cell::Number(env.tracedepth as f64)),
                 "processors" | "processors_max" | "processors_lic" | "processors_mach" => {
                     Ok(Cell::Number(1.0))
                 }
@@ -1675,37 +1923,14 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 .unwrap_or(Cell::Missing)),
             other => Err(format!("stored result class {other}({name}) is not supported")),
         },
-        Expr::EstCoef { is_se, term } => {
-            let map = if *is_se { env.se_coefs } else { env.b_coefs };
-            // Normalize Stata `/eqname` shorthand (e.g. `_b[/atanrho]`) to `eqname:_cons`.
-            let raw_term = term.trim();
-            let slash_norm = if !raw_term.contains(':') && !raw_term.contains('#') {
-                raw_term.strip_prefix('/').map(|eq| format!("{eq}:_cons"))
-            } else {
-                None
-            };
-            let lookup = slash_norm.as_deref().unwrap_or(raw_term);
-            let canon_target = canonicalize_est_term(lookup);
-            let val = map.and_then(|m| {
-                m.get(raw_term)
-                    .copied()
-                    .or_else(|| m.get(lookup).copied())
-                    .or_else(|| {
-                        m.iter()
-                            .find(|(k, _)| {
-                                k.eq_ignore_ascii_case(raw_term)
-                                    || k.eq_ignore_ascii_case(lookup)
-                                    || canonicalize_est_term(k) == canon_target
-                            })
-                            .map(|(_, v)| *v)
-                    })
-            });
-            match val {
-                Some(v) => Ok(Cell::Number(v)),
-                None => Err(format!("coefficient [{term}] not found")),
-            }
-        }
+        Expr::EstCoef { is_se, term } => match resolve_est_coef(*is_se, term, env) {
+            Some(v) => Ok(Cell::Number(v)),
+            None => Err(format!("coefficient [{term}] not found")),
+        },
         Expr::Variable(name) => {
+            if name == "_cons" {
+                return Ok(Cell::Number(1.0));
+            }
             if name == "_pi" {
                 return Ok(Cell::Number(std::f64::consts::PI));
             }
@@ -2861,7 +3086,14 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         },
         "exp" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
-            Some(value) => Ok(Cell::Number(value.exp())),
+            Some(value) => {
+                let v = value.exp();
+                Ok(if v.is_finite() && v.abs() < crate::mata::MISSING {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
         },
         "invlogit" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
@@ -2917,11 +3149,25 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         },
         "sinh" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
-            Some(x) => Ok(Cell::Number(x.sinh())),
+            Some(x) => {
+                let v = x.sinh();
+                Ok(if v.is_finite() && v.abs() < crate::mata::MISSING {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
         },
         "cosh" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
-            Some(x) => Ok(Cell::Number(x.cosh())),
+            Some(x) => {
+                let v = x.cosh();
+                Ok(if v.is_finite() && v.abs() < crate::mata::MISSING {
+                    Cell::Number(v)
+                } else {
+                    Cell::Missing
+                })
+            }
         },
         "tanh" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
@@ -2968,7 +3214,15 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             } else {
                 1.0
             };
-            Ok(Cell::Number((value / unit).round() * unit))
+            if unit == 0.0 {
+                return Ok(Cell::Number(value));
+            }
+            let out = (value / unit).round() * unit;
+            Ok(if out.is_finite() && out.abs() < crate::mata::MISSING {
+                Cell::Number(out)
+            } else {
+                Cell::Missing
+            })
         }
         "int" | "trunc" => match numeric_arg(&values, 0)? {
             None => Ok(Cell::Missing),
@@ -2991,21 +3245,21 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                     if !(0.0..=1.0).contains(&x) {
                         Ok(Cell::Number(0.0))
                     } else if x == 0.0 {
-                        Ok(Cell::Number(if a > 1.0 {
-                            0.0
+                        if a > 1.0 {
+                            Ok(Cell::Number(0.0))
                         } else if (a - 1.0).abs() == 0.0 {
-                            b
+                            Ok(Cell::Number(b))
                         } else {
-                            f64::NAN
-                        }))
+                            Ok(Cell::Missing)
+                        }
                     } else if x == 1.0 {
-                        Ok(Cell::Number(if b > 1.0 {
-                            0.0
+                        if b > 1.0 {
+                            Ok(Cell::Number(0.0))
                         } else if (b - 1.0).abs() == 0.0 {
-                            a
+                            Ok(Cell::Number(a))
                         } else {
-                            f64::NAN
-                        }))
+                            Ok(Cell::Missing)
+                        }
                     } else {
                         let log_b = ln_gamma_scalar(a) + ln_gamma_scalar(b) - ln_gamma_scalar(a + b);
                         let v = ((a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln() - log_b).exp();
@@ -3303,10 +3557,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(d) => Ok(Cell::Number((d.floor() as i64 + 5).rem_euclid(7) as f64)),
             None => Ok(Cell::Missing),
         },
-        "tq" => {
+        "q" | "tq" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, qs)) = s.split_once('q') {
-                if let (Ok(y), Ok(q)) = (ys.parse::<i64>(), qs.parse::<i64>()) {
+                if let (Ok(y), Ok(q)) = (ys.trim().parse::<i64>(), qs.trim().parse::<i64>()) {
                     if (1..=4).contains(&q) {
                         return Ok(Cell::Number(((y - 1960) * 4 + (q - 1)) as f64));
                     }
@@ -3314,10 +3568,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::Missing)
         }
-        "tm" => {
+        "m" | "tm" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, ms)) = s.split_once('m') {
-                if let (Ok(y), Ok(m)) = (ys.parse::<i64>(), ms.parse::<i64>()) {
+                if let (Ok(y), Ok(m)) = (ys.trim().parse::<i64>(), ms.trim().parse::<i64>()) {
                     if (1..=12).contains(&m) {
                         return Ok(Cell::Number(((y - 1960) * 12 + (m - 1)) as f64));
                     }
@@ -3501,34 +3755,40 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             Some(td) => Ok(Cell::Number(td.floor() * 86_400_000.0)),
             None => Ok(Cell::Missing),
         },
-        "cofc" => match numeric_arg(&values, 0)? {
-            Some(tc_unadj) if name == "Cofc" => {
-                // Add cumulative UTC leap seconds to convert %tc -> %tC
-                let mut offset = 0.0_f64;
-                for &ls_day in UTC_LEAP_SECOND_DAYS {
-                    let ls_ms = (ls_day + 1.0) * 86_400_000.0;
-                    if tc_unadj >= ls_ms {
-                        offset += 1000.0;
-                    }
-                }
-                Ok(Cell::Number(tc_unadj + offset))
+        "cofc" => {
+            if name != "Cofc" && name != "cofC" {
+                return Err(crate::errors::rc_err(
+                    133,
+                    format!("unknown function {name}()"),
+                ));
             }
-            Some(tc) => {
-                // Subtract cumulative UTC leap seconds to convert %tC -> %tc (cofC)
-                let mut offset = 0.0_f64;
-                for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
-                    let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
-                    let end = start + 1000.0;
-                    if tc >= end {
-                        offset += 1000.0;
-                    } else if tc >= start {
-                        return Ok(Cell::Number((ls_day + 1.0) * 86_400_000.0));
+            match numeric_arg(&values, 0)? {
+                Some(tc_unadj) if name == "Cofc" => {
+                    let mut offset = 0.0_f64;
+                    for &ls_day in UTC_LEAP_SECOND_DAYS {
+                        let ls_ms = (ls_day + 1.0) * 86_400_000.0;
+                        if tc_unadj >= ls_ms {
+                            offset += 1000.0;
+                        }
                     }
+                    Ok(Cell::Number(tc_unadj + offset))
                 }
-                Ok(Cell::Number(tc - offset))
+                Some(tc) => {
+                    let mut offset = 0.0_f64;
+                    for (i, &ls_day) in UTC_LEAP_SECOND_DAYS.iter().enumerate() {
+                        let start = (ls_day + 1.0) * 86_400_000.0 + (i as f64) * 1000.0;
+                        let end = start + 1000.0;
+                        if tc >= end {
+                            offset += 1000.0;
+                        } else if tc >= start {
+                            return Ok(Cell::Number((ls_day + 1.0) * 86_400_000.0));
+                        }
+                    }
+                    Ok(Cell::Number(tc - offset))
+                }
+                None => Ok(Cell::Missing),
             }
-            None => Ok(Cell::Missing),
-        },
+        }
         "isleapyear" => match numeric_arg(&values, 0)? {
             Some(y) => {
                 let yi = y.floor() as i64;
@@ -3908,7 +4168,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             numeric_arg(&values, 2)?,
         ) {
             (Some(df), Some(np), Some(x)) if df > 0.0 && np >= 0.0 => {
-                let v = if name == "nchi2" {
+                let v = if lower == "nchi2" {
                     crate::regression::nchi2_cdf(df, np, x)
                 } else {
                     crate::regression::nchi2_sf(df, np, x)
@@ -3927,7 +4187,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             numeric_arg(&values, 2)?,
         ) {
             (Some(df), Some(np), Some(p)) if df > 0.0 && np >= 0.0 && (0.0..=1.0).contains(&p) => {
-                let target_p = if name == "invnchi2tail" { 1.0 - p } else { p };
+                let target_p = if lower == "invnchi2tail" { 1.0 - p } else { p };
                 let v = crate::regression::invnchi2(df, np, target_p);
                 if v.is_finite() {
                     Ok(Cell::Number(v))
@@ -3939,7 +4199,7 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
         },
         "invchi2" | "invchi2tail" => match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
             (Some(df), Some(p)) if df > 0.0 && (0.0..=1.0).contains(&p) => {
-                let cdf_target = if name == "invchi2tail" { 1.0 - p } else { p };
+                let cdf_target = if lower == "invchi2tail" { 1.0 - p } else { p };
                 if cdf_target <= 0.0 {
                     Ok(Cell::Number(0.0))
                 } else if cdf_target >= 1.0 {
@@ -4220,30 +4480,67 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
         }
         "strpos" | "index" => {
-            let haystack = string_arg(&values, 0)?;
-            let needle = string_arg(&values, 1)?;
-            let pos = if needle.is_empty() {
+            if values.len() != 2 {
+                return Err(format!("{name}() requires 2 arguments"));
+            }
+            let haystack = str_to_stata_bytes(string_arg(&values, 0)?);
+            let needle = str_to_stata_bytes(string_arg(&values, 1)?);
+            let pos = if needle.is_empty() || needle.len() > haystack.len() {
                 0
             } else {
                 haystack
-                    .find(needle)
-                    .map(|byte_idx| haystack[..byte_idx].chars().count() + 1)
+                    .windows(needle.len())
+                    .position(|w| w == needle.as_slice())
+                    .map(|idx| idx + 1)
                     .unwrap_or(0)
             };
             Ok(Cell::Number(pos as f64))
         }
-        "strrpos" | "ustrrpos" => {
-            let haystack = string_arg(&values, 0)?;
-            let needle = string_arg(&values, 1)?;
-            let pos = if needle.is_empty() {
+        "strrpos" => {
+            if values.len() != 2 {
+                return Err("strrpos() requires 2 arguments".to_string());
+            }
+            let haystack = str_to_stata_bytes(string_arg(&values, 0)?);
+            let needle = str_to_stata_bytes(string_arg(&values, 1)?);
+            let pos = if needle.is_empty() || needle.len() > haystack.len() {
                 0
             } else {
                 haystack
-                    .rfind(needle)
-                    .map(|byte_idx| haystack[..byte_idx].chars().count() + 1)
+                    .windows(needle.len())
+                    .rposition(|w| w == needle.as_slice())
+                    .map(|idx| idx + 1)
                     .unwrap_or(0)
             };
             Ok(Cell::Number(pos as f64))
+        }
+        "ustrrpos" => {
+            if values.len() < 2 || values.len() > 3 {
+                return Err("ustrrpos() requires 2 or 3 arguments".to_string());
+            }
+            let haystack = string_arg(&values, 0)?;
+            let needle = string_arg(&values, 1)?;
+            if needle.is_empty() {
+                return Ok(Cell::Number(0.0));
+            }
+            let max_char: Option<usize> = if values.len() == 3 {
+                match numeric_arg(&values, 2)? {
+                    Some(v) if v >= 1.0 => Some(v.trunc() as usize),
+                    Some(_) => None,
+                    None => return Ok(Cell::Number(0.0)),
+                }
+            } else {
+                None
+            };
+            let mut best = 0usize;
+            for (byte_idx, _) in haystack.match_indices(needle) {
+                let char_pos = haystack[..byte_idx].chars().count() + 1;
+                if max_char.is_none_or(|lim| char_pos <= lim) {
+                    best = char_pos;
+                } else {
+                    break;
+                }
+            }
+            Ok(Cell::Number(best as f64))
         }
         "subinword" | "usubinword" => {
             if values.len() < 4 {
@@ -4417,15 +4714,25 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             if values.len() != 2 {
                 return Err("runiformint() expects 2 arguments".to_string());
             }
+            const MAX_INT53: f64 = 9_007_199_254_740_992.0;
             match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
-                (Some(a), Some(b)) => {
-                    let lo = a.ceil() as i64;
+                (Some(a), Some(b))
+                    if (-MAX_INT53..=MAX_INT53).contains(&a)
+                        && (-MAX_INT53..=MAX_INT53).contains(&b) =>
+                {
+                    let lo = a.floor() as i64;
                     let hi = b.floor() as i64;
                     if hi < lo {
                         Ok(Cell::Missing)
+                    } else if let Some(cell) = env.rng_state {
+                        Ok(cell
+                            .borrow_mut()
+                            .uniform_int(lo, hi)
+                            .map(Cell::Number)
+                            .unwrap_or(Cell::Missing))
                     } else {
-                        let span = (hi - lo + 1) as f64;
-                        let u = next_uniform(env.rng_state);
+                        let span = (hi as i128 - lo as i128 + 1) as f64;
+                        let u = next_uniform(None);
                         let v = (lo as f64 + (u * span).floor()).min(hi as f64);
                         Ok(Cell::Number(v))
                     }
@@ -4692,15 +4999,13 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 return Err("rbinomial() expects 2 arguments".to_string());
             }
             match (numeric_arg(&values, 0)?, numeric_arg(&values, 1)?) {
-                (Some(n_f), Some(p)) if n_f >= 0.0 && (0.0..=1.0).contains(&p) => {
-                    let n_trials = n_f.round() as usize;
-                    let mut successes = 0usize;
-                    for _ in 0..n_trials {
-                        if next_uniform(env.rng_state) < p {
-                            successes += 1;
-                        }
-                    }
-                    Ok(Cell::Number(successes as f64))
+                (Some(n_f), Some(p))
+                    if n_f.is_finite()
+                        && (1.0..=1e11).contains(&n_f)
+                        && n_f.fract() == 0.0
+                        && (0.0..=1.0).contains(&p) =>
+                {
+                    Ok(Cell::Number(sample_binomial(env.rng_state, n_f as u64, p) as f64))
                 }
                 _ => Ok(Cell::Missing),
             }
@@ -5174,10 +5479,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
                 _ => Ok(Cell::Missing),
             }
         }
-        "th" => {
+        "h" | "th" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, hs)) = s.split_once('h') {
-                if let (Ok(y), Ok(h)) = (ys.parse::<i64>(), hs.parse::<i64>()) {
+                if let (Ok(y), Ok(h)) = (ys.trim().parse::<i64>(), hs.trim().parse::<i64>()) {
                     if (1..=2).contains(&h) {
                         return Ok(Cell::Number(((y - 1960) * 2 + (h - 1)) as f64));
                     }
@@ -5185,10 +5490,10 @@ fn eval_call(name: &str, args: &[Expr], env: &EvalEnv<'_>) -> Result<Cell, Strin
             }
             Ok(Cell::Missing)
         }
-        "tw" => {
+        "w" | "tw" => {
             let s = string_arg(&values, 0)?.trim().to_ascii_lowercase();
             if let Some((ys, ws)) = s.split_once('w') {
-                if let (Ok(y), Ok(w)) = (ys.parse::<i64>(), ws.parse::<i64>()) {
+                if let (Ok(y), Ok(w)) = (ys.trim().parse::<i64>(), ws.trim().parse::<i64>()) {
                     if (1..=52).contains(&w) {
                         return Ok(Cell::Number(((y - 1960) * 52 + (w - 1)) as f64));
                     }
@@ -7212,6 +7517,103 @@ fn next_std_normal(rng_state: Option<&RefCell<crate::rng::Mt64>>) -> f64 {
 }
 
 /// Marsaglia–Tsang Gamma(shape, 1) sampler with boost for shape < 1.
+/// Exact Binomial(n, p) sampler in O(log n) time via Beta order-statistic
+/// recursion, geometric waiting-time jumps, and a Bernoulli base case.
+fn sample_binomial(rng_state: Option<&RefCell<crate::rng::Mt64>>, mut n: u64, mut p: f64) -> u64 {
+    let mut acc = 0u64;
+    let flipped = false;
+    loop {
+        if n == 0 || p <= 0.0 {
+            return acc;
+        }
+        if p >= 1.0 {
+            return acc + n;
+        }
+        let q = p.min(1.0 - p);
+        if n <= 64 {
+            let mut k = 0u64;
+            for _ in 0..n {
+                if next_uniform(rng_state) < q {
+                    k += 1;
+                }
+            }
+            let add = if p <= 0.5 { k } else { n - k };
+            return if flipped { acc - add } else { acc + add };
+        }
+        if (n as f64) * q < 25.0 {
+            let ln_1m_q = (-q).ln_1p();
+            let mut rem = n;
+            let mut k = 0u64;
+            if ln_1m_q < 0.0 {
+                loop {
+                    let u = next_uniform(rng_state).max(1e-300);
+                    let skip_f = (u.ln() / ln_1m_q).floor();
+                    if !skip_f.is_finite() || skip_f < 0.0 || skip_f >= (rem as f64) {
+                        break;
+                    }
+                    let skip = skip_f as u64;
+                    k += 1;
+                    rem -= skip + 1;
+                    if rem == 0 {
+                        break;
+                    }
+                }
+            }
+            let add = if p <= 0.5 { k } else { n - k };
+            return if flipped { acc - add } else { acc + add };
+        }
+        let m = (n / 2) + 1;
+        let a = m as f64;
+        let b_shape = (n - m + 1) as f64;
+        let g1 = sample_gamma(rng_state, a);
+        let g2 = sample_gamma(rng_state, b_shape);
+        let b_draw = (g1 / (g1 + g2).max(1e-300)).clamp(0.0, 1.0);
+        if b_draw <= p {
+            if flipped {
+                acc -= m;
+            } else {
+                acc += m;
+            }
+            n -= m;
+            p = if b_draw < 1.0 {
+                ((p - b_draw) / (1.0 - b_draw)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        } else {
+            n = m - 1;
+            p = if b_draw > 0.0 {
+                (p / b_draw).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+    }
+}
+
+fn format_stata_hex_float(val: f64) -> String {
+    if !val.is_finite() {
+        return ".".to_string();
+    }
+    if val == 0.0 {
+        return "+0.0000000000000X+000".to_string();
+    }
+    let bits = val.to_bits();
+    let sign = if (bits >> 63) != 0 { '-' } else { '+' };
+    let biased_exp = ((bits >> 52) & 0x7ff) as i32;
+    let mant = bits & 0x000f_ffff_ffff_ffff;
+    if biased_exp == 0 {
+        let shift = mant.leading_zeros() - 11;
+        let norm_mant = (mant << shift) & 0x000f_ffff_ffff_ffff;
+        let exp = -1022 - (shift as i32);
+        format!("{sign}1.{norm_mant:013x}X-{:03x}", exp.unsigned_abs())
+    } else {
+        let exp = biased_exp - 1023;
+        let exp_sign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}1.{mant:013x}X{exp_sign}{:03x}", exp.unsigned_abs())
+    }
+}
+
 fn sample_gamma(rng_state: Option<&RefCell<crate::rng::Mt64>>, shape: f64) -> f64 {
     if shape < 1.0 {
         let g = sample_gamma(rng_state, shape + 1.0);
@@ -8038,6 +8440,125 @@ pub(crate) fn stata_wildcard_match(text: &str, pattern: &str) -> bool {
     pi == p.len()
 }
 
+fn resolve_est_coef(is_se: bool, term: &str, env: &EvalEnv<'_>) -> Option<f64> {
+    let raw_term = term.trim();
+    if raw_term.is_empty() {
+        return None;
+    }
+
+    let mut eq_order: Vec<String> = Vec::new();
+    if let Some(b_mat) = env.e_matrices.and_then(|m| m.get("b")) {
+        for eq in &b_mat.col_eqs {
+            let e = eq.trim();
+            if !e.is_empty() && e != "_" && !eq_order.iter().any(|x| x == e) {
+                eq_order.push(e.to_string());
+            }
+        }
+    }
+    if eq_order.is_empty() {
+        if let Some(reg) = env.last_regression {
+            for pn in reg.param_names() {
+                if let Some((eq, _)) = pn.split_once(':') {
+                    let e = eq.trim();
+                    if !e.is_empty() && e != "_" && !eq_order.iter().any(|x| x == e) {
+                        eq_order.push(e.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let expanded_hash_eq: Option<String> =
+        raw_term.split_once(':').and_then(|(eq_raw, rest)| {
+            let idx_str = eq_raw.trim().strip_prefix('#')?;
+            let k = idx_str.parse::<usize>().ok().filter(|&k| k >= 1)?;
+            if eq_order.is_empty() {
+                (k == 1).then(|| rest.trim().to_string())
+            } else {
+                eq_order.get(k - 1).map(|eq| format!("{eq}:{}", rest.trim()))
+            }
+        });
+    let primary = expanded_hash_eq.as_deref().unwrap_or(raw_term);
+
+    let mut candidates: Vec<String> = vec![primary.to_string()];
+    if let Some(anc) = primary.strip_prefix("/:") {
+        candidates.push(format!("/{anc}"));
+        candidates.push(format!("{anc}:_cons"));
+    } else if let Some(anc) = primary.strip_prefix('/') {
+        if !anc.contains(':') && !anc.contains('#') {
+            candidates.push(format!("/:{anc}"));
+            candidates.push(format!("{anc}:_cons"));
+        }
+    } else if let Some(anc) = primary.strip_suffix(":_cons") {
+        if !anc.is_empty() && !anc.contains(':') {
+            candidates.push(format!("/{anc}"));
+            candidates.push(format!("/:{anc}"));
+        }
+    }
+    if !primary.contains(':') && !primary.starts_with('/') {
+        for eq in &eq_order {
+            if eq != "/" {
+                candidates.push(format!("{eq}:{primary}"));
+                break;
+            }
+        }
+    }
+
+    let map = if is_se { env.se_coefs } else { env.b_coefs };
+    if let Some(m) = map {
+        for cand in &candidates {
+            if let Some(&v) = m.get(cand.as_str()) {
+                return Some(v);
+            }
+            let target_canon = canonicalize_est_term(cand);
+            let mut matched: Option<(&str, f64)> = None;
+            for (k, &v) in m {
+                if k.eq_ignore_ascii_case(cand) || canonicalize_est_term(k) == target_canon {
+                    if matched.is_none_or(|(prev_k, _)| k.as_str() < prev_k) {
+                        matched = Some((k.as_str(), v));
+                    }
+                }
+            }
+            if let Some((_, v)) = matched {
+                return Some(v);
+            }
+        }
+    }
+
+    let b_mat = env.e_matrices.and_then(|m| m.get("b"))?;
+    let v_mat = if is_se {
+        Some(env.e_matrices.and_then(|m| m.get("V"))?)
+    } else {
+        None
+    };
+    let n_cols = b_mat.cols;
+    for cand in &candidates {
+        let target_canon = canonicalize_est_term(cand);
+        for j in 0..n_cols {
+            let eq = b_mat.col_eqs.get(j).map(String::as_str).unwrap_or("");
+            let nm = b_mat.col_names.get(j).map(String::as_str).unwrap_or("");
+            let full = if !eq.is_empty() && eq != "_" {
+                format!("{eq}:{nm}")
+            } else {
+                nm.to_string()
+            };
+            if full == *cand
+                || full.eq_ignore_ascii_case(cand)
+                || canonicalize_est_term(&full) == target_canon
+            {
+                return if let Some(vm) = v_mat {
+                    vm.data
+                        .get(j * vm.cols + j)
+                        .map(|&vv| vv.max(0.0).sqrt())
+                } else {
+                    b_mat.data.get(j).copied()
+                };
+            }
+        }
+    }
+    None
+}
+
 fn canonicalize_est_term(term: &str) -> Vec<String> {
     let trimmed_term = term.trim();
     let (eq_opt, body) = if let Some((eq, rest)) = trimmed_term.split_once(':') {
@@ -8383,6 +8904,7 @@ pub fn format_with_stata_fmt_in_dir(val: f64, fmt: &str, dir: Option<&Path>) -> 
             }
         }
         'e' => format!("{val:.decimals$e}"),
+        'x' => format_stata_hex_float(val),
         _ => {
             // 'g': Stata `%w.0g` prints as many significant digits as fit cleanly (up to width);
             // `%w.dg` (d > 0) formats with up to `d` decimals trimming trailing zeros.
@@ -9148,5 +9670,104 @@ mod tests {
         assert_eq!(parse_term("_b[1_tau:_cons]"), "1_tau:_cons");
         assert_eq!(parse_term("_b[1b.foreign]"), "1b.foreign");
         assert_eq!(parse_term("_b[1e_tau]"), "1e_tau");
+    }
+
+    #[test]
+    fn date_literals_and_single_letter_arith_tokenization() {
+        assert_eq!(eval_num("w(2020w1)"), eval_num("tw(2020w1)"));
+        assert_eq!(eval_num("h(2020h1)"), eval_num("th(2020h1)"));
+        assert_eq!(eval_num("m(2020m3)"), eval_num("tm(2020m3)"));
+        assert_eq!(eval_num("q(2020q2)"), eval_num("tq(2020q2)"));
+        assert_eq!(eval_num("w(2020w1)"), (2020.0 - 1960.0) * 52.0);
+        assert_eq!(eval_num("h(2020h1)"), (2020.0 - 1960.0) * 2.0);
+        assert_eq!(eval_num("h(2020h2)"), (2020.0 - 1960.0) * 2.0 + 1.0);
+
+        // Single-letter arithmetic expressions must not be rewritten into date string literals.
+        for src in ["m(2 * myvar)", "q(1 + q_val)", "w(a + w1)", "h(h1 * 2)"] {
+            let tokens = tokenize(src).unwrap();
+            assert!(
+                tokens.iter().all(|t| !matches!(t, Token::String(_))),
+                "unexpected date-literal string token in {src}: {tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pr1_estcoef_nested_brackets_multieq_and_ancillary_aliases() {
+        let mut b_coefs = HashMap::new();
+        b_coefs.insert("wage:x1".to_string(), 1.25);
+        b_coefs.insert("wage:_cons".to_string(), -0.5);
+        b_coefs.insert("select:z1".to_string(), 0.75);
+        b_coefs.insert("/:lnsig2u".to_string(), -1.1);
+        b_coefs.insert("/:var(wage[id])".to_string(), 0.42);
+
+        let mut b_mat = StataMatrix::new(1, 5, vec![1.25, -0.5, 0.75, -1.1, 0.42]);
+        b_mat.col_eqs = vec![
+            "wage".into(),
+            "wage".into(),
+            "select".into(),
+            "/".into(),
+            "/".into(),
+        ];
+        b_mat.col_names = vec![
+            "x1".into(),
+            "_cons".into(),
+            "z1".into(),
+            "lnsig2u".into(),
+            "var(wage[id])".into(),
+        ];
+        let mut e_mats = HashMap::new();
+        e_mats.insert("b".to_string(), b_mat);
+
+        let mut env = EvalEnv::scalar("tester", Path::new("."))
+            .with_est_coefs(Some(&b_coefs), None);
+        env.e_matrices = Some(&e_mats);
+
+        assert_eq!(evaluate("_cons", &env).unwrap(), Cell::Number(1.0));
+        assert_eq!(evaluate("_b[_cons]", &env).unwrap(), Cell::Number(-0.5));
+        assert_eq!(evaluate("_b[x1]", &env).unwrap(), Cell::Number(1.25));
+        assert_eq!(evaluate("[#1]_b[x1]", &env).unwrap(), Cell::Number(1.25));
+        assert_eq!(evaluate("[#2]_b[z1]", &env).unwrap(), Cell::Number(0.75));
+        assert_eq!(evaluate("_b[/lnsig2u]", &env).unwrap(), Cell::Number(-1.1));
+        assert_eq!(evaluate("_b[/:lnsig2u]", &env).unwrap(), Cell::Number(-1.1));
+        assert_eq!(
+            evaluate("_b[/var(wage[id])]", &env).unwrap(),
+            Cell::Number(0.42)
+        );
+    }
+
+    #[test]
+    fn pr1_numeric_overflow_byte_strpos_hex_fmt_and_rng_domains() {
+        assert_eq!(eval("exp(1000)").unwrap(), Cell::Missing);
+        assert_eq!(eval("sinh(1000)").unwrap(), Cell::Missing);
+        assert_eq!(eval("cosh(1000)").unwrap(), Cell::Missing);
+        assert_eq!(eval("betaden(0.5, 2, 0)").unwrap(), Cell::Missing);
+        assert_eq!(eval("betaden(2, 0.5, 1)").unwrap(), Cell::Missing);
+        assert_eq!(eval_num("round(3.75, 0)"), 3.75);
+
+        assert_eq!(eval_num(r#"strpos("café_1", "_")"#), 6.0);
+        assert_eq!(eval_str(r#"substr("café_1", strpos("café_1", "_"), 2)"#), "_1");
+        assert_eq!(eval_num(r#"strrpos("café_a_b", "_")"#), 8.0);
+        assert_eq!(eval_num(r#"ustrrpos("café_a_b", "_")"#), 7.0);
+
+        assert_eq!(eval_str(r#"string(1, "%21x")"#), "+1.0000000000000X+000");
+        assert_eq!(eval_str(r#"string(-2.5, "%21x")"#), "-1.4000000000000X+001");
+
+        assert!(eval("cofc(0)").is_err());
+        assert_eq!(eval_num("Cofc(0)"), 0.0);
+
+        let rng = RefCell::new(crate::rng::Mt64::new(12345));
+        let env = EvalEnv::scalar("tester", Path::new(".")).with_rng(&rng);
+        assert_eq!(
+            evaluate("runiformint(1.9, 1.9)", &env).unwrap(),
+            Cell::Number(1.0)
+        );
+        assert_eq!(evaluate("rbinomial(0, 0.5)", &env).unwrap(), Cell::Missing);
+        assert_eq!(evaluate("rbinomial(5.5, 0.5)", &env).unwrap(), Cell::Missing);
+        let draw = evaluate("rbinomial(1e10, 0.25)", &env)
+            .unwrap()
+            .as_number()
+            .unwrap();
+        assert!((2.49e9..=2.51e9).contains(&draw), "unexpected draw {draw}");
     }
 }
