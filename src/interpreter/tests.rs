@@ -2866,6 +2866,48 @@ end
 }
 
 #[test]
+fn windows_verbatim_prefix_stripped_from_pwd_and_paths() {
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\me\proj")),
+        PathBuf::from(r"C:\Users\me\proj")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\me\proj/sub/child.do")),
+        PathBuf::from(r"C:\Users\me\proj/sub/child.do")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\dir")),
+        PathBuf::from(r"\\server\share\dir")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\Volume{123}\foo")),
+        PathBuf::from(r"\\?\Volume{123}\foo")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from("/tmp/proj")),
+        PathBuf::from("/tmp/proj")
+    );
+
+    let dir = std::env::temp_dir().join(format!("dodo_pwd_verbatim_{}", std::process::id()));
+    let sub = dir.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("child.do"), "global ran_child 1\n").unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+global root "`c(pwd)'"
+assert strpos("$root", "\\?\") != 1
+do "$root/sub/child.do"
+assert "$ran_child" == "1"
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",

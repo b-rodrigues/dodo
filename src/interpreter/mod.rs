@@ -52,6 +52,7 @@ mod mata_host;
 mod tab_object;
 mod options;
 mod parser;
+pub(crate) use parser::{strip_windows_verbatim_prefix, strip_windows_verbatim_str};
 mod pk_cmds;
 mod prefix_cmds;
 mod diag_cmds;
@@ -720,7 +721,7 @@ impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
         coef_table::reset_display_settings();
-        let cwd = options.workdir.clone();
+        let cwd = strip_windows_verbatim_prefix(options.workdir.clone());
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
         globals.insert("S_level".to_string(), "95".to_string());
@@ -2613,7 +2614,7 @@ impl Interpreter {
                 let raw = strip_quotes(rest.trim());
                 let target = self.resolve_path(raw)?;
                 if target.is_dir() {
-                    self.cwd = std::fs::canonicalize(&target).unwrap_or(target);
+                    self.cwd = strip_windows_verbatim_prefix(std::fs::canonicalize(&target).unwrap_or(target));
                     Ok(Flow::Normal)
                 } else {
                     Err(format!("directory not found: {}", target.display()))
@@ -7366,6 +7367,8 @@ impl Interpreter {
     }
 
     fn resolve_path(&self, raw: &str) -> Result<PathBuf, String> {
+        let clean_raw = strip_windows_verbatim_str(raw);
+        let raw = clean_raw.as_ref();
         let path = Path::new(raw);
         let mut candidate = if path.is_absolute() {
             path.to_path_buf()
@@ -7393,12 +7396,13 @@ impl Interpreter {
         if !self.options.sandbox {
             return Ok(candidate);
         }
-        let root = self
-            .options
-            .workdir
-            .canonicalize()
-            .unwrap_or_else(|_| self.options.workdir.clone());
-        let normalized = normalize_and_canonicalize(&candidate)?;
+        let root = strip_windows_verbatim_prefix(
+            self.options
+                .workdir
+                .canonicalize()
+                .unwrap_or_else(|_| self.options.workdir.clone()),
+        );
+        let normalized = strip_windows_verbatim_prefix(normalize_and_canonicalize(&candidate)?);
         if !normalized.starts_with(&root) {
             return Err(format!(
                 "sandbox violation: path '{}' escapes workdir '{}'",

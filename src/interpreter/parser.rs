@@ -2,6 +2,29 @@ use super::*;
 use crate::output::println;
 
 
+pub(crate) fn strip_windows_verbatim_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+            return std::borrow::Cow::Owned(format!(r"\\{}", &rest[4..]));
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
+}
+
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path;
+    };
+    match strip_windows_verbatim_str(s) {
+        std::borrow::Cow::Borrowed(stripped) if stripped.len() == s.len() => path,
+        stripped => PathBuf::from(stripped.into_owned()),
+    }
+}
+
 pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
     use std::path::Component;
     let mut lex = PathBuf::new();
@@ -37,7 +60,7 @@ pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String>
     for part in tail.into_iter().rev() {
         resolved.push(part);
     }
-    Ok(resolved)
+    Ok(strip_windows_verbatim_prefix(resolved))
 }
 
 fn brace_delta_mata(line: &str) -> i32 {
